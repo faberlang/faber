@@ -33,7 +33,7 @@ fn set_filter_result_is_a_set_not_a_list() {
         matches!(
             unit.types.get(ret),
             crate::Type::Set(element)
-                if unit.types.equals(*element, unit.types.primitive(crate::Primitive::Numerus))
+                if unit.types.equals(*element, unit.types.primitive(crate::Primitive::Int))
         ),
         "filtrata on a copia receiver must return set<T>"
     );
@@ -99,7 +99,7 @@ fn set_map_result_is_a_set_of_mapped_type() {
         matches!(
             unit.types.get(ret),
             crate::Type::Set(element)
-                if unit.types.equals(*element, unit.types.primitive(crate::Primitive::Numerus))
+                if unit.types.equals(*element, unit.types.primitive(crate::Primitive::Int))
         ),
         "mappata on a copia receiver must return set<U>"
     );

@@ -9,7 +9,7 @@ use radix_types::{IndexExpr, NumericWidth, Primitive, TypeId, TypeTable};
 
 fn eval_float_bytes(bytes: Vec<u8>, hint: &str, width: NumericWidth) -> Result<Value, RunnerError> {
     let mut type_table = TypeTable::new();
-    let _target_ty = type_table.sized_numeric(Primitive::Fractus, width);
+    let _target_ty = type_table.sized_numeric(Primitive::Float, width);
     let mut interner = Interner::new();
     let hint_sym = interner.intern(hint);
     let context = MirValidationContext::new(&type_table);
@@ -88,10 +88,8 @@ fn endian_scalar_bytes(width: NumericWidth) -> u64 {
 fn encode_scalar(value: Value, width: NumericWidth, hint: &str) -> Vec<u8> {
     let mut type_table = TypeTable::new();
     let source_ty = match width {
-        NumericWidth::F32 | NumericWidth::F64 => {
-            type_table.sized_numeric(Primitive::Fractus, width)
-        }
-        _ => type_table.sized_numeric(Primitive::Numerus, width),
+        NumericWidth::F32 | NumericWidth::F64 => type_table.sized_numeric(Primitive::Float, width),
+        _ => type_table.sized_numeric(Primitive::Int, width),
     };
     let capacity = type_table.intern_index(IndexExpr::Literal(endian_scalar_bytes(width)));
     let mut interner = Interner::new();

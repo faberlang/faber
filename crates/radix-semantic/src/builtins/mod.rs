@@ -92,7 +92,7 @@ fn register_core(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut 
 /// exactly once per analysis; the `debug_assert` pins that invariant (the
 /// registry itself would reject a second seeding as a duplicate conflict).
 fn register_builtin_conversion_rows(resolver: &mut Resolver, types: &mut TypeTable) {
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let bytes = types.octeti_list();
     for (source, destination) in [(text, bytes), (bytes, text)] {
         let result = resolver.register_builtin_conversion(

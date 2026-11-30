@@ -12,7 +12,7 @@ fn remapped_validation_keeps_colliding_struct_and_variant_consumers() {
     let variant_dest = DefId(2_000_000_235);
 
     let source_types = TypeTable::new();
-    let number = source_types.primitive(Primitive::Numerus);
+    let number = source_types.primitive(Primitive::Int);
     let mut source = radix_mir::MirValidationContext::new(&source_types);
     let mut source_interner = Interner::new();
     let struct_field = source_interner.intern("struct_field");
@@ -84,7 +84,7 @@ fn rewrite_validation_def_ids_moves_source_local_fields_off_remapped_dests() {
     let dtype_error_dest = DefId(4118);
 
     let types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let mut context = radix_mir::MirValidationContext::new(&types);
     let mut interner = Interner::new();
     let message = interner.intern("message");
@@ -153,7 +153,7 @@ fn rewrite_lowered_type_ids_applies_remapped_validation_off_rewritten_keys() {
     let dtype_error_dest = DefId(4118);
 
     let types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let mut source = radix_mir::MirValidationContext::new(&types);
     let mut interner = Interner::new();
     let message = interner.intern("message");
@@ -294,7 +294,7 @@ fn tensor_edge_identity_rewrite_follows_nominals_through_every_wrapper() {
         Identity::Ref(radix_types::SemanticMutability::Mutable, leaf(1)),
         // Not in the rewrite map: the identity is kept as is.
         Identity::Struct(DefId(9)),
-        Identity::Primitive(Primitive::Numerus),
+        Identity::Primitive(Primitive::Int),
     ]);
     rewrite_tensor_edge_type_identity(&mut identity, &rewrites);
     assert_eq!(
@@ -313,7 +313,7 @@ fn tensor_edge_identity_rewrite_follows_nominals_through_every_wrapper() {
             Identity::Tensor(leaf(102), Shape::Literal(3)),
             Identity::Ref(radix_types::SemanticMutability::Mutable, leaf(101)),
             Identity::Struct(DefId(9)),
-            Identity::Primitive(Primitive::Numerus),
+            Identity::Primitive(Primitive::Int),
         ])
     );
 }
@@ -448,7 +448,7 @@ fn linked_aggregate_metadata_rejects_missing_entries() {
     let def = DefId(4801);
     let variant = DefId(4802);
     let parent = DefId(4803);
-    let ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let ty = MirType::semantic(types.primitive(Primitive::Void));
     let make_statement = |kind| MirStatement {
         kind: MirStatementKind::Construct {
             destination: MirPlace::local(radix_mir::MirLocalId(0)),
@@ -531,7 +531,7 @@ fn rebuild_merged_validated_rejects_missing_struct_order() {
     let mut types = TypeTable::new();
     let def = DefId(4901);
     let struct_ty = MirType::semantic(types.intern(Type::Struct(def)));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -684,7 +684,7 @@ fn rebuild_locals<'a>(
     locals: Vec<radix_mir::MirLocal>,
     setup: impl FnOnce(&mut radix_mir::MirValidationContext<'_>),
 ) -> Result<LoweredMirUnit<'a>, Vec<Diagnostic>> {
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let mut lowered = unit_with_locals(types, locals, vacuum);
     let (program, mut context) = lowered.validated.into_parts();
     setup(&mut context);
@@ -785,7 +785,7 @@ fn collect_remapped_validation_rejects_unmapped_struct_def() {
 fn vacuum_signature(types: &TypeTable) -> MirFunctionSignature {
     MirFunctionSignature {
         params: vec![],
-        return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+        return_ty: MirType::semantic(types.primitive(Primitive::Void)),
         error_ty: None,
     }
 }
@@ -1015,7 +1015,7 @@ fn unit_with_program<'a>(
 #[test]
 fn rebuild_merged_validated_accepts_definition_callee_resolved_by_body_source() {
     let types = TypeTable::new();
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let caller = DefId(4921);
     let callee = DefId(4922);
     let program = MirProgram {
@@ -1036,7 +1036,7 @@ fn rebuild_merged_validated_accepts_definition_callee_resolved_by_body_source() 
 #[test]
 fn rebuild_merged_validated_rejects_unresolved_definition_callee() {
     let types = TypeTable::new();
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let caller = DefId(4931);
     let missing = DefId(4932);
     let program = MirProgram {
@@ -1073,7 +1073,7 @@ fn rebuild_merged_validated_rejects_unresolved_definition_callee() {
 #[test]
 fn rebuild_merged_validated_rejects_unresolved_template_callee() {
     let types = TypeTable::new();
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let caller = DefId(4941);
     let missing = DefId(4942);
     let program = MirProgram {

@@ -83,8 +83,8 @@ struct FillProgram {
 }
 
 fn fill_row_program(case: &FillProgram, types: &mut TypeTable) -> (MirProgram, TypeTable) {
-    let float_id = types.primitive(Primitive::Fractus);
-    let integer_id = types.primitive(Primitive::Numerus);
+    let float_id = types.primitive(Primitive::Float);
+    let integer_id = types.primitive(Primitive::Int);
     let receiver_axes: Vec<_> = case
         .receiver_shape
         .iter()
@@ -105,7 +105,7 @@ fn fill_row_program(case: &FillProgram, types: &mut TypeTable) -> (MirProgram, T
     let shape_list = MirType::semantic(types.array(integer_id));
     let data_list = MirType::semantic(types.array(float_id));
     let float = MirType::semantic(float_id);
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
 
     let place = |id| MirPlace::local(MirLocalId(id));
     let construct = |id, ty, kind, items| {

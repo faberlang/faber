@@ -157,7 +157,7 @@ fn namespace_rewrite_links_calls_and_const_reads_without_losing_types() {
 #[test]
 fn linked_method_call_recovers_failable_callee_type_and_receiver_argument() {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let receiver_def = DefId(73);
     let receiver_ty = types.intern(Type::Struct(receiver_def));
     let function_ty = types.function(radix_types::FuncSig {
@@ -492,9 +492,9 @@ fn handled_with_calls(
 #[test]
 fn synthetic_failable_calls_recover_only_unambiguous_unresolved_cape_types() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
-    let text = types.primitive(Primitive::Textus);
-    let ignotum = types.primitive(Primitive::Ignotum);
+    let number = types.primitive(Primitive::Int);
+    let text = types.primitive(Primitive::String);
+    let ignotum = types.primitive(Primitive::Unknown);
     let failable_number = types.function(radix_types::FuncSig {
         type_params: Vec::new(),
         params: Vec::new(),
@@ -558,7 +558,7 @@ fn synthetic_failable_calls_recover_only_unambiguous_unresolved_cape_types() {
 #[test]
 fn linked_method_without_recoverable_signature_is_left_as_method_call() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let receiver_def = DefId(110);
     let receiver_ty = types.intern(Type::Struct(receiver_def));
     let mut interner = Interner::default();

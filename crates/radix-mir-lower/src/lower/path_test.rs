@@ -6,7 +6,7 @@ use radix_hir::{HirExpressionKind, HirId};
 #[test]
 fn selectively_imported_integer_constant_lowers_as_a_path_value() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let def_id = DefId(91);
     let mut builder = FunctionBuilder::new(&types);
     builder
@@ -26,7 +26,7 @@ fn selectively_imported_integer_constant_lowers_as_a_path_value() {
 #[test]
 fn imported_module_text_constant_lowers_with_its_raw_payload_symbol() {
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
+    let textus = types.primitive(Primitive::String);
     let mut interner = Interner::new();
     let text = "½ x² …";
     let symbol = interner.intern_raw(text);

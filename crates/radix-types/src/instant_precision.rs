@@ -138,7 +138,7 @@ pub fn lower_sized_instans(
     report: &mut dyn FnMut(&str),
 ) -> TypeId {
     let param = match params {
-        [] => return types.primitive(Primitive::Instans),
+        [] => return types.primitive(Primitive::Instant),
         [param] => param,
         _ => {
             report(InstansPrecisionError::TooManyParams.message());
@@ -149,7 +149,7 @@ pub fn lower_sized_instans(
     // anchors its inference identity consistently across repeated lowering of this syntax.
     if matches!(param.kind, radix_syntax::TypeExprKind::Infer) {
         return types.intern(Type::MarkerHole {
-            family: MarkerFamily::Instans,
+            family: MarkerFamily::Instant,
             var: InferVar(param.span.start),
         });
     }
@@ -192,8 +192,8 @@ fn precision_marker_from_type_expr<'a>(
 #[must_use]
 pub fn effective_instans_precision(types: &TypeTable, ty: TypeId) -> Option<InstansPrecisionRank> {
     match types.get(ty) {
-        Type::Primitive(Primitive::Instans) => Some(InstansPrecisionRank::Seconds),
-        Type::SizedInstans(precision) => Some(precision.rank()),
+        Type::Primitive(Primitive::Instant) => Some(InstansPrecisionRank::Seconds),
+        Type::SizedInstant(precision) => Some(precision.rank()),
         Type::Alias(_, inner) => effective_instans_precision(types, *inner),
         _ => None,
     }
@@ -221,5 +221,5 @@ pub fn is_instans_assignable(types: &TypeTable, from: TypeId, to: TypeId) -> boo
 }
 
 #[cfg(test)]
-#[path = "instans_precision_test.rs"]
+#[path = "instant_precision_test.rs"]
 mod tests;

@@ -307,12 +307,12 @@ mod packed_tensor_jit_real_bridge {
         } else {
             NumericWidth::UnsignedBits(case.bits)
         };
-        let element = types.sized_numeric(Primitive::Numerus, width);
+        let element = types.sized_numeric(Primitive::Int, width);
         let element_ty = radix_mir::MirType::semantic(element);
-        let integer = types.primitive(Primitive::Numerus);
+        let integer = types.primitive(Primitive::Int);
         let number = radix_mir::MirType::semantic(integer);
-        let boolean = radix_mir::MirType::semantic(types.primitive(Primitive::Bivalens));
-        let vacuum = types.primitive(Primitive::Vacuum);
+        let boolean = radix_mir::MirType::semantic(types.primitive(Primitive::Bool));
+        let vacuum = types.primitive(Primitive::Void);
         let rank = types.intern_index(IndexExpr::Literal(
             u64::try_from(case.dims.len()).expect("rank"),
         ));

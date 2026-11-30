@@ -32,7 +32,7 @@ fn width_of(decls: &str, expr: &str) -> Option<NumericWidth> {
 fn is_f64(decls: &str, expr: &str) -> bool {
     let result = analyze(decls, expr);
     let ty = *entry_local_tys(&result).last().expect("locals");
-    matches!(result.types.get(ty), Type::Primitive(Primitive::Fractus))
+    matches!(result.types.get(ty), Type::Primitive(Primitive::Float))
 }
 
 fn assert_rejects(source: &str, issue: &str) {

@@ -21,7 +21,7 @@ fn ty(types: &TypeTable, primitive: Primitive) -> MirType {
 }
 
 fn valid_number_program(types: &TypeTable) -> MirProgram {
-    let number = ty(types, Primitive::Numerus);
+    let number = ty(types, Primitive::Int);
     MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -50,8 +50,8 @@ fn valid_number_program(types: &TypeTable) -> MirProgram {
 }
 
 fn function_typed_value_callee_program(types: &mut TypeTable, args: Vec<MirOperand>) -> MirProgram {
-    let number = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let number = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
     let callee = MirType::semantic(types.function(FuncSig {
         type_params: Vec::new(),
         params: vec![ParamType { ty: number, mode: SemanticParamMode::Owned, optional: false, sponte: false }],
@@ -100,10 +100,10 @@ fn atomic_runtime_program(
     return_ty: MirType,
     destination: Option<MirPlace>,
 ) -> MirProgram {
-    let i32_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I32));
+    let i32_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I32));
     let atomic_ty = MirType::semantic(types.atomic(i32_ty.semantic_id()));
-    let bool_ty = ty(types, Primitive::Bivalens);
-    let vacuum_ty = ty(types, Primitive::Vacuum);
+    let bool_ty = ty(types, Primitive::Bool);
+    let vacuum_ty = ty(types, Primitive::Void);
     let temp_ty = destination.as_ref().map_or(vacuum_ty, |_| return_ty);
     MirProgram {
         functions: vec![MirFunction {
@@ -165,7 +165,7 @@ fn expect_validation_errors_with_context(program: &MirProgram, context: &MirVali
 #[test]
 fn validates_atomic_load_runtime_call() {
     let mut types = TypeTable::new();
-    let i32_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I32));
+    let i32_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I32));
 
     let load = atomic_runtime_program(
         &mut types,
@@ -180,7 +180,7 @@ fn validates_atomic_load_runtime_call() {
 #[test]
 fn validates_atomic_store_runtime_call() {
     let mut types = TypeTable::new();
-    let vacuum_ty = ty(&types, Primitive::Vacuum);
+    let vacuum_ty = ty(&types, Primitive::Void);
 
     let store = atomic_runtime_program(
         &mut types,
@@ -198,7 +198,7 @@ fn validates_atomic_store_runtime_call() {
 #[test]
 fn validates_atomic_compare_exchange_runtime_call() {
     let mut types = TypeTable::new();
-    let bool_ty = ty(&types, Primitive::Bivalens);
+    let bool_ty = ty(&types, Primitive::Bool);
 
     let compare_exchange = atomic_runtime_program(
         &mut types,
@@ -217,7 +217,7 @@ fn validates_atomic_compare_exchange_runtime_call() {
 #[test]
 fn rejects_atomic_runtime_call_type_mismatch() {
     let mut types = TypeTable::new();
-    let vacuum_ty = ty(&types, Primitive::Vacuum);
+    let vacuum_ty = ty(&types, Primitive::Void);
     let program = atomic_runtime_program(
         &mut types,
         MirAtomicOp::Store,
@@ -281,7 +281,7 @@ fn device_view_projection_program_at(
                 terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span: test_span() },
                 span: test_span(),
             }],
-            return_ty: ty(types, Primitive::Vacuum),
+            return_ty: ty(types, Primitive::Void),
             error_ty: None,
             is_async: false,
             is_generator: false,
@@ -292,7 +292,7 @@ fn device_view_projection_program_at(
 }
 
 fn matrix_2x2_ty(types: &mut TypeTable) -> (MirType, MirType) {
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let rows = types.intern_index(IndexExpr::Literal(2));
     let columns = types.intern_index(IndexExpr::Literal(2));
     let shape = types.intern_index(IndexExpr::Tuple(vec![rows, columns]));
@@ -340,7 +340,7 @@ fn matrix_aggregate_program(
                 terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span: test_span() },
                 span: test_span(),
             }],
-            return_ty: ty(types, Primitive::Vacuum),
+            return_ty: ty(types, Primitive::Void),
             error_ty: None,
             is_async: false,
             is_generator: false,
@@ -372,7 +372,7 @@ fn rejects_invalid_local_reference() {
 #[test]
 fn accepts_rank1_device_view_index_projection() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let len = types.intern_index(IndexExpr::Literal(4));
     let tensor_ty = MirType::semantic(types.intern(Type::Tensor(f32_ty, len)));
     let element_ty = MirType::semantic(f32_ty);
@@ -387,7 +387,7 @@ fn accepts_rank2_device_view_index_projection_with_one_linear_index() {
     // The view contract exists (85cd6cbd6): an N-element tensor index lowers to
     // one row-major integer index, so a rank-2 device view validates.
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let dim2 = types.intern_index(IndexExpr::Literal(2));
     let dim3 = types.intern_index(IndexExpr::Literal(3));
     let shape = types.intern_index(IndexExpr::Tuple(vec![dim2, dim3]));
@@ -402,7 +402,7 @@ fn accepts_rank2_device_view_index_projection_with_one_linear_index() {
 #[test]
 fn rejects_rank2_device_view_index_projection_with_non_integer_index() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let dim2 = types.intern_index(IndexExpr::Literal(2));
     let dim3 = types.intern_index(IndexExpr::Literal(3));
     let shape = types.intern_index(IndexExpr::Tuple(vec![dim2, dim3]));
@@ -423,7 +423,7 @@ fn rejects_rank2_device_view_index_projection_with_non_integer_index() {
 #[test]
 fn rejects_tensor_runtime_aggregate_index_projection() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape = types.unspecified_shape();
     let tensor_ty = MirType::semantic(types.intern(Type::Tensor(f32_ty, shape)));
     let element_ty = MirType::semantic(f32_ty);
@@ -468,7 +468,7 @@ main { print 0 }
 #[test]
 fn rejects_duplicate_local_declarations_with_same_type() {
     let types = TypeTable::new();
-    let number = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Int);
     let mut program = valid_number_program(&types);
     program.functions[0].locals = vec![
         MirLocal { id: MirLocalId(0), name: None, ty: number, mutable: false, span: test_span() },
@@ -499,7 +499,7 @@ fn rejects_value_operand_without_earlier_definition() {
 #[test]
 fn rejects_value_operand_from_prior_block() {
     let types = TypeTable::new();
-    let number = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Int);
     let program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -552,7 +552,7 @@ fn rejects_value_operand_from_prior_block() {
 fn rejects_return_type_mismatch() {
     let types = TypeTable::new();
     let mut program = valid_number_program(&types);
-    program.functions[0].return_ty = ty(&types, Primitive::Textus);
+    program.functions[0].return_ty = ty(&types, Primitive::String);
 
     expect_validation_error(&program, &types, "mir_validation_return_type_mismatch");
 }
@@ -604,7 +604,7 @@ fn rejects_return_error_without_alternate_exit_type() {
 #[test]
 fn rejects_non_boolean_branch_condition() {
     let types = TypeTable::new();
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -649,8 +649,8 @@ fn rejects_non_boolean_branch_condition() {
 #[test]
 fn rejects_malformed_try_call_edges() {
     let types = TypeTable::new();
-    let text = ty(&types, Primitive::Textus);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let text = ty(&types, Primitive::String);
+    let vacuum = ty(&types, Primitive::Void);
     let program = MirProgram {
         functions: vec![
             MirFunction {
@@ -712,7 +712,7 @@ fn rejects_malformed_try_call_edges() {
 #[test]
 fn rejects_try_call_without_known_failable_signature() {
     let types = TypeTable::new();
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -756,8 +756,8 @@ fn rejects_try_call_without_known_failable_signature() {
 #[test]
 fn rejects_call_argument_count_and_type_mismatch() {
     let types = TypeTable::new();
-    let number = ty(&types, Primitive::Numerus);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let number = ty(&types, Primitive::Int);
+    let vacuum = ty(&types, Primitive::Void);
     let program = MirProgram {
         functions: vec![
             MirFunction {
@@ -843,7 +843,7 @@ fn rejects_call_argument_count_and_type_mismatch() {
 fn mir_generic_call_rejects_conflicting_type_param_witnesses() {
     let mut types = TypeTable::new();
     let generic_t = MirType::semantic(types.intern(Type::Param(Symbol(1))));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = MirProgram {
         functions: vec![
             MirFunction {
@@ -947,8 +947,8 @@ fn value_callee_function_type_rejects_argument_type_mismatch() {
 #[test]
 fn rejects_ordinary_call_to_failable_function() {
     let types = TypeTable::new();
-    let text = ty(&types, Primitive::Textus);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let text = ty(&types, Primitive::String);
+    let vacuum = ty(&types, Primitive::Void);
     let program = MirProgram {
         functions: vec![
             MirFunction {
@@ -1007,8 +1007,8 @@ fn rejects_ordinary_call_to_failable_function() {
 #[test]
 fn rejects_runtime_call_destination_type_mismatch() {
     let types = TypeTable::new();
-    let number = ty(&types, Primitive::Numerus);
-    let text = ty(&types, Primitive::Textus);
+    let number = ty(&types, Primitive::Int);
+    let text = ty(&types, Primitive::String);
     let program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -1033,7 +1033,7 @@ fn rejects_runtime_call_destination_type_mismatch() {
                 terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span: test_span() },
                 span: test_span(),
             }],
-            return_ty: ty(&types, Primitive::Vacuum),
+            return_ty: ty(&types, Primitive::Void),
             error_ty: None,
             is_async: false,
             is_generator: false,
@@ -1048,8 +1048,8 @@ fn rejects_runtime_call_destination_type_mismatch() {
 #[test]
 fn rejects_sparse_count_nonzero_with_non_sparse_receiver() {
     let types = TypeTable::new();
-    let number = ty(&types, Primitive::Numerus);
-    let text = ty(&types, Primitive::Textus);
+    let number = ty(&types, Primitive::Int);
+    let text = ty(&types, Primitive::String);
     let program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -1074,7 +1074,7 @@ fn rejects_sparse_count_nonzero_with_non_sparse_receiver() {
                 terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span: test_span() },
                 span: test_span(),
             }],
-            return_ty: ty(&types, Primitive::Vacuum),
+            return_ty: ty(&types, Primitive::Void),
             error_ty: None,
             is_async: false,
             is_generator: false,
@@ -1089,7 +1089,7 @@ fn rejects_sparse_count_nonzero_with_non_sparse_receiver() {
 #[test]
 fn rejects_aggregate_payload_shape_mismatch() {
     let types = TypeTable::new();
-    let number = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Int);
     let program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -1138,7 +1138,7 @@ fn rejects_aggregate_payload_shape_mismatch() {
 #[test]
 fn rejects_typed_aggregate_mismatches() {
     let mut types = TypeTable::new();
-    let number = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Int);
     let struct_def = crate::hir::DefId(42);
     let struct_ty = MirType::semantic(types.intern(Type::Struct(struct_def)));
     let field = Symbol(7);
@@ -1229,7 +1229,7 @@ fn rejects_enum_variant_aggregate_parent_mismatch() {
                 terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span: test_span() },
                 span: test_span(),
             }],
-            return_ty: ty(&types, Primitive::Vacuum),
+            return_ty: ty(&types, Primitive::Void),
             error_ty: None,
             is_async: false,
             is_generator: false,
@@ -1250,7 +1250,7 @@ fn rejects_enum_variant_aggregate_parent_mismatch() {
 #[test]
 fn rejects_variant_field_projection_parent_mismatch() {
     let mut types = TypeTable::new();
-    let number = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Int);
     let enum_a = crate::hir::DefId(20);
     let enum_b = crate::hir::DefId(21);
     let variant_a = crate::hir::DefId(22);
@@ -1287,7 +1287,7 @@ fn rejects_variant_field_projection_parent_mismatch() {
                 terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span: test_span() },
                 span: test_span(),
             }],
-            return_ty: ty(&types, Primitive::Vacuum),
+            return_ty: ty(&types, Primitive::Void),
             error_ty: None,
             is_async: false,
             is_generator: false,
@@ -1311,8 +1311,8 @@ fn rejects_variant_field_projection_parent_mismatch() {
 #[test]
 fn validates_record_aggregate_named_fields() {
     let mut types = TypeTable::new();
-    let number = ty(&types, Primitive::Numerus);
-    let boolean = ty(&types, Primitive::Bivalens);
+    let number = ty(&types, Primitive::Int);
+    let boolean = ty(&types, Primitive::Bool);
     let mut record_fields = handroll::FxHashMap::default();
     record_fields.insert(Symbol(1), number.semantic_id());
     record_fields.insert(Symbol(2), boolean.semantic_id());
@@ -1347,7 +1347,7 @@ fn validates_record_aggregate_named_fields() {
                 terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span: test_span() },
                 span: test_span(),
             }],
-            return_ty: ty(&types, Primitive::Vacuum),
+            return_ty: ty(&types, Primitive::Void),
             error_ty: None,
             is_async: false,
             is_generator: false,
@@ -1390,7 +1390,7 @@ fn rejects_matrix_aggregate_cell_count_mismatch() {
 #[test]
 fn rejects_record_aggregate_field_mismatches() {
     let mut types = TypeTable::new();
-    let number = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Int);
     let mut record_fields = handroll::FxHashMap::default();
     record_fields.insert(Symbol(1), number.semantic_id());
     record_fields.insert(Symbol(2), number.semantic_id());
@@ -1426,7 +1426,7 @@ fn rejects_record_aggregate_field_mismatches() {
                 terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span: test_span() },
                 span: test_span(),
             }],
-            return_ty: ty(&types, Primitive::Vacuum),
+            return_ty: ty(&types, Primitive::Void),
             error_ty: None,
             is_async: false,
             is_generator: false,
@@ -1450,7 +1450,7 @@ fn rejects_record_aggregate_field_mismatches() {
 #[test]
 fn rejects_runtime_intrinsic_argument_mismatch() {
     let types = TypeTable::new();
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -1503,7 +1503,7 @@ fn rejects_runtime_intrinsic_argument_mismatch() {
 #[test]
 fn rejects_list_to_tensor_runtime_convert() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let lista_numerus = types.array(numerus);
     let dim = types.intern_index(IndexExpr::Literal(3));
     let shape = types.intern_index(IndexExpr::Tuple(vec![dim]));
@@ -1548,7 +1548,7 @@ fn rejects_list_to_tensor_runtime_convert() {
                 terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span: test_span() },
                 span: test_span(),
             }],
-            return_ty: ty(&types, Primitive::Vacuum),
+            return_ty: ty(&types, Primitive::Void),
             error_ty: None,
             is_async: false,
             is_generator: false,
@@ -1609,7 +1609,7 @@ fn modular_array_program(types: &mut TypeTable, element: MirConstant) -> MirProg
     let modular = types.intern(Type::ModularWord(NumericWidth::U32));
     let array = types.array(modular);
     let array_ty = MirType::semantic(array);
-    let vacuum_ty = ty(types, Primitive::Vacuum);
+    let vacuum_ty = ty(types, Primitive::Void);
     MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -1674,7 +1674,7 @@ fn rejects_negative_constant_for_modular_element() {
 #[test]
 fn rejects_duplicate_function_ids() {
     let types = TypeTable::new();
-    let vacuum_ty = ty(&types, Primitive::Vacuum);
+    let vacuum_ty = ty(&types, Primitive::Void);
     let program = MirProgram {
         functions: vec![
             MirFunction {
@@ -1736,7 +1736,7 @@ fn rejects_no_value_return_in_value_returning_function() {
 #[test]
 fn rejects_block_not_reachable_from_entry() {
     let types = TypeTable::new();
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -1785,7 +1785,7 @@ fn rejects_block_not_reachable_from_entry() {
 #[test]
 fn rejects_block_that_does_not_reach_terminator() {
     let types = TypeTable::new();
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -1831,8 +1831,8 @@ fn rejects_block_that_does_not_reach_terminator() {
 #[test]
 fn rejects_call_where_non_void_result_has_no_destination() {
     let types = TypeTable::new();
-    let number = ty(&types, Primitive::Numerus);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let number = ty(&types, Primitive::Int);
+    let vacuum = ty(&types, Primitive::Void);
     let program = MirProgram {
         functions: vec![
             MirFunction {

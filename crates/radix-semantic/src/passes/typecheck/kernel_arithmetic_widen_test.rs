@@ -77,7 +77,7 @@ fn lane_add_types(decls: &str, probe: &str) -> Vec<Type> {
 fn assert_sized_int(types: &[Type], width: NumericWidth) {
     assert_eq!(
         types,
-        &[Type::SizedNumeric(Primitive::Numerus, width)][..],
+        &[Type::SizedNumeric(Primitive::Int, width)][..],
         "the kernel add must type at the joined width"
     );
 }
@@ -109,7 +109,7 @@ functio k<magnitudo N>(tensor<u8, [N]> bytes, varia tensor<i32, [N]> out) → va
     let types = add_types(source);
     assert_eq!(
         types,
-        &[Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32)][..],
+        &[Type::SizedNumeric(Primitive::Int, NumericWidth::I32)][..],
         "an i32 coordinate plus u16 widens to i32"
     );
 }
@@ -127,7 +127,7 @@ functio k<magnitudo N>(tensor<f16, [N]> halves, varia tensor<f32, [N]> out) → 
     let types = add_types(source);
     assert_eq!(
         types,
-        &[Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)][..],
+        &[Type::SizedNumeric(Primitive::Float, NumericWidth::F32)][..],
         "the kernel float add must type at the wider written width"
     );
 }
@@ -153,7 +153,7 @@ functio k<magnitudo N>(tensor<u64, [N]> src, varia tensor<f64, [N]> out) → vac
     let types = add_types(source);
     assert_eq!(
         types,
-        &[Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64)][..],
+        &[Type::SizedNumeric(Primitive::Float, NumericWidth::F64)][..],
         "a written f64 conversion computes in f64 beside an f64 peer"
     );
 }
@@ -167,7 +167,7 @@ fn host_u8_plus_i32_result_type_is_unchanged() {
     let types = add_types(source);
     assert_eq!(
         types,
-        &[Type::Primitive(Primitive::Numerus)][..],
+        &[Type::Primitive(Primitive::Int)][..],
         "host typing is unchanged: u8 + i32 still types at the program's int carrier"
     );
 }

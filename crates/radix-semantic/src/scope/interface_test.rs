@@ -106,7 +106,7 @@ fn phase1_global_shells_allow_forward_cross_namespace_struct_and_function_refere
             params: Vec::new(),
             fields: vec![plain_field(
                 "x",
-                InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                InterfaceTypeSnapshot::Primitive(Primitive::Int),
             )],
             methods: Vec::new(),
             annotation_contract: None,
@@ -170,7 +170,7 @@ fn partial_import_skips_poison_members_without_blocking_valid_siblings() {
     iface.insert(FileExport {
         name: "GoodConst".to_owned(),
         kind: FileExportKind::Const(
-            InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+            InterfaceTypeSnapshot::Primitive(Primitive::Int),
             Some(InterfaceConstValue::Int(42)),
         ),
     });
@@ -183,7 +183,7 @@ fn partial_import_skips_poison_members_without_blocking_valid_siblings() {
             params: Vec::new(),
             fields: vec![
                 plain_field("broken", missing_ty.clone()),
-                plain_field("ok", InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
+                plain_field("ok", InterfaceTypeSnapshot::Primitive(Primitive::Int)),
             ],
             methods: vec![
                 InterfaceMethodExport {
@@ -194,7 +194,7 @@ fn partial_import_skips_poison_members_without_blocking_valid_siblings() {
                 },
                 InterfaceMethodExport {
                     name: "good_method".to_owned(),
-                    callable: plain_callable(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
+                    callable: plain_callable(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
                     visibility: MemberVisibility::Public,
                     unavailable: Vec::new(),
                 },
@@ -209,7 +209,7 @@ fn partial_import_skips_poison_members_without_blocking_valid_siblings() {
     iface.insert(FileExport {
         name: "good_fn".to_owned(),
         kind: FileExportKind::Function(plain_callable(InterfaceTypeSnapshot::Primitive(
-            Primitive::Bivalens,
+            Primitive::Bool,
         ))),
     });
 
@@ -369,7 +369,7 @@ fn interface_contract_metadata_function_metadata_and_ad_routes_install() {
         .comparable_type_params
         .insert("Ring".to_owned(), vec![true]);
 
-    let mut policy_callable = plain_callable(InterfaceTypeSnapshot::Primitive(Primitive::Numerus));
+    let mut policy_callable = plain_callable(InterfaceTypeSnapshot::Primitive(Primitive::Int));
     policy_callable.type_params.push(InterfaceCallableParam {
         domain: None,
         name: "V".to_owned(),
@@ -381,11 +381,11 @@ fn interface_contract_metadata_function_metadata_and_ad_routes_install() {
         .tensor_edge_policy_requirements
         .push(InterfaceTensorEdgePolicyRequirement {
             policy_param: "V".to_owned(),
-            element_type: InterfaceTypeSnapshot::Primitive(Primitive::Fractus),
+            element_type: InterfaceTypeSnapshot::Primitive(Primitive::Float),
             rank: 2,
         });
     policy_callable.params.push(InterfaceParam {
-        ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+        ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
         mode: SemanticParamMode::Owned,
         optional: false,
         sponte: false,
@@ -471,8 +471,8 @@ fn interface_contract_metadata_function_metadata_and_ad_routes_install() {
     assert_eq!(resolver.imported_ad_routes().len(), 1);
     let route = &resolver.imported_ad_routes()[0];
     assert_eq!(interner.resolve(route.route), "/ping");
-    assert_eq!(route.opener, types.primitive(Primitive::Nihil));
-    assert_eq!(route.reply, types.primitive(Primitive::Vacuum));
+    assert_eq!(route.opener, types.primitive(Primitive::None));
+    assert_eq!(route.reply, types.primitive(Primitive::Void));
 }
 
 #[test]

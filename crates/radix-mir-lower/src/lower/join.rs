@@ -65,7 +65,7 @@ impl FunctionBuilder<'_> {
         let ty = self.expr_ty(expr)?;
         let decimal = matches!(
             self.normalized_type(self.types.peel_access_marker(ty.semantic_id()).1),
-            Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal()
+            Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
         );
         Some(if decimal {
             self.assign_temp(MirValueKind::Operand(operand), ty, expr.span)
@@ -86,11 +86,11 @@ impl FunctionBuilder<'_> {
         let lhs_semantic = self.types.peel_access_marker(lhs_ty.semantic_id()).1;
         let rhs_semantic = self.types.peel_access_marker(rhs_ty.semantic_id()).1;
         let lhs_width = match self.normalized_type(lhs_semantic) {
-            Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal() => Some(*width),
+            Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => Some(*width),
             _ => None,
         };
         let rhs_width = match self.normalized_type(rhs_semantic) {
-            Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal() => Some(*width),
+            Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => Some(*width),
             _ => None,
         };
         if lhs_width.is_none() && rhs_width.is_none() {
@@ -102,13 +102,13 @@ impl FunctionBuilder<'_> {
             let ty = self.normalized_type(semantic);
             // `inf` beside a decimal is an exact cross-family comparison like any plain integer —
             // constant or not (joining it at `d64` would trap for a large value).
-            if matches!(ty, Type::SizedNumeric(Primitive::Numerus, width) if width.is_unbounded()) {
+            if matches!(ty, Type::SizedNumeric(Primitive::Int, width) if width.is_unbounded()) {
                 return true;
             }
             radix_semantic::passes::const_int_value(expr).is_none()
                 && match ty {
-                    Type::Primitive(Primitive::Numerus) => true,
-                    Type::SizedNumeric(Primitive::Numerus, width) => width.integer_range().is_some(),
+                    Type::Primitive(Primitive::Int) => true,
+                    Type::SizedNumeric(Primitive::Int, width) => width.integer_range().is_some(),
                     _ => false,
                 }
         };
@@ -119,14 +119,14 @@ impl FunctionBuilder<'_> {
         }
         if matches!(
             self.normalized_type(lhs_semantic),
-            Type::Primitive(Primitive::Fractus)
-                | Type::SizedNumeric(Primitive::Fractus, _)
+            Type::Primitive(Primitive::Float)
+                | Type::SizedNumeric(Primitive::Float, _)
                 | Type::PolicyFloat(_, _)
                 | Type::RangedFloat { .. }
         ) || matches!(
             self.normalized_type(rhs_semantic),
-            Type::Primitive(Primitive::Fractus)
-                | Type::SizedNumeric(Primitive::Fractus, _)
+            Type::Primitive(Primitive::Float)
+                | Type::SizedNumeric(Primitive::Float, _)
                 | Type::PolicyFloat(_, _)
                 | Type::RangedFloat { .. }
         ) {
@@ -137,11 +137,7 @@ impl FunctionBuilder<'_> {
         let d64 = (0..self.types.type_count()).find_map(|index| {
             let index = u32::try_from(index).ok()?;
             let ty = TypeId(index);
-            matches!(
-                self.normalized_type(ty),
-                Type::SizedNumeric(Primitive::Numerus, NumericWidth::D64)
-            )
-            .then_some(ty)
+            matches!(self.normalized_type(ty), Type::SizedNumeric(Primitive::Int, NumericWidth::D64)).then_some(ty)
         });
         let target = d64.unwrap_or(match (lhs_width, rhs_width) {
             (Some(NumericWidth::D64), _) | (None, None) => lhs_semantic,
@@ -178,14 +174,11 @@ impl FunctionBuilder<'_> {
         // possibly narrower HIR contextual width, and the validator checks the operand against
         // the declared source. Declare the carrier the call actually receives.
         let source_ty = match &value {
-            MirOperand::Constant(MirConstant::Int(_)) => MirType::semantic(self.types.primitive(Primitive::Numerus)),
+            MirOperand::Constant(MirConstant::Int(_)) => MirType::semantic(self.types.primitive(Primitive::Int)),
             MirOperand::Constant(MirConstant::UInt(_)) => self
                 .types
-                .find_sized_numeric(Primitive::Numerus, NumericWidth::U64)
-                .map_or_else(
-                    || MirType::semantic(self.types.primitive(Primitive::Numerus)),
-                    MirType::semantic,
-                ),
+                .find_sized_numeric(Primitive::Int, NumericWidth::U64)
+                .map_or_else(|| MirType::semantic(self.types.primitive(Primitive::Int)), MirType::semantic),
             _ => source_ty,
         };
         let target_ty = MirType::semantic(target_ty);

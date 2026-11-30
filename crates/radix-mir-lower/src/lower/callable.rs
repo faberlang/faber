@@ -111,7 +111,7 @@ impl FunctionBuilder<'_> {
         let environment = self.construct_temp(
             MirAggregateKind::ClosureEnvironment(environment_id),
             MirAggregateFields::Named(fields),
-            MirType::semantic(self.types.primitive(Primitive::Ignotum)),
+            MirType::semantic(self.types.primitive(Primitive::Unknown)),
             expr.span,
         );
         let closure = MirClosureCallee { function: function_id, environment, environment_id };
@@ -412,7 +412,7 @@ impl FunctionBuilder<'_> {
         let environment = self.construct_temp(
             MirAggregateKind::ClosureEnvironment(environment_id),
             MirAggregateFields::Named(fields),
-            MirType::semantic(self.types.primitive(Primitive::Ignotum)),
+            MirType::semantic(self.types.primitive(Primitive::Unknown)),
             closure.span,
         );
         Some(MirCallee::Closure(MirClosureCallee {
@@ -463,7 +463,7 @@ impl FunctionBuilder<'_> {
             None,
         );
         if !captures.is_empty() {
-            let value_ty = value_ty.unwrap_or_else(|| MirType::semantic(self.types.primitive(Primitive::Ignotum)));
+            let value_ty = value_ty.unwrap_or_else(|| MirType::semantic(self.types.primitive(Primitive::Unknown)));
             // This local is populated by closure-call execution, not supplied as
             // an authored parameter. Its projections need the descriptor below.
             let environment_local = nested.add_hidden_closure_environment_local(value_ty, span);
@@ -632,7 +632,7 @@ impl FunctionBuilder<'_> {
             return Some(return_ty);
         }
         match &body.kind {
-            HirExpressionKind::Block(_) => Some(MirType::semantic(self.types.primitive(Primitive::Vacuum))),
+            HirExpressionKind::Block(_) => Some(MirType::semantic(self.types.primitive(Primitive::Void))),
             _ => None,
         }
     }
@@ -974,7 +974,7 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
             | Type::Queue(element)
             | Type::Stack(element)
             | Type::Set(element)
-            | Type::Promissum(element)
+            | Type::Promise(element)
             | Type::Cursor(element)
             | Type::Atomic(element)
             | Type::Complex(element)
@@ -989,7 +989,7 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
                 visit_type(types, *element, seen_types, seen_indices, output);
                 visit_index(types, *capacity, seen_indices, output);
             }
-            Type::BoundedTextus { capacity } | Type::BoundedAscii { capacity } | Type::BoundedOcteti { capacity } => {
+            Type::BoundedString { capacity } | Type::BoundedAscii { capacity } | Type::BoundedBytes { capacity } => {
                 visit_index(types, *capacity, seen_indices, output);
             }
             Type::SymbolicFloat { sign, exp, mant } => {
@@ -999,7 +999,7 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
             }
             Type::Map(key, value)
             | Type::Ledger(key, value)
-            | Type::PromissumFailable(key, value)
+            | Type::PromiseFailable(key, value)
             | Type::AsyncCursor(key, value) => {
                 visit_type(types, *key, seen_types, seen_indices, output);
                 visit_type(types, *value, seen_types, seen_indices, output);
@@ -1012,8 +1012,8 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
             Type::Tensor(element, shape)
             | Type::Vector(element, shape)
             | Type::Matrix(element, shape)
-            | Type::Sparsa(element, shape)
-            | Type::Intervallum(element, shape) => {
+            | Type::Sparse(element, shape)
+            | Type::Range(element, shape) => {
                 visit_type(types, *element, seen_types, seen_indices, output);
                 visit_index(types, *shape, seen_indices, output);
             }
@@ -1035,7 +1035,7 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
                             visit_type(types, *arg_ty, seen_types, seen_indices, output);
                         }
                         AppliedArg::Size(arg_index) => visit_index(types, *arg_index, seen_indices, output),
-                        AppliedArg::Via(_) => {}
+                        AppliedArg::Policy(_) => {}
                     }
                 }
             }
@@ -1056,7 +1056,7 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
             | Type::WitnessRangedInt { .. }
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. }
-            | Type::SizedInstans(_)
+            | Type::SizedInstant(_)
             | Type::Struct(_)
             | Type::Enum(_)
             | Type::Interface(_)

@@ -300,7 +300,7 @@ impl Validator<'_, '_> {
                 {
                     self.require_exact(
                         condition_ty,
-                        self.primitive(Primitive::Bivalens),
+                        self.primitive(Primitive::Bool),
                         terminator.span,
                         "branch condition is not bivalens",
                     );

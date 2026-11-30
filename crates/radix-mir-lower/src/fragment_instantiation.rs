@@ -756,7 +756,7 @@ impl<'a> InstantiationChecker<'a> {
             (Type::Tensor(_, expected_shape), Type::Tensor(_, actual_shape))
             | (Type::Vector(_, expected_shape), Type::Vector(_, actual_shape))
             | (Type::Matrix(_, expected_shape), Type::Matrix(_, actual_shape))
-            | (Type::Sparsa(_, expected_shape), Type::Sparsa(_, actual_shape)) => {
+            | (Type::Sparse(_, expected_shape), Type::Sparse(_, actual_shape)) => {
                 Some((*expected_shape, *actual_shape))
             }
             _ => None,
@@ -768,7 +768,7 @@ impl<'a> InstantiationChecker<'a> {
     fn needs_device_layout(&self, ty: MirType) -> bool {
         matches!(
             self.types.get(resolve_ty(self.types, ty.semantic_id())),
-            Type::Tensor(_, _) | Type::Vector(_, _) | Type::Matrix(_, _) | Type::Sparsa(_, _)
+            Type::Tensor(_, _) | Type::Vector(_, _) | Type::Matrix(_, _) | Type::Sparse(_, _)
         )
     }
 
@@ -834,7 +834,7 @@ fn is_callable_param(param: &radix_mir::MirParam) -> bool {
 fn throws_text(types: &TypeTable, function: &MirFunction) -> bool {
     function
         .error_ty
-        .is_some_and(|ty| matches!(types.get(ty.semantic_id()), Type::Primitive(Primitive::Textus)))
+        .is_some_and(|ty| matches!(types.get(ty.semantic_id()), Type::Primitive(Primitive::String)))
 }
 
 /// Inspect parameter, normal-return, and optional error types for remaining generic occurrences.
@@ -866,16 +866,16 @@ fn is_device_safe_type(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(resolve_ty(types, ty)) {
         // Exclude the listed host-oriented carriers. Other primitive variants pass this
         // outer-type check without a separate width or representation test.
-        Type::Primitive(Primitive::Textus | Primitive::Ascii | Primitive::Octeti | Primitive::Ignotum) => false,
+        Type::Primitive(Primitive::String | Primitive::Ascii | Primitive::Bytes | Primitive::Unknown) => false,
         Type::Primitive(_)
         | Type::SizedNumeric(_, _)
         | Type::Bits(_)
         | Type::ModularWord(_)
-        | Type::SizedInstans(_)
+        | Type::SizedInstant(_)
         | Type::Tensor(_, _)
         | Type::Vector(_, _)
         | Type::Matrix(_, _)
-        | Type::Sparsa(_, _)
+        | Type::Sparse(_, _)
         | Type::Atomic(_)
         | Type::Struct(_) => true,
         Type::Applied(inner, _) => is_device_safe_type(types, *inner),

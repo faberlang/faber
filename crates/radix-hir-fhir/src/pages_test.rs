@@ -46,9 +46,9 @@ fn page_param_constraint_round_trips_through_fhir() {
         type_params: vec![GenericParamDescriptor {
             domain: None,
             name: sym,
-            sort: GenericParamSort::Typus,
+            sort: GenericParamSort::Type,
             constraint: TypeParamConstraint::Page,
-            default: Some(radix_types::SemanticGenericParamDefault::Typus(p1)),
+            default: Some(radix_types::SemanticGenericParamDefault::Type(p1)),
         }],
         params: vec![],
         ret: param_ty,
@@ -69,7 +69,7 @@ fn page_param_constraint_round_trips_through_fhir() {
             name: sym,
             span: Span::default(),
             constraint: HirTypeParamConstraint::Page,
-            default: Some(radix_types::SemanticGenericParamDefault::Typus(p1)),
+            default: Some(radix_types::SemanticGenericParamDefault::Type(p1)),
         });
     } else {
         panic!("expected stub item 0 to be a function");

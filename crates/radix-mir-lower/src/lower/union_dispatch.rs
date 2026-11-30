@@ -129,7 +129,7 @@ impl FunctionBuilder<'_> {
         // A place, rather than a block-local value ID, carries each arm's result through the join.
         let destination = (!self.is_vacuum(result_ty)).then(|| MirPlace::temp(self.push_temp(result_ty, span)));
         let join_id = self.fresh_block(span);
-        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
         let last = members.len() - 1;
         let mut reaches_join = false;
         for (index, member) in members.iter().copied().enumerate() {
@@ -319,7 +319,7 @@ impl FunctionBuilder<'_> {
             return Some(Err(LoweringFailure));
         };
         let union_ty = MirType::semantic(object_ty);
-        let vacuum = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+        let vacuum = MirType::semantic(self.types.primitive(Primitive::Void));
         // Field stores are effects, not value-producing calls; a vacuum dispatch avoids allocating
         // a result slot that no arm needs while retaining the shared continuation.
         let name = *name;

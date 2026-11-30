@@ -33,7 +33,7 @@ impl Types {
 
     fn f32(&mut self) -> TypeId {
         self.table
-            .sized_numeric(Primitive::Fractus, NumericWidth::F32)
+            .sized_numeric(Primitive::Float, NumericWidth::F32)
     }
 
     fn sized(&mut self, prim: Primitive, width: NumericWidth) -> TypeId {
@@ -41,11 +41,11 @@ impl Types {
     }
 
     fn i32(&mut self) -> TypeId {
-        self.sized(Primitive::Numerus, NumericWidth::I32)
+        self.sized(Primitive::Int, NumericWidth::I32)
     }
 
     fn int(&self) -> TypeId {
-        self.table.primitive(Primitive::Numerus)
+        self.table.primitive(Primitive::Int)
     }
 
     fn vec(&mut self, element: TypeId, width: u64) -> TypeId {
@@ -121,14 +121,14 @@ fn mixed_scalar_and_vector_struct() {
 #[test]
 fn bounded_array_fields_pack_as_rows() {
     let mut t = Types::new();
-    let f16 = t.sized(Primitive::Fractus, NumericWidth::F16);
-    let i8 = t.sized(Primitive::Numerus, NumericWidth::I8);
+    let f16 = t.sized(Primitive::Float, NumericWidth::F16);
+    let i8 = t.sized(Primitive::Int, NumericWidth::I8);
     let first = t.bounded_array(i8, IndexExpr::Literal(32));
     let layout = resolve(&t, &[f16, first]).expect("Q8_0 row layout");
     assert_eq!(rows(&layout), vec![(0, 2, 2), (2, 32, 1)]);
     assert_eq!((layout.size, layout.align), (34, 2));
 
-    let u8 = t.sized(Primitive::Numerus, NumericWidth::U8);
+    let u8 = t.sized(Primitive::Int, NumericWidth::U8);
     let first = t.bounded_array(u8, IndexExpr::Literal(12));
     let second = t.bounded_array(u8, IndexExpr::Literal(128));
     let layout = resolve(&t, &[first, second]).expect("packed quantization rows");
@@ -136,7 +136,7 @@ fn bounded_array_fields_pack_as_rows() {
     assert_eq!((layout.size, layout.align), (140, 1));
 
     let f32 = t.f32();
-    let i16 = t.sized(Primitive::Numerus, NumericWidth::I16);
+    let i16 = t.sized(Primitive::Int, NumericWidth::I16);
     let third = t.bounded_array(i16, IndexExpr::Literal(3));
     let layout = resolve(&t, &[f32, third]).expect("aligned scalar tail");
     assert_eq!(rows(&layout), vec![(0, 4, 4), (4, 6, 2)]);
@@ -184,7 +184,7 @@ fn scalar_then_vec4_pads_to_16() {
 #[test]
 fn int_is_eight_byte_aligned_and_u32_is_four() {
     let mut t = Types::new();
-    let (f, u) = (t.f32(), t.sized(Primitive::Numerus, NumericWidth::U32));
+    let (f, u) = (t.f32(), t.sized(Primitive::Int, NumericWidth::U32));
     let layout = resolve(&t, &[f, t.int(), u]).expect("layout");
     assert_eq!(rows(&layout), vec![(0, 4, 4), (8, 8, 8), (16, 4, 4)]);
     assert_eq!((layout.size, layout.align), (24, 8));
@@ -327,19 +327,19 @@ fn declaration_order_not_symbol_order() {
 #[test]
 fn refuses_bool() {
     let t = Types::new();
-    let b = t.table.primitive(Primitive::Bivalens);
+    let b = t.table.primitive(Primitive::Bool);
     assert_eq!(refusal(&t, &[b]), StructLayoutRefusal::Bool);
 }
 
 #[test]
 fn narrow_scalars_pack_by_width() {
     let mut t = Types::new();
-    let i8 = t.sized(Primitive::Numerus, NumericWidth::I8);
-    let u8 = t.sized(Primitive::Numerus, NumericWidth::U8);
-    let i16 = t.sized(Primitive::Numerus, NumericWidth::I16);
-    let u16 = t.sized(Primitive::Numerus, NumericWidth::U16);
-    let f16 = t.sized(Primitive::Fractus, NumericWidth::F16);
-    let bf16 = t.sized(Primitive::Fractus, NumericWidth::BF16);
+    let i8 = t.sized(Primitive::Int, NumericWidth::I8);
+    let u8 = t.sized(Primitive::Int, NumericWidth::U8);
+    let i16 = t.sized(Primitive::Int, NumericWidth::I16);
+    let u16 = t.sized(Primitive::Int, NumericWidth::U16);
+    let f16 = t.sized(Primitive::Float, NumericWidth::F16);
+    let bf16 = t.sized(Primitive::Float, NumericWidth::BF16);
     let f32 = t.f32();
     let layout = resolve(&t, &[i8, u8, i16, u16, f16, bf16, f32]).expect("layout");
     assert_eq!(
@@ -360,8 +360,8 @@ fn narrow_scalars_pack_by_width() {
 #[test]
 fn refuses_f64() {
     let mut t = Types::new();
-    let sized = t.sized(Primitive::Fractus, NumericWidth::F64);
-    let bare = t.table.primitive(Primitive::Fractus);
+    let sized = t.sized(Primitive::Float, NumericWidth::F64);
+    let bare = t.table.primitive(Primitive::Float);
     assert_eq!(refusal(&t, &[sized]), StructLayoutRefusal::F64);
     assert_eq!(refusal(&t, &[bare]), StructLayoutRefusal::F64);
 }
@@ -370,7 +370,7 @@ fn refuses_f64() {
 fn nested_genus_layouts_are_recursive_and_keep_declaration_order() {
     let mut t = Types::new();
     let f32_ty = t.f32();
-    let i64_ty = t.sized(Primitive::Numerus, NumericWidth::I64);
+    let i64_ty = t.sized(Primitive::Int, NumericWidth::I64);
     let inner = t.table.intern(Type::Struct(DefId(8)));
     let middle = t.table.intern(Type::Struct(DefId(10)));
     let alias = t.table.intern(Type::Alias(DefId(9), inner));
@@ -514,8 +514,8 @@ fn refuses_sponte_and_nullable_fields() {
 #[test]
 fn refuses_text() {
     let t = Types::new();
-    let text = t.table.primitive(Primitive::Textus);
-    let littera = t.table.primitive(Primitive::Littera);
+    let text = t.table.primitive(Primitive::String);
+    let littera = t.table.primitive(Primitive::Char);
     assert_eq!(refusal(&t, &[text]), StructLayoutRefusal::Text);
     assert_eq!(refusal(&t, &[littera]), StructLayoutRefusal::Text);
 }
@@ -640,8 +640,8 @@ fn record_layout_is_lexical_and_interning_order_independent() {
     // level, so both resolve to identical offsets.
     let mut interner = Interner::new();
     let mut t = TypeTable::new();
-    let f = t.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let i = t.primitive(Primitive::Numerus);
+    let f = t.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let i = t.primitive(Primitive::Int);
     let first = record_of(&mut t, &mut interner, &[("a", i), ("b", f)]);
     let first = resolve_record(&t, &interner, first).expect("first layout");
     assert_eq!(rows(&first), vec![(0, 8, 8), (8, 4, 4)]);
@@ -649,8 +649,8 @@ fn record_layout_is_lexical_and_interning_order_independent() {
 
     let mut opposite = Interner::new();
     let mut other = TypeTable::new();
-    let f = other.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let i = other.primitive(Primitive::Numerus);
+    let f = other.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let i = other.primitive(Primitive::Int);
     let second = record_of(&mut other, &mut opposite, &[("b", f), ("a", i)]);
     let second = resolve_record(&other, &opposite, second).expect("second layout");
     assert_eq!(rows(&second), rows(&first));
@@ -665,8 +665,8 @@ fn nested_record_fields_carry_nested_size_and_alignment() {
     // the whole record is 24/8. The nested field is one Record-element row.
     let mut interner = Interner::new();
     let mut t = TypeTable::new();
-    let f = t.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let i = t.primitive(Primitive::Numerus);
+    let f = t.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let i = t.primitive(Primitive::Int);
     let inner = record_of(&mut t, &mut interner, &[("x", f), ("y", i)]);
     let inner_layout = resolve_record(&t, &interner, inner).expect("inner layout");
     assert_eq!(rows(&inner_layout), vec![(0, 4, 4), (8, 8, 8)]);
@@ -726,10 +726,10 @@ fn genus_record_field_inlines_the_record_layout() {
 fn record_leaves_keep_named_refusals() {
     let mut interner = Interner::new();
     let mut t = TypeTable::new();
-    let f = t.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let d = t.sized_numeric(Primitive::Fractus, NumericWidth::F64);
-    let b = t.primitive(Primitive::Bivalens);
-    let text = t.primitive(Primitive::Textus);
+    let f = t.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let d = t.sized_numeric(Primitive::Float, NumericWidth::F64);
+    let b = t.primitive(Primitive::Bool);
+    let text = t.primitive(Primitive::String);
     let dim = t.intern_index(IndexExpr::Literal(8));
     let shape = t.intern_index(IndexExpr::Tuple(vec![dim]));
     let tensor = t.tensor_with_shape(f, shape);
@@ -748,7 +748,7 @@ fn record_leaves_keep_named_refusals() {
 fn record_without_interner_is_refused_by_name() {
     let mut interner = Interner::new();
     let mut t = TypeTable::new();
-    let f = t.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f = t.sized_numeric(Primitive::Float, NumericWidth::F32);
     let record = record_of(&mut t, &mut interner, &[("x", f)]);
     let ctx = MirValidationContext::new(&t);
     assert_eq!(
@@ -761,7 +761,7 @@ fn record_without_interner_is_refused_by_name() {
 fn empty_and_schema_broken_records_are_refused() {
     let mut interner = Interner::new();
     let mut t = TypeTable::new();
-    let f = t.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f = t.sized_numeric(Primitive::Float, NumericWidth::F32);
     // A record with no fields has no layout.
     let empty = record_of(&mut t, &mut interner, &[]);
     assert_eq!(

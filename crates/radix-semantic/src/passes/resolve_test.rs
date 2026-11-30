@@ -428,7 +428,7 @@ fn resolves_type_alias_to_builtin() {
     let alias_sym = parsed.interner.intern("Numeri");
     let def_id = resolver.lookup(alias_sym).expect("alias def");
     let symbol = resolver.get_symbol(def_id).expect("alias symbol");
-    assert_eq!(symbol.ty, Some(types.primitive(Primitive::Numerus)));
+    assert_eq!(symbol.ty, Some(types.primitive(Primitive::Int)));
 }
 
 #[test]
@@ -690,7 +690,7 @@ fn imports_function_export_before_struct_alphabetically() {
             name: "Vector3".to_owned(),
             fields: vec![crate::file_interface::InterfaceStructField {
                 name: "x".to_owned(),
-                ty: InterfaceTypeSnapshot::Primitive(Primitive::Fractus),
+                ty: InterfaceTypeSnapshot::Primitive(Primitive::Float),
                 optional: false,
                 required: true,
                 default: None,
@@ -727,7 +727,7 @@ fn projects_localized_library_members_by_identity_and_rejects_unmapped_canonical
     let callable = || InterfaceCallable {
         type_params: Vec::new(),
         params: Vec::new(),
-        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Vacuum)),
+        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
         err: None,
         is_async: false,
         is_generator: false,
@@ -761,7 +761,7 @@ fn projects_localized_library_members_by_identity_and_rejects_unmapped_canonical
     });
     interface.insert(FileExport {
         name: "PI".to_owned(),
-        kind: FileExportKind::Const(InterfaceTypeSnapshot::Primitive(Primitive::Fractus), None),
+        kind: FileExportKind::Const(InterfaceTypeSnapshot::Primitive(Primitive::Float), None),
     });
 
     let pack = crate::locale::LocalePack::from_toml_str(
@@ -893,7 +893,7 @@ fn skipped_locale_members_keep_structured_provenance_and_sibling_exports() {
     let callable = || InterfaceCallable {
         type_params: Vec::new(),
         params: Vec::new(),
-        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Vacuum)),
+        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
         err: None,
         is_async: false,
         is_generator: false,
@@ -1064,7 +1064,7 @@ fn identity_row_library_members_resolve_under_strict_pack() {
     let callable = || InterfaceCallable {
         type_params: Vec::new(),
         params: Vec::new(),
-        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Vacuum)),
+        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
         err: None,
         is_async: false,
         is_generator: false,
@@ -1445,7 +1445,7 @@ fn type_alias_union_dedups_alias_with_peeled_target_member() {
     let symbol = resolver.get_symbol(def_id).expect("alias symbol");
     let alias_ty = symbol.ty.expect("alias type");
     assert!(
-        types.equals(alias_ty, types.primitive(Primitive::Numerus)),
+        types.equals(alias_ty, types.primitive(Primitive::Int)),
         "collapsed union must resolve to its single peeled member, got {:?}",
         types.get(alias_ty)
     );
@@ -1480,8 +1480,8 @@ fn type_alias_union_dedups_alias_even_when_not_typeid_adjacent() {
     let Type::Union(members) = types.get(alias_ty) else {
         panic!("expected union, got {:?}", types.get(alias_ty));
     };
-    let number = types.primitive(Primitive::Numerus);
-    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Int);
+    let text = types.primitive(Primitive::String);
     assert_eq!(
         members.len(),
         2,

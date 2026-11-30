@@ -68,7 +68,7 @@ fn root_metadata() -> MirDeviceFunctionMetadataMap {
 
 fn f32_types() -> (TypeTable, MirType) {
     let mut types = TypeTable::new();
-    let ty = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32));
+    let ty = types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32));
     (types, MirType::semantic(ty))
 }
 

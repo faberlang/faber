@@ -154,7 +154,7 @@ fn valor_origin(types: &radix_types::TypeTable, mut ty: TypeId) -> bool {
         ty = types.peel_access_marker(ty).1;
         match types.get(ty) {
             Type::Alias(_, inner) | Type::Option(inner) => ty = *inner,
-            Type::Primitive(Primitive::Valor) => return true,
+            Type::Primitive(Primitive::Value) => return true,
             _ => return false,
         }
     }
@@ -226,7 +226,7 @@ fn bytes_list_element(types: &radix_types::TypeTable, mut ty: TypeId) -> Option<
                 let elem = Elem::Bits(*width);
                 return Some((elem, usize::from(bits_width(*width) / 8)));
             }
-            Type::SizedNumeric(Primitive::Numerus, width) => {
+            Type::SizedNumeric(Primitive::Int, width) => {
                 let (width, bytes) = match width {
                     NumericWidth::U16 => (IntWidth::U16, 2),
                     NumericWidth::U32 => (IntWidth::U32, 4),
@@ -246,7 +246,7 @@ pub(crate) fn is_bounded_byte_list_type(types: &radix_types::TypeTable, mut ty: 
         ty = types.peel_access_marker(ty).1;
         match types.get(ty) {
             Type::Alias(_, inner) => ty = *inner,
-            Type::BoundedOcteti { .. } => return true,
+            Type::BoundedBytes { .. } => return true,
             _ => return false,
         }
     }
@@ -1964,7 +1964,7 @@ impl Emitter<'_> {
     fn text_capacity(&self, ty: TypeId) -> Option<u64> {
         match self.types.get(ty) {
             Type::Alias(_, inner) => self.text_capacity(*inner),
-            Type::BoundedTextus { capacity } | Type::BoundedAscii { capacity } => {
+            Type::BoundedString { capacity } | Type::BoundedAscii { capacity } => {
                 match self.types.get_index(*capacity) {
                     radix_types::IndexExpr::Literal(value) => Some(*value),
                     _ => None,

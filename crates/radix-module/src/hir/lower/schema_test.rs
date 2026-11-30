@@ -83,14 +83,14 @@ fn lowers_schema_with_ordered_d4_metadata() {
     assert_eq!(interner.resolve(id.name), "id");
     // Identity mapping: missing alias resolves the source to the public name.
     assert_eq!(interner.resolve(id.source), "id");
-    assert_eq!(types.get(id.ty), &Type::Primitive(Primitive::Numerus));
+    assert_eq!(types.get(id.ty), &Type::Primitive(Primitive::Int));
     assert!(!id.nullable);
     assert_eq!(id.order, 0);
 
     let nomen = &schema.columns[1];
     assert_eq!(interner.resolve(nomen.name), "nomen");
     assert_eq!(interner.resolve(nomen.source), "plenum");
-    assert_eq!(types.get(nomen.ty), &Type::Option(types.primitive(Primitive::Textus)));
+    assert_eq!(types.get(nomen.ty), &Type::Option(types.primitive(Primitive::String)));
     // `T ∪ nihil` in the type position derives nullability.
     assert!(nomen.nullable);
     assert_eq!(nomen.order, 1);
@@ -110,7 +110,7 @@ fn lowers_nullable_column_type_to_option() {
     let schema = schema_item(&lowered.hir);
     let nomen = &schema.columns[1];
     assert_eq!(interner.resolve(nomen.name), "nomen");
-    assert_eq!(types.get(nomen.ty), &Type::Option(types.primitive(Primitive::Textus)));
+    assert_eq!(types.get(nomen.ty), &Type::Option(types.primitive(Primitive::String)));
     assert!(nomen.nullable);
 }
 

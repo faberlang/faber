@@ -5,7 +5,7 @@ use radix_types::{FloatFormat, NumericWidth, Primitive, Type, TypeTable};
 #[test]
 fn complex_gate_admits_supported_targets_and_refuses_others() {
     let mut types = TypeTable::new();
-    let f32_ty = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32));
+    let f32_ty = types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32));
     types.complex(f32_ty);
 
     for admitted in [
@@ -57,7 +57,7 @@ fn complex_gate_formats_param_float_component_in_diagnostic() {
     let mut types = TypeTable::new();
     let e4m3 = FloatFormat::new(true, 4, 3).expect("e4m3");
     let elem = types.intern(Type::SizedNumeric(
-        Primitive::Fractus,
+        Primitive::Float,
         NumericWidth::FloatBits(e4m3),
     ));
     types.complex(elem);

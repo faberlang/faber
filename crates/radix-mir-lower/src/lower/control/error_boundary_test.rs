@@ -4,8 +4,8 @@ use radix_types::{Primitive, TypeTable};
 #[test]
 fn handler_union_refuses_member_but_accepts_union_payload() {
     let mut types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
-    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::String);
+    let number = types.primitive(Primitive::Int);
     let union = types.intern(Type::Union(vec![text, number]));
     let alias = types.intern(Type::Alias(radix_hir::DefId(42), union));
     let mut builder = FunctionBuilder::new(&types);
@@ -32,7 +32,7 @@ fn handler_union_refuses_member_but_accepts_union_payload() {
 #[test]
 fn handler_single_type_accepts_its_payload() {
     let types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let mut builder = FunctionBuilder::new(&types);
     let span = Span::default();
     let block = builder.fresh_block(span);

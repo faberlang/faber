@@ -20,15 +20,15 @@ fn tensor_shape_guard_before_nontext_try_call_ends_run_with_shape_failure() {
     use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeTable};
 
     let mut types = TypeTable::new();
-    let element = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let element = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let axis = types.intern_index(IndexExpr::Literal(2));
     let shape = types.intern_index(IndexExpr::Tuple(vec![axis]));
     let tensor = MirType::semantic(types.tensor_with_shape(element, shape));
-    let text_id = types.primitive(Primitive::Textus);
+    let text_id = types.primitive(Primitive::String);
     let mut fault_fields = FxHashMap::default();
     fault_fields.insert(Symbol(0), text_id);
     let fault = MirType::semantic(types.intern(Type::Record(fault_fields)));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let args = vec![
         MirOperand::Place(MirPlace::local(MirLocalId(0))),
         MirOperand::Place(MirPlace::local(MirLocalId(1))),

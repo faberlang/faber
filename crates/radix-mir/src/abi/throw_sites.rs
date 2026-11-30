@@ -68,7 +68,7 @@ pub fn throw_sites(function: &MirFunction, types: &TypeTable) -> Option<Vec<Thro
     let error_ty = function.error_ty?;
     if !matches!(
         types.get(error_ty.semantic_id()),
-        Type::Primitive(Primitive::Textus)
+        Type::Primitive(Primitive::String)
     ) {
         return None;
     }

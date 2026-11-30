@@ -250,7 +250,7 @@ impl TypeChecker<'_> {
                 _ => self.search_children(
                     args.iter().filter_map(|arg| match arg {
                         AppliedArg::Type(inner) => Some(*inner),
-                        AppliedArg::Size(_) | AppliedArg::Via(_) => None,
+                        AppliedArg::Size(_) | AppliedArg::Policy(_) => None,
                     }),
                     &path,
                     seen,
@@ -311,7 +311,7 @@ impl TypeChecker<'_> {
                     AppliedArg::Size(witness) => {
                         shape_variables.insert(*parameter, *witness);
                     }
-                    AppliedArg::Via(_) => {}
+                    AppliedArg::Policy(_) => {}
                 }
             }
         }
@@ -374,7 +374,7 @@ impl TypeChecker<'_> {
                     AppliedArg::Size(witness) => {
                         shape_variables.insert(*parameter, *witness);
                     }
-                    AppliedArg::Via(_) => {}
+                    AppliedArg::Policy(_) => {}
                 }
             }
         }
@@ -505,7 +505,7 @@ fn collect_member_children(ty: &Type, out: &mut Vec<TypeId>) {
         | Type::Queue(inner)
         | Type::Stack(inner)
         | Type::Set(inner)
-        | Type::Promissum(inner)
+        | Type::Promise(inner)
         | Type::Cursor(inner)
         | Type::Option(inner)
         | Type::Ref(_, inner)
@@ -516,7 +516,7 @@ fn collect_member_children(ty: &Type, out: &mut Vec<TypeId>) {
         | Type::BoundedStack { element, .. } => out.push(*element),
         Type::Map(key, value)
         | Type::Ledger(key, value)
-        | Type::PromissumFailable(key, value)
+        | Type::PromiseFailable(key, value)
         | Type::AsyncCursor(key, value) => {
             out.push(*key);
             out.push(*value);
@@ -525,7 +525,7 @@ fn collect_member_children(ty: &Type, out: &mut Vec<TypeId>) {
         Type::Applied(_, args) => {
             out.extend(args.iter().filter_map(|arg| match arg {
                 AppliedArg::Type(inner) => Some(*inner),
-                AppliedArg::Size(_) | AppliedArg::Via(_) => None,
+                AppliedArg::Size(_) | AppliedArg::Policy(_) => None,
             }));
         }
         _ => {}

@@ -106,12 +106,12 @@ impl Fold<'_> {
             InsereSource::Rejected(rejection) => return Err(rejection.issue()),
         };
         match primitive {
-            Some(Primitive::Textus) => {
+            Some(Primitive::String) => {
                 let text = std::str::from_utf8(bytes).map_err(|_| ISSUE_INVALID_UTF8)?;
                 let payload = self.interner.intern(&textus_literal_payload(text));
                 Ok(HirLiteral::String(payload))
             }
-            Some(Primitive::Octeti) => {
+            Some(Primitive::Bytes) => {
                 let payload = self.interner.intern(&octeti_literal_payload(bytes));
                 Ok(HirLiteral::Octeti(payload))
             }
@@ -136,7 +136,7 @@ impl Fold<'_> {
                         Type::Bits(radix_types::BitsWidth::B8)
                     ) =>
                 {
-                    return Some(Primitive::Octeti);
+                    return Some(Primitive::Bytes);
                 }
                 _ => return None,
             }

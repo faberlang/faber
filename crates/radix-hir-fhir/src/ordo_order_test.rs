@@ -46,7 +46,7 @@ fn ordo_comparison_artifact() -> HirArtifact {
     let mut interner = Interner::new();
     let mut types = TypeTable::new();
     let status = types.intern(Type::Enum(ENUM_DEF));
-    let bivalens = types.primitive(radix_types::Primitive::Bivalens);
+    let bivalens = types.primitive(radix_types::Primitive::Bool);
 
     let hir_enum = HirEnum {
         name: interner.intern("Status"),

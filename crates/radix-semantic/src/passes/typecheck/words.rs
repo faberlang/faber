@@ -184,16 +184,16 @@ impl TypeChecker<'_> {
             Type::Bits(BitsWidth::B32) => Some(WordsScalarKind::Word32),
             Type::Bits(BitsWidth::B64) => Some(WordsScalarKind::Word64),
             Type::Bits(BitsWidth::B8 | BitsWidth::B16) => Some(WordsScalarKind::Unsupported),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32 | NumericWidth::U32)
-            | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => {
+            Type::SizedNumeric(Primitive::Int, NumericWidth::I32 | NumericWidth::U32)
+            | Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => {
                 Some(WordsScalarKind::Word32)
             }
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64 | NumericWidth::U64)
-            | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => {
+            Type::SizedNumeric(Primitive::Int, NumericWidth::I64 | NumericWidth::U64)
+            | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => {
                 Some(WordsScalarKind::Word64)
             }
             Type::SizedNumeric(..)
-            | Type::Primitive(Primitive::Numerus | Primitive::Fractus)
+            | Type::Primitive(Primitive::Int | Primitive::Float)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
@@ -289,7 +289,7 @@ impl TypeChecker<'_> {
         let resolved = self.resolve_inferred_type(ty);
         let (_, peeled) = self.types.peel_access_marker(resolved);
         match self.types.get(peeled) {
-            Type::Primitive(Primitive::Octeti) => true,
+            Type::Primitive(Primitive::Bytes) => true,
             Type::Array(elem) => self.bits_width_of(*elem) == Some(BitsWidth::B8),
             _ => false,
         }
@@ -299,7 +299,7 @@ impl TypeChecker<'_> {
         let resolved = self.resolve_inferred_type(ty);
         let (_, peeled) = self.types.peel_access_marker(resolved);
         match self.types.get(peeled) {
-            Type::BoundedOcteti { capacity } => Some(*capacity),
+            Type::BoundedBytes { capacity } => Some(*capacity),
             Type::BoundedArray { element, capacity }
                 if self.bits_width_of(*element) == Some(BitsWidth::B8) =>
             {
@@ -493,7 +493,7 @@ impl TypeChecker<'_> {
         let peer_resolved = self.resolve_inferred_type(peer);
         let (_, peer_peeled) = self.types.peel_access_marker(peer_resolved);
         match self.types.get(peer_peeled).clone() {
-            Type::Primitive(Primitive::Textus) if !from_words => {
+            Type::Primitive(Primitive::String) if !from_words => {
                 if !self.check_words_via_hex(params, span) {
                     return Some(self.error_type);
                 }

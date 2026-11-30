@@ -9,7 +9,7 @@ const VALUE_NAME: Symbol = Symbol(2);
 #[test]
 fn closure_environment_captures_runtime_size_carried_by_generic_value() {
     let mut types = TypeTable::new();
-    let scalar = types.primitive(Primitive::Numerus);
+    let scalar = types.primitive(Primitive::Int);
     let structure = types.intern(Type::Struct(DefId(90)));
     let runtime_size = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(SIZE_BINDING)));
     let value_ty = types.intern(Type::Applied(structure, vec![AppliedArg::Size(runtime_size)]));
@@ -87,7 +87,7 @@ fn closure_environment_captures_runtime_size_carried_by_generic_value() {
 #[test]
 fn runtime_scalar_size_in_tensor_shape_is_found_for_closure_capture() {
     let mut types = TypeTable::new();
-    let scalar = types.primitive(Primitive::Fractus);
+    let scalar = types.primitive(Primitive::Float);
     let shape = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(SIZE_BINDING)));
     let tensor = types.intern(Type::Tensor(scalar, shape));
     let bindings = runtime_scalar_bindings_in_type(&types, tensor);

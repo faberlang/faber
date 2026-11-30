@@ -167,7 +167,7 @@ fn optional_chain_method_wraps_result_once_and_annotates_callee() {
     let receiver_def = DefId(11);
 
     let mut types = TypeTable::new();
-    let num_ty = types.primitive(Primitive::Numerus);
+    let num_ty = types.primitive(Primitive::Int);
     let opt_num_ty = types.option(num_ty);
     let struct_ty = types.intern(Type::Struct(struct_def));
     let opt_struct_ty = types.option(struct_ty);
@@ -231,7 +231,7 @@ fn optional_chain_unavailable_method_rejects_and_checks_args() {
     let receiver_def = DefId(11);
 
     let mut types = TypeTable::new();
-    let num_ty = types.primitive(Primitive::Numerus);
+    let num_ty = types.primitive(Primitive::Int);
     let struct_ty = types.intern(Type::Struct(struct_def));
     let opt_struct_ty = types.option(struct_ty);
 
@@ -297,8 +297,8 @@ fn gpu_builtin_returns_declared_signature_or_u32_fallback_in_device_function() {
     let fallback_def = DefId(21);
 
     let mut types = TypeTable::new();
-    let u32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
-    let u64_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U64);
+    let u32_ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
+    let u64_ty = types.sized_numeric(Primitive::Int, NumericWidth::U64);
     let declared_fn_ty = types.intern(Type::Func(simple_sig(Vec::new(), u64_ty)));
 
     let mut resolver = Resolver::new();
@@ -334,7 +334,7 @@ fn gpu_builtin_returns_declared_signature_or_u32_fallback_in_device_function() {
 fn gpu_builtin_rejects_type_args_value_args_and_host_context_in_order() {
     let builtin_def = DefId(22);
     let mut types = TypeTable::new();
-    let num_ty = types.primitive(Primitive::Numerus);
+    let num_ty = types.primitive(Primitive::Int);
 
     let mut resolver = Resolver::new();
     resolver.register_gpu_builtin(builtin_def, MirKernelBuiltin::GlobalInvocationX);
@@ -362,7 +362,7 @@ fn gpu_builtin_rejects_type_args_value_args_and_host_context_in_order() {
 fn unavailable_path_rejects_and_checks_args() {
     let fn_def = DefId(30);
     let mut types = TypeTable::new();
-    let num_ty = types.primitive(Primitive::Numerus);
+    let num_ty = types.primitive(Primitive::Int);
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     checker
@@ -393,8 +393,8 @@ fn direct_function_call_checks_with_and_without_symbol_metadata() {
     let fn_sym = interner.intern("add_one");
 
     let mut types = TypeTable::new();
-    let num_ty = types.primitive(Primitive::Numerus);
-    let bool_ty = types.primitive(Primitive::Bivalens);
+    let num_ty = types.primitive(Primitive::Int);
+    let bool_ty = types.primitive(Primitive::Bool);
 
     let mut resolver = Resolver::new();
     resolver.register_unbound_symbol(crate::Symbol {
@@ -440,7 +440,7 @@ fn variant_constructor_generic_substitutes_witnesses_and_checks_positional_args(
 
     let mut types = TypeTable::new();
     let t_param = types.intern(Type::Param(t_sym));
-    let num_ty = types.primitive(Primitive::Numerus);
+    let num_ty = types.primitive(Primitive::Int);
     let enum_base = types.intern(Type::Enum(enum_def));
     let expected_applied = types.intern(Type::Applied(enum_base, vec![AppliedArg::Type(num_ty)]));
 
@@ -482,7 +482,7 @@ fn variant_constructor_non_generic_rejects_type_args_and_wrong_arity() {
     let field_sym = interner.intern("x");
 
     let mut types = TypeTable::new();
-    let num_ty = types.primitive(Primitive::Numerus);
+    let num_ty = types.primitive(Primitive::Int);
     let enum_ty = types.intern(Type::Enum(enum_def));
 
     let resolver = Resolver::new();
@@ -512,8 +512,8 @@ fn variant_constructor_named_args_validates_fields_and_errors() {
     let bogus_sym = interner.intern("bogus");
 
     let mut types = TypeTable::new();
-    let num_ty = types.primitive(Primitive::Numerus);
-    let bool_ty = types.primitive(Primitive::Bivalens);
+    let num_ty = types.primitive(Primitive::Int);
+    let bool_ty = types.primitive(Primitive::Bool);
     let enum_ty = types.intern(Type::Enum(enum_def));
 
     let resolver = Resolver::new();
@@ -618,9 +618,9 @@ fn general_callee_dispatches_function_inferred_dynamic_and_non_callable() {
     let dyn_val_def = DefId(82);
 
     let mut types = TypeTable::new();
-    let num_ty = types.primitive(Primitive::Numerus);
-    let bool_ty = types.primitive(Primitive::Bivalens);
-    let ignotum_ty = types.primitive(Primitive::Ignotum);
+    let num_ty = types.primitive(Primitive::Int);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let ignotum_ty = types.primitive(Primitive::Unknown);
     let fn_ty = types.intern(Type::Func(simple_sig(vec![num_ty], bool_ty)));
     let infer_ty = types.intern(Type::Infer(InferVar(0)));
 

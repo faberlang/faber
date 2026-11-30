@@ -105,7 +105,7 @@ impl FunctionBuilder<'_> {
         let span = expr.span;
         let frame = PowFrame {
             ty,
-            bool_ty: MirType::semantic(self.types.primitive(Primitive::Bivalens)),
+            bool_ty: MirType::semantic(self.types.primitive(Primitive::Bool)),
             span,
             result: self.push_temp(ty, span),
             join: self.fresh_block(span),
@@ -324,7 +324,7 @@ impl FunctionBuilder<'_> {
         // only ordinary host functions widen narrow transcendental powers to binary64.
         let widened = self.device.role.is_none() && self.pow_uses_narrow_float(ty);
         let calculation_ty = if widened {
-            MirType::semantic(self.types.primitive(Primitive::Fractus))
+            MirType::semantic(self.types.primitive(Primitive::Float))
         } else {
             ty
         };
@@ -388,7 +388,7 @@ impl FunctionBuilder<'_> {
     fn pow_uses_narrow_float(&self, ty: MirType) -> bool {
         matches!(
             self.normalized_type(ty.semantic_id()),
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32)
+            Type::SizedNumeric(Primitive::Float, NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32)
                 | Type::PolicyFloat(_, NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32)
                 | Type::RangedFloat { width: NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32, .. }
         )

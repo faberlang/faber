@@ -61,10 +61,10 @@ fn tensor_type(types: &mut TypeTable, element: radix_types::TypeId, extent: u64)
 /// A validated rank-one kernel matching `reduce via argmax/argmin ... coalesce 0`.
 fn arg_extremum_jit(op: radix_mir::MirReduceOp) -> LaneKernelJit {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let int_ty = types.primitive(Primitive::Numerus);
-    let void_ty = types.primitive(Primitive::Vacuum);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let int_ty = types.primitive(Primitive::Int);
+    let void_ty = types.primitive(Primitive::Void);
     let source_ty = tensor_type(&mut types, f32_ty, 8);
     let output_ty = tensor_type(&mut types, i32_ty, 1);
     let (float, int, index_ty, void) = (

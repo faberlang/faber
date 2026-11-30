@@ -4,13 +4,16 @@ use radix_types::{GenericPolicyArg, IndexExpr, Primitive};
 #[test]
 fn non_type_application_arguments_are_unsafe() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let size = types.intern_index(IndexExpr::Literal(3));
     let arguments = [
         (AppliedArg::Type(number), false),
         (AppliedArg::Size(size), true),
-        (AppliedArg::Via(GenericPolicyArg::Policy(Symbol(0))), true),
-        (AppliedArg::Via(GenericPolicyArg::Param(Symbol(1))), true),
+        (
+            AppliedArg::Policy(GenericPolicyArg::Policy(Symbol(0))),
+            true,
+        ),
+        (AppliedArg::Policy(GenericPolicyArg::Param(Symbol(1))), true),
     ];
     for (argument, expected) in arguments {
         let application = types.intern(Type::Applied(number, vec![argument]));
@@ -28,15 +31,15 @@ fn non_type_application_arguments_are_unsafe() {
 #[test]
 fn unsafe_argument_refuses_policy_arguments() {
     let mut types = TypeTable::new();
-    let base = types.primitive(Primitive::Numerus);
+    let base = types.primitive(Primitive::Int);
     let concrete = types.intern(Type::Applied(base, vec![AppliedArg::Type(base)]));
     let policy = types.intern(Type::Applied(
         base,
-        vec![AppliedArg::Via(GenericPolicyArg::Policy(Symbol(0)))],
+        vec![AppliedArg::Policy(GenericPolicyArg::Policy(Symbol(0)))],
     ));
     let forwarded = types.intern(Type::Applied(
         base,
-        vec![AppliedArg::Via(GenericPolicyArg::Param(Symbol(0)))],
+        vec![AppliedArg::Policy(GenericPolicyArg::Param(Symbol(0)))],
     ));
     let bases = FxHashMap::default();
     let collected = FxHashMap::default();
@@ -69,8 +72,11 @@ fn policy_and_size_arguments_are_unsafe_for_instance_layouts() {
     let args = [
         (AppliedArg::Type(leaf), false),
         (AppliedArg::Size(size), true),
-        (AppliedArg::Via(GenericPolicyArg::Policy(Symbol(1))), true),
-        (AppliedArg::Via(GenericPolicyArg::Param(Symbol(1))), true),
+        (
+            AppliedArg::Policy(GenericPolicyArg::Policy(Symbol(1))),
+            true,
+        ),
+        (AppliedArg::Policy(GenericPolicyArg::Param(Symbol(1))), true),
     ];
     for (arg, expected) in args {
         let applied = types.intern(Type::Applied(base, vec![arg]));
@@ -82,7 +88,7 @@ fn policy_and_size_arguments_are_unsafe_for_instance_layouts() {
     generic_bases.insert(DefId(1), vec![Symbol(1)]);
     let policy = types.intern(Type::Applied(
         base,
-        vec![AppliedArg::Via(GenericPolicyArg::Policy(Symbol(1)))],
+        vec![AppliedArg::Policy(GenericPolicyArg::Policy(Symbol(1)))],
     ));
     assert!(unsafe_argument(
         &types,
@@ -95,10 +101,10 @@ fn policy_and_size_arguments_are_unsafe_for_instance_layouts() {
 #[test]
 fn policy_arguments_are_not_safe_c_instances() {
     let mut types = TypeTable::new();
-    let base = types.intern(Type::Primitive(Primitive::Numerus));
+    let base = types.intern(Type::Primitive(Primitive::Int));
     let policy = types.intern(Type::Applied(
         base,
-        vec![AppliedArg::Via(GenericPolicyArg::Policy(Symbol(1)))],
+        vec![AppliedArg::Policy(GenericPolicyArg::Policy(Symbol(1)))],
     ));
     let ordinary = types.intern(Type::Applied(base, vec![AppliedArg::Type(base)]));
     let bases = FxHashMap::default();

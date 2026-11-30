@@ -37,7 +37,7 @@ fn tensor_parameter_function(tensor_ty: TypeId) -> MirFunction {
 #[test]
 fn shape_size_reads_runtime_formal_axes_and_checks_affine_division() {
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Fractus);
+    let element = types.primitive(Primitive::Float);
     let runtime_axis =
         types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
             parameter: 0,
@@ -91,7 +91,7 @@ fn shape_size_reads_runtime_formal_axes_and_checks_affine_division() {
 #[test]
 fn shape_size_rejects_non_integral_runtime_dimension_division() {
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Fractus);
+    let element = types.primitive(Primitive::Float);
     let runtime_axis =
         types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
             parameter: 0,

@@ -87,7 +87,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         }
         Some(match self.types.get(ty) {
             Type::Bits(width) => Cell::Raw(width.bits()),
-            Type::SizedNumeric(Primitive::Numerus, width) => match width {
+            Type::SizedNumeric(Primitive::Int, width) => match width {
                 NumericWidth::U8 => Cell::Unsigned(8),
                 NumericWidth::U16 => Cell::Unsigned(16),
                 NumericWidth::U32 => Cell::Unsigned(32),
@@ -98,7 +98,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                 NumericWidth::I64 => Cell::Signed(64),
                 _ => return None,
             },
-            Type::SizedNumeric(Primitive::Fractus, width) => match width {
+            Type::SizedNumeric(Primitive::Float, width) => match width {
                 NumericWidth::F16 | NumericWidth::BF16 => Cell::Float(*width, 16),
                 NumericWidth::F32 => Cell::Float(*width, 32),
                 NumericWidth::F64 => Cell::Float(*width, 64),
@@ -138,13 +138,13 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     ) -> Option<Result<Value, RunnerError>> {
         let to = match target {
             Type::Array(element) => self.bits_list_cell(*element)?,
-            Type::Primitive(Primitive::Octeti) => Cell::Raw(8),
+            Type::Primitive(Primitive::Bytes) => Cell::Raw(8),
             _ => return None,
         };
         let source = self.types.get(self.resolve_conversion_target(source_ty));
         let from = match source {
             Type::Array(element) => self.bits_list_cell(*element)?,
-            Type::Primitive(Primitive::Octeti) => Cell::Raw(8),
+            Type::Primitive(Primitive::Bytes) => Cell::Raw(8),
             _ => return None,
         };
         let raw = |cell: Cell| matches!(cell, Cell::Raw(_));
@@ -157,7 +157,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         // Flatten once so a target group may straddle source cells without losing byte order.
         let (from_bytes, to_bytes) = ((from.bits() / 8) as usize, (to.bits() / 8) as usize);
         let bytes = match value {
-            Value::Octeti(bytes) if matches!(source, Type::Primitive(Primitive::Octeti)) => {
+            Value::Octeti(bytes) if matches!(source, Type::Primitive(Primitive::Bytes)) => {
                 bytes.clone()
             }
             Value::Array(cell) => {
@@ -182,7 +182,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             }
             _ => return None,
         };
-        if matches!(target, Type::Primitive(Primitive::Octeti)) {
+        if matches!(target, Type::Primitive(Primitive::Bytes)) {
             return Some(Ok(Value::Octeti(bytes)));
         }
         // Require whole groups before decoding: otherwise chunks_exact would silently discard

@@ -126,7 +126,7 @@ fn lockstep_reduction(ys_init: Option<HirExpression>, integer: radix_types::Type
 #[test]
 fn lockstep_binder_read_in_body_is_assigned_and_extra_source_counts_as_a_read() {
     let types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     let interner = Interner::new();
     // The second source is never assigned: reading it at the reduction head is the
     // one use-before-init, so the lockstep source counts as a read.

@@ -22,13 +22,13 @@ enum IntFamily {
 impl IntFamily {
     fn from_type(ty: &Type) -> Option<Self> {
         match ty {
-            Type::Primitive(Primitive::Numerus) | Type::RangedInt { .. } | Type::WitnessRangedInt { .. } => {
+            Type::Primitive(Primitive::Int) | Type::RangedInt { .. } | Type::WitnessRangedInt { .. } => {
                 Some(Self::Signed { bits: 64, min: i64::MIN, max: i64::MAX })
             }
             // Exact narrow integers and saturating words compute in the 64-bit
             // exact carrier; the store checks or saturates the destination slot.
             Type::SizedNumeric(
-                Primitive::Numerus,
+                Primitive::Int,
                 NumericWidth::I8
                 | NumericWidth::I16
                 | NumericWidth::I32
@@ -50,10 +50,10 @@ impl IntFamily {
                 | NumericWidth::SignedBits(_)
                 | NumericWidth::UnsignedBits(_),
             ) => Some(Self::Signed { bits: 64, min: i64::MIN, max: i64::MAX }),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64) | Type::SaturatingWord(NumericWidth::U64) => {
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U64) | Type::SaturatingWord(NumericWidth::U64) => {
                 Some(Self::Unsigned { bits: 64, max: u64::MAX })
             }
-            Type::SizedNumeric(Primitive::Numerus, _) | Type::SaturatingWord(_) => None,
+            Type::SizedNumeric(Primitive::Int, _) | Type::SaturatingWord(_) => None,
             _ => None,
         }
     }
@@ -78,8 +78,8 @@ impl IntFamily {
 /// own signedness. Non-integer families return false.
 fn integer_type_can_be_negative(ty: &Type) -> bool {
     match ty {
-        Type::Primitive(Primitive::Numerus) => true,
-        Type::SizedNumeric(Primitive::Numerus, width) => {
+        Type::Primitive(Primitive::Int) => true,
+        Type::SizedNumeric(Primitive::Int, width) => {
             matches!(
                 width,
                 NumericWidth::I8 | NumericWidth::I16 | NumericWidth::I32 | NumericWidth::I64
@@ -96,7 +96,7 @@ fn integer_type_is_unsigned(ty: &Type) -> bool {
     matches!(
         ty,
         Type::SizedNumeric(
-            Primitive::Numerus,
+            Primitive::Int,
             NumericWidth::U8 | NumericWidth::U16 | NumericWidth::U32 | NumericWidth::U64
         )
     )
@@ -192,14 +192,14 @@ impl FunctionBuilder<'_> {
             match self.normalized_type(payload_ty) {
                 Type::ModularWord(_)
                 | Type::SaturatingWord(NumericWidth::U64)
-                | Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64) => place_ty,
-                _ => MirType::semantic(self.types.primitive(Primitive::Numerus)),
+                | Type::SizedNumeric(Primitive::Int, NumericWidth::U64) => place_ty,
+                _ => MirType::semantic(self.types.primitive(Primitive::Int)),
             }
         } else {
             self.expr_ty(expr)?
         };
         let arg_ty = self.expr_ty(&arg.expr)?;
-        let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+        let textus = MirType::semantic(self.types.primitive(Primitive::String));
         if in_place {
             let place = self.lower_projectable_place(receiver)?;
             let lhs = MirOperand::Place(place.clone());
@@ -233,8 +233,8 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         match self.normalized_type(receiver_ty) {
-            Type::Primitive(Primitive::Numerus)
-            | Type::SizedNumeric(Primitive::Numerus, _)
+            Type::Primitive(Primitive::Int)
+            | Type::SizedNumeric(Primitive::Int, _)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
@@ -247,7 +247,7 @@ impl FunctionBuilder<'_> {
                     return None;
                 };
                 let decimal = self.is_decimal_receiver(receiver_ty);
-                let numerus_ty = MirType::semantic(self.types.primitive(Primitive::Numerus));
+                let numerus_ty = MirType::semantic(self.types.primitive(Primitive::Int));
                 let base = self.lower_call_arg_value(receiver)?;
                 let argument = self.lower_call_arg_value(&arg.expr)?;
                 let argument_ty = self.expr_ty(&arg.expr)?;
@@ -294,7 +294,7 @@ impl FunctionBuilder<'_> {
                     helper_arg_ty,
                     expr.span,
                 ));
-                let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+                let textus = MirType::semantic(self.types.primitive(Primitive::String));
                 let helper = self.push_scalar_arith_helper(
                     ScalarArithOp::Pow,
                     helper_receiver_ty,
@@ -312,8 +312,8 @@ impl FunctionBuilder<'_> {
                     expr.span,
                 ))
             }
-            Type::Primitive(Primitive::Fractus)
-            | Type::SizedNumeric(Primitive::Fractus, _)
+            Type::Primitive(Primitive::Float)
+            | Type::SizedNumeric(Primitive::Float, _)
             // A policy float cell reads as an ordinary float of its width; the
             // power loop computes at the result carrier like any other math.
             | Type::PolicyFloat(_, _)
@@ -340,7 +340,7 @@ impl FunctionBuilder<'_> {
             return None;
         };
         let decimal = self.is_decimal_receiver(receiver_ty);
-        let numerus_ty = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let numerus_ty = MirType::semantic(self.types.primitive(Primitive::Int));
         let base = self.lower_expr_value(receiver)?;
         let argument = self.lower_expr_value(&arg.expr)?;
         let argument_ty = self.expr_ty(&arg.expr)?;
@@ -464,7 +464,7 @@ impl FunctionBuilder<'_> {
     pub(super) fn is_decimal_receiver(&self, receiver_ty: TypeId) -> bool {
         matches!(
             self.normalized_type(receiver_ty),
-            Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal()
+            Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
         )
     }
 
@@ -503,7 +503,7 @@ impl FunctionBuilder<'_> {
         ty: MirType,
         span: Span,
     ) -> MirBlockId {
-        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
         let loop_check = self.fresh_block(span);
         let body = self.fresh_block(span);
         let multiply = self.fresh_block(span);
@@ -584,7 +584,7 @@ impl FunctionBuilder<'_> {
     /// Branch nonnegative exponents to `proceed`; negative counts return on the error channel when
     /// `self.signature.error_ty` is set, or panic otherwise.
     pub(super) fn trap_negative_potentia_exponent(&mut self, exponent: &MirPlace, proceed: MirBlockId, span: Span) {
-        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
         let negative = self.binary_temp(
             MirBinOp::Lt,
             MirOperand::Place(exponent.clone()),
@@ -603,7 +603,7 @@ impl FunctionBuilder<'_> {
             self.terminate_current(MirTerminatorKind::ReturnError(message), span);
             return;
         }
-        let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
+        let numquam = MirType::semantic(self.types.primitive(Primitive::Never));
         self.append_stmt(MirStatement {
             kind: MirStatementKind::RuntimeCall {
                 destination: None,
@@ -626,7 +626,7 @@ impl FunctionBuilder<'_> {
         let Some(family) = int_family else {
             return self.binary_temp(MirBinOp::Mul, a, b, ty, span);
         };
-        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
         let overflow_msg = MirOperand::Constant(MirConstant::String(self.context.diagnostics.numerus_overflow));
         let ok_block = self.fresh_block(span);
         let err_block = self.fresh_block(span);
@@ -891,7 +891,7 @@ impl FunctionBuilder<'_> {
                 let base_place = MirPlace::local(base_local);
                 let exp_place = MirPlace::local(exp_local);
                 let decimal = nested.is_decimal_receiver(receiver_ty.semantic_id());
-                let numerus_ty = MirType::semantic(nested.types.primitive(Primitive::Numerus));
+                let numerus_ty = MirType::semantic(nested.types.primitive(Primitive::Int));
                 let acc_start = if decimal {
                     nested.lower_decimal_one(return_ty, numerus_ty, span)
                 } else {
@@ -928,12 +928,12 @@ impl FunctionBuilder<'_> {
         return_ty: MirType,
         span: Span,
     ) {
-        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
         let normalized = self.normalized_type(receiver_ty.semantic_id()).clone();
         let mir_op = if is_mod { MirBinOp::Mod } else { MirBinOp::Div };
         let (zero_const, div_err_sym) = match &normalized {
-            Type::Primitive(Primitive::Fractus)
-            | Type::SizedNumeric(Primitive::Fractus, _)
+            Type::Primitive(Primitive::Float)
+            | Type::SizedNumeric(Primitive::Float, _)
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. } => (
                 MirOperand::Constant(MirConstant::Float(0.0)),
@@ -1009,7 +1009,7 @@ impl FunctionBuilder<'_> {
         return_ty: MirType,
         span: Span,
     ) {
-        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
         let normalized = self.normalized_type(receiver_ty.semantic_id()).clone();
         let mir_op = if is_shr { MirBinOp::Shr } else { MirBinOp::Shl };
 

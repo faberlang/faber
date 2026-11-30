@@ -27,7 +27,7 @@ fn provider_route_symbols_keep_their_text_after_module_merge() {
             name,
         }),
         args: vec![],
-        return_ty: MirType::semantic(types.primitive(Primitive::Numerus)),
+        return_ty: MirType::semantic(types.primitive(Primitive::Int)),
     };
     remap_runtime_call_text_symbols(&mut call, &source, &mut target);
     let MirIntrinsic::Provider(provider) = call.intrinsic else {
@@ -71,7 +71,7 @@ fn reduction_declaration_symbols_keep_their_text_after_module_merge() {
                     call: MirRuntimeCall {
                         intrinsic: MirIntrinsic::FormatString { template },
                         args: vec![],
-                        return_ty: MirType::semantic(types.primitive(Primitive::Textus)),
+                        return_ty: MirType::semantic(types.primitive(Primitive::String)),
                     },
                 },
                 span: Span::default(),
@@ -80,7 +80,7 @@ fn reduction_declaration_symbols_keep_their_text_after_module_merge() {
             term_result: MirLocalId(2),
         }),
         args: vec![],
-        return_ty: MirType::semantic(types.primitive(Primitive::Numerus)),
+        return_ty: MirType::semantic(types.primitive(Primitive::Int)),
     };
     remap_runtime_call_text_symbols(&mut call, &source, &mut target);
     let MirIntrinsic::FilumReduce(reduction) = call.intrinsic else {
@@ -127,7 +127,7 @@ fn shape_check_size_binding_field_symbols_keep_their_text_after_module_merge() {
             }],
         }),
         args: vec![],
-        return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+        return_ty: MirType::semantic(types.primitive(Primitive::Void)),
     };
 
     remap_runtime_call_text_symbols(&mut call, &source, &mut target);

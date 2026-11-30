@@ -21,7 +21,7 @@ fn call_default_has_the_success_type() {
     };
     assert!(matches!(
         result.types.get(local_ty),
-        Type::Primitive(Primitive::Numerus)
+        Type::Primitive(Primitive::Int)
     ));
 }
 

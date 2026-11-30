@@ -4886,7 +4886,7 @@ impl Parser {
             .is_some_and(|key| {
                 radix_types::BuiltinTypeHead::from_canonical_name(key)
                     == Some(radix_types::BuiltinTypeHead::Primitive(
-                        radix_types::Primitive::Fractus,
+                        radix_types::Primitive::Float,
                     ))
             })
             .then_some(NumericParamKind::Float)

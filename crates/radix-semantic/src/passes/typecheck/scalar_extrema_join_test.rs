@@ -39,11 +39,11 @@ fn extrema_call_types(source: &str) -> Vec<Type> {
 }
 
 fn sized(width: NumericWidth) -> Type {
-    Type::SizedNumeric(Primitive::Numerus, width)
+    Type::SizedNumeric(Primitive::Int, width)
 }
 
 fn sized_float(width: NumericWidth) -> Type {
-    Type::SizedNumeric(Primitive::Fractus, width)
+    Type::SizedNumeric(Primitive::Float, width)
 }
 
 #[test]

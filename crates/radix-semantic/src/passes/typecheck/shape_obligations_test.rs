@@ -344,7 +344,7 @@ fn same_runtime_local_extent_keeps_declared_tensor_shape_consistent() {
     let shape = checker.types.intern_index(IndexExpr::Tuple(vec![n, two]));
     let element = checker
         .types
-        .sized_numeric(Primitive::Fractus, NumericWidth::F32);
+        .sized_numeric(Primitive::Float, NumericWidth::F32);
     let tensor = checker.types.tensor_with_shape(element, shape);
 
     let unified = checker.unify_carrier_assign(
@@ -383,7 +383,7 @@ fn unrelated_runtime_local_initializer_is_rejected_without_false_shape_fact() {
         .intern_index(IndexExpr::Tuple(vec![expected_n, two]));
     let element = checker
         .types
-        .sized_numeric(Primitive::Fractus, NumericWidth::F32);
+        .sized_numeric(Primitive::Float, NumericWidth::F32);
     let actual = checker.types.tensor_with_shape(element, actual_shape);
     let expected = checker.types.tensor_with_shape(element, expected_shape);
 
@@ -504,7 +504,7 @@ fn runtime_size_binding_uses_generic_ordinal_and_keeps_runtime_source() {
     let params = [radix_types::GenericParamDescriptor {
         domain: None,
         name: n,
-        sort: radix_types::GenericParamSort::Magnitudo,
+        sort: radix_types::GenericParamSort::Size,
         constraint: radix_types::TypeParamConstraint::Any,
         default: None,
     }];
@@ -547,7 +547,7 @@ fn affine_record_field_size_binding_uses_formal_axes_and_checks_repeats() {
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
     let element = checker
         .types
-        .sized_numeric(Primitive::Fractus, NumericWidth::F32);
+        .sized_numeric(Primitive::Float, NumericWidth::F32);
     let param_n = checker.types.intern_index(IndexExpr::Param(n));
     let shape_n_minus_one = radix_types::add_index_constant(&mut checker.types, param_n, -1)
         .expect("symbolic affine dimension");
@@ -640,7 +640,7 @@ fn list_element_size_binding_is_witnessed_by_the_first_element_after_tensor_axes
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
     let element = checker
         .types
-        .sized_numeric(Primitive::Fractus, NumericWidth::F32);
+        .sized_numeric(Primitive::Float, NumericWidth::F32);
     let param_n = checker.types.intern_index(IndexExpr::Param(n));
     let shape = checker.types.intern_index(IndexExpr::Tuple(vec![param_n]));
     let tensor = checker.types.tensor_with_shape(element, shape);
@@ -731,7 +731,7 @@ fn tensor_param(
 ) -> HirParam {
     let element = checker
         .types
-        .sized_numeric(Primitive::Fractus, NumericWidth::F32);
+        .sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape = checker.types.intern_index(IndexExpr::Tuple(vec![dim]));
     HirParam {
         def_id,

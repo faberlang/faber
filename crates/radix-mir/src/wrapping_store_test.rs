@@ -36,8 +36,8 @@ fn types() -> (TypeTable, Tys) {
     let mut types = TypeTable::new();
     let tys = Tys {
         word: types.intern(Type::ModularWord(NumericWidth::U64)),
-        exact: types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)),
-        plain: types.primitive(Primitive::Numerus),
+        exact: types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U64)),
+        plain: types.primitive(Primitive::Int),
         ranged: types.intern(Type::RangedInt {
             policy: IntPolicy::Wrapping,
             width: NumericWidth::U64,

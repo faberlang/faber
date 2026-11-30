@@ -7,7 +7,7 @@ fn param_float_gate_admits_format_aware_targets_and_refuses_source_emitters() {
     let mut types = TypeTable::new();
     let e4m3 = FloatFormat::new(true, 4, 3).expect("e4m3");
     types.intern(Type::SizedNumeric(
-        Primitive::Fractus,
+        Primitive::Float,
         NumericWidth::FloatBits(e4m3),
     ));
 
@@ -62,7 +62,7 @@ fn param_float_gate_passes_canonical_standard_floats_on_all_targets() {
         NumericWidth::F32,
         NumericWidth::F64,
     ] {
-        types.intern(Type::SizedNumeric(Primitive::Fractus, width));
+        types.intern(Type::SizedNumeric(Primitive::Float, width));
     }
     assert!(reject_param_float_type(&types, Target::HirGo).is_ok());
     assert!(reject_param_float_type(&types, Target::HirRust).is_ok());

@@ -55,7 +55,7 @@ pub(super) fn check_insere(
     let (issue, recovered) = match resolved {
         None => (ISSUE_INSERE_TYPE_REQUIRED, checker.error_type),
         Some(ty) => match checker.types.get(ty) {
-            Type::Primitive(Primitive::Textus | Primitive::Octeti) => return ty,
+            Type::Primitive(Primitive::String | Primitive::Bytes) => return ty,
             // A byte list uses the same raw-byte payload as `octeti`, not text decoding.
             // Require its element representation now rather than infer it from file bytes.
             Type::Array(element)

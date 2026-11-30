@@ -7,8 +7,8 @@ use radix_types::{Primitive, Type, TypeTable};
 #[test]
 fn ordered_carrier_targets_admit_ledger_types() {
     let mut types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
-    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::String);
+    let number = types.primitive(Primitive::Int);
     types.intern(Type::Ledger(text, number));
     for target in [Target::HirFaber, Target::MirStepper, Target::MirClif] {
         assert!(reject_ledger_type(&types, target).is_ok(), "{target:?}");
@@ -18,8 +18,8 @@ fn ordered_carrier_targets_admit_ledger_types() {
 #[test]
 fn other_targets_keep_the_structured_ledger_refusal() {
     let mut types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
-    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::String);
+    let number = types.primitive(Primitive::Int);
     types.intern(Type::Ledger(text, number));
     for target in [
         Target::HirRust,

@@ -630,7 +630,7 @@ fn chained_companion_call_reads_the_rewritten_destination_type() {
     let n = interner.intern("N");
     let m = interner.intern("M");
     let mut types = TypeTable::new();
-    let element = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let element = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let four = types.intern_index(IndexExpr::Literal(4));
     let shape_n = types.intern_index(IndexExpr::Param(n));
     let shape_m = types.intern_index(IndexExpr::Param(m));

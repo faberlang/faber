@@ -129,7 +129,7 @@ impl Validator<'_, '_> {
     ) {
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Vacuum),
+            self.primitive(Primitive::Void),
             span,
             "tensor shape check does not return vacuum",
         );
@@ -151,7 +151,7 @@ impl Validator<'_, '_> {
         self.validate_shape_expr(call, expression, span);
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Fractus),
+            self.primitive(Primitive::Float),
             span,
             "tensor shape size does not return fractus",
         );
@@ -393,15 +393,15 @@ impl Validator<'_, '_> {
             let scalar_select = op == MirLiftOp::Select
                 && matches!(
                     return_type,
-                    Type::Primitive(Primitive::Fractus | Primitive::Numerus)
-                        | Type::SizedNumeric(Primitive::Fractus | Primitive::Numerus, _)
+                    Type::Primitive(Primitive::Float | Primitive::Int)
+                        | Type::SizedNumeric(Primitive::Float | Primitive::Int, _)
                 );
             if !matches!(return_type, Type::Tensor(..)) && !scalar_select {
                 self.error(span, "tensor lift runtime call does not return a tensor");
             }
         } else if !matches!(
             self.type_kind(call.return_ty),
-            Type::Primitive(Primitive::Bivalens)
+            Type::Primitive(Primitive::Bool)
         ) {
             self.error(
                 span,

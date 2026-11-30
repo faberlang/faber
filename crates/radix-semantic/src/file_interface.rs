@@ -735,7 +735,7 @@ impl InterfaceCallable {
         let scalar = |ty: &InterfaceTypeSnapshot| {
             matches!(
                 ty,
-                InterfaceTypeSnapshot::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+                InterfaceTypeSnapshot::SizedNumeric(Primitive::Float, NumericWidth::F32)
             )
         };
         match contract.proof {
@@ -1224,7 +1224,7 @@ fn snapshot_interface_type_inner(
             min: *min,
             max: *max,
         }),
-        Type::BoundedOcteti { capacity } => Ok(InterfaceTypeSnapshot::BoundedArray(
+        Type::BoundedBytes { capacity } => Ok(InterfaceTypeSnapshot::BoundedArray(
             Box::new(InterfaceTypeSnapshot::Bits(radix_types::BitsWidth::B8)),
             snapshot_interface_index(*capacity, types, interner)?,
         )),
@@ -1305,27 +1305,25 @@ fn snapshot_interface_type_inner(
         Type::Set(element) => Ok(InterfaceTypeSnapshot::Set(Box::new(
             snapshot_interface_type_inner(*element, types, interner, resolver, module_identity)?,
         ))),
-        Type::Promissum(inner) => Ok(InterfaceTypeSnapshot::Promissum(Box::new(
+        Type::Promise(inner) => Ok(InterfaceTypeSnapshot::Promissum(Box::new(
             snapshot_interface_type_inner(*inner, types, interner, resolver, module_identity)?,
         ))),
-        Type::PromissumFailable(success, alternate) => {
-            Ok(InterfaceTypeSnapshot::PromissumFailable(
-                Box::new(snapshot_interface_type_inner(
-                    *success,
-                    types,
-                    interner,
-                    resolver,
-                    module_identity,
-                )?),
-                Box::new(snapshot_interface_type_inner(
-                    *alternate,
-                    types,
-                    interner,
-                    resolver,
-                    module_identity,
-                )?),
-            ))
-        }
+        Type::PromiseFailable(success, alternate) => Ok(InterfaceTypeSnapshot::PromissumFailable(
+            Box::new(snapshot_interface_type_inner(
+                *success,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?),
+            Box::new(snapshot_interface_type_inner(
+                *alternate,
+                types,
+                interner,
+                resolver,
+                module_identity,
+            )?),
+        )),
         Type::Cursor(inner) => Ok(InterfaceTypeSnapshot::Cursor(Box::new(
             snapshot_interface_type_inner(*inner, types, interner, resolver, module_identity)?,
         ))),
@@ -1375,7 +1373,7 @@ fn snapshot_interface_type_inner(
             )?),
             snapshot_interface_index(*shape, types, interner)?,
         )),
-        Type::Sparsa(element, shape) => Ok(InterfaceTypeSnapshot::Sparsa(
+        Type::Sparse(element, shape) => Ok(InterfaceTypeSnapshot::Sparsa(
             Box::new(snapshot_interface_type_inner(
                 *element,
                 types,
@@ -1391,7 +1389,7 @@ fn snapshot_interface_type_inner(
         Type::Complex(element) => Ok(InterfaceTypeSnapshot::Complex(Box::new(
             snapshot_interface_type_inner(*element, types, interner, resolver, module_identity)?,
         ))),
-        Type::Intervallum(bound, _) => Ok(InterfaceTypeSnapshot::Intervallum(Box::new(
+        Type::Range(bound, _) => Ok(InterfaceTypeSnapshot::Intervallum(Box::new(
             snapshot_interface_type_inner(*bound, types, interner, resolver, module_identity)?,
         ))),
         Type::SizedNumeric(primitive, width) => {
@@ -1421,7 +1419,7 @@ fn snapshot_interface_type_inner(
             Err(FileInterfaceError::InferenceTypeUnsupported)
         }
         Type::PolicyFloat(policy, width) => Ok(InterfaceTypeSnapshot::PolicyFloat(*policy, *width)),
-        Type::SizedInstans(precision) => Ok(InterfaceTypeSnapshot::SizedInstans(*precision)),
+        Type::SizedInstant(precision) => Ok(InterfaceTypeSnapshot::SizedInstans(*precision)),
         Type::Option(inner) => Ok(InterfaceTypeSnapshot::Option(Box::new(
             snapshot_interface_type_inner(*inner, types, interner, resolver, module_identity)?,
         ))),
@@ -1487,7 +1485,7 @@ fn snapshot_interface_type_inner(
                         snapshot_interface_index(*index, types, interner)
                             .map(InterfaceAppliedArg::Size)
                     }
-                    radix_types::AppliedArg::Via(policy) => {
+                    radix_types::AppliedArg::Policy(policy) => {
                         Ok(InterfaceAppliedArg::Via(match policy {
                             radix_types::GenericPolicyArg::Policy(sym) => {
                                 InterfacePolicyArg::Policy(interner.resolve(*sym).to_owned())
@@ -1503,7 +1501,7 @@ fn snapshot_interface_type_inner(
         Type::Infer(_)
         | Type::InferUnion(_)
         | Type::MarkerHole { .. }
-        | Type::BoundedTextus { .. }
+        | Type::BoundedString { .. }
         | Type::BoundedAscii { .. } => Err(FileInterfaceError::InferenceTypeUnsupported),
         Type::Union(members) => members
             .iter()
@@ -1610,7 +1608,7 @@ pub fn import_contract_ref_with_resolver(
                 .iter()
                 .map(|arg| match arg {
                     radix_types::AppliedArg::Type(arg) => Some(*arg),
-                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
+                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => None,
                 })
                 .collect::<Option<Vec<_>>>()
                 .map(|args| radix_types::ContractRef {
@@ -1888,7 +1886,7 @@ fn import_interface_type_inner(
                                 radix_types::GenericPolicyArg::Param(interner.intern(name))
                             }
                         };
-                        Ok(radix_types::AppliedArg::Via(lowered))
+                        Ok(radix_types::AppliedArg::Policy(lowered))
                     }
                 })
                 .collect::<FileInterfaceResult<Vec<_>>>()?;
@@ -2081,13 +2079,13 @@ fn import_callable_return_shape(
     {
         let alternate = err
             .take()
-            .unwrap_or_else(|| types.primitive(Primitive::Numquam));
+            .unwrap_or_else(|| types.primitive(Primitive::Never));
         ret = types.async_cursor(ret, alternate);
     } else if callable.is_async
         && !callable.is_generator
         && !matches!(
             types.get(ret),
-            Type::Promissum(_) | Type::PromissumFailable(_, _)
+            Type::Promise(_) | Type::PromiseFailable(_, _)
         )
     {
         ret = if let Some(err_ty) = err.take() {
@@ -2132,9 +2130,9 @@ fn import_interface_callable_inner(
                 Ok(GenericParamDescriptor {
                     name: interner.intern(&param.name),
                     sort: match param.kind {
-                        GenericParamKind::Type => GenericParamSort::Typus,
-                        GenericParamKind::Size => GenericParamSort::Magnitudo,
-                        GenericParamKind::Policy => GenericParamSort::Via,
+                        GenericParamKind::Type => GenericParamSort::Type,
+                        GenericParamKind::Size => GenericParamSort::Size,
+                        GenericParamKind::Policy => GenericParamSort::Policy,
                     },
                     constraint: import_type_param_constraint(
                         &param.constraint,
@@ -2148,14 +2146,14 @@ fn import_interface_callable_inner(
                         .map(|default| match default {
                             InterfaceGenericParamDefault::Typus(snapshot) => {
                                 import_interface_type_inner(snapshot, types, interner, resolver)
-                                    .map(SemanticGenericParamDefault::Typus)
+                                    .map(SemanticGenericParamDefault::Type)
                             }
                             InterfaceGenericParamDefault::Magnitudo(value) => {
-                                Ok(SemanticGenericParamDefault::Magnitudo(*value))
+                                Ok(SemanticGenericParamDefault::Size(*value))
                             }
-                            InterfaceGenericParamDefault::Via(member) => {
-                                Ok(SemanticGenericParamDefault::Via(interner.intern(member)))
-                            }
+                            InterfaceGenericParamDefault::Via(member) => Ok(
+                                SemanticGenericParamDefault::PolicyName(interner.intern(member)),
+                            ),
                         })
                         .transpose()?,
                     domain: param.domain.as_ref().map(|members| PolicyDomain {
@@ -2265,9 +2263,9 @@ fn snapshot_interface_callable_inner(
                 Ok(InterfaceCallableParam {
                     name: interner.resolve(param.name).to_owned(),
                     kind: match param.sort {
-                        GenericParamSort::Typus => GenericParamKind::Type,
-                        GenericParamSort::Magnitudo => GenericParamKind::Size,
-                        GenericParamSort::Via => GenericParamKind::Policy,
+                        GenericParamSort::Type => GenericParamKind::Type,
+                        GenericParamSort::Size => GenericParamKind::Size,
+                        GenericParamSort::Policy => GenericParamKind::Policy,
                     },
                     constraint: snapshot_type_param_constraint(
                         &param.constraint,
@@ -2280,22 +2278,20 @@ fn snapshot_interface_callable_inner(
                         .default
                         .as_ref()
                         .map(|default| match default {
-                            SemanticGenericParamDefault::Typus(ty) => {
-                                snapshot_interface_type_inner(
-                                    *ty,
-                                    types,
-                                    interner,
-                                    resolver,
-                                    module_identity,
-                                )
-                                .map(|snapshot| {
-                                    InterfaceGenericParamDefault::Typus(Box::new(snapshot))
-                                })
-                            }
-                            SemanticGenericParamDefault::Magnitudo(value) => {
+                            SemanticGenericParamDefault::Type(ty) => snapshot_interface_type_inner(
+                                *ty,
+                                types,
+                                interner,
+                                resolver,
+                                module_identity,
+                            )
+                            .map(|snapshot| {
+                                InterfaceGenericParamDefault::Typus(Box::new(snapshot))
+                            }),
+                            SemanticGenericParamDefault::Size(value) => {
                                 Ok(InterfaceGenericParamDefault::Magnitudo(*value))
                             }
-                            SemanticGenericParamDefault::Via(member) => {
+                            SemanticGenericParamDefault::PolicyName(member) => {
                                 Ok(InterfaceGenericParamDefault::Via(
                                     interner.resolve(*member).to_owned(),
                                 ))
@@ -2415,7 +2411,7 @@ fn snapshot_type_param_constraint(
         TypeParamConstraint::Word => Ok(InterfaceTypeParamConstraint::Word),
         TypeParamConstraint::Page => Ok(InterfaceTypeParamConstraint::Page),
         // Without a portable contract-bound shape, rejection is safer than an unbounded export.
-        TypeParamConstraint::Implet(_) => Err(FileInterfaceError::NominalTypeUnsupported {
+        TypeParamConstraint::Implements(_) => Err(FileInterfaceError::NominalTypeUnsupported {
             kind: InterfaceNominalKind::Interface,
         }),
     }

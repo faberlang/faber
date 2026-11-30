@@ -356,7 +356,7 @@ fn a_term_with_a_helper_call_and_a_branch_lowers_to_its_own_function() {
         .expect("f2 in program");
     assert_eq!(
         unit.types.get(f2.return_ty.semantic_id()),
-        &crate::semantic::Type::SizedNumeric(crate::semantic::Primitive::Fractus, crate::semantic::NumericWidth::F32),
+        &crate::semantic::Type::SizedNumeric(crate::semantic::Primitive::Float, crate::semantic::NumericWidth::F32),
         "{}",
         term[0]
     );

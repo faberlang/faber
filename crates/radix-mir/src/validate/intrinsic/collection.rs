@@ -224,7 +224,7 @@ impl Validator<'_, '_> {
         match op {
             MirCollectionOp::Length => self.require_exact(
                 call.return_ty,
-                self.primitive(Primitive::Numerus),
+                self.primitive(Primitive::Int),
                 span,
                 "collection length result is not numerus",
             ),
@@ -233,13 +233,13 @@ impl Validator<'_, '_> {
             }
             MirCollectionOp::IsEmpty => self.require_exact(
                 call.return_ty,
-                self.primitive(Primitive::Bivalens),
+                self.primitive(Primitive::Bool),
                 span,
                 "collection is-empty result is not bivalens",
             ),
             MirCollectionOp::Contains => self.require_exact(
                 call.return_ty,
-                self.primitive(Primitive::Bivalens),
+                self.primitive(Primitive::Bool),
                 span,
                 "collection contains result is not bivalens",
             ),
@@ -274,7 +274,7 @@ impl Validator<'_, '_> {
             }
             MirCollectionOp::ReverseInPlace => self.require_exact(
                 call.return_ty,
-                self.primitive(Primitive::Vacuum),
+                self.primitive(Primitive::Void),
                 span,
                 "collection reverse-in-place does not return vacuum",
             ),
@@ -489,7 +489,7 @@ impl Validator<'_, '_> {
     ) {
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Numerus),
+            self.primitive(Primitive::Int),
             span,
             "collection compare result is not numerus",
         );
@@ -535,7 +535,7 @@ impl Validator<'_, '_> {
     ) {
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Vacuum),
+            self.primitive(Primitive::Void),
             span,
             "collection put does not return vacuum",
         );
@@ -583,7 +583,7 @@ impl Validator<'_, '_> {
     ) {
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Bivalens),
+            self.primitive(Primitive::Bool),
             span,
             "collection delete result is not bivalens",
         );
@@ -778,7 +778,7 @@ impl Validator<'_, '_> {
         {
             self.require_exact(
                 count_ty,
-                self.primitive(Primitive::Numerus),
+                self.primitive(Primitive::Int),
                 span,
                 "list copy/view count is not numerus",
             );
@@ -849,7 +849,7 @@ impl Validator<'_, '_> {
                 if self
                     .context
                     .types
-                    .equals(*index, self.context.types.primitive(Primitive::Numerus)) => {}
+                    .equals(*index, self.context.types.primitive(Primitive::Int)) => {}
             _ => self.error(
                 span,
                 "collection argmax/argmin result is not numerus ∪ nihil",
@@ -948,7 +948,7 @@ impl Validator<'_, '_> {
     ) {
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Bivalens),
+            self.primitive(Primitive::Bool),
             span,
             "set predicate result is not bivalens",
         );
@@ -983,7 +983,7 @@ impl Validator<'_, '_> {
             if let Some(arg_ty) = self.validate_operand(scope, arg, span) {
                 self.require_exact(
                     arg_ty,
-                    self.primitive(Primitive::Numerus),
+                    self.primitive(Primitive::Int),
                     span,
                     "slice index is not numerus",
                 );
@@ -1018,7 +1018,7 @@ impl Validator<'_, '_> {
         {
             self.require_exact(
                 offset_ty,
-                self.primitive(Primitive::Numerus),
+                self.primitive(Primitive::Int),
                 span,
                 "byte view offset is not numerus",
             );
@@ -1029,7 +1029,7 @@ impl Validator<'_, '_> {
     /// or a list whose element is the `b8` bit type.
     fn is_byte_list(&self, ty: MirType) -> bool {
         match self.type_kind(ty) {
-            Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => true,
+            Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => true,
             Type::Array(element)
             | Type::BoundedArray { element, .. }
             | Type::RangedArray { element, .. } => matches!(
@@ -1047,10 +1047,10 @@ impl Validator<'_, '_> {
         span: Span,
     ) {
         match self.type_kind(receiver_ty) {
-            Type::Primitive(Primitive::Textus) => {
+            Type::Primitive(Primitive::String) => {
                 self.require_exact(
                     return_ty,
-                    self.primitive(Primitive::Textus),
+                    self.primitive(Primitive::String),
                     span,
                     "text slice result is not textus",
                 );
@@ -1075,11 +1075,11 @@ impl Validator<'_, '_> {
             // A byte buffer (`lista<b8>` bounded or not) slices to its
             // numeric view: the semantic recipes expose the element as an
             // unsigned byte, so the result is the unbounded `lista<u8>`.
-            Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => {
+            Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => {
                 let byte = self
                     .context
                     .types
-                    .find_sized_numeric(Primitive::Numerus, NumericWidth::U8);
+                    .find_sized_numeric(Primitive::Int, NumericWidth::U8);
                 match (self.type_kind(return_ty), byte) {
                     (Type::Array(inner), Some(byte)) if *inner == byte => {}
                     _ => self.error(span, "list slice result type mismatch"),

@@ -39,12 +39,12 @@ fn numeric_literal_classifiers_recognize_plain_and_negated_literals() {
     assert!(is_numeric_literal(&neg_float_text));
     assert!(!is_numeric_literal(&bool_lit));
 
-    assert_eq!(numeric_literal_family(&int_lit), Some(Primitive::Numerus));
-    assert_eq!(numeric_literal_family(&neg_int), Some(Primitive::Numerus));
-    assert_eq!(numeric_literal_family(&float_lit), Some(Primitive::Fractus));
+    assert_eq!(numeric_literal_family(&int_lit), Some(Primitive::Int));
+    assert_eq!(numeric_literal_family(&neg_int), Some(Primitive::Int));
+    assert_eq!(numeric_literal_family(&float_lit), Some(Primitive::Float));
     assert_eq!(
         numeric_literal_family(&neg_float_text),
-        Some(Primitive::Fractus)
+        Some(Primitive::Float)
     );
     assert_eq!(numeric_literal_family(&bool_lit), None);
 
@@ -56,7 +56,7 @@ fn numeric_literal_classifiers_recognize_plain_and_negated_literals() {
 #[test]
 fn decimal_shape_accepts_float_text_literals_but_not_binary_float_literals() {
     let d64 = NumericShape {
-        prim: Primitive::Numerus,
+        prim: Primitive::Int,
         width: Some(NumericWidth::D64),
         family: IntFamily::Plain,
     };
@@ -70,9 +70,9 @@ fn decimal_shape_accepts_float_text_literals_but_not_binary_float_literals() {
     })));
     let binary_float = expr(HirExpressionKind::Literal(HirLiteral::Float(0.5)));
 
-    assert!(literal_joins_shape(&text_frac, Primitive::Fractus, d64));
-    assert!(literal_joins_shape(&neg_text_frac, Primitive::Fractus, d64));
-    assert!(!literal_joins_shape(&binary_float, Primitive::Fractus, d64));
+    assert!(literal_joins_shape(&text_frac, Primitive::Float, d64));
+    assert!(literal_joins_shape(&neg_text_frac, Primitive::Float, d64));
+    assert!(!literal_joins_shape(&binary_float, Primitive::Float, d64));
 }
 
 #[test]

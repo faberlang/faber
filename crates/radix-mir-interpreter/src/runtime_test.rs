@@ -12,7 +12,7 @@ use radix_types::{Primitive, TypeTable};
 
 fn eval_collection(op: MirCollectionOp, values: Vec<Value>) -> Result<Value, RunnerError> {
     let types = TypeTable::new();
-    let result_ty = types.primitive(Primitive::Valor);
+    let result_ty = types.primitive(Primitive::Value);
     let interner = Interner::new();
     let context = MirValidationContext::new(&types);
     let mut program = MirProgram::new();

@@ -2293,7 +2293,7 @@ impl PackageInstantiate<'_> {
                         radix_types::AppliedArg::Size(index) => {
                             shape_bindings.insert(*param, *index);
                         }
-                        radix_types::AppliedArg::Via(_) => {}
+                        radix_types::AppliedArg::Policy(_) => {}
                     }
                 }
                 instantiate_generic_type_with_shapes_with_index(
@@ -2323,31 +2323,31 @@ impl PackageInstantiate<'_> {
     fn constant_ty(&self, constant: &radix_mir::MirConstant) -> Option<MirType> {
         use radix_mir::MirConstant;
         let primitive = match constant {
-            MirConstant::Int(_) => Primitive::Numerus,
+            MirConstant::Int(_) => Primitive::Int,
             // An unsigned constant is the sized `u64`, as the lowerer and the
             // single-unit monomorphizer type it; plain `numerus` is `i64`.
             MirConstant::UInt(_) => {
                 return Some(MirType::semantic(
                     self.types
-                        .find_sized_numeric(Primitive::Numerus, radix_semantic::NumericWidth::U64)
-                        .unwrap_or_else(|| self.types.primitive(Primitive::Numerus)),
+                        .find_sized_numeric(Primitive::Int, radix_semantic::NumericWidth::U64)
+                        .unwrap_or_else(|| self.types.primitive(Primitive::Int)),
                 ));
             }
             // An exact bignum constant is the unbounded integer.
             MirConstant::Magnus(_) => {
                 return Some(MirType::semantic(
                     self.types
-                        .find_sized_numeric(Primitive::Numerus, radix_semantic::NumericWidth::Inf)
-                        .unwrap_or_else(|| self.types.primitive(Primitive::Numerus)),
+                        .find_sized_numeric(Primitive::Int, radix_semantic::NumericWidth::Inf)
+                        .unwrap_or_else(|| self.types.primitive(Primitive::Int)),
                 ));
             }
-            MirConstant::Float(_) | MirConstant::ShapeSize { .. } => Primitive::Fractus,
-            MirConstant::Bool(_) => Primitive::Bivalens,
-            MirConstant::Unit => Primitive::Vacuum,
-            MirConstant::String(_) => Primitive::Textus,
+            MirConstant::Float(_) | MirConstant::ShapeSize { .. } => Primitive::Float,
+            MirConstant::Bool(_) => Primitive::Bool,
+            MirConstant::Unit => Primitive::Void,
+            MirConstant::String(_) => Primitive::String,
             MirConstant::Ascii(_) => Primitive::Ascii,
-            MirConstant::Nil => Primitive::Nihil,
-            MirConstant::Octeti(_) => Primitive::Octeti,
+            MirConstant::Nil => Primitive::None,
+            MirConstant::Octeti(_) => Primitive::Bytes,
             MirConstant::Regex { .. } => Primitive::Regex,
             MirConstant::Function(_) => return None,
         };

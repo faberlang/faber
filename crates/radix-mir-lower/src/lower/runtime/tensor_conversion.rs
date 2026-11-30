@@ -49,7 +49,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         let shape = self.lower_lista_to_tensor_shape(flat.clone(), target, span)?;
         let shape_ty = MirType::semantic(lista_numerus_type(self.types)?);
-        let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+        let textus = MirType::semantic(self.types.primitive(Primitive::String));
         let helper = self.push_tensor_from_flat_helper(flat_ty, shape_ty, return_ty, textus, span);
         Some(self.lower_failable_call(MirCallee::Function(helper), vec![flat, shape], return_ty, textus, None, span))
     }
@@ -341,7 +341,7 @@ impl FunctionBuilder<'_> {
             return false;
         };
         let octeti_source = match self.normalized_type(source_ty) {
-            Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => true,
+            Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => true,
             Type::Array(element) => matches!(self.normalized_type(*element), Type::Bits(radix_types::BitsWidth::B8)),
             _ => false,
         };
@@ -485,18 +485,18 @@ impl FunctionBuilder<'_> {
                                 self.runtime_call_value(
                                     MirIntrinsic::TensorShapeSize(expression),
                                     shape_arguments,
-                                    MirType::semantic(self.types.primitive(Primitive::Fractus)),
+                                    MirType::semantic(self.types.primitive(Primitive::Float)),
                                     span,
                                 )
                             } else {
                                 MirOperand::Constant(MirConstant::ShapeSize { shape, axis: Some(axis_id) })
                             };
-                            let numerus = self.types.primitive(Primitive::Numerus);
+                            let numerus = self.types.primitive(Primitive::Int);
                             self.runtime_call_value(
                                 MirIntrinsic::Convert(MirConversion {
                                     store: None,
                                     flavor: MirConversionFlavor::Runtime,
-                                    source_ty: MirType::semantic(self.types.primitive(Primitive::Fractus)),
+                                    source_ty: MirType::semantic(self.types.primitive(Primitive::Float)),
                                     target_ty: MirType::semantic(numerus),
                                     params: Vec::new(),
                                     recovery: None,
@@ -516,7 +516,7 @@ impl FunctionBuilder<'_> {
                 let len = self.runtime_call_value(
                     MirIntrinsic::Collection(MirCollectionOp::Length),
                     vec![flat],
-                    MirType::semantic(self.types.primitive(Primitive::Numerus)),
+                    MirType::semantic(self.types.primitive(Primitive::Int)),
                     span,
                 );
                 vec![MirAggregateItem::Operand(len)]

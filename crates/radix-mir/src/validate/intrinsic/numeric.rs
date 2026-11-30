@@ -68,7 +68,7 @@ impl Validator<'_, '_> {
             | MirComplexOp::ApproxNe => {
                 self.require_exact(
                     call.return_ty,
-                    self.primitive(Primitive::Bivalens),
+                    self.primitive(Primitive::Bool),
                     span,
                     "complex comparison does not return bivalens",
                 );
@@ -178,12 +178,12 @@ impl Validator<'_, '_> {
 
     fn is_fixed_integer_type(&self, ty: MirType) -> bool {
         match self.type_kind(ty) {
-            Type::Primitive(Primitive::Numerus)
+            Type::Primitive(Primitive::Int)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
             | Type::WitnessRangedInt { .. } => true,
-            Type::SizedNumeric(Primitive::Numerus, width) => !matches!(width, NumericWidth::Inf),
+            Type::SizedNumeric(Primitive::Int, width) => !matches!(width, NumericWidth::Inf),
             _ => false,
         }
     }
@@ -200,7 +200,7 @@ impl Validator<'_, '_> {
         };
         let integer_receiver = matches!(
             self.type_kind(receiver_ty),
-            Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _)
+            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
         );
         if !integer_receiver && !self.is_float_type(receiver_ty) {
             self.error(span, "numeric intrinsic receiver is not numerus or fractus");
@@ -211,7 +211,7 @@ impl Validator<'_, '_> {
         if integer_receiver && matches!(op, MirCollectionOp::Absolute) {
             if !matches!(
                 self.type_kind(call.return_ty),
-                Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _)
+                Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
             ) {
                 self.error(span, "numeric intrinsic result type mismatch");
             }
@@ -240,8 +240,8 @@ impl Validator<'_, '_> {
             return;
         }
         let arg_ty = match self.type_kind(receiver_ty) {
-            Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-            | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+            Type::Primitive(Primitive::Int | Primitive::Float)
+            | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. } => receiver_ty,
             // Tensors returned above; a list receiver clamps by its element type.
@@ -343,7 +343,7 @@ impl Validator<'_, '_> {
     ) {
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Bivalens),
+            self.primitive(Primitive::Bool),
             span,
             "approximate comparison result is not bivalens",
         );
@@ -356,8 +356,8 @@ impl Validator<'_, '_> {
             // or of valid tolerances; the three-operand form below also compares types.
             if !matches!(
                 self.type_kind(receiver_ty),
-                Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-                    | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+                Type::Primitive(Primitive::Int | Primitive::Float)
+                    | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
                     | Type::PolicyFloat(_, _)
                     | Type::RangedFloat { .. }
             ) {
@@ -396,9 +396,9 @@ impl Validator<'_, '_> {
         // handles sized results, so accept every signed width.
         if !matches!(
             self.type_kind(call.return_ty),
-            Type::Primitive(Primitive::Numerus)
+            Type::Primitive(Primitive::Int)
                 | Type::SizedNumeric(
-                    Primitive::Numerus,
+                    Primitive::Int,
                     NumericWidth::I8 | NumericWidth::I16 | NumericWidth::I32 | NumericWidth::I64
                 )
         ) {

@@ -1363,7 +1363,7 @@ fn failed_local_initializer_does_not_bind_local() {
     use crate::semantic::{Primitive, TypeTable};
 
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let span = Span::default();
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(span);
@@ -1410,7 +1410,7 @@ fn failed_top_level_const_initializer_does_not_bind_const() {
     use crate::semantic::{Primitive, TypeTable};
 
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let span = Span::default();
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(span);
@@ -1683,8 +1683,8 @@ incipit {
 #[test]
 fn mir_rejects_map_construction_without_object_entries() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
+    let textus = types.primitive(Primitive::String);
+    let numerus = types.primitive(Primitive::Int);
     let array = types.intern(Type::Array(numerus));
     let map = types.intern(Type::Map(textus, numerus));
     let span = Span::default();
@@ -2432,7 +2432,7 @@ fn lowers_imported_nominal_method_to_provider_runtime_call() {
                 callable: InterfaceCallable {
                     type_params: Vec::new(),
                     params: Vec::new(),
-                    ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
+                    ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
                     err: None,
                     is_async: false,
                     is_generator: false,
@@ -3166,7 +3166,7 @@ fn collection_callback_errors_do_not_publish_synthetic_functions() {
     use crate::semantic::{Primitive, TypeTable};
 
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let list = types.array(numerus);
     let span = Span::default();
     let mut builder = FunctionBuilder::new(&types);
@@ -3212,7 +3212,7 @@ fn rejects_assignment_targets_that_are_not_places() {
     use crate::semantic::{Primitive, TypeTable};
 
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let span = crate::lexer::Span::default();
     let mut builder = FunctionBuilder::new(&types);
     builder.add_param(DefId(0), Symbol(0), numerus, crate::hir::HirParamMode::Owned, span);
@@ -3252,7 +3252,7 @@ fn function_builder_hir_visitor_lowers_statement_blocks() {
     use crate::semantic::{Primitive, TypeTable};
 
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let span = crate::lexer::Span::default();
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(span);
@@ -3295,7 +3295,7 @@ fn function_builder_expr_visitor_emits_value_mir() {
     use crate::semantic::{Primitive, TypeTable};
 
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let span = crate::lexer::Span::default();
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(span);
@@ -3942,7 +3942,7 @@ functio count(lista<fractus> values) → numerus ∪ nihil {
 }
 ";
     let unit = analyze(source);
-    let numerus = unit.types.primitive(Primitive::Numerus);
+    let numerus = unit.types.primitive(Primitive::Int);
     let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
         .expect("nullable collection length lowers");
     validate_program(lowered.validated.program(), lowered.validated.validation())
@@ -4250,7 +4250,7 @@ incipit {
 /// Every tensor dimension of `ty` (through the type table) is a literal.
 fn assert_tensor_dims_literal(types: &TypeTable, ty: MirType) {
     match types.get(ty.semantic_id()) {
-        Type::Tensor(_, shape) | Type::Matrix(_, shape) | Type::Sparsa(_, shape) => {
+        Type::Tensor(_, shape) | Type::Matrix(_, shape) | Type::Sparse(_, shape) => {
             let IndexExpr::Tuple(dims) = types.get_index(*shape) else {
                 panic!("shape is not a rank-n tuple: {shape:?}");
             };
@@ -5364,7 +5364,7 @@ incipit fiet {
         !destination_types.is_empty(),
         "the await of lege<textus>() must lower to a definition call"
     );
-    let textus = Type::Primitive(Primitive::Textus);
+    let textus = Type::Primitive(Primitive::String);
     assert!(
         destination_types.iter().all(|id| types.get(*id) == &textus),
         "awaited generic call destination must carry the instantiated payload, not promissum<textus>: {:?}",
@@ -6105,7 +6105,7 @@ fn missing_array_row_is_a_named_lowering_error_not_a_dropped_statement() {
     // pre-interns the rows source programs need, so the missing row is pinned
     // at the helper every loop site shares.
     let types = TypeTable::new();
-    let fractus = types.primitive(Primitive::Fractus);
+    let fractus = types.primitive(Primitive::Float);
     assert!(types.find_array(fractus).is_none(), "the fixture row must start absent");
     let mut builder = FunctionBuilder::new(&types);
     assert_eq!(
@@ -6119,7 +6119,7 @@ fn missing_array_row_is_a_named_lowering_error_not_a_dropped_statement() {
     );
 
     let mut types = TypeTable::new();
-    let fractus = types.primitive(Primitive::Fractus);
+    let fractus = types.primitive(Primitive::Float);
     let array = types.array(fractus);
     let mut builder = FunctionBuilder::new(&types);
     assert_eq!(
@@ -6956,7 +6956,7 @@ fn aliased_b8_generic_word_and_page_endian_conversions_keep_matching_return_type
             let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
                 continue;
             };
-            let Type::BoundedOcteti { capacity } = types.get(conversion.target_ty.semantic_id()) else {
+            let Type::BoundedBytes { capacity } = types.get(conversion.target_ty.semantic_id()) else {
                 continue;
             };
             let IndexExpr::Literal(value) = types.get_index(*capacity) else {

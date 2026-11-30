@@ -21,7 +21,7 @@ impl GridReductionFixture {
     fn new() -> Self {
         let mut types = TypeTable::new();
         crate::lower::lane_form::ensure_lane_word_type(&mut types);
-        let result_ty = types.sized_numeric(TypesPrimitive::Fractus, NumericWidth::F32);
+        let result_ty = types.sized_numeric(TypesPrimitive::Float, NumericWidth::F32);
         let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
         let axis = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
         let tensor_ty = types.intern(Type::Tensor(result_ty, axis));
@@ -182,10 +182,10 @@ fn carried_fields() -> Vec<(Vec<HirStatement>, Option<(radix_hir::DefId, radix_l
 #[test]
 fn a_whole_grid_reduction_result_cell_takes_a_scalar_or_an_optional_scalar() {
     let mut types = TypeTable::new();
-    let index = types.sized_numeric(TypesPrimitive::Numerus, NumericWidth::I32);
-    let value = types.sized_numeric(TypesPrimitive::Fractus, NumericWidth::F32);
-    let flag = types.primitive(TypesPrimitive::Bivalens);
-    let none = types.primitive(TypesPrimitive::Nihil);
+    let index = types.sized_numeric(TypesPrimitive::Int, NumericWidth::I32);
+    let value = types.sized_numeric(TypesPrimitive::Float, NumericWidth::F32);
+    let flag = types.primitive(TypesPrimitive::Bool);
+    let none = types.primitive(TypesPrimitive::None);
     let optional_index = types.option(index);
     let optional_value = types.intern(Type::Union(vec![value, none]));
     let optional_flag = types.intern(Type::Union(vec![flag, none]));
@@ -202,7 +202,7 @@ fn a_whole_grid_reduction_result_cell_takes_a_scalar_or_an_optional_scalar() {
     // A sized numeric spelling reaches this admission but the kernel ABI has no scalar cell
     // for it, so signature synthesis refuses the payload by name. This pins where the two
     // predicates disagree rather than leaving it to a launch.
-    let sized = types.sized_numeric(TypesPrimitive::Numerus, NumericWidth::I16);
+    let sized = types.sized_numeric(TypesPrimitive::Int, NumericWidth::I16);
     let optional_sized = types.intern(Type::Union(vec![sized, none]));
     assert!(grid_result_form(&types, sized));
     assert!(grid_result_form(&types, optional_sized));
@@ -454,10 +454,10 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
         types.intern_index(IndexExpr::Literal(4)),
         types.intern_index(IndexExpr::Literal(8)),
     );
-    let f32_ty = types.sized_numeric(Prim::Fractus, Width::F32);
-    let i32_ty = types.sized_numeric(Prim::Numerus, Width::I32);
+    let f32_ty = types.sized_numeric(Prim::Float, Width::F32);
+    let i32_ty = types.sized_numeric(Prim::Int, Width::I32);
     let index_list_ty = types.array(i32_ty);
-    let vacuum_ty = types.primitive(Prim::Vacuum);
+    let vacuum_ty = types.primitive(Prim::Void);
     let mut tensor = |rows: radix_types::IndexId, columns: radix_types::IndexId| {
         let shape = types.intern_index(IndexExpr::Tuple(vec![rows, columns]));
         types.intern(Type::Tensor(f32_ty, shape))

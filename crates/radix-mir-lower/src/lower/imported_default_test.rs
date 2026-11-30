@@ -20,7 +20,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let types = TypeTable::new();
-        let numerus = types.primitive(Primitive::Numerus);
+        let numerus = types.primitive(Primitive::Int);
         let interner = Interner::new();
         Self { types, interner, numerus }
     }
@@ -98,7 +98,7 @@ fn imported_default_explicit_argument_wins() {
 #[test]
 fn imported_generic_optional_tensor_instantiates_omitted_placeholder() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let interner = Interner::new();
     let size_sym = Symbol(2);
     let param_n = types.intern_index(radix_types::IndexExpr::Param(size_sym));

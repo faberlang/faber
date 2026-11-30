@@ -165,7 +165,7 @@ impl TypeChecker<'_> {
         let returns_number = method.ret_ty.is_some_and(|ret| {
             matches!(
                 self.types.get(ret),
-                Type::Primitive(radix_types::Primitive::Numerus)
+                Type::Primitive(radix_types::Primitive::Int)
             )
         });
         // `err_ty.is_none()`: `compare` may not declare a failure channel —
@@ -250,7 +250,7 @@ impl TypeChecker<'_> {
                 OrderingKind::Integer
                     | OrderingKind::Float
                     | OrderingKind::Text
-                    | OrderingKind::Instans
+                    | OrderingKind::Instant
                     | OrderingKind::Tuple(_)
             )
         )
@@ -276,7 +276,7 @@ impl TypeChecker<'_> {
         let kind = self.ordering_kind_of(lhs_ty)?;
         if !matches!(
             kind,
-            OrderingKind::Genus(_) | OrderingKind::Param | OrderingKind::Tuple(_)
+            OrderingKind::Class(_) | OrderingKind::Param | OrderingKind::Tuple(_)
         ) {
             return None;
         }
@@ -288,7 +288,7 @@ impl TypeChecker<'_> {
             self.invalid_operand_types(ISSUE_ORDERING_OPERAND_MISMATCH, rhs.span);
             return Some(self.bool_type());
         }
-        if matches!(kind, OrderingKind::Genus(_) | OrderingKind::Param) {
+        if matches!(kind, OrderingKind::Class(_) | OrderingKind::Param) {
             self.rewrite_glyph_to_compare(op, lhs, rhs);
         }
         Some(self.bool_type())

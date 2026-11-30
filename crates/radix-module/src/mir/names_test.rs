@@ -58,8 +58,8 @@ fn external_function_import_name_uses_product_module_and_callable() {
 fn function_name_prefers_source_and_entry() {
     let mut interner = Interner::new();
     let types = TypeTable::new();
-    let vacuum = ty(&types, Primitive::Vacuum);
-    let numerus = ty(&types, Primitive::Numerus);
+    let vacuum = ty(&types, Primitive::Void);
+    let numerus = ty(&types, Primitive::Int);
     let factorial = interner.intern("factorial");
     let program = MirProgram {
         functions: vec![

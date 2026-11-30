@@ -85,7 +85,7 @@ fn numeric_dtypes() -> Vec<Dtype> {
 
 fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
     match receiver {
-        IntrinsicReceiver::Littera => vec![dtype(
+        IntrinsicReceiver::Char => vec![dtype(
             "littera",
             "littera",
             "varia littera r ← 'a'",
@@ -95,9 +95,9 @@ fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
             "littera",
             "0",
         )],
-        IntrinsicReceiver::Lista => list_dtypes(),
+        IntrinsicReceiver::List => list_dtypes(),
         IntrinsicReceiver::Numeric => numeric_dtypes(),
-        IntrinsicReceiver::Fractus => vec![dtype(
+        IntrinsicReceiver::Float => vec![dtype(
             "fractus",
             "fractus",
             "varia fractus r ← 1.5",
@@ -107,7 +107,7 @@ fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
             "fractus",
             "0",
         )],
-        IntrinsicReceiver::Tabula => vec![dtype(
+        IntrinsicReceiver::Map => vec![dtype(
             "textus→numerus",
             "tabula<textus, numerus>",
             "varia tabula<textus, numerus> r ← vacua",
@@ -117,7 +117,7 @@ fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
             "numerus",
             "0",
         )],
-        IntrinsicReceiver::Copia => vec![dtype(
+        IntrinsicReceiver::Set => vec![dtype(
             "numerus",
             "copia<numerus> r, copia<numerus> altera",
             "varia copia<numerus> r ← vacua",
@@ -127,7 +127,7 @@ fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
             "numerus",
             "0",
         )],
-        IntrinsicReceiver::Textus => vec![dtype(
+        IntrinsicReceiver::String => vec![dtype(
             "textus",
             "textus",
             "varia textus r ← \"abc\"",
@@ -213,7 +213,7 @@ fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
             // take; `[0, 0]` is provably in range for `[2, 2]`.
             "[0, 0]",
         )],
-        IntrinsicReceiver::Sparsa => vec![dtype(
+        IntrinsicReceiver::Sparse => vec![dtype(
             "fractus",
             "sparsa<fractus, [2, 3]> r",
             "varia sparsa<fractus, [2, 3]> r ← vacua",
@@ -223,7 +223,7 @@ fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
             "fractus",
             "[0, 0]",
         )],
-        IntrinsicReceiver::Intervallum => vec![dtype(
+        IntrinsicReceiver::Range => vec![dtype(
             "numerus",
             "intervallum<numerus> r",
             "varia intervallum<numerus> r ← 0‥6",
@@ -353,8 +353,8 @@ fn arg_expr(kind: IntrinsicParamKind, dtype: &Dtype, receiver_expr: &str) -> Str
         IntrinsicParamKind::Inner | IntrinsicParamKind::AtomicElement => dtype.el.clone(),
         IntrinsicParamKind::Key => "\"k\"".into(),
         IntrinsicParamKind::Value => dtype.el.clone(),
-        IntrinsicParamKind::NumerusIndex => "0".into(),
-        IntrinsicParamKind::Textus | IntrinsicParamKind::TextusOrReplacer => "\"xy\"".into(),
+        IntrinsicParamKind::IntIndex => "0".into(),
+        IntrinsicParamKind::String | IntrinsicParamKind::StringOrReplacer => "\"xy\"".into(),
         IntrinsicParamKind::SetInner => "altera".into(),
         IntrinsicParamKind::Predicate => format!("{} x ∴ x ≻ {}", dtype.el_ty, dtype.el),
         IntrinsicParamKind::Mapper => format!("{} x ∴ x * 2", dtype.el_ty),
@@ -368,7 +368,7 @@ fn arg_expr(kind: IntrinsicParamKind, dtype: &Dtype, receiver_expr: &str) -> Str
                 "0".into()
             }
         }
-        IntrinsicParamKind::NumerusArray => dtype.idx.clone(),
+        IntrinsicParamKind::IntArray => dtype.idx.clone(),
         IntrinsicParamKind::ElementArray => "flat".into(),
         IntrinsicParamKind::TensorIndexIds | IntrinsicParamKind::TensorIntegerIds => "ids".into(),
         IntrinsicParamKind::ReceiverSelf => receiver_expr.to_string(),
@@ -426,15 +426,15 @@ fn probe_source(row: &crate::intrinsics::MethodIntrinsic, dtype: &Dtype, mutable
         .generic
         .iter()
         .map(|generic| match generic.sort {
-            GenericParamSort::Typus if is_limes => "clampa".to_owned(),
-            GenericParamSort::Typus => dtype.param.clone(),
+            GenericParamSort::Type if is_limes => "clampa".to_owned(),
+            GenericParamSort::Type => dtype.param.clone(),
             // The tensor probe has width three, so two is an admitted even
             // dimension for the generic RoPE row; a size argument carries
             // the (Latin) `magnitudo` marker.
-            GenericParamSort::Magnitudo => "magnitudo 2".to_owned(),
-            GenericParamSort::Via if key == "Tensor.rope/2" => "via interleaved".to_owned(),
-            GenericParamSort::Via if key == "Tensor.softmax/0" => "via full".to_owned(),
-            GenericParamSort::Via => "via summa".to_owned(),
+            GenericParamSort::Size => "magnitudo 2".to_owned(),
+            GenericParamSort::Policy if key == "Tensor.rope/2" => "via interleaved".to_owned(),
+            GenericParamSort::Policy if key == "Tensor.softmax/0" => "via full".to_owned(),
+            GenericParamSort::Policy => "via summa".to_owned(),
         })
         .collect::<Vec<_>>();
     let generic_suffix = if generic_args.is_empty() {
@@ -451,7 +451,7 @@ fn probe_source(row: &crate::intrinsics::MethodIntrinsic, dtype: &Dtype, mutable
     let receiver = if is_limes { "r.disloco([1])" } else { receiver };
     let call = format!("{receiver}.{}{}({})", row.faber_name, generic_suffix, args.join(", "));
     let body = if row.failable {
-        if row.return_kind == IntrinsicReturnKind::Vacuum {
+        if row.return_kind == IntrinsicReturnKind::Void {
             // Failable mutations need a handler too, but have no value to bind.
             format!("    fac {{\n        {call}\n    }} cape err {{\n    }}")
         } else {
@@ -459,7 +459,7 @@ fn probe_source(row: &crate::intrinsics::MethodIntrinsic, dtype: &Dtype, mutable
             // not SEM011 failable_call_requires_handler.
             format!("    fac {{\n        sit _ ex ← {call}\n    }} cape err {{\n    }}")
         }
-    } else if row.return_kind == IntrinsicReturnKind::Vacuum {
+    } else if row.return_kind == IntrinsicReturnKind::Void {
         format!("    {call}")
     } else if key == "Tensor.gather/1" {
         // Gather's shape-transforming result cannot be inferred from the

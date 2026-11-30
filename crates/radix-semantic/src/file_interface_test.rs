@@ -21,7 +21,7 @@ fn size_param(symbol: radix_lexer::Symbol) -> GenericParamDescriptor {
     GenericParamDescriptor {
         domain: None,
         name: symbol,
-        sort: GenericParamSort::Magnitudo,
+        sort: GenericParamSort::Size,
         constraint: crate::TypeParamConstraint::Any,
         default: None,
     }
@@ -31,7 +31,7 @@ fn size_param(symbol: radix_lexer::Symbol) -> GenericParamDescriptor {
 fn file_interface_preserves_generic_size_literal_round_trip() {
     let mut types = TypeTable::new();
     let interner = Interner::new();
-    let elem = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let elem = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let width = types.intern_index(IndexExpr::Literal(3));
     let base = types.vector_with_width(elem, width);
     let applied = types.intern(Type::Applied(base, vec![AppliedArg::Size(width)]));
@@ -65,7 +65,7 @@ fn file_interface_preserves_generic_size_literal_round_trip() {
                 IndexExpr::Literal(3)
             ));
         }
-        other @ (AppliedArg::Type(_) | AppliedArg::Via(_)) => {
+        other @ (AppliedArg::Type(_) | AppliedArg::Policy(_)) => {
             panic!("expected size argument, got {other:?}")
         }
     }
@@ -76,7 +76,7 @@ fn file_interface_preserves_generic_size_param_round_trip() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let m = interner.intern("M");
-    let elem = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let elem = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let width = types.intern_index(IndexExpr::Param(m));
     let base = types.vector_with_width(elem, width);
     let applied = types.intern(Type::Applied(base, vec![AppliedArg::Size(width)]));
@@ -108,7 +108,7 @@ fn file_interface_preserves_generic_size_param_round_trip() {
                 matches!(target_types.get_index(*index), IndexExpr::Param(sym) if target_interner.resolve(*sym) == "M")
             );
         }
-        other @ (AppliedArg::Type(_) | AppliedArg::Via(_)) => {
+        other @ (AppliedArg::Type(_) | AppliedArg::Policy(_)) => {
             panic!("expected size argument, got {other:?}")
         }
     }
@@ -120,7 +120,7 @@ fn file_interface_preserves_generic_kinded_args_in_order() {
     // order across the snapshot boundary; sizes never become fake types.
     let mut types = TypeTable::new();
     let interner = Interner::new();
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let width = types.intern_index(IndexExpr::Literal(4));
     let base = types.array(text);
     let applied = types.intern(Type::Applied(
@@ -137,7 +137,7 @@ fn file_interface_preserves_generic_kinded_args_in_order() {
     assert_eq!(
         args,
         &vec![
-            InterfaceAppliedArg::Type(InterfaceTypeSnapshot::Primitive(Primitive::Textus)),
+            InterfaceAppliedArg::Type(InterfaceTypeSnapshot::Primitive(Primitive::String)),
             InterfaceAppliedArg::Size(InterfaceIndexSnapshot::Literal(4)),
         ]
     );
@@ -149,13 +149,13 @@ fn file_interface_preserves_generic_policy_param_and_applied_arg_round_trip() {
     let mut interner = Interner::new();
     let sum = interner.intern("sum");
     let v = interner.intern("V");
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let base = types.array(text);
     let applied = types.intern(Type::Applied(
         base,
         vec![
-            AppliedArg::Via(radix_types::GenericPolicyArg::Policy(sum)),
-            AppliedArg::Via(radix_types::GenericPolicyArg::Param(v)),
+            AppliedArg::Policy(radix_types::GenericPolicyArg::Policy(sum)),
+            AppliedArg::Policy(radix_types::GenericPolicyArg::Param(v)),
         ],
     ));
 
@@ -186,12 +186,12 @@ fn file_interface_preserves_generic_policy_param_and_applied_arg_round_trip() {
     assert_eq!(imported_args.len(), 2);
     assert!(matches!(
         imported_args[0],
-        AppliedArg::Via(radix_types::GenericPolicyArg::Policy(sym))
+        AppliedArg::Policy(radix_types::GenericPolicyArg::Policy(sym))
             if target_interner.resolve(sym) == "sum"
     ));
     assert!(matches!(
         imported_args[1],
-        AppliedArg::Via(radix_types::GenericPolicyArg::Param(sym))
+        AppliedArg::Policy(radix_types::GenericPolicyArg::Param(sym))
             if target_interner.resolve(sym) == "V"
     ));
 }
@@ -204,7 +204,7 @@ fn file_interface_preserves_generic_policy_param_and_applied_arg_round_trip() {
 fn twin_sig(types: &mut TypeTable, interner: &mut Interner) -> FuncSig {
     let m = interner.intern("M");
     let k = interner.intern("K");
-    let elem = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let elem = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let dim_m = types.intern_index(IndexExpr::Param(m));
     let dim_k = types.intern_index(IndexExpr::Param(k));
     let shape = types.intern_index(IndexExpr::Tuple(vec![dim_m, dim_k]));
@@ -256,7 +256,7 @@ fn twin_callable_snapshot_preserves_size_params_and_shape_witnesses() {
         callable.params[0].ty,
         InterfaceTypeSnapshot::Tensor(
             Box::new(InterfaceTypeSnapshot::SizedNumeric(
-                Primitive::Fractus,
+                Primitive::Float,
                 NumericWidth::F32
             )),
             InterfaceIndexSnapshot::Tuple(vec![
@@ -306,7 +306,7 @@ fn twin_callable_round_trips_param_witnesses_to_consumer_tables() {
     };
     assert_eq!(
         target_types.get(*elem),
-        &Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+        &Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
     );
     match target_types.get_index(*shape) {
         IndexExpr::Tuple(dims) => {
@@ -333,9 +333,9 @@ fn async_callable_import_wraps_return_in_promise_failable() {
         type_params: Vec::new(),
         tensor_edge_policy_requirements: Vec::new(),
         params: Vec::new(),
-        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
+        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
         err: Some(Box::new(InterfaceTypeSnapshot::Primitive(
-            Primitive::Textus,
+            Primitive::String,
         ))),
         is_async: true,
         is_generator: false,
@@ -357,14 +357,14 @@ fn async_callable_import_wraps_return_in_promise_failable() {
     let Type::Func(sig) = types.get(imported) else {
         panic!("expected imported callable");
     };
-    let Type::PromissumFailable(success, alternate) = types.get(sig.ret) else {
+    let Type::PromiseFailable(success, alternate) = types.get(sig.ret) else {
         panic!(
             "expected promissum failable return, got {:?}",
             types.get(sig.ret)
         );
     };
-    assert_eq!(*success, types.primitive(Primitive::Numerus));
-    assert_eq!(*alternate, types.primitive(Primitive::Textus));
+    assert_eq!(*success, types.primitive(Primitive::Int));
+    assert_eq!(*alternate, types.primitive(Primitive::String));
     assert_eq!(sig.err, None);
 }
 
@@ -374,9 +374,9 @@ fn async_generator_callable_import_wraps_return_in_async_cursor() {
         type_params: Vec::new(),
         tensor_edge_policy_requirements: Vec::new(),
         params: Vec::new(),
-        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
+        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
         err: Some(Box::new(InterfaceTypeSnapshot::Primitive(
-            Primitive::Textus,
+            Primitive::String,
         ))),
         is_async: true,
         is_generator: true,
@@ -401,8 +401,8 @@ fn async_generator_callable_import_wraps_return_in_async_cursor() {
     let Type::AsyncCursor(item, alternate) = types.get(sig.ret) else {
         panic!("expected async cursor return, got {:?}", types.get(sig.ret));
     };
-    assert_eq!(*item, types.primitive(Primitive::Numerus));
-    assert_eq!(*alternate, types.primitive(Primitive::Textus));
+    assert_eq!(*item, types.primitive(Primitive::Int));
+    assert_eq!(*alternate, types.primitive(Primitive::String));
     assert_eq!(sig.err, None);
     assert!(sig.is_async);
     assert!(sig.is_generator);
@@ -414,7 +414,7 @@ fn generator_callable_import_wraps_return_in_array() {
         type_params: Vec::new(),
         tensor_edge_policy_requirements: Vec::new(),
         params: Vec::new(),
-        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
+        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
         err: None,
         is_async: false,
         is_generator: true,
@@ -439,7 +439,7 @@ fn generator_callable_import_wraps_return_in_array() {
     let Type::Array(item) = types.get(sig.ret) else {
         panic!("expected array return, got {:?}", types.get(sig.ret));
     };
-    assert_eq!(*item, types.primitive(Primitive::Numerus));
+    assert_eq!(*item, types.primitive(Primitive::Int));
 }
 
 /// Fail-closed pins (PKG-REP `done_when` (d)): inference holes, error types,
@@ -462,7 +462,7 @@ fn unrepresentable_type_and_index_shapes_fail_closed() {
         Err(FileInterfaceError::ErrorTypeUnsupported)
     );
 
-    let elem = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let elem = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let hole = types.intern_index(IndexExpr::Infer(crate::IndexVar(1)));
     let tensor = types.tensor_with_shape(elem, hole);
     assert_eq!(
@@ -493,7 +493,7 @@ fn unrepresentable_type_and_index_shapes_fail_closed() {
 fn file_interface_round_trips_portable_runtime_and_affine_indices() {
     let interner = Interner::new();
     let mut types = TypeTable::new();
-    let elem = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let elem = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let runtime = types.intern_index(IndexExpr::Runtime(
         radix_types::RuntimeExtentId::FunctionParameterAxis {
             parameter: 0,
@@ -542,7 +542,7 @@ fn file_interface_round_trips_portable_runtime_and_affine_indices() {
 fn file_interface_rejects_known_non_integral_index_arithmetic() {
     let interner = Interner::new();
     let mut types = TypeTable::new();
-    let elem = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let elem = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let five = types.intern_index(IndexExpr::Literal(5));
     let invalid = types.intern_index(IndexExpr::Divide {
         numerator: five,
@@ -596,7 +596,7 @@ fn file_interface_default_remaps_embedded_targets_and_text_slots() {
     let mut source_types = TypeTable::new();
     let mut source_interner = Interner::new();
     let text = source_interner.intern("producer text");
-    let string = source_types.primitive(Primitive::Textus);
+    let string = source_types.primitive(Primitive::String);
     let array = source_types.array(string);
     let literal = HirExpression {
         id: HirId(0),
@@ -683,8 +683,8 @@ fn file_interface_default_rejects_unmapped_definition_references() {
 fn file_interface_round_trips_intersection_without_becoming_union() {
     let mut types = TypeTable::new();
     let interner = Interner::new();
-    let number = types.primitive(Primitive::Numerus);
-    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Int);
+    let text = types.primitive(Primitive::String);
     let intersection = types.intern(Type::Intersection(vec![number, text]));
 
     let snapshot =
@@ -711,8 +711,8 @@ fn file_interface_round_trips_intersection_without_becoming_union() {
         .iter()
         .map(|member| target_types.get(*member).clone())
         .collect();
-    assert!(kinds.contains(&Type::Primitive(Primitive::Numerus)));
-    assert!(kinds.contains(&Type::Primitive(Primitive::Textus)));
+    assert!(kinds.contains(&Type::Primitive(Primitive::Int)));
+    assert!(kinds.contains(&Type::Primitive(Primitive::String)));
 }
 
 /// Resolver holding one local `genus Foo` plus its semantic struct type, the
@@ -746,13 +746,13 @@ fn callable_snapshot_keeps_nominal_type_param_constraint() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let (resolver, _, foo) = resolver_with_struct_foo(&mut types, &mut interner);
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let t = interner.intern("T");
     let sig = FuncSig {
         type_params: vec![GenericParamDescriptor {
             domain: None,
             name: t,
-            sort: GenericParamSort::Typus,
+            sort: GenericParamSort::Type,
             constraint: crate::TypeParamConstraint::OneOf(vec![foo, text]),
             default: None,
         }],
@@ -779,7 +779,7 @@ fn callable_snapshot_keeps_nominal_type_param_constraint() {
     ));
     assert_eq!(
         options[1],
-        InterfaceTypeSnapshot::Primitive(Primitive::Textus)
+        InterfaceTypeSnapshot::Primitive(Primitive::String)
     );
 }
 
@@ -807,7 +807,7 @@ fn callable_import_resolves_nominal_type_param_constraint() {
         }],
         tensor_edge_policy_requirements: Vec::new(),
         params: Vec::new(),
-        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Textus)),
+        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::String)),
         err: None,
         is_async: false,
         is_generator: false,
@@ -834,13 +834,13 @@ fn callable_float_type_param_constraint_round_trips() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let resolver = Resolver::new();
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let t = interner.intern("F");
     let sig = FuncSig {
         type_params: vec![GenericParamDescriptor {
             domain: None,
             name: t,
-            sort: GenericParamSort::Typus,
+            sort: GenericParamSort::Type,
             constraint: crate::TypeParamConstraint::Float,
             default: None,
         }],
@@ -966,7 +966,7 @@ fn sized_list_round_trips_through_the_snapshot() {
     // Need: `list<i8, size 32>` keeps its capacity across the module boundary.
     let mut types = TypeTable::new();
     let interner = Interner::new();
-    let elem = types.sized_numeric(Primitive::Numerus, NumericWidth::I8);
+    let elem = types.sized_numeric(Primitive::Int, NumericWidth::I8);
     let capacity = types.intern_index(IndexExpr::Literal(32));
     let sized = types.bounded_array(elem, capacity);
 
@@ -975,7 +975,7 @@ fn sized_list_round_trips_through_the_snapshot() {
         snapshot,
         InterfaceTypeSnapshot::BoundedArray(
             Box::new(InterfaceTypeSnapshot::SizedNumeric(
-                Primitive::Numerus,
+                Primitive::Int,
                 NumericWidth::I8
             )),
             InterfaceIndexSnapshot::Literal(32)
@@ -994,7 +994,7 @@ fn sized_list_round_trips_through_the_snapshot() {
     };
     assert!(matches!(
         target_types.get(*element),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I8)
     ));
     assert!(matches!(
         target_types.get_index(*capacity),
@@ -1006,7 +1006,7 @@ fn sized_list_round_trips_through_the_snapshot() {
 fn ranged_list_round_trips_through_the_snapshot() {
     let mut types = TypeTable::new();
     let interner = Interner::new();
-    let elem = types.sized_numeric(Primitive::Numerus, NumericWidth::I8);
+    let elem = types.sized_numeric(Primitive::Int, NumericWidth::I8);
     for (min, max) in [(2_u64, Some(5_u64)), (1, None)] {
         let ranged = types.ranged_array(elem, min, max);
         assert!(matches!(types.get(ranged), Type::RangedArray { .. }));
@@ -1043,7 +1043,7 @@ fn bounded_byte_list_round_trips_as_bounded_bytes() {
         .expect("import octeti");
     assert!(matches!(
         target_types.get(imported),
-        Type::BoundedOcteti { .. }
+        Type::BoundedBytes { .. }
     ));
 }
 
@@ -1057,7 +1057,7 @@ fn ordinary_eligibility_contract_rejects_missing_body_and_wrong_signature() {
         tensor_edge_policy_requirements: Vec::new(),
         params: Vec::new(),
         ret: Box::new(InterfaceTypeSnapshot::SizedNumeric(
-            Primitive::Fractus,
+            Primitive::Float,
             crate::NumericWidth::F32,
         )),
         err: None,
@@ -1082,7 +1082,7 @@ fn ordinary_eligibility_contract_rejects_missing_body_and_wrong_signature() {
         Err(FileInterfaceError::EligibilityContractInvalid)
     );
     callable.eligibility.as_mut().expect("proof").body = InterfaceBodyChannel::Source;
-    callable.ret = Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Textus));
+    callable.ret = Box::new(InterfaceTypeSnapshot::Primitive(Primitive::String));
     assert_eq!(
         import_interface_callable_with_resolver(&callable, &mut types, &mut interner, &resolver),
         Err(FileInterfaceError::EligibilityContractInvalid)
@@ -1099,15 +1099,15 @@ fn via_policy_domain_round_trips_through_the_interface() {
     let sig = FuncSig {
         type_params: vec![GenericParamDescriptor {
             name: v,
-            sort: GenericParamSort::Via,
+            sort: GenericParamSort::Policy,
             constraint: crate::TypeParamConstraint::Any,
-            default: Some(crate::SemanticGenericParamDefault::Via(par)),
+            default: Some(crate::SemanticGenericParamDefault::PolicyName(par)),
             domain: Some(radix_types::PolicyDomain {
                 members: vec![par, impar],
             }),
         }],
         params: Vec::new(),
-        ret: types.primitive(Primitive::Vacuum),
+        ret: types.primitive(Primitive::Void),
         err: None,
         is_async: false,
         is_generator: false,

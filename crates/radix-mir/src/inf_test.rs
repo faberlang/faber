@@ -61,9 +61,9 @@ fn a_magnus_constant_round_trips_through_json() {
 #[test]
 fn inf_resolves_to_the_unsized_magnus_scalar_layout() {
     let mut types = TypeTable::new();
-    let inf = types.sized_numeric(Primitive::Numerus, NumericWidth::Inf);
-    let u8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
-    let float_inf = types.sized_numeric(Primitive::Fractus, NumericWidth::Inf);
+    let inf = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+    let u8_ty = types.sized_numeric(Primitive::Int, NumericWidth::U8);
+    let float_inf = types.sized_numeric(Primitive::Float, NumericWidth::Inf);
     let table = MirLayoutTable::from_types(&types);
     let layout = table
         .layout_for_type(MirType::semantic(inf))
@@ -89,9 +89,9 @@ fn inf_resolves_to_the_unsized_magnus_scalar_layout() {
 #[test]
 fn a_magnus_constant_types_as_inf_and_validates_only_into_inf() {
     let mut types = TypeTable::new();
-    let inf = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::Inf));
-    let u64_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U64));
-    let int = MirType::semantic(types.primitive(Primitive::Numerus));
+    let inf = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::Inf));
+    let u64_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U64));
+    let int = MirType::semantic(types.primitive(Primitive::Int));
     let constant = MirConstant::Magnus(TWO_64.to_owned());
 
     validate(&returning(inf, constant.clone()), &types).expect("a bignum constant fits inf");
@@ -108,7 +108,7 @@ fn a_magnus_constant_types_as_inf_and_validates_only_into_inf() {
 #[test]
 fn constant_ty_reads_the_interned_inf_type() {
     let mut types = TypeTable::new();
-    let inf = types.sized_numeric(Primitive::Numerus, NumericWidth::Inf);
+    let inf = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
     let program = MirProgram::new();
     let index = program.function_index();
     let ty = crate::ty::constant_ty_with_index(
@@ -128,13 +128,13 @@ fn constant_ty_reads_the_interned_inf_type() {
         &index,
     )
     .expect("constant type");
-    assert_eq!(ty.semantic_id(), bare.primitive(Primitive::Numerus));
+    assert_eq!(ty.semantic_id(), bare.primitive(Primitive::Int));
 }
 
 #[test]
 fn the_dump_spells_the_bignum_constant() {
     let mut types = TypeTable::new();
-    let inf = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::Inf));
+    let inf = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::Inf));
     let program = returning(inf, MirConstant::Magnus(TWO_64.to_owned()));
     let dump = crate::dump::dump_program(&program);
     assert!(dump.contains(&format!("const magnus {TWO_64}")), "{dump}");

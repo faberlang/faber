@@ -218,9 +218,9 @@ impl KernelLowerer<'_, '_> {
             };
             if !matches!(
                 self.types.get(element.semantic_id()),
-                SemanticType::Primitive(Primitive::Fractus)
+                SemanticType::Primitive(Primitive::Float)
                     | SemanticType::SizedNumeric(
-                        Primitive::Fractus,
+                        Primitive::Float,
                         NumericWidth::F32 | NumericWidth::F64
                     )
             ) {
@@ -247,9 +247,9 @@ impl KernelLowerer<'_, '_> {
         if call.intrinsic == MirIntrinsic::TensorLift(MirLiftOp::Select)
             && !matches!(
                 self.types.get(element.semantic_id()),
-                SemanticType::Primitive(Primitive::Fractus)
+                SemanticType::Primitive(Primitive::Float)
                     | SemanticType::SizedNumeric(
-                        Primitive::Fractus,
+                        Primitive::Float,
                         NumericWidth::F32 | NumericWidth::F64
                     )
             )

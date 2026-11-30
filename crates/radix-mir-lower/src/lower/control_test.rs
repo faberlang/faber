@@ -28,7 +28,7 @@ fn inbound_sermo_cursor_pulls_in_the_loop_condition_and_break_skips_the_next_pul
     let tuus_ty = types.intern(Type::Struct(tuus_def));
     let frame_ty = types.intern(Type::Struct(frame_def));
     let cursor_ty = types.intern(Type::Cursor(frame_ty));
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     types.option(frame_ty);
     let mut interner = Interner::new();
     let cursor_name = interner.intern("cursor");
@@ -146,8 +146,8 @@ fn lower_range_walk_for_role(
     i64_edges: bool,
     device_role: Option<MirDeviceRole>,
 ) -> FunctionBuilder<'_> {
-    let numerus = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let numerus = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
 
     let mut builder = FunctionBuilder::new(types);
     builder.device.role = device_role;
@@ -673,7 +673,7 @@ fn assert_ascending_guard_at(builder: &FunctionBuilder<'_>, carrier_max: i64) {
 #[test]
 fn range_reduction_evaluates_bounds_and_step_before_explicit_identity() {
     let types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     let start_call = DefId(101);
     let end_call = DefId(102);
     let step_call = DefId(103);
@@ -786,7 +786,7 @@ fn range_reduction_evaluates_bounds_and_step_before_explicit_identity() {
 #[test]
 fn bodyless_range_reduction_folds_the_counter_without_a_source_binder() {
     let mut types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     let interval = types.intervallum(integer);
     let source = HirExpression {
         id: HirId(3),
@@ -942,7 +942,7 @@ fn an_exclusive_ascending_unit_walk_is_unguarded() {
 #[test]
 fn range_increment_guards_at_the_counter_s_own_carrier_width() {
     let mut types = TypeTable::new();
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let ascending = lower_range_walk(&types, 0, 3, None, HirRangeKind::Inclusive, Some(i32_ty), true);
     assert_ascending_guard_at(&ascending, i64::from(i32::MAX));
     let descending = lower_range_walk(&types, 3, 0, None, HirRangeKind::Exclusive, Some(i32_ty), true);
@@ -952,7 +952,7 @@ fn range_increment_guards_at_the_counter_s_own_carrier_width() {
 #[test]
 fn range_increment_guards_at_the_unsigned_u64_edge() {
     let mut types = TypeTable::new();
-    let u64_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U64);
+    let u64_ty = types.sized_numeric(Primitive::Int, NumericWidth::U64);
     for step in [None, Some(2)] {
         let walk = lower_range_walk(
             &types,
@@ -1039,7 +1039,7 @@ fn assert_unguarded_walk(builder: &FunctionBuilder<'_>) {
 #[test]
 fn range_increment_on_an_inf_binder_is_a_plain_add() {
     let mut types = TypeTable::new();
-    let inf_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::Inf);
+    let inf_ty = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
     let walk = lower_range_walk(&types, 0, 3, None, HirRangeKind::Exclusive, Some(inf_ty), true);
     assert_unguarded_walk(&walk);
 }
@@ -1088,7 +1088,7 @@ fn classifier_caches_shared_type_dags_and_fails_open_for_deep_resources() {
     for _ in 0..32 {
         deep_resource = types.intern(Type::Option(deep_resource));
     }
-    let mut shared_tree = types.primitive(Primitive::Numerus);
+    let mut shared_tree = types.primitive(Primitive::Int);
     for _ in 0..32 {
         shared_tree = types.intern(Type::Tuple(vec![shared_tree, shared_tree]));
     }
@@ -1187,7 +1187,7 @@ fn trap_error_edge_releases_body_resources_without_popping_normal_path_state() {
     let mut types = TypeTable::new();
     let resource_def = DefId(931);
     let resource_ty = types.intern(Type::Struct(resource_def));
-    let text_ty = types.primitive(Primitive::Textus);
+    let text_ty = types.primitive(Primitive::String);
     let mut builder = FunctionBuilder::new(&types);
     builder.context.frozen_mut().channels.sermo = Some(resource_def);
     let error_block = builder.fresh_block(Span::default());
@@ -1257,7 +1257,7 @@ fn trap_body_scope_releases_resource_after_storing_the_trapped_payload() {
     let resource_def = DefId(941);
     let local_def = DefId(942);
     let resource_ty = types.intern(Type::Struct(resource_def));
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let mut builder = FunctionBuilder::new(&types);
     builder.context.frozen_mut().channels.sermo = Some(resource_def);
     let entry = builder.fresh_block(Span::default());
@@ -1442,7 +1442,7 @@ fn range_increment_without_i64_edge_constants_walks_unguarded() {
 #[test]
 fn host_kernel_bodyless_matrix_sum_uses_sequential_fold() {
     let mut types = TypeTable::new();
-    let fractus = types.primitive(Primitive::Fractus);
+    let fractus = types.primitive(Primitive::Float);
     let rows = types.intern_index(IndexExpr::Literal(2));
     let columns = types.intern_index(IndexExpr::Literal(3));
     let shape = types.intern_index(IndexExpr::Tuple(vec![rows, columns]));
@@ -1492,7 +1492,7 @@ fn host_kernel_bodyless_matrix_sum_uses_sequential_fold() {
 fn empty_field_walk_terminates_its_entry_into_the_exit() {
     let mut types = TypeTable::new();
     let empty = types.record(Vec::new());
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let source_def = DefId(401);
     let name_binding = DefId(402);
     let value_binding = DefId(403);
@@ -1532,9 +1532,9 @@ fn empty_field_walk_terminates_its_entry_into_the_exit() {
 #[test]
 fn field_walk_steps_bind_each_field_at_its_own_type() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let textus = types.primitive(Primitive::String);
+    let numerus = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
     let sym_a = Symbol(410);
     let sym_b = Symbol(411);
     let record = types.record(vec![(sym_a, textus), (sym_b, numerus)]);
@@ -1598,7 +1598,7 @@ fn field_walk_steps_bind_each_field_at_its_own_type() {
     assert!(
         builder.storage.locals.iter().all(|local| !matches!(
             types.get(local.ty.semantic_id()),
-            Type::Union(_) | Type::Primitive(Primitive::Valor)
+            Type::Union(_) | Type::Primitive(Primitive::Value)
         )),
         "field-walk locals retain concrete semantic types"
     );
@@ -1607,7 +1607,7 @@ fn field_walk_steps_bind_each_field_at_its_own_type() {
 #[test]
 fn lockstep_reduction_refuses_by_name_without_lowering_the_source() {
     let mut types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     let interval = types.intervallum(integer);
     let source = HirExpression {
         id: HirId(3),
@@ -1708,8 +1708,8 @@ fn lower_implied_range_walk(
     step: Option<HirExpression>,
     kind: HirRangeKind,
 ) -> FunctionBuilder<'_> {
-    let numerus = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let numerus = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
     let mut builder = FunctionBuilder::new(types);
     // A signed parameter stands in for an authored dynamic stride or bound.
     builder.add_param(DefId(71), Symbol(72), numerus, HirParamMode::Owned, Span::default());
@@ -1901,7 +1901,7 @@ fn assert_ascending_admission(
 #[test]
 fn an_implied_walk_with_a_negative_literal_bound_admits_ascending() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     for kind in [HirRangeKind::Exclusive, HirRangeKind::Inclusive] {
         let walk = lower_implied_range_walk(&types, neg_int_literal(3, numerus, HirId(2)), None, kind);
         // An inclusive implied walk can still count past its end, so only the
@@ -1930,7 +1930,7 @@ fn an_implied_walk_with_a_negative_literal_bound_admits_ascending() {
 #[test]
 fn implied_dynamic_bound_is_captured_once_before_ascending_admission() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     for kind in [HirRangeKind::Exclusive, HirRangeKind::Inclusive] {
         let end = HirExpression {
             id: HirId(2),
@@ -2050,7 +2050,7 @@ fn assert_parameter_capture(builder: &FunctionBuilder<'_>, parameter: DefId, des
 #[test]
 fn an_implied_walk_traps_a_nonpositive_authored_stride_before_admission() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     for end in [int_literal(0, numerus, HirId(2)), neg_int_literal(3, numerus, HirId(2))] {
         for kind in [HirRangeKind::Exclusive, HirRangeKind::Inclusive] {
             for step in [
@@ -2078,7 +2078,7 @@ fn an_implied_walk_traps_a_nonpositive_authored_stride_before_admission() {
 #[test]
 fn implied_walk_captures_distinct_dynamic_end_and_step_once() {
     let types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     let path = |id, def| HirExpression {
         id: HirId(id),
         kind: HirExpressionKind::Path(DefId(def)),
@@ -2113,7 +2113,7 @@ fn implied_walk_captures_distinct_dynamic_end_and_step_once() {
 #[test]
 fn an_implied_stepped_walk_guards_only_its_top_edge() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let walk = lower_implied_range_walk(
         &types,
         int_literal(5, numerus, HirId(2)),
@@ -2129,8 +2129,8 @@ fn an_implied_stepped_walk_guards_only_its_top_edge() {
 #[test]
 fn implied_product_and_reduction_validate_step_before_admission() {
     let mut types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let integer = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
     let interval = types.intervallum(integer);
     let path = |id, def| HirExpression {
         id: HirId(id),
@@ -2277,7 +2277,7 @@ fn implied_product_and_reduction_validate_step_before_admission() {
 #[test]
 fn a_bodyless_implied_reduction_over_a_negative_bound_walks_ascending() {
     let mut types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     let interval = types.intervallum(integer);
     let source = HirExpression {
         id: HirId(3),
@@ -2346,7 +2346,7 @@ fn a_bodyless_implied_reduction_over_a_negative_bound_walks_ascending() {
 #[test]
 fn an_empty_bodyless_implied_reduction_validates_its_step() {
     let mut types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     let interval = types.intervallum(integer);
     let source = HirExpression {
         id: HirId(3),
@@ -2432,8 +2432,8 @@ fn an_empty_bodyless_implied_reduction_validates_its_step() {
 #[test]
 fn a_range_product_with_a_proven_empty_implied_axis_stays_ascending() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let numerus = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
@@ -2512,8 +2512,8 @@ fn a_range_product_with_a_proven_empty_implied_axis_stays_ascending() {
 #[test]
 fn range_product_stops_evaluating_extents_after_a_return() {
     let types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let integer = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
     for (return_position, implied_start) in [(0, false), (1, false), (1, true), (2, false), (2, true)] {
         let returning = HirExpression {
             id: HirId(10),
@@ -2615,8 +2615,8 @@ fn range_product_stops_evaluating_extents_after_a_return() {
 #[test]
 fn an_empty_implied_product_still_validates_later_axis_step() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let numerus = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
@@ -2735,10 +2735,10 @@ fn advance_block_at(builder: &FunctionBuilder<'_>, index: usize) -> Option<(MirL
 #[test]
 fn mixed_lockstep_range_is_refused_before_an_earlier_collection_is_lowered() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let interval = types.intervallum(numerus);
     let list = types.array(numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
@@ -2778,10 +2778,10 @@ fn mixed_lockstep_range_is_refused_before_an_earlier_collection_is_lowered() {
 #[test]
 fn later_lockstep_range_refuses_before_any_collection_is_lowered() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let interval = types.intervallum(numerus);
     let list = types.array(numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
@@ -2819,10 +2819,10 @@ fn later_lockstep_range_refuses_before_any_collection_is_lowered() {
 #[test]
 fn mixed_lockstep_authored_step_is_refused_before_collection_evaluation() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let interval = types.intervallum(numerus);
     let list = types.array(numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
@@ -2890,10 +2890,10 @@ fn implied_lockstep_source(
 #[test]
 fn bound_lockstep_range_is_refused_before_an_earlier_collection_is_lowered() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let interval = types.intervallum(numerus);
     let list = types.array(numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let referenced = types.reference(radix_types::SemanticMutability::Mutable, interval);
     for range_ty in [interval, referenced] {
         let mut builder = FunctionBuilder::new(&types);
@@ -2938,9 +2938,9 @@ fn implied_lockstep_ranges_walk_aligned_members() {
         ((5, HirRangeKind::Exclusive), (5, HirRangeKind::Exclusive), 5),
     ] {
         let mut types = TypeTable::new();
-        let numerus = types.primitive(Primitive::Numerus);
+        let numerus = types.primitive(Primitive::Int);
         let interval = types.intervallum(numerus);
-        let vacuum = types.primitive(Primitive::Vacuum);
+        let vacuum = types.primitive(Primitive::Void);
         let mut builder = FunctionBuilder::new(&types);
         let entry = builder.fresh_block(Span::default());
         builder.switch_to(entry);
@@ -2996,9 +2996,9 @@ fn implied_lockstep_ranges_walk_aligned_members() {
 #[test]
 fn implied_lockstep_ranges_with_unequal_literal_lengths_refuse() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let interval = types.intervallum(numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
@@ -3022,9 +3022,9 @@ fn implied_lockstep_ranges_with_unequal_literal_lengths_refuse() {
 #[test]
 fn implied_lockstep_dynamic_bounds_are_refused_before_capture() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let interval = types.intervallum(numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let mut builder = FunctionBuilder::new(&types);
     builder.add_param(DefId(71), Symbol(72), numerus, HirParamMode::Owned, Span::default());
     let entry = builder.fresh_block(Span::default());
@@ -3093,9 +3093,9 @@ fn explicit_two_bound_lockstep_ranges_walk_both_directions() {
     // aligned walk stays bidirectional per axis like `for range` itself.
     for (left, right) in [((0, 3), (0, 3)), ((3, 0), (3, 0)), ((0, 3), (3, 0))] {
         let mut types = TypeTable::new();
-        let numerus = types.primitive(Primitive::Numerus);
+        let numerus = types.primitive(Primitive::Int);
         let interval = types.intervallum(numerus);
-        let vacuum = types.primitive(Primitive::Vacuum);
+        let vacuum = types.primitive(Primitive::Void);
         let mut builder = FunctionBuilder::new(&types);
         let entry = builder.fresh_block(Span::default());
         builder.switch_to(entry);
@@ -3165,9 +3165,9 @@ fn stepped_lockstep_source(
 #[test]
 fn implied_lockstep_authored_strides_walk_aligned_members() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let interval = types.intervallum(numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
@@ -3190,9 +3190,9 @@ fn implied_lockstep_authored_strides_walk_aligned_members() {
 #[test]
 fn implied_lockstep_nonpositive_strides_trap_before_any_member() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let interval = types.intervallum(numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
@@ -3228,8 +3228,8 @@ fn range_first_lowering_builds_optional_counter_for_both_forms() {
     use radix_hir::HirReductionOp;
     use radix_mir::MirOptionOp;
     let mut types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
-    let boolean = types.primitive(Primitive::Bivalens);
+    let integer = types.primitive(Primitive::Int);
+    let boolean = types.primitive(Primitive::Bool);
     let interval = types.intervallum(integer);
     let optional = types.option(integer);
     for (body_present, filter_present) in [(false, false), (true, false), (true, true)] {
@@ -3374,8 +3374,8 @@ fn range_first_lowering_builds_optional_counter_for_both_forms() {
 #[test]
 fn nested_range_keeps_the_enclosing_first_element() {
     let types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
-    let boolean = types.primitive(Primitive::Bivalens);
+    let integer = types.primitive(Primitive::Int);
+    let boolean = types.primitive(Primitive::Bool);
     let integer_ty = MirType::semantic(integer);
     let boolean_ty = MirType::semantic(boolean);
     let mut builder = FunctionBuilder::new(&types);
@@ -3458,9 +3458,9 @@ fn nested_range_keeps_the_enclosing_first_element() {
 #[test]
 fn lockstep_preflights_unsupported_and_missing_types_before_collection_evaluation() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let list = types.array(numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     for second_ty in [Some(numerus), None] {
         let mut builder = FunctionBuilder::new(&types);
         let entry = builder.fresh_block(Span::default());
@@ -3505,9 +3505,9 @@ fn lockstep_preflights_unsupported_and_missing_types_before_collection_evaluatio
 #[test]
 fn lockstep_preflights_single_source_with_matching_binder() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let list = types.array(numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
@@ -3532,9 +3532,9 @@ fn lockstep_preflights_single_source_with_matching_binder() {
 #[test]
 fn lockstep_preflights_empty_and_mismatched_heads() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let list = types.array(numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     for sources in [
         vec![],
         vec![HirExpression {
@@ -3569,9 +3569,9 @@ fn lockstep_preflights_empty_and_mismatched_heads() {
 #[test]
 fn lockstep_preflights_multiple_coordinates_before_collection_evaluation() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let list = types.array(numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
@@ -3606,9 +3606,9 @@ fn lockstep_preflights_multiple_coordinates_before_collection_evaluation() {
 #[test]
 fn lockstep_accepts_one_coordinate_for_list_sources() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let list = types.array(numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
@@ -3634,8 +3634,8 @@ fn lockstep_accepts_one_coordinate_for_list_sources() {
 #[test]
 fn range_reduction_filter_return_does_not_lower_the_term() {
     let mut types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
-    let boolean = types.primitive(Primitive::Bivalens);
+    let integer = types.primitive(Primitive::Int);
+    let boolean = types.primitive(Primitive::Bool);
     let interval = types.intervallum(integer);
     for (implied_start, terminating, kind, end) in [
         (true, true, HirRangeKind::Inclusive, -3i64),
@@ -3743,7 +3743,7 @@ fn range_reduction_filter_return_does_not_lower_the_term() {
 #[test]
 fn bodyless_range_count_folds_true_boolean_predicate() {
     let mut types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     let interval = types.intervallum(integer);
     let source = HirExpression {
         id: HirId(1),
@@ -3790,7 +3790,7 @@ fn bodyless_range_count_folds_true_boolean_predicate() {
 #[test]
 fn bodyless_implied_range_reductions_lower_for_negative_and_zero_bounds() {
     let mut types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     let opt_integer = types.option(integer);
     let interval = types.intervallum(integer);
 
@@ -3850,8 +3850,8 @@ fn bodyless_implied_range_reductions_lower_for_negative_and_zero_bounds() {
 #[test]
 fn range_facts_use_guard_ceilings_for_widened_coordinate_starts() {
     let mut types = TypeTable::new();
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let numerus = types.primitive(Primitive::Numerus);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let numerus = types.primitive(Primitive::Int);
     let interval = types.intervallum(numerus);
     let coord_def = DefId(91);
 
@@ -3944,8 +3944,8 @@ fn range_facts_use_guard_ceilings_for_widened_coordinate_starts() {
 #[test]
 fn range_reduction_binder_conversion_lowers_the_prelude_leaf() {
     let mut types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
-    let float = types.primitive(Primitive::Fractus);
+    let integer = types.primitive(Primitive::Int);
+    let float = types.primitive(Primitive::Float);
     let interval = types.intervallum(integer);
 
     let raw_def = DefId(51);
@@ -4074,8 +4074,8 @@ fn range_reduction_binder_conversion_lowers_the_prelude_leaf() {
 #[test]
 fn range_reduction_fallible_binder_conversion_keeps_recovery() {
     let mut types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
-    let narrow = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::U8);
+    let integer = types.primitive(Primitive::Int);
+    let narrow = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::U8);
     let interval = types.intervallum(integer);
 
     let raw_def = DefId(51);
@@ -4178,10 +4178,10 @@ fn range_reduction_fallible_binder_conversion_keeps_recovery() {
 #[test]
 fn host_kernel_tensor_float_binder_conversion_uses_sequential_fold() {
     let mut types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     types.array(integer);
     types.option(integer);
-    let float = types.primitive(Primitive::Fractus);
+    let float = types.primitive(Primitive::Float);
 
     let raw_def = DefId(51);
     let raw_name = Symbol(21);
@@ -4346,7 +4346,7 @@ fn host_kernel_tensor_float_binder_conversion_uses_sequential_fold() {
 #[test]
 fn range_reduction_binder_conversion_without_a_body_is_refused() {
     let mut types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     let interval = types.intervallum(integer);
 
     let raw = (DefId(51), Symbol(21));

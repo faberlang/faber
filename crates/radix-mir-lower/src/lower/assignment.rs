@@ -101,7 +101,7 @@ impl FunctionBuilder<'_> {
         let receiver = self.lower_expr_value(object)?;
         let index = self.lower_tensor_index_list_operand(index)?;
         let value = self.lower_expr_value(rhs)?;
-        let vacuum = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+        let vacuum = MirType::semantic(self.types.primitive(Primitive::Void));
         Some(self.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::TensorSet),
             vec![receiver, index, value],
@@ -148,10 +148,10 @@ impl FunctionBuilder<'_> {
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
             | Type::WitnessRangedInt { .. }
-            | Type::Primitive(Primitive::Numerus) => true,
+            | Type::Primitive(Primitive::Int) => true,
             // Deliberate: a store into `inf` is total (nothing to fit), so it takes no store node;
             // `integer_range()` is `None` for `inf`.
-            Type::SizedNumeric(Primitive::Numerus, width) => width.integer_range().is_some(),
+            Type::SizedNumeric(Primitive::Int, width) => width.integer_range().is_some(),
             _ => false,
         }
     }
@@ -249,7 +249,7 @@ impl FunctionBuilder<'_> {
     /// Store decoded elements back after field mutation, innermost first so nested updates reach
     /// their containing element before it is written back.
     pub(super) fn flush_element_writebacks(&mut self, writebacks: Vec<ElementWriteback>, span: Span) {
-        let vacuum = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+        let vacuum = MirType::semantic(self.types.primitive(Primitive::Void));
         for writeback in writebacks.into_iter().rev() {
             self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::TensorSet),
@@ -408,7 +408,7 @@ impl FunctionBuilder<'_> {
         // resolved carrier, exactly as await paths already treat it.
         if matches!(
             self.normalized_type(expected_id),
-            Type::Promissum(_) | Type::PromissumFailable(_, _)
+            Type::Promise(_) | Type::PromiseFailable(_, _)
         ) && let HirExpressionKind::Call(callee, _, _, _) = &expr.kind
             && let HirExpressionKind::Path(def_id) = &callee.kind
             && self.definition_call_is_async(*def_id, expr)
@@ -459,7 +459,7 @@ impl FunctionBuilder<'_> {
             | (Type::Queue(a), Type::Queue(b))
             | (Type::Stack(a), Type::Stack(b))
             | (Type::Cursor(a), Type::Cursor(b))
-            | (Type::Promissum(a), Type::Promissum(b))
+            | (Type::Promise(a), Type::Promise(b))
             | (Type::Option(a), Type::Option(b)) => self.applied_alias_body_matches(*a, *b, arg),
             (Type::Map(ak, av), Type::Map(bk, bv)) | (Type::Ledger(ak, av), Type::Ledger(bk, bv)) => {
                 self.applied_alias_body_matches(*ak, *bk, arg) && self.applied_alias_body_matches(*av, *bv, arg)

@@ -12,7 +12,7 @@ use crate::{Primitive, Type};
 
 fn assert_concrete_optional_is_interned(unit: &crate::test_support::AnalyzedFixture) {
     assert!(unit.is_ok(), "diagnostics: {:?}", unit.diagnostics);
-    let concrete = unit.types.primitive(Primitive::Numerus);
+    let concrete = unit.types.primitive(Primitive::Int);
     assert!(
         (0..unit.types.type_count()).any(|index| {
             let ty = crate::TypeId(u32::try_from(index).expect("type table fits TypeId"));

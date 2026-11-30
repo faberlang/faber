@@ -100,7 +100,7 @@ impl FunctionBuilder<'_> {
         let operand = self.lower_expr_value(expr)?;
         let result_ty = self.expr_ty(outer)?;
         // Null tests inspect presence, not variant identity; retain the unary nil-probe path.
-        if matches!(self.types.get(ty), Type::Primitive(Primitive::Nihil)) {
+        if matches!(self.types.get(ty), Type::Primitive(Primitive::None)) {
             return Some(self.lower_nil_test(positive, operand, result_ty, outer.span));
         }
         Some(self.runtime_call_value(
@@ -323,8 +323,8 @@ impl FunctionBuilder<'_> {
         let source_payload = self.types.peel_access_marker(source_ty.semantic_id()).1;
         if !matches!(
             self.normalized_type(source_payload),
-            Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-                | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+            Type::Primitive(Primitive::Int | Primitive::Float)
+                | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
         ) {
             return Some(operand);
         }
@@ -344,11 +344,11 @@ impl FunctionBuilder<'_> {
         let source_ty = self.expr_ty(expr)?;
         if !matches!(
             self.normalized_type(source_ty.semantic_id()),
-            Type::BoundedTextus { .. } | Type::BoundedAscii { .. }
+            Type::BoundedString { .. } | Type::BoundedAscii { .. }
         ) {
             return Some(operand);
         }
-        let target_ty = MirType::semantic(self.types.primitive(Primitive::Textus));
+        let target_ty = MirType::semantic(self.types.primitive(Primitive::String));
         Some(self.runtime_call_value(
             MirIntrinsic::Convert(MirConversion {
                 store: None,
@@ -394,13 +394,13 @@ impl FunctionBuilder<'_> {
     /// is read from MIR. Bare `ascii` is retyped the way `let string t ← x` retypes it; a bounded
     /// cord takes the `↦ textus` copy.
     pub(super) fn widen_text_argument(&mut self, operand: MirOperand, expr: &HirExpression) -> Option<MirOperand> {
-        let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+        let textus = MirType::semantic(self.types.primitive(Primitive::String));
         let carrier = self.operand_carrier_ty(&operand);
         match carrier.map(|ty| self.normalized_type(ty.semantic_id())) {
             Some(Type::Primitive(Primitive::Ascii)) => {
                 Some(self.assign_temp(MirValueKind::Operand(operand), textus, expr.span))
             }
-            Some(Type::BoundedTextus { .. } | Type::BoundedAscii { .. }) => {
+            Some(Type::BoundedString { .. } | Type::BoundedAscii { .. }) => {
                 let source_ty = carrier?;
                 Some(self.runtime_call_value(
                     MirIntrinsic::Convert(MirConversion {
@@ -460,7 +460,7 @@ impl FunctionBuilder<'_> {
         rhs: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let int_ty = self.types.primitive(Primitive::Numerus);
+        let int_ty = self.types.primitive(Primitive::Int);
         let lhs_value = self.lower_ordo_operand_discriminant(lhs, rows, int_ty)?;
         let rhs_value = self.lower_ordo_operand_discriminant(rhs, rows, int_ty)?;
         let mir_op = mir_bin_op(op)?;
@@ -487,7 +487,7 @@ impl FunctionBuilder<'_> {
         let mir_int_ty = MirType::semantic(int_ty);
         let result = MirPlace::temp(self.push_temp(mir_int_ty, span));
         let join_id = self.fresh_block(span);
-        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
         let mut reaches_join = false;
 
         for (variant, declared) in rows {
@@ -671,8 +671,8 @@ impl FunctionBuilder<'_> {
             // `wrapping` and `saturating` words are integers too.
             matches!(
                 this.normalized_type(semantic),
-                Type::Primitive(Primitive::Numerus)
-                    | Type::SizedNumeric(Primitive::Numerus, _)
+                Type::Primitive(Primitive::Int)
+                    | Type::SizedNumeric(Primitive::Int, _)
                     | Type::ModularWord(_)
                     | Type::SaturatingWord(_)
                     | Type::RangedInt { .. }
@@ -704,16 +704,11 @@ impl FunctionBuilder<'_> {
         // narrower HIR contextual type.
         let convert = |this: &mut Self, value: MirOperand, source_ty: MirType| {
             let source_ty = match &value {
-                MirOperand::Constant(MirConstant::Int(_)) => {
-                    MirType::semantic(this.types.primitive(Primitive::Numerus))
-                }
+                MirOperand::Constant(MirConstant::Int(_)) => MirType::semantic(this.types.primitive(Primitive::Int)),
                 MirOperand::Constant(MirConstant::UInt(_)) => this
                     .types
-                    .find_sized_numeric(Primitive::Numerus, NumericWidth::U64)
-                    .map_or_else(
-                        || MirType::semantic(this.types.primitive(Primitive::Numerus)),
-                        MirType::semantic,
-                    ),
+                    .find_sized_numeric(Primitive::Int, NumericWidth::U64)
+                    .map_or_else(|| MirType::semantic(this.types.primitive(Primitive::Int)), MirType::semantic),
                 _ => source_ty,
             };
             this.runtime_call_value(
@@ -760,7 +755,7 @@ impl FunctionBuilder<'_> {
         }
         let lhs_value = self.lower_expr_value(lhs)?;
         let rhs_value = self.lower_expr_value(rhs)?;
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
         let ordering = self.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::Compare),
             vec![lhs_value, rhs_value],

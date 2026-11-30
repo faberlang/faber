@@ -62,18 +62,16 @@ impl KeywordSurface for TestSurface {
 
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
-            TypeBindingKind::Primitive(radix_types::Primitive::Textus) => "textus",
-            TypeBindingKind::Primitive(radix_types::Primitive::Numerus) => "numerus",
+            TypeBindingKind::Primitive(radix_types::Primitive::String) => "textus",
+            TypeBindingKind::Primitive(radix_types::Primitive::Int) => "numerus",
             // The tensor-family kinds must not be swallowed silently by the
             // catch-all: keep the Latin emit behavior for leaf tests.
             TypeBindingKind::TensorFamily(radix_types::TensorFamilyKind::Tensor) => "tensor",
             TypeBindingKind::TensorFamily(radix_types::TensorFamilyKind::Vector) => "vector",
             TypeBindingKind::TensorFamily(radix_types::TensorFamilyKind::Matrix) => "matrix",
-            TypeBindingKind::TensorFamily(radix_types::TensorFamilyKind::Sparsa) => "sparsa",
+            TypeBindingKind::TensorFamily(radix_types::TensorFamilyKind::Sparse) => "sparsa",
             TypeBindingKind::TensorFamily(radix_types::TensorFamilyKind::Atomic) => "atomic",
-            TypeBindingKind::TensorFamily(radix_types::TensorFamilyKind::Intervallum) => {
-                "intervallum"
-            }
+            TypeBindingKind::TensorFamily(radix_types::TensorFamilyKind::Range) => "intervallum",
             _ => "?",
         }
     }
@@ -220,7 +218,7 @@ fn render(hir: &HirModule, presentation: &HirPresentation, interner: &Interner) 
 fn emits_awaited_name_hole_with_its_await_arrow() {
     let interner = Interner::new();
     let types = TypeTable::new();
-    let ty = types.primitive(Primitive::Numerus);
+    let ty = types.primitive(Primitive::Int);
     let expr = literal_int(10, 7);
     let hir = program(
         Vec::new(),

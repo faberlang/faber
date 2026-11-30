@@ -121,7 +121,7 @@ impl IntrinsicTypeContext {
         let resolved = checker.resolve_inferred_type(receiver_ty);
         let bounded_cord = matches!(
             checker.types.get(resolved),
-            Type::BoundedTextus { .. } | Type::BoundedAscii { .. }
+            Type::BoundedString { .. } | Type::BoundedAscii { .. }
         );
         if bounded_cord {
             let inner = checker.ascii_one_type();
@@ -142,10 +142,10 @@ impl IntrinsicTypeContext {
             | Type::BoundedStack { element: inner, .. }
             | Type::Set(inner)
             | Type::Tensor(inner, _)
-            | Type::Sparsa(inner, _)
+            | Type::Sparse(inner, _)
             | Type::Matrix(inner, _)
             | Type::Vector(inner, _)
-            | Type::Intervallum(inner, _)
+            | Type::Range(inner, _)
             | Type::Atomic(inner)
             | Type::Complex(inner) => Self {
                 inner: Some(*inner),
@@ -161,14 +161,14 @@ impl IntrinsicTypeContext {
             },
             // Byte buffers expose the same numeric element to intrinsic recipes
             // as a list of unsigned eight-bit integers.
-            Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => {
+            Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => {
                 let u8 = checker
                     .types
-                    .find_sized_numeric(Primitive::Numerus, NumericWidth::U8)
+                    .find_sized_numeric(Primitive::Int, NumericWidth::U8)
                     .unwrap_or_else(|| {
                         checker
                             .types
-                            .sized_numeric(Primitive::Numerus, NumericWidth::U8)
+                            .sized_numeric(Primitive::Int, NumericWidth::U8)
                     });
                 Self {
                     inner: Some(u8),
@@ -194,7 +194,7 @@ impl IntrinsicTypeContext {
 /// This function does not resolve aliases or consult a locale pack.
 pub(super) fn receiver_families(receiver_ty: &Type) -> &'static [IntrinsicReceiver] {
     match receiver_ty {
-        Type::Ledger(..) => &[IntrinsicReceiver::Tabula],
+        Type::Ledger(..) => &[IntrinsicReceiver::Map],
         _ => receivers_for_type(receiver_ty),
     }
 }
@@ -208,9 +208,9 @@ fn receiver_families_for_id(
     resolved: &Type,
 ) -> &'static [IntrinsicReceiver] {
     if checker.is_float_param_type(payload_ty) {
-        &[IntrinsicReceiver::Fractus, IntrinsicReceiver::Numeric]
+        &[IntrinsicReceiver::Float, IntrinsicReceiver::Numeric]
     } else if checker.is_integer_param_type(payload_ty) {
-        receiver_families(&Type::Primitive(Primitive::Numerus))
+        receiver_families(&Type::Primitive(Primitive::Int))
     } else {
         receiver_families(resolved)
     }
@@ -243,8 +243,8 @@ pub(super) fn interned_catalog_generics(
     for param in generic {
         let name = interned_catalog_name(checker, param.name).unwrap_or(Symbol(0));
         let default = match param.default {
-            Some(CatalogGenericDefault::Valor) => Some(SemanticGenericParamDefault::Typus(
-                checker.types.primitive(Primitive::Valor),
+            Some(CatalogGenericDefault::Value) => Some(SemanticGenericParamDefault::Type(
+                checker.types.primitive(Primitive::Value),
             )),
             Some(CatalogGenericDefault::PolicyWord(word)) => {
                 let symbol = interned_catalog_name(checker, word).unwrap_or(Symbol(0));
@@ -371,7 +371,7 @@ fn lookup_intrinsic_row_for_id(
     arg_count: usize,
 ) -> Option<&'static MethodIntrinsic> {
     if checker.is_float_param_type(payload_ty) {
-        lookup_intrinsic_row(&Type::Primitive(Primitive::Fractus), method, arg_count)
+        lookup_intrinsic_row(&Type::Primitive(Primitive::Float), method, arg_count)
     } else if checker.is_integer_param_type(payload_ty) {
         if checker.is_unsigned_param_type(payload_ty)
             && IntrinsicId::from_canonical_key(method)
@@ -379,7 +379,7 @@ fn lookup_intrinsic_row_for_id(
         {
             return None;
         }
-        lookup_intrinsic_row(&Type::Primitive(Primitive::Numerus), method, arg_count)
+        lookup_intrinsic_row(&Type::Primitive(Primitive::Int), method, arg_count)
     } else {
         lookup_intrinsic_row(resolved, method, arg_count)
     }
@@ -748,7 +748,7 @@ pub(super) fn check_intrinsic_method_call(
             span,
         ));
     }
-    if matches!(entry.mir_kind, IntrinsicMirKind::TensorLimes) {
+    if matches!(entry.mir_kind, IntrinsicMirKind::TensorEdgePolicy) {
         return Some(check_tensor_limes(
             checker,
             receiver,
@@ -798,9 +798,9 @@ pub(super) fn check_intrinsic_method_call(
                 | Type::RangedArray { max: Some(_), .. }
                 | Type::BoundedQueue { .. }
                 | Type::BoundedStack { .. }
-                | Type::BoundedTextus { .. }
+                | Type::BoundedString { .. }
                 | Type::BoundedAscii { .. }
-                | Type::BoundedOcteti { .. }
+                | Type::BoundedBytes { .. }
     );
     // A length range's low end is at least one, so `decapita` / `detrahe`
     // (the removals) would drop a list at its minimum below it. Like the push
@@ -810,10 +810,8 @@ pub(super) fn check_intrinsic_method_call(
         Some(IntrinsicId::RemoveFirst) | Some(IntrinsicId::RemoveLast)
     ) && matches!(resolved, Type::RangedArray { .. });
     let bounded_appende = bounded_appende || ranged_removal;
-    let plain_list_receiver = matches!(
-        resolved,
-        Type::Array(_) | Type::Primitive(Primitive::Octeti)
-    );
+    let plain_list_receiver =
+        matches!(resolved, Type::Array(_) | Type::Primitive(Primitive::Bytes));
     let ctx = IntrinsicTypeContext::from_receiver_type(checker, payload_ty);
 
     if matches!(entry.mir_kind, IntrinsicMirKind::ListExtend) && !plain_list_receiver {
@@ -825,7 +823,7 @@ pub(super) fn check_intrinsic_method_call(
     // The extrema twins are elementwise clamp methods on numeric lists. Keep
     // the element gate here with the method registry path so infix sugar and
     // an explicit `.maximus(n)` / `.minimus(n)` call cannot diverge.
-    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Lista)
+    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::List)
         && matches!(
             IntrinsicId::from_canonical_key(entry.faber_name),
             Some(IntrinsicId::Maximum) | Some(IntrinsicId::Minimum)
@@ -866,10 +864,8 @@ pub(super) fn check_intrinsic_method_call(
         return Some(checker.error_type);
     }
 
-    if matches!(
-        entry.receiver,
-        radix_intrinsics::IntrinsicReceiver::Intervallum
-    ) && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Length)
+    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Range)
+        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Length)
         && let Some(bound) = ctx.inner
         && !checker.check_intervallum_longitudo_bound(bound, span)
     {
@@ -879,13 +875,14 @@ pub(super) fn check_intrinsic_method_call(
     // Stepped intersection, union, and coercion cannot use helpers that publish
     // a unit-stride result: that would silently discard the receiver's stride.
     // Query methods read the stride without constructing such a result.
-    if matches!(
-        entry.receiver,
-        radix_intrinsics::IntrinsicReceiver::Intervallum
-    ) && matches!(
-        IntrinsicId::from_canonical_key(entry.faber_name),
-        Some(IntrinsicId::Clamp) | Some(IntrinsicId::Intersect) | Some(IntrinsicId::UnionShared)
-    ) && checker.intervallum_type_id(receiver_ty).is_some()
+    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Range)
+        && matches!(
+            IntrinsicId::from_canonical_key(entry.faber_name),
+            Some(IntrinsicId::Clamp)
+                | Some(IntrinsicId::Intersect)
+                | Some(IntrinsicId::UnionShared)
+        )
+        && checker.intervallum_type_id(receiver_ty).is_some()
         && !checker.intervallum_step_is_one(receiver_ty)
     {
         checker.error_issue(
@@ -898,10 +895,8 @@ pub(super) fn check_intrinsic_method_call(
 
     // `range.clamp(x)` clamps either a scalar bound value (returning the bound
     // type) or another range of the same bound type (returning the range type).
-    if matches!(
-        entry.receiver,
-        radix_intrinsics::IntrinsicReceiver::Intervallum
-    ) && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Clamp)
+    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Range)
+        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Clamp)
     {
         return Some(check_intervallum_clamp(checker, receiver_ty, args, span));
     }
@@ -955,7 +950,7 @@ pub(super) fn check_intrinsic_method_call(
         return Some(check_sort_by_key(checker, entry, ctx.inner, args, span));
     }
 
-    if matches!(entry.receiver, IntrinsicReceiver::Lista)
+    if matches!(entry.receiver, IntrinsicReceiver::List)
         && matches!(
             IntrinsicId::from_canonical_key(entry.faber_name),
             Some(IntrinsicId::Sort) | Some(IntrinsicId::Sorted)
@@ -993,7 +988,7 @@ pub(super) fn check_intrinsic_method_call(
 
     // A syntactic closure selects callback replacement. Other expressions use
     // the catalog's text replacement expectation, not a callable union type.
-    if entry.params.contains(&IntrinsicParamKind::TextusOrReplacer)
+    if entry.params.contains(&IntrinsicParamKind::StringOrReplacer)
         && args
             .get(1)
             .is_some_and(|arg| matches!(arg.expr.kind, HirExpressionKind::Clausura(..)))
@@ -1098,8 +1093,8 @@ fn check_plain_scalar_extremum_join(
         || args.len() != 1
         || !matches!(
             checker.types.get(payload_ty),
-            Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-                | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+            Type::Primitive(Primitive::Int | Primitive::Float)
+                | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
         )
     {
         return None;
@@ -1173,7 +1168,7 @@ fn check_byte_slice_view(
         {
             Some(element)
         }
-        Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => {
+        Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => {
             Some(checker.types.bits(radix_types::BitsWidth::B8))
         }
         _ => None,
@@ -1299,7 +1294,7 @@ fn check_registered_intrinsic(
     } else if matches!(
         entry.receiver,
         radix_intrinsics::IntrinsicReceiver::Tensor
-            | radix_intrinsics::IntrinsicReceiver::Sparsa
+            | radix_intrinsics::IntrinsicReceiver::Sparse
             | radix_intrinsics::IntrinsicReceiver::Matrix
     ) {
         let value_ty = check_tensor_method_args(checker, entry, &params, args, ret, span);
@@ -1452,7 +1447,7 @@ fn check_registered_intrinsic(
         let declared = entry.axis_arg == Some(index);
         checker.check_axis_marker(arg, declared);
     }
-    let result = if matches!(entry.return_kind, IntrinsicReturnKind::GenericTypus) {
+    let result = if matches!(entry.return_kind, IntrinsicReturnKind::GenericType) {
         validate_generic_typus_tensor(checker, receiver_ty, result, span)
     } else {
         result
@@ -1528,7 +1523,7 @@ fn check_sort_by_key(
     let key_fn = checker.types.function(simple_sig(vec![inner], key));
     let vacuum = checker.vacuum_type();
     checker.check_call_args(&simple_sig(vec![key_fn], vacuum), args, span);
-    if !matches!(entry.return_kind, IntrinsicReturnKind::Vacuum) {
+    if !matches!(entry.return_kind, IntrinsicReturnKind::Void) {
         // Preserve the historical result shape only for error recovery; the
         // diagnostic prevents this retired form from becoming analyzed output.
         checker.invalid_operand_types(ISSUE_SORTED_KEY_RETIRED, span);
@@ -1556,7 +1551,7 @@ fn tensor_numeric_element_allowed(
     inner: Option<TypeId>,
     span: radix_lexer::Span,
 ) -> bool {
-    let requires_numeric = matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Sparsa)
+    let requires_numeric = matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Sparse)
         || (matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Tensor)
             && crate::numeric_width::tensor_method_requires_numeric_element(entry.faber_name))
         || (matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Vector)
@@ -1648,8 +1643,8 @@ fn matrix_numeric_element_allowed(
 fn is_ldexp_integer_scalar(types: &crate::TypeTable, ty: TypeId) -> bool {
     let (_, peeled) = types.peel_access_marker(ty);
     match types.get(peeled) {
-        Type::Primitive(Primitive::Numerus) => true,
-        Type::SizedNumeric(Primitive::Numerus, width)
+        Type::Primitive(Primitive::Int) => true,
+        Type::SizedNumeric(Primitive::Int, width)
         | Type::ModularWord(width)
         | Type::SaturatingWord(width)
         | Type::RangedInt { width, .. }
@@ -1780,8 +1775,8 @@ fn resolve_param_kind(
         IntrinsicParamKind::AtomicElement => ctx.inner.unwrap_or(checker.error_type),
         IntrinsicParamKind::Key => ctx.key.unwrap_or(checker.error_type),
         IntrinsicParamKind::Value => ctx.value.unwrap_or(checker.error_type),
-        IntrinsicParamKind::NumerusIndex => checker.number_type(),
-        IntrinsicParamKind::NumerusArray => {
+        IntrinsicParamKind::IntIndex => checker.number_type(),
+        IntrinsicParamKind::IntArray => {
             let number = checker.number_type();
             checker.types.array(number)
         }
@@ -1798,14 +1793,14 @@ fn resolve_param_kind(
             // argument supply its own length for the gather result constraint.
             let u32_ty = checker
                 .types
-                .sized_numeric(crate::Primitive::Numerus, crate::NumericWidth::U32);
+                .sized_numeric(crate::Primitive::Int, crate::NumericWidth::U32);
             let extent = checker.fresh_index_hole();
             let shape = checker
                 .types
                 .intern_index(crate::IndexExpr::Tuple(vec![extent]));
             checker.types.tensor_with_shape(u32_ty, shape)
         }
-        IntrinsicParamKind::Textus | IntrinsicParamKind::TextusOrReplacer => checker.text_type(),
+        IntrinsicParamKind::String | IntrinsicParamKind::StringOrReplacer => checker.text_type(),
         IntrinsicParamKind::SetInner => {
             let Some(inner) = ctx.inner else {
                 return checker.error_type;
@@ -1866,7 +1861,7 @@ fn optional_of(checker: &mut TypeChecker<'_>, inner: TypeId) -> TypeId {
     while let Type::Alias(_, target) = checker.types.get(peeled) {
         peeled = *target;
     }
-    let nihil = checker.types.primitive(Primitive::Nihil);
+    let nihil = checker.types.primitive(Primitive::None);
     let already_optional = match checker.types.get(peeled) {
         Type::Option(_) => true,
         Type::Union(members) => members
@@ -1895,12 +1890,10 @@ fn resolve_return_type(
     span: radix_lexer::Span,
 ) -> TypeId {
     match entry.return_kind {
-        IntrinsicReturnKind::Vacuum => checker.vacuum_type(),
+        IntrinsicReturnKind::Void => checker.vacuum_type(),
         IntrinsicReturnKind::Bool => checker.bool_type(),
-        IntrinsicReturnKind::Numerus | IntrinsicReturnKind::NumerusFromFractus => {
-            checker.number_type()
-        }
-        IntrinsicReturnKind::Textus => checker.text_type(),
+        IntrinsicReturnKind::Int | IntrinsicReturnKind::IntFromFloat => checker.number_type(),
+        IntrinsicReturnKind::String => checker.text_type(),
         IntrinsicReturnKind::NumericInner | IntrinsicReturnKind::NumericSum => {
             let Some(inner) = ctx.inner else {
                 return checker.error_type;
@@ -1930,7 +1923,7 @@ fn resolve_return_type(
             }
             optional_of(checker, inner)
         }
-        IntrinsicReturnKind::OptionNumerus => {
+        IntrinsicReturnKind::OptionInt => {
             // An empty source has no extremum index. Encode absence as an
             // option so coalescing uses ordinary nullable typing, not a sentinel
             // index that might be mistaken for a valid position.
@@ -1955,7 +1948,7 @@ fn resolve_return_type(
             if matches!(
                 entry.receiver,
                 radix_intrinsics::IntrinsicReceiver::Tensor
-                    | radix_intrinsics::IntrinsicReceiver::Sparsa
+                    | radix_intrinsics::IntrinsicReceiver::Sparse
             ) && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Shape)
             {
                 // A known rank fixes the shape list's capacity even when the
@@ -1965,7 +1958,7 @@ fn resolve_return_type(
                 let rank = ctx
                     .receiver_ty
                     .and_then(|receiver| match checker.types.get(receiver) {
-                        Type::Tensor(_, shape) | Type::Sparsa(_, shape) => {
+                        Type::Tensor(_, shape) | Type::Sparse(_, shape) => {
                             let shape = checker.resolve_index(*shape);
                             static_shape_rank(checker.types, shape)
                         }
@@ -2028,7 +2021,7 @@ fn resolve_return_type(
                 return if width == radix_types::NumericWidth::U64 {
                     checker
                         .types
-                        .sized_numeric(Primitive::Numerus, radix_types::NumericWidth::U64)
+                        .sized_numeric(Primitive::Int, radix_types::NumericWidth::U64)
                 } else {
                     checker.number_type()
                 };
@@ -2041,7 +2034,7 @@ fn resolve_return_type(
             };
             checker.types.option(receiver_ty)
         }
-        IntrinsicReturnKind::FractusFromElement => {
+        IntrinsicReturnKind::FloatFromElement => {
             // Mean uses a float result to avoid integer division. The shared
             // width helper selects its carrier; unsupported widths need a
             // diagnostic rather than a guessed floating-point type.
@@ -2049,10 +2042,10 @@ fn resolve_return_type(
                 return checker.error_type;
             };
             if let Some(width) = crate::numeric_width::tensor_media_width(checker.types, inner) {
-                checker.types.sized_numeric(Primitive::Fractus, width)
+                checker.types.sized_numeric(Primitive::Float, width)
             } else if matches!(
                 checker.types.get(checker.resolve_inferred_type(inner)),
-                Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal()
+                Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
             ) {
                 // Decimal elements have a dedicated refusal so the diagnostic
                 // identifies the unsupported mean carrier, not generic arithmetic.
@@ -2064,7 +2057,7 @@ fn resolve_return_type(
                 checker.error_type
             }
         }
-        IntrinsicReturnKind::TextusArray => {
+        IntrinsicReturnKind::StringArray => {
             let text = checker.text_type();
             checker.types.array(text)
         }
@@ -2076,11 +2069,11 @@ fn resolve_return_type(
             let found = checker.types.primitive(Primitive::Match);
             checker.types.option(found)
         }
-        IntrinsicReturnKind::OptionTextus => {
+        IntrinsicReturnKind::OptionString => {
             let text = checker.text_type();
             checker.types.option(text)
         }
-        IntrinsicReturnKind::CursorLittera => {
+        IntrinsicReturnKind::CursorChar => {
             let element = checker.text_element_type();
             checker.types.cursor(element)
         }
@@ -2092,13 +2085,13 @@ fn resolve_return_type(
             // absent entries), unlike tensor `accipe` which returns `T ∪ nihil`.
             inner
         }
-        IntrinsicReturnKind::DenseFromSparsa => {
+        IntrinsicReturnKind::DenseFromSparse => {
             // `sparsa.densata()` materializes to `tensor<T, Figura>` with the
             // same element type and shape as the receiver sparsa.
             if let Some(ty) = ctx.receiver_ty.and_then(|rt| {
                 let resolved = checker.resolve_inferred_type(rt);
                 match checker.types.get(resolved) {
-                    Type::Sparsa(inner, shape) => {
+                    Type::Sparse(inner, shape) => {
                         Some(checker.types.tensor_with_shape(*inner, *shape))
                     }
                     _ => None,
@@ -2123,7 +2116,7 @@ fn resolve_return_type(
         | IntrinsicReturnKind::MapperSet
         | IntrinsicReturnKind::ReducerInfer
         | IntrinsicReturnKind::ReducerArray => checker.error_type,
-        IntrinsicReturnKind::GenericTypus => {
+        IntrinsicReturnKind::GenericType => {
             let Some(name) = entry
                 .generic
                 .first()
@@ -2340,7 +2333,7 @@ fn check_list_extend(
         Type::Array(element)
         | Type::BoundedArray { element, .. }
         | Type::RangedArray { element, .. } => Some(element),
-        Type::BoundedOcteti { .. } => Some(checker.types.bits(radix_types::BitsWidth::B8)),
+        Type::BoundedBytes { .. } => Some(checker.types.bits(radix_types::BitsWidth::B8)),
         _ => None,
     };
     if source_element.is_some_and(|element| checker.types.equals(element, inner)) {
@@ -2456,7 +2449,7 @@ fn check_tensor_method_args(
             .zip(params.iter())
             .enumerate()
         {
-            if *kind == IntrinsicParamKind::NumerusArray {
+            if *kind == IntrinsicParamKind::IntArray {
                 if hir_array_has_shape_hole(&arg.expr) {
                     if tensor_shape_hole_argument(entry.faber_name, arg_index) {
                         check_tensor_shape_hole_argument(tc, arg);
@@ -2470,9 +2463,7 @@ fn check_tensor_method_args(
                 } else {
                     check_integer_index_vector_arg(tc, arg, span);
                 }
-            } else if *kind == IntrinsicParamKind::NumerusIndex
-                && arg_is_symbolic_size(tc, &arg.expr)
-            {
+            } else if *kind == IntrinsicParamKind::IntIndex && arg_is_symbolic_size(tc, &arg.expr) {
                 // A body-visible size parameter carries a rigid Type::Param marker.
                 // Checking without an expected runtime type preserves that identity;
                 // this exception is local to numeric index slots, not general values.
@@ -2793,7 +2784,7 @@ fn instantiate_edge_policy_method(
             radix_types::AppliedArg::Size(size) => {
                 shape_vars.insert(name, size);
             }
-            radix_types::AppliedArg::Via(_) => {}
+            radix_types::AppliedArg::Policy(_) => {}
         }
     }
     Some(checker.substitute_func_sig(signature, &mut type_vars, Some(&mut shape_vars)))

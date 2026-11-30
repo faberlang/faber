@@ -232,8 +232,8 @@ fn validate_flat_source(
 pub fn is_numeric_element(ty: TypeId, types: &TypeTable) -> bool {
     matches!(
         normalized_type(ty, types),
-        Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-            | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+        Type::Primitive(Primitive::Int | Primitive::Float)
+            | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
     )
 }
 
@@ -411,7 +411,7 @@ fn dim_to_usize(dim: i64) -> Result<usize, RectangularListLiteralError> {
 /// establishes the carrier when mutable access is available.
 #[must_use]
 pub fn list_number_type(types: &TypeTable) -> Option<TypeId> {
-    types.find_array(types.primitive(Primitive::Numerus))
+    types.find_array(types.primitive(Primitive::Int))
 }
 
 /// Return the table-local `list<number>` shape carrier, interning it if absent.
@@ -419,7 +419,7 @@ pub fn list_number_type(types: &TypeTable) -> Option<TypeId> {
 /// Existing IDs stay unchanged; repeated calls reuse the same array entry. This is the only
 /// helper here that extends the type arena, for callers preparing typed shape-list operands.
 pub fn ensure_list_number_type(types: &mut TypeTable) -> TypeId {
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     types.ensure_array(number)
 }
 

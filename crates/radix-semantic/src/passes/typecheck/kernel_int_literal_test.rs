@@ -66,7 +66,7 @@ functio k() → vacuum {
         locals,
         vec![(
             "k".to_owned(),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32)
+            Type::SizedNumeric(Primitive::Int, NumericWidth::I32)
         )]
     );
 }
@@ -89,13 +89,13 @@ functio k<magnitudo N>(tensor<f32, [N]> src, varia tensor<i32, [N]> out) → vac
     assert_eq!(untyped_int_warnings(&diags), 0, "{diags:?}");
     assert!(
         locals.iter().any(|(name, ty)| {
-            name == "next" && *ty == Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32)
+            name == "next" && *ty == Type::SizedNumeric(Primitive::Int, NumericWidth::I32)
         }),
         "{locals:?}"
     );
     assert!(
         locals.iter().any(|(name, ty)| {
-            name == "wide" && *ty == Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64)
+            name == "wide" && *ty == Type::SizedNumeric(Primitive::Int, NumericWidth::I64)
         }),
         "{locals:?}"
     );
@@ -157,6 +157,6 @@ functio h() → vacuum {
     assert_eq!(untyped_int_warnings(&diags), 0, "{diags:?}");
     assert_eq!(
         locals,
-        vec![("k".to_owned(), Type::Primitive(Primitive::Numerus))]
+        vec![("k".to_owned(), Type::Primitive(Primitive::Int))]
     );
 }

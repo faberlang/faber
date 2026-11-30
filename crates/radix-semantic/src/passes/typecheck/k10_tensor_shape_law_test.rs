@@ -65,7 +65,7 @@ fn accepts_shape(source: &str, expected: &[u64]) {
     };
     assert_eq!(
         result.types.get(*elem),
-        &Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32),
+        &Type::SizedNumeric(Primitive::Float, NumericWidth::F32),
         "scalar lifting must preserve the f32 element"
     );
     let IndexExpr::Tuple(dims) = result.types.get_index(*shape) else {

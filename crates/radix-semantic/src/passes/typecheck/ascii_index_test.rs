@@ -87,7 +87,7 @@ fn scalar_index_type_is_ascii_one_for_text_character_for_ascii() {
     assert!(
         matches!(
             checker.types.get(from_ascii),
-            Type::Primitive(Primitive::Littera)
+            Type::Primitive(Primitive::Char)
         ),
         "ascii[i] is littera, got {:?}",
         checker.types.get(from_ascii)

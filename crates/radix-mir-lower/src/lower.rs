@@ -583,7 +583,7 @@ fn ensure_silu_f64_tensor_types(hir: &radix_hir::HirModule, interner: &Interner,
         .iter()
         .filter_map(|ty| match ty {
             Type::Tensor(element, shape)
-                if matches!(types.get(*element), Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)) =>
+                if matches!(types.get(*element), Type::SizedNumeric(Primitive::Float, NumericWidth::F32)) =>
             {
                 Some(*shape)
             }
@@ -593,7 +593,7 @@ fn ensure_silu_f64_tensor_types(hir: &radix_hir::HirModule, interner: &Interner,
     if shapes.is_empty() {
         return;
     }
-    let double = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let double = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     for shape in shapes {
         types.intern(Type::Tensor(double, shape));
     }
@@ -1266,10 +1266,10 @@ fn cli_operand_record_value(
 /// `cli_value_type` in the HIR lowerer).
 fn cli_record_base_type(types: &mut TypeTable, ty: &CliType) -> TypeId {
     match ty {
-        CliType::Textus | CliType::Ignotum | CliType::ListaTextus => types.primitive(Primitive::Textus),
-        CliType::Numerus | CliType::ListaNumerus => types.primitive(Primitive::Numerus),
-        CliType::Fractus => types.primitive(Primitive::Fractus),
-        CliType::Bivalens => types.primitive(Primitive::Bivalens),
+        CliType::Textus | CliType::Ignotum | CliType::ListaTextus => types.primitive(Primitive::String),
+        CliType::Numerus | CliType::ListaNumerus => types.primitive(Primitive::Int),
+        CliType::Fractus => types.primitive(Primitive::Float),
+        CliType::Bivalens => types.primitive(Primitive::Bool),
         CliType::Octeti => types.octeti_list(),
     }
 }
@@ -1402,7 +1402,7 @@ fn ensure_runtime_extent_shape_array_type(types: &mut TypeTable) {
         }
     });
     if has_runtime_extent {
-        let numerus = types.primitive(Primitive::Numerus);
+        let numerus = types.primitive(Primitive::Int);
         types.ensure_array(numerus);
     }
 }
@@ -1488,7 +1488,7 @@ fn ensure_itera_coordinate_array_types(hir: &radix_hir::HirModule, types: &mut T
     let elements = std::mem::take(&mut collector.elements);
     drop(collector);
     if !elements.is_empty() {
-        let numerus = types.primitive(Primitive::Numerus);
+        let numerus = types.primitive(Primitive::Int);
         types.ensure_array(numerus);
         types.intern(Type::Option(numerus));
         for element in elements {
@@ -1568,7 +1568,7 @@ fn ensure_intervallum_iteration_array_types(hir: &radix_hir::HirModule, types: &
                 && matches!(mode, HirIteraMode::Ab)
                 && !matches!(&iter.kind, HirExpressionKind::Intervallum { .. })
                 && let Some(ty) = iter.ty
-                && let Type::Intervallum(bound, _) = self.types.get(ty)
+                && let Type::Range(bound, _) = self.types.get(ty)
             {
                 self.elements.insert(*bound);
             }
@@ -1620,10 +1620,8 @@ fn ensure_tensor_bracket_index_array_types(hir: &radix_hir::HirModule, types: &m
                 // Ranges lack entry-list types in HIR. Slice lowering needs numeric axis entries
                 // and boolean flags, but its read-only arena lookup cannot intern them later.
                 if object_is_coordinate && index_has_range(index) {
-                    self.elements
-                        .insert(self.types.primitive(Primitive::Numerus));
-                    self.elements
-                        .insert(self.types.primitive(Primitive::Bivalens));
+                    self.elements.insert(self.types.primitive(Primitive::Int));
+                    self.elements.insert(self.types.primitive(Primitive::Bool));
                 }
                 if object_is_coordinate
                     && !index_is_list
@@ -1637,8 +1635,7 @@ fn ensure_tensor_bracket_index_array_types(hir: &radix_hir::HirModule, types: &m
                     // AIR unrolling synthesizes integer tensor coordinates without a HIR type
                     // annotation. Their source kind fixes the ordinary `numerus` carrier, and
                     // host TensorGet still needs its one-element coordinate-list type.
-                    self.elements
-                        .insert(self.types.primitive(Primitive::Numerus));
+                    self.elements.insert(self.types.primitive(Primitive::Int));
                 }
             }
             walk_expr(self, expr);
@@ -1847,7 +1844,7 @@ fn is_prelaunch_scalar_param_ty(types: &TypeTable, mut ty: TypeId) -> bool {
         match types.get(ty) {
             Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
             Type::Primitive(
-                Primitive::Numerus | Primitive::Fractus | Primitive::Bivalens | Primitive::Textus | Primitive::Vacuum,
+                Primitive::Int | Primitive::Float | Primitive::Bool | Primitive::String | Primitive::Void,
             )
             | Type::SizedNumeric(..)
             | Type::RangedInt { .. }
@@ -2081,7 +2078,7 @@ impl<'a> MirLowerer<'a> {
                         param.kind == radix_syntax::GenericParamKind::Size
                             && matches!(self.types.get_index(*index), IndexExpr::Param(name) if *name == param.name)
                     }
-                    AppliedArg::Via(policy) => {
+                    AppliedArg::Policy(policy) => {
                         param.kind == radix_syntax::GenericParamKind::Policy
                             && matches!(policy, radix_types::GenericPolicyArg::Param(name) if *name == param.name)
                     }
@@ -2421,7 +2418,7 @@ impl<'a> MirLowerer<'a> {
             .unwrap_or_default();
         let formal_parameter_offset = u32::from(matches!(target, CallableLoweringTarget::Method { .. }));
         let callable = target.hir_function();
-        let vacuum = self.types.primitive(Primitive::Vacuum);
+        let vacuum = self.types.primitive(Primitive::Void);
         let mut builder =
             FunctionBuilder::for_function(self.types, prelaunch_error_ty, context, prelaunch_id, None, None);
         builder.signature.declared_return = Some(MirType::semantic(vacuum));
@@ -2652,8 +2649,8 @@ impl<'a> MirLowerer<'a> {
     /// Async/generator flags are false here; this wrapper does not propagate HIR async-entry
     /// posture.
     fn lower_entry(&mut self, entry: &HirBlock, body_ctx: &BodyLoweringContext<'_, '_>) {
-        let vacuum = self.types.primitive(Primitive::Vacuum);
-        let numerus = self.types.primitive(Primitive::Numerus);
+        let vacuum = self.types.primitive(Primitive::Void);
+        let numerus = self.types.primitive(Primitive::Int);
         let mut entry_return_ty = MirType::semantic(vacuum);
         let context = self.builder_context(body_ctx);
         #[expect(
@@ -3562,9 +3559,9 @@ impl<'a> FunctionBuilder<'a> {
     fn returns_optional_nil(&self, ty: TypeId) -> bool {
         match self.normalized_type(ty) {
             Type::Option(_)
-            | Type::Primitive(Primitive::Nihil | Primitive::Ignotum | Primitive::Json | Primitive::Valor) => true,
+            | Type::Primitive(Primitive::None | Primitive::Unknown | Primitive::Json | Primitive::Value) => true,
             Type::Union(members) => {
-                let nihil = self.types.primitive(Primitive::Nihil);
+                let nihil = self.types.primitive(Primitive::None);
                 members.contains(&nihil)
             }
             _ => false,

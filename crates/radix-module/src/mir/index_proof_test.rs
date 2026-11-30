@@ -317,7 +317,7 @@ main {
     assert!(hi_conversion.store.is_none(), "the high end carries no store site");
     assert_eq!(
         hi_conversion.target_ty.semantic_id(),
-        unit.types.primitive(Primitive::Numerus),
+        unit.types.primitive(Primitive::Int),
         "the explicit-size high end converts to numerus"
     );
     let [radix_mir::MirOperand::Temp(extent)] = &hi_convert.args[..] else {

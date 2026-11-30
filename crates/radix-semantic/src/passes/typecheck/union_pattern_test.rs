@@ -50,7 +50,7 @@ fn token_union_interface() -> FileInterface {
                     name: "Numerus".to_owned(),
                     fields: vec![InterfaceStructField {
                         name: "code".to_owned(),
-                        ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                        ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
                         optional: false,
                         required: true,
                         default: None,

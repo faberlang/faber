@@ -3,8 +3,8 @@ use radix_types::{IndexExpr, Primitive, SemanticMutability, Type, TypeTable};
 
 fn tuple_fixture() -> (TypeTable, MirType, radix_types::TypeId, radix_types::TypeId) {
     let mut types = TypeTable::new();
-    let first = types.primitive(Primitive::Numerus);
-    let second = types.primitive(Primitive::Textus);
+    let first = types.primitive(Primitive::Int);
+    let second = types.primitive(Primitive::String);
     let tuple = types.intern(Type::Tuple(vec![first, second]));
     (types, MirType::semantic(tuple), first, second)
 }
@@ -12,7 +12,7 @@ fn tuple_fixture() -> (TypeTable, MirType, radix_types::TypeId, radix_types::Typ
 #[test]
 fn index_projection_result_type_resolves_through_access_markers() {
     let mut types = TypeTable::new();
-    let element = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let element = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let shape = types.intern_index(IndexExpr::Literal(3));
     let tensor = types.intern(Type::Tensor(element, shape));
     let expected = Ok(MirType::semantic(element));
@@ -30,7 +30,7 @@ fn index_projection_result_type_resolves_through_access_markers() {
 #[test]
 fn bounded_byte_index_projection_preserves_unsigned_byte_type() {
     let mut types = TypeTable::new();
-    let byte = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::U8);
+    let byte = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::U8);
     let capacity = types.intern_index(IndexExpr::Literal(3));
     let octeti = types.bounded_octeti(capacity);
 
@@ -86,7 +86,7 @@ fn tuple_index_projection_rejects_nonconstant_index() {
 #[test]
 fn tuple_index_projection_returns_none_for_non_tuple_base() {
     let types = TypeTable::new();
-    let base = MirType::semantic(types.primitive(Primitive::Numerus));
+    let base = MirType::semantic(types.primitive(Primitive::Int));
 
     assert_eq!(
         tuple_index_projection(&MirOperand::Constant(MirConstant::Int(0)), base, &types)

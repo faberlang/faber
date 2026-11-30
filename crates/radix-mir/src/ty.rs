@@ -142,7 +142,7 @@ pub fn option_payload_ty(ty: MirType, types: &TypeTable) -> Result<MirType, MirT
     match types.get(ty.semantic_id()) {
         Type::Option(inner) => Ok(MirType::semantic(*inner)),
         Type::Union(members) => {
-            let nihil = types.primitive(Primitive::Nihil);
+            let nihil = types.primitive(Primitive::None);
             members
                 .iter()
                 .find(|member| **member != nihil)
@@ -213,14 +213,14 @@ pub fn constant_ty_with_index(
     function_index: &MirFunctionIndex,
 ) -> Result<MirType, MirTypeError> {
     let primitive = match constant {
-        MirConstant::Int(_) => Primitive::Numerus,
+        MirConstant::Int(_) => Primitive::Int,
         MirConstant::UInt(_) => return Ok(sized_number_or_fallback(types, NumericWidth::U64)),
-        MirConstant::Bool(_) => Primitive::Bivalens,
-        MirConstant::Unit => Primitive::Vacuum,
-        MirConstant::String(_) => Primitive::Textus,
+        MirConstant::Bool(_) => Primitive::Bool,
+        MirConstant::Unit => Primitive::Void,
+        MirConstant::String(_) => Primitive::String,
         MirConstant::Ascii(_) => Primitive::Ascii,
-        MirConstant::Nil => Primitive::Nihil,
-        MirConstant::Octeti(_) => Primitive::Octeti,
+        MirConstant::Nil => Primitive::None,
+        MirConstant::Octeti(_) => Primitive::Bytes,
         MirConstant::Regex { .. } => Primitive::Regex,
         MirConstant::Function(id) => {
             return program.indexed_function(function_index, *id).map_or_else(
@@ -230,7 +230,7 @@ pub fn constant_ty_with_index(
         }
         // A shape-size scalar is a float-sized compile-time value (the
         // symbolic companion divides by it at runtime).
-        MirConstant::Float(_) | MirConstant::ShapeSize { .. } => Primitive::Fractus,
+        MirConstant::Float(_) | MirConstant::ShapeSize { .. } => Primitive::Float,
         // An exact bignum constant is the unbounded integer; the sized type
         // is interned whenever an `inf` is declared.
         MirConstant::Magnus(_) => return Ok(sized_number_or_fallback(types, NumericWidth::Inf)),
@@ -241,12 +241,10 @@ pub fn constant_ty_with_index(
 /// The interned `number<width>` row, or the unsized `number` row when that
 /// width is not declared.
 fn sized_number_or_fallback(types: &TypeTable, width: NumericWidth) -> MirType {
-    types
-        .find_sized_numeric(Primitive::Numerus, width)
-        .map_or_else(
-            || MirType::semantic(types.primitive(Primitive::Numerus)),
-            MirType::semantic,
-        )
+    types.find_sized_numeric(Primitive::Int, width).map_or_else(
+        || MirType::semantic(types.primitive(Primitive::Int)),
+        MirType::semantic,
+    )
 }
 
 /// Find the first already-interned `ascii<1>` type without extending the arena.
@@ -348,21 +346,21 @@ pub fn index_projection_result_ty(
         | Type::Tensor(inner, _)
         | Type::Vector(inner, _) => Ok(MirType::semantic(*inner)),
         Type::Map(_, value) | Type::Ledger(_, value) => Ok(MirType::semantic(*value)),
-        Type::Primitive(Primitive::Textus) => {
-            Ok(MirType::semantic(types.primitive(Primitive::Textus)))
+        Type::Primitive(Primitive::String) => {
+            Ok(MirType::semantic(types.primitive(Primitive::String)))
         }
-        Type::Primitive(Primitive::Octeti) => types
-            .find_sized_numeric(Primitive::Numerus, NumericWidth::U8)
+        Type::Primitive(Primitive::Bytes) => types
+            .find_sized_numeric(Primitive::Int, NumericWidth::U8)
             .map(MirType::semantic)
             .ok_or_else(|| MirTypeError::unsupported("octeti element type")),
         // Preserve the semantic index result rather than deriving it from byte storage:
         // bounded byte sequences, ASCII, and text have distinct element-type contracts.
-        Type::BoundedOcteti { .. } => types
-            .find_sized_numeric(Primitive::Numerus, NumericWidth::U8)
+        Type::BoundedBytes { .. } => types
+            .find_sized_numeric(Primitive::Int, NumericWidth::U8)
             .map(MirType::semantic)
             .ok_or_else(|| MirTypeError::unsupported("bounded octeti element type")),
-        Type::BoundedAscii { .. } => Ok(MirType::semantic(types.primitive(Primitive::Littera))),
-        Type::BoundedTextus { .. } => find_bounded_ascii_one(types)
+        Type::BoundedAscii { .. } => Ok(MirType::semantic(types.primitive(Primitive::Char))),
+        Type::BoundedString { .. } => find_bounded_ascii_one(types)
             .map(MirType::semantic)
             .ok_or_else(|| MirTypeError::unsupported("ascii<size 1> element type")),
         Type::Tuple(_) => Err(MirTypeError::not_yet(

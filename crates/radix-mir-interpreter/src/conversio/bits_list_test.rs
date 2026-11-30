@@ -13,8 +13,8 @@ use std::rc::Rc;
 
 fn element_type(types: &mut TypeTable, width: NumericWidth) -> radix_types::TypeId {
     let primitive = match width {
-        NumericWidth::F32 | NumericWidth::F64 => Primitive::Fractus,
-        _ => Primitive::Numerus,
+        NumericWidth::F32 | NumericWidth::F64 => Primitive::Float,
+        _ => Primitive::Int,
     };
     types.sized_numeric(primitive, width)
 }
@@ -52,7 +52,7 @@ fn bytes_to_list(bytes: &[u8], element: NumericWidth, hint: &str) -> Result<Valu
     let primitive = convert(
         &types,
         Value::Octeti(bytes.to_vec()),
-        types.primitive(Primitive::Octeti),
+        types.primitive(Primitive::Bytes),
         target,
         hint,
     );
@@ -86,7 +86,7 @@ fn list_to_bytes(list: Value, element: NumericWidth, hint: &str) -> Result<Value
         &types,
         list,
         source,
-        types.primitive(Primitive::Octeti),
+        types.primitive(Primitive::Bytes),
         hint,
     )?;
     assert_eq!(list_bytes(&array), list_bytes(&primitive));

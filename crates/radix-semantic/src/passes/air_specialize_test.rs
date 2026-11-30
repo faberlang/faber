@@ -333,7 +333,7 @@ fn conversio_params_rewrite_in_both_forms() {
     let missing = interner.intern("via missing");
     let bindings = [(v, Policy(hex)), (w, Param(v))];
     let mut types = TypeTable::default();
-    let target_ty = types.primitive(radix_types::Primitive::Numerus);
+    let target_ty = types.primitive(radix_types::Primitive::Int);
     let literal = || HirExpression {
         id: HirId(0),
         kind: HirExpressionKind::Literal(HirLiteral::Int(1)),

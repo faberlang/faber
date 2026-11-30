@@ -26,8 +26,8 @@ impl FunctionLower<'_, '_> {
                 Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
                 Type::Array(element) => {
                     return match resolve(self.state.input.types, *element) {
-                        Type::Primitive(Primitive::Fractus)
-                        | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => {
+                        Type::Primitive(Primitive::Float)
+                        | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => {
                             Some(&abi::LIST_F64_CELL)
                         }
                         _ => None,
@@ -206,7 +206,7 @@ impl FunctionLower<'_, '_> {
         // a raw entry and passes a boxed one through, so both read as the same `value`.
         if matches!(
             resolve(self.state.input.types, value_ty.semantic_id()),
-            Type::Primitive(Primitive::Valor | Primitive::Json)
+            Type::Primitive(Primitive::Value | Primitive::Json)
         ) {
             // A present key may hold none (a null box), so membership, not the read,
             // decides the missing-key trap.

@@ -397,7 +397,7 @@ fn an_all_block_is_not_a_region() {
 
 fn scalar_param() -> InterfaceParam {
     InterfaceParam {
-        ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+        ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
         mode: crate::SemanticParamMode::Owned,
         optional: false,
         sponte: false,
@@ -409,7 +409,7 @@ fn callable(device: Option<InterfaceDeviceContract>) -> InterfaceCallable {
     InterfaceCallable {
         type_params: Vec::new(),
         params: vec![scalar_param()],
-        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Vacuum)),
+        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
         err: None,
         is_async: false,
         is_generator: false,

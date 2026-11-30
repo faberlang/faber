@@ -35,7 +35,7 @@ impl Validator<'_, '_> {
     ) {
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Numerus),
+            self.primitive(Primitive::Int),
             span,
             "tensor rank result is not numerus",
         );
@@ -75,7 +75,7 @@ impl Validator<'_, '_> {
         };
         if !matches!(
             self.type_kind(receiver_ty),
-            Type::Tensor(_, _) | Type::Matrix(_, _) | Type::Sparsa(_, _)
+            Type::Tensor(_, _) | Type::Matrix(_, _) | Type::Sparse(_, _)
         ) {
             self.error(
                 span,
@@ -203,7 +203,7 @@ impl Validator<'_, '_> {
         self.require_arg_count(call.args.len(), 2, span, "tensor copy-into runtime call");
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Vacuum),
+            self.primitive(Primitive::Void),
             span,
             "tensor copy-into result is not vacuum",
         );
@@ -409,7 +409,7 @@ impl Validator<'_, '_> {
         let element_ok = if index >= 4 {
             matches!(
                 self.context.types.get(element),
-                Type::Primitive(Primitive::Bivalens)
+                Type::Primitive(Primitive::Bool)
             )
         } else {
             self.is_numeric_integral_type(MirType::semantic(element))
@@ -469,7 +469,7 @@ impl Validator<'_, '_> {
     ) {
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Vacuum),
+            self.primitive(Primitive::Void),
             span,
             "tensor mutation result is not vacuum",
         );
@@ -552,7 +552,7 @@ impl Validator<'_, '_> {
             Type::Tensor(element, _)
                 if matches!(
                     self.context.types.get(*element),
-                    Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32 | NumericWidth::I32)
+                    Type::SizedNumeric(Primitive::Int, NumericWidth::U32 | NumericWidth::I32)
                 )
         );
         if !is_integer_ids {

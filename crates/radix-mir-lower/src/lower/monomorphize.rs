@@ -550,13 +550,13 @@ impl RuntimeShapeConflictCollector<'_> {
         match expected {
             radix_types::AppliedArg::Type(expected_ty) => match actual {
                 radix_types::AppliedArg::Type(actual_ty) => self.visit_type(*expected_ty, *actual_ty),
-                radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => true,
+                radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => true,
             },
             radix_types::AppliedArg::Size(expected_size) => match actual {
                 radix_types::AppliedArg::Size(actual_size) => self.visit_index(*expected_size, *actual_size, 0, true),
-                radix_types::AppliedArg::Type(_) | radix_types::AppliedArg::Via(_) => true,
+                radix_types::AppliedArg::Type(_) | radix_types::AppliedArg::Policy(_) => true,
             },
-            radix_types::AppliedArg::Via(_) => true,
+            radix_types::AppliedArg::Policy(_) => true,
         }
     }
 
@@ -2042,7 +2042,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             ));
             return false;
         };
-        let ty = MirType::semantic(self.types().primitive(Primitive::Numerus));
+        let ty = MirType::semantic(self.types().primitive(Primitive::Int));
         for position in positions {
             if position as usize != function.params.len() {
                 self.lowerer.errors.push(MirError::validation(
@@ -2823,7 +2823,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 // the contract call with the compiler-supplied implementation.
                 let destination = destination.take();
                 let args = std::mem::take(args);
-                let return_ty = MirType::semantic(self.types().primitive(Primitive::Numerus));
+                let return_ty = MirType::semantic(self.types().primitive(Primitive::Int));
                 statement.kind = MirStatementKind::RuntimeCall {
                     destination,
                     call: MirRuntimeCall {
@@ -3263,7 +3263,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                         radix_types::AppliedArg::Size(index) => {
                             shape_bindings.insert(*param, *index);
                         }
-                        radix_types::AppliedArg::Via(_) => {}
+                        radix_types::AppliedArg::Policy(_) => {}
                     }
                 }
                 let raw_ty = self.field_projection_ty(MirType::semantic(*base), field, span)?;
@@ -3300,14 +3300,14 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// An unknown function ID appends an error and returns `None`.
     fn constant_ty(&mut self, constant: &MirConstant, span: Span) -> Option<MirType> {
         let primitive = match constant {
-            MirConstant::Int(_) => Primitive::Numerus,
+            MirConstant::Int(_) => Primitive::Int,
             MirConstant::UInt(_) => {
                 return Some(MirType::semantic(
                     self.lowerer
                         .unit
                         .types
-                        .find_sized_numeric(Primitive::Numerus, radix_semantic::NumericWidth::U64)
-                        .unwrap_or_else(|| self.lowerer.types.primitive(Primitive::Numerus)),
+                        .find_sized_numeric(Primitive::Int, radix_semantic::NumericWidth::U64)
+                        .unwrap_or_else(|| self.lowerer.types.primitive(Primitive::Int)),
                 ));
             }
             // An exact bignum constant is the unbounded integer.
@@ -3316,16 +3316,16 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                     self.lowerer
                         .unit
                         .types
-                        .find_sized_numeric(Primitive::Numerus, radix_semantic::NumericWidth::Inf)
-                        .unwrap_or_else(|| self.lowerer.types.primitive(Primitive::Numerus)),
+                        .find_sized_numeric(Primitive::Int, radix_semantic::NumericWidth::Inf)
+                        .unwrap_or_else(|| self.lowerer.types.primitive(Primitive::Int)),
                 ));
             }
-            MirConstant::Bool(_) => Primitive::Bivalens,
-            MirConstant::Unit => Primitive::Vacuum,
-            MirConstant::String(_) => Primitive::Textus,
+            MirConstant::Bool(_) => Primitive::Bool,
+            MirConstant::Unit => Primitive::Void,
+            MirConstant::String(_) => Primitive::String,
             MirConstant::Ascii(_) => Primitive::Ascii,
-            MirConstant::Nil => Primitive::Nihil,
-            MirConstant::Octeti(_) => Primitive::Octeti,
+            MirConstant::Nil => Primitive::None,
+            MirConstant::Octeti(_) => Primitive::Bytes,
             MirConstant::Regex { .. } => Primitive::Regex,
             MirConstant::Function(id) => {
                 return self
@@ -3340,7 +3340,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                     });
             }
             // A shape-size scalar is a float-sized compile-time value.
-            MirConstant::Float(_) | MirConstant::ShapeSize { .. } => Primitive::Fractus,
+            MirConstant::Float(_) | MirConstant::ShapeSize { .. } => Primitive::Float,
         };
         Some(MirType::semantic(self.lowerer.types.primitive(primitive)))
     }
@@ -4420,7 +4420,7 @@ fn static_axis_extent(types: &TypeTable, mut ty: TypeId, axis: u32) -> Option<u6
     while let Type::Ref(_, inner) | Type::Alias(_, inner) = types.get(ty) {
         ty = *inner;
     }
-    let (Type::Tensor(_, shape) | Type::Matrix(_, shape) | Type::Vector(_, shape) | Type::Sparsa(_, shape)) =
+    let (Type::Tensor(_, shape) | Type::Matrix(_, shape) | Type::Vector(_, shape) | Type::Sparse(_, shape)) =
         types.get(ty)
     else {
         return None;

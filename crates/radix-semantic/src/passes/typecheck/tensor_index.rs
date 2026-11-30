@@ -1179,9 +1179,9 @@ pub(super) fn classify_static_index_range(
     let is_tensor = matches!(receiver, Type::Tensor(..));
     let bounds = match receiver {
         Type::BoundedArray { capacity, .. }
-        | Type::BoundedTextus { capacity }
+        | Type::BoundedString { capacity }
         | Type::BoundedAscii { capacity }
-        | Type::BoundedOcteti { capacity }
+        | Type::BoundedBytes { capacity }
         | Type::Words { count: capacity } => {
             let capacity = checker.resolve_index(capacity);
             let IndexExpr::Literal(value) = checker.types.get_index(capacity) else {
@@ -1523,7 +1523,7 @@ pub(super) fn check_matrix_bracket_slot_list_index(
     }
     // The bracket list lowers as a single coordinate list; retain its typed
     // list annotation even though range expressions are handled axis-wise.
-    let index_elem = index_elem_ty.unwrap_or_else(|| checker.types.primitive(Primitive::Numerus));
+    let index_elem = index_elem_ty.unwrap_or_else(|| checker.types.primitive(Primitive::Int));
     let capacity = checker.types.intern_index(IndexExpr::Literal(2));
     index.ty = Some(checker.types.bounded_array(index_elem, capacity));
 
@@ -1737,7 +1737,7 @@ pub(super) fn check_tensor_bracket_slot_list_index(
     // consumes this bracket list as one `lista` value. Preserve a list annotation from
     // scalar slots and range endpoints; steps are checked independently above. The
     // empty list has no such element evidence, so use the integer-index scalar then.
-    let index_elem = index_elem_ty.unwrap_or_else(|| checker.types.primitive(Primitive::Numerus));
+    let index_elem = index_elem_ty.unwrap_or_else(|| checker.types.primitive(Primitive::Int));
     let capacity = checker
         .types
         .intern_index(IndexExpr::Literal(slots_len as u64));

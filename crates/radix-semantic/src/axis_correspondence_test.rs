@@ -87,8 +87,8 @@ fn axis_correspondence_tensor_types() {
     use radix_lexer::Symbol;
 
     let mut types = TypeTable::new();
-    let elem = types.primitive(Primitive::Numerus);
-    let other = types.primitive(Primitive::Fractus);
+    let elem = types.primitive(Primitive::Int);
+    let other = types.primitive(Primitive::Float);
     let n = types.intern_index(IndexExpr::Param(Symbol(1)));
     let m = types.intern_index(IndexExpr::Param(Symbol(2)));
     let source_shape = types.intern_index(IndexExpr::Tuple(vec![n, m]));
@@ -125,7 +125,7 @@ fn axis_correspondence_tensor_static_and_invalid_shapes() {
     use crate::{IndexExpr, Primitive, TypeTable};
 
     let mut types = TypeTable::new();
-    let elem = types.primitive(Primitive::Numerus);
+    let elem = types.primitive(Primitive::Int);
     let two = types.intern_index(IndexExpr::Literal(2));
     let three = types.intern_index(IndexExpr::Literal(3));
     let s = types.intern_index(IndexExpr::Tuple(vec![two, two, three, three]));

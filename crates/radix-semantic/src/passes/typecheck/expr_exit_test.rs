@@ -76,7 +76,7 @@ fn in_place_numeric_twin_is_typed_vacuum() {
     let ty = seams.assign_types[0].expect("the assignment node is annotated");
     assert_eq!(
         result.types.get(ty),
-        &Type::Primitive(Primitive::Vacuum),
+        &Type::Primitive(Primitive::Void),
         "an in-place twin mutates and yields no value"
     );
 }
@@ -97,7 +97,7 @@ fn a_settled_preflight_finite_test_is_typed_boolean() {
     let ty = comparison.1.expect("the comparison is annotated");
     assert_eq!(
         result.types.get(ty),
-        &Type::Primitive(Primitive::Bivalens),
+        &Type::Primitive(Primitive::Bool),
         "a settled finite test is a boolean"
     );
 }
@@ -133,7 +133,7 @@ fn a_preflight_refusal_does_not_reach_the_next_statement() {
         .expect("the literal is annotated");
     assert_eq!(
         result.types.get(ty),
-        &Type::Primitive(Primitive::Numerus),
+        &Type::Primitive(Primitive::Int),
         "the following statement keeps its own synthesized type"
     );
 }

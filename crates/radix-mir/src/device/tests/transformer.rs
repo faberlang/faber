@@ -363,7 +363,7 @@ fn tensor_ty_3d(types: &mut TypeTable, dims: [u64; 3]) -> MirType {
 /// first extra input at the u32 kernel-index layout, K7c: a rank-1 tensor
 /// whose extent is the id count).
 fn ids_tensor_ty(types: &mut TypeTable, count: u64) -> MirType {
-    let ids_element = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let ids_element = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     let extent = types.intern_index(IndexExpr::Literal(count));
     let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
     MirType::semantic(types.intern(Type::Tensor(ids_element, shape)))
@@ -371,7 +371,7 @@ fn ids_tensor_ty(types: &mut TypeTable, count: u64) -> MirType {
 
 /// A `list<u32>` param: never a device buffer (campaign rule 12.3).
 fn ids_array_ty(types: &mut TypeTable) -> MirType {
-    let ids_element = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let ids_element = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     MirType::semantic(types.array(ids_element))
 }
 

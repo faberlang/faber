@@ -33,12 +33,12 @@ fn widened(source: &str) -> AnalyzedFixture {
 fn type_name(fixture: &AnalyzedFixture, expr: &HirExpression) -> &'static str {
     let Some(ty) = expr.ty else { return "?" };
     match fixture.types.get(ty) {
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F16) => "f16",
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::BF16) => "bf16",
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => "f32",
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => "f64",
-        Type::Primitive(Primitive::Fractus) => "fractus",
-        Type::Primitive(Primitive::Bivalens) => "bool",
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F16) => "f16",
+        Type::SizedNumeric(Primitive::Float, NumericWidth::BF16) => "bf16",
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => "f32",
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => "f64",
+        Type::Primitive(Primitive::Float) => "fractus",
+        Type::Primitive(Primitive::Bool) => "bool",
         _ => "other",
     }
 }

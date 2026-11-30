@@ -29,14 +29,14 @@ pub mod complex_math;
 mod def_id;
 mod device_mode;
 pub mod exact_rational;
-mod filtrum;
+mod filter;
 /// Parameterized binary floating-point format representation and bit-level arithmetic.
 pub mod float_format;
 /// Format-spec parsing, subject validation, and reference value rendering.
 pub mod format_spec;
 mod index;
 /// Timestamp precision marker lowering and widening queries.
-pub mod instans_precision;
+pub mod instant_precision;
 /// Numeric carrier range queries and interval reasoning.
 pub mod numeric_range;
 /// Numeric width vocabulary, lowering helpers, and carrier compatibility.
@@ -86,8 +86,8 @@ pub use def_id::{
     CLOSURE_LIFT_DEF_ID_BASE, COMPANION_DEF_ID_FLAG, DefId, HIR_SYNTHETIC_DEF_ID_BASE,
     PACKAGE_MIR_SYNTHETIC_DEF_BASE, PROVIDER_DEF_ID_BASE,
 };
-/// Provider-neutral relational plan and predicate carriers, defined in `filtrum.rs`.
-pub use filtrum::{
+/// Provider-neutral relational plan and predicate carriers, defined in `filter.rs`.
+pub use filter::{
     CapabilityRequirement, ColumnRef, ComparisonOp, FILTRUM_ENCODING_VERSION_V1, FiltrumPlan,
     OrderRow, Predicate, PredicateValue, SortDirection, SourceIdentity, Window, WindowError,
 };
@@ -115,7 +115,7 @@ pub use index::{
     parse_spelled_shape, spell_explicit_policy, spell_explicit_size, spell_natural_shape,
 };
 /// Timestamp precision helpers re-exported from [`instans_precision`].
-pub use instans_precision::{
+pub use instant_precision::{
     InstansPrecision, InstansPrecisionError, InstansPrecisionRank, effective_instans_precision,
     is_instans_assignable, lower_sized_instans,
 };
@@ -169,7 +169,7 @@ mod lattice_property_tests;
 mod schema_subset_tests;
 
 #[cfg(test)]
-#[path = "filtrum_test.rs"]
+#[path = "filter_test.rs"]
 mod filtrum_tests;
 
 #[cfg(test)]

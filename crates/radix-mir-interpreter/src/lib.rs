@@ -501,7 +501,7 @@ fn is_bare_f32(types: &TypeTable, mut ty: TypeId) -> bool {
     loop {
         match types.get(ty) {
             Type::Alias(_, inner) => ty = *inner,
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => return true,
+            Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => return true,
             _ => return false,
         }
     }
@@ -1079,7 +1079,7 @@ fn wrapped_element(ty: TypeId, types: &TypeTable) -> Option<TypeId> {
         | Type::Vector(elem, _)
         | Type::Matrix(elem, _)
         | Type::Tensor(elem, _)
-        | Type::Sparsa(elem, _)
+        | Type::Sparse(elem, _)
         | Type::Array(elem)
         | Type::BoundedArray { element: elem, .. }
         | Type::RangedArray { element: elem, .. } => Some(*elem),
@@ -1131,7 +1131,7 @@ fn dynamic_display_type(ty: TypeId, types: &TypeTable, depth: u8) -> bool {
         return false;
     }
     match types.get(ty) {
-        Type::Primitive(Primitive::Valor | Primitive::Json) => true,
+        Type::Primitive(Primitive::Value | Primitive::Json) => true,
         Type::Map(_, elem)
         | Type::Option(elem)
         | Type::Queue(elem)
@@ -1151,7 +1151,7 @@ fn holds_littera(ty: TypeId, types: &TypeTable, depth: u8) -> bool {
         return false;
     }
     match types.get(ty) {
-        Type::Primitive(Primitive::Littera) => true,
+        Type::Primitive(Primitive::Char) => true,
         Type::Map(_, elem)
         | Type::Option(elem)
         | Type::Queue(elem)
@@ -1159,7 +1159,7 @@ fn holds_littera(ty: TypeId, types: &TypeTable, depth: u8) -> bool {
         | Type::Vector(elem, _)
         | Type::Matrix(elem, _)
         | Type::Tensor(elem, _)
-        | Type::Sparsa(elem, _)
+        | Type::Sparse(elem, _)
         | Type::Array(elem)
         | Type::BoundedArray { element: elem, .. }
         | Type::RangedArray { element: elem, .. } => holds_littera(*elem, types, depth + 1),
@@ -1175,7 +1175,7 @@ fn holds_interval(ty: TypeId, types: &TypeTable, depth: u8) -> bool {
         return false;
     }
     match types.get(ty) {
-        Type::Intervallum(..) => true,
+        Type::Range(..) => true,
         Type::Map(_, elem)
         | Type::Option(elem)
         | Type::Queue(elem)
@@ -1183,7 +1183,7 @@ fn holds_interval(ty: TypeId, types: &TypeTable, depth: u8) -> bool {
         | Type::Vector(elem, _)
         | Type::Matrix(elem, _)
         | Type::Tensor(elem, _)
-        | Type::Sparsa(elem, _)
+        | Type::Sparse(elem, _)
         | Type::Array(elem)
         | Type::BoundedArray { element: elem, .. }
         | Type::RangedArray { element: elem, .. } => holds_interval(*elem, types, depth + 1),
@@ -1201,7 +1201,7 @@ fn holds_bits(ty: TypeId, types: &TypeTable, depth: u8) -> Option<radix_types::B
         Type::Bits(width) => Some(*width),
         // A bounded byte buffer is `list<b8, N>`: the b8 element is implied by
         // the carrier itself, so its values take the bit-token display.
-        Type::BoundedOcteti { .. } => Some(radix_types::BitsWidth::B8),
+        Type::BoundedBytes { .. } => Some(radix_types::BitsWidth::B8),
         _ => holds_bits(wrapped_element(ty, types)?, types, depth + 1),
     }
 }
@@ -3207,7 +3207,7 @@ fn builtin_fault_value(
     for (symbol, ty) in schema {
         if !matches!(
             context.types.get(ty.semantic_id()),
-            Type::Primitive(Primitive::Textus)
+            Type::Primitive(Primitive::String)
         ) {
             return None;
         }
@@ -3231,9 +3231,9 @@ fn failure_channel_value(
     message: String,
 ) -> Value {
     match (database_fault, fault, channel) {
-        (Some(facts), _, Primitive::Ignotum | Primitive::Valor) => database_fault_value(&facts),
+        (Some(facts), _, Primitive::Unknown | Primitive::Value) => database_fault_value(&facts),
         (Some(_), _, _) => Value::Str(message.into()),
-        (_, Some((kind, path)), Primitive::Ignotum | Primitive::Valor) => {
+        (_, Some((kind, path)), Primitive::Unknown | Primitive::Value) => {
             routes::fault_record_value(&kind, &path)
         }
         (_, _, _) => Value::Str(message.into()),

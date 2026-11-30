@@ -19,12 +19,12 @@ impl Validator<'_, '_> {
         let Some(receiver_ty) = first_arg_ty else {
             return;
         };
-        if !matches!(self.type_kind(receiver_ty), Type::Sparsa(_, _)) {
+        if !matches!(self.type_kind(receiver_ty), Type::Sparse(_, _)) {
             self.error(span, "sparse nonzero-count receiver is not sparsa");
         }
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Numerus),
+            self.primitive(Primitive::Int),
             span,
             "sparse nonzero-count result is not numerus",
         );
@@ -40,7 +40,7 @@ impl Validator<'_, '_> {
             return;
         };
         let (
-            Type::Sparsa(source_element, source_shape),
+            Type::Sparse(source_element, source_shape),
             Type::Tensor(target_element, target_shape),
         ) = (self.type_kind(receiver_ty), self.type_kind(call.return_ty))
         else {
@@ -74,7 +74,7 @@ impl Validator<'_, '_> {
         let Some(receiver_ty) = first_arg_ty else {
             return;
         };
-        let Type::Sparsa(element, _) = self.type_kind(receiver_ty) else {
+        let Type::Sparse(element, _) = self.type_kind(receiver_ty) else {
             self.error(span, "sparse get receiver is not sparsa");
             return;
         };
@@ -95,14 +95,14 @@ impl Validator<'_, '_> {
     ) {
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Vacuum),
+            self.primitive(Primitive::Void),
             span,
             "sparse set result is not vacuum",
         );
         let Some(receiver_ty) = first_arg_ty else {
             return;
         };
-        let Type::Sparsa(element, _) = self.type_kind(receiver_ty) else {
+        let Type::Sparse(element, _) = self.type_kind(receiver_ty) else {
             self.error(span, "sparse set receiver is not sparsa");
             return;
         };
@@ -127,12 +127,12 @@ impl Validator<'_, '_> {
         call: &MirRuntimeCall,
         span: Span,
     ) {
-        if !first_arg_ty.is_some_and(|ty| matches!(self.type_kind(ty), Type::Intervallum(..))) {
+        if !first_arg_ty.is_some_and(|ty| matches!(self.type_kind(ty), Type::Range(..))) {
             self.error(span, "interval length receiver is not intervallum");
         }
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Numerus),
+            self.primitive(Primitive::Int),
             span,
             "interval length result is not numerus",
         );
@@ -148,7 +148,7 @@ impl Validator<'_, '_> {
         let Some(receiver_ty) = first_arg_ty else {
             return;
         };
-        let Type::Intervallum(element, _) = self.type_kind(receiver_ty) else {
+        let Type::Range(element, _) = self.type_kind(receiver_ty) else {
             self.error(span, "interval contains receiver is not intervallum");
             return;
         };
@@ -167,7 +167,7 @@ impl Validator<'_, '_> {
         }
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Bivalens),
+            self.primitive(Primitive::Bool),
             span,
             "interval contains result is not bivalens",
         );
@@ -183,7 +183,7 @@ impl Validator<'_, '_> {
         let Some(receiver_ty) = first_arg_ty else {
             return;
         };
-        if !matches!(self.type_kind(receiver_ty), Type::Intervallum(..)) {
+        if !matches!(self.type_kind(receiver_ty), Type::Range(..)) {
             self.error(span, "interval algebra receiver is not intervallum");
         }
         if let Some(other_ty) = call
@@ -219,7 +219,7 @@ impl Validator<'_, '_> {
         else {
             return;
         };
-        if !matches!(self.type_kind(target_ty), Type::Intervallum(..)) {
+        if !matches!(self.type_kind(target_ty), Type::Range(..)) {
             self.error(span, "interval clamp target is not intervallum");
         }
     }
@@ -230,7 +230,7 @@ impl Validator<'_, '_> {
         call: &MirRuntimeCall,
         span: Span,
     ) {
-        if !first_arg_ty.is_some_and(|ty| matches!(self.type_kind(ty), Type::Intervallum(..))) {
+        if !first_arg_ty.is_some_and(|ty| matches!(self.type_kind(ty), Type::Range(..))) {
             self.error(span, "interval materialize receiver is not intervallum");
         }
         if !matches!(

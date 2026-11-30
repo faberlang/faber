@@ -155,7 +155,7 @@ fn run_switch(
                 MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(3)))),
             ),
         ],
-        return_ty: MirType::semantic(types.primitive(Primitive::Numerus)),
+        return_ty: MirType::semantic(types.primitive(Primitive::Int)),
         error_ty: None,
         is_async: false,
         is_generator: false,
@@ -172,7 +172,7 @@ fn run_switch(
 #[test]
 fn an_oversized_magnus_constant_is_refused_before_parsing() {
     with_runner(
-        |types| vec![types.primitive(Primitive::Vacuum)],
+        |types| vec![types.primitive(Primitive::Void)],
         |runner, _, _| {
             let digits = "1".repeat(RUNNER_INF_PARSE_DIGIT_CEILING + 1);
             let error = runner
@@ -193,7 +193,7 @@ fn an_oversized_magnus_constant_is_refused_before_parsing() {
 #[test]
 fn an_in_limit_magnus_constant_evaluates_through_the_canonical_carrier() {
     with_runner(
-        |types| vec![types.primitive(Primitive::Vacuum)],
+        |types| vec![types.primitive(Primitive::Void)],
         |runner, _, _| {
             let beyond = runner
                 .eval_constant(

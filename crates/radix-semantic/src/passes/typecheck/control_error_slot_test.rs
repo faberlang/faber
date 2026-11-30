@@ -9,7 +9,7 @@ fn closed_error_slot_solves_distinct_members_and_singletons() {
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let var = checker.fresh_union_hole();
-    let text = checker.types.primitive(Primitive::Textus);
+    let text = checker.types.primitive(Primitive::String);
     let number = checker.number_type();
     let error = checker.error_type;
     checker
@@ -32,7 +32,7 @@ fn closed_error_slot_flattens_late_solved_union() {
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let var = checker.fresh_union_hole();
     let pending = checker.fresh_infer();
-    let text = checker.types.primitive(Primitive::Textus);
+    let text = checker.types.primitive(Primitive::String);
     let number = checker.number_type();
     let union = checker.types.intern(Type::Union(vec![text, number]));
     checker

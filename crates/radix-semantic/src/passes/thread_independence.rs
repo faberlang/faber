@@ -794,9 +794,9 @@ fn lookup_method_with_numeric_params(
         && let Some(&kind) = numeric_params.get(sym)
     {
         let proxy = match kind {
-            radix_syntax::NumericParamKind::Float => Type::Primitive(crate::Primitive::Fractus),
+            radix_syntax::NumericParamKind::Float => Type::Primitive(crate::Primitive::Float),
             radix_syntax::NumericParamKind::Signed | radix_syntax::NumericParamKind::Unsigned => {
-                Type::Primitive(crate::Primitive::Numerus)
+                Type::Primitive(crate::Primitive::Int)
             }
             radix_syntax::NumericParamKind::Bits => Type::Bits(radix_types::BitsWidth::B64),
             radix_syntax::NumericParamKind::Word => Type::Words {
@@ -858,12 +858,12 @@ fn is_pure_value_method(
                 && matches!(
                     entry.receiver,
                     IntrinsicReceiver::Numeric
-                        | IntrinsicReceiver::Fractus
+                        | IntrinsicReceiver::Float
                         | IntrinsicReceiver::Vector
                         | IntrinsicReceiver::Matrix
-                        | IntrinsicReceiver::Intervallum
+                        | IntrinsicReceiver::Range
                 )
-                && entry.return_kind != IntrinsicReturnKind::Vacuum
+                && entry.return_kind != IntrinsicReturnKind::Void
         })
 }
 
@@ -930,7 +930,7 @@ fn is_aggregate(
                 | Type::Option(_)
                 | Type::Union(_)
                 | Type::Primitive(
-                    crate::Primitive::Ignotum | crate::Primitive::Valor | crate::Primitive::Json
+                    crate::Primitive::Unknown | crate::Primitive::Value | crate::Primitive::Json
                 )
         )
 }

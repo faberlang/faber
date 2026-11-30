@@ -207,7 +207,7 @@ fn alias_provider_interface() -> FileInterface {
             ],
             body: InterfaceTypeSnapshot::Matrix(
                 Box::new(InterfaceTypeSnapshot::SizedNumeric(
-                    Primitive::Fractus,
+                    Primitive::Float,
                     radix_types::NumericWidth::F32,
                 )),
                 InterfaceIndexSnapshot::Tuple(vec![

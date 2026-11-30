@@ -15,6 +15,26 @@ use crate::{
     CapabilityRequirement, ColumnRef, ComparisonOp, FILTRUM_ENCODING_VERSION_V1, FiltrumPlan,
     OrderRow, Predicate, PredicateValue, SortDirection, SourceIdentity, Window, WindowError,
 };
+
+#[test]
+fn predicate_values_keep_version_one_wire_tags() {
+    for (value, tag) in [
+        (PredicateValue::Int(7), "Numerus"),
+        (PredicateValue::String("text".into()), "Textus"),
+        (PredicateValue::Bool(true), "Bivalens"),
+        (
+            PredicateValue::Instant("2026-01-01T00:00:00Z".into()),
+            "Instans",
+        ),
+        (PredicateValue::Float(1.5), "Fractus"),
+    ] {
+        let encoded = serde_json::to_value(&value).expect("serialize predicate value");
+        assert!(encoded.get(tag).is_some());
+        let decoded: PredicateValue =
+            serde_json::from_value(encoded).expect("deserialize predicate value");
+        assert_eq!(decoded, value);
+    }
+}
 use radix_lexer::Interner;
 
 fn types() -> TypeTable {
@@ -33,21 +53,21 @@ fn fixture_schemas(types: &TypeTable, interner: &mut Interner) -> (SchemaDef, Sc
             SchemaColumnDef {
                 name: interner.intern("id"),
                 source: interner.intern("id"),
-                ty: types.primitive(Primitive::Numerus),
+                ty: types.primitive(Primitive::Int),
                 required: true,
                 order: 0,
             },
             SchemaColumnDef {
                 name: interner.intern("nomen"),
                 source: interner.intern("plenum"),
-                ty: types.primitive(Primitive::Textus),
+                ty: types.primitive(Primitive::String),
                 required: true,
                 order: 1,
             },
             SchemaColumnDef {
                 name: interner.intern("activa"),
                 source: interner.intern("statim"),
-                ty: types.primitive(Primitive::Bivalens),
+                ty: types.primitive(Primitive::Bool),
                 required: true,
                 order: 2,
             },
@@ -59,14 +79,14 @@ fn fixture_schemas(types: &TypeTable, interner: &mut Interner) -> (SchemaDef, Sc
             SchemaColumnDef {
                 name: interner.intern("id"),
                 source: interner.intern("id"),
-                ty: types.primitive(Primitive::Numerus),
+                ty: types.primitive(Primitive::Int),
                 required: true,
                 order: 0,
             },
             SchemaColumnDef {
                 name: interner.intern("nomen"),
                 source: interner.intern("plenum"),
-                ty: types.primitive(Primitive::Textus),
+                ty: types.primitive(Primitive::String),
                 required: true,
                 order: 1,
             },
@@ -88,7 +108,7 @@ fn canonical_plan(types: &TypeTable, interner: &mut Interner) -> FiltrumPlan {
         predicate: Some(Predicate::Compare {
             column: ColumnRef(interner.intern("activa")),
             op: ComparisonOp::Eq,
-            value: PredicateValue::Bivalens(true),
+            value: PredicateValue::Bool(true),
         }),
         order: Some(vec![OrderRow {
             column: ColumnRef(interner.intern("nomen")),
@@ -129,7 +149,7 @@ fn canonical_plan_instantiates_the_fixture_contract_section_8_shape() {
         Some(&Predicate::Compare {
             column: ColumnRef(interner.intern("activa")),
             op: ComparisonOp::Eq,
-            value: PredicateValue::Bivalens(true),
+            value: PredicateValue::Bool(true),
         })
     );
 }
@@ -138,7 +158,7 @@ fn canonical_plan_instantiates_the_fixture_contract_section_8_shape() {
 fn predicate_ast_is_closed_to_the_eight_locked_variants() {
     let mut interner = Interner::new();
     let c = ColumnRef(interner.intern("activa"));
-    let n = PredicateValue::Numerus(1);
+    let n = PredicateValue::Int(1);
 
     let predicates = [
         Predicate::Compare {
@@ -291,21 +311,21 @@ fn window_rejects_negative_values_and_accepts_zero() {
 fn float_values_compare_and_hash_by_canonical_bits() {
     // IEEE negative zero and positive zero are equal values; the model keeps
     // one canonical bit form so Eq and Hash agree (design §6.3 `fractus`).
-    assert_eq!(PredicateValue::Fractus(-0.0), PredicateValue::Fractus(0.0));
+    assert_eq!(PredicateValue::Float(-0.0), PredicateValue::Float(0.0));
 
     let mut seen = std::collections::HashSet::new();
-    seen.insert(PredicateValue::Fractus(-0.0));
-    assert!(seen.contains(&PredicateValue::Fractus(0.0)));
+    seen.insert(PredicateValue::Float(-0.0));
+    assert!(seen.contains(&PredicateValue::Float(0.0)));
 
     // Every NaN payload collapses to one canonical form.
-    let first_nan = PredicateValue::Fractus(f64::from_bits(0x7ff0_0000_0000_0001));
-    let second_nan = PredicateValue::Fractus(f64::from_bits(0xfff8_0000_0000_0042));
+    let first_nan = PredicateValue::Float(f64::from_bits(0x7ff0_0000_0000_0001));
+    let second_nan = PredicateValue::Float(f64::from_bits(0xfff8_0000_0000_0042));
     assert_eq!(first_nan, second_nan);
     seen.clear();
     seen.insert(first_nan);
     assert!(seen.contains(&second_nan));
 
-    assert_ne!(PredicateValue::Fractus(1.5), PredicateValue::Fractus(2.5));
+    assert_ne!(PredicateValue::Float(1.5), PredicateValue::Float(2.5));
 }
 
 #[test]

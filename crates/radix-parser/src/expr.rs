@@ -2181,7 +2181,7 @@ impl Parser {
         let first_hint_slot =
             match radix_types::Primitive::from_name(self.interner.resolve(head.name))? {
                 radix_types::Primitive::Ascii => 1,
-                radix_types::Primitive::Littera => 0,
+                radix_types::Primitive::Char => 0,
                 _ => return None,
             };
         args.iter().skip(first_hint_slot).find_map(|arg| {
@@ -2280,8 +2280,8 @@ impl Parser {
                         radix_types::TensorFamilyKind::Tensor
                             | radix_types::TensorFamilyKind::Vector
                             | radix_types::TensorFamilyKind::Matrix
-                            | radix_types::TensorFamilyKind::Intervallum
-                            | radix_types::TensorFamilyKind::Sparsa
+                            | radix_types::TensorFamilyKind::Range
+                            | radix_types::TensorFamilyKind::Sparse
                     )
                     | radix_types::BuiltinTypeHead::IntPolicy(
                         radix_types::IntPolicy::Saturating | radix_types::IntPolicy::Trapping
@@ -2356,7 +2356,7 @@ impl Parser {
                     radix_types::TensorFamilyKind::Tensor
                         | radix_types::TensorFamilyKind::Vector
                         | radix_types::TensorFamilyKind::Matrix
-                ) | radix_types::BuiltinTypeHead::Collection(radix_types::CollectionKind::Lista)
+                ) | radix_types::BuiltinTypeHead::Collection(radix_types::CollectionKind::List)
             )
         )
     }
@@ -4039,7 +4039,7 @@ impl Parser {
         };
         radix_types::BuiltinTypeHead::from_canonical_name(self.interner.resolve(sym))
             == Some(radix_types::BuiltinTypeHead::Primitive(
-                radix_types::Primitive::Nihil,
+                radix_types::Primitive::None,
             ))
             && !self.nihil_value_bound
             && !matches!(

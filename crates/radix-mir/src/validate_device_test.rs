@@ -66,7 +66,7 @@ fn copy_into_accepts_a_tensor_place_and_an_equal_shape_tensor() {
     let mut types = TypeTable::new();
     let dest = tensor_mty(&mut types, &[2, 3]);
     let src = tensor_mty(&mut types, &[2, 3]);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let errors = validate(
         &copy_into_program(dest, src, dest_place(), vacuum, vacuum),
         &types,
@@ -79,7 +79,7 @@ fn copy_into_rejects_a_shape_mismatch() {
     let mut types = TypeTable::new();
     let dest = tensor_mty(&mut types, &[2, 3]);
     let src = tensor_mty(&mut types, &[3, 2]);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let errors = validate(
         &copy_into_program(dest, src, dest_place(), vacuum, vacuum),
         &types,
@@ -94,8 +94,8 @@ fn copy_into_rejects_a_shape_mismatch() {
 fn copy_into_rejects_an_element_type_mismatch() {
     let mut types = TypeTable::new();
     let dest = tensor_mty(&mut types, &[2, 3]);
-    let src = MirType::semantic(tensor_type(&mut types, Primitive::Numerus, &[2, 3]));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let src = MirType::semantic(tensor_type(&mut types, Primitive::Int, &[2, 3]));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let errors = validate(
         &copy_into_program(dest, src, dest_place(), vacuum, vacuum),
         &types,
@@ -112,8 +112,8 @@ fn copy_into_rejects_an_element_type_mismatch() {
 fn copy_into_rejects_a_non_tensor_destination_or_source() {
     let mut types = TypeTable::new();
     let tensor = tensor_mty(&mut types, &[2, 3]);
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let errors = validate(
         &copy_into_program(number, tensor, dest_place(), vacuum, vacuum),
         &types,
@@ -140,7 +140,7 @@ fn copy_into_rejects_a_non_tensor_destination_or_source() {
 fn copy_into_rejects_a_destination_that_is_not_a_place() {
     let mut types = TypeTable::new();
     let tensor = tensor_mty(&mut types, &[2, 3]);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let program = copy_into_program(
         tensor,
         tensor,
@@ -161,7 +161,7 @@ fn copy_into_rejects_a_destination_that_is_not_a_place() {
 fn copy_into_rejects_a_non_vacuum_result() {
     let mut types = TypeTable::new();
     let tensor = tensor_mty(&mut types, &[2, 3]);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let errors = validate(
         &copy_into_program(tensor, tensor, dest_place(), tensor, vacuum),
         &types,
@@ -180,8 +180,8 @@ fn copy_into_rejects_a_non_vacuum_result() {
 
 /// One function reading `tensor[index]` where `index` is an integer local.
 fn device_view_linear_read_program(types: &mut TypeTable, dims: &[u64]) -> MirProgram {
-    let tensor_ty = MirType::semantic(tensor_type(types, Primitive::Fractus, dims));
-    let element_ty = MirType::semantic(types.primitive(Primitive::Fractus));
+    let tensor_ty = MirType::semantic(tensor_type(types, Primitive::Float, dims));
+    let element_ty = MirType::semantic(types.primitive(Primitive::Float));
     device_view_linear_read_program_typed(types, tensor_ty, element_ty)
 }
 
@@ -191,7 +191,7 @@ fn device_view_linear_read_program_typed(
     tensor_ty: MirType,
     element_ty: MirType,
 ) -> MirProgram {
-    let index_ty = MirType::semantic(types.primitive(Primitive::Numerus));
+    let index_ty = MirType::semantic(types.primitive(Primitive::Int));
     let local = |id: u32, ty: MirType| MirLocal {
         id: MirLocalId(id),
         ty,
@@ -242,7 +242,7 @@ fn device_view_linear_read_program_typed(
                 },
                 span: Span::default(),
             }],
-            return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+            return_ty: MirType::semantic(types.primitive(Primitive::Void)),
             error_ty: None,
             is_async: false,
             is_generator: false,
@@ -277,9 +277,9 @@ fn tensor_of_element(types: &mut TypeTable, element: TypeId) -> MirType {
 #[test]
 fn device_view_linear_index_accepts_i32_and_rejects_non_integer_types() {
     let mut types = TypeTable::new();
-    let tensor = MirType::semantic(tensor_type(&mut types, Primitive::Fractus, &[4]));
-    let scalar = MirType::semantic(types.primitive(Primitive::Fractus));
-    let i32_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I32));
+    let tensor = MirType::semantic(tensor_type(&mut types, Primitive::Float, &[4]));
+    let scalar = MirType::semantic(types.primitive(Primitive::Float));
+    let i32_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I32));
     let mut program = device_view_linear_read_program_typed(&mut types, tensor, scalar);
     program.functions[0].locals[1].ty = i32_ty;
     let errors = validate(&program, &types);
@@ -289,7 +289,7 @@ fn device_view_linear_index_accepts_i32_and_rejects_non_integer_types() {
     );
 
     let mut program = device_view_linear_read_program_typed(&mut types, tensor, scalar);
-    program.functions[0].locals[1].ty = MirType::semantic(types.primitive(Primitive::Bivalens));
+    program.functions[0].locals[1].ty = MirType::semantic(types.primitive(Primitive::Bool));
     let errors = validate(&program, &types);
     assert!(
         errors
@@ -302,7 +302,7 @@ fn device_view_linear_index_accepts_i32_and_rejects_non_integer_types() {
 #[test]
 fn device_view_index_on_vector_element_view_yields_the_vector_layout() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let width = types.intern_index(IndexExpr::Literal(4));
     let vector = types.intern(Type::Vector(f32_ty, width));
     let tensor_ty = tensor_of_element(&mut types, vector);
@@ -318,7 +318,7 @@ fn device_view_index_on_vector_element_view_yields_the_vector_layout() {
 #[test]
 fn device_view_index_on_opaque_tensor_runtime_is_still_rejected() {
     let mut types = TypeTable::new();
-    let f64_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let f64_ty = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     let tuple = types.intern(Type::Tuple(vec![f64_ty]));
     let tensor_ty = tensor_of_element(&mut types, tuple);
     let program =
@@ -363,8 +363,8 @@ fn tensor_extent_program(
 #[test]
 fn tensor_extent_valid_axis_passes() {
     let mut types = TypeTable::new();
-    let tensor = MirType::semantic(tensor_type(&mut types, Primitive::Fractus, &[4, 6]));
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let tensor = MirType::semantic(tensor_type(&mut types, Primitive::Float, &[4, 6]));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
     for axis in 0..2 {
         let errors = validate(&tensor_extent_program(&types, tensor, axis, number), &types);
         assert!(errors.is_empty(), "axis {axis}: {errors:?}");
@@ -374,12 +374,12 @@ fn tensor_extent_valid_axis_passes() {
 #[test]
 fn tensor_extent_runtime_shaped_tensor_passes() {
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Fractus);
+    let element = types.primitive(Primitive::Float);
     let runtime = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarExpression {
         expression: 3,
     }));
     let tensor = MirType::semantic(types.tensor_with_shape(element, runtime));
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
     let errors = validate(&tensor_extent_program(&types, tensor, 0, number), &types);
     assert!(errors.is_empty(), "{errors:?}");
 }
@@ -387,8 +387,8 @@ fn tensor_extent_runtime_shaped_tensor_passes() {
 #[test]
 fn tensor_extent_axis_at_or_past_rank_is_rejected() {
     let mut types = TypeTable::new();
-    let tensor = MirType::semantic(tensor_type(&mut types, Primitive::Fractus, &[4, 6]));
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let tensor = MirType::semantic(tensor_type(&mut types, Primitive::Float, &[4, 6]));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
     let errors = validate(&tensor_extent_program(&types, tensor, 2, number), &types);
     assert!(
         errors.iter().any(|e| e.contains("out of range for rank 2")),
@@ -399,7 +399,7 @@ fn tensor_extent_axis_at_or_past_rank_is_rejected() {
 #[test]
 fn tensor_extent_non_tensor_operand_is_rejected() {
     let types = TypeTable::new();
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
     let errors = validate(&tensor_extent_program(&types, number, 0, number), &types);
     assert!(
         errors.iter().any(|e| e.contains("operand is not a tensor")),
@@ -410,8 +410,8 @@ fn tensor_extent_non_tensor_operand_is_rejected() {
 #[test]
 fn tensor_extent_non_number_result_is_rejected() {
     let mut types = TypeTable::new();
-    let tensor = MirType::semantic(tensor_type(&mut types, Primitive::Fractus, &[4]));
-    let float = MirType::semantic(types.primitive(Primitive::Fractus));
+    let tensor = MirType::semantic(tensor_type(&mut types, Primitive::Float, &[4]));
+    let float = MirType::semantic(types.primitive(Primitive::Float));
     let errors = validate(&tensor_extent_program(&types, tensor, 0, float), &types);
     assert!(
         errors.iter().any(|e| e.contains("result is not numerus")),

@@ -8,7 +8,7 @@ const FIELD: Symbol = Symbol(20);
 #[test]
 fn expression_axis_of_a_generic_record_uses_its_tensor_field_carrier() {
     let mut types = TypeTable::new();
-    let fractus = types.primitive(Primitive::Fractus);
+    let fractus = types.primitive(Primitive::Float);
     let base = types.intern(Type::Struct(STRUCT));
     let runtime_extent = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(EXTENT_BINDING)));
     let applied = types.intern(Type::Applied(base, vec![AppliedArg::Size(runtime_extent)]));

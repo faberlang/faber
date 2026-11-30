@@ -29,13 +29,13 @@ use crate::semantic::{NumericWidth, Primitive, Type, TypeTable};
 /// spelling, tensor element preservation, or the tensor-declaration typecheck.
 pub fn run_types_gate() {
     let mut types = TypeTable::new();
-    let i32 = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let i32 = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let i64 = types.sized_numeric(Primitive::Int, NumericWidth::I64);
     assert!(types.is_assignable(i32, i64));
     assert!(!types.is_assignable(i64, i32));
     assert_eq!(NumericWidth::I32.rust_type(), "i32");
 
-    let elem = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let elem = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let rank0 = types.rank0_shape();
     let tensor = types.tensor_with_shape(elem, rank0);
     assert!(matches!(types.get(tensor), Type::Tensor(inner, _) if *inner == elem));

@@ -89,7 +89,7 @@ impl TypeChecker<'_> {
             | Type::Stack(inner)
             | Type::Option(inner)
             | Type::Cursor(inner)
-            | Type::Promissum(inner)
+            | Type::Promise(inner)
             | Type::Ref(_, inner)
             | Type::Alias(_, inner)
             | Type::BoundedArray { element: inner, .. }
@@ -100,7 +100,7 @@ impl TypeChecker<'_> {
             Type::Applied(base, args) => std::iter::once(*base)
                 .chain(args.iter().filter_map(|arg| match arg {
                     radix_types::AppliedArg::Type(id) => Some(*id),
-                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
+                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => None,
                 }))
                 .collect(),
             _ => Vec::new(),
@@ -131,13 +131,13 @@ impl TypeChecker<'_> {
         }
         match self.types.get(ty) {
             Type::Primitive(
-                Primitive::Fractus
-                | Primitive::Valor
+                Primitive::Float
+                | Primitive::Value
                 | Primitive::Json
                 | Primitive::Regex
                 | Primitive::Match,
             )
-            | Type::SizedNumeric(Primitive::Fractus, _)
+            | Type::SizedNumeric(Primitive::Float, _)
             | Type::Array(_)
             | Type::BoundedArray { .. }
             | Type::RangedArray { .. }
@@ -151,13 +151,13 @@ impl TypeChecker<'_> {
             | Type::Tensor(_, _)
             | Type::Vector(_, _)
             | Type::Matrix(_, _)
-            | Type::Sparsa(_, _)
+            | Type::Sparse(_, _)
             | Type::Atomic(_)
             | Type::Complex(_)
             | Type::Cursor(_)
             | Type::AsyncCursor(_, _)
-            | Type::Promissum(_)
-            | Type::PromissumFailable(_, _)
+            | Type::Promise(_)
+            | Type::PromiseFailable(_, _)
             | Type::Func(_) => false,
             Type::Option(inner) | Type::Ref(_, inner) | Type::Alias(_, inner) => {
                 self.is_hashable(*inner, seen)
@@ -171,7 +171,9 @@ impl TypeChecker<'_> {
                 self.is_hashable(*base, seen)
                     && args.iter().all(|arg| match arg {
                         radix_types::AppliedArg::Type(id) => self.is_hashable(*id, seen),
-                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => true,
+                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => {
+                            true
+                        }
                     })
             }
             // The fallback admits unknown witnesses as well as unmatched concrete

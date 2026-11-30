@@ -428,7 +428,7 @@ fn mutable_local_warns_after_method_call(
                             }],
                             None,
                         ),
-                        ty: Some(types.primitive(Primitive::Vacuum)),
+                        ty: Some(types.primitive(Primitive::Void)),
                         span: test_span(),
                     }),
                     span: test_span(),
@@ -450,12 +450,12 @@ fn mutable_local_warns_after_method_call(
 }
 
 fn list_integer(types: &mut TypeTable) -> TypeId {
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     types.array(integer)
 }
 
 fn integer(types: &mut TypeTable) -> TypeId {
-    types.primitive(Primitive::Numerus)
+    types.primitive(Primitive::Int)
 }
 
 // A mutating intrinsic (`appende`) rewrites the list in place and typecheck
@@ -721,7 +721,7 @@ fn warns_on_shadowed_variable() {
 #[test]
 fn warns_on_unnecessary_cast() {
     let types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     let program = HirModule {
         items: Vec::new(),
         entry: Some(HirBlock {
@@ -766,7 +766,7 @@ fn warns_on_unnecessary_cast_through_alias() {
     use crate::Type;
 
     let mut types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     // Create an alias that resolves to number — the cast should still be flagged
     let alias = types.intern(Type::Alias(radix_hir::DefId(999), integer));
     let program = HirModule {
@@ -811,7 +811,7 @@ fn warns_on_unnecessary_cast_through_alias() {
 #[test]
 fn no_warning_on_cast_with_entries() {
     let mut types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     let struct_ty = types.intern(crate::Type::Struct(radix_hir::DefId(100)));
     let program = HirModule {
         items: Vec::new(),
@@ -921,7 +921,7 @@ fn warns_on_unreachable_after_break() {
 #[test]
 fn warns_on_explicit_unknown_annotation() {
     let types = TypeTable::new();
-    let ignotum = types.primitive(Primitive::Ignotum);
+    let ignotum = types.primitive(Primitive::Unknown);
     let program = HirModule {
         items: Vec::new(),
         entry: Some(HirBlock {
@@ -1430,7 +1430,7 @@ incipit {
 #[test]
 fn does_not_warn_on_numeric_chain() {
     let types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     let chain = add_expr(
         add_expr(
             int_lit(1, Some(integer)),
@@ -1459,7 +1459,7 @@ fn warns_on_chain_with_ascii_literal_and_folds_text_into_suggestion() {
     // operand, and its text folds into the Unicode template suggestion.
     let mut interner = Interner::new();
     let types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let ascii = types.primitive(Primitive::Ascii);
     let chain = add_expr(
         add_expr(

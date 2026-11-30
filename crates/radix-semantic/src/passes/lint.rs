@@ -893,7 +893,7 @@ impl<'a> LintContext<'a> {
     /// Target-native imports suppress this check for the entire module; aliases
     /// and access wrappers are not peeled by this predicate.
     fn warn_on_explicit_ignotum(&mut self, ty: crate::TypeId, span: Span) {
-        if !self.target_bound && matches!(self.types.get(ty), Type::Primitive(Primitive::Ignotum)) {
+        if !self.target_bound && matches!(self.types.get(ty), Type::Primitive(Primitive::Unknown)) {
             self.warnings.push((
                 WarningKind::ExplicitIgnotumAnnotation,
                 ISSUE_EXPLICIT_IGNOTUM_ANNOTATION,
@@ -994,7 +994,7 @@ impl<'a> LintContext<'a> {
         let Some(ty) = expr.ty else {
             return;
         };
-        if !matches!(self.types.get(ty), Type::Primitive(Primitive::Textus)) {
+        if !matches!(self.types.get(ty), Type::Primitive(Primitive::String)) {
             return;
         }
         let mut operands = Vec::new();

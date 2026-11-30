@@ -38,12 +38,12 @@ fn genus_ty(types: &mut TypeTable) -> MirType {
 }
 
 fn list_f32(types: &mut TypeTable) -> MirType {
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     MirType::semantic(types.array(f32_ty))
 }
 
 fn tensor_f32(types: &mut TypeTable, dims: [u64; 2]) -> MirType {
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let dim_ids = dims
         .iter()
         .map(|&dim| types.intern_index(IndexExpr::Literal(dim)))
@@ -74,8 +74,8 @@ fn cast_flavor_is_c0() {
     let types = TypeTable::new();
     let conv = conversion(
         MirConversionFlavor::Cast,
-        prim(&types, Primitive::Numerus),
-        prim(&types, Primitive::Fractus),
+        prim(&types, Primitive::Int),
+        prim(&types, Primitive::Float),
     );
     assert_eq!(conversion_family(&conv, &types), CostFamily::Cast);
     assert_eq!(classify(&conv, &types), CostTag::Class(CostClass::C0));
@@ -84,8 +84,8 @@ fn cast_flavor_is_c0() {
 #[test]
 fn runtime_numeric_scalar_cast_is_c0() {
     let mut types = TypeTable::new();
-    let i32 = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I32));
-    let conv = runtime(prim(&types, Primitive::Numerus), i32);
+    let i32 = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I32));
+    let conv = runtime(prim(&types, Primitive::Int), i32);
     assert_eq!(conversion_family(&conv, &types), CostFamily::Cast);
     assert_eq!(classify(&conv, &types), CostTag::Class(CostClass::C0));
 }
@@ -93,8 +93,8 @@ fn runtime_numeric_scalar_cast_is_c0() {
 #[test]
 fn bytes_window_unpack_is_c0() {
     let mut types = TypeTable::new();
-    let i32 = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I32));
-    let conv = runtime(prim(&types, Primitive::Octeti), i32);
+    let i32 = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I32));
+    let conv = runtime(prim(&types, Primitive::Bytes), i32);
     assert_eq!(
         conversion_family(&conv, &types),
         CostFamily::OctetiWindowUnpack
@@ -106,8 +106,8 @@ fn bytes_window_unpack_is_c0() {
 fn text_to_number_is_c1() {
     let types = TypeTable::new();
     let conv = runtime(
-        prim(&types, Primitive::Textus),
-        prim(&types, Primitive::Numerus),
+        prim(&types, Primitive::String),
+        prim(&types, Primitive::Int),
     );
     assert_eq!(
         conversion_family(&conv, &types),
@@ -120,8 +120,8 @@ fn text_to_number_is_c1() {
 fn number_to_text_is_c1() {
     let types = TypeTable::new();
     let conv = runtime(
-        prim(&types, Primitive::Numerus),
-        prim(&types, Primitive::Textus),
+        prim(&types, Primitive::Int),
+        prim(&types, Primitive::String),
     );
     assert_eq!(
         conversion_family(&conv, &types),
@@ -137,7 +137,7 @@ fn genus_record_extraction_is_c1() {
     let conv = MirConversion {
         store: None,
         flavor: MirConversionFlavor::Runtime,
-        source_ty: prim(&types, Primitive::Valor),
+        source_ty: prim(&types, Primitive::Value),
         target_ty: genus,
         params: Vec::new(),
         recovery: None,
@@ -171,7 +171,7 @@ fn list_tensor_is_c2_intrinsic() {
 }
 
 fn vector_u32x4(types: &mut TypeTable) -> MirType {
-    let u32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let u32_ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     let width = types.intern_index(IndexExpr::Literal(4));
     MirType::semantic(types.vector_with_width(u32_ty, width))
 }
@@ -199,8 +199,8 @@ fn register_window_rows_are_c0() {
 #[test]
 fn register_bridge_is_c0() {
     let mut types = TypeTable::new();
-    let u32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let u32_ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let width4 = types.intern_index(IndexExpr::Literal(4));
     let input_ty = MirType::semantic(types.vector_with_width(u32_ty, width4));
     let output_ty = MirType::semantic(types.vector_with_width(f32_ty, width4));
@@ -212,7 +212,7 @@ fn register_bridge_is_c0() {
 #[test]
 fn register_list_rows_are_c2() {
     let mut types = TypeTable::new();
-    let u32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let u32_ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     let width4 = types.intern_index(IndexExpr::Literal(4));
     let input_ty = MirType::semantic(types.vector_with_width(u32_ty, width4));
     let list_u32 = MirType::semantic(types.array(u32_ty));
@@ -234,7 +234,7 @@ fn register_list_rows_are_c2() {
 fn text_to_regex_is_c2() {
     let types = TypeTable::new();
     let conv = runtime(
-        prim(&types, Primitive::Textus),
+        prim(&types, Primitive::String),
         prim(&types, Primitive::Regex),
     );
     assert_eq!(conversion_family(&conv, &types), CostFamily::TextusToRegex);
@@ -246,7 +246,7 @@ fn value_json_and_json_genus_are_c3() {
     let mut types = TypeTable::new();
     let genus = genus_ty(&mut types);
     let value_json = runtime(
-        prim(&types, Primitive::Valor),
+        prim(&types, Primitive::Value),
         prim(&types, Primitive::Json),
     );
     let json_genus = runtime(prim(&types, Primitive::Json), genus);
@@ -272,8 +272,8 @@ fn constant_operand_row_is_f() {
 fn classifier_does_not_assign_f_from_type_pair() {
     let types = TypeTable::new();
     let conv = runtime(
-        prim(&types, Primitive::Textus),
-        prim(&types, Primitive::Numerus),
+        prim(&types, Primitive::String),
+        prim(&types, Primitive::Int),
     );
     assert_ne!(classify(&conv, &types), CostTag::F);
     assert_ne!(
@@ -287,7 +287,7 @@ fn unknown_extern_row_and_unmatched_conversion_are_u() {
     let types = TypeTable::new();
     let conv = runtime(
         prim(&types, Primitive::Regex),
-        prim(&types, Primitive::Textus),
+        prim(&types, Primitive::String),
     );
     assert_eq!(basis_tag(CostFamily::UnknownExtern), CostTag::U);
     assert_eq!(uncosted_tag(), CostTag::U);
@@ -344,10 +344,10 @@ fn foldable_and_uncosted_tags_ignore_amplification() {
 #[test]
 fn proven_flavor_is_c0() {
     let mut types = TypeTable::new();
-    let i16 = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I16));
+    let i16 = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I16));
     let conv = conversion(
         MirConversionFlavor::Proven,
-        prim(&types, Primitive::Numerus),
+        prim(&types, Primitive::Int),
         i16,
     );
     assert_eq!(conversion_family(&conv, &types), CostFamily::Cast);

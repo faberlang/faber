@@ -70,14 +70,14 @@ impl Validator<'_, '_> {
                         if let Some(operand_ty) = operand_ty {
                             self.require_exact(
                                 operand_ty,
-                                self.primitive(Primitive::Bivalens),
+                                self.primitive(Primitive::Bool),
                                 value.span,
                                 "not operand is not bivalens",
                             );
                         }
                         self.require_exact(
                             value.ty,
-                            self.primitive(Primitive::Bivalens),
+                            self.primitive(Primitive::Bool),
                             value.span,
                             "not result is not bivalens",
                         );
@@ -85,7 +85,7 @@ impl Validator<'_, '_> {
                     MirUnOp::IsNil | MirUnOp::IsNotNil => {
                         self.require_exact(
                             value.ty,
-                            self.primitive(Primitive::Bivalens),
+                            self.primitive(Primitive::Bool),
                             value.span,
                             "nil-test result is not bivalens",
                         );
@@ -185,7 +185,7 @@ impl Validator<'_, '_> {
                     | MirBinOp::GtEq => {
                         self.require_exact(
                             value.ty,
-                            self.primitive(Primitive::Bivalens),
+                            self.primitive(Primitive::Bool),
                             value.span,
                             "comparison result is not bivalens",
                         );
@@ -194,7 +194,7 @@ impl Validator<'_, '_> {
                         if let Some(ty) = lhs_ty {
                             self.require_exact(
                                 ty,
-                                self.primitive(Primitive::Bivalens),
+                                self.primitive(Primitive::Bool),
                                 value.span,
                                 "logical and/or lhs is not bivalens",
                             );
@@ -202,14 +202,14 @@ impl Validator<'_, '_> {
                         if let Some(ty) = rhs_ty {
                             self.require_exact(
                                 ty,
-                                self.primitive(Primitive::Bivalens),
+                                self.primitive(Primitive::Bool),
                                 value.span,
                                 "logical and/or rhs is not bivalens",
                             );
                         }
                         self.require_exact(
                             value.ty,
-                            self.primitive(Primitive::Bivalens),
+                            self.primitive(Primitive::Bool),
                             value.span,
                             "logical and/or result is not bivalens",
                         );
@@ -280,7 +280,7 @@ impl Validator<'_, '_> {
         // `number`; this test does not restrict which integer width a target supports.
         if !matches!(
             self.type_kind(result_ty),
-            Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _)
+            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
         ) {
             self.error(span, "tensor extent result is not numerus");
         }
@@ -345,7 +345,7 @@ impl Validator<'_, '_> {
                 self.validate_operand(scope, value, span);
                 self.require_exact(
                     result_ty,
-                    self.primitive(Primitive::Bivalens),
+                    self.primitive(Primitive::Bool),
                     span,
                     "option test result is not bivalens",
                 );
@@ -377,7 +377,7 @@ impl Validator<'_, '_> {
                                 "option coalesce value type mismatch",
                             );
                         }
-                        Type::Primitive(Primitive::Nihil) => {}
+                        Type::Primitive(Primitive::None) => {}
                         _ => {
                             // A non-option, non-nil value still needs a result-compatible
                             // type. The bare-nil case above deliberately has no payload.
@@ -904,16 +904,18 @@ impl Validator<'_, '_> {
                         return false;
                     }
                 }
-                (AppliedArg::Via(expected), AppliedArg::Via(actual)) => {
+                (AppliedArg::Policy(expected), AppliedArg::Policy(actual)) => {
                     if expected != actual {
                         return false;
                     }
                 }
                 // Distinct argument sorts never bridge: the pair is not the
                 // same class application, and the ordinary checks report it.
-                (AppliedArg::Type(_), AppliedArg::Size(_) | AppliedArg::Via(_))
-                | (AppliedArg::Size(_), AppliedArg::Type(_) | AppliedArg::Via(_))
-                | (AppliedArg::Via(_), AppliedArg::Type(_) | AppliedArg::Size(_)) => return false,
+                (AppliedArg::Type(_), AppliedArg::Size(_) | AppliedArg::Policy(_))
+                | (AppliedArg::Size(_), AppliedArg::Type(_) | AppliedArg::Policy(_))
+                | (AppliedArg::Policy(_), AppliedArg::Type(_) | AppliedArg::Size(_)) => {
+                    return false;
+                }
             }
         }
         bridged
@@ -1638,27 +1640,27 @@ fn spell_type_id(types: &TypeTable, id: TypeId, depth: u8) -> String {
     match types.get(id) {
         Type::Primitive(prim) => match prim {
             Primitive::Ascii => "ascii",
-            Primitive::Littera => "littera",
-            Primitive::Textus => "textus",
-            Primitive::Numerus => "numerus",
-            Primitive::Fractus => "fractus",
-            Primitive::Bivalens => "bivalens",
-            Primitive::Nihil => "nihil",
-            Primitive::Vacuum => "vacuum",
-            Primitive::Numquam => "numquam",
-            Primitive::Ignotum => "ignotum",
-            Primitive::Octeti => "octeti",
+            Primitive::Char => "littera",
+            Primitive::String => "textus",
+            Primitive::Int => "numerus",
+            Primitive::Float => "fractus",
+            Primitive::Bool => "bivalens",
+            Primitive::None => "nihil",
+            Primitive::Void => "vacuum",
+            Primitive::Never => "numquam",
+            Primitive::Unknown => "ignotum",
+            Primitive::Bytes => "octeti",
             Primitive::Regex => "regex",
             Primitive::Match => "match",
             Primitive::Json => "json",
-            Primitive::Valor => "valor",
-            Primitive::Instans => "instans",
+            Primitive::Value => "valor",
+            Primitive::Instant => "instans",
         }
         .to_owned(),
         // Sized numerics spell as their bare width marker (`i32`, `f32`,
         // `b8`), not the wrapped `number<W>` form.
         Type::SizedNumeric(prim, width) => match prim {
-            Primitive::Numerus | Primitive::Fractus => width.faber_marker().to_owned(),
+            Primitive::Int | Primitive::Float => width.faber_marker().to_owned(),
             _ => "ignotum".to_owned(),
         },
         Type::Tensor(elem, shape) => format!(

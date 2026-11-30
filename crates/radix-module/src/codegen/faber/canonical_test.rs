@@ -41,7 +41,7 @@ fn emits_basic_function_and_entry() {
     let name_text = interner.intern("salve");
 
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
+    let textus = types.primitive(Primitive::String);
 
     let function = HirFunction {
         cli_args: None,
@@ -112,8 +112,8 @@ fn emits_alternate_exit_signature() {
     let name = interner.intern("divide");
 
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let numerus = types.primitive(Primitive::Int);
+    let textus = types.primitive(Primitive::String);
 
     let program = HirModule {
         items: vec![HirItem {
@@ -160,7 +160,7 @@ fn emits_post_name_declaration_markers_for_params_and_fields() {
     let default_name = interner.intern("Marcus");
 
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
+    let textus = types.primitive(Primitive::String);
 
     let optional_param = HirParam {
         def_id: DefId(1),
@@ -283,7 +283,7 @@ fn renders_option_types_as_nullable_union() {
     let mut interner = Interner::new();
     let name = interner.intern("maybe");
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
+    let textus = types.primitive(Primitive::String);
     let option_textus = types.option(textus);
     let nested_option = types.option(option_textus);
 
@@ -366,7 +366,7 @@ fn emits_parameter_references_with_original_names() {
     let name_x = interner.intern("x");
 
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
 
     let function = HirFunction {
         cli_args: None,
@@ -439,8 +439,8 @@ fn emits_if_elif_else_chain_with_then_return() {
     let text_f = interner.intern("F");
 
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let bivalens = types.primitive(Primitive::Bivalens);
+    let textus = types.primitive(Primitive::String);
+    let bivalens = types.primitive(Primitive::Bool);
 
     let expr = HirExpression {
         id: crate::hir::HirId(10),
@@ -582,8 +582,8 @@ fn canonical_if_continuations_start_on_new_lines() {
     let name_check = interner.intern("check");
 
     let types = TypeTable::new();
-    let vacuum = types.primitive(Primitive::Vacuum);
-    let bivalens = types.primitive(Primitive::Bivalens);
+    let vacuum = types.primitive(Primitive::Void);
+    let bivalens = types.primitive(Primitive::Bool);
 
     let bool_expr = |id, value| HirExpression {
         id: crate::hir::HirId(id),
@@ -684,8 +684,8 @@ fn emits_canonical_operator_spellings_and_precedence() {
     let total = interner.intern("total");
 
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let bivalens = types.primitive(Primitive::Bivalens);
+    let numerus = types.primitive(Primitive::Int);
+    let bivalens = types.primitive(Primitive::Bool);
 
     let int_expr = |id, value| HirExpression {
         id: crate::hir::HirId(id),
@@ -802,7 +802,7 @@ fn optional_chain_receiver_keeps_required_variant_qualifier() {
     let variant_name = interner.intern("Shared");
 
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let make_enum = |item_id, enum_def, enum_name, variant_def| HirItem {
         annotations: Vec::new(),
         id: crate::hir::HirId(item_id),
@@ -875,7 +875,7 @@ fn emits_shared_argument_spelling_for_optional_and_non_null_calls() {
     let callable = interner.intern("callable");
 
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
 
     let arg = |id, value, spread| HirCallArg {
         name: None,
@@ -962,7 +962,7 @@ fn emits_local_and_control_statement_forms() {
     let counter = interner.intern("counter");
 
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
 
     let program = HirModule {
         items: Vec::new(),
@@ -1018,7 +1018,7 @@ fn emits_synthetic_test_functions_as_test_cases() {
     let suite = interner.intern("arithmetic suite");
 
     let types = TypeTable::new();
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
 
     let function = HirFunction {
         cli_args: None,
@@ -1036,7 +1036,7 @@ fn emits_synthetic_test_functions_as_test_cases() {
                         Box::new(HirExpression {
                             id: crate::hir::HirId(3),
                             kind: HirExpressionKind::Literal(HirLiteral::Bool(true)),
-                            ty: Some(types.primitive(Primitive::Bivalens)),
+                            ty: Some(types.primitive(Primitive::Bool)),
                             span: span(),
                         }),
                         None,
@@ -1093,8 +1093,8 @@ fn match_cases_do_not_emit_nested_blocks() {
     let ok = interner.intern("OK");
 
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let numerus = types.primitive(Primitive::Int);
+    let textus = types.primitive(Primitive::String);
 
     let arm_body = HirExpression {
         id: crate::hir::HirId(3),
@@ -1169,8 +1169,8 @@ fn match_patterns_preserve_bindings_aliases_and_variants() {
     let ok = interner.intern("ok");
 
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let numerus = types.primitive(Primitive::Int);
+    let textus = types.primitive(Primitive::String);
 
     let enum_item = HirItem {
         annotations: Vec::new(),
@@ -1249,8 +1249,8 @@ fn emits_object_literal_fields_from_rename_entries() {
     let marcus = interner.intern("Marcus");
 
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let bivalens = types.primitive(Primitive::Bivalens);
+    let textus = types.primitive(Primitive::String);
+    let bivalens = types.primitive(Primitive::Bool);
     let union_ty = types.intern(Type::Union(vec![textus, bivalens]));
     let map_ty = types.map(textus, union_ty);
 
@@ -1441,7 +1441,7 @@ fn emits_async_posture_word_from_hir() {
     let work = interner.intern("work");
 
     let types = TypeTable::new();
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
 
     let function = HirFunction {
         cli_args: None,

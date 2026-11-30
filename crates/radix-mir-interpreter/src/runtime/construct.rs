@@ -163,7 +163,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                         "sparse tensor construct supports only vacua",
                     ));
                 }
-                let Type::Sparsa(element, shape) = self.types.get(aggregate.ty.semantic_id())
+                let Type::Sparse(element, shape) = self.types.get(aggregate.ty.semantic_id())
                 else {
                     return Err(RunnerError::internal(
                         span,

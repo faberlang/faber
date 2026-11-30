@@ -130,7 +130,7 @@ impl FunctionLower<'_, '_> {
                         self.operand_type(operand).is_ok_and(|ty| {
                             matches!(
                                 resolve(self.state.input.types, ty.semantic_id()),
-                                Type::SizedNumeric(Primitive::Fractus, width)
+                                Type::SizedNumeric(Primitive::Float, width)
                                     if *width != NumericWidth::F64
                             )
                         })

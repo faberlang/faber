@@ -240,9 +240,9 @@ pub enum WidthError {
     /// `d32` in the `numerus` family; `d64` is the only admitted decimal marker.
     RemovedDecimal,
     /// A binary-float marker was supplied for `numerus`.
-    FloatOnNumerus,
+    FloatOnInt,
     /// An integer marker, including `inf`, was supplied for `fractus`.
-    IntOnFractus,
+    IntOnFloat,
 }
 
 /// Typed failure identity for width-family type lowering.
@@ -569,29 +569,29 @@ impl NumericWidth {
     /// notably `d64` on `fractus` has no dedicated mismatch error. Matching is exact.
     pub fn from_marker(marker: &str, prim: Primitive) -> Result<Self, WidthError> {
         match (marker, prim) {
-            ("i8", Primitive::Numerus) => Ok(Self::I8),
-            ("i16", Primitive::Numerus) => Ok(Self::I16),
-            ("i32", Primitive::Numerus) => Ok(Self::I32),
-            ("i64", Primitive::Numerus) => Ok(Self::I64),
-            ("u8", Primitive::Numerus) => Ok(Self::U8),
-            ("u16", Primitive::Numerus) => Ok(Self::U16),
-            ("u32", Primitive::Numerus) => Ok(Self::U32),
-            ("u64", Primitive::Numerus) => Ok(Self::U64),
+            ("i8", Primitive::Int) => Ok(Self::I8),
+            ("i16", Primitive::Int) => Ok(Self::I16),
+            ("i32", Primitive::Int) => Ok(Self::I32),
+            ("i64", Primitive::Int) => Ok(Self::I64),
+            ("u8", Primitive::Int) => Ok(Self::U8),
+            ("u16", Primitive::Int) => Ok(Self::U16),
+            ("u32", Primitive::Int) => Ok(Self::U32),
+            ("u64", Primitive::Int) => Ok(Self::U64),
             // Decimal carriers belong to integer despite their fractional scale;
             // binary-float markers still require the float family.
-            ("d64", Primitive::Numerus) => Ok(Self::D64),
+            ("d64", Primitive::Int) => Ok(Self::D64),
             // Marker spellings are locale-neutral and need no reader-pack lookup.
-            ("inf", Primitive::Numerus) => Ok(Self::Inf),
-            (REMOVED_D32_MARKER, Primitive::Numerus) => Err(WidthError::RemovedDecimal),
-            ("f16" | "f32" | "f64" | "bf16", Primitive::Numerus) => Err(WidthError::FloatOnNumerus),
-            ("f16", Primitive::Fractus) => Ok(Self::F16),
-            ("bf16", Primitive::Fractus) => Ok(Self::BF16),
-            ("f32", Primitive::Fractus) => Ok(Self::F32),
-            ("f64", Primitive::Fractus) => Ok(Self::F64),
+            ("inf", Primitive::Int) => Ok(Self::Inf),
+            (REMOVED_D32_MARKER, Primitive::Int) => Err(WidthError::RemovedDecimal),
+            ("f16" | "f32" | "f64" | "bf16", Primitive::Int) => Err(WidthError::FloatOnInt),
+            ("f16", Primitive::Float) => Ok(Self::F16),
+            ("bf16", Primitive::Float) => Ok(Self::BF16),
+            ("f32", Primitive::Float) => Ok(Self::F32),
+            ("f64", Primitive::Float) => Ok(Self::F64),
             (
                 "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "inf",
-                Primitive::Fractus,
-            ) => Err(WidthError::IntOnFractus),
+                Primitive::Float,
+            ) => Err(WidthError::IntOnFloat),
             _ => {
                 if let Some((signed, count)) = parse_prefixed_int_width(marker)
                     && let Ok(bits) = u8::try_from(count)
@@ -603,8 +603,8 @@ impl NumericWidth {
                     };
                     if let Some(width) = parsed {
                         return match prim {
-                            Primitive::Numerus => Ok(width),
-                            Primitive::Fractus => Err(WidthError::IntOnFractus),
+                            Primitive::Int => Ok(width),
+                            Primitive::Float => Err(WidthError::IntOnFloat),
                             _ => Err(WidthError::UnrecognizedMarker),
                         };
                     }
@@ -907,13 +907,13 @@ pub fn is_ascii_format_hint(marker: &str) -> bool {
 /// No type is interned and no diagnostic is emitted.
 #[must_use]
 pub fn standalone_width_type(name: &str) -> Option<(Primitive, NumericWidth)> {
-    NumericWidth::from_marker(name, Primitive::Numerus)
+    NumericWidth::from_marker(name, Primitive::Int)
         .ok()
-        .map(|width| (Primitive::Numerus, width))
+        .map(|width| (Primitive::Int, width))
         .or_else(|| {
-            NumericWidth::from_marker(name, Primitive::Fractus)
+            NumericWidth::from_marker(name, Primitive::Float)
                 .ok()
-                .map(|width| (Primitive::Fractus, width))
+                .map(|width| (Primitive::Float, width))
         })
 }
 
@@ -1087,7 +1087,7 @@ pub fn lower_modular_word(
     }
     if matches!(params[0].kind, radix_syntax::TypeExprKind::Infer) {
         return types.intern(Type::MarkerHole {
-            family: MarkerFamily::Modulus,
+            family: MarkerFamily::Wrapping,
             var: InferVar(params[0].span.start),
         });
     }
@@ -1106,18 +1106,18 @@ pub fn lower_modular_word(
         report(WidthLowerIssue::ModularWordShape);
         return types.intern(Type::Error);
     };
-    match NumericWidth::from_marker(marker, Primitive::Numerus) {
+    match NumericWidth::from_marker(marker, Primitive::Int) {
         Ok(width) if width.is_unsigned_int() || width.is_signed_int() => {
             types.intern(Type::ModularWord(width))
         }
         // An unbounded integer has no modulus to wrap around, so the policy spelling
         // canonicalizes to bare `inf` rather than introducing a separate type.
-        Ok(NumericWidth::Inf) => types.sized_numeric(Primitive::Numerus, NumericWidth::Inf),
+        Ok(NumericWidth::Inf) => types.sized_numeric(Primitive::Int, NumericWidth::Inf),
         Ok(_) => {
             report(WidthLowerIssue::ModularWordUnsupported);
             types.intern(Type::Error)
         }
-        Err(WidthError::FloatOnNumerus) => {
+        Err(WidthError::FloatOnInt) => {
             report(WidthLowerIssue::ModularWordUnsignedRequired);
             types.intern(Type::Error)
         }
@@ -1154,7 +1154,7 @@ pub fn lower_saturating_word(
     }
     if matches!(params[0].kind, radix_syntax::TypeExprKind::Infer) {
         return types.intern(Type::MarkerHole {
-            family: MarkerFamily::Saturatus,
+            family: MarkerFamily::Saturating,
             var: InferVar(params[0].span.start),
         });
     }
@@ -1170,18 +1170,17 @@ pub fn lower_saturating_word(
         report(WidthLowerIssue::SaturatingWordShape);
         return types.intern(Type::Error);
     };
-    match NumericWidth::from_marker(marker, Primitive::Numerus) {
+    match NumericWidth::from_marker(marker, Primitive::Int) {
         Ok(width) if width.is_signed_int() || width.is_unsigned_int() => {
             types.intern(Type::SaturatingWord(width))
         }
         // An unbounded integer has no endpoints to clamp at; retain the bare `inf` identity.
-        Ok(NumericWidth::Inf) => types.sized_numeric(Primitive::Numerus, NumericWidth::Inf),
-        Err(WidthError::FloatOnNumerus) => {
-            policy_float_cell(FloatPolicy::Saturating, marker, types).unwrap_or_else(|| {
+        Ok(NumericWidth::Inf) => types.sized_numeric(Primitive::Int, NumericWidth::Inf),
+        Err(WidthError::FloatOnInt) => policy_float_cell(FloatPolicy::Saturating, marker, types)
+            .unwrap_or_else(|| {
                 report(WidthLowerIssue::SaturatingWordUnsupported);
                 types.intern(Type::Error)
-            })
-        }
+            }),
         _ => {
             report(WidthLowerIssue::SaturatingWordUnsupported);
             types.intern(Type::Error)
@@ -1497,7 +1496,7 @@ pub fn lower_ranged_word_with_sizes(
     };
     // Binary float ranges refine any binary float width (`f16`, `bf16`, `f32`, `f64`,
     // and parameterized `float[S, E, M]`).
-    if let Ok(width) = NumericWidth::from_marker(marker, Primitive::Fractus) {
+    if let Ok(width) = NumericWidth::from_marker(marker, Primitive::Float) {
         if matches!(policy, IntPolicy::Wrapping) {
             return Some(fail(WidthLowerIssue::ModularWordUnsignedRequired, types));
         }
@@ -1549,9 +1548,9 @@ pub fn lower_ranged_word_with_sizes(
         // (mapping to its `i64` carrier); bare `trapping<int>` and standalone sugar stay rejected.
         NumericWidth::I64
     } else {
-        match NumericWidth::from_marker(marker, Primitive::Numerus) {
+        match NumericWidth::from_marker(marker, Primitive::Int) {
             Ok(width) => width,
-            Err(WidthError::FloatOnNumerus) => {
+            Err(WidthError::FloatOnInt) => {
                 return Some(fail(WidthLowerIssue::RangedWidthUnsupported, types));
             }
             Err(_) => return Some(fail(shape_issue, types)),
@@ -1605,7 +1604,7 @@ pub fn lower_ranged_word_with_sizes(
         if matches!(lo, End::Literal(RangeEnd::NegInf))
             && matches!(hi, End::Literal(RangeEnd::PosInf))
         {
-            return Some(types.sized_numeric(Primitive::Numerus, NumericWidth::Inf));
+            return Some(types.sized_numeric(Primitive::Int, NumericWidth::Inf));
         }
         return Some(fail(WidthLowerIssue::RangedWidthUnsupported, types));
     }
@@ -1695,7 +1694,7 @@ pub fn lower_ranged_word_with_sizes(
 /// The policy-float cell of a float marker (`f16`, `bf16`, `f32`, `f64`);
 /// `None` when the marker is not a float width.
 fn policy_float_cell(policy: FloatPolicy, marker: &str, types: &mut TypeTable) -> Option<TypeId> {
-    let width = NumericWidth::from_marker(marker, Primitive::Fractus).ok()?;
+    let width = NumericWidth::from_marker(marker, Primitive::Float).ok()?;
     Some(types.intern(Type::PolicyFloat(policy, width)))
 }
 
@@ -1734,9 +1733,9 @@ pub fn lower_trapping_word(
         report(WidthLowerIssue::TrappingWordShape);
         return types.intern(Type::Error);
     };
-    match NumericWidth::from_marker(marker, Primitive::Numerus) {
-        Ok(width) => types.sized_numeric(Primitive::Numerus, width),
-        Err(WidthError::FloatOnNumerus) => policy_float_cell(FloatPolicy::Trapping, marker, types)
+    match NumericWidth::from_marker(marker, Primitive::Int) {
+        Ok(width) => types.sized_numeric(Primitive::Int, width),
+        Err(WidthError::FloatOnInt) => policy_float_cell(FloatPolicy::Trapping, marker, types)
             .unwrap_or_else(|| {
                 report(WidthLowerIssue::TrappingWordUnsupported);
                 types.intern(Type::Error)
@@ -1755,7 +1754,7 @@ fn type_expr_names_list(ty: &radix_syntax::TypeExpr, interner: &radix_lexer::Int
         &ty.kind,
         radix_syntax::TypeExprKind::Named(ident, _)
             if crate::CollectionKind::from_name(interner.resolve(ident.name))
-                == Some(crate::CollectionKind::Lista)
+                == Some(crate::CollectionKind::List)
     )
 }
 
@@ -1978,9 +1977,9 @@ pub fn float_holds_integer(width: NumericWidth, value: i128) -> bool {
 #[allow(clippy::match_same_arms)]
 pub fn effective_width(types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
     match types.get(ty) {
-        Type::Primitive(Primitive::Numerus) => Some(NumericWidth::I64),
-        Type::Primitive(Primitive::Fractus) => Some(NumericWidth::F64),
-        Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, width) => Some(*width),
+        Type::Primitive(Primitive::Int) => Some(NumericWidth::I64),
+        Type::Primitive(Primitive::Float) => Some(NumericWidth::F64),
+        Type::SizedNumeric(Primitive::Int | Primitive::Float, width) => Some(*width),
         Type::ModularWord(width) | Type::SaturatingWord(width) => Some(*width),
         Type::RangedInt { width, .. } | Type::WitnessRangedInt { width, .. } => Some(*width),
         Type::Alias(_, inner) => effective_width(types, *inner),
@@ -2001,8 +2000,8 @@ pub fn effective_width(types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
 #[must_use]
 pub fn numerus_integer_width(types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
     match types.get(ty) {
-        Type::Primitive(Primitive::Numerus) => Some(NumericWidth::I64),
-        Type::SizedNumeric(Primitive::Numerus, width)
+        Type::Primitive(Primitive::Int) => Some(NumericWidth::I64),
+        Type::SizedNumeric(Primitive::Int, width)
             if width.integer_range().is_some() || width.is_unbounded() =>
         {
             Some(*width)
@@ -2072,7 +2071,7 @@ pub fn float_integer_conversio(
     // Only plain float carriers participate; policy-float stores have separate semantics.
     fn is_float(types: &TypeTable, ty: TypeId) -> bool {
         match types.get(ty) {
-            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => true,
+            Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => true,
             Type::Alias(_, inner) => is_float(types, *inner),
             _ => false,
         }
@@ -2177,9 +2176,9 @@ pub fn is_integer_index_vector(types: &TypeTable, ty: TypeId) -> bool {
 #[must_use]
 pub fn is_integer_index_scalar(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
-        Type::Primitive(Primitive::Numerus) => true,
+        Type::Primitive(Primitive::Int) => true,
         // `u64` and `inf` do not fit the `i64` index boundary.
-        Type::SizedNumeric(Primitive::Numerus, width)
+        Type::SizedNumeric(Primitive::Int, width)
         | Type::RangedInt { width, .. }
         | Type::WitnessRangedInt { width, .. } => {
             *width != NumericWidth::U64 && !width.is_decimal() && !width.is_unbounded()
@@ -2200,7 +2199,7 @@ pub fn is_integer_index_scalar(types: &TypeTable, ty: TypeId) -> bool {
 #[must_use]
 pub fn is_decimal_index_scalar(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
-        Type::SizedNumeric(Primitive::Numerus, width) => width.is_decimal(),
+        Type::SizedNumeric(Primitive::Int, width) => width.is_decimal(),
         Type::Alias(_, inner) => is_decimal_index_scalar(types, *inner),
         _ => false,
     }
@@ -2220,12 +2219,12 @@ pub fn is_decimal_index_scalar(types: &TypeTable, ty: TypeId) -> bool {
 #[must_use]
 pub fn tensor_media_width(types: &TypeTable, elem: TypeId) -> Option<NumericWidth> {
     match types.get(elem) {
-        Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal() => None,
-        Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
+        Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => None,
+        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => {
             Some(NumericWidth::F64)
         }
-        Type::Primitive(Primitive::Fractus) => Some(NumericWidth::F64),
-        Type::SizedNumeric(Primitive::Fractus, width) => Some(*width),
+        Type::Primitive(Primitive::Float) => Some(NumericWidth::F64),
+        Type::SizedNumeric(Primitive::Float, width) => Some(*width),
         Type::Alias(_, inner) => tensor_media_width(types, *inner),
         _ => None,
     }
@@ -2247,8 +2246,8 @@ pub fn is_tensor_numeric_element(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
         // Unbounded magnitude has no fixed device element layout, even within a numeric family.
         Type::SizedNumeric(_, width) if width.is_unbounded() => false,
-        Type::Primitive(Primitive::Numerus | Primitive::Fractus) => true,
-        Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _) => true,
+        Type::Primitive(Primitive::Int | Primitive::Float) => true,
+        Type::SizedNumeric(Primitive::Int | Primitive::Float, _) => true,
         Type::Alias(_, inner) => is_tensor_numeric_element(types, *inner),
         _ => false,
     }
@@ -2267,7 +2266,7 @@ pub fn is_tensor_numeric_element(types: &TypeTable, ty: TypeId) -> bool {
 #[must_use]
 pub fn is_tensor_float_element(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
-        Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => true,
+        Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => true,
         Type::Alias(_, inner) => is_tensor_float_element(types, *inner),
         _ => false,
     }
@@ -2288,7 +2287,7 @@ pub const TENSOR_ELEMENT_UNBOUNDED_ISSUE: &str = "tensor_element_unbounded";
 #[must_use]
 pub fn is_unbounded_integer_type(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
-        Type::SizedNumeric(Primitive::Numerus, width) => width.is_unbounded(),
+        Type::SizedNumeric(Primitive::Int, width) => width.is_unbounded(),
         Type::Alias(_, inner) => is_unbounded_integer_type(types, *inner),
         _ => false,
     }
@@ -2472,8 +2471,8 @@ pub fn tensor_element_conversio_allowed(types: &TypeTable, from: TypeId, to: Typ
         return true;
     }
     if let (
-        Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _),
-        Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _),
+        Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _),
+        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _),
     ) = (types.get(from), types.get(to))
     {
         true

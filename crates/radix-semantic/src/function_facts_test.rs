@@ -176,7 +176,7 @@ fn function_fact_has_captures() {
 #[test]
 fn function_fact_with_err_ty() {
     let types = TypeTable::new();
-    let err_ty = types.primitive(Primitive::Textus);
+    let err_ty = types.primitive(Primitive::String);
     let fact = FunctionFact {
         err_ty: Some(err_ty),
         ..FunctionFact::default()

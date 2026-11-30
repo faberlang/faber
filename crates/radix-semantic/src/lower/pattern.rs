@@ -337,14 +337,14 @@ fn normalize_pattern_width_hole(lowerer: &mut Lowerer, ty: crate::TypeId) -> cra
         Type::BoundedArray { element, capacity } if width_hole(capacity) => {
             lowerer.types.array(element)
         }
-        Type::BoundedTextus { capacity } if width_hole(capacity) => {
-            lowerer.types.primitive(crate::Primitive::Textus)
+        Type::BoundedString { capacity } if width_hole(capacity) => {
+            lowerer.types.primitive(crate::Primitive::String)
         }
         Type::BoundedAscii { capacity } if width_hole(capacity) => {
             lowerer.types.primitive(crate::Primitive::Ascii)
         }
-        Type::BoundedOcteti { capacity } if width_hole(capacity) => {
-            lowerer.types.primitive(crate::Primitive::Octeti)
+        Type::BoundedBytes { capacity } if width_hole(capacity) => {
+            lowerer.types.primitive(crate::Primitive::Bytes)
         }
         _ => ty,
     }

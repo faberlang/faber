@@ -10,7 +10,7 @@ use radix_types::{AppliedArg, IndexExpr, Primitive, TypeTable};
 fn class_param_use_strips_dead_fields_and_separates_tensors_from_uniforms() {
     let mut types = TypeTable::new();
     let f32_ty = types.intern(Type::SizedNumeric(
-        Primitive::Fractus,
+        Primitive::Float,
         radix_types::NumericWidth::F32,
     ));
     let vec_shape = types.intern_index(radix_types::IndexExpr::Literal(4));
@@ -120,7 +120,7 @@ fn class_param_use_strips_dead_fields_and_separates_tensors_from_uniforms() {
             },
             span,
         }],
-        return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+        return_ty: MirType::semantic(types.primitive(Primitive::Void)),
         error_ty: None,
         is_async: false,
         is_generator: false,
@@ -144,8 +144,8 @@ fn class_param_use_strips_dead_fields_and_separates_tensors_from_uniforms() {
 fn applied_class_field_lookup_resolves_each_size_application_without_touching_declaration_metadata()
 {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
-    let i32_ty = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32);
+    let f32_ty = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I32);
 
     let mut interner = Interner::new();
     let t_param = interner.intern("T");
@@ -259,7 +259,7 @@ fn applied_class_field_lookup_resolves_each_size_application_without_touching_de
 #[test]
 fn applied_class_field_lookup_fails_closed_on_unusable_application_metadata() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let mut interner = Interner::new();
     let data = interner.intern("data");
 
@@ -311,8 +311,8 @@ fn applied_class_field_lookup_fails_closed_on_unusable_application_metadata() {
 #[test]
 fn materialize_applied_class_fields_processes_nested_generic_field_applications() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
-    let i32_ty = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32);
+    let f32_ty = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I32);
 
     let mut interner = Interner::new();
     let t_param = interner.intern("T");
@@ -496,8 +496,8 @@ fn materialize_applied_class_fields_processes_nested_generic_field_applications(
 #[test]
 fn resource_tensor_type_returns_instantiated_field_types_for_applied_class_params() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
-    let i32_ty = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32);
+    let f32_ty = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I32);
 
     let mut interner = Interner::new();
     let t_param = interner.intern("T");
@@ -523,7 +523,7 @@ fn resource_tensor_type_returns_instantiated_field_types_for_applied_class_param
     ));
     let f32_data = MirType::semantic(types.tensor_with_shape(f32_ty, shape_2_3));
     let i32_data = MirType::semantic(types.tensor_with_shape(i32_ty, shape_4));
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
 
     let mut validation = MirValidationContext::new(&types);
     validation
@@ -646,14 +646,14 @@ fn class_value(id: u32, operand: MirOperand, ty: MirType) -> MirValue {
 fn class_param_use_tracks_direct_alias_call_and_tensor_set_writes() {
     let mut types = TypeTable::new();
     let f32_ty = types.intern(Type::SizedNumeric(
-        Primitive::Fractus,
+        Primitive::Float,
         radix_types::NumericWidth::F32,
     ));
     let shape = types.intern_index(radix_types::IndexExpr::Literal(4));
     let tensor_ty = types.intern(Type::Tensor(f32_ty, shape));
     let struct_def = DefId(101);
     let struct_ty = types.intern(Type::Struct(struct_def));
-    let vacuum_ty = types.primitive(Primitive::Vacuum);
+    let vacuum_ty = types.primitive(Primitive::Void);
 
     let mut interner = Interner::new();
     let direct = interner.intern("direct");
@@ -789,14 +789,14 @@ fn class_param_use_tracks_direct_alias_call_and_tensor_set_writes() {
 fn class_param_use_whole_escape_writes_mutable_tensor_fields_only() {
     let mut types = TypeTable::new();
     let f32_ty = types.intern(Type::SizedNumeric(
-        Primitive::Fractus,
+        Primitive::Float,
         radix_types::NumericWidth::F32,
     ));
     let shape = types.intern_index(radix_types::IndexExpr::Literal(4));
     let tensor_ty = types.intern(Type::Tensor(f32_ty, shape));
     let struct_def = DefId(103);
     let struct_ty = types.intern(Type::Struct(struct_def));
-    let vacuum_ty = types.primitive(Primitive::Vacuum);
+    let vacuum_ty = types.primitive(Primitive::Void);
     let mut interner = Interner::new();
     let mutable = interner.intern("mutable");
     let readonly = interner.intern("readonly");
@@ -933,7 +933,7 @@ fn class_param_use_whole_escape_writes_mutable_tensor_fields_only() {
 #[test]
 fn materialize_applied_class_fields_refuses_a_recursive_generic_field_graph() {
     let mut types = TypeTable::new();
-    let i32_ty = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32);
+    let i32_ty = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I32);
     let mut interner = Interner::new();
     let t_param = interner.intern("T");
     let next = interner.intern("next");
@@ -971,8 +971,8 @@ fn materialize_applied_class_fields_refuses_a_recursive_generic_field_graph() {
 #[test]
 fn materialize_applied_class_fields_refuses_branching_recursive_fields() {
     let mut types = TypeTable::new();
-    let a = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32);
-    let b = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let a = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I32);
+    let b = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let mut interner = Interner::new();
     let t = interner.intern("T");
     let left = interner.intern("left");
@@ -1010,7 +1010,7 @@ fn materialize_applied_class_fields_refuses_branching_recursive_fields() {
 #[test]
 fn materialize_applied_class_fields_refuses_a_mutually_recursive_field_graph() {
     let mut types = TypeTable::new();
-    let i32_ty = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32);
+    let i32_ty = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I32);
     let mut interner = Interner::new();
     let t_param = interner.intern("T");
     let left = interner.intern("left");
@@ -1078,8 +1078,8 @@ fn materialize_applied_class_fields_accepts_more_than_64_distinct_applications()
 #[test]
 fn class_param_use_tracks_instantiated_fields_of_specialized_params() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
-    let i32_ty = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32);
+    let f32_ty = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I32);
 
     let mut interner = Interner::new();
     let t_param = interner.intern("T");
@@ -1242,7 +1242,7 @@ fn class_param_use_tracks_instantiated_fields_of_specialized_params() {
             },
             span,
         }],
-        return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+        return_ty: MirType::semantic(types.primitive(Primitive::Void)),
         error_ty: None,
         is_async: false,
         is_generator: false,

@@ -23,28 +23,16 @@ fn shape(prim: Primitive, width: Option<NumericWidth>, family: IntFamily) -> Num
 
 #[test]
 fn numeric_bin_shapes_conflict_detects_family_and_policy_width_mismatches() {
-    let plain_i32 = shape(
-        Primitive::Numerus,
-        Some(NumericWidth::I32),
-        IntFamily::Plain,
-    );
-    let plain_i64 = shape(
-        Primitive::Numerus,
-        Some(NumericWidth::I64),
-        IntFamily::Plain,
-    );
-    let mod_u32 = shape(
-        Primitive::Numerus,
-        Some(NumericWidth::U32),
-        IntFamily::Modular,
-    );
+    let plain_i32 = shape(Primitive::Int, Some(NumericWidth::I32), IntFamily::Plain);
+    let plain_i64 = shape(Primitive::Int, Some(NumericWidth::I64), IntFamily::Plain);
+    let mod_u32 = shape(Primitive::Int, Some(NumericWidth::U32), IntFamily::Modular);
     let trap_f32 = shape(
-        Primitive::Fractus,
+        Primitive::Float,
         Some(NumericWidth::F32),
         IntFamily::Policy(FloatPolicy::Trapping),
     );
     let trap_f64 = shape(
-        Primitive::Fractus,
+        Primitive::Float,
         Some(NumericWidth::F64),
         IntFamily::Policy(FloatPolicy::Trapping),
     );
@@ -61,27 +49,19 @@ fn numeric_bin_shapes_conflict_detects_family_and_policy_width_mismatches() {
 
 #[test]
 fn family_mismatch_issue_preserves_diagnostic_precedence() {
-    let float_param = shape(Primitive::Fractus, None, IntFamily::FloatParam(Symbol(1)));
+    let float_param = shape(Primitive::Float, None, IntFamily::FloatParam(Symbol(1)));
     let policy = shape(
-        Primitive::Fractus,
+        Primitive::Float,
         Some(NumericWidth::F32),
         IntFamily::Policy(FloatPolicy::Trapping),
     );
     let saturating = shape(
-        Primitive::Numerus,
+        Primitive::Int,
         Some(NumericWidth::U16),
         IntFamily::Saturating,
     );
-    let modular = shape(
-        Primitive::Numerus,
-        Some(NumericWidth::U16),
-        IntFamily::Modular,
-    );
-    let plain = shape(
-        Primitive::Numerus,
-        Some(NumericWidth::U16),
-        IntFamily::Plain,
-    );
+    let modular = shape(Primitive::Int, Some(NumericWidth::U16), IntFamily::Modular);
+    let plain = shape(Primitive::Int, Some(NumericWidth::U16), IntFamily::Plain);
 
     assert_eq!(
         family_mismatch_issue(Some(float_param), Some(policy)),
@@ -108,18 +88,10 @@ fn width_and_policy_predicates_classify_pairs_symmetrically() {
     assert!(!u64_signed_width_pair(NumericWidth::U64, NumericWidth::U32));
     assert!(!u64_signed_width_pair(NumericWidth::I32, NumericWidth::I64));
 
-    let f32_plain = shape(
-        Primitive::Fractus,
-        Some(NumericWidth::F32),
-        IntFamily::Plain,
-    );
-    let f64_plain = shape(
-        Primitive::Fractus,
-        Some(NumericWidth::F64),
-        IntFamily::Plain,
-    );
+    let f32_plain = shape(Primitive::Float, Some(NumericWidth::F32), IntFamily::Plain);
+    let f64_plain = shape(Primitive::Float, Some(NumericWidth::F64), IntFamily::Plain);
     let f32_policy = shape(
-        Primitive::Fractus,
+        Primitive::Float,
         Some(NumericWidth::F32),
         IntFamily::Policy(FloatPolicy::Trapping),
     );

@@ -108,7 +108,7 @@ fn compile_position_independent_object(values: &[i64]) {
 #[test]
 fn failable_mir_multi_return_lowers_through_the_production_path() {
     let types = TypeTable::new();
-    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let integer = MirType::semantic(types.primitive(Primitive::Int));
     let program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -532,7 +532,7 @@ fn entryless_jit_image_marks_its_non_executable_shim() {
 #[test]
 fn value_image_stores_the_entry_result_as_a_tagged_cell() {
     let types = TypeTable::new();
-    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let integer = MirType::semantic(types.primitive(Primitive::Int));
     let function = |ret: Option<MirOperand>, return_ty| MirFunction {
         id: MirFunctionId(0),
         source: None,
@@ -597,7 +597,7 @@ fn value_image_stores_the_entry_result_as_a_tagged_cell() {
     assert!(probe.tokens_installed);
     assert_eq!(cell, [crate::abi::TAG_INT, -9]);
 
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
     let program = MirProgram {
         functions: vec![function(None, unit)],
     };
@@ -793,8 +793,8 @@ fn owned_param(local: u32, ty: MirType) -> MirParam {
 #[test]
 fn unit_parameter_is_erased_from_the_host_abi() {
     let types = TypeTable::new();
-    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let integer = MirType::semantic(types.primitive(Primitive::Int));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
     let binary = |id: u32, op, lhs: MirOperand, rhs: MirOperand| MirStatement {
         kind: MirStatementKind::Assign {
             place: MirPlace::temp(MirTempId(id)),
@@ -976,7 +976,7 @@ unsafe extern "C" fn wide_hi_mul_value(_arena: *const std::ffi::c_void) -> i64 {
 /// counter distinguishes the inline multiply path from the runtime `i128` product.
 fn run_wide_product_image(a: i64, b: i64, c: i64) -> [i64; 2] {
     let types = TypeTable::new();
-    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let integer = MirType::semantic(types.primitive(Primitive::Int));
     let binary = |id: u32, op, lhs: MirOperand, rhs: MirOperand| MirStatement {
         kind: MirStatementKind::Assign {
             place: MirPlace::temp(MirTempId(id)),
@@ -1121,7 +1121,7 @@ fn run_wide_product_image(a: i64, b: i64, c: i64) -> [i64; 2] {
 /// distinguishes the inline floor path from the runtime `i128` divide.
 fn run_wide_division_image(a: i64, b: i64, c: i64, op: MirBinOp) -> [i64; 2] {
     let types = TypeTable::new();
-    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let integer = MirType::semantic(types.primitive(Primitive::Int));
     let binary = |id: u32, op, lhs: MirOperand, rhs: MirOperand| MirStatement {
         kind: MirStatementKind::Assign {
             place: MirPlace::temp(MirTempId(id)),
@@ -1323,7 +1323,7 @@ fn wide_product_routes_by_its_dynamic_carrier() {
 /// edges. No runtime wide helper serves an add, so the cell is the only observable.
 fn run_wide_sum_image(a: i64, b: i64, c: i64) -> [i64; 2] {
     let types = TypeTable::new();
-    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let integer = MirType::semantic(types.primitive(Primitive::Int));
     let binary = |id: u32, op, lhs: MirOperand, rhs: MirOperand| MirStatement {
         kind: MirStatementKind::Assign {
             place: MirPlace::temp(MirTempId(id)),
@@ -1487,7 +1487,7 @@ fn wide_sum_of_proven_i64_operands_keeps_exact_results_on_both_edges() {
 #[test]
 fn tensor_gelu_unary_crosses_to_the_tensor_map() {
     let mut types = TypeTable::new();
-    let float = types.primitive(Primitive::Fractus);
+    let float = types.primitive(Primitive::Float);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
     let tensor = MirType::semantic(types.intern(radix_types::Type::Tensor(float, extent)));
     let callee = MirFunction {
@@ -1584,8 +1584,8 @@ fn tensor_gelu_unary_crosses_to_the_tensor_map() {
 #[test]
 fn unit_parameter_crosses_a_function_value_call() {
     let mut types = TypeTable::new();
-    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let integer = MirType::semantic(types.primitive(Primitive::Int));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
     let function_ty = MirType::semantic(types.function(radix_types::FuncSig {
         type_params: Vec::new(),
         params: vec![radix_types::ParamType {
@@ -1692,8 +1692,8 @@ fn unit_parameter_crosses_a_function_value_call() {
 #[test]
 fn unit_parameter_crosses_a_failable_function_value_call() {
     let mut types = TypeTable::new();
-    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let integer = MirType::semantic(types.primitive(Primitive::Int));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
     let param = |ty: MirType| radix_types::ParamType {
         ty: ty.semantic_id(),
         mode: radix_types::SemanticParamMode::Owned,
@@ -1872,8 +1872,8 @@ fn unit_armed_trap_result_crosses_to_a_unit_parameter() {
     let field = interner.intern("value");
     let enum_def = radix_hir::DefId(13);
     let variant = radix_hir::DefId(14);
-    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let integer = MirType::semantic(types.primitive(Primitive::Int));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
     let trap_ty = MirType::semantic(types.intern(radix_types::Type::Enum(enum_def)));
     let callee = MirFunction {
         id: MirFunctionId(1),
@@ -1993,9 +1993,9 @@ fn unit_parameter_crosses_a_captured_closure_call() {
     let mut interner = Interner::new();
     let capture_name = interner.intern("captured");
     let capture_source = radix_hir::DefId(21);
-    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let unknown = MirType::semantic(types.primitive(Primitive::Ignotum));
+    let integer = MirType::semantic(types.primitive(Primitive::Int));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
+    let unknown = MirType::semantic(types.primitive(Primitive::Unknown));
     let param = |ty: MirType| radix_types::ParamType {
         ty: ty.semantic_id(),
         mode: radix_types::SemanticParamMode::Owned,
@@ -2393,7 +2393,7 @@ fn scalar_math_and_exp_log_call_libm_directly_and_match_the_runtime_bit_for_bit(
     let types = TypeTable::new();
     let interner = Interner::new();
     let structs = crate::StructMeta::default();
-    let float = MirType::semantic(types.primitive(Primitive::Fractus));
+    let float = MirType::semantic(types.primitive(Primitive::Float));
     let grid = [
         0.0,
         -0.0,
@@ -2657,8 +2657,8 @@ fn non_native_cells_store_their_exact_boundary_values() {
         let mut types = TypeTable::new();
         let mut interner = Interner::new();
         let slot = interner.intern("cell");
-        let cell = MirType::semantic(types.sized_numeric(Primitive::Numerus, width));
-        let number = MirType::semantic(types.primitive(Primitive::Numerus));
+        let cell = MirType::semantic(types.sized_numeric(Primitive::Int, width));
+        let number = MirType::semantic(types.primitive(Primitive::Int));
         let program = non_native_store_program(
             cell,
             number,
@@ -2685,7 +2685,7 @@ fn non_native_wrapping_stores_and_arithmetic_reduce_exact_width() {
         let mut interner = Interner::new();
         let slot = interner.intern("cell");
         let cell = MirType::semantic(types.intern(radix_types::Type::ModularWord(width)));
-        let number = MirType::semantic(types.primitive(Primitive::Numerus));
+        let number = MirType::semantic(types.primitive(Primitive::Int));
         let program = non_native_store_program(
             cell,
             number,
@@ -2829,8 +2829,8 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
         let mut types = TypeTable::new();
         let mut interner = Interner::new();
         let slot = interner.intern(case.slot);
-        let cell = MirType::semantic(types.sized_numeric(Primitive::Numerus, case.width));
-        let number = MirType::semantic(types.primitive(Primitive::Numerus));
+        let cell = MirType::semantic(types.sized_numeric(Primitive::Int, case.width));
+        let number = MirType::semantic(types.primitive(Primitive::Int));
         let program = non_native_store_program(cell, number, case.value, slot, case.kind);
         let structs = crate::StructMeta::default();
         let symbols = [
@@ -2902,7 +2902,7 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
 /// A float constant converting into a non-native integer cell through the
 /// plain (store-free) explicit conversion, the entry result being the cell.
 fn non_native_float_conversion_program(types: &TypeTable, cell: MirType, value: f64) -> MirProgram {
-    let float_ty = MirType::semantic(types.primitive(Primitive::Fractus));
+    let float_ty = MirType::semantic(types.primitive(Primitive::Float));
     let conversion = MirStatement {
         kind: MirStatementKind::RuntimeCall {
             destination: Some(MirPlace::local(MirLocalId(0))),
@@ -3029,7 +3029,7 @@ fn non_native_float_conversions_truncate_into_the_exact_width() {
     ] {
         let mut types = TypeTable::new();
         let interner = Interner::new();
-        let cell = MirType::semantic(types.sized_numeric(Primitive::Numerus, width));
+        let cell = MirType::semantic(types.sized_numeric(Primitive::Int, width));
         let program = non_native_float_conversion_program(&types, cell, value);
         let [tag, bits] =
             run_non_native_float_conversion_image(&types, &interner, &structs, &program);
@@ -3085,7 +3085,7 @@ fn non_native_float_conversions_out_of_range_reach_the_conversion_fault() {
         let (width, value) = cases[child.parse::<usize>().expect("a child case index")];
         let mut types = TypeTable::new();
         let interner = Interner::new();
-        let cell = MirType::semantic(types.sized_numeric(Primitive::Numerus, width));
+        let cell = MirType::semantic(types.sized_numeric(Primitive::Int, width));
         let program = non_native_float_conversion_program(&types, cell, value);
         let structs = crate::StructMeta::default();
         let [tag, _] = run_non_native_float_conversion_image(&types, &interner, &structs, &program);
@@ -3149,7 +3149,7 @@ fn non_native_saturating_stores_clamp_to_the_exact_width() {
         let mut interner = Interner::new();
         let slot = interner.intern("cell");
         let cell = MirType::semantic(types.intern(radix_types::Type::SaturatingWord(width)));
-        let number = MirType::semantic(types.primitive(Primitive::Numerus));
+        let number = MirType::semantic(types.primitive(Primitive::Int));
         let program = non_native_store_program(
             cell,
             number,
@@ -3169,10 +3169,10 @@ fn non_native_saturating_stores_clamp_to_the_exact_width() {
 #[test]
 fn returned_u64_shift_crosses_failable_call_as_exact_value() {
     let mut types = TypeTable::new();
-    let u64_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U64));
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
-    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let text = MirType::semantic(types.primitive(Primitive::Textus));
+    let u64_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U64));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
+    let text = MirType::semantic(types.primitive(Primitive::String));
     let span = Span::default();
     let temp = |id, ty| MirTemp {
         id: MirTempId(id),

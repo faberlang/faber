@@ -40,7 +40,7 @@ fn resolved_call(span: Span, witness: IndexId) -> radix_types::ResolvedGenericCa
         bindings: vec![radix_types::ResolvedGenericBinding {
             name: SIZE,
             source: radix_types::GenericBindingSource::Inferred,
-            witness: radix_types::GenericWitness::Magnitudo(witness),
+            witness: radix_types::GenericWitness::Size(witness),
         }],
     }
 }
@@ -89,7 +89,7 @@ fn expressions(source_ty: TypeId, row_ty: TypeId, span: Span) -> (HirExpression,
 fn deferred_argument_store_carries_value_lo_and_the_sibling_axis_hi() {
     let span = Span { start: 10, end: 20 };
     let mut types = TypeTable::new();
-    let source_ty_id = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let source_ty_id = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let zero = types.intern_index(IndexExpr::Literal(0));
     let size = types.intern_index(IndexExpr::Param(SIZE));
     let row_ty = types.witness_ranged_int(radix_types::IntPolicy::Trapping, NumericWidth::I32, zero, size);
@@ -135,8 +135,8 @@ fn deferred_argument_store_carries_value_lo_and_the_sibling_axis_hi() {
     let (numerus, numerus_temp) = runtime_call(&builder, |intrinsic| {
         matches!(intrinsic, MirIntrinsic::Convert(conversion)
             if conversion.store.is_none()
-                && conversion.target_ty.semantic_id() == builder.types.primitive(Primitive::Numerus)
-                && conversion.source_ty.semantic_id() == builder.types.primitive(Primitive::Fractus))
+                && conversion.target_ty.semantic_id() == builder.types.primitive(Primitive::Int)
+                && conversion.source_ty.semantic_id() == builder.types.primitive(Primitive::Float))
     })
     .expect("the shape extent converts to numerus");
     assert_eq!(numerus.args, vec![MirOperand::Temp(shape_temp)]);
@@ -156,7 +156,7 @@ fn deferred_argument_store_carries_value_lo_and_the_sibling_axis_hi() {
 fn a_parameter_low_end_also_binds_at_the_call_site() {
     let span = Span { start: 90, end: 100 };
     let mut types = TypeTable::new();
-    let source_ty_id = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let source_ty_id = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let low = types.intern_index(IndexExpr::Param(LOW));
     let size = types.intern_index(IndexExpr::Param(SIZE));
     let four = types.intern_index(IndexExpr::Literal(4));
@@ -171,12 +171,12 @@ fn a_parameter_low_end_also_binds_at_the_call_site() {
                 radix_types::ResolvedGenericBinding {
                     name: LOW,
                     source: radix_types::GenericBindingSource::Inferred,
-                    witness: radix_types::GenericWitness::Magnitudo(low),
+                    witness: radix_types::GenericWitness::Size(low),
                 },
                 radix_types::ResolvedGenericBinding {
                     name: SIZE,
                     source: radix_types::GenericBindingSource::Inferred,
-                    witness: radix_types::GenericWitness::Magnitudo(four),
+                    witness: radix_types::GenericWitness::Size(four),
                 },
             ],
         });
@@ -210,8 +210,8 @@ fn a_parameter_low_end_also_binds_at_the_call_site() {
     let (numerus, numerus_temp) = runtime_call(&builder, |intrinsic| {
         matches!(intrinsic, MirIntrinsic::Convert(conversion)
             if conversion.store.is_none()
-                && conversion.target_ty.semantic_id() == builder.types.primitive(Primitive::Numerus)
-                && conversion.source_ty.semantic_id() == builder.types.primitive(Primitive::Fractus))
+                && conversion.target_ty.semantic_id() == builder.types.primitive(Primitive::Int)
+                && conversion.source_ty.semantic_id() == builder.types.primitive(Primitive::Float))
     })
     .expect("the low shape extent converts to numerus");
     assert_eq!(
@@ -234,7 +234,7 @@ fn a_parameter_low_end_also_binds_at_the_call_site() {
 fn explicit_literal_size_binding_folds_the_high_end() {
     let span = Span { start: 30, end: 40 };
     let mut types = TypeTable::new();
-    let source_ty_id = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let source_ty_id = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let zero = types.intern_index(IndexExpr::Literal(0));
     let size = types.intern_index(IndexExpr::Param(SIZE));
     let four = types.intern_index(IndexExpr::Literal(4));
@@ -267,7 +267,7 @@ fn explicit_literal_size_binding_folds_the_high_end() {
 fn a_missing_binding_row_declines_by_name() {
     let span = Span { start: 50, end: 60 };
     let mut types = TypeTable::new();
-    let source_ty_id = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let source_ty_id = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let zero = types.intern_index(IndexExpr::Literal(0));
     let size = types.intern_index(IndexExpr::Param(SIZE));
     let row_ty = types.witness_ranged_int(radix_types::IntPolicy::Trapping, NumericWidth::I32, zero, size);
@@ -298,7 +298,7 @@ fn a_missing_binding_row_declines_by_name() {
 fn a_method_receiver_offset_places_the_deferred_store_in_its_abi_slot() {
     let span = Span { start: 70, end: 80 };
     let mut types = TypeTable::new();
-    let source_ty_id = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let source_ty_id = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let zero = types.intern_index(IndexExpr::Literal(0));
     let size = types.intern_index(IndexExpr::Param(SIZE));
     let row_ty = types.witness_ranged_int(radix_types::IntPolicy::Trapping, NumericWidth::I32, zero, size);

@@ -12,7 +12,7 @@ const OUTER_ALIAS: DefId = DefId(73);
 #[test]
 fn defaults_survive_a_two_alias_chain() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let record = types.intern(Type::Struct(RECORD));
     let inner = types.intern(Type::Alias(INNER_ALIAS, record));
     let outer = types.intern(Type::Alias(OUTER_ALIAS, inner));
@@ -68,11 +68,11 @@ fn json_and_value_defaults_reach_local_and_imported_nullable_payloads() {
     const IMPORTED: DefId = DefId(81);
     const ENVELOPE: DefId = DefId(82);
     let mut types = TypeTable::new();
-    let fractus = types.primitive(Primitive::Fractus);
-    let nihil = types.primitive(Primitive::Nihil);
-    let textus = types.primitive(Primitive::Textus);
+    let fractus = types.primitive(Primitive::Float);
+    let nihil = types.primitive(Primitive::None);
+    let textus = types.primitive(Primitive::String);
     let json = types.primitive(Primitive::Json);
-    let valor = types.primitive(Primitive::Valor);
+    let valor = types.primitive(Primitive::Value);
     let local = types.intern(Type::Struct(RECORD));
     let imported = types.intern(Type::Struct(IMPORTED));
     let envelope = types.intern(Type::Struct(ENVELOPE));

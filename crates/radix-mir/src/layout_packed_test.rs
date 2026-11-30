@@ -31,7 +31,7 @@ const WIDTH_MATRIX: [(NumericWidth, bool, MirScalarLayout); 12] = [
 
 fn scalar_layout(width: NumericWidth) -> MirLayoutKind {
     let mut types = TypeTable::new();
-    let ty = types.sized_numeric(Primitive::Numerus, width);
+    let ty = types.sized_numeric(Primitive::Int, width);
     let table = MirLayoutTable::from_types(&types);
     table
         .layout_for_type(MirType::semantic(ty))
@@ -95,7 +95,7 @@ fn store_policy_wrappers_share_the_native_carrier_layout() {
 }
 
 fn packed_tensor(types: &mut TypeTable, width: NumericWidth, dims: &[u64]) -> radix_types::TypeId {
-    let element = types.sized_numeric(Primitive::Numerus, width);
+    let element = types.sized_numeric(Primitive::Int, width);
     let ids: Vec<radix_types::IndexId> = dims
         .iter()
         .map(|dim| types.intern_index(IndexExpr::Literal(*dim)))
@@ -137,7 +137,7 @@ fn packed_tensors_resolve_packed_int_elements() {
 #[test]
 fn packed_tensor_resolves_through_an_element_alias() {
     let mut types = TypeTable::new();
-    let u6 = types.sized_numeric(Primitive::Numerus, NumericWidth::UnsignedBits(6));
+    let u6 = types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(6));
     let alias = types.intern(Type::Alias(radix_types::DefId(30), u6));
     let dims: Vec<radix_types::IndexId> = [2_u64, 8]
         .iter()
@@ -165,7 +165,7 @@ fn packed_tensor_resolves_through_an_element_alias() {
 fn simd_and_sparse_families_fail_closed_with_the_width_named() {
     let width = NumericWidth::UnsignedBits(6);
     let mut types = TypeTable::new();
-    let u6 = types.sized_numeric(Primitive::Numerus, width);
+    let u6 = types.sized_numeric(Primitive::Int, width);
     let extent = types.intern_index(IndexExpr::Literal(4));
     let two = types.intern_index(IndexExpr::Literal(2));
     let matrix_shape = types.intern_index(IndexExpr::Tuple(vec![two, two]));
@@ -173,7 +173,7 @@ fn simd_and_sparse_families_fail_closed_with_the_width_named() {
     let refused = [
         types.intern(Type::Vector(u6, extent)),
         types.intern(Type::Matrix(u6, matrix_shape)),
-        types.intern(Type::Sparsa(u6, figura)),
+        types.intern(Type::Sparse(u6, figura)),
     ];
     let table = MirLayoutTable::from_types(&types);
     for ty in refused {
@@ -194,15 +194,15 @@ fn simd_and_sparse_families_fail_closed_with_the_width_named() {
 #[test]
 fn fractus_and_malformed_non_native_widths_stay_loud() {
     let mut types = TypeTable::new();
-    let float_u6 = types.sized_numeric(Primitive::Fractus, NumericWidth::UnsignedBits(6));
+    let float_u6 = types.sized_numeric(Primitive::Float, NumericWidth::UnsignedBits(6));
     // `i1`/`u64`-shaped `UnsignedBits` never come from the frontend; the
     // resolver still refuses them loudly rather than guessing a carrier.
     let malformed_i1 = types.intern(Type::SizedNumeric(
-        Primitive::Numerus,
+        Primitive::Int,
         NumericWidth::SignedBits(1),
     ));
     let malformed_u64 = types.intern(Type::SizedNumeric(
-        Primitive::Numerus,
+        Primitive::Int,
         NumericWidth::UnsignedBits(64),
     ));
     let table = MirLayoutTable::from_types(&types);
@@ -223,7 +223,7 @@ fn fractus_and_malformed_non_native_widths_stay_loud() {
 #[test]
 fn packed_tensor_with_unresolvable_shape_stays_runtime_carried() {
     let mut types = TypeTable::new();
-    let u6 = types.sized_numeric(Primitive::Numerus, NumericWidth::UnsignedBits(6));
+    let u6 = types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(6));
     let shape = types.intern_index(IndexExpr::Unspecified);
     let tensor = types.tensor_with_shape(u6, shape);
     let table = MirLayoutTable::from_types(&types);

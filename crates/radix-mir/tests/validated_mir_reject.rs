@@ -103,7 +103,7 @@ fn rejects_missing_block_target() {
 #[test]
 fn rejects_empty_context_with_duplicate_function_id() {
     let types = TypeTable::default();
-    let nihil = types.primitive(Primitive::Nihil);
+    let nihil = types.primitive(Primitive::None);
     let empty = MirValidationContext::new(&types);
 
     let blk = block(0, MirTerminatorKind::Return(None));
@@ -131,7 +131,7 @@ fn rejects_empty_context_with_duplicate_function_id() {
 #[test]
 fn patch_program_returns_a_token_only_after_revalidation() {
     let types = TypeTable::default();
-    let nihil = MirType::semantic(types.primitive(Primitive::Nihil));
+    let nihil = MirType::semantic(types.primitive(Primitive::None));
     let valid_function = func(0, vec![block(0, MirTerminatorKind::Return(None))], nihil);
 
     let empty = ValidatedMir::new(
@@ -189,7 +189,7 @@ fn rejects_function_with_no_blocks() {
         functions: vec![func(
             0,
             vec![],
-            MirType::semantic(types.primitive(Primitive::Nihil)),
+            MirType::semantic(types.primitive(Primitive::None)),
         )],
     };
     let issues = assert_rejected(prog, &types);
@@ -212,7 +212,7 @@ fn rejects_duplicate_block_ids_within_function() {
                 block(0, MirTerminatorKind::Goto(MirBlockId(1))),
                 block(0, MirTerminatorKind::Return(None)),
             ],
-            MirType::semantic(types.primitive(Primitive::Nihil)),
+            MirType::semantic(types.primitive(Primitive::None)),
         )],
     };
     let issues = assert_rejected(prog, &types);

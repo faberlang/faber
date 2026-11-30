@@ -5,7 +5,7 @@ use radix_hir::HirId;
 #[test]
 fn matrix_verte_constructs_flat_register_cells_instead_of_retyping_nested_arrays() {
     let mut types = TypeTable::new();
-    let float = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let float = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let two = types.intern_index(IndexExpr::Literal(2));
     let shape = types.intern_index(IndexExpr::Tuple(vec![two, two]));
     let matrix = types.intern(Type::Matrix(float, shape));
@@ -58,7 +58,7 @@ fn matrix_verte_constructs_flat_register_cells_instead_of_retyping_nested_arrays
 #[test]
 fn applied_generic_enum_value_survives_bare_enum_ascription() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let enum_def = DefId(31);
     let enum_ty = types.intern(Type::Enum(enum_def));
     let applied_ty = types.intern(Type::Applied(enum_ty, vec![AppliedArg::Type(number)]));
@@ -94,7 +94,7 @@ fn applied_generic_enum_value_survives_bare_enum_ascription() {
 #[test]
 fn applied_generic_struct_value_survives_bare_struct_ascription() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let struct_def = DefId(41);
     let struct_ty = types.intern(Type::Struct(struct_def));
     let applied_ty = types.intern(Type::Applied(struct_ty, vec![AppliedArg::Type(number)]));
@@ -130,7 +130,7 @@ fn applied_generic_struct_value_survives_bare_struct_ascription() {
 #[test]
 fn generic_struct_source_uses_applied_ascription_type_when_checked_result_has_it() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let struct_def = DefId(45);
     let struct_ty = types.intern(Type::Struct(struct_def));
     let applied_ty = types.intern(Type::Applied(struct_ty, vec![AppliedArg::Type(number)]));
@@ -166,7 +166,7 @@ fn generic_struct_source_uses_applied_ascription_type_when_checked_result_has_it
 #[test]
 fn applied_ascription_types_a_bare_generic_struct_literal_and_its_fields() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let struct_def = DefId(47);
     let struct_ty = types.intern(Type::Struct(struct_def));
     let applied_ty = types.intern(Type::Applied(struct_ty, vec![AppliedArg::Type(number)]));
@@ -209,7 +209,7 @@ fn applied_ascription_types_a_bare_generic_struct_literal_and_its_fields() {
 #[test]
 fn bare_nominal_ascription_does_not_forward_a_different_struct() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let source_struct = types.intern(Type::Struct(DefId(51)));
     let target_struct = types.intern(Type::Struct(DefId(52)));
     let applied_source = types.intern(Type::Applied(source_struct, vec![AppliedArg::Type(number)]));
@@ -244,7 +244,7 @@ fn bare_nominal_ascription_does_not_forward_a_different_struct() {
 #[test]
 fn record_copy_with_changes_projects_unchanged_collection_fields_from_the_source() {
     let mut types = TypeTable::new();
-    let int_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let int_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let list_ty = types.array(int_ty);
     let scalar = Symbol(1);
     let xs = Symbol(2);
@@ -318,7 +318,7 @@ fn record_copy_with_changes_projects_unchanged_collection_fields_from_the_source
 #[test]
 fn alias_named_record_construction_lowers_through_alias_chain() {
     let mut types = TypeTable::new();
-    let int_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let int_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let field = Symbol(1);
     let record = types.record([(field, int_ty)]);
     let alias = types.intern(Type::Alias(DefId(1), record));
@@ -350,7 +350,7 @@ fn alias_named_record_construction_lowers_through_alias_chain() {
 #[test]
 fn alias_named_record_without_entries_is_refused() {
     let mut types = TypeTable::new();
-    let int_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let int_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let record = types.record([(Symbol(1), int_ty)]);
     let alias = types.intern(Type::Alias(DefId(1), record));
     let span = Span::default();
@@ -376,7 +376,7 @@ fn alias_named_record_without_entries_is_refused() {
 #[test]
 fn alias_named_record_identity_ascription_lowers() {
     let mut types = TypeTable::new();
-    let int_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let int_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let record = types.record([(Symbol(1), int_ty)]);
     let alias = types.intern(Type::Alias(DefId(1), record));
     let chain = types.intern(Type::Alias(DefId(2), alias));
@@ -405,8 +405,8 @@ fn alias_named_record_identity_ascription_lowers() {
 #[test]
 fn alias_named_collection_identity_ascription_and_incompatible_refusal() {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
-    let text = types.primitive(Primitive::Textus);
+    let int = types.primitive(Primitive::Int);
+    let text = types.primitive(Primitive::String);
     let width = types.intern_index(IndexExpr::Literal(2));
     let array = types.array(int);
     let vector = types.intern(Type::Vector(int, width));

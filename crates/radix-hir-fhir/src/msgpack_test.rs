@@ -246,7 +246,7 @@ fn tensor_edge_policy_facts_survive_named_msgpack_round_trip() {
     let mut artifact = stub_artifact();
     let mut types = TypeTable::new();
     let policy_type = types.intern(Type::Struct(DefId(0)));
-    let element_type = types.primitive(Primitive::Fractus);
+    let element_type = types.primitive(Primitive::Float);
     let builtin_policy_type = types.tensor_edge_policy(BuiltinTensorEdgePolicy::Reflect);
     let source_shape = types.intern_index(IndexExpr::Literal(8));
     artifact.types = types.snapshot();
@@ -1573,4 +1573,27 @@ fn json_numeric_literals_round_trip_with_english_wire_tags() {
         assert_eq!(decoded, value);
     }
     assert!(SCHEMA_VERSION >= 107);
+}
+
+#[test]
+fn type_identities_round_trip_with_english_wire_tags() {
+    fn check<T: serde::Serialize + serde::de::DeserializeOwned + std::fmt::Debug + PartialEq>(
+        value: T,
+        tag: &str,
+    ) {
+        let mut bytes = Vec::new();
+        value
+            .serialize(Serializer { out: &mut bytes })
+            .expect("encode");
+        let encoded = parse(&bytes);
+        assert_eq!(get(&encoded, &["tag"]), Some(&Value::Str(tag.into())));
+        assert_eq!(T::deserialize(encoded).expect("decode"), value);
+    }
+    check(radix_types::Primitive::String, "String");
+    check(
+        radix_types::Type::Promise(radix_types::TypeId(0)),
+        "Promise",
+    );
+    check(radix_types::GenericParamSort::Policy, "Policy");
+    assert!(SCHEMA_VERSION >= 108);
 }

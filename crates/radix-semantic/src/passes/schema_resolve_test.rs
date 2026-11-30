@@ -158,21 +158,21 @@ fn schema_metadata_carries_ordered_d4_fields() {
     // Column 0: identity mapping (no alias row), required, canonical order 0.
     assert_eq!(schema.columns[0].name, parsed.interner.intern("id"));
     assert_eq!(schema.columns[0].source, parsed.interner.intern("id"));
-    assert_eq!(schema.columns[0].ty, types.primitive(Primitive::Numerus));
+    assert_eq!(schema.columns[0].ty, types.primitive(Primitive::Int));
     assert!(schema.columns[0].required);
     assert_eq!(schema.columns[0].order, 0);
 
     // Column 1: visible rename `nomen` → source `plenum`, required, order 1.
     assert_eq!(schema.columns[1].name, parsed.interner.intern("nomen"));
     assert_eq!(schema.columns[1].source, parsed.interner.intern("plenum"));
-    assert_eq!(schema.columns[1].ty, types.primitive(Primitive::Textus));
+    assert_eq!(schema.columns[1].ty, types.primitive(Primitive::String));
     assert!(schema.columns[1].required);
     assert_eq!(schema.columns[1].order, 1);
 
     // Column 2: source-only predicate-column rename `activa` → `statim`.
     assert_eq!(schema.columns[2].name, parsed.interner.intern("activa"));
     assert_eq!(schema.columns[2].source, parsed.interner.intern("statim"));
-    assert_eq!(schema.columns[2].ty, types.primitive(Primitive::Bivalens));
+    assert_eq!(schema.columns[2].ty, types.primitive(Primitive::Bool));
     assert!(schema.columns[2].required);
     assert_eq!(schema.columns[2].order, 2);
 }
@@ -195,7 +195,7 @@ fn nullable_columns_derive_required_from_union_type() {
     let schema = resolver.schema_def(schema_def_id).expect("schema metadata");
 
     assert!(schema.columns[0].required);
-    assert_eq!(schema.columns[0].ty, types.primitive(Primitive::Numerus));
+    assert_eq!(schema.columns[0].ty, types.primitive(Primitive::Int));
 
     assert!(!schema.columns[1].required);
     assert_eq!(

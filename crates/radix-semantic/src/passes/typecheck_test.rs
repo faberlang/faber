@@ -137,7 +137,7 @@ fn omitted_return_effect_function_finalizes_to_unit() {
     let HirItemKind::Function(func) = &item.kind else {
         panic!("expected function item");
     };
-    assert_eq!(func.ret_ty, Some(unit.types.primitive(Primitive::Vacuum)));
+    assert_eq!(func.ret_ty, Some(unit.types.primitive(Primitive::Void)));
 }
 
 #[test]
@@ -380,8 +380,8 @@ incipit {
             unit.types.get(init_ty)
         );
     };
-    assert_eq!(*item, unit.types.primitive(Primitive::Numerus));
-    assert_eq!(*alternate, unit.types.primitive(Primitive::Textus));
+    assert_eq!(*item, unit.types.primitive(Primitive::Int));
+    assert_eq!(*alternate, unit.types.primitive(Primitive::String));
 }
 
 #[test]
@@ -408,8 +408,8 @@ fn object_field_without_value_uses_structured_issue_arg() {
     // Faber source — the parser auto-fills shorthand idents and requires values
     // for string/computed keys. Kept as HIR construction.
     let mut types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
-    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::String);
+    let number = types.primitive(Primitive::Int);
     let map_ty = types.intern(Type::Map(text, number));
     let expr_span = Span::new(20, 35);
     let field_name = radix_lexer::Symbol(2);
@@ -462,7 +462,7 @@ fn struct_computed_key_uses_structured_issue_arg() {
     // from valid source. Kept as HIR construction.
     let mut types = TypeTable::new();
     let key_span = Span::new(20, 25);
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let struct_def = DefId(0);
     let field_name = radix_lexer::Symbol(2);
     let struct_ty = types.intern(Type::Struct(struct_def));
@@ -611,7 +611,7 @@ fn inferred_callee_nested_argument_emits_one_argument_mismatch_diagnostic() {
     // because it requires a typeless, initless local used as a callee with
     // nested malformed calls. Kept as HIR construction.
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let bad_def = DefId(1);
     let outer_def = DefId(10);
     let bad_call = HirExpression {
@@ -749,13 +749,13 @@ fn duplico_import_contract() -> (
             type_params: Vec::new(),
             tensor_edge_policy_requirements: Vec::new(),
             params: vec![InterfaceParam {
-                ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
                 mode: crate::SemanticParamMode::Owned,
                 optional: false,
                 sponte: false,
                 axis: false,
             }],
-            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
             err: None,
             eligibility: None,
             is_async: false,
@@ -1381,7 +1381,7 @@ fn occurs_in_catches_all_composite_variants() {
     let resolver = Resolver::new();
 
     // Pre-allocate shape indices that don't need the inference variable.
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let shape = types.intern_index(IndexExpr::Literal(1));
 
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
@@ -1565,13 +1565,13 @@ fn eot_selective_test_interface() -> crate::file_interface::FileInterface {
     let callable = || InterfaceCallable {
         type_params: Vec::new(),
         params: vec![InterfaceParam {
-            ty: InterfaceTypeSnapshot::Primitive(Primitive::Textus),
+            ty: InterfaceTypeSnapshot::Primitive(Primitive::String),
             mode: SemanticParamMode::Ref,
             optional: false,
             sponte: false,
             axis: false,
         }],
-        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Vacuum)),
+        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
         err: None,
         is_async: false,
         is_generator: false,
@@ -1588,7 +1588,7 @@ fn eot_selective_test_interface() -> crate::file_interface::FileInterface {
     });
     interface.insert(FileExport {
         name: "PI".to_owned(),
-        kind: FileExportKind::Const(InterfaceTypeSnapshot::Primitive(Primitive::Fractus), None),
+        kind: FileExportKind::Const(InterfaceTypeSnapshot::Primitive(Primitive::Float), None),
     });
     interface.insert(FileExport {
         name: "Vector".to_owned(),
@@ -1664,13 +1664,13 @@ fn imported_omittable_param_interface(sponte: bool) -> crate::file_interface::Fi
         kind: FileExportKind::Function(InterfaceCallable {
             type_params: Vec::new(),
             params: vec![InterfaceParam {
-                ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
                 mode: SemanticParamMode::Owned,
                 optional: true,
                 sponte,
                 axis: false,
             }],
-            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Vacuum)),
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
             err: None,
             is_async: false,
             is_generator: false,
@@ -1776,7 +1776,7 @@ incipit { tacet }"#,
         .expect("const alias symbol");
     assert_eq!(
         symbol.ty,
-        Some(result.types.primitive(crate::Primitive::Fractus)),
+        Some(result.types.primitive(crate::Primitive::Float)),
         "const alias must carry the interface-supplied value type"
     );
 }

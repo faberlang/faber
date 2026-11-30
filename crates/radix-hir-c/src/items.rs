@@ -408,10 +408,9 @@ fn generator_body_refusal(body: Option<&radix_hir::HirBlock>) -> Option<&'static
 /// declarations.
 fn contains_deferred_type(types: &TypeTable, ty: radix_hir::TypeId) -> bool {
     match types.get(ty) {
-        Type::Promissum(_)
-        | Type::PromissumFailable(..)
-        | Type::Cursor(_)
-        | Type::AsyncCursor(..) => true,
+        Type::Promise(_) | Type::PromiseFailable(..) | Type::Cursor(_) | Type::AsyncCursor(..) => {
+            true
+        }
         Type::Alias(_, inner)
         | Type::Ref(_, inner)
         | Type::Array(inner)
@@ -1816,9 +1815,9 @@ fn is_void_or_none(types: &radix_types::TypeTable, ty: radix_types::TypeId) -> b
     match types.get(ty) {
         radix_types::Type::Alias(_, inner) => is_void_or_none(types, *inner),
         radix_types::Type::Primitive(
-            radix_types::Primitive::Vacuum
-            | radix_types::Primitive::Nihil
-            | radix_types::Primitive::Numquam,
+            radix_types::Primitive::Void
+            | radix_types::Primitive::None
+            | radix_types::Primitive::Never,
         ) => true,
         _ => false,
     }

@@ -13,7 +13,7 @@ use crate::{NumericWidth, Primitive, TypeTable};
 #[test]
 fn vector_and_matrix_are_register_values_not_aliasing_containers() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let dim2 = types.intern_index(IndexExpr::Literal(2));
     let dim4 = types.intern_index(IndexExpr::Literal(4));
     let shape = types.intern_index(IndexExpr::Tuple(vec![dim2, dim2]));
@@ -31,8 +31,8 @@ fn register_class_values_copy_on_an_unmarked_bind() {
     // for a scalar, so neither is a sharing bind and neither aliases through
     // an option.
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let int = types.primitive(Primitive::Numerus);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let int = types.primitive(Primitive::Int);
     let dim2 = types.intern_index(IndexExpr::Literal(2));
     let dim4 = types.intern_index(IndexExpr::Literal(4));
     let shape = types.intern_index(IndexExpr::Tuple(vec![dim2, dim2]));
@@ -56,8 +56,8 @@ fn register_class_values_copy_on_an_unmarked_bind() {
 #[test]
 fn scalars_and_text_are_not_aliasing_containers() {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
-    let text = types.primitive(Primitive::Textus);
+    let int = types.primitive(Primitive::Int);
+    let text = types.primitive(Primitive::String);
     let optional_int = types.option(int);
     assert!(!types.is_aliasing_container(int));
     assert!(!types.is_aliasing_container(text));
@@ -69,7 +69,7 @@ fn scalars_and_text_are_not_aliasing_containers() {
 #[test]
 fn option_peels_only_in_the_through_option_form() {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let list = types.array(int);
     let optional_list = types.option(list);
     assert!(types.is_aliasing_container(list));
@@ -81,7 +81,7 @@ fn option_peels_only_in_the_through_option_form() {
 #[test]
 fn optional_vector_is_not_an_aliasing_container() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let dim4 = types.intern_index(IndexExpr::Literal(4));
     let vector = types.vector_with_width(f32_ty, dim4);
     let optional_vector = types.option(vector);
@@ -111,7 +111,7 @@ fn pages_is_buffer_class_and_words_is_value_class() {
 fn explicit_value_family_and_options() {
     use crate::{AccessMarker, DefId, Type, TypeId};
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let n = types.intern_index(IndexExpr::Literal(4));
     let family = [
         types.bounded_array(int, n),
@@ -141,7 +141,7 @@ fn explicit_value_family_and_options() {
         assert!(!types.is_explicit_value(ty));
         assert!(!types.is_explicit_value_through_option(option));
     }
-    let nihil = types.primitive(Primitive::Nihil);
+    let nihil = types.primitive(Primitive::None);
     let union = types.intern(Type::Union(vec![family[0], nihil]));
     assert!(types.is_explicit_value_through_option(union));
     let next = u32::try_from(types.type_count()).unwrap();
@@ -158,7 +158,7 @@ fn bounded_explicit_values_have_handles_but_do_not_bind_by_sharing() {
     // Bounded handles remain in the broad classification, but never share
     // through unmarked binds; Pages and unbounded containers still share.
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let n = types.intern_index(IndexExpr::Literal(4));
     let bounded_family = [
         types.bounded_array(int, n),

@@ -579,8 +579,8 @@ fn map_kernel_requirements(
                             .map(|width| live::KernelWidthRequirement {
                                 span: width.span,
                                 primitive: match width.primitive {
-                                    radix_hir_fhir::KernelPrimitiveWire::Numerus => crate::semantic::Primitive::Numerus,
-                                    radix_hir_fhir::KernelPrimitiveWire::Fractus => crate::semantic::Primitive::Fractus,
+                                    radix_hir_fhir::KernelPrimitiveWire::Numerus => crate::semantic::Primitive::Int,
+                                    radix_hir_fhir::KernelPrimitiveWire::Fractus => crate::semantic::Primitive::Float,
                                 },
                                 width: width.width,
                                 policy: match width.policy {

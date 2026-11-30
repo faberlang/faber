@@ -66,7 +66,7 @@ impl Validator<'_, '_> {
             MirAtomicOp::Store => {
                 self.require_exact(
                     call.return_ty,
-                    self.primitive(Primitive::Vacuum),
+                    self.primitive(Primitive::Void),
                     span,
                     "atomic store does not return vacuum",
                 );
@@ -98,7 +98,7 @@ impl Validator<'_, '_> {
             MirAtomicOp::CompareExchange => {
                 self.require_exact(
                     call.return_ty,
-                    self.primitive(Primitive::Bivalens),
+                    self.primitive(Primitive::Bool),
                     span,
                     "atomic compare_exchange result is not bivalens",
                 );

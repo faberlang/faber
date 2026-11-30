@@ -262,7 +262,7 @@ fn try_bind_generic_type_witness(
         }
         if !matches!(
             types.get(actual),
-            Type::Primitive(radix_types::Primitive::Nihil)
+            Type::Primitive(radix_types::Primitive::None)
         ) {
             return try_bind_generic_type_witness(
                 types,
@@ -278,11 +278,11 @@ fn try_bind_generic_type_witness(
     match (types.get(expected), types.get(actual)) {
         (Type::Array(expected_inner), Type::Array(actual_inner))
         | (Type::Set(expected_inner), Type::Set(actual_inner))
-        | (Type::Promissum(expected_inner), Type::Promissum(actual_inner))
+        | (Type::Promise(expected_inner), Type::Promise(actual_inner))
         | (Type::Cursor(expected_inner), Type::Cursor(actual_inner))
         | (Type::Queue(expected_inner), Type::Queue(actual_inner))
         | (Type::Stack(expected_inner), Type::Stack(actual_inner))
-        | (Type::Intervallum(expected_inner, _), Type::Intervallum(actual_inner, _))
+        | (Type::Range(expected_inner, _), Type::Range(actual_inner, _))
         | (Type::Option(expected_inner), Type::Option(actual_inner))
         | (Type::Complex(expected_inner), Type::Complex(actual_inner)) => {
             try_bind_generic_type_witness(
@@ -307,8 +307,8 @@ fn try_bind_generic_type_witness(
             Type::Matrix(actual_inner, actual_shape),
         )
         | (
-            Type::Sparsa(expected_inner, expected_shape),
-            Type::Sparsa(actual_inner, actual_shape),
+            Type::Sparse(expected_inner, expected_shape),
+            Type::Sparse(actual_inner, actual_shape),
         ) => {
             try_bind_index_witness(types, *expected_shape, *actual_shape, shape_bindings)
                 && try_bind_generic_type_witness(
@@ -325,7 +325,7 @@ fn try_bind_generic_type_witness(
                 element: expected_element,
                 capacity: expected_capacity,
             },
-            Type::BoundedOcteti {
+            Type::BoundedBytes {
                 capacity: actual_capacity,
             },
         ) => {
@@ -379,7 +379,7 @@ fn try_bind_generic_type_witness(
                 exp: ee,
                 mant: em,
             },
-            Type::SizedNumeric(radix_types::Primitive::Fractus, width),
+            Type::SizedNumeric(radix_types::Primitive::Float, width),
         ) => {
             let Some(fmt) = width.float_format() else {
                 return false;
@@ -394,7 +394,7 @@ fn try_bind_generic_type_witness(
                 exp: ee,
                 mant: em,
             },
-            Type::Primitive(radix_types::Primitive::Fractus),
+            Type::Primitive(radix_types::Primitive::Float),
         ) => {
             let fmt = radix_types::FloatFormat::F64;
             try_bind_index_literal(types, *es, u64::from(fmt.sign_bits()), shape_bindings)
@@ -1461,16 +1461,16 @@ fn instantiate_type_id<W: InstantiateWalk>(
             index,
             Type::Set,
         ),
-        Type::Promissum(inner) => instantiate_unary_type(
+        Type::Promise(inner) => instantiate_unary_type(
             types,
             inner,
             generic_bindings,
             shape_bindings,
             span,
             index,
-            Type::Promissum,
+            Type::Promise,
         ),
-        Type::PromissumFailable(success, alternate) => {
+        Type::PromiseFailable(success, alternate) => {
             let success = instantiate_type_id(
                 types,
                 success,
@@ -1489,7 +1489,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
             )?;
             resolve_type(
                 types,
-                &Type::PromissumFailable(success, alternate),
+                &Type::PromiseFailable(success, alternate),
                 span,
                 index,
             )
@@ -1534,11 +1534,11 @@ fn instantiate_type_id<W: InstantiateWalk>(
             )?;
             resolve_type(types, &Type::AsyncCursor(item, alternate), span, index)
         }
-        Type::Intervallum(inner, step) => {
+        Type::Range(inner, step) => {
             let inner =
                 instantiate_type_id(types, inner, generic_bindings, shape_bindings, span, index)?;
             let step = types.substitute_index(step, shape_bindings, span)?;
-            resolve_type(types, &Type::Intervallum(inner, step), span, index)
+            resolve_type(types, &Type::Range(inner, step), span, index)
         }
         Type::Option(inner) => instantiate_unary_type(
             types,
@@ -1584,7 +1584,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
             index,
             Type::Matrix,
         ),
-        Type::Sparsa(inner, shape) => instantiate_indexed_type(
+        Type::Sparse(inner, shape) => instantiate_indexed_type(
             types,
             inner,
             shape,
@@ -1592,7 +1592,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
             shape_bindings,
             span,
             index,
-            Type::Sparsa,
+            Type::Sparse,
         ),
         Type::RangedArray { element, min, max } => {
             let element = instantiate_type_id(
@@ -1624,7 +1624,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
                 }
             }
             let candidate = if matches!(types.get(carrier_element), Type::Bits(BitsWidth::B8)) {
-                Type::BoundedOcteti { capacity }
+                Type::BoundedBytes { capacity }
             } else {
                 Type::BoundedArray { element, capacity }
             };
@@ -1650,17 +1650,17 @@ fn instantiate_type_id<W: InstantiateWalk>(
             index,
             |element, capacity| Type::BoundedStack { element, capacity },
         ),
-        Type::BoundedTextus { capacity } => {
+        Type::BoundedString { capacity } => {
             let capacity = types.substitute_index(capacity, shape_bindings, span)?;
-            resolve_type(types, &Type::BoundedTextus { capacity }, span, index)
+            resolve_type(types, &Type::BoundedString { capacity }, span, index)
         }
         Type::BoundedAscii { capacity } => {
             let capacity = types.substitute_index(capacity, shape_bindings, span)?;
             resolve_type(types, &Type::BoundedAscii { capacity }, span, index)
         }
-        Type::BoundedOcteti { capacity } => {
+        Type::BoundedBytes { capacity } => {
             let capacity = types.substitute_index(capacity, shape_bindings, span)?;
-            resolve_type(types, &Type::BoundedOcteti { capacity }, span, index)
+            resolve_type(types, &Type::BoundedBytes { capacity }, span, index)
         }
         Type::Words { count } => {
             let count = types.substitute_index(count, shape_bindings, span)?;
@@ -1683,7 +1683,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
                     match (s, u8::try_from(e), u8::try_from(m)) {
                         (0 | 1, Ok(exp_bits), Ok(mant_bits)) => {
                             radix_types::NumericWidth::float_bits(s == 1, exp_bits, mant_bits)
-                                .map(|w| Type::SizedNumeric(radix_types::Primitive::Fractus, w))
+                                .map(|w| Type::SizedNumeric(radix_types::Primitive::Float, w))
                         }
                         _ => None,
                     }
@@ -1725,8 +1725,8 @@ fn instantiate_type_id<W: InstantiateWalk>(
                     radix_types::AppliedArg::Size(id) => types
                         .substitute_index(*id, shape_bindings, span)
                         .map(radix_types::AppliedArg::Size),
-                    radix_types::AppliedArg::Via(policy) => {
-                        Ok(radix_types::AppliedArg::Via(*policy))
+                    radix_types::AppliedArg::Policy(policy) => {
+                        Ok(radix_types::AppliedArg::Policy(*policy))
                     }
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -1825,7 +1825,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
         | Type::WitnessRangedInt { .. }
         | Type::PolicyFloat(_, _)
         | Type::RangedFloat { .. }
-        | Type::SizedInstans(_)
+        | Type::SizedInstant(_)
         | Type::Struct(_)
         | Type::Enum(_)
         | Type::Interface(_)
@@ -2133,7 +2133,7 @@ fn type_matches_candidate(types: &TypeTable, id: TypeId, candidate: &Type) -> bo
     match (types.get(id), candidate) {
         (Type::Primitive(a), Type::Primitive(b)) => a == b,
         (Type::SizedNumeric(ap, aw), Type::SizedNumeric(bp, bw)) => ap == bp && aw == bw,
-        (Type::SizedInstans(a), Type::SizedInstans(b)) => a == b,
+        (Type::SizedInstant(a), Type::SizedInstant(b)) => a == b,
         (Type::Map(ak, av), Type::Map(bk, bv)) | (Type::Ledger(ak, av), Type::Ledger(bk, bv)) => {
             types.equals(*ak, *bk) && types.equals(*av, *bv)
         }
@@ -2144,11 +2144,11 @@ fn type_matches_candidate(types: &TypeTable, id: TypeId, candidate: &Type) -> bo
         }
         (Type::Array(a), Type::Array(b))
         | (Type::Set(a), Type::Set(b))
-        | (Type::Promissum(a), Type::Promissum(b))
+        | (Type::Promise(a), Type::Promise(b))
         | (Type::Cursor(a), Type::Cursor(b))
         | (Type::Queue(a), Type::Queue(b))
         | (Type::Stack(a), Type::Stack(b))
-        | (Type::Intervallum(a, _), Type::Intervallum(b, _))
+        | (Type::Range(a, _), Type::Range(b, _))
         | (Type::Option(a), Type::Option(b))
         | (Type::Atomic(a), Type::Atomic(b))
         | (Type::Complex(a), Type::Complex(b)) => types.equals(*a, *b),
@@ -2156,13 +2156,13 @@ fn type_matches_candidate(types: &TypeTable, id: TypeId, candidate: &Type) -> bo
             types.equals(*a_item, *b_item) && types.equals(*a_alternate, *b_alternate)
         }
         (
-            Type::PromissumFailable(a_success, a_alternate),
-            Type::PromissumFailable(b_success, b_alternate),
+            Type::PromiseFailable(a_success, a_alternate),
+            Type::PromiseFailable(b_success, b_alternate),
         ) => types.equals(*a_success, *b_success) && types.equals(*a_alternate, *b_alternate),
         (Type::Tensor(a_ty, a_shape), Type::Tensor(b_ty, b_shape))
         | (Type::Vector(a_ty, a_shape), Type::Vector(b_ty, b_shape))
         | (Type::Matrix(a_ty, a_shape), Type::Matrix(b_ty, b_shape))
-        | (Type::Sparsa(a_ty, a_shape), Type::Sparsa(b_ty, b_shape)) => {
+        | (Type::Sparse(a_ty, a_shape), Type::Sparse(b_ty, b_shape)) => {
             types.equals(*a_ty, *b_ty) && types.index_equals(*a_shape, *b_shape)
         }
         (
@@ -2207,9 +2207,9 @@ fn type_matches_candidate(types: &TypeTable, id: TypeId, candidate: &Type) -> bo
                 capacity: b_cap,
             },
         ) => types.equals(*a_elem, *b_elem) && types.index_equals(*a_cap, *b_cap),
-        (Type::BoundedTextus { capacity: a }, Type::BoundedTextus { capacity: b })
+        (Type::BoundedString { capacity: a }, Type::BoundedString { capacity: b })
         | (Type::BoundedAscii { capacity: a }, Type::BoundedAscii { capacity: b })
-        | (Type::BoundedOcteti { capacity: a }, Type::BoundedOcteti { capacity: b })
+        | (Type::BoundedBytes { capacity: a }, Type::BoundedBytes { capacity: b })
         | (Type::Words { count: a }, Type::Words { count: b })
         | (Type::Pages { count: a }, Type::Pages { count: b }) => types.index_equals(*a, *b),
         (Type::Ref(a_mode, a_ty), Type::Ref(b_mode, b_ty)) => {
@@ -2327,18 +2327,18 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
         Type::Tensor(inner, shape)
         | Type::Vector(inner, shape)
         | Type::Matrix(inner, shape)
-        | Type::Sparsa(inner, shape) => {
+        | Type::Sparse(inner, shape) => {
             index_contains_param(types, *shape) || type_contains_param_inner(types, *inner, seen)
         }
         Type::Array(inner)
         | Type::Set(inner)
-        | Type::Promissum(inner)
+        | Type::Promise(inner)
         | Type::Cursor(inner)
         | Type::Queue(inner)
         | Type::Stack(inner)
         | Type::Atomic(inner)
         | Type::Complex(inner)
-        | Type::Intervallum(inner, _)
+        | Type::Range(inner, _)
         | Type::Option(inner)
         | Type::Ref(_, inner)
         | Type::Alias(_, inner) => type_contains_param_inner(types, *inner, seen),
@@ -2349,9 +2349,9 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
             index_contains_param(types, *capacity)
                 || type_contains_param_inner(types, *element, seen)
         }
-        Type::BoundedTextus { capacity }
+        Type::BoundedString { capacity }
         | Type::BoundedAscii { capacity }
-        | Type::BoundedOcteti { capacity }
+        | Type::BoundedBytes { capacity }
         | Type::Words { count: capacity }
         | Type::Pages { count: capacity } => index_contains_param(types, *capacity),
         Type::SymbolicFloat { sign, exp, mant } => {
@@ -2361,7 +2361,7 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
         }
         Type::Map(key, value)
         | Type::Ledger(key, value)
-        | Type::PromissumFailable(key, value)
+        | Type::PromiseFailable(key, value)
         | Type::AsyncCursor(key, value) => {
             type_contains_param_inner(types, *key, seen)
                 || type_contains_param_inner(types, *value, seen)
@@ -2388,7 +2388,7 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
                         type_contains_param_inner(types, *id, seen)
                     }
                     radix_types::AppliedArg::Size(id) => index_contains_param(types, *id),
-                    radix_types::AppliedArg::Via(policy) => {
+                    radix_types::AppliedArg::Policy(policy) => {
                         matches!(policy, radix_types::GenericPolicyArg::Param(_))
                     }
                 })
@@ -2406,7 +2406,7 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
         | Type::WitnessRangedInt { .. }
         | Type::PolicyFloat(_, _)
         | Type::RangedFloat { .. }
-        | Type::SizedInstans(_)
+        | Type::SizedInstant(_)
         | Type::Struct(_)
         | Type::Enum(_)
         | Type::Interface(_)

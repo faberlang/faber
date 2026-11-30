@@ -47,8 +47,8 @@ fn enum_representation_reports_unit_tags_in_variant_order() {
 #[test]
 fn enum_representation_flattens_payload_fields_by_variant_then_symbol() {
     let types = TypeTable::new();
-    let number = ty(&types, Primitive::Numerus);
-    let boolean = ty(&types, Primitive::Bivalens);
+    let number = ty(&types, Primitive::Int);
+    let boolean = ty(&types, Primitive::Bool);
     let enum_def = crate::hir::DefId(40);
     let variant_a = crate::hir::DefId(41);
     let variant_b = crate::hir::DefId(42);
@@ -93,7 +93,7 @@ fn enum_representation_flattens_payload_fields_by_variant_then_symbol() {
 #[test]
 fn enum_representation_selects_tagged_union_for_one_payload_slot() {
     let types = TypeTable::new();
-    let number = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Int);
     let enum_def = crate::hir::DefId(45);
     let unit_variant = crate::hir::DefId(46);
     let variant_a = crate::hir::DefId(47);
@@ -136,7 +136,7 @@ fn enum_representation_selects_tagged_union_for_one_payload_slot() {
 #[test]
 fn enum_representation_selects_pointer_niche_for_unit_and_pointer_payload() {
     let types = TypeTable::new();
-    let text = ty(&types, Primitive::Textus);
+    let text = ty(&types, Primitive::String);
     let enum_def = crate::hir::DefId(49);
     let unit_variant = crate::hir::DefId(50);
     let payload_variant = crate::hir::DefId(51);
@@ -169,7 +169,7 @@ fn enum_representation_selects_pointer_niche_for_unit_and_pointer_payload() {
 #[test]
 fn enum_representation_selects_boolean_payload_packing_for_unit_and_bool_payload() {
     let types = TypeTable::new();
-    let boolean = ty(&types, Primitive::Bivalens);
+    let boolean = ty(&types, Primitive::Bool);
     let enum_def = crate::hir::DefId(55);
     let unit_variant = crate::hir::DefId(56);
     let payload_variant = crate::hir::DefId(57);
@@ -202,7 +202,7 @@ fn enum_representation_selects_boolean_payload_packing_for_unit_and_bool_payload
 #[test]
 fn enum_representation_selects_integer_payload_packing_for_unit_and_narrow_integer_payload() {
     let mut types = TypeTable::new();
-    let integer = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
+    let integer = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U32));
     let enum_def = crate::hir::DefId(58);
     let unit_variant = crate::hir::DefId(59);
     let payload_variant = crate::hir::DefId(60);
@@ -241,8 +241,8 @@ fn enum_representation_selects_integer_payload_packing_for_unit_and_narrow_integ
 #[test]
 fn enum_representation_selects_integer_payload_packing_for_unit_and_wide_integer_payload() {
     let mut types = TypeTable::new();
-    let i64_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I64));
-    let u64_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U64));
+    let i64_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I64));
+    let u64_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U64));
 
     for (offset, payload_ty, payload_layout, sentinel) in [
         (0_u32, i64_ty, MirScalarLayout::I64, INTEGER_PAYLOAD_I64_SENTINEL),
@@ -285,7 +285,7 @@ fn enum_representation_selects_integer_payload_packing_for_unit_and_wide_integer
 #[test]
 fn enum_representation_selects_same_width_integer_payload_packing_for_explicit_range_domain() {
     let mut types = TypeTable::new();
-    let integer = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
+    let integer = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U32));
     let enum_def = crate::hir::DefId(82);
     let unit_variant = crate::hir::DefId(83);
     let payload_variant = crate::hir::DefId(84);
@@ -325,7 +325,7 @@ fn enum_representation_selects_same_width_integer_payload_packing_for_explicit_r
 #[test]
 fn enum_representation_prefers_lower_sentinel_for_signed_range_domain() {
     let mut types = TypeTable::new();
-    let integer = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I16));
+    let integer = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I16));
     let enum_def = crate::hir::DefId(87);
     let unit_variant = crate::hir::DefId(88);
     let payload_variant = crate::hir::DefId(89);
@@ -365,7 +365,7 @@ fn enum_representation_prefers_lower_sentinel_for_signed_range_domain() {
 #[test]
 fn enum_representation_ignores_invalid_or_full_range_domains_for_same_width_packing() {
     let mut types = TypeTable::new();
-    let integer = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U8));
+    let integer = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U8));
 
     for (offset, domain) in [
         (0_u32, MirScalarValueDomain::IntegerRange { min: 0, max: 255 }),
@@ -408,7 +408,7 @@ fn enum_representation_ignores_invalid_or_full_range_domains_for_same_width_pack
 #[test]
 fn enum_representation_keeps_float_scalar_payloads_as_tagged_union() {
     let mut types = TypeTable::new();
-    let f32_ty = MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32));
+    let f32_ty = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F32));
 
     let enum_def = crate::hir::DefId(61);
     let unit_variant = crate::hir::DefId(62);
@@ -439,7 +439,7 @@ fn enum_representation_keeps_float_scalar_payloads_as_tagged_union() {
 #[test]
 fn enum_representation_selects_float_payload_packing_for_explicit_non_nan_domain() {
     let mut types = TypeTable::new();
-    let f32_ty = MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32));
+    let f32_ty = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F32));
 
     let enum_def = crate::hir::DefId(65);
     let unit_variant = crate::hir::DefId(66);
@@ -476,7 +476,7 @@ fn enum_representation_selects_float_payload_packing_for_explicit_non_nan_domain
 #[test]
 fn enum_representation_selects_float_payload_packing_for_explicit_finite_domain() {
     let mut types = TypeTable::new();
-    let f64_ty = MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F64));
+    let f64_ty = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F64));
 
     let enum_def = crate::hir::DefId(165);
     let unit_variant = crate::hir::DefId(166);
@@ -513,8 +513,8 @@ fn enum_representation_selects_float_payload_packing_for_explicit_finite_domain(
 #[test]
 fn enum_representation_keeps_heterogeneous_one_field_payloads_as_product() {
     let types = TypeTable::new();
-    let number = ty(&types, Primitive::Numerus);
-    let boolean = ty(&types, Primitive::Bivalens);
+    let number = ty(&types, Primitive::Int);
+    let boolean = ty(&types, Primitive::Bool);
     let enum_def = crate::hir::DefId(52);
     let variant_a = crate::hir::DefId(53);
     let variant_b = crate::hir::DefId(54);

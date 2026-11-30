@@ -48,7 +48,7 @@ fn lower_bounded_primitive(
             let capacity = lower_generic_index_arg(capacity, resolver, interner, types)?;
             match prim {
                 Primitive::Ascii => Ok(types.bounded_ascii(capacity)),
-                Primitive::Textus => Ok(types.bounded_textus(capacity)),
+                Primitive::String => Ok(types.bounded_textus(capacity)),
                 _ => Err(TypeLowerError::Issue(ISSUE_PRIMITIVE_PARAMS)),
             }
         }
@@ -88,7 +88,7 @@ fn lower_list_type(
             let capacity = lower_generic_index_arg(capacity, resolver, interner, types)?;
             Ok(types.bounded_array(elem, capacity))
         }
-        _ => Err(TypeLowerError::CollectionArity(CollectionKind::Lista)),
+        _ => Err(TypeLowerError::CollectionArity(CollectionKind::List)),
     }
 }
 
@@ -208,7 +208,7 @@ pub(crate) fn intervallum_step_index(
 pub(crate) fn is_integer_intervallum_bound(types: &TypeTable, ty: TypeId) -> bool {
     matches!(
         types.get(ty),
-        Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _)
+        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
     )
 }
 
@@ -316,7 +316,7 @@ pub(super) fn lower_applied_arg(
             } else {
                 radix_types::GenericPolicyArg::Policy(name.name)
             };
-            Ok(AppliedArg::Via(policy))
+            Ok(AppliedArg::Policy(policy))
         }
         GenericArgExpr::Range(_) => Err(TypeLowerError::Issue(WidthLowerIssue::RANGED_ARITY)),
     }
@@ -446,21 +446,18 @@ fn lower_primitive_named_type(
 ) -> Result<TypeId, TypeLowerError> {
     // Bounded text/ascii capacities are index arguments, so they
     // must bypass the width/type-only generic argument path.
-    if matches!(prim, Primitive::Ascii | Primitive::Textus) {
+    if matches!(prim, Primitive::Ascii | Primitive::String) {
         return lower_bounded_primitive(prim, params, resolver, interner, types);
     }
     let Some(type_params) = generic_type_exprs(params) else {
-        if matches!(
-            prim,
-            Primitive::Numerus | Primitive::Fractus | Primitive::Instans
-        ) {
+        if matches!(prim, Primitive::Int | Primitive::Float | Primitive::Instant) {
             return Err(TypeLowerError::Issue(
                 "generic_size_argument_in_type_position",
             ));
         }
         return Err(TypeLowerError::Issue(ISSUE_PRIMITIVE_PARAMS));
     };
-    if matches!(prim, Primitive::Instans) {
+    if matches!(prim, Primitive::Instant) {
         let mut error = None;
         let ty = crate::instans_precision::lower_sized_instans(
             &type_params,
@@ -489,7 +486,7 @@ fn lower_collection_named_type(
     interner: &Interner,
     types: &mut TypeTable,
 ) -> Result<TypeId, TypeLowerError> {
-    if collection == CollectionKind::Lista {
+    if collection == CollectionKind::List {
         return lower_list_type(params, resolver, interner, types);
     }
     if matches!(collection, CollectionKind::Queue | CollectionKind::Stack) {
@@ -654,7 +651,7 @@ fn lower_scrinium_type(
         return Err(TypeLowerError::Issue(ISSUE_SCRINIUM_MISSING_BUILTIN));
     };
     let payload_ty = match params {
-        [] => types.primitive(Primitive::Valor),
+        [] => types.primitive(Primitive::Value),
         [payload] => lower_generic_type_arg(payload, resolver, interner, types)?,
         _ => return Err(TypeLowerError::Issue(ISSUE_SCRINIUM_ARITY)),
     };
@@ -737,9 +734,9 @@ fn incomplete_tensor_family_issue(
     let (incomplete, missing_shape) = match family {
         TensorFamilyKind::Atomic => (ISSUE_ATOMIC_INCOMPLETE, ISSUE_ATOMIC_ARITY),
         TensorFamilyKind::Tensor => (ISSUE_TENSOR_INCOMPLETE, ISSUE_TENSOR_MISSING_FIGURA),
-        TensorFamilyKind::Sparsa => (ISSUE_SPARSA_INCOMPLETE, ISSUE_SPARSA_MISSING_FIGURA),
+        TensorFamilyKind::Sparse => (ISSUE_SPARSA_INCOMPLETE, ISSUE_SPARSA_MISSING_FIGURA),
         TensorFamilyKind::Matrix => (ISSUE_MATRIX_INCOMPLETE, ISSUE_MATRIX_MISSING_FIGURA),
-        TensorFamilyKind::Vector | TensorFamilyKind::Intervallum => return None,
+        TensorFamilyKind::Vector | TensorFamilyKind::Range => return None,
     };
     Some(if empty_params {
         incomplete
@@ -768,8 +765,8 @@ fn lower_post_guard_builtin_type(
             if !params.is_empty() {
                 return Some(Err(TypeLowerError::Issue(ISSUE_SERIES_PARAMS)));
             }
-            let text = types.primitive(Primitive::Textus);
-            let value = types.primitive(Primitive::Valor);
+            let text = types.primitive(Primitive::String);
+            let value = types.primitive(Primitive::Value);
             Some(Ok(types.map(text, value)))
         }
         BuiltinTypeHead::Channel if !params.is_empty() => {
@@ -933,7 +930,7 @@ pub(super) fn lower_named_type(
         // natural step. Its second argument is not a type position, so this arm
         // sits ahead of the type-only generic-argument guard below; the step shape
         // is validated when the type is lowered.
-        Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Intervallum)) => {
+        Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Range)) => {
             return lower_intervallum_named_type(params, resolver, interner, types);
         }
         Some(BuiltinTypeHead::Words) => {

@@ -68,7 +68,7 @@ fn printing_function(id: u32, source: u32, unit: MirType) -> MirFunction {
 
 fn unit_ty() -> MirType {
     let mut types = TypeTable::new();
-    MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32))
+    MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F32))
 }
 
 fn clone_of(source: u32, function: u32) -> MirMonomorphization {

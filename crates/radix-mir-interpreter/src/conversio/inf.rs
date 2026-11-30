@@ -90,7 +90,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         if let Some(inner) = self.types.nullable_inner(source_ty)
             && matches!(
                 self.types.get(inner),
-                Type::Primitive(Primitive::Valor | Primitive::Ignotum)
+                Type::Primitive(Primitive::Value | Primitive::Unknown)
             )
         {
             return match to_magnus(&value) {

@@ -12,7 +12,7 @@ use radix_types::{AccessMarker, BitsWidth, IndexExpr, NumericWidth, TypeTable};
 #[test]
 fn ref_bound_bounded_list_never_duplicates_into_the_ref_local() {
     let mut types = TypeTable::new();
-    let element_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let element_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     assert_ref_bound_list_does_not_duplicate(types, element_ty);
 }
 
@@ -24,7 +24,7 @@ fn ref_bound_bounded_byte_list_never_duplicates_into_the_ref_local() {
 }
 
 fn assert_ref_bound_list_does_not_duplicate(mut types: TypeTable, element_ty: TypeId) {
-    let index_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let index_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let capacity = types.intern_index(IndexExpr::Literal(4));
     let bounded = types.bounded_array(element_ty, capacity);
     let ref_view = types.access_marker(AccessMarker::Ref, bounded);

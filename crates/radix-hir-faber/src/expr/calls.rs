@@ -864,27 +864,27 @@ impl crate::FaberCodegen<'_> {
                             | Type::BoundedQueue { .. }
                             | Type::Stack(_)
                             | Type::BoundedStack { .. }
-                            | Type::BoundedTextus { .. }
+                            | Type::BoundedString { .. }
                             | Type::BoundedAscii { .. }
-                            | Type::BoundedOcteti { .. }
+                            | Type::BoundedBytes { .. }
                             | Type::Map(_, _)
                             | Type::Set(_)
                             | Type::Tensor(_, _)
                             | Type::Matrix(_, _)
                             | Type::Vector(_, _)
-                            | Type::Sparsa(_, _)
-                            | Type::Intervallum(..)
+                            | Type::Sparse(_, _)
+                            | Type::Range(..)
                             | Type::Atomic(_)
                             | Type::Complex(_)
                             | Type::SizedNumeric(_, _)
                             | Type::ModularWord(_)
                             | Type::Primitive(
-                                Primitive::Octeti
-                                    | Primitive::Textus
+                                Primitive::Bytes
+                                    | Primitive::String
                                     | Primitive::Regex
                                     | Primitive::Match
-                                    | Primitive::Numerus
-                                    | Primitive::Fractus
+                                    | Primitive::Int
+                                    | Primitive::Float
                             )
                     );
                 }

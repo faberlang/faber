@@ -133,7 +133,7 @@ fn synthesized_matrix_zero_cells_keep_the_declared_float_width() {
             if matches!(expr.kind, HirExpressionKind::Literal(HirLiteral::Float(_))) {
                 assert!(matches!(
                     self.types.get(expr.ty.expect("typed zero cell")),
-                    Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+                    Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
                 ));
                 self.count += 1;
             }

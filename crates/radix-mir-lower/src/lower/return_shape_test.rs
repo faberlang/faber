@@ -354,11 +354,11 @@ fn panic_extra(i32 n) → i32 {
 #[test]
 fn nullable_fallthrough_and_sealed_returns_lower_without_errors() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let option = types.option(number);
     for ty in [
         types.primitive(Primitive::Json),
-        types.primitive(Primitive::Valor),
+        types.primitive(Primitive::Value),
         option,
     ] {
         for explicit in [false, true] {

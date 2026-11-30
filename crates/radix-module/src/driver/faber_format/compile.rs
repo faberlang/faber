@@ -1208,7 +1208,7 @@ fn type_slot_key(slot: &HirTypeSlot) -> String {
 fn emitted_level(analysis: &AnalyzedModule, form: &HirTypeForm, level: TypeFormLevel) -> TypeFormLevel {
     let sized_numeric = matches!(
         analysis.types.get(form.ty),
-        Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+        Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
     );
     if sized_numeric && level == TypeFormLevel::LONG {
         TypeFormLevel::SHORT
@@ -1226,7 +1226,7 @@ fn type_form_signature(analysis: &AnalyzedModule, form: &HirTypeForm) -> String 
     // representation rather than a historical head spelling or argument layout, so the
     // preservation gate accepts the normalization already performed by the emitter.
     match analysis.types.get(form.ty) {
-        Type::BoundedOcteti { capacity } => {
+        Type::BoundedBytes { capacity } => {
             return format!(
                 "byte-buffer-bounded({})[]",
                 crate::semantic::format_figura(*capacity, &analysis.types, &analysis.interner)
@@ -1349,7 +1349,7 @@ fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut
             canonical_type_shape(analysis, *element, active),
             crate::semantic::format_figura(*capacity, &analysis.types, &analysis.interner)
         ),
-        Type::BoundedTextus { capacity } => format!(
+        Type::BoundedString { capacity } => format!(
             "bounded-textus<{}>",
             crate::semantic::format_figura(*capacity, &analysis.types, &analysis.interner)
         ),
@@ -1357,7 +1357,7 @@ fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut
             "bounded-ascii<{}>",
             crate::semantic::format_figura(*capacity, &analysis.types, &analysis.interner)
         ),
-        Type::BoundedOcteti { capacity } => format!(
+        Type::BoundedBytes { capacity } => format!(
             "bounded-octeti<{}>",
             crate::semantic::format_figura(*capacity, &analysis.types, &analysis.interner)
         ),
@@ -1392,8 +1392,8 @@ fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut
             format!("record{{{}}}", fields.join(","))
         }
         Type::Set(element) => format!("set<{}>", canonical_type_shape(analysis, *element, active)),
-        Type::Promissum(element) => format!("promissum<{}>", canonical_type_shape(analysis, *element, active)),
-        Type::PromissumFailable(success, alternate) => format!(
+        Type::Promise(element) => format!("promissum<{}>", canonical_type_shape(analysis, *element, active)),
+        Type::PromiseFailable(success, alternate) => format!(
             "promissum-failable<{},{}>",
             canonical_type_shape(analysis, *success, active),
             canonical_type_shape(analysis, *alternate, active)
@@ -1419,13 +1419,13 @@ fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut
             canonical_type_shape(analysis, *element, active),
             crate::semantic::format_figura(*shape, &analysis.types, &analysis.interner)
         ),
-        Type::Sparsa(element, shape) => format!(
+        Type::Sparse(element, shape) => format!(
             "sparsa<{},{}>",
             canonical_type_shape(analysis, *element, active),
             crate::semantic::format_figura(*shape, &analysis.types, &analysis.interner)
         ),
         Type::Atomic(element) => format!("atomic<{}>", canonical_type_shape(analysis, *element, active)),
-        Type::Intervallum(bound, _) => format!("intervallum<{}>", canonical_type_shape(analysis, *bound, active)),
+        Type::Range(bound, _) => format!("intervallum<{}>", canonical_type_shape(analysis, *bound, active)),
         Type::SizedNumeric(primitive, width) => {
             format!("sized-numeric:{primitive:?}:{}", width.faber_marker())
         }
@@ -1459,7 +1459,7 @@ fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut
             "ranged-float:{}",
             radix_types::ranged_float_display(*policy, *width, *lo, *hi, *hi_inclusive)
         ),
-        Type::SizedInstans(precision) => format!("sized-instans:{precision:?}"),
+        Type::SizedInstant(precision) => format!("sized-instans:{precision:?}"),
         Type::Option(inner) => {
             format!("option<{}>", canonical_type_shape(analysis, *inner, active))
         }
@@ -1503,7 +1503,7 @@ fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut
                     AppliedArg::Size(index) => {
                         crate::semantic::format_figura(*index, &analysis.types, &analysis.interner)
                     }
-                    AppliedArg::Via(policy) => match policy {
+                    AppliedArg::Policy(policy) => match policy {
                         radix_types::GenericPolicyArg::Policy(sym) => {
                             format!("via:{}", analysis.interner.resolve(*sym))
                         }

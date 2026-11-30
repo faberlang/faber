@@ -75,7 +75,7 @@ pub fn tuus_cursor_method_payload<'a>(
     }
     match type_args[0] {
         radix_types::AppliedArg::Type(id) => Some(id),
-        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
+        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => None,
     }
 }
 

@@ -19,7 +19,7 @@
 //! [`TypeTable::from_snapshot`]. Index terms ([`IndexExpr`], [`IndexId`]) live
 //! in `crate::index`; width markers, type-sugar lowering and the widening
 //! lattices live in `crate::numeric_width`; time precision in
-//! `crate::instans_precision`.
+//! `crate::instant_precision`.
 //!
 //! INVARIANTS AND FAILURES
 //! =======================
@@ -64,7 +64,7 @@
 
 use crate::DefId;
 use crate::index::{IndexExpr, IndexId};
-use crate::instans_precision::{InstansPrecision, is_instans_assignable};
+use crate::instant_precision::{InstansPrecision, is_instans_assignable};
 use crate::numeric_width::{BitsWidth, NumericWidth, is_numeric_assignable};
 use handroll::{FxHashMap, FxHashSet};
 use radix_lexer::Symbol as LexSymbol;
@@ -283,22 +283,22 @@ impl TypeTableSnapshot {
 /// Order is the seeding order; primitive `TypeId`s are assigned by first
 /// intern, so it also fixes their ids in a freshly built table.
 const REQUIRED_PRIMITIVES: [Primitive; 16] = [
-    Primitive::Textus,
-    Primitive::Numerus,
-    Primitive::Fractus,
-    Primitive::Bivalens,
-    Primitive::Nihil,
-    Primitive::Vacuum,
-    Primitive::Numquam,
-    Primitive::Ignotum,
-    Primitive::Octeti,
+    Primitive::String,
+    Primitive::Int,
+    Primitive::Float,
+    Primitive::Bool,
+    Primitive::None,
+    Primitive::Void,
+    Primitive::Never,
+    Primitive::Unknown,
+    Primitive::Bytes,
     Primitive::Regex,
     Primitive::Match,
     Primitive::Json,
-    Primitive::Valor,
+    Primitive::Value,
     Primitive::Ascii,
-    Primitive::Littera,
-    Primitive::Instans,
+    Primitive::Char,
+    Primitive::Instant,
 ];
 
 impl TypeTable {
@@ -454,7 +454,7 @@ impl TypeTable {
 
     fn non_native_int_width(ty: &Type) -> Option<NumericWidth> {
         match ty {
-            Type::SizedNumeric(Primitive::Numerus, width)
+            Type::SizedNumeric(Primitive::Int, width)
             | Type::ModularWord(width)
             | Type::SaturatingWord(width)
             | Type::RangedInt { width, .. }
@@ -792,11 +792,11 @@ impl TypeTable {
                 | Type::Queue(inner)
                 | Type::Stack(inner)
                 | Type::Set(inner)
-                | Type::Promissum(inner)
+                | Type::Promise(inner)
                 | Type::Cursor(inner)
                 | Type::Atomic(inner)
                 | Type::Complex(inner)
-                | Type::Intervallum(inner, _)
+                | Type::Range(inner, _)
                 | Type::Option(inner)
                 | Type::Ref(_, inner)
                 | Type::Alias(_, inner) => child(*inner, seen),
@@ -807,10 +807,10 @@ impl TypeTable {
                 | Type::Tensor(element, _)
                 | Type::Vector(element, _)
                 | Type::Matrix(element, _)
-                | Type::Sparsa(element, _) => child(*element, seen),
+                | Type::Sparse(element, _) => child(*element, seen),
                 Type::Map(key, value)
                 | Type::Ledger(key, value)
-                | Type::PromissumFailable(key, value)
+                | Type::PromiseFailable(key, value)
                 | Type::AsyncCursor(key, value) => child(*key, seen) || child(*value, seen),
                 Type::Record(fields) => fields.values().any(|field| child(*field, seen)),
                 Type::Func(sig) => {
@@ -818,7 +818,7 @@ impl TypeTable {
                         || sig.err.is_some_and(|err| child(err, seen))
                         || sig.params.iter().any(|param| child(param.ty, seen))
                         || sig.type_params.iter().any(|param| {
-                            matches!(&param.default, Some(SemanticGenericParamDefault::Typus(ty)) if child(*ty, seen))
+                            matches!(&param.default, Some(SemanticGenericParamDefault::Type(ty)) if child(*ty, seen))
                         })
                 }
                 Type::Applied(base, args) => {
@@ -831,9 +831,9 @@ impl TypeTable {
                     members.iter().any(|member| child(*member, seen))
                 }
                 Type::Primitive(_)
-                | Type::BoundedTextus { .. }
+                | Type::BoundedString { .. }
                 | Type::BoundedAscii { .. }
-                | Type::BoundedOcteti { .. }
+                | Type::BoundedBytes { .. }
                 | Type::SizedNumeric(_, _)
                 | Type::Bits(_)
                 | Type::Words { .. }
@@ -845,7 +845,7 @@ impl TypeTable {
                 | Type::PolicyFloat(_, _)
                 | Type::RangedFloat { .. }
                 | Type::SymbolicFloat { .. }
-                | Type::SizedInstans(_)
+                | Type::SizedInstant(_)
                 | Type::Struct(_)
                 | Type::Enum(_)
                 | Type::Interface(_)
@@ -898,13 +898,13 @@ impl TypeTable {
             resolved = *inner;
         }
         match self.get(resolved) {
-            Type::Primitive(Primitive::Numerus)
-            | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => {
-                self.primitive(Primitive::Numerus)
+            Type::Primitive(Primitive::Int)
+            | Type::SizedNumeric(Primitive::Int, NumericWidth::I64) => {
+                self.primitive(Primitive::Int)
             }
-            Type::Primitive(Primitive::Fractus)
-            | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => {
-                self.primitive(Primitive::Fractus)
+            Type::Primitive(Primitive::Float)
+            | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => {
+                self.primitive(Primitive::Float)
             }
             _ => resolved,
         }
@@ -992,7 +992,7 @@ impl TypeTable {
         match self.get(ty) {
             Type::Option(inner) => Some(*inner),
             Type::Union(members) => {
-                let nihil = self.primitive(Primitive::Nihil);
+                let nihil = self.primitive(Primitive::None);
                 if !members.iter().any(|m| self.equals(*m, nihil)) {
                     return None;
                 }
@@ -1110,8 +1110,8 @@ impl TypeTable {
             Type::Array(_)
             | Type::BoundedArray { .. }
             | Type::RangedArray { .. }
-            | Type::BoundedOcteti { .. }
-            | Type::BoundedTextus { .. }
+            | Type::BoundedBytes { .. }
+            | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedQueue { .. }
             | Type::BoundedStack { .. }
@@ -1121,7 +1121,7 @@ impl TypeTable {
             | Type::Ledger(..)
             | Type::Set(_)
             | Type::Tensor(..)
-            | Type::Sparsa(..)
+            | Type::Sparse(..)
             | Type::Pages { .. } => true,
             _ => false,
         }
@@ -1140,8 +1140,8 @@ impl TypeTable {
             Type::Alias(_, inner) => self.is_bounded_buffer(*inner),
             Type::BoundedArray { .. } => true,
             Type::RangedArray { .. } => true,
-            Type::BoundedOcteti { .. } => true,
-            Type::BoundedTextus { .. } => true,
+            Type::BoundedBytes { .. } => true,
+            Type::BoundedString { .. } => true,
             Type::BoundedAscii { .. } => true,
             Type::BoundedQueue { .. } => true,
             Type::BoundedStack { .. } => true,
@@ -1182,8 +1182,8 @@ impl TypeTable {
             }
             Type::BoundedArray { .. }
             | Type::RangedArray { max: Some(_), .. }
-            | Type::BoundedOcteti { .. }
-            | Type::BoundedTextus { .. }
+            | Type::BoundedBytes { .. }
+            | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedQueue { .. }
             | Type::BoundedStack { .. } => true,
@@ -1251,13 +1251,13 @@ impl TypeTable {
             Type::Alias(_, inner) => self.is_scalar_for_access_marker(*inner),
             Type::Primitive(prim) => matches!(
                 prim,
-                Primitive::Numerus
-                    | Primitive::Fractus
-                    | Primitive::Bivalens
-                    | Primitive::Nihil
-                    | Primitive::Vacuum
-                    | Primitive::Numquam
-                    | Primitive::Instans
+                Primitive::Int
+                    | Primitive::Float
+                    | Primitive::Bool
+                    | Primitive::None
+                    | Primitive::Void
+                    | Primitive::Never
+                    | Primitive::Instant
             ),
             Type::Vector(_, _)
             | Type::Matrix(_, _)
@@ -1271,7 +1271,7 @@ impl TypeTable {
             | Type::RangedFloat { .. }
             | Type::SymbolicFloat { .. }
             | Type::Complex(_)
-            | Type::SizedInstans(_) => true,
+            | Type::SizedInstant(_) => true,
             _ => false,
         }
     }
@@ -1340,7 +1340,7 @@ impl TypeTable {
 
     /// Allocate a `textus<N>` bounded Unicode buffer.
     pub fn bounded_textus(&mut self, capacity: IndexId) -> TypeId {
-        self.intern(Type::BoundedTextus { capacity })
+        self.intern(Type::BoundedString { capacity })
     }
 
     /// Allocate an `ascii<N>` bounded ASCII buffer.
@@ -1350,7 +1350,7 @@ impl TypeTable {
 
     /// Allocate a `lista<b8, magnitudo N>` bounded byte buffer.
     pub fn bounded_octeti(&mut self, capacity: IndexId) -> TypeId {
-        self.intern(Type::BoundedOcteti { capacity })
+        self.intern(Type::BoundedBytes { capacity })
     }
 
     /// Allocate a `tabula<K, V>` semantic collection.
@@ -1370,12 +1370,12 @@ impl TypeTable {
 
     /// Allocate a `promissum<T>` semantic collection.
     pub fn promissum(&mut self, inner: TypeId) -> TypeId {
-        self.intern(Type::Promissum(inner))
+        self.intern(Type::Promise(inner))
     }
 
     /// Allocate a `promissum<T ⇥ E>` failable promise (two channels).
     pub fn promissum_failable(&mut self, success: TypeId, alternate: TypeId) -> TypeId {
-        self.intern(Type::PromissumFailable(success, alternate))
+        self.intern(Type::PromiseFailable(success, alternate))
     }
 
     /// Allocate a `cursor<T>` semantic collection.
@@ -1458,7 +1458,7 @@ impl TypeTable {
 
     /// Allocate a `sparsa<T, Figura>` semantic collection.
     pub fn sparsa_with_shape(&mut self, element: TypeId, shape: IndexId) -> TypeId {
-        self.intern(Type::Sparsa(element, shape))
+        self.intern(Type::Sparse(element, shape))
     }
 
     /// Allocate an `atomic<T>` storage-sensitive cell type.
@@ -1473,8 +1473,8 @@ impl TypeTable {
     /// a single `TypeId`.
     pub fn complex(&mut self, component: TypeId) -> TypeId {
         let canonical = match self.get(component) {
-            Type::Primitive(Primitive::Fractus) => {
-                self.sized_numeric(Primitive::Fractus, NumericWidth::F64)
+            Type::Primitive(Primitive::Float) => {
+                self.sized_numeric(Primitive::Float, NumericWidth::F64)
             }
             _ => component,
         };
@@ -1505,8 +1505,8 @@ impl TypeTable {
     pub fn binary_float_format(&self, ty: TypeId) -> Option<crate::FloatFormat> {
         match self.get(ty) {
             Type::Alias(_, inner) => self.binary_float_format(*inner),
-            Type::Primitive(Primitive::Fractus) => Some(crate::FloatFormat::F64),
-            Type::SizedNumeric(Primitive::Fractus, width) => width.float_format(),
+            Type::Primitive(Primitive::Float) => Some(crate::FloatFormat::F64),
+            Type::SizedNumeric(Primitive::Float, width) => width.float_format(),
             _ => None,
         }
     }
@@ -1575,7 +1575,7 @@ impl TypeTable {
         } else {
             step
         };
-        self.intern(Type::Intervallum(bound, step))
+        self.intern(Type::Range(bound, step))
     }
 
     /// Intern (once) and return the shared `Literal(1)` step index.
@@ -1608,7 +1608,7 @@ impl TypeTable {
     ) -> TypeId {
         if width.integer_range() == Some((lo, hi)) {
             return match policy {
-                IntPolicy::Trapping => self.sized_numeric(Primitive::Numerus, width),
+                IntPolicy::Trapping => self.sized_numeric(Primitive::Int, width),
                 IntPolicy::Wrapping => self.intern(Type::ModularWord(width)),
                 IntPolicy::Saturating => self.intern(Type::SaturatingWord(width)),
             };
@@ -1732,7 +1732,7 @@ impl TypeTable {
             return ty;
         };
         let candidate = match policy {
-            IntPolicy::Trapping => Type::SizedNumeric(Primitive::Numerus, width),
+            IntPolicy::Trapping => Type::SizedNumeric(Primitive::Int, width),
             IntPolicy::Wrapping => Type::ModularWord(width),
             IntPolicy::Saturating => Type::SaturatingWord(width),
         };
@@ -1818,7 +1818,7 @@ impl TypeTable {
             u8::try_from(m),
         ) && let Some(width) = NumericWidth::float_bits(signed, exp_bits, mant_bits)
         {
-            return self.sized_numeric(Primitive::Fractus, width);
+            return self.sized_numeric(Primitive::Float, width);
         }
         self.intern(Type::SymbolicFloat { sign, exp, mant })
     }
@@ -1864,7 +1864,7 @@ impl TypeTable {
 
     /// Allocate `instans<N>` with an explicit precision marker.
     pub fn sized_instans(&mut self, precision: InstansPrecision) -> TypeId {
-        self.intern(Type::SizedInstans(precision))
+        self.intern(Type::SizedInstant(precision))
     }
 
     /// Return an existing sized-numeric id if one is already interned.
@@ -1913,10 +1913,10 @@ impl TypeTable {
         match (a, b) {
             (AppliedArg::Type(a), AppliedArg::Type(b)) => self.equals(a, b),
             (AppliedArg::Size(a), AppliedArg::Size(b)) => self.index_equals(a, b),
-            (AppliedArg::Via(a), AppliedArg::Via(b)) => a == b,
-            (AppliedArg::Type(_), AppliedArg::Size(_) | AppliedArg::Via(_))
-            | (AppliedArg::Size(_), AppliedArg::Type(_) | AppliedArg::Via(_))
-            | (AppliedArg::Via(_), AppliedArg::Type(_) | AppliedArg::Size(_)) => false,
+            (AppliedArg::Policy(a), AppliedArg::Policy(b)) => a == b,
+            (AppliedArg::Type(_), AppliedArg::Size(_) | AppliedArg::Policy(_))
+            | (AppliedArg::Size(_), AppliedArg::Type(_) | AppliedArg::Policy(_))
+            | (AppliedArg::Policy(_), AppliedArg::Type(_) | AppliedArg::Size(_)) => false,
         }
     }
 
@@ -2024,25 +2024,25 @@ impl TypeTable {
                     && self.index_equals(*a_e, *b_e)
                     && self.index_equals(*a_m, *b_m)
             }
-            (Type::SizedInstans(ap), Type::SizedInstans(bp)) => ap == bp,
+            (Type::SizedInstant(ap), Type::SizedInstant(bp)) => ap == bp,
             // Bare seconds default and explicit `instans<N>` are distinct semantic types.
-            (Type::Primitive(Primitive::Instans), Type::SizedInstans(_))
-            | (Type::SizedInstans(_), Type::Primitive(Primitive::Instans)) => false,
+            (Type::Primitive(Primitive::Instant), Type::SizedInstant(_))
+            | (Type::SizedInstant(_), Type::Primitive(Primitive::Instant)) => false,
             (
-                Type::Primitive(Primitive::Numerus),
-                Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64),
+                Type::Primitive(Primitive::Int),
+                Type::SizedNumeric(Primitive::Int, NumericWidth::I64),
             )
             | (
-                Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64),
-                Type::Primitive(Primitive::Numerus),
+                Type::SizedNumeric(Primitive::Int, NumericWidth::I64),
+                Type::Primitive(Primitive::Int),
             ) => true,
             (
-                Type::Primitive(Primitive::Fractus),
-                Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64),
+                Type::Primitive(Primitive::Float),
+                Type::SizedNumeric(Primitive::Float, NumericWidth::F64),
             )
             | (
-                Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64),
-                Type::Primitive(Primitive::Fractus),
+                Type::SizedNumeric(Primitive::Float, NumericWidth::F64),
+                Type::Primitive(Primitive::Float),
             ) => true,
             (Type::Tensor(ae, a_shape), Type::Tensor(be, b_shape)) => {
                 self.equals(*ae, *be) && self.index_equals(*a_shape, *b_shape)
@@ -2053,18 +2053,18 @@ impl TypeTable {
             (Type::Matrix(ae, a_shape), Type::Matrix(be, b_shape)) => {
                 self.equals(*ae, *be) && self.index_equals(*a_shape, *b_shape)
             }
-            (Type::Sparsa(ae, a_shape), Type::Sparsa(be, b_shape)) => {
+            (Type::Sparse(ae, a_shape), Type::Sparse(be, b_shape)) => {
                 self.equals(*ae, *be) && self.index_equals(*a_shape, *b_shape)
             }
             (Type::Atomic(ae), Type::Atomic(be)) => self.equals(*ae, *be),
             (Type::Complex(ae), Type::Complex(be)) => self.equals(*ae, *be),
-            (Type::Intervallum(ae, a_step), Type::Intervallum(be, b_step)) => {
+            (Type::Range(ae, a_step), Type::Range(be, b_step)) => {
                 self.equals(*ae, *be) && self.index_equals(*a_step, *b_step)
             }
             (Type::Array(ae), Type::Array(be))
             | (Type::Option(ae), Type::Option(be))
             | (Type::Set(ae), Type::Set(be))
-            | (Type::Promissum(ae), Type::Promissum(be))
+            | (Type::Promise(ae), Type::Promise(be))
             | (Type::Cursor(ae), Type::Cursor(be))
             | (Type::Queue(ae), Type::Queue(be))
             | (Type::Stack(ae), Type::Stack(be)) => self.equals(*ae, *be),
@@ -2110,12 +2110,12 @@ impl TypeTable {
                     capacity: bc,
                 },
             ) => self.equals(*ae, *be) && self.index_equals(*ac, *bc),
-            (Type::BoundedTextus { capacity: ac }, Type::BoundedTextus { capacity: bc })
+            (Type::BoundedString { capacity: ac }, Type::BoundedString { capacity: bc })
             | (Type::BoundedAscii { capacity: ac }, Type::BoundedAscii { capacity: bc })
-            | (Type::BoundedOcteti { capacity: ac }, Type::BoundedOcteti { capacity: bc })
+            | (Type::BoundedBytes { capacity: ac }, Type::BoundedBytes { capacity: bc })
             | (Type::Words { count: ac }, Type::Words { count: bc })
             | (Type::Pages { count: ac }, Type::Pages { count: bc }) => self.index_equals(*ac, *bc),
-            (Type::PromissumFailable(at, ae), Type::PromissumFailable(bt, be)) => {
+            (Type::PromiseFailable(at, ae), Type::PromiseFailable(bt, be)) => {
                 self.equals(*at, *bt) && self.equals(*ae, *be)
             }
             (Type::AsyncCursor(ai, ae), Type::AsyncCursor(bi, be)) => {
@@ -2315,7 +2315,7 @@ impl TypeTable {
             (TypeParamConstraint::OneOf(a_types), TypeParamConstraint::OneOf(b_types)) => {
                 self.union_members_equal(a_types, b_types)
             }
-            (TypeParamConstraint::Implet(a_refs), TypeParamConstraint::Implet(b_refs)) => {
+            (TypeParamConstraint::Implements(a_refs), TypeParamConstraint::Implements(b_refs)) => {
                 a_refs.len() == b_refs.len()
                     && a_refs.iter().zip(b_refs).all(|(a_ref, b_ref)| {
                         a_ref.contract == b_ref.contract
@@ -2340,16 +2340,16 @@ impl TypeTable {
     ) -> bool {
         match (a, b) {
             (
-                Some(SemanticGenericParamDefault::Typus(a_ty)),
-                Some(SemanticGenericParamDefault::Typus(b_ty)),
+                Some(SemanticGenericParamDefault::Type(a_ty)),
+                Some(SemanticGenericParamDefault::Type(b_ty)),
             ) => self.equals(*a_ty, *b_ty),
             (
-                Some(SemanticGenericParamDefault::Magnitudo(a_value)),
-                Some(SemanticGenericParamDefault::Magnitudo(b_value)),
+                Some(SemanticGenericParamDefault::Size(a_value)),
+                Some(SemanticGenericParamDefault::Size(b_value)),
             ) => a_value == b_value,
             (
-                Some(SemanticGenericParamDefault::Via(a_member)),
-                Some(SemanticGenericParamDefault::Via(b_member)),
+                Some(SemanticGenericParamDefault::PolicyName(a_member)),
+                Some(SemanticGenericParamDefault::PolicyName(b_member)),
             ) => a_member == b_member,
             (
                 Some(SemanticGenericParamDefault::Policy(a_policy)),
@@ -2403,9 +2403,9 @@ impl TypeTable {
             (_, Type::Alias(_, b_inner)) => self.is_assignable(from, *b_inner),
 
             // `ignotum` is an unknown sink: values can flow into it, but not out without cast/narrowing.
-            (Type::Primitive(Primitive::Ignotum), _) => false,
+            (Type::Primitive(Primitive::Unknown), _) => false,
             // `ignotum` accepts any concrete value; must fire before tighter rejections.
-            (_, Type::Primitive(Primitive::Ignotum)) => true,
+            (_, Type::Primitive(Primitive::Unknown)) => true,
 
             (Type::Union(from_types), _) => from_types
                 .iter()
@@ -2416,7 +2416,7 @@ impl TypeTable {
                 .any(|member| self.is_assignable(from, *member)),
 
             // `nihil` can satisfy optional destinations without inventing a concrete inner value.
-            (Type::Primitive(Primitive::Nihil), Type::Option(_)) => true,
+            (Type::Primitive(Primitive::None), Type::Option(_)) => true,
 
             (Type::Option(from_inner), Type::Option(to_inner)) => {
                 self.is_assignable(*from_inner, *to_inner)
@@ -2446,7 +2446,7 @@ impl TypeTable {
             // and uses the same payload widening. Multi-char `ascii<N>`
             // reaches text through the explicit bounded-string conversion,
             // not implicit widening.
-            (from_ty, Type::Primitive(Primitive::Textus))
+            (from_ty, Type::Primitive(Primitive::String))
                 if self.ascii_payload_widens_to_textus_ty(from_ty) =>
             {
                 true
@@ -2456,30 +2456,30 @@ impl TypeTable {
             // ASCII string is a scalar, and a scalar is a one-letter string, so
             // `s[i] ≡ '\n'` and `textus t ← c` keep working. Bare / multi-char
             // `ascii` never widens to `littera` (it is not one scalar).
-            (Type::BoundedAscii { capacity }, Type::Primitive(Primitive::Littera)) => {
+            (Type::BoundedAscii { capacity }, Type::Primitive(Primitive::Char)) => {
                 matches!(self.get_index(*capacity), IndexExpr::Literal(1))
             }
-            (Type::Primitive(Primitive::Littera), Type::Primitive(Primitive::Textus)) => true,
+            (Type::Primitive(Primitive::Char), Type::Primitive(Primitive::String)) => true,
 
             // Scalar Faber values widen into dynamic `valor` for captured template params.
             (
                 Type::Primitive(
-                    Primitive::Nihil
-                    | Primitive::Bivalens
-                    | Primitive::Numerus
-                    | Primitive::Fractus
-                    | Primitive::Textus
+                    Primitive::None
+                    | Primitive::Bool
+                    | Primitive::Int
+                    | Primitive::Float
+                    | Primitive::String
                     | Primitive::Ascii,
                 ),
-                Type::Primitive(Primitive::Valor),
+                Type::Primitive(Primitive::Value),
             ) => true,
             (
-                Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _),
-                Type::Primitive(Primitive::Valor),
+                Type::SizedNumeric(Primitive::Int | Primitive::Float, _),
+                Type::Primitive(Primitive::Value),
             ) => true,
-            (Type::Array(_) | Type::Map(_, _), Type::Primitive(Primitive::Valor)) => true,
+            (Type::Array(_) | Type::Map(_, _), Type::Primitive(Primitive::Value)) => true,
             // The internal byte-buffer carrier widens to `valor` like any list.
-            (Type::Primitive(Primitive::Octeti), Type::Primitive(Primitive::Valor)) => true,
+            (Type::Primitive(Primitive::Bytes), Type::Primitive(Primitive::Value)) => true,
 
             (
                 Type::SymbolicFloat {
@@ -2497,12 +2497,12 @@ impl TypeTable {
                     && self.index_equals(*a_e, *b_e)
                     && self.index_equals(*a_m, *b_m)
             }
-            (Type::SymbolicFloat { .. }, Type::Primitive(Primitive::Valor)) => true,
+            (Type::SymbolicFloat { .. }, Type::Primitive(Primitive::Value)) => true,
 
             // Complex value types are invariant in their component float width;
             // explicit `↦` converts between component widths.
             (Type::Complex(from_elem), Type::Complex(to_elem)) => self.equals(*from_elem, *to_elem),
-            (Type::Complex(_), Type::Primitive(Primitive::Valor)) => true,
+            (Type::Complex(_), Type::Primitive(Primitive::Value)) => true,
 
             // Structural assignability: type-argument positions are invariant
             // everywhere. A container of one element type never stands in for
@@ -2524,25 +2524,25 @@ impl TypeTable {
 
             // Steps are part of the type identity: assigning across steps is a
             // type error, never a silent conversion.
-            (Type::Intervallum(from_bound, from_step), Type::Intervallum(to_bound, to_step)) => {
+            (Type::Range(from_bound, from_step), Type::Range(to_bound, to_step)) => {
                 self.index_equals(*from_step, *to_step)
                     && self.is_assignable(*from_bound, *to_bound)
             }
 
             (Type::Array(from_elem), Type::Array(to_elem))
             | (Type::Set(from_elem), Type::Set(to_elem))
-            | (Type::Promissum(from_elem), Type::Promissum(to_elem))
+            | (Type::Promise(from_elem), Type::Promise(to_elem))
             | (Type::Cursor(from_elem), Type::Cursor(to_elem))
             | (Type::Queue(from_elem), Type::Queue(to_elem))
             | (Type::Stack(from_elem), Type::Stack(to_elem)) => self.equals(*from_elem, *to_elem),
 
             // Infallible promissum<T> widens to promissum<T ⇥ E> (numquam bottom).
-            (Type::PromissumFailable(ft, fe), Type::PromissumFailable(tt, te)) => {
+            (Type::PromiseFailable(ft, fe), Type::PromiseFailable(tt, te)) => {
                 self.equals(*ft, *tt) && self.equals(*fe, *te)
             }
-            (Type::Promissum(ft), Type::PromissumFailable(tt, _te)) => self.equals(*ft, *tt),
+            (Type::Promise(ft), Type::PromiseFailable(tt, _te)) => self.equals(*ft, *tt),
             // Failable promises do not narrow to infallible (erases the alternate channel).
-            (Type::PromissumFailable(_, _), Type::Promissum(_)) => false,
+            (Type::PromiseFailable(_, _), Type::Promise(_)) => false,
 
             (Type::AsyncCursor(fi, fe), Type::AsyncCursor(ti, te)) => {
                 self.equals(*fi, *ti) && self.equals(*fe, *te)
@@ -2557,7 +2557,7 @@ impl TypeTable {
             (Type::Tensor(from_elem, from_shape), Type::Tensor(to_elem, to_shape))
             | (Type::Vector(from_elem, from_shape), Type::Vector(to_elem, to_shape))
             | (Type::Matrix(from_elem, from_shape), Type::Matrix(to_elem, to_shape))
-            | (Type::Sparsa(from_elem, from_shape), Type::Sparsa(to_elem, to_shape)) => {
+            | (Type::Sparse(from_elem, from_shape), Type::Sparse(to_elem, to_shape)) => {
                 self.equals(*from_elem, *to_elem) && self.index_equals(*from_shape, *to_shape)
             }
 
@@ -2609,12 +2609,12 @@ impl TypeTable {
                 },
             ) => self.equals(*from_elem, *to_elem) && self.index_equals(*from_cap, *to_cap),
             (
-                Type::BoundedTextus { capacity: from_cap },
-                Type::BoundedTextus { capacity: to_cap },
+                Type::BoundedString { capacity: from_cap },
+                Type::BoundedString { capacity: to_cap },
             )
             | (
-                Type::BoundedOcteti { capacity: from_cap },
-                Type::BoundedOcteti { capacity: to_cap },
+                Type::BoundedBytes { capacity: from_cap },
+                Type::BoundedBytes { capacity: to_cap },
             )
             | (Type::Words { count: from_cap }, Type::Words { count: to_cap })
             | (Type::Pages { count: from_cap }, Type::Pages { count: to_cap }) => {
@@ -2734,7 +2734,7 @@ pub enum AppliedArg {
     /// A compile-time size or shape argument (`tensor<T, [2, 3]>`).
     Size(IndexId),
     /// A compile-time policy argument (`via sum`, `via V`).
-    Via(GenericPolicyArg),
+    Policy(GenericPolicyArg),
 }
 
 /// Semantic type shapes understood by Radix after parsing.
@@ -2791,7 +2791,7 @@ pub enum Type {
     },
 
     /// `textus<N>` bounded Unicode buffer. Distinct from [`Primitive::Textus`].
-    BoundedTextus {
+    BoundedString {
         capacity: IndexId,
     },
 
@@ -2801,7 +2801,7 @@ pub enum Type {
     },
 
     /// `lista<b8, magnitudo N>` bounded byte buffer. Distinct from [`Primitive::Octeti`].
-    BoundedOcteti {
+    BoundedBytes {
         capacity: IndexId,
     },
 
@@ -2818,10 +2818,10 @@ pub enum Type {
     Set(TypeId),
 
     /// `promissum<T>` async result handle (infallible: alternate channel is numquam).
-    Promissum(TypeId),
+    Promise(TypeId),
 
     /// `promissum<T ⇥ E>` failable async result handle (two channels: success T, alternate E).
-    PromissumFailable(TypeId, TypeId),
+    PromiseFailable(TypeId, TypeId),
 
     /// `cursor<T>` synchronous iterator element stream.
     Cursor(TypeId),
@@ -2839,7 +2839,7 @@ pub enum Type {
     Matrix(TypeId, IndexId),
 
     /// `sparsa<T, Figura>` sparse tensor; omitted coordinates equal zero; numeric-only in v1.
-    Sparsa(TypeId, IndexId),
+    Sparse(TypeId, IndexId),
 
     /// `atomic<T>` storage cell; V1 permits `i32` and `u32` elements only.
     Atomic(TypeId),
@@ -2848,7 +2848,7 @@ pub enum Type {
     ///
     /// The second field is the compile-time integer step; the one-argument
     /// spelling `intervallum<T>` is step `Literal(1)`.
-    Intervallum(TypeId, IndexId),
+    Range(TypeId, IndexId),
 
     /// Sized `numerus<W>` or `fractus<W>` primitive.
     SizedNumeric(Primitive, NumericWidth),
@@ -2924,7 +2924,7 @@ pub enum Type {
     },
 
     /// Sized `instans<N>` primitive (`ms`, `us`, `ns`).
-    SizedInstans(InstansPrecision),
+    SizedInstant(InstansPrecision),
 
     /// Optional value type written as `T ∪ nihil` in Faber type positions.
     Option(TypeId),
@@ -3029,15 +3029,15 @@ impl Hash for Type {
             Self::TensorEdgePolicy(policy) => policy.hash(state),
             Self::Array(t)
             | Self::Set(t)
-            | Self::Promissum(t)
+            | Self::Promise(t)
             | Self::Cursor(t)
             | Self::Atomic(t)
             | Self::Option(t) => t.hash(state),
-            Self::Intervallum(t, step) => {
+            Self::Range(t, step) => {
                 t.hash(state);
                 step.hash(state);
             }
-            Self::PromissumFailable(t, e) | Self::AsyncCursor(t, e) => {
+            Self::PromiseFailable(t, e) | Self::AsyncCursor(t, e) => {
                 t.hash(state);
                 e.hash(state);
             }
@@ -3056,7 +3056,7 @@ impl Hash for Type {
                     v.hash(state);
                 }
             }
-            Self::Tensor(e, s) | Self::Vector(e, s) | Self::Matrix(e, s) | Self::Sparsa(e, s) => {
+            Self::Tensor(e, s) | Self::Vector(e, s) | Self::Matrix(e, s) | Self::Sparse(e, s) => {
                 e.hash(state);
                 s.hash(state);
             }
@@ -3072,9 +3072,9 @@ impl Hash for Type {
                 max.hash(state);
             }
             Self::Queue(element) | Self::Stack(element) => element.hash(state),
-            Self::BoundedTextus { capacity }
+            Self::BoundedString { capacity }
             | Self::BoundedAscii { capacity }
-            | Self::BoundedOcteti { capacity } => capacity.hash(state),
+            | Self::BoundedBytes { capacity } => capacity.hash(state),
             Self::SizedNumeric(p, w) => {
                 p.hash(state);
                 w.hash(state);
@@ -3121,7 +3121,7 @@ impl Hash for Type {
                 hi.hash(state);
                 hi_inclusive.hash(state);
             }
-            Self::SizedInstans(p) => p.hash(state),
+            Self::SizedInstant(p) => p.hash(state),
             Self::Ref(m, t) => {
                 m.hash(state);
                 t.hash(state);
@@ -3338,33 +3338,33 @@ pub enum Primitive {
     Ascii,
 
     /// Unicode text.
-    Textus,
+    String,
 
     /// Integer; the bare spelling defaults to the machine width (`i64`).
-    Numerus,
+    Int,
 
     /// Floating-point; the bare spelling defaults to the machine width (`f64`).
-    Fractus,
+    Float,
 
     /// Boolean.
-    Bivalens,
+    Bool,
 
     /// Null value; nullable slots are modeled with option/union types.
-    Nihil,
+    None,
 
     /// The void type: an effect-only result carrying no value.
-    Vacuum,
+    Void,
 
     /// Never-returning control-flow type.
-    Numquam,
+    Never,
 
     /// Unknown escape type for interop or intentionally unchecked values.
-    Ignotum,
+    Unknown,
 
     /// Raw byte buffer: the internal carrier of `lista<b8>`. It has no
     /// source-level type spelling (the `octeti`/`bytes` word is retired), so it
     /// has no `PrimitiveTypeSpec` row and no locale row.
-    Octeti,
+    Bytes,
 
     /// Compiled regular expression.
     Regex,
@@ -3378,15 +3378,15 @@ pub enum Primitive {
     Json,
 
     /// Canonical dynamic data value for data formats, backed by `faber::Valor`.
-    Valor,
+    Value,
 
     /// Absolute point-in-time (bare spelling = Unix seconds).
-    Instans,
+    Instant,
 
     /// One Unicode scalar value: Rust `char`, Go `rune`. Four bytes, never
     /// allocates. Element of `textus` / `ascii` iteration and of `ascii[i]`;
     /// `ascii<1> → littera → textus` widen implicitly.
-    Littera,
+    Char,
 }
 
 impl Primitive {
@@ -3405,21 +3405,21 @@ impl Primitive {
     pub const fn canonical_name(self) -> &'static str {
         match self {
             Self::Ascii => "ascii",
-            Self::Textus => "textus",
-            Self::Numerus => "numerus",
-            Self::Fractus => "fractus",
-            Self::Bivalens => "bivalens",
-            Self::Nihil => "nihil",
-            Self::Vacuum => "vacuum",
-            Self::Numquam => "numquam",
-            Self::Ignotum => "ignotum",
-            Self::Octeti => "lista<b8>",
+            Self::String => "textus",
+            Self::Int => "numerus",
+            Self::Float => "fractus",
+            Self::Bool => "bivalens",
+            Self::None => "nihil",
+            Self::Void => "vacuum",
+            Self::Never => "numquam",
+            Self::Unknown => "ignotum",
+            Self::Bytes => "lista<b8>",
             Self::Regex => "regex",
             Self::Match => "match",
             Self::Json => "json",
-            Self::Valor => "valor",
-            Self::Instans => "instans",
-            Self::Littera => "littera",
+            Self::Value => "valor",
+            Self::Instant => "instans",
+            Self::Char => "littera",
         }
     }
 }
@@ -3446,47 +3446,47 @@ pub static PRIMITIVE_TYPE_SPECS: &[PrimitiveTypeSpec] = &[
     },
     PrimitiveTypeSpec {
         text: "textus",
-        primitive: Primitive::Textus,
+        primitive: Primitive::String,
         canonical: true,
     },
     PrimitiveTypeSpec {
         text: "littera",
-        primitive: Primitive::Littera,
+        primitive: Primitive::Char,
         canonical: true,
     },
     PrimitiveTypeSpec {
         text: "numerus",
-        primitive: Primitive::Numerus,
+        primitive: Primitive::Int,
         canonical: true,
     },
     PrimitiveTypeSpec {
         text: "fractus",
-        primitive: Primitive::Fractus,
+        primitive: Primitive::Float,
         canonical: true,
     },
     PrimitiveTypeSpec {
         text: "bivalens",
-        primitive: Primitive::Bivalens,
+        primitive: Primitive::Bool,
         canonical: true,
     },
     PrimitiveTypeSpec {
         text: "nihil",
-        primitive: Primitive::Nihil,
+        primitive: Primitive::None,
         canonical: true,
     },
     PrimitiveTypeSpec {
         text: "vacuum",
-        primitive: Primitive::Vacuum,
+        primitive: Primitive::Void,
         canonical: true,
     },
     PrimitiveTypeSpec {
         text: "numquam",
-        primitive: Primitive::Numquam,
+        primitive: Primitive::Never,
         canonical: true,
     },
     PrimitiveTypeSpec {
         text: "ignotum",
-        primitive: Primitive::Ignotum,
+        primitive: Primitive::Unknown,
         canonical: true,
     },
     PrimitiveTypeSpec {
@@ -3501,22 +3501,22 @@ pub static PRIMITIVE_TYPE_SPECS: &[PrimitiveTypeSpec] = &[
     },
     PrimitiveTypeSpec {
         text: "valor",
-        primitive: Primitive::Valor,
+        primitive: Primitive::Value,
         canonical: true,
     },
     PrimitiveTypeSpec {
         text: "instans",
-        primitive: Primitive::Instans,
+        primitive: Primitive::Instant,
         canonical: true,
     },
     PrimitiveTypeSpec {
         text: "objectum",
-        primitive: Primitive::Ignotum,
+        primitive: Primitive::Unknown,
         canonical: false,
     },
     PrimitiveTypeSpec {
         text: "quidlibet",
-        primitive: Primitive::Ignotum,
+        primitive: Primitive::Unknown,
         canonical: false,
     },
 ];
@@ -3537,17 +3537,17 @@ pub fn lookup_primitive_type_spec(text: &str) -> Option<&'static PrimitiveTypeSp
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CollectionKind {
     /// `lista`: growable list.
-    Lista,
+    List,
     /// `tabula`: hash map.
-    Tabula,
+    Map,
     /// The ledger: an insertion-ordered map. The spelling `tabulae` sits one
     /// letter from `tabula` on purpose ("two shades of the same thing"; Roman
     /// account books were called tabulae). It is not a typo; do not "fix" it.
-    Tabulae,
+    Ledger,
     /// `copia`: set.
-    Copia,
+    Set,
     /// `promissum`: async result handle.
-    Promissum,
+    Promise,
     /// `cursor`: synchronous element stream.
     Cursor,
     /// `queue`: FIFO.
@@ -3568,11 +3568,11 @@ impl CollectionKind {
     #[must_use]
     pub const fn canonical_name(self) -> &'static str {
         match self {
-            Self::Lista => "lista",
-            Self::Tabula => "tabula",
-            Self::Tabulae => "tabulae",
-            Self::Copia => "copia",
-            Self::Promissum => "promissum",
+            Self::List => "lista",
+            Self::Map => "tabula",
+            Self::Ledger => "tabulae",
+            Self::Set => "copia",
+            Self::Promise => "promissum",
             Self::Cursor => "cursor",
             Self::Queue => "queue",
             Self::Stack => "stack",
@@ -3584,13 +3584,8 @@ impl CollectionKind {
     #[must_use]
     pub fn arity(self) -> usize {
         match self {
-            Self::Lista
-            | Self::Copia
-            | Self::Promissum
-            | Self::Cursor
-            | Self::Queue
-            | Self::Stack => 1,
-            Self::Tabula | Self::Tabulae => 2,
+            Self::List | Self::Set | Self::Promise | Self::Cursor | Self::Queue | Self::Stack => 1,
+            Self::Map | Self::Ledger => 2,
         }
     }
 
@@ -3601,7 +3596,7 @@ impl CollectionKind {
     #[must_use]
     pub fn accepts_arity(self, n: usize) -> bool {
         match self {
-            Self::Lista | Self::Queue | Self::Stack => n == 1 || n == 2,
+            Self::List | Self::Queue | Self::Stack => n == 1 || n == 2,
             other => n == other.arity(),
         }
     }
@@ -3610,11 +3605,11 @@ impl CollectionKind {
     #[must_use]
     pub const fn arity_issue(self) -> &'static str {
         match self {
-            Self::Lista => "lista_arity",
-            Self::Tabula => "tabula_arity",
-            Self::Tabulae => "tabulae_arity",
-            Self::Copia => "copia_arity",
-            Self::Promissum => "promissum_arity",
+            Self::List => "lista_arity",
+            Self::Map => "tabula_arity",
+            Self::Ledger => "tabulae_arity",
+            Self::Set => "copia_arity",
+            Self::Promise => "promissum_arity",
             Self::Cursor => "cursor_arity",
             Self::Queue => "queue_arity",
             Self::Stack => "stack_arity",
@@ -3629,11 +3624,11 @@ impl CollectionKind {
     pub fn lower(self, types: &mut TypeTable, params: &[TypeId]) -> TypeId {
         debug_assert_eq!(params.len(), self.arity());
         match self {
-            Self::Lista => types.array(params[0]),
-            Self::Tabula => types.map(params[0], params[1]),
-            Self::Tabulae => types.ledger(params[0], params[1]),
-            Self::Copia => types.set(params[0]),
-            Self::Promissum => types.promissum(params[0]),
+            Self::List => types.array(params[0]),
+            Self::Map => types.map(params[0], params[1]),
+            Self::Ledger => types.ledger(params[0], params[1]),
+            Self::Set => types.set(params[0]),
+            Self::Promise => types.promissum(params[0]),
             Self::Cursor => types.cursor(params[0]),
             Self::Queue => types.queue(params[0]),
             Self::Stack => types.stack(params[0]),
@@ -3658,29 +3653,29 @@ pub struct CollectionTypeSpec {
 pub static COLLECTION_TYPE_SPECS: &[CollectionTypeSpec] = &[
     CollectionTypeSpec {
         text: "lista",
-        kind: CollectionKind::Lista,
+        kind: CollectionKind::List,
         canonical: true,
     },
     CollectionTypeSpec {
         text: "tabula",
-        kind: CollectionKind::Tabula,
+        kind: CollectionKind::Map,
         canonical: true,
     },
     // `tabulae` (ledger) is one letter from `tabula` (map) by design: "two
     // shades of the same thing" (see `CollectionKind::Tabulae`).
     CollectionTypeSpec {
         text: "tabulae",
-        kind: CollectionKind::Tabulae,
+        kind: CollectionKind::Ledger,
         canonical: true,
     },
     CollectionTypeSpec {
         text: "copia",
-        kind: CollectionKind::Copia,
+        kind: CollectionKind::Set,
         canonical: true,
     },
     CollectionTypeSpec {
         text: "promissum",
-        kind: CollectionKind::Promissum,
+        kind: CollectionKind::Promise,
         canonical: true,
     },
     CollectionTypeSpec {
@@ -3730,11 +3725,11 @@ pub enum TensorFamilyKind {
     /// `matrix`: register-class matrix with exactly two shape dimensions.
     Matrix,
     /// `sparsa`: sparse shaped container.
-    Sparsa,
+    Sparse,
     /// `atomic`: storage-sensitive cell.
     Atomic,
     /// `intervallum`: numeric interval with a compile-time step.
-    Intervallum,
+    Range,
 }
 
 /// Reader-surface row for one tensor-family type spelling.
@@ -3769,7 +3764,7 @@ pub static TENSOR_FAMILY_TYPE_SPECS: &[TensorFamilyTypeSpec] = &[
     },
     TensorFamilyTypeSpec {
         text: "sparsa",
-        kind: TensorFamilyKind::Sparsa,
+        kind: TensorFamilyKind::Sparse,
         canonical: true,
     },
     TensorFamilyTypeSpec {
@@ -3779,7 +3774,7 @@ pub static TENSOR_FAMILY_TYPE_SPECS: &[TensorFamilyTypeSpec] = &[
     },
     TensorFamilyTypeSpec {
         text: "intervallum",
-        kind: TensorFamilyKind::Intervallum,
+        kind: TensorFamilyKind::Range,
         canonical: true,
     },
 ];
@@ -3812,9 +3807,9 @@ impl TensorFamilyKind {
             Self::Tensor => "tensor",
             Self::Vector => "vector",
             Self::Matrix => "matrix",
-            Self::Sparsa => "sparsa",
+            Self::Sparse => "sparsa",
             Self::Atomic => "atomic",
-            Self::Intervallum => "intervallum",
+            Self::Range => "intervallum",
         }
     }
 }
@@ -3938,8 +3933,8 @@ impl BuiltinTypeHead {
     pub const fn is_bounded_capacity_head(self) -> bool {
         matches!(
             self,
-            Self::Collection(CollectionKind::Lista | CollectionKind::Queue | CollectionKind::Stack)
-                | Self::Primitive(Primitive::Textus | Primitive::Ascii)
+            Self::Collection(CollectionKind::List | CollectionKind::Queue | CollectionKind::Stack)
+                | Self::Primitive(Primitive::String | Primitive::Ascii)
         )
     }
 
@@ -3973,35 +3968,35 @@ impl BuiltinTypeHead {
         use radix_syntax::SyntaxBuiltinTypeHead as Syntax;
         match self {
             Self::Primitive(Primitive::Ascii) => Syntax::Ascii,
-            Self::Primitive(Primitive::Textus) => Syntax::Text,
-            Self::Primitive(Primitive::Numerus) => Syntax::Integer,
-            Self::Primitive(Primitive::Fractus) => Syntax::Float,
-            Self::Primitive(Primitive::Bivalens) => Syntax::Boolean,
-            Self::Primitive(Primitive::Nihil) => Syntax::Null,
-            Self::Primitive(Primitive::Vacuum) => Syntax::Void,
-            Self::Primitive(Primitive::Numquam) => Syntax::Never,
-            Self::Primitive(Primitive::Ignotum) => Syntax::Unknown,
-            Self::Primitive(Primitive::Octeti) => Syntax::Bytes,
+            Self::Primitive(Primitive::String) => Syntax::Text,
+            Self::Primitive(Primitive::Int) => Syntax::Integer,
+            Self::Primitive(Primitive::Float) => Syntax::Float,
+            Self::Primitive(Primitive::Bool) => Syntax::Boolean,
+            Self::Primitive(Primitive::None) => Syntax::Null,
+            Self::Primitive(Primitive::Void) => Syntax::Void,
+            Self::Primitive(Primitive::Never) => Syntax::Never,
+            Self::Primitive(Primitive::Unknown) => Syntax::Unknown,
+            Self::Primitive(Primitive::Bytes) => Syntax::Bytes,
             Self::Primitive(Primitive::Regex) => Syntax::Regex,
             Self::Primitive(Primitive::Match) => Syntax::RegexMatch,
             Self::Primitive(Primitive::Json) => Syntax::Json,
-            Self::Primitive(Primitive::Valor) => Syntax::DynamicValue,
-            Self::Primitive(Primitive::Instans) => Syntax::Instant,
-            Self::Primitive(Primitive::Littera) => Syntax::Char,
-            Self::Collection(CollectionKind::Lista) => Syntax::List,
-            Self::Collection(CollectionKind::Tabula) => Syntax::Map,
-            Self::Collection(CollectionKind::Tabulae) => Syntax::Ledger,
-            Self::Collection(CollectionKind::Copia) => Syntax::Set,
-            Self::Collection(CollectionKind::Promissum) => Syntax::Promise,
+            Self::Primitive(Primitive::Value) => Syntax::DynamicValue,
+            Self::Primitive(Primitive::Instant) => Syntax::Instant,
+            Self::Primitive(Primitive::Char) => Syntax::Char,
+            Self::Collection(CollectionKind::List) => Syntax::List,
+            Self::Collection(CollectionKind::Map) => Syntax::Map,
+            Self::Collection(CollectionKind::Ledger) => Syntax::Ledger,
+            Self::Collection(CollectionKind::Set) => Syntax::Set,
+            Self::Collection(CollectionKind::Promise) => Syntax::Promise,
             Self::Collection(CollectionKind::Cursor) => Syntax::Stream,
             Self::Collection(CollectionKind::Queue) => Syntax::Queue,
             Self::Collection(CollectionKind::Stack) => Syntax::Stack,
             Self::TensorFamily(TensorFamilyKind::Tensor) => Syntax::Tensor,
             Self::TensorFamily(TensorFamilyKind::Vector) => Syntax::Vector,
             Self::TensorFamily(TensorFamilyKind::Matrix) => Syntax::Matrix,
-            Self::TensorFamily(TensorFamilyKind::Sparsa) => Syntax::Sparse,
+            Self::TensorFamily(TensorFamilyKind::Sparse) => Syntax::Sparse,
             Self::TensorFamily(TensorFamilyKind::Atomic) => Syntax::Atomic,
-            Self::TensorFamily(TensorFamilyKind::Intervallum) => Syntax::Interval,
+            Self::TensorFamily(TensorFamilyKind::Range) => Syntax::Interval,
             Self::IntPolicy(IntPolicy::Trapping) => Syntax::Trapping,
             Self::IntPolicy(IntPolicy::Wrapping) => Syntax::Wrapping,
             Self::IntPolicy(IntPolicy::Saturating) => Syntax::Saturating,
@@ -4031,35 +4026,35 @@ impl BuiltinTypeHead {
         use radix_syntax::SyntaxBuiltinTypeHead as Syntax;
         match head {
             Syntax::Ascii => Self::Primitive(Primitive::Ascii),
-            Syntax::Text => Self::Primitive(Primitive::Textus),
-            Syntax::Integer => Self::Primitive(Primitive::Numerus),
-            Syntax::Float => Self::Primitive(Primitive::Fractus),
-            Syntax::Boolean => Self::Primitive(Primitive::Bivalens),
-            Syntax::Null => Self::Primitive(Primitive::Nihil),
-            Syntax::Void => Self::Primitive(Primitive::Vacuum),
-            Syntax::Never => Self::Primitive(Primitive::Numquam),
-            Syntax::Unknown => Self::Primitive(Primitive::Ignotum),
-            Syntax::Bytes => Self::Primitive(Primitive::Octeti),
+            Syntax::Text => Self::Primitive(Primitive::String),
+            Syntax::Integer => Self::Primitive(Primitive::Int),
+            Syntax::Float => Self::Primitive(Primitive::Float),
+            Syntax::Boolean => Self::Primitive(Primitive::Bool),
+            Syntax::Null => Self::Primitive(Primitive::None),
+            Syntax::Void => Self::Primitive(Primitive::Void),
+            Syntax::Never => Self::Primitive(Primitive::Never),
+            Syntax::Unknown => Self::Primitive(Primitive::Unknown),
+            Syntax::Bytes => Self::Primitive(Primitive::Bytes),
             Syntax::Regex => Self::Primitive(Primitive::Regex),
             Syntax::RegexMatch => Self::Primitive(Primitive::Match),
             Syntax::Json => Self::Primitive(Primitive::Json),
-            Syntax::DynamicValue => Self::Primitive(Primitive::Valor),
-            Syntax::Instant => Self::Primitive(Primitive::Instans),
-            Syntax::Char => Self::Primitive(Primitive::Littera),
-            Syntax::List => Self::Collection(CollectionKind::Lista),
-            Syntax::Map => Self::Collection(CollectionKind::Tabula),
-            Syntax::Ledger => Self::Collection(CollectionKind::Tabulae),
-            Syntax::Set => Self::Collection(CollectionKind::Copia),
-            Syntax::Promise => Self::Collection(CollectionKind::Promissum),
+            Syntax::DynamicValue => Self::Primitive(Primitive::Value),
+            Syntax::Instant => Self::Primitive(Primitive::Instant),
+            Syntax::Char => Self::Primitive(Primitive::Char),
+            Syntax::List => Self::Collection(CollectionKind::List),
+            Syntax::Map => Self::Collection(CollectionKind::Map),
+            Syntax::Ledger => Self::Collection(CollectionKind::Ledger),
+            Syntax::Set => Self::Collection(CollectionKind::Set),
+            Syntax::Promise => Self::Collection(CollectionKind::Promise),
             Syntax::Stream => Self::Collection(CollectionKind::Cursor),
             Syntax::Queue => Self::Collection(CollectionKind::Queue),
             Syntax::Stack => Self::Collection(CollectionKind::Stack),
             Syntax::Tensor => Self::TensorFamily(TensorFamilyKind::Tensor),
             Syntax::Vector => Self::TensorFamily(TensorFamilyKind::Vector),
             Syntax::Matrix => Self::TensorFamily(TensorFamilyKind::Matrix),
-            Syntax::Sparse => Self::TensorFamily(TensorFamilyKind::Sparsa),
+            Syntax::Sparse => Self::TensorFamily(TensorFamilyKind::Sparse),
             Syntax::Atomic => Self::TensorFamily(TensorFamilyKind::Atomic),
-            Syntax::Interval => Self::TensorFamily(TensorFamilyKind::Intervallum),
+            Syntax::Interval => Self::TensorFamily(TensorFamilyKind::Range),
             Syntax::Trapping => Self::IntPolicy(IntPolicy::Trapping),
             Syntax::Wrapping => Self::IntPolicy(IntPolicy::Wrapping),
             Syntax::Saturating => Self::IntPolicy(IntPolicy::Saturating),
@@ -4089,8 +4084,8 @@ impl BuiltinTypeHead {
 fn is_numeric_carrier(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-            | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+        Type::Primitive(Primitive::Int | Primitive::Float)
+            | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
@@ -4108,8 +4103,8 @@ pub const INTERVALLUM_BOUND_MSG: &str = "intervallum bound type must be numerus 
 pub fn is_intervallum_bound_type(types: &TypeTable, ty: TypeId) -> bool {
     matches!(
         types.get(ty),
-        Type::Primitive(Primitive::Numerus | Primitive::Instans)
-            | Type::SizedNumeric(Primitive::Numerus, _)
+        Type::Primitive(Primitive::Int | Primitive::Instant)
+            | Type::SizedNumeric(Primitive::Int, _)
             | Type::RangedInt {
                 policy: IntPolicy::Trapping,
                 ..
@@ -4118,7 +4113,7 @@ pub fn is_intervallum_bound_type(types: &TypeTable, ty: TypeId) -> bool {
                 policy: IntPolicy::Trapping,
                 ..
             }
-            | Type::SizedInstans(_)
+            | Type::SizedInstant(_)
     )
 }
 
@@ -4130,7 +4125,7 @@ pub const ATOMIC_ELEMENT_MSG: &str = "atomic element type must be i32 or u32";
 pub fn is_atomic_element_type(types: &TypeTable, ty: TypeId) -> bool {
     matches!(
         types.get(ty),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32 | NumericWidth::U32)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I32 | NumericWidth::U32)
     )
 }
 
@@ -4196,8 +4191,8 @@ pub fn validate_complex_component(
             }
             Ok(None)
         }
-        Type::Primitive(Primitive::Fractus) => Ok(Some(crate::FloatFormat::F64)),
-        Type::SizedNumeric(Primitive::Fractus, width) => match width.float_format() {
+        Type::Primitive(Primitive::Float) => Ok(Some(crate::FloatFormat::F64)),
+        Type::SizedNumeric(Primitive::Float, width) => match width.float_format() {
             Some(fmt) if !fmt.is_signed() => Err(ComplexComponentIssue::UnsignedFloat),
             Some(fmt) if fmt.is_exponent_only() => Err(ComplexComponentIssue::ExponentOnlyFloat),
             Some(fmt) => Ok(Some(fmt)),
@@ -4215,7 +4210,7 @@ pub fn validate_complex_component(
 fn is_instans_carrier(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::Primitive(Primitive::Instans) | Type::SizedInstans(_)
+        Type::Primitive(Primitive::Instant) | Type::SizedInstant(_)
     )
 }
 
@@ -4249,7 +4244,7 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
     match ty {
         Type::Array(e)
         | Type::Set(e)
-        | Type::Promissum(e)
+        | Type::Promise(e)
         | Type::Cursor(e)
         | Type::Queue(e)
         | Type::Stack(e)
@@ -4260,9 +4255,9 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
         | Type::Alias(_, e) => type_in_bounds(e),
         Type::Map(k, v)
         | Type::Ledger(k, v)
-        | Type::PromissumFailable(k, v)
+        | Type::PromiseFailable(k, v)
         | Type::AsyncCursor(k, v) => type_in_bounds(k) && type_in_bounds(v),
-        Type::Intervallum(e, step) => type_in_bounds(e) && index_in_bounds(step),
+        Type::Range(e, step) => type_in_bounds(e) && index_in_bounds(step),
         Type::Record(fields) => fields.values().all(type_in_bounds),
         Type::Tuple(elems) => elems.iter().all(type_in_bounds),
         Type::Union(members) | Type::Intersection(members) => members.iter().all(type_in_bounds),
@@ -4271,7 +4266,7 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
                 && args.iter().all(|arg| match arg {
                     AppliedArg::Type(id) => type_in_bounds(id),
                     AppliedArg::Size(id) => index_in_bounds(id),
-                    AppliedArg::Via(_) => true,
+                    AppliedArg::Policy(_) => true,
                 })
         }
         Type::Func(sig) => {
@@ -4287,12 +4282,12 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
                     | TypeParamConstraint::Word
                     | TypeParamConstraint::Page => true,
                     TypeParamConstraint::OneOf(ids) => ids.iter().all(type_in_bounds),
-                    TypeParamConstraint::Implet(refs) => refs
+                    TypeParamConstraint::Implements(refs) => refs
                         .iter()
                         .all(|contract| contract.args.iter().all(type_in_bounds)),
                 })
         }
-        Type::Tensor(e, s) | Type::Vector(e, s) | Type::Matrix(e, s) | Type::Sparsa(e, s) => {
+        Type::Tensor(e, s) | Type::Vector(e, s) | Type::Matrix(e, s) | Type::Sparse(e, s) => {
             type_in_bounds(e) && index_in_bounds(s)
         }
         Type::BoundedArray { element, capacity }
@@ -4301,9 +4296,9 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
             type_in_bounds(element) && index_in_bounds(capacity)
         }
         Type::RangedArray { element, .. } => type_in_bounds(element),
-        Type::BoundedTextus { capacity }
+        Type::BoundedString { capacity }
         | Type::BoundedAscii { capacity }
-        | Type::BoundedOcteti { capacity }
+        | Type::BoundedBytes { capacity }
         | Type::Words { count: capacity }
         | Type::Pages { count: capacity } => index_in_bounds(capacity),
         Type::SymbolicFloat { sign, exp, mant } => {
@@ -4319,7 +4314,7 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
         | Type::WitnessRangedInt { .. }
         | Type::PolicyFloat(_, _)
         | Type::RangedFloat { .. }
-        | Type::SizedInstans(_)
+        | Type::SizedInstant(_)
         | Type::Struct(_)
         | Type::Enum(_)
         | Type::Interface(_)
@@ -4479,11 +4474,11 @@ impl PolicyDomain {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GenericParamSort {
     /// Type parameter (`T`, `U`, …).
-    Typus,
+    Type,
     /// Compile-time size/index parameter (`magnitudo N`).
-    Magnitudo,
+    Size,
     /// Compile-time policy parameter (`via V`).
-    Via,
+    Policy,
 }
 
 /// Declaration-time `=` default of one generic parameter.
@@ -4493,13 +4488,13 @@ pub enum GenericParamSort {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SemanticGenericParamDefault {
     /// Type default, legal on [`GenericParamSort::Typus`] parameters.
-    Typus(TypeId),
+    Type(TypeId),
     /// Natural-literal default, legal on [`GenericParamSort::Magnitudo`]
     /// parameters.
-    Magnitudo(u64),
+    Size(u64),
     /// Bare policy-member default, legal on [`GenericParamSort::Via`]
     /// parameters. Checked against the parameter's domain when it has one.
-    Via(LexSymbol),
+    PolicyName(LexSymbol),
     /// Compiler-owned policy default, carrying the concrete policy or a
     /// forwarded policy parameter. Used by catalog intrinsic rows whose word
     /// vocabulary is fixed by the row.
@@ -4534,7 +4529,7 @@ pub enum TypeParamConstraint {
     /// `T implet C<…> ∩ D<…>`: every witness must nominally declare each
     /// contract with these arguments. Arguments may mention the callable's
     /// own type parameters.
-    Implet(Vec<ContractRef>),
+    Implements(Vec<ContractRef>),
     /// `fractus F`: the argument must be a binary float type.
     Float,
     /// `signatus I`: the argument must be a fixed-width signed integer (`i8`..`i64`).
@@ -4580,9 +4575,9 @@ pub enum GenericBindingSource {
 /// parameters bind a [`GenericPolicyArg`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GenericWitness {
-    Typus(TypeId),
-    Magnitudo(IndexId),
-    Via(GenericPolicyArg),
+    Type(TypeId),
+    Size(IndexId),
+    Policy(GenericPolicyArg),
 }
 
 /// One parameter's resolved binding, in declaration order.
@@ -4626,7 +4621,7 @@ impl ResolvedGenericCall {
             .iter()
             .find(|binding| interner.resolve(binding.name) == parameter)?;
         match binding.witness {
-            GenericWitness::Via(policy) => Some(policy),
+            GenericWitness::Policy(policy) => Some(policy),
             _ => None,
         }
     }
@@ -4703,11 +4698,11 @@ pub struct InferVar(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MarkerFamily {
     /// The wrapping-word family (`modulus<W>`).
-    Modulus,
+    Wrapping,
     /// The saturating family (`saturatus<W>`).
-    Saturatus,
+    Saturating,
     /// The time-precision family (`instans<N>`).
-    Instans,
+    Instant,
 }
 
 #[cfg(test)]

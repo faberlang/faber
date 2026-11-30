@@ -158,9 +158,9 @@ impl FunctionBuilder<'_> {
         };
         let accumulator_ty = MirType::semantic(*result_element);
         let term_ty = scan_term_type(body)?;
-        let integer = MirType::semantic(self.types.primitive(Primitive::Numerus));
-        let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
-        let vacuum = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+        let integer = MirType::semantic(self.types.primitive(Primitive::Int));
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let vacuum = MirType::semantic(self.types.primitive(Primitive::Void));
         let dimensions = i64s_from_literal_index(shape, self.types);
         let value = self.lower_expr_value(source)?;
         let source = self.materialize_operand_place(value, MirType::semantic(source_ty), span);
@@ -470,7 +470,7 @@ impl FunctionBuilder<'_> {
     /// Empty input produces an empty array, not an absent operand. `None` means the required array
     /// type was unavailable and `require_array` recorded an error; this does not intern new types.
     fn scan_index_list(&mut self, values: Vec<MirOperand>, span: Span) -> Option<MirOperand> {
-        let integer = self.types.primitive(Primitive::Numerus);
+        let integer = self.types.primitive(Primitive::Int);
         let ty = MirType::semantic(self.require_array(integer, span, "scan tensor coordinates")?);
         Some(self.construct_temp(
             MirAggregateKind::Array,
@@ -487,8 +487,8 @@ impl FunctionBuilder<'_> {
     /// substitutes identities for product/all and handles extrema through `seen`.
     fn scan_zero(&self, ty: MirType) -> MirConstant {
         match self.normalized_type(ty.semantic_id()) {
-            Type::Primitive(Primitive::Bivalens) => MirConstant::Bool(false),
-            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => MirConstant::Float(0.0),
+            Type::Primitive(Primitive::Bool) => MirConstant::Bool(false),
+            Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => MirConstant::Float(0.0),
             _ => MirConstant::Int(0),
         }
     }

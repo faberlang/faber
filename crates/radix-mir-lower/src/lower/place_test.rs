@@ -14,7 +14,7 @@ fn inferred_kernel_role_alone_does_not_enable_slice_alias_lowering() {
 #[test]
 fn only_checker_recorded_access_ids_lower_to_proven_indexes() {
     let mut types = TypeTable::new();
-    let int_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let int_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let index_def = DefId(17);
     let mut builder = FunctionBuilder::new(&types);
     let index_local = builder.add_test_binding(index_def, MirType::semantic(int_ty), false);
@@ -42,8 +42,8 @@ fn only_checker_recorded_access_ids_lower_to_proven_indexes() {
 #[test]
 fn host_kernel_tensor_view_index_list_lowers_to_its_scalar_coordinate() {
     let mut types = TypeTable::new();
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let vector_width = types.intern_index(IndexExpr::Literal(4));
     let vector_ty = types.intern(Type::Vector(f32_ty, vector_width));
     let tensor_shape = types.intern_index(IndexExpr::Literal(5));
@@ -82,8 +82,8 @@ fn host_kernel_tensor_view_index_list_lowers_to_its_scalar_coordinate() {
 #[test]
 fn a_proven_tensor_coordinate_list_lowers_to_a_proven_index_projection() {
     let mut types = TypeTable::new();
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let row_extent = types.intern_index(IndexExpr::Literal(8));
     let one = types.intern_index(IndexExpr::Literal(1));
     let shape = types.intern_index(IndexExpr::Tuple(vec![row_extent, one]));
@@ -126,8 +126,8 @@ fn a_proven_tensor_coordinate_list_lowers_to_a_proven_index_projection() {
 #[test]
 fn an_unproven_tensor_coordinate_list_lowers_to_a_checked_index_projection() {
     let mut types = TypeTable::new();
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let row_extent = types.intern_index(IndexExpr::Literal(8));
     let one = types.intern_index(IndexExpr::Literal(1));
     let shape = types.intern_index(IndexExpr::Tuple(vec![row_extent, one]));
@@ -178,8 +178,8 @@ fn literal_range_enumeration_stops_on_overflow_and_keeps_inclusive_endpoint() {
 #[test]
 fn kernel_slice_with_a_zero_step_is_refused_by_name() {
     let mut types = TypeTable::new();
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape = types.intern_index(IndexExpr::Literal(4));
     let tensor_ty = types.tensor_with_shape(f32_ty, shape);
     let span = Span::default();
@@ -234,8 +234,8 @@ fn kernel_slice_with_a_zero_step_is_refused_by_name() {
 #[test]
 fn kernel_slice_without_a_matching_outer_coordinate_is_refused_by_name() {
     let mut types = TypeTable::new();
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape = types.intern_index(IndexExpr::Literal(4));
     let tensor_ty = types.tensor_with_shape(f32_ty, shape);
     let span = Span::default();
@@ -287,7 +287,7 @@ fn kernel_slice_without_a_matching_outer_coordinate_is_refused_by_name() {
 #[test]
 fn kernel_slice_on_a_non_tensor_base_is_refused_by_name() {
     let mut types = TypeTable::new();
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let span = Span::default();
     let base = HirExpression { id: HirId(1), kind: HirExpressionKind::Path(DefId(21)), ty: Some(i32_ty), span };
     let inner = HirExpression { id: HirId(2), kind: HirExpressionKind::Array(Vec::new()), ty: None, span };
@@ -310,8 +310,8 @@ fn kernel_slice_on_a_non_tensor_base_is_refused_by_name() {
 #[test]
 fn kernel_slice_with_a_non_literal_start_is_refused_by_name() {
     let mut types = TypeTable::new();
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape = types.intern_index(IndexExpr::Literal(4));
     let tensor_ty = types.tensor_with_shape(f32_ty, shape);
     let span = Span::default();
@@ -357,8 +357,8 @@ fn kernel_slice_with_a_non_literal_start_is_refused_by_name() {
 #[test]
 fn fragment_body_range_slice_is_refused_instead_of_becoming_an_alias() {
     let mut types = TypeTable::new();
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape = types.intern_index(IndexExpr::Literal(8));
     let tensor_ty = types.tensor_with_shape(f32_ty, shape);
     let span = Span::default();

@@ -208,7 +208,7 @@ impl TypeChecker<'_> {
 
         if matches!(
             self.types.get(resolved),
-            Type::Primitive(Primitive::Ignotum)
+            Type::Primitive(Primitive::Unknown)
         ) {
             if self.reject_explicit_type_args_on_dynamic_callee(
                 explicit_type_args,
@@ -219,7 +219,7 @@ impl TypeChecker<'_> {
                 return Some(self.error_type);
             }
             self.typecheck_call_arg_exprs(args);
-            return Some(self.types.primitive(Primitive::Ignotum));
+            return Some(self.types.primitive(Primitive::Unknown));
         }
 
         None
@@ -999,7 +999,7 @@ impl TypeChecker<'_> {
         expected: Option<TypeId>,
     ) -> Option<TypeId> {
         let expected = self.resolve_inferred_type(expected?);
-        let Type::SizedNumeric(Primitive::Fractus, width) = *self.types.get(expected) else {
+        let Type::SizedNumeric(Primitive::Float, width) = *self.types.get(expected) else {
             return None;
         };
         if width.is_decimal() || !self.is_unsized_float_literal_chain(receiver) {
@@ -1019,7 +1019,7 @@ impl TypeChecker<'_> {
                 self.is_unsized_float_literal_chain(inner)
                     && super::intrinsics::is_float_same_as_receiver_method(self, *name, args.len())
             }
-            _ => super::ops::numeric_literal_family(expr) == Some(Primitive::Fractus),
+            _ => super::ops::numeric_literal_family(expr) == Some(Primitive::Float),
         }
     }
 
@@ -1433,7 +1433,7 @@ impl TypeChecker<'_> {
         let resolved_receiver_ty = self.resolve_inferred_type(receiver_ty);
         if matches!(
             self.types.get(resolved_receiver_ty),
-            Type::Primitive(Primitive::Ignotum)
+            Type::Primitive(Primitive::Unknown)
         ) {
             if self.reject_explicit_type_args_on_dynamic_callee(
                 explicit_type_args,
@@ -1444,7 +1444,7 @@ impl TypeChecker<'_> {
                 return self.error_type;
             }
             self.typecheck_call_arg_exprs(args);
-            return self.types.primitive(Primitive::Ignotum);
+            return self.types.primitive(Primitive::Unknown);
         }
 
         if self.interface_def_from_type(receiver_ty).is_some() {
@@ -1533,13 +1533,13 @@ impl TypeChecker<'_> {
         let payload_ty =
             self.check_instantiated_call(&sig, explicit_type_args, &mut bind_args, span, None);
         let view_def = match entry.return_kind {
-            radix_intrinsics::NamespaceReturnKind::SermoTuus => {
+            radix_intrinsics::NamespaceReturnKind::ReceiveView => {
                 crate::builtins::frame_types::tuus_def_id(self.resolver)
             }
-            radix_intrinsics::NamespaceReturnKind::SermoMeus => {
+            radix_intrinsics::NamespaceReturnKind::SendView => {
                 crate::builtins::frame_types::meus_def_id(self.resolver)
             }
-            radix_intrinsics::NamespaceReturnKind::GenericTypus => return None,
+            radix_intrinsics::NamespaceReturnKind::GenericType => return None,
         };
         let Some(view_def) = view_def else {
             self.missing_type_annotation("directional_view_type_not_registered", span);
@@ -1579,9 +1579,9 @@ impl TypeChecker<'_> {
         }
 
         let status_ty = crate::builtins::frame_types::status_type_id(self.types, self.resolver)
-            .unwrap_or_else(|| self.types.primitive(Primitive::Ignotum));
-        let vacuum_ty = self.types.primitive(Primitive::Vacuum);
-        let nihil = self.types.primitive(Primitive::Nihil);
+            .unwrap_or_else(|| self.types.primitive(Primitive::Unknown));
+        let vacuum_ty = self.types.primitive(Primitive::Void);
+        let nihil = self.types.primitive(Primitive::None);
 
         match (
             view_kind,
@@ -1773,8 +1773,8 @@ impl TypeChecker<'_> {
             return false;
         };
         let view = match view {
-            DirectionalViewKind::Meus => radix_intrinsics::SermoViewKind::Meus,
-            DirectionalViewKind::Tuus => radix_intrinsics::SermoViewKind::Tuus,
+            DirectionalViewKind::Meus => radix_intrinsics::SermoViewKind::Send,
+            DirectionalViewKind::Tuus => radix_intrinsics::SermoViewKind::Receive,
         };
         let spelling = interner.resolve(*name);
         if let Some(canonical) = pack.sermo_view_method_canonical(view, spelling)
@@ -1803,9 +1803,11 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
         let view = match return_kind {
-            radix_intrinsics::NamespaceReturnKind::SermoTuus => super::sermo_route::SermoView::Tuus,
-            radix_intrinsics::NamespaceReturnKind::SermoMeus => super::sermo_route::SermoView::Meus,
-            radix_intrinsics::NamespaceReturnKind::GenericTypus => return None,
+            radix_intrinsics::NamespaceReturnKind::ReceiveView => {
+                super::sermo_route::SermoView::Tuus
+            }
+            radix_intrinsics::NamespaceReturnKind::SendView => super::sermo_route::SermoView::Meus,
+            radix_intrinsics::NamespaceReturnKind::GenericType => return None,
         };
         let payload = self.typed_sermo_view_payload(receiver_ty, view, explicit_type_args, span)?;
         if payload == self.error_type {
@@ -2071,8 +2073,7 @@ impl TypeChecker<'_> {
         }
         // Builtin registration attaches a function signature. Retain a scalar fallback
         // for recovery if that metadata cannot be recovered, rather than stopping checking.
-        self.types
-            .sized_numeric(Primitive::Numerus, NumericWidth::U32)
+        self.types.sized_numeric(Primitive::Int, NumericWidth::U32)
     }
 
     /// Check a call to a directly declared function with symbol-keyed contextual checks.
@@ -2741,7 +2742,7 @@ impl TypeChecker<'_> {
         if resolved == self.error_type
             || matches!(
                 self.types.get(resolved),
-                Type::Primitive(Primitive::Ignotum)
+                Type::Primitive(Primitive::Unknown)
             )
         {
             self.check_expr(value);
@@ -2845,7 +2846,7 @@ impl TypeChecker<'_> {
         if resolved == self.error_type
             || matches!(
                 self.types.get(resolved),
-                Type::Primitive(Primitive::Ignotum)
+                Type::Primitive(Primitive::Unknown)
             )
         {
             self.check_expr(item);
@@ -3202,7 +3203,7 @@ impl TypeChecker<'_> {
         args.iter()
             .map(|arg| match arg {
                 radix_types::AppliedArg::Type(id) => Some(*id),
-                radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
+                radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => None,
             })
             .collect()
     }

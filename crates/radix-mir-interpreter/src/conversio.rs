@@ -186,7 +186,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     ) -> Result<Value, RunnerError> {
         let target_ty = self.resolve_conversion_target(target_ty);
         let target = self.types.get(target_ty).clone();
-        if self.is_dynamic_source(source_ty) && !matches!(target, Type::Primitive(Primitive::Valor))
+        if self.is_dynamic_source(source_ty) && !matches!(target, Type::Primitive(Primitive::Value))
         {
             // A `valor`/`ignotum` source extracts dynamically with the
             // `valor` field policy. The stricter JSON missing-field policy is
@@ -227,7 +227,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             return converted;
         }
         // Text codecs consume code units, not the decimal display of list elements.
-        if matches!(target, Type::Primitive(Primitive::Textus))
+        if matches!(target, Type::Primitive(Primitive::String))
             && let Some(width) = self.bits_text_width(source_ty)
         {
             return self.convert_bits_list_to_textus(&value, width, recovery, span);
@@ -244,8 +244,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             Value::Array(cell)
                 if matches!(
                     target,
-                    Type::Primitive(Primitive::Numerus | Primitive::Fractus | Primitive::Ascii)
-                        | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+                    Type::Primitive(Primitive::Int | Primitive::Float | Primitive::Ascii)
+                        | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
                 ) && self.is_bytes_list_type(source_ty) =>
             {
                 cell.borrow()
@@ -269,19 +269,18 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             return Ok(octeti_into_bits_list(bytes));
         }
         match &target {
-            Type::Primitive(Primitive::Textus) => {
+            Type::Primitive(Primitive::String) => {
                 self.convert_to_textus(value, source_ty, recovery, span)
             }
-            Type::Primitive(Primitive::Vacuum) => self.convert_to_vacuum(value, span),
-            Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
+            Type::Primitive(Primitive::Void) => self.convert_to_vacuum(value, span),
+            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => {
                 // The declared width controls range checks; the shared i64 carrier alone
                 // cannot distinguish a narrow slot. Unsized integer uses i64.
                 // Character carriers need digit/code-point conversion, not string parsing.
                 // Multi-letter ASCII remains a string and takes the whole-string parse row.
                 if matches!(
                     self.types.get(source_ty),
-                    Type::Primitive(Primitive::Littera | Primitive::Ascii)
-                        | Type::BoundedAscii { .. }
+                    Type::Primitive(Primitive::Char | Primitive::Ascii) | Type::BoundedAscii { .. }
                 ) && let Some(ch) = littera::littera_value(&value)
                 {
                     return self.convert_littera_to_numerus(ch, params, recovery, span);
@@ -313,15 +312,15 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 recovery,
                 span,
             ),
-            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
+            Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => {
                 let width = match &target {
                     Type::SizedNumeric(_, width) => *width,
                     _ => NumericWidth::F64,
                 };
                 self.convert_to_fractus_from(value, source_ty, params, width, recovery, span)
             }
-            Type::Primitive(Primitive::Bivalens) => self.convert_to_bivalens(value, recovery, span),
-            Type::Primitive(Primitive::Octeti) => {
+            Type::Primitive(Primitive::Bool) => self.convert_to_bivalens(value, recovery, span),
+            Type::Primitive(Primitive::Bytes) => {
                 self.convert_to_octeti_from(value, source_ty, params, span)
             }
             // `uN ↦ bN` and `bN ↦ bN` at one width keep the pattern (the
@@ -335,7 +334,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 )),
             },
             Type::Primitive(Primitive::Ascii) => self.convert_to_ascii(value, recovery, span),
-            Type::Primitive(Primitive::Littera) => {
+            Type::Primitive(Primitive::Char) => {
                 self.convert_to_littera(value, params, recovery, span)
             }
             Type::BoundedAscii { capacity } => {
@@ -350,10 +349,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     ))
                 }
             }
-            Type::BoundedTextus { capacity } => {
+            Type::BoundedString { capacity } => {
                 self.convert_to_bounded_textus(value, *capacity, recovery, span)
             }
-            Type::BoundedOcteti { capacity } => {
+            Type::BoundedBytes { capacity } => {
                 if matches!(value, Value::Int(_) | Value::UInt(_) | Value::Float(_)) {
                     self.convert_scalar_to_bounded_octeti(value, source_ty, *capacity, params, span)
                 } else {
@@ -362,8 +361,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
             Type::Primitive(Primitive::Regex) => self.convert_to_regex(value, recovery, span),
             Type::Primitive(Primitive::Json) => self.convert_to_json(value, recovery, span),
-            Type::Primitive(Primitive::Valor) => self.convert_to_valor(value, source_ty, span),
-            Type::Primitive(Primitive::Instans) | Type::SizedInstans(_) => {
+            Type::Primitive(Primitive::Value) => self.convert_to_valor(value, source_ty, span),
+            Type::Primitive(Primitive::Instant) | Type::SizedInstant(_) => {
                 self.convert_to_instans(value, &target, recovery, span)
             }
             Type::Array(element) => {
@@ -388,7 +387,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             Type::Queue(element) | Type::Stack(element) => {
                 self.convert_to_queue_stack(value, source_ty, *element, struct_defaults, span)
             }
-            Type::Cursor(_) | Type::Tensor(_, _) | Type::Sparsa(_, _) => match value {
+            Type::Cursor(_) | Type::Tensor(_, _) | Type::Sparse(_, _) => match value {
                 // `octeti ↦ tensor<E, [shape]> via le|be`: faithful bulk
                 // reinterpretation; the `via` hint rides in `params`.
                 Value::Octeti(bytes) if matches!(target, Type::Tensor(_, _)) => {
@@ -573,20 +572,20 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     fn reinterpret_bits(&self, value: &Value, source_ty: TypeId, target: &Type) -> Option<Value> {
         let source = self.types.get(self.resolve_conversion_target(source_ty));
         match (source, target) {
-            (Type::Bits(width), Type::SizedNumeric(Primitive::Numerus, signed))
+            (Type::Bits(width), Type::SizedNumeric(Primitive::Int, signed))
                 if is_signed_width(*signed) =>
             {
                 let pattern = bits_pattern(value)?;
                 let shift = 64 - width.bits();
                 Some(Value::Int((pattern << shift).cast_signed() >> shift))
             }
-            (Type::Bits(width), Type::SizedNumeric(Primitive::Fractus, float)) => {
+            (Type::Bits(width), Type::SizedNumeric(Primitive::Float, float)) => {
                 float_from_pattern(bits_pattern(value)?, *width, *float)
             }
-            (Type::Bits(width), Type::Primitive(Primitive::Fractus)) => {
+            (Type::Bits(width), Type::Primitive(Primitive::Float)) => {
                 float_from_pattern(bits_pattern(value)?, *width, NumericWidth::F64)
             }
-            (Type::SizedNumeric(Primitive::Numerus, signed), Type::Bits(width))
+            (Type::SizedNumeric(Primitive::Int, signed), Type::Bits(width))
                 if is_signed_width(*signed) =>
             {
                 let Value::Int(v) = value else { return None };
@@ -597,10 +596,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 };
                 Some(Value::UInt(v.cast_unsigned() & mask))
             }
-            (Type::SizedNumeric(Primitive::Fractus, float), Type::Bits(width)) => {
+            (Type::SizedNumeric(Primitive::Float, float), Type::Bits(width)) => {
                 pattern_from_float(value, *float, *width)
             }
-            (Type::Primitive(Primitive::Fractus), Type::Bits(width)) => {
+            (Type::Primitive(Primitive::Float), Type::Bits(width)) => {
                 pattern_from_float(value, NumericWidth::F64, *width)
             }
             _ => None,
@@ -622,7 +621,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     fn is_dynamic_source(&self, source_ty: TypeId) -> bool {
         matches!(
             self.types.get(source_ty),
-            Type::Primitive(Primitive::Valor | Primitive::Ignotum)
+            Type::Primitive(Primitive::Value | Primitive::Unknown)
         )
     }
 
@@ -772,18 +771,14 @@ fn pattern_from_float(value: &Value, float: NumericWidth, width: BitsWidth) -> O
 /// Collapse dynamic-extraction details into the target-family message used by outer recovery.
 fn dynamic_conversion_error(target: &Type) -> String {
     let label = match target {
-        Type::Primitive(Primitive::Textus) => "textus",
-        Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
-            "numerus"
-        }
-        Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
-            "fractus"
-        }
-        Type::Primitive(Primitive::Bivalens) => "bivalens",
+        Type::Primitive(Primitive::String) => "textus",
+        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => "numerus",
+        Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => "fractus",
+        Type::Primitive(Primitive::Bool) => "bivalens",
         Type::Primitive(Primitive::Ascii) => "ascii",
-        Type::Primitive(Primitive::Octeti) => "list<b8>",
+        Type::Primitive(Primitive::Bytes) => "list<b8>",
         Type::Primitive(Primitive::Json) => "json",
-        Type::Primitive(Primitive::Instans) | Type::SizedInstans(_) => "instans",
+        Type::Primitive(Primitive::Instant) | Type::SizedInstant(_) => "instans",
         Type::Array(_) => "lista",
         Type::Map(_, _) => "tabula",
         Type::Struct(_) => "genus",
@@ -796,9 +791,9 @@ fn dynamic_conversion_error(target: &Type) -> String {
 /// Translate sized instant precision; unsized instants and other inputs default to seconds.
 fn instans_precision(target: &Type) -> InstansPraecisio {
     match target {
-        Type::SizedInstans(InstansPrecision::Millis) => InstansPraecisio::Millisecunda,
-        Type::SizedInstans(InstansPrecision::Micros) => InstansPraecisio::Microsecunda,
-        Type::SizedInstans(InstansPrecision::Nanos) => InstansPraecisio::Nanosecunda,
+        Type::SizedInstant(InstansPrecision::Millis) => InstansPraecisio::Millisecunda,
+        Type::SizedInstant(InstansPrecision::Micros) => InstansPraecisio::Microsecunda,
+        Type::SizedInstant(InstansPrecision::Nanos) => InstansPraecisio::Nanosecunda,
         _ => InstansPraecisio::Secunda,
     }
 }

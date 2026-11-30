@@ -116,7 +116,7 @@ const NAME_LAST: Symbol = Symbol(62);
 fn int_to_enum_skips_suppressed_duplicates_and_joins_through_one_result_temp() {
     let mut types = TypeTable::new();
     let enum_ty = types.intern(Type::Enum(ORDO));
-    let int_ty = types.primitive(Primitive::Numerus);
+    let int_ty = types.primitive(Primitive::Int);
     let mut builder = route_builder(&types, &[(FIRST, ORDO), (LAST, ORDO), (RECOVERY_VARIANT, ORDO)]);
     let source = typed_shell(HirId(1), int_ty, HirExpressionKind::Literal(HirLiteral::Int(3)));
     let route = HirConversioRoute::Ordo {
@@ -161,8 +161,8 @@ fn int_to_enum_skips_suppressed_duplicates_and_joins_through_one_result_temp() {
 fn int_to_enum_miss_routes_the_payload_through_the_declared_error_channel() {
     let mut types = TypeTable::new();
     let enum_ty = types.intern(Type::Enum(ORDO));
-    let int_ty = types.primitive(Primitive::Numerus);
-    let text_ty = types.primitive(Primitive::Textus);
+    let int_ty = types.primitive(Primitive::Int);
+    let text_ty = types.primitive(Primitive::String);
     let mut builder = route_builder(&types, &[]);
     builder.signature.error_ty = Some(MirType::semantic(text_ty));
     let source = typed_shell(HirId(1), int_ty, HirExpressionKind::Literal(HirLiteral::Int(9)));
@@ -196,9 +196,9 @@ fn int_to_enum_miss_routes_the_payload_through_the_declared_error_channel() {
 #[test]
 fn explicit_conversion_inside_a_trap_uses_the_checker_selected_thrown_type() {
     let mut types = TypeTable::new();
-    let source_ty = types.primitive(Primitive::Numerus);
-    let target_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8));
-    let error_ty = types.primitive(Primitive::Textus);
+    let source_ty = types.primitive(Primitive::Int);
+    let target_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I8));
+    let error_ty = types.primitive(Primitive::String);
     let trapped_def = DefId(80);
     let trapped_base = types.intern(Type::Enum(trapped_def));
     let trapped_ty = types.intern(Type::Applied(
@@ -276,12 +276,12 @@ fn explicit_conversion_inside_a_trap_uses_the_checker_selected_thrown_type() {
 #[test]
 fn tensor_conversion_inside_a_trap_uses_the_checker_selected_thrown_type() {
     let mut types = TypeTable::new();
-    let source_element = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::I16));
-    let target_element = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8));
+    let source_element = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I16));
+    let target_element = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I8));
     let shape = types.intern_index(IndexExpr::Literal(2));
     let source_ty = types.intern(Type::Tensor(source_element, shape));
     let target_ty = types.intern(Type::Tensor(target_element, shape));
-    let error_ty = types.primitive(Primitive::Textus);
+    let error_ty = types.primitive(Primitive::String);
     let trapped_def = DefId(80);
     let trapped_base = types.intern(Type::Enum(trapped_def));
     let trapped_ty = types.intern(Type::Applied(
@@ -364,7 +364,7 @@ fn tensor_conversion_inside_a_trap_uses_the_checker_selected_thrown_type() {
 fn int_to_enum_miss_without_recovery_or_channel_emits_a_runtime_panic() {
     let mut types = TypeTable::new();
     let enum_ty = types.intern(Type::Enum(ORDO));
-    let int_ty = types.primitive(Primitive::Numerus);
+    let int_ty = types.primitive(Primitive::Int);
     let mut builder = route_builder(&types, &[]);
     let source = typed_shell(HirId(1), int_ty, HirExpressionKind::Literal(HirLiteral::Int(9)));
     let route = HirConversioRoute::Ordo {
@@ -404,8 +404,8 @@ fn int_to_enum_miss_without_recovery_or_channel_emits_a_runtime_panic() {
 fn int_to_enum_miss_inside_a_handler_stores_the_payload_and_jumps_to_the_error_block() {
     let mut types = TypeTable::new();
     let enum_ty = types.intern(Type::Enum(ORDO));
-    let int_ty = types.primitive(Primitive::Numerus);
-    let text_ty = types.primitive(Primitive::Textus);
+    let int_ty = types.primitive(Primitive::Int);
+    let text_ty = types.primitive(Primitive::String);
     let mut builder = route_builder(&types, &[]);
     let error_place = MirPlace::temp(builder.push_temp(MirType::semantic(text_ty), Span::default()));
     let error_block = builder.fresh_block(Span::default());
@@ -440,7 +440,7 @@ fn int_to_enum_miss_inside_a_handler_stores_the_payload_and_jumps_to_the_error_b
 #[test]
 fn text_failure_routes_to_the_innermost_trap_and_stores_the_raw_payload() {
     let types = TypeTable::new();
-    let text_ty = types.primitive(Primitive::Textus);
+    let text_ty = types.primitive(Primitive::String);
     let mut builder = route_builder(&types, &[]);
     let destination = MirPlace::temp(builder.push_temp(MirType::semantic(text_ty), Span::default()));
     let join_block = builder.fresh_block(Span::default());
@@ -480,7 +480,7 @@ fn text_failure_routes_to_the_innermost_trap_and_stores_the_raw_payload() {
 fn enum_to_string_probes_unit_variants_and_writes_member_names() {
     let mut types = TypeTable::new();
     let enum_ty = types.intern(Type::Enum(ORDO));
-    let text_ty = types.primitive(Primitive::Textus);
+    let text_ty = types.primitive(Primitive::String);
     let mut builder = route_builder(&types, &[(FIRST, ORDO), (LAST, ORDO)]);
     let source = typed_shell(HirId(1), enum_ty, HirExpressionKind::Path(FIRST));
     let route = HirConversioRoute::Ordo {
@@ -522,7 +522,7 @@ fn enum_to_string_probes_unit_variants_and_writes_member_names() {
 fn enum_to_int_writes_each_declared_discriminant() {
     let mut types = TypeTable::new();
     let enum_ty = types.intern(Type::Enum(ORDO));
-    let int_ty = types.primitive(Primitive::Numerus);
+    let int_ty = types.primitive(Primitive::Int);
     let mut builder = route_builder(&types, &[(FIRST, ORDO), (LAST, ORDO)]);
     let source = typed_shell(HirId(1), enum_ty, HirExpressionKind::Path(FIRST));
     let route = HirConversioRoute::Ordo {
@@ -565,7 +565,7 @@ fn enum_to_int_writes_each_declared_discriminant() {
 fn enum_to_int_with_a_missing_discriminant_stops_lowering_without_a_diagnostic() {
     let mut types = TypeTable::new();
     let enum_ty = types.intern(Type::Enum(ORDO));
-    let int_ty = types.primitive(Primitive::Numerus);
+    let int_ty = types.primitive(Primitive::Int);
     let mut builder = route_builder(&types, &[(FIRST, ORDO)]);
     let source = typed_shell(HirId(1), enum_ty, HirExpressionKind::Path(FIRST));
     let route =
@@ -588,8 +588,8 @@ fn enum_to_int_with_a_missing_discriminant_stops_lowering_without_a_diagnostic()
 #[test]
 fn union_handler_rejects_text_failure_before_writing_member() {
     let mut types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
-    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::String);
+    let number = types.primitive(Primitive::Int);
     let union = types.intern(Type::Union(vec![text, number]));
     let mut builder = route_builder(&types, &[]);
     let span = Span::default();
@@ -619,9 +619,9 @@ fn union_handler_rejects_text_failure_before_writing_member() {
 #[test]
 fn union_handler_call_refuses_member_but_preserves_union_payload() {
     let mut types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
-    let number = types.primitive(Primitive::Numerus);
-    let unit = types.primitive(Primitive::Vacuum);
+    let text = types.primitive(Primitive::String);
+    let number = types.primitive(Primitive::Int);
+    let unit = types.primitive(Primitive::Void);
     let union = types.intern(Type::Union(vec![text, number]));
     for (error_ty, accepted) in [(text, false), (union, true)] {
         let mut builder = route_builder(&types, &[]);

@@ -128,8 +128,8 @@ impl TypeChecker<'_> {
                 let lhs_ty = self.widen_narrow_integer_member(lhs, lhs_ty, key);
                 self.unify_assign_issue(lhs_ty, key, lhs_span, MEMBERSHIP_OPERAND_TYPE_MISMATCH);
             }
-            Type::Primitive(Primitive::Textus | Primitive::Ascii)
-            | Type::BoundedTextus { .. }
+            Type::Primitive(Primitive::String | Primitive::Ascii)
+            | Type::BoundedString { .. }
             | Type::BoundedAscii { .. } => {
                 // Text containment uses a method, not collection membership.
                 self.reject_membership_operand(MEMBERSHIP_OVER_TEXT, rhs_ty, rhs_span);
@@ -172,8 +172,8 @@ impl TypeChecker<'_> {
         let (Some(mw), Some(sw)) = (member_shape.width, slot_shape.width) else {
             return lhs_ty;
         };
-        if member_shape.prim != Primitive::Numerus
-            || slot_shape.prim != Primitive::Numerus
+        if member_shape.prim != Primitive::Int
+            || slot_shape.prim != Primitive::Int
             || member_shape.family != slot_shape.family
             || mw == sw
             || !NumericWidth::is_widening_assignable(mw, sw)

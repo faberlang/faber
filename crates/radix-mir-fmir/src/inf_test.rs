@@ -21,7 +21,7 @@ const TWO_64: &str = "18446744073709551616";
 
 fn image_returning(constants: &[MirConstant]) -> (FmirBinaryImageFile, radix_types::TypeId) {
     let mut types = TypeTable::new();
-    let inf = types.sized_numeric(Primitive::Numerus, NumericWidth::Inf);
+    let inf = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
     let mut program = MirProgram::new();
     for (index, constant) in constants.iter().enumerate() {
         program.functions.push(MirFunction {
@@ -116,7 +116,7 @@ fn an_inf_constant_round_trips_through_the_binary_image() {
     let table = TypeTable::from_snapshot(decoded.types.table).expect("snapshot");
     assert_eq!(
         *table.get(inf),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::Inf)
     );
 }
 

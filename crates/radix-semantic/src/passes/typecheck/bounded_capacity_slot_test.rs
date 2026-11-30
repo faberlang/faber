@@ -37,8 +37,8 @@ fn resolve_alias(source: &str) -> (TypeTable, crate::TypeId) {
 fn interned_capacity_is_infer(types: &TypeTable, ty: crate::TypeId) -> bool {
     match types.get(ty) {
         Type::BoundedAscii { capacity }
-        | Type::BoundedTextus { capacity }
-        | Type::BoundedOcteti { capacity } => {
+        | Type::BoundedString { capacity }
+        | Type::BoundedBytes { capacity } => {
             matches!(types.get_index(*capacity), IndexExpr::Infer(_))
         }
         Type::BoundedArray { capacity, .. } => {
@@ -112,7 +112,7 @@ fn harness_twins_unify_same_family() {
         checker.errors
     );
     let cap = match checker.types.get(unified) {
-        Type::BoundedTextus { capacity } => *capacity,
+        Type::BoundedString { capacity } => *capacity,
         other => panic!("expected BoundedTextus, got {other:?}"),
     };
     let resolved = checker.resolve_index(cap);

@@ -8,7 +8,7 @@ fn size_params(names: &[radix_lexer::Symbol]) -> Vec<radix_types::GenericParamDe
         .map(|name| radix_types::GenericParamDescriptor {
             domain: None,
             name: *name,
-            sort: radix_types::GenericParamSort::Magnitudo,
+            sort: radix_types::GenericParamSort::Size,
             constraint: radix_types::TypeParamConstraint::Any,
             default: None,
         })

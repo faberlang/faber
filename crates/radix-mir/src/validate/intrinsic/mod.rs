@@ -201,7 +201,7 @@ impl Validator<'_, '_> {
         self.require_arg_count(call.args.len(), 1, span, "diagnostic runtime call");
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Vacuum),
+            self.primitive(Primitive::Void),
             span,
             "diagnostic runtime call does not return vacuum",
         );
@@ -223,21 +223,21 @@ impl Validator<'_, '_> {
         {
             self.require_exact(
                 cond_ty,
-                self.primitive(Primitive::Bivalens),
+                self.primitive(Primitive::Bool),
                 span,
                 "assert runtime condition is not bivalens",
             );
         }
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Vacuum),
+            self.primitive(Primitive::Void),
             span,
             "assert runtime call does not return vacuum",
         );
     }
 
     fn validate_format_string_call(&mut self, call: &MirRuntimeCall, span: Span) {
-        let expected = self.primitive(Primitive::Textus);
+        let expected = self.primitive(Primitive::String);
         if call.return_ty.semantic_id() != expected.semantic_id() {
             // Unlike the fallback message-derived identities, this intrinsic contract
             // keeps a fixed issue so callers can distinguish a bad format result from
@@ -256,7 +256,7 @@ impl Validator<'_, '_> {
         }
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Textus),
+            self.primitive(Primitive::String),
             span,
             "format_value runtime call does not return textus",
         );
@@ -274,14 +274,14 @@ impl Validator<'_, '_> {
         {
             self.require_exact(
                 receiver_ty,
-                self.primitive(Primitive::Littera),
+                self.primitive(Primitive::Char),
                 span,
                 "character classification receiver is not littera",
             );
         }
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Bivalens),
+            self.primitive(Primitive::Bool),
             span,
             "character classification result is not bivalens",
         );
@@ -291,7 +291,7 @@ impl Validator<'_, '_> {
         self.require_arg_count(call.args.len(), 1, span, "panic runtime call");
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Numquam),
+            self.primitive(Primitive::Never),
             span,
             "panic runtime call does not return numquam",
         );
@@ -301,7 +301,7 @@ impl Validator<'_, '_> {
         self.require_arg_count(call.args.len(), 0, span, "eligibility scope marker");
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Vacuum),
+            self.primitive(Primitive::Void),
             span,
             "eligibility scope marker must return unit",
         );
@@ -341,7 +341,7 @@ impl Validator<'_, '_> {
         // unwraps a promise before comparing it with the call's result type.
         let awaited = if scope.function.is_generator {
             arg_ty
-        } else if let Type::Promissum(inner) = self.type_kind(arg_ty) {
+        } else if let Type::Promise(inner) = self.type_kind(arg_ty) {
             MirType::semantic(*inner)
         } else {
             self.error(span, "cede argument is not promissum");
@@ -392,7 +392,7 @@ impl Validator<'_, '_> {
         match self.type_kind(call.return_ty) {
             Type::Option(inner) => self.require_exact(
                 MirType::semantic(*inner),
-                self.primitive(Primitive::Textus),
+                self.primitive(Primitive::String),
                 span,
                 return_message,
             ),
@@ -405,7 +405,7 @@ impl Validator<'_, '_> {
         self.validate_mir_type(op.ty, span);
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Bivalens),
+            self.primitive(Primitive::Bool),
             span,
             "type_check runtime call does not return bivalens",
         );

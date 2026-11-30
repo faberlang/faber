@@ -417,7 +417,7 @@ impl TypeChecker<'_> {
         let shape_symbols = if solve_shape_params {
             sig.type_params
                 .iter()
-                .filter(|param| param.sort == GenericParamSort::Magnitudo)
+                .filter(|param| param.sort == GenericParamSort::Size)
                 .map(|param| param.name)
                 .collect()
         } else {
@@ -543,9 +543,9 @@ impl TypeChecker<'_> {
             // the caller's concrete runtime source.
             for binding in &mut bindings {
                 if runtime_size_symbols.contains(&binding.name)
-                    && let GenericWitness::Magnitudo(_) = binding.witness
+                    && let GenericWitness::Size(_) = binding.witness
                 {
-                    binding.witness = GenericWitness::Magnitudo(
+                    binding.witness = GenericWitness::Size(
                         self.types.intern_index(IndexExpr::Param(binding.name)),
                     );
                 }
@@ -606,7 +606,7 @@ impl TypeChecker<'_> {
         // occurs in no signature type still has a bindable slot for
         // defaults and for the resolved-binding record.
         for param in &sig.type_params {
-            if param.sort == GenericParamSort::Typus {
+            if param.sort == GenericParamSort::Type {
                 let infer = self.fresh_infer();
                 param_vars.insert(param.name, infer);
             }
@@ -687,14 +687,14 @@ impl TypeChecker<'_> {
         for (param, ty) in sig
             .type_params
             .iter()
-            .filter(|param| param.sort == GenericParamSort::Typus)
+            .filter(|param| param.sort == GenericParamSort::Type)
             .zip(type_args.iter())
         {
             param_vars.insert(param.name, *ty);
             explicit_bound.insert(param.name);
         }
         for param in &sig.type_params {
-            if param.sort == GenericParamSort::Typus {
+            if param.sort == GenericParamSort::Type {
                 param_vars
                     .entry(param.name)
                     .or_insert_with(|| self.fresh_infer());
@@ -735,7 +735,7 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) {
         for param in params {
-            if param.sort != GenericParamSort::Magnitudo || runtime_symbols.contains(&param.name) {
+            if param.sort != GenericParamSort::Size || runtime_symbols.contains(&param.name) {
                 continue;
             }
             let Some(witness) = shape_vars.get(&param.name).copied() else {
@@ -851,17 +851,17 @@ impl TypeChecker<'_> {
         let typus: Vec<&radix_types::GenericParamDescriptor> = sig
             .type_params
             .iter()
-            .filter(|param| param.sort == GenericParamSort::Typus)
+            .filter(|param| param.sort == GenericParamSort::Type)
             .collect();
         let magnitudo: Vec<&radix_types::GenericParamDescriptor> = sig
             .type_params
             .iter()
-            .filter(|param| param.sort == GenericParamSort::Magnitudo)
+            .filter(|param| param.sort == GenericParamSort::Size)
             .collect();
         let via: Vec<&radix_types::GenericParamDescriptor> = sig
             .type_params
             .iter()
-            .filter(|param| param.sort == GenericParamSort::Via)
+            .filter(|param| param.sort == GenericParamSort::Policy)
             .collect();
         if sig.type_params.is_empty() {
             self.wrong_arity("callee_type_args_unsupported", span);
@@ -1038,9 +1038,9 @@ impl TypeChecker<'_> {
             |interner| interner.resolve(param.name).to_owned(),
         );
         let expected = match param.sort {
-            GenericParamSort::Typus => "a type argument",
-            GenericParamSort::Magnitudo => "a size argument",
-            GenericParamSort::Via => "a policy argument",
+            GenericParamSort::Type => "a type argument",
+            GenericParamSort::Size => "a size argument",
+            GenericParamSort::Policy => "a policy argument",
         };
         self.invalid_operand_types_with_args(
             ISSUE_GENERIC_TYPE_ARG_SORT,
@@ -1061,7 +1061,7 @@ impl TypeChecker<'_> {
         for (param, witness) in sig
             .type_params
             .iter()
-            .filter(|param| param.sort == GenericParamSort::Typus)
+            .filter(|param| param.sort == GenericParamSort::Type)
             .zip(witnesses.iter())
         {
             if self.type_arg_rejects_domain(param.name, &param.constraint, *witness, span) {
@@ -1109,7 +1109,7 @@ impl TypeChecker<'_> {
     pub(super) fn is_binary_float_type_witness(&self, ty: TypeId) -> bool {
         let resolved = self.resolve_inferred_type(ty);
         match self.types.get(resolved) {
-            Type::SizedNumeric(Primitive::Fractus, width) => matches!(
+            Type::SizedNumeric(Primitive::Float, width) => matches!(
                 width,
                 NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32 | NumericWidth::F64
             ),
@@ -1129,7 +1129,7 @@ impl TypeChecker<'_> {
     ) -> bool {
         let resolved = self.resolve_inferred_type(ty);
         match self.types.get(resolved) {
-            Type::SizedNumeric(Primitive::Numerus, width) => match family {
+            Type::SizedNumeric(Primitive::Int, width) => match family {
                 NumericParamKind::Signed => width.is_signed_int(),
                 NumericParamKind::Unsigned => width.is_unsigned_int(),
                 NumericParamKind::Float
@@ -1206,7 +1206,7 @@ impl TypeChecker<'_> {
             let Some(family) = param.constraint.numeric_family() else {
                 continue;
             };
-            let Some(SemanticGenericParamDefault::Typus(default_ty)) = param.default else {
+            let Some(SemanticGenericParamDefault::Type(default_ty)) = param.default else {
                 continue;
             };
             if matches!(
@@ -1293,7 +1293,7 @@ impl TypeChecker<'_> {
                 );
                 true
             }
-            TypeParamConstraint::Any | TypeParamConstraint::Implet(_) => false,
+            TypeParamConstraint::Any | TypeParamConstraint::Implements(_) => false,
         }
     }
 
@@ -1395,11 +1395,11 @@ impl TypeChecker<'_> {
                 let inner = self.freshen_anonymous_type_holes(inner, holes);
                 self.types.option(inner)
             }
-            Type::Promissum(inner) => {
+            Type::Promise(inner) => {
                 let inner = self.freshen_anonymous_type_holes(inner, holes);
                 self.types.promissum(inner)
             }
-            Type::PromissumFailable(success, alternate) => {
+            Type::PromiseFailable(success, alternate) => {
                 let success = self.freshen_anonymous_type_holes(success, holes);
                 let alternate = self.freshen_anonymous_type_holes(alternate, holes);
                 self.types.promissum_failable(success, alternate)
@@ -1413,7 +1413,7 @@ impl TypeChecker<'_> {
                 let alternate = self.freshen_anonymous_type_holes(alternate, holes);
                 self.types.async_cursor(item, alternate)
             }
-            Type::Intervallum(inner, _) => {
+            Type::Range(inner, _) => {
                 let inner = self.freshen_anonymous_type_holes(inner, holes);
                 self.types.intervallum(inner)
             }
@@ -1436,7 +1436,7 @@ impl TypeChecker<'_> {
                 let shape = self.freshen_anonymous_index_holes(shape, holes);
                 self.types.matrix_with_shape(element, shape)
             }
-            Type::Sparsa(elem, shape) => {
+            Type::Sparse(elem, shape) => {
                 let element = self.freshen_anonymous_type_holes(elem, holes);
                 let shape = self.freshen_anonymous_index_holes(shape, holes);
                 self.types.sparsa_with_shape(element, shape)
@@ -1445,11 +1445,11 @@ impl TypeChecker<'_> {
                 let capacity = self.freshen_anonymous_index_holes(capacity, holes);
                 self.types.bounded_ascii(capacity)
             }
-            Type::BoundedTextus { capacity } => {
+            Type::BoundedString { capacity } => {
                 let capacity = self.freshen_anonymous_index_holes(capacity, holes);
                 self.types.bounded_textus(capacity)
             }
-            Type::BoundedOcteti { capacity } => {
+            Type::BoundedBytes { capacity } => {
                 let capacity = self.freshen_anonymous_index_holes(capacity, holes);
                 self.types.bounded_octeti(capacity)
             }
@@ -1529,8 +1529,8 @@ impl TypeChecker<'_> {
                         radix_types::AppliedArg::Size(id) => radix_types::AppliedArg::Size(
                             self.freshen_anonymous_index_holes(*id, holes),
                         ),
-                        radix_types::AppliedArg::Via(policy) => {
-                            radix_types::AppliedArg::Via(*policy)
+                        radix_types::AppliedArg::Policy(policy) => {
+                            radix_types::AppliedArg::Policy(*policy)
                         }
                     })
                     .collect();
@@ -1735,12 +1735,12 @@ impl TypeChecker<'_> {
                     self.substitute_type_params_with_policies(inner, vars, shape_vars, policy_vars);
                 self.types.option(inner)
             }
-            Type::Promissum(inner) => {
+            Type::Promise(inner) => {
                 let inner =
                     self.substitute_type_params_with_policies(inner, vars, shape_vars, policy_vars);
                 self.types.promissum(inner)
             }
-            Type::PromissumFailable(success, alternate) => {
+            Type::PromiseFailable(success, alternate) => {
                 let success = self.substitute_type_params_with_policies(
                     success,
                     vars,
@@ -1775,7 +1775,7 @@ impl TypeChecker<'_> {
                 );
                 self.types.async_cursor(item, alternate)
             }
-            Type::Intervallum(inner, _) => {
+            Type::Range(inner, _) => {
                 let inner =
                     self.substitute_type_params_with_policies(inner, vars, shape_vars, policy_vars);
                 self.types.intervallum(inner)
@@ -1819,7 +1819,7 @@ impl TypeChecker<'_> {
                 let shape = self.substitute_index_params(shape, shape_vars.as_deref_mut());
                 self.types.matrix_with_shape(element, shape)
             }
-            Type::Sparsa(elem, shape) => {
+            Type::Sparse(elem, shape) => {
                 let element = self.substitute_type_params_with_policies(
                     elem,
                     vars,
@@ -1833,11 +1833,11 @@ impl TypeChecker<'_> {
                 let capacity = self.substitute_index_params(capacity, shape_vars.as_deref_mut());
                 self.types.bounded_ascii(capacity)
             }
-            Type::BoundedTextus { capacity } => {
+            Type::BoundedString { capacity } => {
                 let capacity = self.substitute_index_params(capacity, shape_vars.as_deref_mut());
                 self.types.bounded_textus(capacity)
             }
-            Type::BoundedOcteti { capacity } => {
+            Type::BoundedBytes { capacity } => {
                 let capacity = self.substitute_index_params(capacity, shape_vars.as_deref_mut());
                 self.types.bounded_octeti(capacity)
             }
@@ -1979,7 +1979,7 @@ impl TypeChecker<'_> {
                         radix_types::AppliedArg::Size(id) => radix_types::AppliedArg::Size(
                             self.substitute_index_params(*id, shape_vars.as_deref_mut()),
                         ),
-                        radix_types::AppliedArg::Via(policy) => radix_types::AppliedArg::Via(
+                        radix_types::AppliedArg::Policy(policy) => radix_types::AppliedArg::Policy(
                             policy.substitute_bindings(&policy_bindings),
                         ),
                     })
@@ -2179,7 +2179,7 @@ impl TypeChecker<'_> {
         for (param, ty) in sig
             .type_params
             .iter()
-            .filter(|param| param.sort == GenericParamSort::Via)
+            .filter(|param| param.sort == GenericParamSort::Policy)
             .zip(policy_args.iter())
         {
             if let Some(policy) = self.explicit_policy_witness(*ty) {
@@ -2265,7 +2265,7 @@ impl TypeChecker<'_> {
         for (param, ty) in sig
             .type_params
             .iter()
-            .filter(|param| param.sort == GenericParamSort::Magnitudo)
+            .filter(|param| param.sort == GenericParamSort::Size)
             .zip(explicit_type_args.iter())
         {
             if let Some(index) = self.explicit_size_witness_index(*ty) {
@@ -2302,15 +2302,15 @@ impl TypeChecker<'_> {
                 )
             } else {
                 match param.sort {
-                    GenericParamSort::Typus => {
+                    GenericParamSort::Type => {
                         let var_ty = *param_vars.get(&param.name)?;
                         let resolved = self.resolve_inferred_type(var_ty);
                         if !self.is_infer(resolved) {
                             (
                                 GenericBindingSource::Inferred,
-                                GenericWitness::Typus(resolved),
+                                GenericWitness::Type(resolved),
                             )
-                        } else if let Some(SemanticGenericParamDefault::Typus(default_ty)) =
+                        } else if let Some(SemanticGenericParamDefault::Type(default_ty)) =
                             param.default
                         {
                             // A `None` return suppresses binding resolution: the bad
@@ -2321,40 +2321,36 @@ impl TypeChecker<'_> {
                                 default_ty,
                                 span,
                             )?;
-                            (
-                                GenericBindingSource::Defaulted,
-                                GenericWitness::Typus(bound),
-                            )
+                            (GenericBindingSource::Defaulted, GenericWitness::Type(bound))
                         } else {
                             return None;
                         }
                     }
-                    GenericParamSort::Magnitudo => {
+                    GenericParamSort::Size => {
                         let hole = *shape_vars.get(&param.name)?;
                         let resolved = self.resolve_index(hole);
                         if !matches!(self.types.get_index(resolved), IndexExpr::Infer(_)) {
                             (
                                 GenericBindingSource::Inferred,
-                                GenericWitness::Magnitudo(resolved),
+                                GenericWitness::Size(resolved),
                             )
-                        } else if let Some(SemanticGenericParamDefault::Magnitudo(value)) =
-                            param.default
+                        } else if let Some(SemanticGenericParamDefault::Size(value)) = param.default
                         {
                             let bound = self.bind_size_param_default(resolved, value, span)?;
-                            (
-                                GenericBindingSource::Defaulted,
-                                GenericWitness::Magnitudo(bound),
-                            )
+                            (GenericBindingSource::Defaulted, GenericWitness::Size(bound))
                         } else {
                             return None;
                         }
                     }
-                    GenericParamSort::Via => {
+                    GenericParamSort::Policy => {
                         if let Some(policy) = policy_vars.get(&param.name).copied() {
-                            (GenericBindingSource::Explicit, GenericWitness::Via(policy))
+                            (
+                                GenericBindingSource::Explicit,
+                                GenericWitness::Policy(policy),
+                            )
                         } else {
                             let default = match param.default {
-                                Some(SemanticGenericParamDefault::Via(member)) => {
+                                Some(SemanticGenericParamDefault::PolicyName(member)) => {
                                     Some(radix_types::GenericPolicyArg::Policy(member))
                                 }
                                 Some(SemanticGenericParamDefault::Policy(policy)) => Some(policy),
@@ -2394,7 +2390,10 @@ impl TypeChecker<'_> {
                                     }
                                 }
                             }
-                            (GenericBindingSource::Defaulted, GenericWitness::Via(policy))
+                            (
+                                GenericBindingSource::Defaulted,
+                                GenericWitness::Policy(policy),
+                            )
                         }
                     }
                 }
@@ -2419,17 +2418,17 @@ impl TypeChecker<'_> {
         policy_vars: &FxHashMap<Symbol, radix_types::GenericPolicyArg>,
     ) -> Option<GenericWitness> {
         match param.sort {
-            GenericParamSort::Typus => {
+            GenericParamSort::Type => {
                 let ty = self.resolve_inferred_type(*param_vars.get(&param.name)?);
-                Some(GenericWitness::Typus(ty))
+                Some(GenericWitness::Type(ty))
             }
-            GenericParamSort::Magnitudo => {
+            GenericParamSort::Size => {
                 let id = self.resolve_index(*shape_vars.get(&param.name)?);
-                Some(GenericWitness::Magnitudo(id))
+                Some(GenericWitness::Size(id))
             }
-            GenericParamSort::Via => {
+            GenericParamSort::Policy => {
                 let policy = *policy_vars.get(&param.name)?;
-                Some(GenericWitness::Via(policy))
+                Some(GenericWitness::Policy(policy))
             }
         }
     }
@@ -2456,7 +2455,7 @@ impl TypeChecker<'_> {
             TypeParamConstraint::Page => Some(NumericParamKind::Page),
             TypeParamConstraint::Any
             | TypeParamConstraint::OneOf(_)
-            | TypeParamConstraint::Implet(_) => None,
+            | TypeParamConstraint::Implements(_) => None,
         };
         if family.is_some_and(|family| !self.is_numeric_family_witness(family, default_ty)) {
             if let Some(var) = self.infer_var_of(var_ty) {
@@ -2557,7 +2556,7 @@ impl TypeChecker<'_> {
     ) -> bool {
         let mut rejected = false;
         for param in &sig.type_params {
-            if param.sort != GenericParamSort::Via {
+            if param.sort != GenericParamSort::Policy {
                 continue;
             }
             if policy_vars.contains_key(&param.name) {
@@ -2565,7 +2564,10 @@ impl TypeChecker<'_> {
             }
             if matches!(
                 param.default,
-                Some(SemanticGenericParamDefault::Via(_) | SemanticGenericParamDefault::Policy(_))
+                Some(
+                    SemanticGenericParamDefault::PolicyName(_)
+                        | SemanticGenericParamDefault::Policy(_)
+                )
             ) {
                 continue;
             }
@@ -2600,17 +2602,17 @@ impl TypeChecker<'_> {
             | Type::Queue(inner)
             | Type::Stack(inner)
             | Type::Set(inner)
-            | Type::Promissum(inner)
+            | Type::Promise(inner)
             | Type::Cursor(inner)
             | Type::Atomic(inner)
-            | Type::Intervallum(inner, _)
+            | Type::Range(inner, _)
             | Type::Option(inner)
             | Type::Ref(_, inner)
             | Type::Alias(_, inner)
             | Type::Tensor(inner, _)
             | Type::Vector(inner, _)
             | Type::Matrix(inner, _)
-            | Type::Sparsa(inner, _)
+            | Type::Sparse(inner, _)
             | Type::BoundedArray { element: inner, .. }
             | Type::RangedArray { element: inner, .. }
             | Type::BoundedQueue { element: inner, .. }
@@ -2619,7 +2621,7 @@ impl TypeChecker<'_> {
             }
             Type::Map(a, b)
             | Type::Ledger(a, b)
-            | Type::PromissumFailable(a, b)
+            | Type::PromiseFailable(a, b)
             | Type::AsyncCursor(a, b) => {
                 self.validate_applied_policy_args_inner(a, span, seen);
                 self.validate_applied_policy_args_inner(b, span, seen);
@@ -2651,7 +2653,7 @@ impl TypeChecker<'_> {
                             self.validate_applied_policy_args_inner(inner, span, seen);
                         }
                         radix_types::AppliedArg::Size(_) => {}
-                        radix_types::AppliedArg::Via(radix_types::GenericPolicyArg::Policy(
+                        radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Policy(
                             sym,
                         )) => {
                             let Some(name) = self
@@ -2670,7 +2672,9 @@ impl TypeChecker<'_> {
                                 );
                             }
                         }
-                        radix_types::AppliedArg::Via(radix_types::GenericPolicyArg::Param(_)) => {}
+                        radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Param(
+                            _,
+                        )) => {}
                     }
                 }
             }
@@ -2762,11 +2766,11 @@ fn collect_type_param_symbols(
         | Type::Queue(inner)
         | Type::Stack(inner)
         | Type::Set(inner)
-        | Type::Promissum(inner)
+        | Type::Promise(inner)
         | Type::Cursor(inner)
         | Type::Atomic(inner)
         | Type::Complex(inner)
-        | Type::Intervallum(inner, _)
+        | Type::Range(inner, _)
         | Type::Option(inner)
         | Type::Ref(_, inner)
         | Type::Alias(_, inner) => collect(*inner, seen_types, symbols),
@@ -2779,14 +2783,14 @@ fn collect_type_param_symbols(
                 collect(*field, seen_types, symbols);
             }
         }
-        Type::PromissumFailable(success, alternate) | Type::AsyncCursor(success, alternate) => {
+        Type::PromiseFailable(success, alternate) | Type::AsyncCursor(success, alternate) => {
             collect(*success, seen_types, symbols);
             collect(*alternate, seen_types, symbols);
         }
         Type::Tensor(element, _)
         | Type::Vector(element, _)
         | Type::Matrix(element, _)
-        | Type::Sparsa(element, _)
+        | Type::Sparse(element, _)
         | Type::BoundedArray { element, .. }
         | Type::RangedArray { element, .. }
         | Type::BoundedQueue { element, .. }
@@ -2804,7 +2808,7 @@ fn collect_type_param_symbols(
             collect(*base, seen_types, symbols);
             let type_args = args.iter().filter_map(|arg| match arg {
                 radix_types::AppliedArg::Type(ty) => Some(*ty),
-                radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
+                radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => None,
             });
             for ty in type_args {
                 collect(ty, seen_types, symbols);
@@ -2847,11 +2851,11 @@ fn first_index_arithmetic_error_in_type(
         | radix_types::Type::Queue(inner)
         | radix_types::Type::Stack(inner)
         | radix_types::Type::Set(inner)
-        | radix_types::Type::Promissum(inner)
+        | radix_types::Type::Promise(inner)
         | radix_types::Type::Cursor(inner)
         | radix_types::Type::Atomic(inner)
         | radix_types::Type::Complex(inner)
-        | radix_types::Type::Intervallum(inner, _)
+        | radix_types::Type::Range(inner, _)
         | radix_types::Type::Option(inner)
         | radix_types::Type::Ref(_, inner)
         | radix_types::Type::Alias(_, inner) => check_type(*inner, seen_types, seen_indices),
@@ -2861,9 +2865,9 @@ fn first_index_arithmetic_error_in_type(
             check_index(*capacity, seen_indices)
                 .or_else(|| check_type(*element, seen_types, seen_indices))
         }
-        radix_types::Type::BoundedTextus { capacity }
+        radix_types::Type::BoundedString { capacity }
         | radix_types::Type::BoundedAscii { capacity }
-        | radix_types::Type::BoundedOcteti { capacity }
+        | radix_types::Type::BoundedBytes { capacity }
         | radix_types::Type::Words { count: capacity }
         | radix_types::Type::Pages { count: capacity } => check_index(*capacity, seen_indices),
         radix_types::Type::SymbolicFloat { sign, exp, mant } => check_index(*sign, seen_indices)
@@ -2879,7 +2883,7 @@ fn first_index_arithmetic_error_in_type(
         radix_types::Type::RangedArray { element, .. } => {
             check_type(*element, seen_types, seen_indices)
         }
-        radix_types::Type::PromissumFailable(success, alternate)
+        radix_types::Type::PromiseFailable(success, alternate)
         | radix_types::Type::AsyncCursor(success, alternate) => {
             check_type(*success, seen_types, seen_indices)
                 .or_else(|| check_type(*alternate, seen_types, seen_indices))
@@ -2887,7 +2891,7 @@ fn first_index_arithmetic_error_in_type(
         radix_types::Type::Tensor(element, shape)
         | radix_types::Type::Vector(element, shape)
         | radix_types::Type::Matrix(element, shape)
-        | radix_types::Type::Sparsa(element, shape) => check_index(*shape, seen_indices)
+        | radix_types::Type::Sparse(element, shape) => check_index(*shape, seen_indices)
             .or_else(|| check_type(*element, seen_types, seen_indices)),
         radix_types::Type::Func(signature) => signature
             .params
@@ -2904,7 +2908,7 @@ fn first_index_arithmetic_error_in_type(
                 args.iter().find_map(|arg| match arg {
                     radix_types::AppliedArg::Type(ty) => check_type(*ty, seen_types, seen_indices),
                     radix_types::AppliedArg::Size(index) => check_index(*index, seen_indices),
-                    radix_types::AppliedArg::Via(_) => None,
+                    radix_types::AppliedArg::Policy(_) => None,
                 })
             }),
         radix_types::Type::Union(members)

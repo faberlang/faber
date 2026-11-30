@@ -42,7 +42,7 @@ fn socket_interface() -> FileInterface {
             name: "Socket".to_owned(),
             fields: vec![InterfaceStructField {
                 name: "gradus".to_owned(),
-                ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
                 optional: false,
                 required: true,
                 default: None,

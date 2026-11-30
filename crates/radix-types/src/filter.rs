@@ -70,24 +70,29 @@ pub enum ComparisonOp {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum PredicateValue {
     /// Signed `numerus` scalar in an `i64` carrier.
-    Numerus(i64),
+    #[serde(rename = "Numerus")]
+    Int(i64),
     /// `textus` scalar.
-    Textus(String),
+    #[serde(rename = "Textus")]
+    String(String),
     /// `bivalens` scalar.
-    Bivalens(bool),
+    #[serde(rename = "Bivalens")]
+    Bool(bool),
     /// `instans` scalar, expected to use RFC 3339 wire text; not validated here.
-    Instans(String),
+    #[serde(rename = "Instans")]
+    Instant(String),
     /// IEEE-754 double; NaNs and signed zeros use canonical plan-identity bits.
-    Fractus(f64),
+    #[serde(rename = "Fractus")]
+    Float(f64),
 }
 
 impl PartialEq for PredicateValue {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Numerus(a), Self::Numerus(b)) => a == b,
-            (Self::Textus(a), Self::Textus(b)) | (Self::Instans(a), Self::Instans(b)) => a == b,
-            (Self::Bivalens(a), Self::Bivalens(b)) => a == b,
-            (Self::Fractus(a), Self::Fractus(b)) => {
+            (Self::Int(a), Self::Int(b)) => a == b,
+            (Self::String(a), Self::String(b)) | (Self::Instant(a), Self::Instant(b)) => a == b,
+            (Self::Bool(a), Self::Bool(b)) => a == b,
+            (Self::Float(a), Self::Float(b)) => {
                 canonical_fractus_bits(*a) == canonical_fractus_bits(*b)
             }
             _ => false,
@@ -101,10 +106,10 @@ impl Hash for PredicateValue {
     fn hash<H: Hasher>(&self, state: &mut H) {
         std::mem::discriminant(self).hash(state);
         match self {
-            Self::Numerus(v) => v.hash(state),
-            Self::Textus(v) | Self::Instans(v) => v.hash(state),
-            Self::Bivalens(v) => v.hash(state),
-            Self::Fractus(v) => canonical_fractus_bits(*v).hash(state),
+            Self::Int(v) => v.hash(state),
+            Self::String(v) | Self::Instant(v) => v.hash(state),
+            Self::Bool(v) => v.hash(state),
+            Self::Float(v) => canonical_fractus_bits(*v).hash(state),
         }
     }
 }

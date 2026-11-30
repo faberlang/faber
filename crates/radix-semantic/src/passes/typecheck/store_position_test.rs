@@ -93,7 +93,7 @@ fn word_ring_remainder_keeps_its_value_operand_exact() {
         .expect("sum has a type");
     assert!(matches!(
         result.types.get(sum_ty),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U16)
     ));
     assert!(!matches!(result.types.get(sum_ty), Type::ModularWord(_)));
 }
@@ -179,7 +179,7 @@ fn word_ring_skips_the_read_left_operand_of_division_and_right_shift() {
     // Exact range typing widens the sum of two u8 operands before division.
     assert!(matches!(
         result.types.get(division_ty),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U16)
     ));
     assert!(!matches!(
         result.types.get(division_ty),
@@ -199,7 +199,7 @@ fn word_ring_skips_the_read_left_operand_of_division_and_right_shift() {
         .expect("right shift has a type");
     assert!(matches!(
         result.types.get(shift_ty),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U16)
     ));
     assert!(!matches!(result.types.get(shift_ty), Type::ModularWord(_)));
     let left_shift_ty = collector
@@ -209,7 +209,7 @@ fn word_ring_skips_the_read_left_operand_of_division_and_right_shift() {
         .expect("left shift has a type");
     assert!(matches!(
         result.types.get(left_shift_ty),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U16)
     ));
 
     let multiplication = "incipit {\nsit modulus<u8> a ← 200\nsit modulus<u8> b ← 100\nsit modulus<u8> rot ← (a + b) * 3\nnota rot\n}\n";

@@ -347,7 +347,7 @@ impl TypeChecker<'_> {
     /// that endpoint admission or construction completed without diagnostics.
     pub fn intervallum_bound_type(&self, ty: TypeId) -> Option<TypeId> {
         match self.types.get(self.resolve_inferred_type(ty)) {
-            Type::Intervallum(bound, _) => Some(*bound),
+            Type::Range(bound, _) => Some(*bound),
             _ => None,
         }
     }
@@ -359,7 +359,7 @@ impl TypeChecker<'_> {
     /// returns an ID from this arena, not a fresh type or a validity certificate.
     pub fn intervallum_type_id(&self, ty: TypeId) -> Option<TypeId> {
         let resolved = self.resolve_inferred_type(ty);
-        matches!(self.types.get(resolved), Type::Intervallum(..)).then_some(resolved)
+        matches!(self.types.get(resolved), Type::Range(..)).then_some(resolved)
     }
 
     /// Test whether the resolved interval's stride index is literally one.
@@ -372,7 +372,7 @@ impl TypeChecker<'_> {
     pub fn intervallum_step_is_one(&self, ty: TypeId) -> bool {
         let resolved = self.resolve_inferred_type(ty);
         match self.types.get(resolved) {
-            Type::Intervallum(_, step) => matches!(
+            Type::Range(_, step) => matches!(
                 self.types.get_index(*step),
                 radix_types::IndexExpr::Literal(1)
             ),
@@ -389,7 +389,7 @@ impl TypeChecker<'_> {
     pub fn is_intervallum_runtime_number_bound(&mut self, bound: TypeId) -> bool {
         matches!(
             self.types.get(self.resolve_inferred_type(bound)),
-            Type::Primitive(Primitive::Numerus)
+            Type::Primitive(Primitive::Int)
         )
     }
 

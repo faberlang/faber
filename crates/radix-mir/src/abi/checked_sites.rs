@@ -69,7 +69,7 @@ pub fn checked_sites(function: &MirFunction, types: &TypeTable) -> Vec<CheckedSi
     let text_errors = function.error_ty.is_some_and(|ty| {
         matches!(
             types.get(ty.semantic_id()),
-            Type::Primitive(Primitive::Textus)
+            Type::Primitive(Primitive::String)
         )
     });
     let mut sites = Vec::new();
@@ -185,8 +185,8 @@ fn conversion_check(conversion: &MirConversion, types: &TypeTable) -> Option<Che
 /// cells, decimals and every non-integer type give `None`.
 fn integer_width(ty: MirType, types: &TypeTable) -> Option<NumericWidth> {
     match types.get(ty.semantic_id()) {
-        Type::Primitive(Primitive::Numerus) => Some(NumericWidth::I64),
-        Type::SizedNumeric(Primitive::Numerus, width)
+        Type::Primitive(Primitive::Int) => Some(NumericWidth::I64),
+        Type::SizedNumeric(Primitive::Int, width)
             if width.is_signed_int() || width.is_unsigned_int() =>
         {
             Some(*width)
@@ -199,7 +199,7 @@ fn integer_width(ty: MirType, types: &TypeTable) -> Option<NumericWidth> {
 /// Whether `ty` is a plain float (bare or sized).
 fn float_type(ty: MirType, types: &TypeTable) -> bool {
     match types.get(ty.semantic_id()) {
-        Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => true,
+        Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => true,
         Type::Alias(_, target) => float_type(MirType::semantic(*target), types),
         _ => false,
     }

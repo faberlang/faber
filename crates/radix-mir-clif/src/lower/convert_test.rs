@@ -48,7 +48,7 @@ impl Fixture {
     }
 
     fn sized_instans(&mut self, precision: InstansPrecision) -> TypeId {
-        self.types.intern(Type::SizedInstans(precision))
+        self.types.intern(Type::SizedInstant(precision))
     }
 
     fn bits(&mut self, width: BitsWidth) -> TypeId {
@@ -97,10 +97,10 @@ extern "C" fn f16_from_bits_stub(_arena: *const std::ffi::c_void, pattern: i64) 
 
 fn trapping_float_conversion_program(input: f64) -> (MirProgram, TypeTable, Interner) {
     let mut types = TypeTable::new();
-    let float = MirType::semantic(types.primitive(Primitive::Fractus));
+    let float = MirType::semantic(types.primitive(Primitive::Float));
     let policy_id = types.intern(Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32));
     let policy_float = MirType::semantic(policy_id);
-    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let integer = MirType::semantic(types.primitive(Primitive::Int));
     let conversion = |source_ty, target_ty, recovery, args| MirStatement {
         kind: MirStatementKind::RuntimeCall {
             destination: Some(MirPlace::local(if target_ty == policy_float {
@@ -186,7 +186,7 @@ fn trapping_float_conversion_program(input: f64) -> (MirProgram, TypeTable, Inte
 #[test]
 fn policy_float_classification_preserves_conversion_policy() {
     let mut types = TypeTable::new();
-    let float = types.primitive(Primitive::Fractus);
+    let float = types.primitive(Primitive::Float);
     let trapping = types.intern(Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32));
     let saturating = types.intern(Type::PolicyFloat(
         FloatPolicy::Saturating,
@@ -211,7 +211,7 @@ fn policy_float_classification_preserves_conversion_policy() {
 #[test]
 fn ranged_float_classification_and_half_open_clamp_upper_bound() {
     let mut types = TypeTable::new();
-    let float = types.primitive(Primitive::Fractus);
+    let float = types.primitive(Primitive::Float);
     let trapping = types.ranged_float(FloatPolicy::Trapping, NumericWidth::F32, 0.0, 1.0, true);
     let saturating = types.ranged_float(
         FloatPolicy::Saturating,
@@ -289,8 +289,8 @@ fn saturating_policy_f16_arithmetic_rounds_before_its_store() {
         FloatPolicy::Saturating,
         NumericWidth::F16,
     )));
-    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
-    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let integer = MirType::semantic(types.primitive(Primitive::Int));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
     let program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -477,7 +477,7 @@ fn trapping_policy_float_conversion_uses_recovery_after_non_finite_rounding() {
 #[test]
 fn finite_cursor_materialization_copies_into_a_list() {
     let mut f = Fixture::new();
-    let element = f.primitive(Primitive::Numerus);
+    let element = f.primitive(Primitive::Int);
     let cursor = f.types.intern(Type::Cursor(element));
     let list = f.types.array(element);
     assert_eq!(
@@ -489,12 +489,12 @@ fn finite_cursor_materialization_copies_into_a_list() {
 #[test]
 fn integer_lists_widen_by_copy_only_when_every_value_fits() {
     let mut f = Fixture::new();
-    let int = f.primitive(Primitive::Numerus);
-    let u8_ = f.sized(Primitive::Numerus, NumericWidth::U8);
-    let i8_ = f.sized(Primitive::Numerus, NumericWidth::I8);
-    let u32_ = f.sized(Primitive::Numerus, NumericWidth::U32);
-    let i32_ = f.sized(Primitive::Numerus, NumericWidth::I32);
-    let u64_ = f.sized(Primitive::Numerus, NumericWidth::U64);
+    let int = f.primitive(Primitive::Int);
+    let u8_ = f.sized(Primitive::Int, NumericWidth::U8);
+    let i8_ = f.sized(Primitive::Int, NumericWidth::I8);
+    let u32_ = f.sized(Primitive::Int, NumericWidth::U32);
+    let i32_ = f.sized(Primitive::Int, NumericWidth::I32);
+    let u64_ = f.sized(Primitive::Int, NumericWidth::U64);
     let wrapping_unsigned_byte = f.modular(NumericWidth::U8);
     let list = |f: &mut Fixture, element| f.types.array(element);
     let plan = |f: &Fixture, from, to| sequence_conversion(&f.types, from, to);
@@ -551,9 +551,9 @@ fn integer_lists_widen_by_copy_only_when_every_value_fits() {
 #[test]
 fn integer_narrowing_widening_and_policy_words_lower() {
     let mut f = Fixture::new();
-    let int = f.primitive(Primitive::Numerus);
-    let u8_ = f.sized(Primitive::Numerus, NumericWidth::U8);
-    let i8_ = f.sized(Primitive::Numerus, NumericWidth::I8);
+    let int = f.primitive(Primitive::Int);
+    let u8_ = f.sized(Primitive::Int, NumericWidth::U8);
+    let i8_ = f.sized(Primitive::Int, NumericWidth::I8);
     let wrapping_signed_byte = f.modular(NumericWidth::I8);
     let wrapping_unsigned_64 = f.modular(NumericWidth::U64);
     let saturating_u8 = f.saturating(NumericWidth::U8);
@@ -564,8 +564,8 @@ fn integer_narrowing_widening_and_policy_words_lower() {
     assert!(f.supported(int, saturating_u8));
     // A wrapping u64 is the unsigned 64-bit pattern in the i64 carrier: it converts through
     // unsigned float conversion as well as to exact integer forms; it must never sign-extend.
-    let inf = f.sized(Primitive::Numerus, NumericWidth::Inf);
-    let float = f.primitive(Primitive::Fractus);
+    let inf = f.sized(Primitive::Int, NumericWidth::Inf);
+    let float = f.primitive(Primitive::Float);
     let wrapping_unsigned_byte = f.modular(NumericWidth::U8);
     assert!(f.supported(int, wrapping_unsigned_64));
     assert!(f.supported(wrapping_unsigned_64, int));
@@ -579,11 +579,11 @@ fn integer_narrowing_widening_and_policy_words_lower() {
 #[test]
 fn float_text_and_bool_pairs() {
     let mut f = Fixture::new();
-    let int = f.primitive(Primitive::Numerus);
-    let float = f.primitive(Primitive::Fractus);
-    let text = f.primitive(Primitive::Textus);
-    let boolean = f.primitive(Primitive::Bivalens);
-    let u64_ = f.sized(Primitive::Numerus, NumericWidth::U64);
+    let int = f.primitive(Primitive::Int);
+    let float = f.primitive(Primitive::Float);
+    let text = f.primitive(Primitive::String);
+    let boolean = f.primitive(Primitive::Bool);
+    let u64_ = f.sized(Primitive::Int, NumericWidth::U64);
     let wrapping_unsigned_byte = f.modular(NumericWidth::U8);
     assert!(f.supported(float, int));
     assert!(f.supported(text, int));
@@ -604,11 +604,11 @@ fn float_text_and_bool_pairs() {
 #[test]
 fn raw_bits_pair_only_with_same_width_scalars() {
     let mut f = Fixture::new();
-    let i32_ = f.sized(Primitive::Numerus, NumericWidth::I32);
-    let u32_ = f.sized(Primitive::Numerus, NumericWidth::U32);
-    let u64_ = f.sized(Primitive::Numerus, NumericWidth::U64);
-    let f32_ = f.sized(Primitive::Fractus, NumericWidth::F32);
-    let f16_ = f.sized(Primitive::Fractus, NumericWidth::F16);
+    let i32_ = f.sized(Primitive::Int, NumericWidth::I32);
+    let u32_ = f.sized(Primitive::Int, NumericWidth::U32);
+    let u64_ = f.sized(Primitive::Int, NumericWidth::U64);
+    let f32_ = f.sized(Primitive::Float, NumericWidth::F32);
+    let f16_ = f.sized(Primitive::Float, NumericWidth::F16);
     let b32 = f.bits(BitsWidth::B32);
     let b16 = f.bits(BitsWidth::B16);
     let b64 = f.bits(BitsWidth::B64);
@@ -648,9 +648,9 @@ fn raw_bits_pair_only_with_same_width_scalars() {
 #[test]
 fn union_targets_test_each_member_and_reject_unlowered_members() {
     let mut f = Fixture::new();
-    let int = f.primitive(Primitive::Numerus);
-    let text = f.primitive(Primitive::Textus);
-    let none = f.primitive(Primitive::Nihil);
+    let int = f.primitive(Primitive::Int);
+    let text = f.primitive(Primitive::String);
+    let none = f.primitive(Primitive::None);
     let regex = f.primitive(Primitive::Regex);
     let mixed = f.types.intern(Type::Union(vec![int, text]));
     let with_none = f.types.intern(Type::Union(vec![int, none]));
@@ -664,7 +664,7 @@ fn union_targets_test_each_member_and_reject_unlowered_members() {
     assert_eq!(member_tests(&f.types, none), Some(vec![MemberTest::Nil]));
     assert_eq!(member_tests(&f.types, regex), None);
     // An unbounded integer is an integer in `i64` (plain tag) or beyond it.
-    let inf = f.sized(Primitive::Numerus, NumericWidth::Inf);
+    let inf = f.sized(Primitive::Int, NumericWidth::Inf);
     assert_eq!(
         member_tests(&f.types, inf),
         Some(vec![
@@ -672,11 +672,11 @@ fn union_targets_test_each_member_and_reject_unlowered_members() {
             MemberTest::Tag(crate::abi::TAG_INF)
         ])
     );
-    let d64 = f.sized(Primitive::Numerus, NumericWidth::D64);
+    let d64 = f.sized(Primitive::Int, NumericWidth::D64);
     assert_eq!(member_tests(&f.types, d64), None);
     // Both instant spellings box with the instant tag; precision is erased, as the
     // interpreter accepts any instant value for either target.
-    let instant = f.primitive(Primitive::Instans);
+    let instant = f.primitive(Primitive::Instant);
     let millis = f.sized_instans(InstansPrecision::Millis);
     assert_eq!(
         member_tests(&f.types, instant),
@@ -714,7 +714,7 @@ fn union_targets_test_each_member_and_reject_unlowered_members() {
     let shape = f.types.intern_index(radix_types::IndexExpr::Literal(2));
     let tensor = f
         .types
-        .intern(Type::Tensor(f.primitive(Primitive::Fractus), shape));
+        .intern(Type::Tensor(f.primitive(Primitive::Float), shape));
     assert_eq!(
         member_tests(&f.types, tensor),
         Some(vec![MemberTest::Tag(abi::TAG_TENSOR)])
@@ -738,9 +738,9 @@ fn union_targets_test_each_member_and_reject_unlowered_members() {
 fn bounded_text_bytes_and_regrouped_lists_plan_by_type() {
     let mut f = Fixture::new();
     let capacity = f.types.intern_index(radix_types::IndexExpr::Literal(8));
-    let text = f.primitive(Primitive::Textus);
+    let text = f.primitive(Primitive::String);
     let ascii = f.primitive(Primitive::Ascii);
-    let int = f.primitive(Primitive::Numerus);
+    let int = f.primitive(Primitive::Int);
     let bounded_text = f.types.bounded_textus(capacity);
     let bounded_ascii = f.types.bounded_ascii(capacity);
     let plan = |f: &Fixture, from, to| sequence_conversion(&f.types, from, to);
@@ -759,7 +759,7 @@ fn bounded_text_bytes_and_regrouped_lists_plan_by_type() {
     assert_eq!(plan(&f, text, ascii), Some(Seq::NarrowAscii));
     assert_eq!(plan(&f, text, bounded_ascii), None);
     let b8 = f.bits(BitsWidth::B8);
-    let u16_ = f.sized(Primitive::Numerus, NumericWidth::U16);
+    let u16_ = f.sized(Primitive::Int, NumericWidth::U16);
     let bytes = f.types.array(b8);
     let words = f.types.array(u16_);
     assert_eq!(
@@ -786,11 +786,11 @@ fn same_width_bits_signed_and_float_lists_reinterpret_their_patterns() {
     let b8 = f.bits(BitsWidth::B8);
     let b32 = f.bits(BitsWidth::B32);
     let b64 = f.bits(BitsWidth::B64);
-    let u8_ = f.sized(Primitive::Numerus, NumericWidth::U8);
-    let i8_ = f.sized(Primitive::Numerus, NumericWidth::I8);
-    let i16_ = f.sized(Primitive::Numerus, NumericWidth::I16);
-    let f32_ = f.sized(Primitive::Fractus, NumericWidth::F32);
-    let f64_ = f.sized(Primitive::Fractus, NumericWidth::F64);
+    let u8_ = f.sized(Primitive::Int, NumericWidth::U8);
+    let i8_ = f.sized(Primitive::Int, NumericWidth::I8);
+    let i16_ = f.sized(Primitive::Int, NumericWidth::I16);
+    let f32_ = f.sized(Primitive::Float, NumericWidth::F32);
+    let f64_ = f.sized(Primitive::Float, NumericWidth::F64);
     let plan = |f: &Fixture, from, to| sequence_conversion(&f.types, from, to);
     let (bytes, words, doubles) = (f.types.array(b8), f.types.array(b32), f.types.array(b64));
     let (signed_bytes, floats, doubles_f) =
@@ -894,8 +894,8 @@ fn bounded_rewidth_targets_are_declined_before_capacity_can_be_exceeded() {
     let mut f = Fixture::new();
     let b8 = f.bits(BitsWidth::B8);
     let b64 = f.bits(BitsWidth::B64);
-    let f64_ = f.sized(Primitive::Fractus, NumericWidth::F64);
-    let u16_ = f.sized(Primitive::Numerus, NumericWidth::U16);
+    let f64_ = f.sized(Primitive::Float, NumericWidth::F64);
+    let u16_ = f.sized(Primitive::Int, NumericWidth::U16);
     let cap = f.types.intern_index(radix_types::IndexExpr::Literal(4));
     let bytes = f.types.array(b8);
     let floats = f.types.array(f64_);
@@ -922,10 +922,10 @@ fn byte_lists_read_as_endian_scalars_and_not_as_u64() {
     let mut f = Fixture::new();
     let b8 = f.bits(BitsWidth::B8);
     let bytes = f.types.array(b8);
-    let u32_ = f.sized(Primitive::Numerus, NumericWidth::U32);
-    let i16_ = f.sized(Primitive::Numerus, NumericWidth::I16);
-    let u64_ = f.sized(Primitive::Numerus, NumericWidth::U64);
-    let f32_ = f.sized(Primitive::Fractus, NumericWidth::F32);
+    let u32_ = f.sized(Primitive::Int, NumericWidth::U32);
+    let i16_ = f.sized(Primitive::Int, NumericWidth::I16);
+    let u64_ = f.sized(Primitive::Int, NumericWidth::U64);
+    let f32_ = f.sized(Primitive::Float, NumericWidth::F32);
     let plan = |f: &Fixture, to| sequence_conversion(&f.types, bytes, to);
     assert_eq!(
         plan(&f, u32_),
@@ -958,14 +958,14 @@ fn byte_lists_read_as_endian_scalars_and_not_as_u64() {
 #[test]
 fn u8_lists_read_as_endian_scalars_and_u64_uses_wide_read() {
     let mut f = Fixture::new();
-    let u8_ = f.sized(Primitive::Numerus, NumericWidth::U8);
+    let u8_ = f.sized(Primitive::Int, NumericWidth::U8);
     let bytes = f.types.array(u8_);
-    let u16_ = f.sized(Primitive::Numerus, NumericWidth::U16);
-    let u32_ = f.sized(Primitive::Numerus, NumericWidth::U32);
-    let i16_ = f.sized(Primitive::Numerus, NumericWidth::I16);
-    let i64_ = f.sized(Primitive::Numerus, NumericWidth::I64);
-    let u64_ = f.sized(Primitive::Numerus, NumericWidth::U64);
-    let f32_ = f.sized(Primitive::Fractus, NumericWidth::F32);
+    let u16_ = f.sized(Primitive::Int, NumericWidth::U16);
+    let u32_ = f.sized(Primitive::Int, NumericWidth::U32);
+    let i16_ = f.sized(Primitive::Int, NumericWidth::I16);
+    let i64_ = f.sized(Primitive::Int, NumericWidth::I64);
+    let u64_ = f.sized(Primitive::Int, NumericWidth::U64);
+    let f32_ = f.sized(Primitive::Float, NumericWidth::F32);
     let plan = |f: &Fixture, to| sequence_conversion(&f.types, bytes, to);
     assert_eq!(
         plan(&f, u16_),
@@ -1014,8 +1014,8 @@ fn u8_lists_read_as_endian_scalars_and_u64_uses_wide_read() {
 #[test]
 fn integer_intervals_are_values_and_others_are_not() {
     let mut f = Fixture::new();
-    let int = f.primitive(Primitive::Numerus);
-    let float = f.primitive(Primitive::Fractus);
+    let int = f.primitive(Primitive::Int);
+    let float = f.primitive(Primitive::Float);
     let ints = f.types.intervallum(int);
     let floats = f.types.intervallum(float);
     assert!(rep_of(&f.types, MirType::semantic(ints)).is_ok());
@@ -1026,9 +1026,9 @@ fn integer_intervals_are_values_and_others_are_not() {
 fn scalars_write_into_a_byte_buffer_of_their_width() {
     let mut f = Fixture::new();
     f.bits(BitsWidth::B8);
-    let u16_ = f.sized(Primitive::Numerus, NumericWidth::U16);
-    let f32_ = f.sized(Primitive::Fractus, NumericWidth::F32);
-    let u64_ = f.sized(Primitive::Numerus, NumericWidth::U64);
+    let u16_ = f.sized(Primitive::Int, NumericWidth::U16);
+    let f32_ = f.sized(Primitive::Float, NumericWidth::F32);
+    let u64_ = f.sized(Primitive::Int, NumericWidth::U64);
     let two = f.types.intern_index(radix_types::IndexExpr::Literal(2));
     let four = f.types.intern_index(radix_types::IndexExpr::Literal(4));
     let eight = f.types.intern_index(radix_types::IndexExpr::Literal(8));
@@ -1064,10 +1064,10 @@ fn scalars_write_into_a_byte_buffer_of_their_width() {
 #[test]
 fn letters_convert_to_and_from_numbers_and_texts() {
     let mut f = Fixture::new();
-    let letter = f.primitive(Primitive::Littera);
-    let text = f.primitive(Primitive::Textus);
-    let int = f.primitive(Primitive::Numerus);
-    let u32_ = f.sized(Primitive::Numerus, NumericWidth::U32);
+    let letter = f.primitive(Primitive::Char);
+    let text = f.primitive(Primitive::String);
+    let int = f.primitive(Primitive::Int);
+    let u32_ = f.sized(Primitive::Int, NumericWidth::U32);
     let wrapping_unsigned_byte = f.modular(NumericWidth::U8);
     assert!(f.supported(text, letter));
     assert!(f.supported(int, letter));
@@ -1086,13 +1086,13 @@ fn letters_convert_to_and_from_numbers_and_texts() {
 #[test]
 fn decimals_convert_with_integers_floats_and_texts() {
     let mut f = Fixture::new();
-    let d64 = f.sized(Primitive::Numerus, NumericWidth::D64);
-    let int = f.primitive(Primitive::Numerus);
-    let u64_ = f.sized(Primitive::Numerus, NumericWidth::U64);
+    let d64 = f.sized(Primitive::Int, NumericWidth::D64);
+    let int = f.primitive(Primitive::Int);
+    let u64_ = f.sized(Primitive::Int, NumericWidth::U64);
     let wrapping_u8 = f.modular(NumericWidth::U8);
     let saturating_u8 = f.saturating(NumericWidth::U8);
-    let float = f.primitive(Primitive::Fractus);
-    let text = f.primitive(Primitive::Textus);
+    let float = f.primitive(Primitive::Float);
+    let text = f.primitive(Primitive::String);
     assert!(f.supported(int, d64));
     assert!(f.supported(float, d64));
     assert!(f.supported(text, d64));
@@ -1111,7 +1111,7 @@ fn decimals_convert_with_integers_floats_and_texts() {
 #[test]
 fn infinite_integer_ascii_radix_pack_is_admitted() {
     let mut f = Fixture::new();
-    let inf = f.sized(Primitive::Numerus, NumericWidth::Inf);
+    let inf = f.sized(Primitive::Int, NumericWidth::Inf);
     let capacity = f.types.intern_index(radix_types::IndexExpr::Literal(17));
     let ascii = f.types.intern(Type::BoundedAscii { capacity });
     assert_eq!(
@@ -1123,14 +1123,14 @@ fn infinite_integer_ascii_radix_pack_is_admitted() {
 #[test]
 fn open_data_and_unbounded_integers_convert_by_tag_and_range() {
     let mut f = Fixture::new();
-    let inf = f.sized(Primitive::Numerus, NumericWidth::Inf);
-    let int = f.primitive(Primitive::Numerus);
-    let u8_ = f.sized(Primitive::Numerus, NumericWidth::U8);
-    let u64_ = f.sized(Primitive::Numerus, NumericWidth::U64);
-    let value = f.primitive(Primitive::Valor);
-    let text = f.primitive(Primitive::Textus);
-    let float = f.primitive(Primitive::Fractus);
-    let decimal = f.sized(Primitive::Numerus, NumericWidth::D64);
+    let inf = f.sized(Primitive::Int, NumericWidth::Inf);
+    let int = f.primitive(Primitive::Int);
+    let u8_ = f.sized(Primitive::Int, NumericWidth::U8);
+    let u64_ = f.sized(Primitive::Int, NumericWidth::U64);
+    let value = f.primitive(Primitive::Value);
+    let text = f.primitive(Primitive::String);
+    let float = f.primitive(Primitive::Float);
+    let decimal = f.sized(Primitive::Int, NumericWidth::D64);
     let regex = f.primitive(Primitive::Regex);
     assert!(f.supported(int, inf));
     assert!(f.supported(u64_, inf));
@@ -1152,11 +1152,11 @@ fn open_data_and_unbounded_integers_convert_by_tag_and_range() {
 #[test]
 fn unbounded_numeric_conversions_cover_float_decimal_and_identity_rows() {
     let mut f = Fixture::new();
-    let inf = f.sized(Primitive::Numerus, NumericWidth::Inf);
-    let float = f.primitive(Primitive::Fractus);
-    let narrow_float = f.sized(Primitive::Fractus, NumericWidth::F32);
-    let decimal = f.sized(Primitive::Numerus, NumericWidth::D64);
-    let text = f.primitive(Primitive::Textus);
+    let inf = f.sized(Primitive::Int, NumericWidth::Inf);
+    let float = f.primitive(Primitive::Float);
+    let narrow_float = f.sized(Primitive::Float, NumericWidth::F32);
+    let decimal = f.sized(Primitive::Int, NumericWidth::D64);
+    let text = f.primitive(Primitive::String);
     assert!(f.supported(float, inf));
     assert!(f.supported(decimal, inf));
     assert!(f.supported(inf, inf));
@@ -1189,9 +1189,9 @@ fn explicit_inf_to_text_runs_the_exact_runtime_conversion_on_jit() {
     use std::sync::atomic::Ordering;
 
     let mut types = TypeTable::new();
-    let integer = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::Inf));
-    let text = MirType::semantic(types.primitive(Primitive::Textus));
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let integer = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::Inf));
+    let text = MirType::semantic(types.primitive(Primitive::String));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
     let program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -1363,7 +1363,7 @@ fn ascii_pack_negative_source_selects_recovery_by_the_sources_sign() {
         ),
     ] {
         let mut types = TypeTable::new();
-        let source = types.sized_numeric(Primitive::Numerus, width);
+        let source = types.sized_numeric(Primitive::Int, width);
         let capacity = types.intern_index(radix_types::IndexExpr::Literal(3));
         let ascii3 = MirType::semantic(types.bounded_ascii(capacity));
         let program = MirProgram {
@@ -1579,11 +1579,11 @@ fn inf_stores_round_floats_and_decimals_by_their_clause_on_jit() {
     use std::sync::atomic::Ordering;
 
     let mut types = TypeTable::new();
-    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
-    let float = MirType::semantic(types.primitive(Primitive::Fractus));
-    let decimal = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::D64));
-    let inf = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::Inf));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let integer = MirType::semantic(types.primitive(Primitive::Int));
+    let float = MirType::semantic(types.primitive(Primitive::Float));
+    let decimal = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::D64));
+    let inf = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::Inf));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let mut interner = Interner::new();
     let clauses = [
         interner.intern("floor"),
@@ -1804,9 +1804,9 @@ fn ty(types: &TypeTable, primitive: Primitive) -> MirType {
 #[test]
 fn text_bivalens_lowers_to_the_word_parse_row() {
     let types = TypeTable::new();
-    let text = ty(&types, Primitive::Textus);
-    let boolean = ty(&types, Primitive::Bivalens);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let text = ty(&types, Primitive::String);
+    let boolean = ty(&types, Primitive::Bool);
+    let vacuum = ty(&types, Primitive::Void);
     let mut interner = Interner::new();
     let word = interner.intern("true");
     let program = MirProgram {
@@ -1890,8 +1890,8 @@ fn text_bivalens_lowers_to_the_word_parse_row() {
 #[test]
 fn flat_matrix_to_tensor_preserves_elements_and_uses_target_extents() {
     let mut table = TypeTable::new();
-    let float = table.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let integer = table.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let float = table.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let integer = table.sized_numeric(Primitive::Int, NumericWidth::I32);
     let rows = table.intern_index(radix_types::IndexExpr::Literal(2));
     let columns = table.intern_index(radix_types::IndexExpr::Literal(3));
     let shape = table.intern_index(radix_types::IndexExpr::Tuple(vec![rows, columns]));
@@ -1921,7 +1921,7 @@ fn record_byte_tensor_conversion_is_boxed_and_booleans_stay_declined() {
         super::bytes_tensor_conversion(&table, bytes, tensor),
         Some(super::BytesTensor::Record { element: record })
     );
-    let boolean = table.primitive(Primitive::Bivalens);
+    let boolean = table.primitive(Primitive::Bool);
     let boolean_tensor = table.intern(Type::Tensor(boolean, shape));
     assert!(super::bytes_tensor_conversion(&table, bytes, boolean_tensor).is_none());
 }
@@ -1929,7 +1929,7 @@ fn record_byte_tensor_conversion_is_boxed_and_booleans_stay_declined() {
 #[test]
 fn text_tensors_use_boxed_storage_not_a_numeric_byte_decoder() {
     let mut table = TypeTable::new();
-    let text = table.primitive(Primitive::Textus);
+    let text = table.primitive(Primitive::String);
     let size = table.intern_index(radix_types::IndexExpr::Literal(3));
     let shape = table.intern_index(radix_types::IndexExpr::Tuple(vec![size]));
     let tensor = table.intern(Type::Tensor(text, shape));
@@ -1961,7 +1961,7 @@ fn narrow_tensor_host_backing_does_not_claim_a_dense_byte_codec() {
         (NumericWidth::I16, crate::abi::device::DENSE_KIND_I64),
         (NumericWidth::U16, crate::abi::device::TENSOR_KIND_U16),
     ] {
-        let element = table.sized_numeric(Primitive::Numerus, width);
+        let element = table.sized_numeric(Primitive::Int, width);
         let tensor = table.intern(Type::Tensor(element, shape));
         assert_eq!(super::super::tensor_kind_code(&table, element), Some(code));
         assert_eq!(super::super::dense_kind_code(&table, element), None);
@@ -1975,9 +1975,9 @@ fn narrow_tensor_host_backing_does_not_claim_a_dense_byte_codec() {
 #[test]
 fn integer_tensor_store_rejects_explicit_float_and_policy_changing_conversions() {
     let mut table = TypeTable::new();
-    let narrow = table.sized_numeric(Primitive::Numerus, NumericWidth::I8);
-    let wide = table.sized_numeric(Primitive::Numerus, NumericWidth::I16);
-    let float = table.primitive(Primitive::Fractus);
+    let narrow = table.sized_numeric(Primitive::Int, NumericWidth::I8);
+    let wide = table.sized_numeric(Primitive::Int, NumericWidth::I16);
+    let float = table.primitive(Primitive::Float);
     let wrapping = table.intern(Type::ModularWord(NumericWidth::I8));
     let size = table.intern_index(radix_types::IndexExpr::Literal(2));
     let shape = table.intern_index(radix_types::IndexExpr::Tuple(vec![size]));
@@ -2027,10 +2027,10 @@ fn integer_tensor_store_kind_carries_the_declared_target_width() {
         (NumericWidth::U32, crate::abi::device::DENSE_KIND_U32),
         (NumericWidth::U64, crate::abi::device::DENSE_KIND_U64),
     ] {
-        let element = table.sized_numeric(Primitive::Numerus, width);
+        let element = table.sized_numeric(Primitive::Int, width);
         assert_eq!(super::tensor_store_kind_code(&table, element), Some(code));
     }
-    let plain = table.primitive(Primitive::Numerus);
+    let plain = table.primitive(Primitive::Int);
     assert_eq!(
         super::tensor_store_kind_code(&table, plain),
         Some(crate::abi::device::DENSE_KIND_I64)
@@ -2043,8 +2043,8 @@ fn tensor_representation_changes_require_matching_elements_and_shapes() {
     use radix_types::IndexExpr;
 
     let mut types = TypeTable::new();
-    let float = types.primitive(Primitive::Fractus);
-    let integer = types.primitive(Primitive::Numerus);
+    let float = types.primitive(Primitive::Float);
+    let integer = types.primitive(Primitive::Int);
     let two = types.intern_index(IndexExpr::Literal(2));
     let three = types.intern_index(IndexExpr::Literal(3));
     let dense = types.intern(Type::Tensor(float, two));
@@ -2077,9 +2077,9 @@ fn tensor_representation_changes_require_matching_elements_and_shapes() {
 fn tensor_float_conversions_require_matching_shapes_and_floating_targets() {
     use radix_types::IndexExpr;
     let mut table = TypeTable::new();
-    let i32_type = table.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let f32_type = table.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let f64_type = table.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let i32_type = table.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let f32_type = table.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let f64_type = table.sized_numeric(Primitive::Float, NumericWidth::F64);
     let shape = table.intern_index(IndexExpr::Literal(2));
     let other_shape = table.intern_index(IndexExpr::Literal(3));
     let integers = table.intern(Type::Tensor(i32_type, shape));
@@ -2107,11 +2107,11 @@ fn tensor_float_conversions_require_matching_shapes_and_floating_targets() {
 #[test]
 fn dynamic_collection_conversions_admit_only_supported_scalar_targets() {
     let mut types = TypeTable::new();
-    let value = types.primitive(Primitive::Valor);
-    let integer = types.primitive(Primitive::Numerus);
-    let float = types.primitive(Primitive::Fractus);
-    let text = types.primitive(Primitive::Textus);
-    let boolean = types.primitive(Primitive::Bivalens);
+    let value = types.primitive(Primitive::Value);
+    let integer = types.primitive(Primitive::Int);
+    let float = types.primitive(Primitive::Float);
+    let text = types.primitive(Primitive::String);
+    let boolean = types.primitive(Primitive::Bool);
     let source_list = types.array(value);
     let integer_list = types.array(integer);
     let float_list = types.array(float);
@@ -2145,7 +2145,7 @@ fn dynamic_collection_conversions_admit_only_supported_scalar_targets() {
 #[test]
 fn array_cursor_conversions_reuse_the_list_carrier() {
     let mut f = Fixture::new();
-    let integer = f.primitive(Primitive::Numerus);
+    let integer = f.primitive(Primitive::Int);
     let array = f.types.array(integer);
     let capacity = f.types.intern_index(radix_types::IndexExpr::Literal(3));
     let bounded = f.types.intern(Type::BoundedArray {
@@ -2153,7 +2153,7 @@ fn array_cursor_conversions_reuse_the_list_carrier() {
         capacity,
     });
     let cursor = f.types.intern(Type::Cursor(integer));
-    let vacuum = f.primitive(Primitive::Vacuum);
+    let vacuum = f.primitive(Primitive::Void);
     let async_cursor = f.types.async_cursor(integer, vacuum);
     let expected = Some(Seq::Copy { capacity: None });
 
@@ -2168,7 +2168,7 @@ fn array_cursor_conversions_reuse_the_list_carrier() {
 #[test]
 fn queue_and_stack_conversions_reuse_the_list_carrier() {
     let mut f = Fixture::new();
-    let integer = f.primitive(Primitive::Numerus);
+    let integer = f.primitive(Primitive::Int);
     let array = f.types.array(integer);
     let queue = f.types.intern(Type::Queue(integer));
     let stack = f.types.intern(Type::Stack(integer));
@@ -2197,13 +2197,13 @@ fn tensor_byte_encoding_uses_semantic_width_not_the_host_backing_width() {
     let byte = table.bits(BitsWidth::B8);
     let bytes = table.array(byte);
     for (primitive, width, byte_width, float) in [
-        (Primitive::Numerus, NumericWidth::I8, 1, false),
-        (Primitive::Numerus, NumericWidth::U8, 1, false),
-        (Primitive::Numerus, NumericWidth::I16, 2, false),
-        (Primitive::Numerus, NumericWidth::U16, 2, false),
-        (Primitive::Numerus, NumericWidth::I32, 4, false),
-        (Primitive::Fractus, NumericWidth::F32, 4, true),
-        (Primitive::Fractus, NumericWidth::F64, 8, true),
+        (Primitive::Int, NumericWidth::I8, 1, false),
+        (Primitive::Int, NumericWidth::U8, 1, false),
+        (Primitive::Int, NumericWidth::I16, 2, false),
+        (Primitive::Int, NumericWidth::U16, 2, false),
+        (Primitive::Int, NumericWidth::I32, 4, false),
+        (Primitive::Float, NumericWidth::F32, 4, true),
+        (Primitive::Float, NumericWidth::F64, 8, true),
     ] {
         let element = table.sized_numeric(primitive, width);
         let tensor = table.intern(Type::Tensor(element, shape));
@@ -2213,7 +2213,7 @@ fn tensor_byte_encoding_uses_semantic_width_not_the_host_backing_width() {
         assert_eq!(plan.float, float);
         assert_eq!(plan.wide, byte_width > 1);
     }
-    let bf16 = table.sized_numeric(Primitive::Fractus, NumericWidth::BF16);
+    let bf16 = table.sized_numeric(Primitive::Float, NumericWidth::BF16);
     let tensor = table.intern(Type::Tensor(bf16, shape));
     assert!(super::tensor_bytes_conversion(&table, tensor, bytes).is_none());
 }
@@ -2221,12 +2221,12 @@ fn tensor_byte_encoding_uses_semantic_width_not_the_host_backing_width() {
 #[test]
 fn dense_sparse_identity_requires_the_same_element_carrier() {
     let mut types = TypeTable::new();
-    let float = types.primitive(Primitive::Fractus);
-    let integer = types.primitive(Primitive::Numerus);
+    let float = types.primitive(Primitive::Float);
+    let integer = types.primitive(Primitive::Int);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent, extent]));
     let dense = types.intern(Type::Tensor(float, shape));
-    let sparse = types.intern(Type::Sparsa(float, shape));
+    let sparse = types.intern(Type::Sparse(float, shape));
     let other = types.intern(Type::Tensor(integer, shape));
     assert!(super::tensor_identity_conversion(&types, dense, sparse));
     assert!(super::tensor_identity_conversion(&types, sparse, dense));
@@ -2236,9 +2236,9 @@ fn dense_sparse_identity_requires_the_same_element_carrier() {
 #[test]
 fn numeric_dense_tensor_retags_match_the_shared_cell_runner_contract() {
     let mut types = TypeTable::new();
-    let float = types.primitive(Primitive::Fractus);
-    let integer = types.primitive(Primitive::Numerus);
-    let boolean = types.primitive(Primitive::Bivalens);
+    let float = types.primitive(Primitive::Float);
+    let integer = types.primitive(Primitive::Int);
+    let boolean = types.primitive(Primitive::Bool);
     for dimensions in [vec![], vec![2, 3]] {
         let axes = dimensions
             .into_iter()
@@ -2248,7 +2248,7 @@ fn numeric_dense_tensor_retags_match_the_shared_cell_runner_contract() {
         let dense_float = types.intern(Type::Tensor(float, shape));
         let dense_integer = types.intern(Type::Tensor(integer, shape));
         let dense_boolean = types.intern(Type::Tensor(boolean, shape));
-        let sparse_float = types.intern(Type::Sparsa(float, shape));
+        let sparse_float = types.intern(Type::Sparse(float, shape));
         assert!(super::numeric_tensor_retag(
             &types,
             dense_float,
@@ -2271,10 +2271,10 @@ fn numeric_dense_tensor_retags_match_the_shared_cell_runner_contract() {
         ));
         // The sized integer widths retag within their family, in either direction and
         // against the unbounded primitive; a sized float or decimal element does not.
-        let narrow = types.sized_numeric(Primitive::Numerus, NumericWidth::I16);
-        let wide = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-        let decimal = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
-        let float32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+        let narrow = types.sized_numeric(Primitive::Int, NumericWidth::I16);
+        let wide = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+        let decimal = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+        let float32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
         let dense_narrow = types.intern(Type::Tensor(narrow, shape));
         let dense_wide = types.intern(Type::Tensor(wide, shape));
         let dense_decimal = types.intern(Type::Tensor(decimal, shape));
@@ -2323,8 +2323,8 @@ fn register_to_tensor_planning_requires_matching_elements_and_literal_extents() 
     use radix_types::IndexExpr;
 
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let i32 = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let i32 = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let three = types.intern_index(IndexExpr::Literal(3));
     let shape = types.intern_index(IndexExpr::Tuple(vec![three]));
     let unknown = types.intern_index(IndexExpr::Unspecified);
@@ -2368,16 +2368,16 @@ fn tensor_integer_conversions_admit_widening_float_to_int_and_checked_narrowing(
     use radix_types::IndexExpr;
 
     let mut types = TypeTable::new();
-    let i8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I8);
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let i64_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
-    let u8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
-    let u16_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U16);
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let f64_ty = types.primitive(Primitive::Fractus);
-    let d64_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
+    let i8_ty = types.sized_numeric(Primitive::Int, NumericWidth::I8);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let i64_ty = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+    let u8_ty = types.sized_numeric(Primitive::Int, NumericWidth::U8);
+    let u16_ty = types.sized_numeric(Primitive::Int, NumericWidth::U16);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let f64_ty = types.primitive(Primitive::Float);
+    let d64_ty = types.sized_numeric(Primitive::Int, NumericWidth::D64);
     let wrap_i32 = types.intern(Type::ModularWord(NumericWidth::I32));
-    let bool_ty = types.primitive(Primitive::Bivalens);
+    let bool_ty = types.primitive(Primitive::Bool);
 
     let two = types.intern_index(IndexExpr::Literal(2));
     let three = types.intern_index(IndexExpr::Literal(3));
@@ -2511,12 +2511,12 @@ fn checked_tensor_narrowing_program(
     use radix_types::IndexExpr;
 
     let mut types = TypeTable::new();
-    let i16_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I16);
-    let i8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I8);
-    let number = types.primitive(Primitive::Numerus);
-    let text = types.primitive(Primitive::Textus);
+    let i16_ty = types.sized_numeric(Primitive::Int, NumericWidth::I16);
+    let i8_ty = types.sized_numeric(Primitive::Int, NumericWidth::I8);
+    let number = types.primitive(Primitive::Int);
+    let text = types.primitive(Primitive::String);
     let error = if unit_error {
-        types.primitive(Primitive::Vacuum)
+        types.primitive(Primitive::Void)
     } else {
         text
     };
@@ -2851,10 +2851,10 @@ fn unit_channel_tensor_narrowing_returns_a_zero_payload_on_jit() {
 #[test]
 fn byte_lists_plan_inf_reads_without_admitting_wider_elements() {
     let mut f = Fixture::new();
-    let inf = f.sized(Primitive::Numerus, NumericWidth::Inf);
+    let inf = f.sized(Primitive::Int, NumericWidth::Inf);
     let b8 = f.bits(BitsWidth::B8);
-    let u8_ = f.sized(Primitive::Numerus, NumericWidth::U8);
-    let u16_ = f.sized(Primitive::Numerus, NumericWidth::U16);
+    let u8_ = f.sized(Primitive::Int, NumericWidth::U8);
+    let u16_ = f.sized(Primitive::Int, NumericWidth::U16);
     let capacity = f.types.intern_index(radix_types::IndexExpr::Literal(3));
     for element in [b8, u8_, u16_] {
         let array = f.types.array(element);
@@ -2875,11 +2875,11 @@ fn complex_tensor_bytes_are_refused_by_planners() {
     let shape = table.intern_index(radix_types::IndexExpr::Literal(2));
     let byte = table.bits(BitsWidth::B8);
     let bytes = table.array(byte);
-    let float = table.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let float = table.sized_numeric(Primitive::Float, NumericWidth::F32);
     let complex = table.complex(float);
     let tensor = table.intern(Type::Tensor(complex, shape));
     let other = table.intern(Type::Tensor(float, shape));
-    let sparse = table.intern(Type::Sparsa(complex, shape));
+    let sparse = table.intern(Type::Sparse(complex, shape));
     assert!(super::super::complex::complex_tensor_bytes_pair(
         &table, bytes, tensor
     ));
@@ -2899,18 +2899,18 @@ fn complex_tensor_bytes_are_refused_by_planners() {
 #[test]
 fn primitive_site_names_use_canonical_rows_and_reject_internal_types() {
     assert_eq!(
-        super::primitive_site_name(Primitive::Textus).unwrap(),
+        super::primitive_site_name(Primitive::String).unwrap(),
         "textus"
     );
     assert_eq!(
-        super::primitive_site_name(Primitive::Numerus).unwrap(),
+        super::primitive_site_name(Primitive::Int).unwrap(),
         "numerus"
     );
     assert_eq!(
-        super::primitive_site_name(Primitive::Fractus).unwrap(),
+        super::primitive_site_name(Primitive::Float).unwrap(),
         "fractus"
     );
-    assert!(super::primitive_site_name(Primitive::Octeti).is_err());
+    assert!(super::primitive_site_name(Primitive::Bytes).is_err());
 }
 
 #[test]
@@ -2929,10 +2929,10 @@ fn conversion_fault_identity_resolves_both_variants_and_rejects_unknown() {
 #[test]
 fn numeric_list_elements_check_bounds_and_reject_unsupported_sources() {
     let mut f = Fixture::new();
-    let int = f.primitive(Primitive::Numerus);
-    let i8_ = f.sized(Primitive::Numerus, NumericWidth::I8);
-    let f32_ = f.sized(Primitive::Fractus, NumericWidth::F32);
-    let inf = f.sized(Primitive::Numerus, NumericWidth::Inf);
+    let int = f.primitive(Primitive::Int);
+    let i8_ = f.sized(Primitive::Int, NumericWidth::I8);
+    let f32_ = f.sized(Primitive::Float, NumericWidth::F32);
+    let inf = f.sized(Primitive::Int, NumericWidth::Inf);
     let list_int = f.types.array(int);
     let list_inf = f.types.array(inf);
     let list_float = f.types.array(f32_);

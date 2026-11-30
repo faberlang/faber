@@ -23,7 +23,7 @@ impl KeywordSurface for LatinSurface {
 
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
-            TypeBindingKind::Primitive(Primitive::Fractus) => "fractus",
+            TypeBindingKind::Primitive(Primitive::Float) => "fractus",
             _ => "type",
         }
     }
@@ -38,7 +38,7 @@ impl KeywordSurface for EnglishSurface {
 
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
-            TypeBindingKind::Primitive(Primitive::Fractus) => "float",
+            TypeBindingKind::Primitive(Primitive::Float) => "float",
             _ => "type",
         }
     }

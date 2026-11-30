@@ -457,7 +457,7 @@ impl TypeChecker<'_> {
                     else {
                         continue;
                     };
-                    let Some(GenericWitness::Typus(actual_policy)) = call
+                    let Some(GenericWitness::Type(actual_policy)) = call
                         .bindings
                         .iter()
                         .find(|binding| binding.name == policy_param)
@@ -548,7 +548,7 @@ impl TypeChecker<'_> {
         // supplied to an unrelated generic parameter, is not a usable policy selector.
         for (call_index, call) in calls.iter().enumerate() {
             for binding in &call.bindings {
-                let GenericWitness::Typus(actual) = binding.witness else {
+                let GenericWitness::Type(actual) = binding.witness else {
                     continue;
                 };
                 let actual = self.resolve_inferred_type(actual);
@@ -589,7 +589,7 @@ impl TypeChecker<'_> {
                 else {
                     continue;
                 };
-                let Some(GenericWitness::Typus(actual_policy)) = call
+                let Some(GenericWitness::Type(actual_policy)) = call
                     .bindings
                     .iter()
                     .find(|binding| binding.name == policy_param)
@@ -693,8 +693,8 @@ fn type_substitutions(bindings: &[ResolvedGenericBinding]) -> FxHashMap<Symbol, 
     bindings
         .iter()
         .filter_map(|binding| match binding.witness {
-            GenericWitness::Typus(ty) => Some((binding.name, ty)),
-            GenericWitness::Magnitudo(_) | GenericWitness::Via(_) => None,
+            GenericWitness::Type(ty) => Some((binding.name, ty)),
+            GenericWitness::Size(_) | GenericWitness::Policy(_) => None,
         })
         .collect()
 }
@@ -746,11 +746,11 @@ fn type_contains_param(
         | Type::Queue(inner)
         | Type::Stack(inner)
         | Type::Set(inner)
-        | Type::Promissum(inner)
+        | Type::Promise(inner)
         | Type::Cursor(inner)
         | Type::Atomic(inner)
         | Type::Complex(inner)
-        | Type::Intervallum(inner, _)
+        | Type::Range(inner, _)
         | Type::Option(inner)
         | Type::Ref(_, inner)
         | Type::Alias(_, inner) => contains(*inner, seen),
@@ -761,10 +761,10 @@ fn type_contains_param(
         | Type::Tensor(element, _)
         | Type::Vector(element, _)
         | Type::Matrix(element, _)
-        | Type::Sparsa(element, _) => contains(*element, seen),
+        | Type::Sparse(element, _) => contains(*element, seen),
         Type::Map(key, value)
         | Type::Ledger(key, value)
-        | Type::PromissumFailable(key, value)
+        | Type::PromiseFailable(key, value)
         | Type::AsyncCursor(key, value) => contains(*key, seen) || contains(*value, seen),
         Type::Record(fields) => fields.values().any(|field| contains(*field, seen)),
         Type::Func(signature) => {
@@ -779,7 +779,7 @@ fn type_contains_param(
             contains(*base, seen)
                 || args.iter().any(|arg| match arg {
                     radix_types::AppliedArg::Type(inner) => contains(*inner, seen),
-                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => false,
+                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => false,
                 })
         }
         Type::Union(members) | Type::Intersection(members) | Type::Tuple(members) => {
@@ -787,9 +787,9 @@ fn type_contains_param(
         }
         Type::Primitive(_)
         | Type::TensorEdgePolicy(_)
-        | Type::BoundedTextus { .. }
+        | Type::BoundedString { .. }
         | Type::BoundedAscii { .. }
-        | Type::BoundedOcteti { .. }
+        | Type::BoundedBytes { .. }
         | Type::Words { .. }
         | Type::Pages { .. }
         | Type::SizedNumeric(_, _)
@@ -801,7 +801,7 @@ fn type_contains_param(
         | Type::PolicyFloat(_, _)
         | Type::RangedFloat { .. }
         | Type::SymbolicFloat { .. }
-        | Type::SizedInstans(_)
+        | Type::SizedInstant(_)
         | Type::Struct(_)
         | Type::Enum(_)
         | Type::Interface(_)

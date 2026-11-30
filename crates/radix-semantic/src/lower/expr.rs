@@ -2966,7 +2966,7 @@ fn lower_call_generic_arg(lowerer: &mut Lowerer<'_>, arg: &GenericArgExpr) -> Ty
     // is refused by name.
     match lowerer.lower_applied_arg(arg) {
         radix_types::AppliedArg::Type(id) => id,
-        radix_types::AppliedArg::Via(policy) => {
+        radix_types::AppliedArg::Policy(policy) => {
             let sym = match policy {
                 radix_types::GenericPolicyArg::Policy(sym)
                 | radix_types::GenericPolicyArg::Param(sym) => sym,
@@ -3220,15 +3220,15 @@ fn lower_conversion_target_type(
                     .map(radix_types::BuiltinTypeHead::from_syntax),
                 Some(radix_types::BuiltinTypeHead::Primitive(
                     Primitive::Ascii
-                        | Primitive::Bivalens
-                        | Primitive::Ignotum
-                        | Primitive::Nihil
-                        | Primitive::Numquam
-                        | Primitive::Octeti
+                        | Primitive::Bool
+                        | Primitive::Unknown
+                        | Primitive::None
+                        | Primitive::Never
+                        | Primitive::Bytes
                         | Primitive::Regex
-                        | Primitive::Textus
-                        | Primitive::Vacuum
-                        | Primitive::Valor
+                        | Primitive::String
+                        | Primitive::Void
+                        | Primitive::Value
                 ))
             ) =>
         {
@@ -3328,18 +3328,18 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> 
             crate::Type::Option(inner) | crate::Type::Ref(_, inner) => ty = *inner,
             // `Bytes` takes `be`/`le` for the `inf` encode row.
             crate::Type::Primitive(
-                Primitive::Numerus
-                | Primitive::Fractus
+                Primitive::Int
+                | Primitive::Float
                 | Primitive::Ascii
-                | Primitive::Littera
-                | Primitive::Octeti,
+                | Primitive::Char
+                | Primitive::Bytes,
             )
             | crate::Type::SizedNumeric(..)
             | crate::Type::ModularWord(_)
             | crate::Type::SaturatingWord(_)
             | crate::Type::PolicyFloat(..)
             | crate::Type::BoundedAscii { .. }
-            | crate::Type::BoundedOcteti { .. }
+            | crate::Type::BoundedBytes { .. }
             | crate::Type::Vector(..)
             // `octeti ↦ tensor<E, [shape]> via be|le` (byte reinterpretation).
             | crate::Type::Tensor(..)
@@ -3371,7 +3371,7 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> 
                         | crate::Type::Complex(_)
                         | crate::Type::Param(_)
                         | crate::Type::SizedNumeric(..)
-                        | crate::Type::Primitive(Primitive::Numerus | Primitive::Fractus)
+                        | crate::Type::Primitive(Primitive::Int | Primitive::Float)
                 );
             }
             _ => return false,
@@ -3388,13 +3388,13 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> 
 fn via_target_takes_rounding_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> bool {
     let HirConversioTarget::Type(ty) = target;
     match lowerer.types.get(*ty) {
-        crate::Type::Primitive(Primitive::Numerus)
+        crate::Type::Primitive(Primitive::Int)
         | crate::Type::ModularWord(_)
         | crate::Type::SaturatingWord(_)
         | crate::Type::Alias(..)
         | crate::Type::Param(_)
         | crate::Type::Error => true,
-        crate::Type::SizedNumeric(Primitive::Numerus, width) => !width.is_decimal(),
+        crate::Type::SizedNumeric(Primitive::Int, width) => !width.is_decimal(),
         _ => false,
     }
 }

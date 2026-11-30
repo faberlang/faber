@@ -251,7 +251,7 @@ fn is_tensor_of(
     extent_is_two
         && matches!(
             result.types.get(*element),
-            Type::SizedNumeric(Primitive::Numerus, found) if *found == width
+            Type::SizedNumeric(Primitive::Int, found) if *found == width
         )
 }
 
@@ -294,7 +294,7 @@ fn tensor_narrowing_inside_trap_accumulates_a_textus_channel() {
         result.types.get(error)
     );
     assert!(
-        is_primitive(&result, error, Primitive::Textus),
+        is_primitive(&result, error, Primitive::String),
         "T must be the conversion's text payload"
     );
 }
@@ -329,7 +329,7 @@ fn tensor_widening_inside_trap_keeps_the_channel_empty() {
         result.types.get(success)
     );
     assert!(
-        is_primitive(&result, error, Primitive::Numquam),
+        is_primitive(&result, error, Primitive::Never),
         "the empty error channel types as numquam"
     );
 }

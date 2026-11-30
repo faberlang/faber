@@ -52,7 +52,7 @@ impl FunctionLower<'_, '_> {
         let result_rep = rep_of(self.state.input.types, self.place_type(destination)?)?;
         let open_values = matches!(
             resolve(self.state.input.types, value_ty.semantic_id()),
-            Type::Primitive(Primitive::Valor | Primitive::Json)
+            Type::Primitive(Primitive::Value | Primitive::Json)
         );
         let result = if result_rep == Rep::Opt {
             // An open-data map hands its stored box back; any other optional wraps the entry.

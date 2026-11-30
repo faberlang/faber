@@ -1521,7 +1521,7 @@ fn reduction_with(
     use radix_types::{Primitive, TypeTable};
 
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let range_ty = types.intervallum(numerus);
     let span = Span::default();
     HirExpression {

@@ -64,13 +64,13 @@ fn lookup_method_with_wrong_arity_returns_none() {
     assert!(lookup_method(IntrinsicReceiver::Numeric, "addita", 2).is_none());
     assert!(lookup_method(IntrinsicReceiver::Numeric, "adde", 0).is_none());
     assert!(lookup_method(IntrinsicReceiver::Numeric, "coniuncta", 0).is_none());
-    assert!(lookup_method(IntrinsicReceiver::Fractus, "addita", 0).is_none());
+    assert!(lookup_method(IntrinsicReceiver::Float, "addita", 0).is_none());
 }
 
 #[test]
 fn float_receiver_resolves_numeric_operator_rows() {
     let types = TypeTable::new();
-    let receiver = types.get(types.primitive(Primitive::Fractus));
+    let receiver = types.get(types.primitive(Primitive::Float));
     assert!(lookup_method_for_type(receiver, "addita", 1).is_some());
     assert!(lookup_method_for_type(receiver, "minime", 1).is_some());
     assert!(lookup_method_for_type(receiver, "round", 0).is_some());

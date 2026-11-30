@@ -19,7 +19,7 @@ fn ascii_cursor_type_is_cursor_of_character() {
     let ascii_ty = checker.types.get(ascii).clone();
     assert_eq!(receivers_for_type(&ascii_ty), &[IntrinsicReceiver::Ascii]);
     let entry = lookup_method_for_type(&ascii_ty, "cursor", 0).expect("ascii.cursor");
-    assert_eq!(entry.return_kind, IntrinsicReturnKind::CursorLittera);
+    assert_eq!(entry.return_kind, IntrinsicReturnKind::CursorChar);
     let element = checker.text_element_type();
     let cursor_ty = checker.types.cursor(element);
     let Type::Cursor(inner) = checker.types.get(cursor_ty).clone() else {
@@ -29,10 +29,7 @@ fn ascii_cursor_type_is_cursor_of_character() {
         );
     };
     assert!(
-        matches!(
-            checker.types.get(inner),
-            Type::Primitive(Primitive::Littera)
-        ),
+        matches!(checker.types.get(inner), Type::Primitive(Primitive::Char)),
         "ascii.cursor() element is littera (D10.1), got {:?}",
         checker.types.get(inner)
     );

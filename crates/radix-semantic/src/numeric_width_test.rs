@@ -14,11 +14,11 @@ use crate::{Primitive, TypeTable};
 fn standalone_width_type_maps_markers_to_families() {
     assert_eq!(
         standalone_width_type("f32"),
-        Some((Primitive::Fractus, NumericWidth::F32))
+        Some((Primitive::Float, NumericWidth::F32))
     );
     assert_eq!(
         standalone_width_type("i64"),
-        Some((Primitive::Numerus, NumericWidth::I64))
+        Some((Primitive::Int, NumericWidth::I64))
     );
     assert!(standalone_width_type("textus").is_none());
 }
@@ -62,11 +62,11 @@ fn list_sugar_width_marker_strips_l_prefix() {
 #[test]
 fn parses_signed_and_unsigned_integer_widths() {
     assert_eq!(
-        NumericWidth::from_marker("i32", Primitive::Numerus).ok(),
+        NumericWidth::from_marker("i32", Primitive::Int).ok(),
         Some(NumericWidth::I32)
     );
     assert_eq!(
-        NumericWidth::from_marker("u64", Primitive::Numerus).ok(),
+        NumericWidth::from_marker("u64", Primitive::Int).ok(),
         Some(NumericWidth::U64)
     );
 }
@@ -74,8 +74,8 @@ fn parses_signed_and_unsigned_integer_widths() {
 #[test]
 fn rejects_float_markers_on_integer() {
     assert_eq!(
-        NumericWidth::from_marker("f32", Primitive::Numerus),
-        Err(WidthError::FloatOnNumerus)
+        NumericWidth::from_marker("f32", Primitive::Int),
+        Err(WidthError::FloatOnInt)
     );
 }
 
@@ -94,27 +94,27 @@ fn widening_lattice_allows_i32_to_i64() {
 #[test]
 fn bare_integer_equals_i64_sized_form() {
     let mut types = TypeTable::new();
-    let bare = types.primitive(Primitive::Numerus);
-    let sized = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let bare = types.primitive(Primitive::Int);
+    let sized = types.sized_numeric(Primitive::Int, NumericWidth::I64);
     assert!(types.equals(bare, sized));
 }
 
 #[test]
 fn tensor_element_rejects_text() {
     let mut types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     assert!(!super::is_tensor_element_type(&types, text));
-    let float = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let float = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     assert!(super::is_tensor_element_type(&types, float));
 }
 
 #[test]
 fn tensor_element_conversion_allows_same_family_widen() {
     let mut types = TypeTable::new();
-    let i32 = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let f64 = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let i32 = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let i64 = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let f64 = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     assert!(super::tensor_element_conversio_allowed(&types, i32, i64));
     assert!(super::tensor_element_conversio_allowed(&types, f32, f64));
 }
@@ -122,10 +122,10 @@ fn tensor_element_conversion_allows_same_family_widen() {
 #[test]
 fn tensor_element_conversion_allows_same_family_narrow() {
     let mut types = TypeTable::new();
-    let i32 = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let f64 = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let i32 = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let i64 = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let f64 = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     assert!(super::tensor_element_conversio_allowed(&types, i64, i32));
     assert!(super::tensor_element_conversio_allowed(&types, f64, f32));
 }
@@ -133,8 +133,8 @@ fn tensor_element_conversion_allows_same_family_narrow() {
 #[test]
 fn tensor_element_conversion_allows_cross_primitive_float_to_integer() {
     let mut types = TypeTable::new();
-    let i32 = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let f64 = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let i32 = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let f64 = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     assert!(super::tensor_element_conversio_allowed(&types, f64, i32));
 }
 
@@ -151,10 +151,10 @@ fn is_numeric_width_type_sugar_rejects_empty_string() {
 #[test]
 fn tensor_element_conversion_rejects_cross_family_sized_pair() {
     let mut types = TypeTable::new();
-    let i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
-    let u8 = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
-    let i32 = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let i64 = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+    let u8 = types.sized_numeric(Primitive::Int, NumericWidth::U8);
+    let i32 = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     assert!(!super::tensor_element_conversio_allowed(&types, i64, u8));
     assert!(!super::tensor_element_conversio_allowed(&types, i32, f32));
 }

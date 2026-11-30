@@ -552,7 +552,7 @@ impl FunctionBuilder<'_> {
                 && let radix_intrinsics::IntrinsicMirKind::CharClassification(predicate) = entry.mir_kind
             {
                 let lowered_receiver = self.lower_expr_value(receiver)?;
-                let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+                let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
                 return Some(self.runtime_call_value(
                     MirIntrinsic::CharClassification(predicate),
                     vec![lowered_receiver],
@@ -564,7 +564,7 @@ impl FunctionBuilder<'_> {
         if let Some(receiver_ty) = receiver.ty {
             let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
             if radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
-                .is_some_and(|entry| matches!(entry.mir_kind, radix_intrinsics::IntrinsicMirKind::TensorLimes))
+                .is_some_and(|entry| matches!(entry.mir_kind, radix_intrinsics::IntrinsicMirKind::TensorEdgePolicy))
             {
                 return self.lower_tensor_limes(receiver, args, expr);
             }
@@ -645,7 +645,7 @@ impl FunctionBuilder<'_> {
                     radix_intrinsics::IntrinsicMirKind::HigherOrderAll => self.lower_omnia(receiver, closure, expr),
                     radix_intrinsics::IntrinsicMirKind::HigherOrderAny => self.lower_quilibet(receiver, closure, expr),
                     radix_intrinsics::IntrinsicMirKind::HigherOrderFind => self.lower_reperta(receiver, closure, expr),
-                    radix_intrinsics::IntrinsicMirKind::HigherOrderFiltrata => {
+                    radix_intrinsics::IntrinsicMirKind::HigherOrderFilter => {
                         self.lower_filtrata(receiver, closure, expr)
                     }
                     radix_intrinsics::IntrinsicMirKind::HigherOrderMap => self.lower_mappata(receiver, closure, expr),
@@ -653,7 +653,7 @@ impl FunctionBuilder<'_> {
                         let initial = &args[1].expr;
                         self.lower_reducta(receiver, closure, initial, expr)
                     }
-                    radix_intrinsics::IntrinsicMirKind::HigherOrderCumulata => {
+                    radix_intrinsics::IntrinsicMirKind::HigherOrderScan => {
                         let initial = &args[1].expr;
                         self.lower_cumulata(receiver, closure, initial, expr)
                     }
@@ -674,7 +674,7 @@ impl FunctionBuilder<'_> {
             if let Some(entry) = radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
                 && entry
                     .params
-                    .contains(&radix_intrinsics::IntrinsicParamKind::TextusOrReplacer)
+                    .contains(&radix_intrinsics::IntrinsicParamKind::StringOrReplacer)
                 && matches!(args[1].expr.kind, HirExpressionKind::Clausura(..))
             {
                 return self.lower_regex_replace_closure(receiver, &args[0].expr, &args[1].expr, expr);
@@ -737,10 +737,10 @@ impl FunctionBuilder<'_> {
             && let Some(source_ty) = self.expr_ty(receiver)
             && matches!(
                 self.normalized_type(source_ty.semantic_id()),
-                Type::BoundedTextus { .. } | Type::BoundedAscii { .. }
+                Type::BoundedString { .. } | Type::BoundedAscii { .. }
             )
         {
-            let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+            let textus = MirType::semantic(self.types.primitive(Primitive::String));
             lowered_receiver = self.runtime_call_value(
                 MirIntrinsic::Convert(MirConversion {
                     store: None,
@@ -820,7 +820,7 @@ impl FunctionBuilder<'_> {
         // Intrinsic contracts stay strict even if contextual typing made the HIR result nullable.
         // Restore the optional carrier only after the checked read has produced its element.
         let call_ty = match op {
-            MirCollectionOp::Length => MirType::semantic(self.types.primitive(Primitive::Numerus)),
+            MirCollectionOp::Length => MirType::semantic(self.types.primitive(Primitive::Int)),
             MirCollectionOp::Index | MirCollectionOp::TensorGet => self
                 .checked_read_result_type(op, receiver.ty, expr_ty)
                 .or_else(|| self.index_read_result_type(receiver.ty, expr_ty))
@@ -871,7 +871,7 @@ impl FunctionBuilder<'_> {
                 return None;
             };
             let keyed = matches!(self.types.get(receiver_ty.semantic_id()), Type::Map(..) | Type::Ledger(..));
-            let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+            let textus = MirType::semantic(self.types.primitive(Primitive::String));
             // The bare read has no recoverable edge; guard it in a failable helper first.
             let helper = self.push_checked_at_helper(keyed, [receiver_ty, index_ty], expr_ty, textus, expr.span);
             return Some(self.lower_failable_call(
@@ -894,7 +894,7 @@ impl FunctionBuilder<'_> {
                 self.checked_tensor_receiver_ty(receiver),
             )
         {
-            let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+            let textus = MirType::semantic(self.types.primitive(Primitive::String));
             let helper =
                 self.push_checked_trim_helper(op, &[receiver_ty, start_ty, end_ty], expr_ty, textus, expr.span);
             return Some(self.lower_failable_call(
@@ -920,7 +920,7 @@ impl FunctionBuilder<'_> {
             && let (Some(count_ty), Some(receiver_ty)) =
                 (self.expr_ty(&args[0].expr), self.checked_tensor_receiver_ty(receiver))
         {
-            let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+            let textus = MirType::semantic(self.types.primitive(Primitive::String));
             let helper = self.push_checked_trim_helper(op, &[receiver_ty, count_ty], expr_ty, textus, expr.span);
             return Some(self.lower_failable_call(
                 MirCallee::Function(helper),
@@ -943,7 +943,7 @@ impl FunctionBuilder<'_> {
             } else {
                 None
             };
-            let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+            let textus = MirType::semantic(self.types.primitive(Primitive::String));
             let helper = self.push_ranged_list_helper(op, receiver_ty, item_ty, limit, call_ty, textus, expr.span);
             return Some(self.lower_failable_call(
                 MirCallee::Function(helper),
@@ -959,7 +959,7 @@ impl FunctionBuilder<'_> {
             && let (Some(item_ty), Some(receiver_ty)) =
                 (self.expr_ty(&args[0].expr), self.checked_tensor_receiver_ty(receiver))
         {
-            let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+            let textus = MirType::semantic(self.types.primitive(Primitive::String));
             let helper = self.push_bounded_append_helper(receiver_ty, item_ty, call_ty, textus, expr.span);
             return Some(self.lower_failable_call(
                 MirCallee::Function(helper),
@@ -983,11 +983,11 @@ impl FunctionBuilder<'_> {
             && let Some(receiver_ty) = self.expr_ty(receiver)
             && matches!(
                 self.normalized_type(receiver_ty.semantic_id()),
-                Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _)
+                Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _)
             )
         {
             let hint_sym = self.context.diagnostics.rounding_hints[hint_index];
-            let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+            let textus = MirType::semantic(self.types.primitive(Primitive::String));
             let (helper, _) = self.push_conversio_helper(
                 &[receiver_ty],
                 call_ty.semantic_id(),
@@ -1009,7 +1009,7 @@ impl FunctionBuilder<'_> {
         if op == MirCollectionOp::IntervalClamp
             && args.len() == 1
             && let Some(arg_ty) = args[0].expr.ty
-            && !matches!(self.normalized_type(arg_ty), Type::Intervallum(..))
+            && !matches!(self.normalized_type(arg_ty), Type::Range(..))
         {
             // `MirCollectionOp::IntervalClamp` takes `(value_or_range, target_range)`.
             // For `range.clamp(scalar)` the receiver is the clamping range, so place the
@@ -1304,9 +1304,9 @@ impl FunctionBuilder<'_> {
         let ty = self.normalized_type(ty);
         let capacity = match ty {
             Type::BoundedArray { capacity, .. }
-            | Type::BoundedTextus { capacity }
+            | Type::BoundedString { capacity }
             | Type::BoundedAscii { capacity }
-            | Type::BoundedOcteti { capacity } => *capacity,
+            | Type::BoundedBytes { capacity } => *capacity,
             _ => return false,
         };
         matches!(self.types.get_index(capacity), radix_types::IndexExpr::Literal(_))
@@ -1353,7 +1353,7 @@ impl FunctionBuilder<'_> {
         let result_ty = self.expr_ty(expr)?;
         let lowered_receiver = self.lower_expr_value(receiver)?;
         let lowered_offset = self.lower_expr_value(&args[0].expr)?;
-        let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+        let textus = MirType::semantic(self.types.primitive(Primitive::String));
         let helper = self.push_byte_view_helper(&[receiver_ty, offset_ty], result_ty, textus, expr.span);
         Some(self.lower_failable_call(
             MirCallee::Function(helper),
@@ -1459,9 +1459,9 @@ impl FunctionBuilder<'_> {
             && let Some(&kind) = self.signature.numeric_params.get(sym)
         {
             let proxy = match kind {
-                radix_syntax::NumericParamKind::Float => Type::Primitive(Primitive::Fractus),
+                radix_syntax::NumericParamKind::Float => Type::Primitive(Primitive::Float),
                 radix_syntax::NumericParamKind::Signed | radix_syntax::NumericParamKind::Unsigned => {
-                    Type::Primitive(Primitive::Numerus)
+                    Type::Primitive(Primitive::Int)
                 }
                 radix_syntax::NumericParamKind::Bits => Type::Bits(radix_types::BitsWidth::B64),
                 radix_syntax::NumericParamKind::Word => Type::Words { count: radix_types::IndexId(0) },

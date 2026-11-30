@@ -2182,7 +2182,7 @@ fn multi_block_chain_still_counts_nesting_along_the_goto_join() {
 fn unmatched_type_args_do_not_fall_back_to_a_same_source_function() {
     let mut types = TypeTable::new();
     let ty = f32_ty(&mut types);
-    let other = MirType::semantic(types.primitive(crate::semantic::Primitive::Textus));
+    let other = MirType::semantic(types.primitive(crate::semantic::Primitive::String));
     let template = identity_fragment(1, FRAGMENT, ty);
     let instance = identity_fragment(2, FRAGMENT, ty);
     let mut entry = entry_calling(1, 1, ty, Vec::new(), Vec::new());

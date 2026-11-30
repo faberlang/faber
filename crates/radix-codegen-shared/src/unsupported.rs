@@ -79,7 +79,9 @@ pub fn reject_genus_collection_keys(
                 contains_genus(types, *base, seen)
                     || args.iter().any(|arg| match arg {
                         radix_types::AppliedArg::Type(inner) => contains_genus(types, *inner, seen),
-                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => false,
+                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => {
+                            false
+                        }
                     })
             }
             _ => false,
@@ -239,8 +241,8 @@ pub fn scalar_math(
     loop {
         match types.get(id) {
             radix_types::Type::Alias(_, inner) | radix_types::Type::Ref(_, inner) => id = *inner,
-            radix_types::Type::Primitive(radix_types::Primitive::Fractus)
-            | radix_types::Type::SizedNumeric(radix_types::Primitive::Fractus, _) => {
+            radix_types::Type::Primitive(radix_types::Primitive::Float)
+            | radix_types::Type::SizedNumeric(radix_types::Primitive::Float, _) => {
                 return Some(function);
             }
             _ => return None,
@@ -269,8 +271,8 @@ pub fn scalar_atan2(
     loop {
         match types.get(id) {
             radix_types::Type::Alias(_, inner) | radix_types::Type::Ref(_, inner) => id = *inner,
-            radix_types::Type::Primitive(radix_types::Primitive::Fractus)
-            | radix_types::Type::SizedNumeric(radix_types::Primitive::Fractus, _) => return true,
+            radix_types::Type::Primitive(radix_types::Primitive::Float)
+            | radix_types::Type::SizedNumeric(radix_types::Primitive::Float, _) => return true,
             _ => return false,
         }
     }
@@ -297,8 +299,8 @@ pub fn scalar_hypot(
     loop {
         match types.get(id) {
             radix_types::Type::Alias(_, inner) | radix_types::Type::Ref(_, inner) => id = *inner,
-            radix_types::Type::Primitive(radix_types::Primitive::Fractus)
-            | radix_types::Type::SizedNumeric(radix_types::Primitive::Fractus, _) => return true,
+            radix_types::Type::Primitive(radix_types::Primitive::Float)
+            | radix_types::Type::SizedNumeric(radix_types::Primitive::Float, _) => return true,
             _ => return false,
         }
     }

@@ -89,7 +89,7 @@ mod imported {
     fn field(name: &str, modifier: FieldModifier) -> InterfaceStructField {
         InterfaceStructField {
             name: name.to_owned(),
-            ty: InterfaceTypeSnapshot::Primitive(crate::Primitive::Numerus),
+            ty: InterfaceTypeSnapshot::Primitive(crate::Primitive::Int),
             optional: false,
             required: false,
             default: None,

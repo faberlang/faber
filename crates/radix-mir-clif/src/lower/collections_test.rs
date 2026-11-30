@@ -23,7 +23,7 @@ use super::scalar::{
 #[test]
 fn map_runtime_kind_distinguishes_ledger_set_and_map() {
     let types = TypeTable::new();
-    let int_ty = types.primitive(Primitive::Numerus);
+    let int_ty = types.primitive(Primitive::Int);
     let ledger = Type::Ledger(int_ty, int_ty);
     let map = Type::Map(int_ty, int_ty);
     let set = Type::Set(int_ty);
@@ -70,16 +70,16 @@ fn pack_float_format_encodes_sign_exponent_and_mantissa_bytes() {
 #[test]
 fn unsigned_int_and_float_format_classification_handles_wrappers() {
     let mut types = TypeTable::new();
-    let u32_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32));
+    let u32_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U32));
     let u64_mod = types.intern(Type::ModularWord(NumericWidth::U64));
     let u16_sat = types.intern(Type::SaturatingWord(NumericWidth::U16));
-    let i32_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32));
-    let f32_ty = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32));
+    let i32_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I32));
+    let f32_ty = types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32));
     let f16_policy = types.intern(Type::PolicyFloat(
         FloatPolicy::Saturating,
         NumericWidth::F16,
     ));
-    let default_float = types.primitive(Primitive::Fractus);
+    let default_float = types.primitive(Primitive::Float);
 
     assert!(is_unsigned_int_type(&types, u32_ty));
     assert!(is_unsigned_int_type(&types, u64_mod));
@@ -134,8 +134,8 @@ fn build_single_statement_program(
 fn unsupported_collection_operation_declines_with_named_slug() {
     let types = TypeTable::new();
     let interner = Interner::new();
-    let unit_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let int_ty = MirType::semantic(types.primitive(Primitive::Numerus));
+    let unit_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
     let call = MirRuntimeCall {
         intrinsic: MirIntrinsic::Collection(MirCollectionOp::Uppercase),
         args: vec![MirOperand::Constant(MirConstant::Int(42))],
@@ -167,8 +167,8 @@ fn unsupported_collection_operation_declines_with_named_slug() {
 fn set_construction_with_spread_declines_with_named_slug() {
     let mut types = TypeTable::new();
     let interner = Interner::new();
-    let unit_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let int_id = types.primitive(Primitive::Numerus);
+    let unit_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let int_id = types.primitive(Primitive::Int);
     let set_ty = MirType::semantic(types.set(int_id));
     let local = MirLocalId(0);
     let aggregate = MirAggregate {

@@ -35,8 +35,8 @@ impl KeywordSurface for LaSurface {
 
     fn type_surface(&self, kind: TypeBindingKind) -> &'static str {
         match kind {
-            TypeBindingKind::Primitive(Primitive::Textus) => "textus",
-            TypeBindingKind::Primitive(Primitive::Numerus) => "numerus",
+            TypeBindingKind::Primitive(Primitive::String) => "textus",
+            TypeBindingKind::Primitive(Primitive::Int) => "numerus",
             _ => "type",
         }
     }
@@ -115,8 +115,8 @@ fn make_arm(
 #[test]
 fn multi_arm_match_in_itera_campi_preserves_all_arms_when_step_body_is_pruned() {
     let mut types = TypeTable::new();
-    let text_ty = types.primitive(Primitive::Textus);
-    let int_ty = types.primitive(Primitive::Numerus);
+    let text_ty = types.primitive(Primitive::String);
+    let int_ty = types.primitive(Primitive::Int);
     let list_text_ty = types.array(text_ty);
 
     let mut interner = Interner::new();

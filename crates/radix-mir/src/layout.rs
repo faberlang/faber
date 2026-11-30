@@ -912,13 +912,13 @@ fn layout_kind_for_type(
         return LayoutResolution::NoLayout;
     }
     let kind = match types.get(ty) {
-        Type::Primitive(Primitive::Bivalens) => {
+        Type::Primitive(Primitive::Bool) => {
             LayoutResolution::Resolved(MirLayoutKind::Scalar(MirScalarLayout::Bool))
         }
-        Type::Primitive(Primitive::Numerus) => {
+        Type::Primitive(Primitive::Int) => {
             LayoutResolution::Resolved(MirLayoutKind::Scalar(MirScalarLayout::I64))
         }
-        Type::Primitive(Primitive::Fractus) => {
+        Type::Primitive(Primitive::Float) => {
             LayoutResolution::Resolved(MirLayoutKind::Scalar(MirScalarLayout::F64))
         }
         // Fallthrough law: every sized-numeric combination resolves through a
@@ -934,14 +934,14 @@ fn layout_kind_for_type(
         // A policy-float cell has the layout of the bare float of its width;
         // the policy only matters where a value is stored.
         Type::PolicyFloat(_, width) | Type::RangedFloat { width, .. } => {
-            sized_numeric_layout(Primitive::Fractus, *width)
+            sized_numeric_layout(Primitive::Float, *width)
         }
         Type::TensorEdgePolicy(_) => LayoutResolution::MissingFact(
             "tensor edge-policy marker has no runtime layout".to_owned(),
             vec![("reason", "edge_policy_marker_no_layout".to_owned())],
         ),
-        Type::Primitive(Primitive::Vacuum) => LayoutResolution::Resolved(MirLayoutKind::Void),
-        Type::Primitive(Primitive::Numquam) => LayoutResolution::Resolved(MirLayoutKind::Never),
+        Type::Primitive(Primitive::Void) => LayoutResolution::Resolved(MirLayoutKind::Void),
+        Type::Primitive(Primitive::Never) => LayoutResolution::Resolved(MirLayoutKind::Never),
         Type::Alias(_, target) => layout_kind_for_type(types, *target, memo, visiting),
         Type::Param(_)
         | Type::Infer(_)
@@ -968,17 +968,17 @@ fn layout_kind_for_type(
         }
         Type::Set(_) => LayoutResolution::Resolved(opaque_aggregate(MirAggregateFamily::Set)),
         Type::Tensor(element, shape) => tensor_layout_kind(types, *element, *shape, memo, visiting),
-        Type::Sparsa(element, figura) => {
+        Type::Sparse(element, figura) => {
             sparsa_layout_kind(types, *element, *figura, memo, visiting)
         }
         Type::Vector(element, width) => vector_layout_kind(types, *element, *width, memo, visiting),
         Type::Matrix(element, shape) => matrix_layout_kind(types, *element, *shape, memo, visiting),
         Type::Atomic(element) => atomic_layout_kind(types, *element, memo, visiting),
-        Type::BoundedOcteti { capacity } => bounded_bytes_layout_kind(types, *capacity),
+        Type::BoundedBytes { capacity } => bounded_bytes_layout_kind(types, *capacity),
         Type::BoundedArray { element, capacity } => {
             bounded_array_layout_kind(types, *element, *capacity, memo, visiting)
         }
-        Type::BoundedTextus { capacity } => {
+        Type::BoundedString { capacity } => {
             bounded_text_layout_kind(MirAggregateFamily::BoundedTextus, types, *capacity)
         }
         Type::BoundedAscii { capacity } => {
@@ -1001,25 +1001,25 @@ fn layout_kind_for_type(
         },
         Type::Primitive(
             Primitive::Ascii
-            | Primitive::Littera
-            | Primitive::Textus
-            | Primitive::Nihil
-            | Primitive::Ignotum
-            | Primitive::Octeti
+            | Primitive::Char
+            | Primitive::String
+            | Primitive::None
+            | Primitive::Unknown
+            | Primitive::Bytes
             | Primitive::Regex
             | Primitive::Match
             | Primitive::Json
-            | Primitive::Valor
-            | Primitive::Instans,
+            | Primitive::Value
+            | Primitive::Instant,
         )
-        | Type::SizedInstans(_)
-        | Type::Promissum(_)
-        | Type::PromissumFailable(_, _)
+        | Type::SizedInstant(_)
+        | Type::Promise(_)
+        | Type::PromiseFailable(_, _)
         | Type::AsyncCursor(_, _)
         | Type::Cursor(_)
         | Type::Queue(_)
         | Type::Stack(_)
-        | Type::Intervallum(..)
+        | Type::Range(..)
         | Type::Ref(_, _)
         | Type::Interface(_)
         | Type::Func(_)
@@ -1367,7 +1367,7 @@ fn non_native_int_element_width(types: &TypeTable, element_ty: TypeId) -> Option
     loop {
         match types.get(ty) {
             Type::Alias(_, target) => ty = *target,
-            Type::SizedNumeric(Primitive::Numerus, width) => break non_native_int_width(*width),
+            Type::SizedNumeric(Primitive::Int, width) => break non_native_int_width(*width),
             _ => break None,
         }
     }
@@ -1511,41 +1511,41 @@ fn tensor_rank(types: &TypeTable, shape: radix_types::IndexId) -> Option<u8> {
 /// families); the pin-table test fails first when one is missing.
 fn sized_numeric_layout(prim: Primitive, width: NumericWidth) -> LayoutResolution {
     let scalar = match (prim, width) {
-        (Primitive::Numerus, NumericWidth::I8) => MirScalarLayout::I8,
-        (Primitive::Numerus, NumericWidth::I16) => MirScalarLayout::I16,
-        (Primitive::Numerus, NumericWidth::I32) => MirScalarLayout::I32,
-        (Primitive::Numerus, NumericWidth::I64) => MirScalarLayout::I64,
-        (Primitive::Numerus, NumericWidth::U8) => MirScalarLayout::U8,
-        (Primitive::Numerus, NumericWidth::U16) => MirScalarLayout::U16,
-        (Primitive::Numerus, NumericWidth::U32) => MirScalarLayout::U32,
-        (Primitive::Numerus, NumericWidth::U64) => MirScalarLayout::U64,
-        (Primitive::Fractus, NumericWidth::F16) => MirScalarLayout::F16,
-        (Primitive::Fractus, NumericWidth::BF16) => MirScalarLayout::Bf16,
-        (Primitive::Fractus, NumericWidth::F32) => MirScalarLayout::F32,
-        (Primitive::Fractus, NumericWidth::F64) => MirScalarLayout::F64,
+        (Primitive::Int, NumericWidth::I8) => MirScalarLayout::I8,
+        (Primitive::Int, NumericWidth::I16) => MirScalarLayout::I16,
+        (Primitive::Int, NumericWidth::I32) => MirScalarLayout::I32,
+        (Primitive::Int, NumericWidth::I64) => MirScalarLayout::I64,
+        (Primitive::Int, NumericWidth::U8) => MirScalarLayout::U8,
+        (Primitive::Int, NumericWidth::U16) => MirScalarLayout::U16,
+        (Primitive::Int, NumericWidth::U32) => MirScalarLayout::U32,
+        (Primitive::Int, NumericWidth::U64) => MirScalarLayout::U64,
+        (Primitive::Float, NumericWidth::F16) => MirScalarLayout::F16,
+        (Primitive::Float, NumericWidth::BF16) => MirScalarLayout::Bf16,
+        (Primitive::Float, NumericWidth::F32) => MirScalarLayout::F32,
+        (Primitive::Float, NumericWidth::F64) => MirScalarLayout::F64,
         // Parameterized floats (`float[S, E, M]`) fit losslessly in binary64 as
         // standalone scalar values; format rounding and bit packing happen at stores,
         // conversions, and packed tensor boundaries.
-        (Primitive::Fractus, NumericWidth::FloatBits(_)) => MirScalarLayout::F64,
+        (Primitive::Float, NumericWidth::FloatBits(_)) => MirScalarLayout::F64,
         // `inf` is a heap-resident bignum (`Magnus`): an opaque scalar layout
         // no native or device emitter may read as an integer.
-        (Primitive::Numerus, NumericWidth::Inf) => MirScalarLayout::Magnus,
+        (Primitive::Int, NumericWidth::Inf) => MirScalarLayout::Magnus,
         // A `d64` cell is an `i64` mantissa at scale 10^-8.
-        (Primitive::Numerus, NumericWidth::D64) => MirScalarLayout::D64,
+        (Primitive::Int, NumericWidth::D64) => MirScalarLayout::D64,
         // A standalone non-native fixed-width integer occupies its next native
         // register (#2561 Phase 2 wave 1): the K-bit store policy is a store
         // rule, not a layout fact. Only `numerus` admits these widths; an
         // out-of-range width falls through to the loud arm below.
-        (Primitive::Numerus, NumericWidth::SignedBits(bits)) if (2..=63).contains(&bits) => {
+        (Primitive::Int, NumericWidth::SignedBits(bits)) if (2..=63).contains(&bits) => {
             non_native_int_carrier(bits, true)
         }
-        (Primitive::Numerus, NumericWidth::UnsignedBits(bits)) if (1..=63).contains(&bits) => {
+        (Primitive::Int, NumericWidth::UnsignedBits(bits)) if (1..=63).contains(&bits) => {
             non_native_int_carrier(bits, false)
         }
         (prim, width) => {
             let family = match prim {
-                Primitive::Numerus => "numerus",
-                Primitive::Fractus => "fractus",
+                Primitive::Int => "numerus",
+                Primitive::Float => "fractus",
                 _ => "sized-numeric",
             };
             return LayoutResolution::MissingFact(

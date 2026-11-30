@@ -265,7 +265,7 @@ fn type_capability_rejects_error_inference_and_generic_parameters() {
 #[test]
 fn transfer_and_duplication_laws_distinguish_markers_and_containers() {
     let mut table = TypeTable::new();
-    let num = table.primitive(Prim::Numerus);
+    let num = table.primitive(Prim::Int);
     let list = table.array(num);
     let shared = table.reference(SemanticMutability::Immutable, list);
     let own = table.reference(SemanticMutability::Own, list);
@@ -323,7 +323,7 @@ fn the_unbounded_integer_duplicates_explicitly_never_trivially() {
     // `inf` is a heap bignum: the backends clone it, so the ownership plan
     // must not classify its duplication as a bitwise copy (inf U6r).
     let mut table = TypeTable::new();
-    let inf = table.intern(Type::SizedNumeric(Prim::Numerus, NumericWidth::Inf));
+    let inf = table.intern(Type::SizedNumeric(Prim::Int, NumericWidth::Inf));
     let queries = table_queries(table);
 
     assert_eq!(
@@ -348,7 +348,7 @@ fn the_unbounded_integer_duplicates_explicitly_never_trivially() {
 #[test]
 fn option_propagates_trivial_copy_and_structural_equality_but_not_ordering() {
     let mut table = TypeTable::new();
-    let num = table.primitive(Prim::Numerus);
+    let num = table.primitive(Prim::Int);
     let opt = table.option(num);
     let queries = table_queries(table);
 
@@ -376,8 +376,8 @@ fn option_propagates_trivial_copy_and_structural_equality_but_not_ordering() {
 #[test]
 fn strict_and_reflexive_equality_stay_distinct_for_floats() {
     let mut table = TypeTable::new();
-    let f32v = table.intern(Type::SizedNumeric(Prim::Fractus, NumericWidth::F32));
-    let i32v = table.intern(Type::SizedNumeric(Prim::Numerus, NumericWidth::I32));
+    let f32v = table.intern(Type::SizedNumeric(Prim::Float, NumericWidth::F32));
+    let i32v = table.intern(Type::SizedNumeric(Prim::Int, NumericWidth::I32));
     let queries = table_queries(table);
 
     // Float strict equality holds, but it is not reflexive for every value.
@@ -401,9 +401,9 @@ fn strict_and_reflexive_equality_stay_distinct_for_floats() {
 #[test]
 fn canonical_hash_eligibility_follows_the_hashable_key_law() {
     let mut table = TypeTable::new();
-    let num = table.primitive(Prim::Numerus);
-    let text = table.primitive(Prim::Textus);
-    let f32v = table.intern(Type::SizedNumeric(Prim::Fractus, NumericWidth::F32));
+    let num = table.primitive(Prim::Int);
+    let text = table.primitive(Prim::String);
+    let f32v = table.intern(Type::SizedNumeric(Prim::Float, NumericWidth::F32));
     let tuple = table.intern(Type::Tuple(vec![num, text]));
     let queries = table_queries(table);
 
@@ -426,8 +426,8 @@ fn canonical_hash_eligibility_follows_the_hashable_key_law() {
 #[test]
 fn ordering_is_proved_for_numeric_scalars_only() {
     let mut table = TypeTable::new();
-    let num = table.primitive(Prim::Numerus);
-    let text = table.primitive(Prim::Textus);
+    let num = table.primitive(Prim::Int);
+    let text = table.primitive(Prim::String);
     let list = table.array(num);
     let queries = table_queries(table);
 
@@ -450,7 +450,7 @@ fn ordering_is_proved_for_numeric_scalars_only() {
 #[test]
 fn solved_indexed_identity_records_width_capacity_and_dimensions() {
     let mut table = TypeTable::new();
-    let num = table.primitive(Prim::Numerus);
+    let num = table.primitive(Prim::Int);
     let four = table.intern_index(IndexExpr::Literal(4));
     let two = table.intern_index(IndexExpr::Literal(2));
     let three = table.intern_index(IndexExpr::Literal(3));
@@ -478,7 +478,7 @@ fn solved_indexed_identity_records_width_capacity_and_dimensions() {
 #[test]
 fn solved_indexed_identity_fails_closed_for_unspecified_and_inferred_shapes() {
     let mut table = TypeTable::new();
-    let num = table.primitive(Prim::Numerus);
+    let num = table.primitive(Prim::Int);
     let unspecified = table.intern_index(IndexExpr::Unspecified);
     let infer = table.intern_index(IndexExpr::Infer(IndexVar(3)));
     let inferred_vector = table.vector_with_width(num, infer);
@@ -506,7 +506,7 @@ fn solved_indexed_identity_fails_closed_for_unspecified_and_inferred_shapes() {
 #[test]
 fn solved_indexed_identity_rejects_conflicting_observable_widths() {
     let mut table = TypeTable::new();
-    let num = table.primitive(Prim::Numerus);
+    let num = table.primitive(Prim::Int);
     let four = table.intern_index(IndexExpr::Literal(4));
     let five = table.intern_index(IndexExpr::Literal(5));
     let a = table.vector_with_width(num, four);

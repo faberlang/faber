@@ -117,8 +117,8 @@ fn local(id: u32, ty: MirType) -> MirLocal {
 }
 
 fn mutable_u64_parameter_program(types: &mut TypeTable) -> MirProgram {
-    let u64_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U64));
-    let vacuum = ty(types, Primitive::Vacuum);
+    let u64_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U64));
+    let vacuum = ty(types, Primitive::Void);
     let callee = MirFunction {
         id: MirFunctionId(1),
         source: None,
@@ -194,7 +194,7 @@ fn conversation_handle(types: &mut TypeTable) -> MirType {
 /// An applied directional view type (`meus`/`tuus` shape) over the given builtin definition.
 fn directional_view(types: &mut TypeTable, def: radix_hir::DefId) -> MirType {
     let base = types.intern(Type::Struct(def));
-    let text = types.intern(Type::Primitive(Primitive::Textus));
+    let text = types.intern(Type::Primitive(Primitive::String));
     MirType::semantic(types.intern(Type::Applied(
         base,
         vec![radix_types::AppliedArg::Type(text)],
@@ -226,12 +226,12 @@ fn list_access_program(
     element: MirType,
     projection: &MirProjection,
 ) -> MirProgram {
-    let vacuum = ty(types, Primitive::Vacuum);
+    let vacuum = ty(types, Primitive::Void);
     let (initial, stored) = match types.get(element.semantic_id()) {
-        Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
+        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => {
             (MirConstant::Int(-7), MirConstant::Int(-4))
         }
-        Type::Primitive(Primitive::Bivalens) => (MirConstant::Bool(false), MirConstant::Bool(true)),
+        Type::Primitive(Primitive::Bool) => (MirConstant::Bool(false), MirConstant::Bool(true)),
         _ => (MirConstant::Float(1.0), MirConstant::Float(9.0)),
     };
     let projected = || MirPlace {
@@ -316,11 +316,11 @@ fn names(object: &[u8], symbol: &str) -> bool {
 #[test]
 fn bounded_queue_and_stack_appends_emit_capacity_guards() {
     let mut types = TypeTable::new();
-    let numerus_id = types.primitive(Primitive::Numerus);
+    let numerus_id = types.primitive(Primitive::Int);
     let capacity = types.intern_index(radix_types::IndexExpr::Literal(2));
     let queue = MirType::semantic(types.bounded_queue(numerus_id, capacity));
     let stack = MirType::semantic(types.bounded_stack(numerus_id, capacity));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![local(0, queue), local(1, stack)],
@@ -423,9 +423,9 @@ fn named_not_yet_decline_carries_its_construct_slug() {
 #[test]
 fn never_typed_destination_keeps_its_unit_slot_undefined() {
     let mut types = TypeTable::new();
-    let never = ty(&types, Primitive::Numquam);
+    let never = ty(&types, Primitive::Never);
     let tuple = MirType::semantic(types.intern(Type::Tuple(vec![never.semantic_id()])));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![local(0, tuple), local(1, never)],
@@ -469,8 +469,8 @@ fn never_typed_destination_keeps_its_unit_slot_undefined() {
 fn plain_wrapping_u64_product_keeps_the_exact_wide_multiply_path() {
     let mut types = TypeTable::new();
     let word = MirType::semantic(types.intern(Type::ModularWord(NumericWidth::U64)));
-    let number = ty(&types, Primitive::Numerus);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let number = ty(&types, Primitive::Int);
+    let vacuum = ty(&types, Primitive::Void);
     let callee = single_function(FunctionShape {
         params: vec![MirParam {
             local: MirLocalId(0),
@@ -555,7 +555,7 @@ fn plain_wrapping_u64_product_keeps_the_exact_wide_multiply_path() {
 #[test]
 fn proven_flat_f64_list_accesses_use_typed_cells() {
     let mut types = TypeTable::new();
-    let element = ty(&types, Primitive::Fractus);
+    let element = ty(&types, Primitive::Float);
     let list = MirType::semantic(types.array(element.semantic_id()));
     let object = emit_list_access(
         &types,
@@ -571,9 +571,9 @@ fn proven_flat_f64_list_accesses_use_typed_cells() {
 #[test]
 fn flat_i64_list_accesses_keep_checked_get_and_set() {
     let mut types = TypeTable::new();
-    let integer = ty(&types, Primitive::Numerus);
+    let integer = ty(&types, Primitive::Int);
     let explicit =
-        MirType::semantic(types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I64));
+        MirType::semantic(types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I64));
     for element in [integer, explicit] {
         let list = MirType::semantic(types.array(element.semantic_id()));
         let object = emit_list_access(
@@ -591,9 +591,9 @@ fn flat_i64_list_accesses_keep_checked_get_and_set() {
 #[test]
 fn unproven_flat_scalar_list_accesses_keep_checked_get_and_set() {
     let mut types = TypeTable::new();
-    let f64 = ty(&types, Primitive::Fractus);
-    let integer = ty(&types, Primitive::Numerus);
-    let boolean = ty(&types, Primitive::Bivalens);
+    let f64 = ty(&types, Primitive::Float);
+    let integer = ty(&types, Primitive::Int);
+    let boolean = ty(&types, Primitive::Bool);
     let flat = MirType::semantic(types.array(f64.semantic_id()));
     let integers = MirType::semantic(types.array(integer.semantic_id()));
     let bools = MirType::semantic(types.array(boolean.semantic_id()));
@@ -616,13 +616,13 @@ fn unproven_flat_scalar_list_accesses_keep_checked_get_and_set() {
 #[test]
 fn other_list_accesses_keep_checked_get_and_set() {
     let mut types = TypeTable::new();
-    let f64 = ty(&types, Primitive::Fractus);
+    let f64 = ty(&types, Primitive::Float);
     let f32 =
-        MirType::semantic(types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32));
+        MirType::semantic(types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32));
     let i32 =
-        MirType::semantic(types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32));
+        MirType::semantic(types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I32));
     let u64 =
-        MirType::semantic(types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::U64));
+        MirType::semantic(types.sized_numeric(Primitive::Int, radix_types::NumericWidth::U64));
     let narrow = MirType::semantic(types.array(f32.semantic_id()));
     let i32s = MirType::semantic(types.array(i32.semantic_id()));
     let u64s = MirType::semantic(types.array(u64.semantic_id()));
@@ -649,8 +649,8 @@ fn other_list_accesses_keep_checked_get_and_set() {
 #[test]
 fn vector_tensor_element_read_lowers_and_optional_read_declines_on_host() {
     let mut types = TypeTable::new();
-    let float = types.primitive(Primitive::Fractus);
-    let integer = types.primitive(Primitive::Numerus);
+    let float = types.primitive(Primitive::Float);
+    let integer = types.primitive(Primitive::Int);
     let vector_width = types.intern_index(radix_types::IndexExpr::Literal(2));
     let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
     let vector_id = types.intern(Type::Vector(float, vector_width));
@@ -658,7 +658,7 @@ fn vector_tensor_element_read_lowers_and_optional_read_declines_on_host() {
     let tensor = MirType::semantic(types.intern(Type::Tensor(vector_id, extent)));
     let index_list = MirType::semantic(types.array(integer));
     let optional_vector = MirType::semantic(types.intern(Type::Option(vector_id)));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let route = crate::capability::DeviceRoute::default();
     let interner = Interner::new();
 
@@ -710,13 +710,13 @@ fn vector_tensor_element_read_lowers_and_optional_read_declines_on_host() {
 #[test]
 fn interval_materialization_builds_a_tensor_through_the_jit_device_bridge() {
     let mut types = TypeTable::new();
-    let integer_id = types.primitive(Primitive::Numerus);
+    let integer_id = types.primitive(Primitive::Int);
     let interval = MirType::semantic(types.intervallum(integer_id));
     let extent = types.intern_index(radix_types::IndexExpr::Literal(10));
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
     let tensor = MirType::semantic(types.tensor_with_shape(integer_id, shape));
     let list = MirType::semantic(types.array(integer_id));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![local(0, interval), local(1, tensor), local(2, list)],
@@ -798,7 +798,7 @@ fn tensor_fill_declines_record_elements_but_keeps_scalar_fill_supported() {
         let extent = types.intern_index(IndexExpr::Literal(2));
         let tensor = MirType::semantic(types.intern(Type::Tensor(element, extent)));
         let element = MirType::semantic(element);
-        let vacuum = ty(types, Primitive::Vacuum);
+        let vacuum = ty(types, Primitive::Void);
         single_function(FunctionShape {
             params: Vec::new(),
             locals: vec![local(0, tensor), local(1, element)],
@@ -839,7 +839,7 @@ fn tensor_fill_declines_record_elements_but_keeps_scalar_fill_supported() {
     assert_eq!(refusal.shape, "tensor fill record element");
 
     let mut scalar_types = TypeTable::new();
-    let scalar = scalar_types.primitive(Primitive::Numerus);
+    let scalar = scalar_types.primitive(Primitive::Int);
     let scalar_program = fill_program(&mut scalar_types, scalar);
     let scalar_input = ProgramInput {
         structs: &StructMeta::default(),
@@ -858,21 +858,21 @@ fn tensor_fill_declines_record_elements_but_keeps_scalar_fill_supported() {
 #[test]
 fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
     let mut types = TypeTable::new();
-    let element_id = types.primitive(Primitive::Fractus);
-    let integer_id = types.primitive(Primitive::Numerus);
+    let element_id = types.primitive(Primitive::Float);
+    let integer_id = types.primitive(Primitive::Int);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
     let tensor = MirType::semantic(types.intern(Type::Tensor(element_id, extent)));
     let index_list = MirType::semantic(types.array(integer_id));
     let element = MirType::semantic(element_id);
     let optional_element = MirType::semantic(types.intern(Type::Option(element_id)));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![
             local(0, tensor),
             local(1, index_list),
             local(2, element),
-            local(3, ty(&types, Primitive::Numerus)),
+            local(3, ty(&types, Primitive::Int)),
             local(4, optional_element),
         ],
         temps: Vec::new(),
@@ -985,14 +985,14 @@ fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
 #[test]
 fn packed_tensor_cells_lower_to_the_bridge_symbols_and_optional_reads_decline() {
     let mut types = TypeTable::new();
-    let element_id = types.sized_numeric(Primitive::Numerus, NumericWidth::UnsignedBits(4));
-    let integer = types.primitive(Primitive::Numerus);
+    let element_id = types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(4));
+    let integer = types.primitive(Primitive::Int);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
     let packed = MirType::semantic(element_id);
     let tensor = MirType::semantic(types.intern(Type::Tensor(element_id, extent)));
     let index_list = MirType::semantic(types.array(integer));
     let optional_element = MirType::semantic(types.intern(Type::Option(element_id)));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let route = crate::capability::DeviceRoute::default();
     let interner = Interner::new();
 
@@ -1012,7 +1012,7 @@ fn packed_tensor_cells_lower_to_the_bridge_symbols_and_optional_reads_decline() 
                 local(0, tensor),
                 local(1, index_list),
                 local(2, result_ty),
-                local(3, ty(&types, Primitive::Numerus)),
+                local(3, ty(&types, Primitive::Int)),
             ],
             temps: Vec::new(),
             statements: vec![
@@ -1196,7 +1196,7 @@ fn tensor_projection_program(types: &mut TypeTable, element_id: radix_types::Typ
         temps: Vec::new(),
         statements,
         terminator: MirTerminatorKind::Return(None),
-        return_ty: ty(types, Primitive::Vacuum),
+        return_ty: ty(types, Primitive::Void),
         error_ty: None,
         is_async: false,
         is_generator: false,
@@ -1207,12 +1207,12 @@ fn tensor_projection_program(types: &mut TypeTable, element_id: radix_types::Typ
 fn tensor_index_projection_uses_the_device_bridge_without_coordinate_lists() {
     let mut types = TypeTable::new();
     let elements = [
-        types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)),
-        types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64)),
-        types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32)),
-        types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)),
-        types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::D64)),
-        types.primitive(Primitive::Bivalens),
+        types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32)),
+        types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F64)),
+        types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I32)),
+        types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U64)),
+        types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::D64)),
+        types.primitive(Primitive::Bool),
     ];
     for element in elements {
         let program = tensor_projection_program(&mut types, element);
@@ -1238,7 +1238,7 @@ fn tensor_index_projection_uses_the_device_bridge_without_coordinate_lists() {
 
 /// The lane, vector, tensor-of-two-vectors and list-of-vectors types of the register-store tests.
 fn register_vector_types(types: &mut TypeTable) -> (MirType, MirType, MirType, MirType) {
-    let lane = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let lane = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let width = types.intern_index(radix_types::IndexExpr::Literal(4));
     let vector = types.intern(Type::Vector(lane, width));
     let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
@@ -1293,7 +1293,7 @@ fn a_lane_store_into_a_tensor_row_is_written_back_to_the_tensor() {
             },
         ],
         terminator: MirTerminatorKind::Return(None),
-        return_ty: ty(&types, Primitive::Vacuum),
+        return_ty: ty(&types, Primitive::Void),
         error_ty: None,
         is_async: false,
         is_generator: false,
@@ -1359,7 +1359,7 @@ fn a_list_literal_of_one_vector_twice_copies_each_element() {
             },
         ],
         terminator: MirTerminatorKind::Return(None),
-        return_ty: ty(&types, Primitive::Vacuum),
+        return_ty: ty(&types, Primitive::Void),
         error_ty: None,
         is_async: false,
         is_generator: false,
@@ -1383,10 +1383,10 @@ fn a_list_literal_of_one_vector_twice_copies_each_element() {
 #[test]
 fn stepped_list_window_lowers_through_checked_list_range() {
     let mut types = TypeTable::new();
-    let number = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Int);
     let list = MirType::semantic(types.array(number.semantic_id()));
     let interval = MirType::semantic(types.intervallum(number.semantic_id()));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![local(0, list), local(1, list)],
@@ -1457,8 +1457,8 @@ fn byte_view_lowers_to_a_checked_byte_view_without_a_list_copy() {
     let view =
         MirType::semantic(types.reference(radix_types::SemanticMutability::Immutable, bounded));
     let byte = MirType::semantic(byte);
-    let vacuum = ty(&types, Primitive::Vacuum);
-    let text = ty(&types, Primitive::Textus);
+    let vacuum = ty(&types, Primitive::Void);
+    let text = ty(&types, Primitive::String);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![
@@ -1547,7 +1547,7 @@ fn byte_view_lowers_to_a_checked_byte_view_without_a_list_copy() {
 #[test]
 fn vector_tensor_index_projection_reads_a_fresh_lane_list() {
     let mut types = TypeTable::new();
-    let lane = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32));
+    let lane = types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32));
     let lanes = types.intern_index(radix_types::IndexExpr::Literal(2));
     let element = types.intern(Type::Vector(lane, lanes));
     let program = tensor_projection_program(&mut types, element);
@@ -1571,8 +1571,8 @@ fn byte_list_to_value_uses_the_dynamic_box_runtime() {
     let mut types = TypeTable::new();
     let byte = types.bits(BitsWidth::B8);
     let bytes = MirType::semantic(types.array(byte));
-    let value = ty(&types, Primitive::Valor);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let value = ty(&types, Primitive::Value);
+    let vacuum = ty(&types, Primitive::Void);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![local(0, bytes), local(1, value)],
@@ -1634,8 +1634,8 @@ fn byte_list_to_value_uses_the_dynamic_box_runtime() {
 fn conversation_lower_open_and_set_opener_emit_runtime_calls() {
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
-    let number = ty(&types, Primitive::Numerus);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let number = ty(&types, Primitive::Int);
+    let vacuum = ty(&types, Primitive::Void);
     let mut interner = Interner::new();
     let route = interner.intern("tempus:monotonicum");
     let program = single_function(FunctionShape {
@@ -1692,9 +1692,9 @@ fn conversation_lower_open_and_set_opener_emit_runtime_calls() {
 fn conversation_close_family_lowers_through_runtime_entry_points() {
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
-    let bivalens = ty(&types, Primitive::Bivalens);
-    let text = ty(&types, Primitive::Textus);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let bivalens = ty(&types, Primitive::Bool);
+    let text = ty(&types, Primitive::String);
+    let vacuum = ty(&types, Primitive::Void);
     let mut interner = Interner::new();
     let route = interner.intern("tempus:monotonicum");
     let receiver = MirOperand::Place(MirPlace::local(MirLocalId(0)));
@@ -1762,7 +1762,7 @@ fn conversation_close_family_lowers_through_runtime_entry_points() {
 fn conversation_outbound_family_lowers_through_runtime_entry_points() {
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     // The builtin conversation status enum: `done`, `error` and `cancel` sit at
     // positions 4, 5 and 6 behind the request/item/... variants before them.
     let enum_def = radix_hir::DefId(7);
@@ -1943,8 +1943,8 @@ fn echo_cursor_break_pulls_only_the_first_available_frame() {
     let frame = MirType::semantic(types.intern(Type::Struct(frame_def)));
     let cursor = MirType::semantic(types.intern(Type::Cursor(frame.semantic_id())));
     let option_frame = MirType::semantic(types.option(frame.semantic_id()));
-    let boolean = ty(&types, Primitive::Bivalens);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let boolean = ty(&types, Primitive::Bool);
+    let vacuum = ty(&types, Primitive::Void);
     let mut interner = Interner::new();
     let route = interner.intern("runtime:echo");
     let locals = vec![
@@ -2118,9 +2118,9 @@ fn echo_cursor_break_pulls_only_the_first_available_frame() {
 fn conversation_receive_builds_the_resolved_typed_frame() {
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
-    let vacuum = ty(&types, Primitive::Vacuum);
-    let text = ty(&types, Primitive::Textus);
-    let number = ty(&types, Primitive::Numerus);
+    let vacuum = ty(&types, Primitive::Void);
+    let text = ty(&types, Primitive::String);
+    let number = ty(&types, Primitive::Int);
     let optional_text = MirType::semantic(types.option(text.semantic_id()));
     let optional_number = MirType::semantic(types.option(number.semantic_id()));
     let frame_def = radix_hir::DefId(9);
@@ -2236,11 +2236,11 @@ fn conversation_receive_builds_the_resolved_typed_frame() {
 fn conversation_receive_lowers_nihil_union_envelope_fields() {
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
-    let vacuum = ty(&types, Primitive::Vacuum);
-    let text = ty(&types, Primitive::Textus);
-    let number = ty(&types, Primitive::Numerus);
-    let nihil = MirType::semantic(types.primitive(Primitive::Nihil));
-    let value = ty(&types, Primitive::Valor);
+    let vacuum = ty(&types, Primitive::Void);
+    let text = ty(&types, Primitive::String);
+    let number = ty(&types, Primitive::Int);
+    let nihil = MirType::semantic(types.primitive(Primitive::None));
+    let value = ty(&types, Primitive::Value);
     let text_nihil =
         MirType::semantic(types.intern(Type::Union(vec![text.semantic_id(), nihil.semantic_id()])));
     let value_nihil = MirType::semantic(
@@ -2357,7 +2357,7 @@ fn conversation_receive_lowers_nihil_union_envelope_fields() {
 fn conversation_inbound_finish_lowers_with_the_shared_finish_rule() {
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let status = MirType::semantic(types.intern(Type::Enum(radix_hir::DefId(7))));
     let view = directional_view(&mut types, radix_hir::DefId(3));
     let mut interner = Interner::new();
@@ -2435,7 +2435,7 @@ fn conversation_inbound_finish_lowers_with_the_shared_finish_rule() {
 fn open_then_convert(target: Primitive) -> (MirProgram, TypeTable, Interner) {
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let target_ty = ty(&types, target);
     let mut interner = Interner::new();
     let route = interner.intern("tempus:monotonicum");
@@ -2488,9 +2488,9 @@ fn open_then_convert(target: Primitive) -> (MirProgram, TypeTable, Interner) {
 fn conversation_lower_value_opener_emits_the_tagged_set_opener() {
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
-    let number = ty(&types, Primitive::Numerus);
-    let value = ty(&types, Primitive::Valor);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let number = ty(&types, Primitive::Int);
+    let value = ty(&types, Primitive::Value);
+    let vacuum = ty(&types, Primitive::Void);
     let mut interner = Interner::new();
     let route = interner.intern("tempus:dormiet");
     let program = single_function(FunctionShape {
@@ -2571,12 +2571,12 @@ fn conversation_lower_byte_list_opener_uses_the_byte_specific_set_opener() {
     // number list stays on the positional crossing.
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
-    let number = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Int);
     let byte = MirType::semantic(types.bits(BitsWidth::B8));
     let bytes = MirType::semantic(types.array(byte.semantic_id()));
     let numbers = MirType::semantic(types.array(number.semantic_id()));
-    let value = ty(&types, Primitive::Valor);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let value = ty(&types, Primitive::Value);
+    let vacuum = ty(&types, Primitive::Void);
     let mut interner = Interner::new();
     let route = interner.intern("consolum:funde");
     let shape = |source: MirType| {
@@ -2672,9 +2672,9 @@ fn conversation_lower_identity_value_opener_boxes_the_scalar() {
     // copying a box that is not there.
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
-    let number = ty(&types, Primitive::Numerus);
-    let value = ty(&types, Primitive::Valor);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let number = ty(&types, Primitive::Int);
+    let value = ty(&types, Primitive::Value);
+    let vacuum = ty(&types, Primitive::Void);
     let mut interner = Interner::new();
     let route = interner.intern("tempus:dormiet");
     let program = single_function(FunctionShape {
@@ -2750,8 +2750,8 @@ fn conversation_lower_identity_value_opener_boxes_the_scalar() {
 #[test]
 fn conversation_lower_nil_value_to_map_unbox_uses_null_safe_map_decode() {
     let mut types = TypeTable::new();
-    let value = ty(&types, Primitive::Valor);
-    let text = types.primitive(Primitive::Textus);
+    let value = ty(&types, Primitive::Value);
+    let text = types.primitive(Primitive::String);
     let map = MirType::semantic(types.map(text, text));
     let program = single_function(FunctionShape {
         params: Vec::new(),
@@ -2787,7 +2787,7 @@ fn conversation_lower_nil_value_to_map_unbox_uses_null_safe_map_decode() {
             ),
         ],
         terminator: MirTerminatorKind::Return(None),
-        return_ty: ty(&types, Primitive::Vacuum),
+        return_ty: ty(&types, Primitive::Void),
         error_ty: None,
         is_async: false,
         is_generator: false,
@@ -2815,8 +2815,8 @@ fn conversation_lower_nil_value_to_map_unbox_uses_null_safe_map_decode() {
 fn bounded_conversation_string_list_materialization_checks_capacity() {
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
-    let vacuum = ty(&types, Primitive::Vacuum);
-    let text = types.primitive(Primitive::Textus);
+    let vacuum = ty(&types, Primitive::Void);
+    let text = types.primitive(Primitive::String);
     let capacity = types.intern_index(radix_types::IndexExpr::Literal(1));
     let bounded = MirType::semantic(types.bounded_array(text, capacity));
     let mut interner = Interner::new();
@@ -2882,23 +2882,23 @@ fn bounded_conversation_string_list_materialization_checks_capacity() {
 #[test]
 fn conversation_region_recovery_checks_faults_for_every_reply_kind() {
     let mut types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let bits = types.bits(BitsWidth::B8);
     let reply_types = [
         (
-            ty(&types, Primitive::Numerus),
+            ty(&types, Primitive::Int),
             "__faber_clif_v1_sermo_materialize_i64",
         ),
         (
-            ty(&types, Primitive::Fractus),
+            ty(&types, Primitive::Float),
             "__faber_clif_v1_sermo_materialize_f64",
         ),
         (
-            ty(&types, Primitive::Bivalens),
+            ty(&types, Primitive::Bool),
             "__faber_clif_v1_sermo_materialize_i8",
         ),
         (
-            ty(&types, Primitive::Textus),
+            ty(&types, Primitive::String),
             "__faber_clif_v1_sermo_materialize_text",
         ),
         (
@@ -2910,11 +2910,11 @@ fn conversation_region_recovery_checks_faults_for_every_reply_kind() {
             "__faber_clif_v1_sermo_materialize_strs",
         ),
         (
-            ty(&types, Primitive::Valor),
+            ty(&types, Primitive::Value),
             "__faber_clif_v1_sermo_materialize_valor",
         ),
         (
-            ty(&types, Primitive::Instans),
+            ty(&types, Primitive::Instant),
             "__faber_clif_v1_sermo_materialize_i64",
         ),
     ];
@@ -2946,7 +2946,7 @@ fn region_recovery_program(
     mut types: TypeTable,
 ) -> (MirProgram, TypeTable, Interner) {
     let handle = conversation_handle(&mut types);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let mut interner = Interner::new();
     let route = interner.intern("tempus:monotonicum");
     let temp = MirTemp {
@@ -3047,7 +3047,7 @@ fn region_recovery_program(
 
 #[test]
 fn conversation_lower_scalar_materialization_emits_the_leaf_call() {
-    let (program, types, interner) = open_then_convert(Primitive::Numerus);
+    let (program, types, interner) = open_then_convert(Primitive::Int);
     let object = emit_program(
         &program,
         &types,
@@ -3068,7 +3068,7 @@ fn conversation_lower_scalar_materialization_emits_the_leaf_call() {
 
 #[test]
 fn conversation_lower_unit_materialization_emits_the_drain_call() {
-    let (program, types, interner) = open_then_convert(Primitive::Vacuum);
+    let (program, types, interner) = open_then_convert(Primitive::Void);
     let object = emit_program(
         &program,
         &types,
@@ -3091,7 +3091,7 @@ fn conversation_lower_unit_materialization_emits_the_drain_call() {
 fn conversation_lower_release_storage_marker_emits_no_runtime_call() {
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![local(0, handle)],
@@ -3132,7 +3132,7 @@ fn conversation_lower_void_materialization_needs_no_destination() {
     // produces.
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let mut interner = Interner::new();
     let route = interner.intern("tempus:dormiet");
     let program = single_function(FunctionShape {
@@ -3188,7 +3188,7 @@ fn conversation_lower_void_materialization_needs_no_destination() {
 
 #[test]
 fn conversation_lower_instant_materialization_emits_from_epoch() {
-    let (program, types, interner) = open_then_convert(Primitive::Instans);
+    let (program, types, interner) = open_then_convert(Primitive::Instant);
     let object = emit_program(
         &program,
         &types,
@@ -3214,7 +3214,7 @@ fn conversation_lower_instant_materialization_emits_from_epoch() {
 #[test]
 fn format_string_newline_escape_emits_a_real_newline() {
     let types = TypeTable::new();
-    let text = ty(&types, Primitive::Textus);
+    let text = ty(&types, Primitive::String);
     let mut interner = Interner::new();
     let template = interner.intern(r"x,§\ny");
     let slot = interner.intern("slot");
@@ -3259,7 +3259,7 @@ fn format_string_newline_escape_emits_a_real_newline() {
 #[test]
 fn format_string_joins_pieces_with_one_runtime_call() {
     let types = TypeTable::new();
-    let text = ty(&types, Primitive::Textus);
+    let text = ty(&types, Primitive::String);
     let mut interner = Interner::new();
     let template = interner.intern(r"a§b§c");
     let left = interner.intern("salve");
@@ -3314,7 +3314,7 @@ fn format_string_joins_pieces_with_one_runtime_call() {
 
 #[test]
 fn conversation_lower_text_materialization_lowers() {
-    let (program, types, interner) = open_then_convert(Primitive::Textus);
+    let (program, types, interner) = open_then_convert(Primitive::String);
     let lowered = emit_program(
         &program,
         &types,
@@ -3330,7 +3330,7 @@ fn conversation_lower_text_materialization_lowers() {
 #[test]
 fn entry_status_range_check_imports_the_logic_trap() {
     let types = TypeTable::new();
-    let numerus = ty(&types, Primitive::Numerus);
+    let numerus = ty(&types, Primitive::Int);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: Vec::new(),
@@ -3369,7 +3369,7 @@ fn entry_status_range_check_imports_the_logic_trap() {
 
 #[test]
 fn registered_call_handler_refuses_before_opening_a_native_conversation() {
-    let (program, types, interner) = open_then_convert(Primitive::Numerus);
+    let (program, types, interner) = open_then_convert(Primitive::Int);
     let mut structs = StructMeta::default();
     structs
         .handler_routes
@@ -3393,8 +3393,8 @@ fn registered_call_handler_refuses_before_opening_a_native_conversation() {
 fn resolved_call_handler_lowers_to_a_native_conversation_and_direct_call() {
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
-    let text = ty(&types, Primitive::Textus);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let text = ty(&types, Primitive::String);
+    let vacuum = ty(&types, Primitive::Void);
     let mut interner = Interner::new();
     let route = interner.intern("salutatio:saluta");
     let opener = interner.intern("munde");
@@ -3510,8 +3510,8 @@ fn optional_parameter_program(
     temps: Vec<MirTemp>,
     statements: Vec<MirStatement>,
 ) -> MirProgram {
-    let number = types.primitive(Primitive::Numerus);
-    let vacuum = ty(types, Primitive::Vacuum);
+    let number = types.primitive(Primitive::Int);
+    let vacuum = ty(types, Primitive::Void);
     let param_ty = MirType::semantic(number);
     let mut program = single_function(FunctionShape {
         params: vec![MirParam {
@@ -3544,7 +3544,7 @@ fn emit_with_optional_parameter(
     program: &MirProgram,
     types: &mut TypeTable,
 ) -> Result<crate::ClifObject, crate::ClifError> {
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let optional = MirType::semantic(types.option(number));
     let mut structs = StructMeta::default();
     structs
@@ -3582,8 +3582,8 @@ fn optional_parameter_metadata_passes_none_as_the_parameter_box() {
 #[test]
 fn optional_parameter_function_value_declines() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let number = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
     let function_ty = MirType::semantic(types.function(radix_types::FuncSig {
         type_params: Vec::new(),
         params: vec![radix_types::ParamType {
@@ -3635,20 +3635,20 @@ fn decimal_tensor_cells_lower_through_the_raw_carrier() {
     // store policy through DEC_CELL and the read rebuilds the decimal handle
     // through DEC_STORED around the raw carrier the bridge exchanges.
     let mut types = TypeTable::new();
-    let decimal_id = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
-    let integer_id = types.primitive(Primitive::Numerus);
+    let decimal_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+    let integer_id = types.primitive(Primitive::Int);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
     let tensor = MirType::semantic(types.intern(Type::Tensor(decimal_id, extent)));
     let index_list = MirType::semantic(types.array(integer_id));
     let element = MirType::semantic(decimal_id);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![
             local(0, tensor),
             local(1, index_list),
             local(2, element),
-            local(3, ty(&types, Primitive::Numerus)),
+            local(3, ty(&types, Primitive::Int)),
         ],
         temps: Vec::new(),
         statements: vec![
@@ -3723,20 +3723,20 @@ fn decimal_tensor_sum_stays_declined_by_name() {
     // decimals exactly past that carrier, so the JIT declines by name instead
     // of quietly diverging.
     let mut types = TypeTable::new();
-    let decimal_id = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
-    let integer_id = types.primitive(Primitive::Numerus);
+    let decimal_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+    let integer_id = types.primitive(Primitive::Int);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
     let tensor = MirType::semantic(types.intern(Type::Tensor(decimal_id, extent)));
     let index_list = MirType::semantic(types.array(integer_id));
     let element = MirType::semantic(decimal_id);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![
             local(0, tensor),
             local(1, index_list),
             local(2, element),
-            local(3, ty(&types, Primitive::Numerus)),
+            local(3, ty(&types, Primitive::Int)),
         ],
         temps: Vec::new(),
         statements: vec![
@@ -3784,7 +3784,7 @@ fn decimal_tensor_sum_stays_declined_by_name() {
 #[test]
 fn only_tensor_bearing_tuples_open_aggregate_root_frames() {
     let mut types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     let scalar_tuple = types.intern(Type::Tuple(vec![integer, integer]));
     let nested_scalar = types.intern(Type::Tuple(vec![scalar_tuple]));
     let scalar_list = types.array(scalar_tuple);
@@ -3797,7 +3797,7 @@ fn only_tensor_bearing_tuples_open_aggregate_root_frames() {
     let tensor_list = types.array(nested_tensor);
     let tuple_tensor_list = types.intern(Type::Tuple(vec![tensor_list]));
     let alias = types.intern(Type::Alias(radix_hir::DefId(42), nested_tensor));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     for (tuple, expected_frame) in [
         (scalar_tuple, false),
         (nested_scalar, false),
@@ -3868,12 +3868,12 @@ pub(super) fn capture_ir(function: &cranelift_codegen::ir::Function) {
 #[test]
 fn tuple_roots_update_on_assignment_not_collecting_calls() {
     let mut types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
     let tensor = types.intern(Type::Tensor(integer, extent));
     let tuple = MirType::semantic(types.intern(Type::Tuple(vec![tensor])));
     let tensor = MirType::semantic(tensor);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     for calls in [1, 4] {
         let mut program = single_function(FunctionShape {
             params: Vec::new(),
@@ -3959,8 +3959,8 @@ fn tuple_roots_update_on_assignment_not_collecting_calls() {
 fn decimal_switch_promotes_exact_literals_to_the_decimal_carrier() {
     let mut types = TypeTable::new();
     let interner = Interner::new();
-    let decimal = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::D64));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let decimal = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::D64));
+    let vacuum = ty(&types, Primitive::Void);
     let blocks = vec![
         MirBlock {
             id: MirBlockId(0),
@@ -4073,7 +4073,7 @@ fn record_print_imports_fault_renderer_and_ordinary_fallback() {
     let owner = radix_hir::DefId(900);
     let variant = radix_hir::DefId(901);
     let record = MirType::semantic(types.intern(Type::Enum(owner)));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![local(0, record)],
@@ -4134,13 +4134,13 @@ fn record_print_imports_fault_renderer_and_ordinary_fallback() {
 fn tuple_print_uses_element_typed_rendering() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
-    let number = ty(&types, Primitive::Numerus);
-    let text = ty(&types, Primitive::Textus);
+    let number = ty(&types, Primitive::Int);
+    let text = ty(&types, Primitive::String);
     let tuple = MirType::semantic(
         types.intern(Type::Tuple(vec![number.semantic_id(), text.semantic_id()])),
     );
     let text_literal = interner.intern("hello");
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![local(0, tuple)],
@@ -4206,13 +4206,13 @@ fn applied_enum_variant_field_uses_the_concrete_carrier() {
     let enum_def = radix_hir::DefId(13);
     let variant = radix_hir::DefId(14);
     let raw = MirType::semantic(types.intern(Type::Param(parameter)));
-    let number = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Int);
     let enum_base = types.intern(Type::Enum(enum_def));
     let applied = MirType::semantic(types.intern(Type::Applied(
         enum_base,
         vec![radix_types::AppliedArg::Type(number.semantic_id())],
     )));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![local(0, applied), local(1, number)],
@@ -4283,7 +4283,7 @@ fn applied_struct_field_uses_the_concrete_carrier() {
     let field = interner.intern("value");
     let definition = radix_hir::DefId(12);
     let raw = MirType::semantic(types.intern(Type::Param(parameter)));
-    let number = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Int);
     let nominal = types.intern(Type::Struct(definition));
     let applied = MirType::semantic(types.intern(Type::Applied(
         nominal,
@@ -4325,7 +4325,7 @@ fn applied_struct_field_uses_the_concrete_carrier() {
             },
         ],
         terminator: MirTerminatorKind::Return(None),
-        return_ty: ty(&types, Primitive::Vacuum),
+        return_ty: ty(&types, Primitive::Void),
         error_ty: None,
         is_async: false,
         is_generator: false,
@@ -4355,7 +4355,7 @@ fn applied_struct_field_uses_the_concrete_carrier() {
 fn nested_json_struct_decode_builds_a_safe_map_fallback() {
     let mut types = TypeTable::new();
     let json = ty(&types, Primitive::Json);
-    let number = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Int);
     let inner_def = radix_hir::DefId(71);
     let outer_def = radix_hir::DefId(72);
     let inner = MirType::semantic(types.intern(Type::Struct(inner_def)));
@@ -4383,7 +4383,7 @@ fn nested_json_struct_decode_builds_a_safe_map_fallback() {
             outer,
         )],
         terminator: MirTerminatorKind::Return(None),
-        return_ty: ty(&types, Primitive::Vacuum),
+        return_ty: ty(&types, Primitive::Void),
         error_ty: None,
         is_async: false,
         is_generator: false,
@@ -4420,7 +4420,7 @@ fn nested_json_struct_decode_builds_a_safe_map_fallback() {
 #[test]
 fn register_matrix_construct_read_write_and_copy_lower_without_a_device() {
     let mut types = TypeTable::new();
-    let element = ty(&types, Primitive::Fractus);
+    let element = ty(&types, Primitive::Float);
     let axis = types.intern_index(radix_types::IndexExpr::Literal(1));
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![axis, axis]));
     let matrix = MirType::semantic(types.intern(Type::Matrix(element.semantic_id(), shape)));
@@ -4472,9 +4472,9 @@ fn register_matrix_construct_read_write_and_copy_lower_without_a_device() {
 #[test]
 fn f16_value_conversion_uses_binary16_runtime_helpers() {
     let mut types = TypeTable::new();
-    let source_ty = ty(&types, Primitive::Fractus);
-    let target_ty = MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F16));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let source_ty = ty(&types, Primitive::Float);
+    let target_ty = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F16));
+    let vacuum = ty(&types, Primitive::Void);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![local(0, source_ty), local(1, target_ty)],
@@ -4533,8 +4533,8 @@ fn f16_value_conversion_uses_binary16_runtime_helpers() {
 #[test]
 fn matrix_float_conversion_checks_shape_and_rounds_cells_with_valid_control_flow() {
     let mut types = TypeTable::new();
-    let float = ty(&types, Primitive::Fractus);
-    let narrow = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let float = ty(&types, Primitive::Float);
+    let narrow = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let list = MirType::semantic(types.array(float.semantic_id()));
     let rows = types.intern_index(radix_types::IndexExpr::Literal(1));
     let columns = types.intern_index(radix_types::IndexExpr::Literal(2));
@@ -4580,7 +4580,7 @@ fn matrix_float_conversion_checks_shape_and_rounds_cells_with_valid_control_flow
             ),
         ],
         terminator: MirTerminatorKind::Return(None),
-        return_ty: ty(&types, Primitive::Vacuum),
+        return_ty: ty(&types, Primitive::Void),
         error_ty: None,
         is_async: false,
         is_generator: false,
@@ -4599,10 +4599,10 @@ fn matrix_float_conversion_checks_shape_and_rounds_cells_with_valid_control_flow
 #[test]
 fn extended_tensor_arithmetic_uses_a_distinct_collecting_bridge() {
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Numerus);
+    let element = types.primitive(Primitive::Int);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
     let tensor = MirType::semantic(types.intern(Type::Tensor(element, extent)));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     for op in [
         MirLiftOp::Add,
         MirLiftOp::Div,
@@ -4670,13 +4670,13 @@ fn extended_tensor_arithmetic_uses_a_distinct_collecting_bridge() {
 #[test]
 fn mixed_width_tensor_arithmetic_joins_before_its_narrowing_store() {
     let mut types = TypeTable::new();
-    let narrow = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let wide = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let narrow = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let wide = types.sized_numeric(Primitive::Int, NumericWidth::I64);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
     let narrow_tensor = MirType::semantic(types.intern(Type::Tensor(narrow, shape)));
     let wide_tensor = MirType::semantic(types.intern(Type::Tensor(wide, shape)));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![
@@ -4758,13 +4758,13 @@ fn mixed_width_tensor_arithmetic_joins_before_its_narrowing_store() {
 #[test]
 fn explicit_integer_tensor_narrowing_retags_without_a_store_check() {
     let mut types = TypeTable::new();
-    let narrow = types.sized_numeric(Primitive::Numerus, NumericWidth::I16);
-    let wide = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let narrow = types.sized_numeric(Primitive::Int, NumericWidth::I16);
+    let wide = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
     let narrow_tensor = MirType::semantic(types.intern(Type::Tensor(narrow, shape)));
     let wide_tensor = MirType::semantic(types.intern(Type::Tensor(wide, shape)));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![
@@ -4841,7 +4841,7 @@ fn try_lower_device_statement(
     locals: Vec<MirLocal>,
     statement: MirStatement,
 ) -> Result<Vec<u8>, crate::lower::Decline> {
-    let vacuum = ty(types, Primitive::Vacuum);
+    let vacuum = ty(types, Primitive::Void);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals,
@@ -4881,12 +4881,12 @@ fn lower_device_statement(
 #[test]
 fn tensor_comparison_lifts_store_a_boolean_mask() {
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Fractus);
+    let element = types.primitive(Primitive::Float);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
     let floats = MirType::semantic(types.intern(Type::Tensor(element, shape)));
     let flags =
-        MirType::semantic(types.intern(Type::Tensor(types.primitive(Primitive::Bivalens), shape)));
+        MirType::semantic(types.intern(Type::Tensor(types.primitive(Primitive::Bool), shape)));
     for op in [
         MirLiftOp::Eq,
         MirLiftOp::NotEq,
@@ -4920,7 +4920,7 @@ fn tensor_comparison_lifts_store_a_boolean_mask() {
 #[test]
 fn tensor_logic_lifts_combine_boolean_masks() {
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Bivalens);
+    let element = types.primitive(Primitive::Bool);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
     let flags = MirType::semantic(types.intern(Type::Tensor(element, shape)));
@@ -4968,7 +4968,7 @@ fn tensor_logic_lifts_combine_boolean_masks() {
 #[test]
 fn unary_minus_over_u8_lanes_crosses_to_the_widening_arithmetic_bridge() {
     let mut types = TypeTable::new();
-    let element = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
+    let element = types.sized_numeric(Primitive::Int, NumericWidth::U8);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(3));
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
     let lanes = MirType::semantic(types.intern(Type::Tensor(element, shape)));
@@ -4994,8 +4994,8 @@ fn unary_minus_over_u8_lanes_crosses_to_the_widening_arithmetic_bridge() {
 #[test]
 fn tensor_select_picks_lanes_through_the_mask_bridge() {
     let mut types = TypeTable::new();
-    let float = types.primitive(Primitive::Fractus);
-    let flag = types.primitive(Primitive::Bivalens);
+    let float = types.primitive(Primitive::Float);
+    let flag = types.primitive(Primitive::Bool);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
     let mask = MirType::semantic(types.intern(Type::Tensor(flag, shape)));
@@ -5047,7 +5047,7 @@ fn tensor_select_picks_lanes_through_the_mask_bridge() {
 #[test]
 fn tensor_coalesce_lift_fills_none_cells_through_the_arithmetic_bridge() {
     let mut types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     let optional_integer = types.intern(Type::Option(integer));
     let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
     let holey = MirType::semantic(types.intern(Type::Tensor(optional_integer, extent)));
@@ -5078,8 +5078,8 @@ fn tensor_coalesce_lift_fills_none_cells_through_the_arithmetic_bridge() {
 #[test]
 fn tensor_shift_and_builtin_edge_resolution_stay_lazy_bridge_views() {
     let mut types = TypeTable::new();
-    let float = types.primitive(Primitive::Fractus);
-    let integer = types.primitive(Primitive::Numerus);
+    let float = types.primitive(Primitive::Float);
+    let integer = types.primitive(Primitive::Int);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
     let tensor = MirType::semantic(types.intern(Type::Tensor(float, shape)));
@@ -5127,8 +5127,8 @@ fn tensor_shift_and_builtin_edge_resolution_stay_lazy_bridge_views() {
 #[test]
 fn custom_edge_policy_resolution_crosses_both_callback_addresses() {
     let mut types = TypeTable::new();
-    let float = types.primitive(Primitive::Fractus);
-    let integer = types.primitive(Primitive::Numerus);
+    let float = types.primitive(Primitive::Float);
+    let integer = types.primitive(Primitive::Int);
     let offsets = types.array(integer);
     let extent = types.intern_index(IndexExpr::Literal(3));
     let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
@@ -5206,7 +5206,7 @@ fn custom_edge_policy_resolution_crosses_both_callback_addresses() {
                 ),
             ],
             terminator: MirTerminatorKind::Return(None),
-            return_ty: ty(&types, Primitive::Vacuum),
+            return_ty: ty(&types, Primitive::Void),
             error_ty: None,
             is_async: false,
             is_generator: false,
@@ -5258,7 +5258,7 @@ fn custom_edge_policy_resolution_crosses_both_callback_addresses() {
 #[test]
 fn optional_tensor_from_flat_crosses_the_scalar_bridge_symbol() {
     let mut types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     let optional_integer = types.intern(Type::Option(integer));
     let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
     let holey = MirType::semantic(types.intern(Type::Tensor(optional_integer, extent)));
@@ -5293,9 +5293,9 @@ fn optional_chain_calls_a_direct_method_only_on_the_present_path() {
     let object_def = radix_hir::DefId(71);
     let object = MirType::semantic(types.intern(Type::Struct(object_def)));
     let optional_object = MirType::semantic(types.option(object.semantic_id()));
-    let text = ty(&types, Primitive::Textus);
+    let text = ty(&types, Primitive::String);
     let optional_text = MirType::semantic(types.option(text.semantic_id()));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let mut interner = Interner::new();
     let result_text = interner.intern("present");
 
@@ -5387,10 +5387,10 @@ fn optional_chain_calls_a_direct_method_only_on_the_present_path() {
 #[test]
 fn ledger_literals_index_store_lookup_and_equality_lower_to_ordered_runtime() {
     let mut types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
-    let number = ty(&types, Primitive::Numerus);
-    let boolean = ty(&types, Primitive::Bivalens);
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let text = types.primitive(Primitive::String);
+    let number = ty(&types, Primitive::Int);
+    let boolean = ty(&types, Primitive::Bool);
+    let vacuum = ty(&types, Primitive::Void);
     let ledger = MirType::semantic(types.intern(Type::Ledger(text, number.semantic_id())));
     let mut interner = Interner::new();
     let key = MirOperand::Constant(MirConstant::String(interner.intern("a")));
@@ -5492,7 +5492,7 @@ fn ledger_literals_index_store_lookup_and_equality_lower_to_ordered_runtime() {
 #[test]
 fn tensor_extremum_reductions_lower_through_the_optional_result_bridge() {
     let mut types = TypeTable::new();
-    let float = types.primitive(Primitive::Fractus);
+    let float = types.primitive(Primitive::Float);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
     let tensor = MirType::semantic(types.intern(Type::Tensor(float, extent)));
     let optional_float = MirType::semantic(types.intern(Type::Option(float)));
@@ -5507,7 +5507,7 @@ fn tensor_extremum_reductions_lower_through_the_optional_result_bridge() {
             optional_float,
         )],
         terminator: MirTerminatorKind::Return(None),
-        return_ty: ty(&types, Primitive::Vacuum),
+        return_ty: ty(&types, Primitive::Void),
         error_ty: None,
         is_async: false,
         is_generator: false,
@@ -5536,9 +5536,9 @@ fn tensor_extremum_reductions_lower_through_the_optional_result_bridge() {
 #[test]
 fn mixed_decimal_float_comparisons_lower_in_both_operand_orders() {
     let mut types = TypeTable::new();
-    let decimal = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::D64));
-    let float = ty(&types, Primitive::Fractus);
-    let boolean = ty(&types, Primitive::Bivalens);
+    let decimal = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::D64));
+    let float = ty(&types, Primitive::Float);
+    let boolean = ty(&types, Primitive::Bool);
     for op in [
         MirBinOp::Eq,
         MirBinOp::NotEq,
@@ -5605,7 +5605,7 @@ fn mixed_decimal_float_comparisons_lower_in_both_operand_orders() {
                     },
                 ],
                 terminator: MirTerminatorKind::Return(None),
-                return_ty: ty(&types, Primitive::Vacuum),
+                return_ty: ty(&types, Primitive::Void),
                 error_ty: None,
                 is_async: false,
                 is_generator: false,
@@ -5635,8 +5635,8 @@ fn mixed_decimal_float_comparisons_lower_in_both_operand_orders() {
 fn tensor_conversion_preserves_the_handle_without_runtime_work() {
     let mut types = TypeTable::new();
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(Vec::new()));
-    let integer = types.primitive(Primitive::Numerus);
-    let float = types.primitive(Primitive::Fractus);
+    let integer = types.primitive(Primitive::Int);
+    let float = types.primitive(Primitive::Float);
     let tensors = [integer, float]
         .map(|element| MirType::semantic(types.intern(Type::Tensor(element, shape))));
     let route = crate::capability::DeviceRoute::default();
@@ -5678,7 +5678,7 @@ fn tensor_conversion_preserves_the_handle_without_runtime_work() {
         let mut entry = program.functions[0].clone();
         entry.id = MirFunctionId(1);
         entry.params.clear();
-        entry.return_ty = ty(&types, Primitive::Vacuum);
+        entry.return_ty = ty(&types, Primitive::Void);
         entry.blocks[0].terminator.kind = MirTerminatorKind::Return(None);
         entry.blocks[0].statements = vec![
             MirStatement {
@@ -5741,7 +5741,7 @@ fn vector_tensor_conversion_emits_the_existing_flat_list_path() {
     let mut bodies = Vec::new();
     for vector in [false, true] {
         let mut types = TypeTable::new();
-        let element = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+        let element = types.sized_numeric(Primitive::Int, NumericWidth::I32);
         let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
         let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
         let source = if vector {
@@ -5801,7 +5801,7 @@ fn vector_tensor_conversion_emits_the_existing_flat_list_path() {
                 ),
             ],
             terminator: MirTerminatorKind::Return(None),
-            return_ty: ty(&types, Primitive::Vacuum),
+            return_ty: ty(&types, Primitive::Void),
             error_ty: None,
             is_async: false,
             is_generator: false,
@@ -5831,7 +5831,7 @@ fn vector_tensor_conversion_emits_the_existing_flat_list_path() {
 
 fn matrix_access_fixture(rows: u8, columns: u8) -> (MirProgram, TypeTable) {
     let mut types = TypeTable::new();
-    let number = ty(&types, Primitive::Numerus);
+    let number = ty(&types, Primitive::Int);
     let row_count = types.intern_index(radix_types::IndexExpr::Literal(u64::from(rows)));
     let column_count = types.intern_index(radix_types::IndexExpr::Literal(u64::from(columns)));
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![row_count, column_count]));
@@ -5921,10 +5921,10 @@ fn matrix_fixture_boundary_refuses_bad_cell_counts_and_out_of_shape_cells() {
 #[test]
 fn explicit_numeric_tensor_conversions_lower_through_tensor_map() {
     let mut types = TypeTable::new();
-    let i8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I8);
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let i64_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
-    let f64_ty = types.primitive(Primitive::Fractus);
+    let i8_ty = types.sized_numeric(Primitive::Int, NumericWidth::I8);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let i64_ty = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+    let f64_ty = types.primitive(Primitive::Float);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
 
@@ -5962,7 +5962,7 @@ fn explicit_numeric_tensor_conversions_lower_through_tensor_map() {
 #[test]
 fn tensor_unary_activations_lower_through_tensor_map_and_refuse_mismatched_math() {
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Fractus);
+    let element = types.primitive(Primitive::Float);
     let extent = types.intern_index(IndexExpr::Literal(2));
     let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
     let tensor = MirType::semantic(types.intern(Type::Tensor(element, shape)));
@@ -6011,8 +6011,8 @@ fn tensor_unary_sqrt_refuses_integer_elements() {
     let mut types = TypeTable::new();
     let extent = types.intern_index(IndexExpr::Literal(2));
     let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
-    let integer = types.primitive(Primitive::Numerus);
-    let float = types.primitive(Primitive::Fractus);
+    let integer = types.primitive(Primitive::Int);
+    let float = types.primitive(Primitive::Float);
     let input = MirType::semantic(types.intern(Type::Tensor(integer, shape)));
     let output = MirType::semantic(types.intern(Type::Tensor(float, shape)));
     let statement = MirStatement {
@@ -6042,7 +6042,7 @@ fn tensor_unary_sqrt_refuses_integer_elements() {
 #[test]
 fn scalar_float_constants_lower_to_element_slots_and_refuse_tensor_places() {
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Fractus);
+    let element = types.primitive(Primitive::Float);
     let float = MirType::semantic(element);
     let extent = types.intern_index(IndexExpr::Literal(2));
     let tensor = MirType::semantic(types.intern(Type::Tensor(element, extent)));
@@ -6091,7 +6091,7 @@ fn a_witness_ended_range_uses_its_integer_carrier() {
 #[test]
 fn text_to_ranged_float_conversion_imports_both_conversion_and_float_store_traps() {
     let mut types = TypeTable::new();
-    let text = MirType::semantic(types.primitive(Primitive::Textus));
+    let text = MirType::semantic(types.primitive(Primitive::String));
     let ranged = MirType::semantic(types.ranged_float(
         radix_types::FloatPolicy::Trapping,
         NumericWidth::F32,
@@ -6151,7 +6151,7 @@ fn text_to_ranged_float_conversion_imports_both_conversion_and_float_store_traps
 #[test]
 fn an_uncaught_familied_conversion_imports_the_fault_trap() {
     let mut types = TypeTable::new();
-    let text = ty(&types, Primitive::Textus);
+    let text = ty(&types, Primitive::String);
     let ascii = ty(&types, Primitive::Ascii);
     let mut interner = Interner::new();
     let raw = interner.intern("abc");
@@ -6210,7 +6210,7 @@ fn non_native_store_statement(
     slot: Option<radix_lexer::Symbol>,
     value: i64,
 ) -> MirStatement {
-    let number = ty(types, Primitive::Numerus);
+    let number = ty(types, Primitive::Int);
     let site = radix_hir::HirStoreSite {
         kind,
         slot,
@@ -6434,11 +6434,10 @@ fn non_native_trapping_stores_emit_the_exact_width_boundary() {
     let cell_slot = interner.intern("cell");
     let moved_slot = interner.intern("moved");
     let u24 =
-        MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::UnsignedBits(24)));
-    let i40 =
-        MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::SignedBits(40)));
-    let number = ty(&types, Primitive::Numerus);
-    let vacuum = ty(&types, Primitive::Vacuum);
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(24)));
+    let i40 = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(40)));
+    let number = ty(&types, Primitive::Int);
+    let vacuum = ty(&types, Primitive::Void);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![local(0, u24.clone()), local(1, i40.clone())],
@@ -6522,9 +6521,8 @@ fn non_native_trapping_stores_emit_the_exact_width_boundary() {
 #[test]
 fn a_malformed_one_bit_width_stays_refused_by_name() {
     let mut types = TypeTable::new();
-    let i1 =
-        MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::SignedBits(1)));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let i1 = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(1)));
+    let vacuum = ty(&types, Primitive::Void);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![local(0, i1.clone())],
@@ -6634,13 +6632,13 @@ fn packed_tensor_jit_passes_kind_and_cell_carriers_to_bridge() {
         (NumericWidth::SignedBits(63), true),
     ] {
         let mut types = TypeTable::new();
-        let element = types.sized_numeric(Primitive::Numerus, width);
-        let integer = types.primitive(Primitive::Numerus);
+        let element = types.sized_numeric(Primitive::Int, width);
+        let integer = types.primitive(Primitive::Int);
         let extent = types.intern_index(IndexExpr::Literal(0));
         let tensor = MirType::semantic(types.intern(Type::Tensor(element, extent)));
         let packed = MirType::semantic(element);
         let list = MirType::semantic(types.array(integer));
-        let vacuum = ty(&types, Primitive::Vacuum);
+        let vacuum = ty(&types, Primitive::Void);
         let place = |id| MirPlace::local(MirLocalId(id));
         let operand = |id| MirOperand::Place(place(id));
         let program = single_function(FunctionShape {
@@ -6649,7 +6647,7 @@ fn packed_tensor_jit_passes_kind_and_cell_carriers_to_bridge() {
                 local(0, tensor),
                 local(1, list),
                 local(2, packed),
-                local(3, ty(&types, Primitive::Numerus)),
+                local(3, ty(&types, Primitive::Int)),
             ],
             temps: vec![],
             statements: vec![
@@ -6716,7 +6714,7 @@ fn packed_tensor_jit_passes_kind_and_cell_carriers_to_bridge() {
 fn complex_tensor_bytes_declines_by_name() {
     let mut types = TypeTable::new();
     let shape = types.intern_index(IndexExpr::Literal(1));
-    let float = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let float = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let complex = types.complex(float);
     let tensor = MirType::semantic(types.intern(Type::Tensor(complex, shape)));
     let byte = types.bits(BitsWidth::B8);
@@ -6758,7 +6756,7 @@ fn complex_tensor_bytes_declines_by_name() {
         let mut entry = program.functions[0].clone();
         entry.id = MirFunctionId(1);
         entry.params.clear();
-        entry.return_ty = ty(&types, Primitive::Vacuum);
+        entry.return_ty = ty(&types, Primitive::Void);
         entry.blocks[0].statements.clear();
         entry.blocks[0].terminator.kind = MirTerminatorKind::Return(None);
         program.functions.push(entry);
@@ -6783,8 +6781,8 @@ fn complex_tensor_bytes_declines_by_name() {
 #[test]
 fn verifier_decline_names_function_and_id() {
     let mut types = TypeTable::new();
-    let value = types.primitive(Primitive::Numerus);
-    let nil = types.primitive(Primitive::Nihil);
+    let value = types.primitive(Primitive::Int);
+    let nil = types.primitive(Primitive::None);
     let optional = MirType::semantic(types.intern(Type::Union(vec![value, nil])));
     let mut interner = Interner::new();
     let name = interner.intern("cursor_load");

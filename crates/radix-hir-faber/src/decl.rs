@@ -1331,8 +1331,7 @@ impl super::FaberCodegen<'_> {
                     match param.constraint {
                         HirTypeParamConstraint::Float => {
                             writer.write(
-                                surface
-                                    .type_surface(TypeBindingKind::Primitive(Primitive::Fractus)),
+                                surface.type_surface(TypeBindingKind::Primitive(Primitive::Float)),
                             );
                             writer.write(" ");
                         }
@@ -1405,13 +1404,13 @@ impl super::FaberCodegen<'_> {
             if let Some(default) = &param.default {
                 writer.write(" = ");
                 match default {
-                    SemanticGenericParamDefault::Typus(ty) => {
+                    SemanticGenericParamDefault::Type(ty) => {
                         writer.write(&self.type_to_faber(*ty, names, surface));
                     }
-                    SemanticGenericParamDefault::Magnitudo(value) => {
+                    SemanticGenericParamDefault::Size(value) => {
                         writer.write(&value.to_string());
                     }
-                    SemanticGenericParamDefault::Via(member) => {
+                    SemanticGenericParamDefault::PolicyName(member) => {
                         writer.write(&self.symbol_to_string(*member));
                     }
                     SemanticGenericParamDefault::Policy(radix_types::GenericPolicyArg::Policy(

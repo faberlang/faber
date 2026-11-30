@@ -749,11 +749,11 @@ fn rewrite_template(
         }
         if let Some(default) = &mut type_param.default {
             match default {
-                SemanticGenericParamDefault::Typus(t) => {
+                SemanticGenericParamDefault::Type(t) => {
                     rewriter.try_ty(t);
                 }
-                SemanticGenericParamDefault::Magnitudo(_)
-                | SemanticGenericParamDefault::Via(_)
+                SemanticGenericParamDefault::Size(_)
+                | SemanticGenericParamDefault::PolicyName(_)
                 | SemanticGenericParamDefault::Policy(_) => {}
             }
         }

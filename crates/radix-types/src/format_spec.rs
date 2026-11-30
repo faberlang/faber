@@ -137,7 +137,7 @@ pub enum FormatSubject {
     /// `textus`.
     Text,
     /// `instans` of any precision.
-    Instans,
+    Instant,
     /// `d64`: exact decimal digits, with half-even precision rounding.
     Decimal,
     /// Anything else; user types format through an ordinary function.
@@ -295,9 +295,9 @@ pub fn validate_format_spec(
     subject: FormatSubject,
 ) -> Result<(), FormatSpecError> {
     let layout = match (spec, subject) {
-        (FormatSpec::Preset(_), FormatSubject::Instans) => return Ok(()),
+        (FormatSpec::Preset(_), FormatSubject::Instant) => return Ok(()),
         (FormatSpec::Preset(_), _) => return Err(FormatSpecError::PresetNotAllowed),
-        (FormatSpec::Layout(_), FormatSubject::Instans) => {
+        (FormatSpec::Layout(_), FormatSubject::Instant) => {
             return Err(FormatSpecError::PresetRequired);
         }
         (FormatSpec::Layout(layout), _) => layout,
@@ -341,7 +341,7 @@ pub fn validate_format_spec(
             }
             Ok(())
         }
-        FormatSubject::Instans | FormatSubject::Unsupported => Err(FormatSpecError::PresetRequired),
+        FormatSubject::Instant | FormatSubject::Unsupported => Err(FormatSpecError::PresetRequired),
     }
 }
 
@@ -358,15 +358,15 @@ pub fn format_subject(types: &TypeTable, ty: TypeId) -> FormatSubject {
     let (_, payload) = types.peel_access_marker(ty);
     match types.get(payload) {
         Type::Alias(_, inner) | Type::Ref(_, inner) => format_subject(types, *inner),
-        Type::Primitive(Primitive::Numerus) => FormatSubject::Signed,
-        Type::SizedNumeric(Primitive::Numerus, width) | Type::ModularWord(width) => {
+        Type::Primitive(Primitive::Int) => FormatSubject::Signed,
+        Type::SizedNumeric(Primitive::Int, width) | Type::ModularWord(width) => {
             numerus_subject(*width)
         }
-        Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
+        Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => {
             FormatSubject::Float
         }
-        Type::Primitive(Primitive::Textus) => FormatSubject::Text,
-        Type::Primitive(Primitive::Instans) | Type::SizedInstans(_) => FormatSubject::Instans,
+        Type::Primitive(Primitive::String) => FormatSubject::Text,
+        Type::Primitive(Primitive::Instant) | Type::SizedInstant(_) => FormatSubject::Instant,
         _ => FormatSubject::Unsupported,
     }
 }

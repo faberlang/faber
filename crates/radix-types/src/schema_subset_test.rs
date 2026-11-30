@@ -36,9 +36,9 @@ fn col(
 /// `nomen:textus` required (source `plenum`), `activa:bivalens` required
 /// (source `statim`; the source-only predicate column).
 fn requested_person_schema(interner: &mut Interner, types: &mut TypeTable) -> SchemaDef {
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
-    let bivalens = types.primitive(Primitive::Bivalens);
+    let numerus = types.primitive(Primitive::Int);
+    let textus = types.primitive(Primitive::String);
+    let bivalens = types.primitive(Primitive::Bool);
     SchemaDef {
         name: interner.intern("PersonaQuaerenda"),
         columns: vec![
@@ -52,8 +52,8 @@ fn requested_person_schema(interner: &mut Interner, types: &mut TypeTable) -> Sc
 /// `PersonaBrevis` (`O`) — fixture-contract §3: the canonical narrower output
 /// schema over the same relation.
 fn brief_person_schema(interner: &mut Interner, types: &mut TypeTable) -> SchemaDef {
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let numerus = types.primitive(Primitive::Int);
+    let textus = types.primitive(Primitive::String);
     SchemaDef {
         name: interner.intern("PersonaBrevis"),
         columns: vec![
@@ -91,8 +91,8 @@ fn o_column_absent_from_i_fails_with_column_identity() {
     // offending column; metadata-level, no row identity.
     let mut interner = Interner::new();
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let numerus = types.primitive(Primitive::Int);
+    let textus = types.primitive(Primitive::String);
     let i = requested_person_schema(&mut interner, &mut types);
     let o = SchemaDef {
         name: interner.intern("PersonaAbsurda"),
@@ -118,8 +118,8 @@ fn type_incompatible_column_fails_with_column_identity() {
     // expected (O's declared type) and observed (I's type) facts.
     let mut interner = Interner::new();
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let numerus = types.primitive(Primitive::Int);
+    let textus = types.primitive(Primitive::String);
     let i = requested_person_schema(&mut interner, &mut types);
     let o = SchemaDef {
         name: interner.intern("PersonaMala"),
@@ -147,9 +147,9 @@ fn narrowing_o_column_type_is_incompatible() {
     // incompatible with column identity.
     let mut interner = Interner::new();
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
-    let fractus = types.primitive(Primitive::Fractus);
+    let numerus = types.primitive(Primitive::Int);
+    let textus = types.primitive(Primitive::String);
+    let fractus = types.primitive(Primitive::Float);
     let i = SchemaDef {
         name: interner.intern("PersonaI"),
         columns: vec![
@@ -187,8 +187,8 @@ fn subset_matches_by_public_name_after_alias_resolution_regardless_of_order() {
     // than I is still a compatible subset.
     let mut interner = Interner::new();
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let numerus = types.primitive(Primitive::Int);
+    let textus = types.primitive(Primitive::String);
     let i = requested_person_schema(&mut interner, &mut types);
     let o = SchemaDef {
         name: interner.intern("PersonaBrevis"),
@@ -210,8 +210,8 @@ fn same_public_name_different_source_still_matches() {
     // carries a different source row than I's is still a compatible subset.
     let mut interner = Interner::new();
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let numerus = types.primitive(Primitive::Int);
+    let textus = types.primitive(Primitive::String);
     let i = requested_person_schema(&mut interner, &mut types);
     let o = SchemaDef {
         name: interner.intern("PersonaBrevis"),
@@ -253,8 +253,8 @@ fn nullability_relaxation_is_compatible() {
     // values (a non-NULL I value always fits the optional O cell).
     let mut interner = Interner::new();
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let numerus = types.primitive(Primitive::Int);
+    let textus = types.primitive(Primitive::String);
     let email_optional = types.option(textus);
     let i = SchemaDef {
         name: interner.intern("PersonaI"),
@@ -289,8 +289,8 @@ fn nullability_tightening_is_rejected_with_column_identity() {
     // 3; design §2.2), so the failure carries the offending column identity.
     let mut interner = Interner::new();
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let numerus = types.primitive(Primitive::Int);
+    let textus = types.primitive(Primitive::String);
     let email_optional = types.option(textus);
     let i = SchemaDef {
         name: interner.intern("PersonaI"),
@@ -331,9 +331,9 @@ fn widening_o_column_type_is_compatible() {
     // -> float is not, d11-6 ruling 16).
     let mut interner = Interner::new();
     let mut types = TypeTable::new();
-    let numerus = types.sized_numeric(Primitive::Numerus, crate::NumericWidth::I32);
-    let textus = types.primitive(Primitive::Textus);
-    let numerus_lata = types.sized_numeric(Primitive::Numerus, crate::NumericWidth::I64);
+    let numerus = types.sized_numeric(Primitive::Int, crate::NumericWidth::I32);
+    let textus = types.primitive(Primitive::String);
+    let numerus_lata = types.sized_numeric(Primitive::Int, crate::NumericWidth::I64);
     let i = SchemaDef {
         name: interner.intern("PersonaI"),
         columns: vec![

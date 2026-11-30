@@ -489,14 +489,14 @@ pub(in crate::passes::typecheck) fn numeric_literal_family(
 ) -> Option<Primitive> {
     match &expr.kind {
         HirExpressionKind::Literal(HirLiteral::Int(_) | HirLiteral::BigInt(_)) => {
-            Some(Primitive::Numerus)
+            Some(Primitive::Int)
         }
         HirExpressionKind::Literal(
             HirLiteral::Infinity
             | HirLiteral::NaN
             | HirLiteral::Float(_)
             | HirLiteral::FloatText { .. },
-        ) => Some(Primitive::Fractus),
+        ) => Some(Primitive::Float),
         // A negated literal (`-1.0`) inherits the inner literal's family so
         // that peer-type propagation in arithmetic recognizes it.
         HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => numeric_literal_family(inner),

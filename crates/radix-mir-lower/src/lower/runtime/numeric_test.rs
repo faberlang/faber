@@ -42,7 +42,7 @@ fn lower_power(
         name: None,
         spread: false,
         marker: None,
-        expr: int_literal(exponent, types.primitive(Primitive::Numerus), HirId(3)),
+        expr: int_literal(exponent, types.primitive(Primitive::Int), HirId(3)),
         span: Span::default(),
     };
     let expr = HirExpression {
@@ -85,8 +85,8 @@ fn assigned_value<'a>(builder: &'a FunctionBuilder<'_>, entry: usize, local: Mir
 #[test]
 fn even_power_squares_a_signed_base_into_the_unsigned_result_carrier() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let u64_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64));
+    let numerus = types.primitive(Primitive::Int);
+    let u64_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U64));
     let (builder, entry, _base_local, exponent_local) = lower_power(&types, numerus, u64_ty, 4);
     let exponent = assigned_value(&builder, entry, exponent_local);
     assert_eq!(
@@ -116,8 +116,8 @@ fn even_power_squares_a_signed_base_into_the_unsigned_result_carrier() {
 #[test]
 fn odd_power_keeps_the_signed_base_for_the_loop() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let i64_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64));
+    let numerus = types.primitive(Primitive::Int);
+    let i64_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I64));
     let (builder, entry, _base_local, exponent_local) = lower_power(&types, numerus, i64_ty, 3);
     let exponent = assigned_value(&builder, entry, exponent_local);
     assert_eq!(
@@ -141,8 +141,8 @@ fn odd_power_keeps_the_signed_base_for_the_loop() {
 #[test]
 fn zero_power_starts_from_the_identity_without_a_base_store() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let u8_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8));
+    let numerus = types.primitive(Primitive::Int);
+    let u8_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U8));
     let (builder, entry, base_local, exponent_local) = lower_power(&types, numerus, u8_ty, 0);
     let exponent = assigned_value(&builder, entry, exponent_local);
     assert_eq!(
@@ -174,7 +174,7 @@ fn lower_arith_helper(
     let mut builder = FunctionBuilder::new(types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
-    let textus = MirType::semantic(types.primitive(Primitive::Textus));
+    let textus = MirType::semantic(types.primitive(Primitive::String));
     builder.push_scalar_arith_helper(
         op,
         MirType::semantic(receiver_ty),
@@ -189,7 +189,7 @@ fn lower_arith_helper(
 #[test]
 fn wrapping_shift_helper_reduces_instead_of_reporting_overflow() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let word = types.intern(Type::ModularWord(NumericWidth::U8));
     let builder = lower_shift_helper(&types, word, numerus);
     let helper = builder
@@ -225,8 +225,8 @@ fn wrapping_shift_helper_reduces_instead_of_reporting_overflow() {
 #[test]
 fn plain_shift_helper_bounds_the_carrier_not_the_cell() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let u8_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8));
+    let numerus = types.primitive(Primitive::Int);
+    let u8_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U8));
     let builder = lower_shift_helper(&types, u8_ty, numerus);
     let helper = builder
         .synthetics
@@ -264,7 +264,7 @@ fn plain_shift_helper_bounds_the_carrier_not_the_cell() {
 #[test]
 fn narrow_signed_mod_helper_emits_no_untyped_zero_fast_path() {
     let mut types = TypeTable::new();
-    let i8_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8));
+    let i8_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I8));
     let builder = lower_arith_helper(&types, ScalarArithOp::Mod, i8_ty, i8_ty, i8_ty);
     let helper = builder
         .synthetics
@@ -330,8 +330,8 @@ fn value_form_shift_computes_in_the_widened_result_type() {
     // compute in that widened carrier so only the store checks the narrow
     // slot, exactly like the in-place twin and the `HirBinOp` shift.
     let mut types = TypeTable::new();
-    let u8_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8));
-    let u16_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16));
+    let u8_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U8));
+    let u16_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U16));
     let receiver = int_literal(200, u8_ty, HirId(1));
     let argument = HirCallArg {
         name: None,
@@ -384,7 +384,7 @@ fn value_form_shift_computes_in_the_widened_result_type() {
 #[test]
 fn saturating_word_shift_helper_bounds_the_64bit_carrier_not_the_cell() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let sat_u8 = types.intern(Type::SaturatingWord(NumericWidth::U8));
     let builder = lower_arith_helper(&types, ScalarArithOp::Shl, sat_u8, sat_u8, numerus);
     let helper = builder

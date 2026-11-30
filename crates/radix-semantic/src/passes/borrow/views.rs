@@ -20,7 +20,7 @@ pub(super) fn is_byte_list(types: &TypeTable, ty: TypeId) -> bool {
         Type::Array(element) | Type::BoundedArray { element, .. } => {
             matches!(types.get(*element), Type::Bits(radix_types::BitsWidth::B8))
         }
-        Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => true,
+        Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => true,
         _ => false,
     }
 }
@@ -326,7 +326,7 @@ impl BorrowChecker<'_> {
             Some(entry) => is_mutating_receiver(entry),
             None => call
                 .ty
-                .is_some_and(|ty| matches!(self.types.get(ty), Type::Primitive(Primitive::Vacuum))),
+                .is_some_and(|ty| matches!(self.types.get(ty), Type::Primitive(Primitive::Void))),
         }
     }
 }

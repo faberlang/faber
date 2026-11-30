@@ -2,7 +2,7 @@ use super::*;
 use radix_types::{NumericWidth, Primitive, RuntimeExtentId, TypeTable};
 
 fn tensor_ty(types: &mut TypeTable, dims: Vec<IndexExpr>) -> MirType {
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let ids = dims
         .into_iter()
         .map(|dim| types.intern_index(dim))
@@ -44,7 +44,7 @@ fn tensor_dims_runtime_extent_gives_runtime_dim() {
 #[test]
 fn tensor_dims_top_level_runtime_extent_is_rank_one() {
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let runtime = types.intern_index(runtime_dim());
     let ty = MirType::semantic(types.intern(Type::Tensor(f32, runtime)));
     let validation = MirValidationContext::new(&types);
@@ -69,7 +69,7 @@ fn tensor_literal_dims_errors_on_runtime_with_unchanged_message() {
 #[test]
 fn tensor_dims_rejects_non_tensor_type() {
     let mut types = TypeTable::new();
-    let f32 = MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32));
+    let f32 = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F32));
     let validation = MirValidationContext::new(&types);
     assert_eq!(
         tensor_dims(f32, &validation),

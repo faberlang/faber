@@ -202,7 +202,7 @@ fn is_gather_ids_param(
         Type::Tensor(element, _)
             if matches!(
                 validation.types.get(*element),
-                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32 | NumericWidth::I32)
+                Type::SizedNumeric(Primitive::Int, NumericWidth::U32 | NumericWidth::I32)
             )
     );
     if !is_integer_tensor {
@@ -384,7 +384,7 @@ fn maybe_append_runtime_extent(
     }
     let Some(extent_ty) = validation
         .types
-        .find_sized_numeric(Primitive::Numerus, NumericWidth::U32)
+        .find_sized_numeric(Primitive::Int, NumericWidth::U32)
     else {
         return;
     };
@@ -695,7 +695,7 @@ fn scan_partial_type(
     ) {
         return validation
             .types
-            .find_sized_numeric(Primitive::Numerus, NumericWidth::U32)
+            .find_sized_numeric(Primitive::Int, NumericWidth::U32)
             .map(MirType::semantic)
             .ok_or_else(|| MirAbiError::new("scan boolean/count summary requires a u32 carrier"));
     }
@@ -718,7 +718,7 @@ pub fn grid_reduce_partial_layout(
         (Some(_), crate::MirReduceOp::Count) => MirType::semantic(
             validation
                 .types
-                .find_sized_numeric(Primitive::Numerus, NumericWidth::U32)
+                .find_sized_numeric(Primitive::Int, NumericWidth::U32)
                 .ok_or_else(|| MirAbiError::new("grouped count needs a u32 partial carrier"))?,
         ),
         _ => thread.term_ty,
@@ -774,7 +774,7 @@ fn append_partials_scratch_resource(
         (Some(_), crate::MirReduceOp::Count) => MirType::semantic(
             validation
                 .types
-                .find_sized_numeric(Primitive::Numerus, NumericWidth::U32)
+                .find_sized_numeric(Primitive::Int, NumericWidth::U32)
                 .ok_or_else(|| MirAbiError::new("grouped count needs a u32 partial carrier"))?,
         ),
         _ => thread.term_ty,
@@ -1119,7 +1119,7 @@ fn append_tensor_extent_resources(
             .any(|resource| resource.kind == MirKernelResourceKind::RuntimeExtent)
         && let Some(extent_ty) = validation
             .types
-            .find_sized_numeric(Primitive::Numerus, NumericWidth::U32)
+            .find_sized_numeric(Primitive::Int, NumericWidth::U32)
     {
         let binding = next_free_binding(signature);
         signature
@@ -1396,7 +1396,7 @@ fn push_axis_extent_resource(
 ) -> Result<(), MirAbiError> {
     let extent_ty = validation
         .types
-        .find_sized_numeric(Primitive::Numerus, NumericWidth::U32)
+        .find_sized_numeric(Primitive::Int, NumericWidth::U32)
         .ok_or_else(|| MirAbiError::new(ERR_KERNEL_TENSOR_EXTENT_U32))?;
     let binding = next_free_binding(signature);
     signature.extra_inputs.push(MirKernelResource {
@@ -1744,7 +1744,7 @@ fn append_fault_resources(
     }
     let word = validation
         .types
-        .find_sized_numeric(Primitive::Numerus, NumericWidth::U32)
+        .find_sized_numeric(Primitive::Int, NumericWidth::U32)
         .ok_or_else(|| MirAbiError::new(ERR_KERNEL_TENSOR_EXTENT_U32))?;
     let mut tensors: Vec<(MirLocalId, Option<Symbol>)> = Vec::new();
     for form in &forms {

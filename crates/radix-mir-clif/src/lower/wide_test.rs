@@ -3,7 +3,7 @@ use radix_lexer::Span;
 use radix_mir::{MirBlock, MirBlockId, MirStatement, MirTemp, MirTerminator, MirValue};
 
 fn returned_shift(table: &mut TypeTable, width: NumericWidth) -> MirFunction {
-    let ty = MirType::semantic(table.intern(Type::SizedNumeric(Primitive::Numerus, width)));
+    let ty = MirType::semantic(table.intern(Type::SizedNumeric(Primitive::Int, width)));
     let span = Span::default();
     let id = MirTempId(0);
     MirFunction {
@@ -76,8 +76,8 @@ fn checked_u64_store_keeps_shift_call_result_exact() {
     let mut helper = returned_shift(&mut table, NumericWidth::U64);
     helper.id = MirFunctionId(1);
     let u64_ty = helper.return_ty;
-    let text = MirType::semantic(table.primitive(Primitive::Textus));
-    let unit = MirType::semantic(table.primitive(Primitive::Vacuum));
+    let text = MirType::semantic(table.primitive(Primitive::String));
+    let unit = MirType::semantic(table.primitive(Primitive::Void));
     let span = Span::default();
     helper.error_ty = Some(text);
     helper.params = vec![radix_mir::MirParam {

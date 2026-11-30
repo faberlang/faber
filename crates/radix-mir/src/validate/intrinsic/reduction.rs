@@ -197,12 +197,12 @@ impl Validator<'_, '_> {
         match reduce_op {
             MirReduceOp::Sum | MirReduceOp::Max | MirReduceOp::Min => matches!(
                 result_element,
-                Type::Primitive(Primitive::Fractus | Primitive::Numerus)
-                    | Type::SizedNumeric(Primitive::Fractus | Primitive::Numerus, _)
+                Type::Primitive(Primitive::Float | Primitive::Int)
+                    | Type::SizedNumeric(Primitive::Float | Primitive::Int, _)
             ),
             MirReduceOp::Count => matches!(
                 result_element,
-                Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _)
+                Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
             ),
             _ => false,
         }
@@ -222,7 +222,7 @@ impl Validator<'_, '_> {
         let group_operands = group_ctx.group_operands;
         if !matches!(
             self.type_kind(key.key_ty),
-            Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _)
+            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
         ) {
             self.error(span, "filum group key helper result is not integer");
         }
@@ -276,9 +276,9 @@ impl Validator<'_, '_> {
         span: Span,
     ) {
         let scalar_result = match self.type_kind(return_ty) {
-            Type::Primitive(Primitive::Fractus | Primitive::Numerus)
-            | Type::SizedNumeric(Primitive::Fractus | Primitive::Numerus, _) => true,
-            Type::Primitive(Primitive::Bivalens) => {
+            Type::Primitive(Primitive::Float | Primitive::Int)
+            | Type::SizedNumeric(Primitive::Float | Primitive::Int, _) => true,
+            Type::Primitive(Primitive::Bool) => {
                 matches!(op.form, MirFilumForm::Grid | MirFilumForm::Nested)
             }
             Type::Tensor(_, _) if op.group.is_some() => {
@@ -513,12 +513,10 @@ impl Validator<'_, '_> {
         self.validate_mir_type(axis.key_ty, span);
         if !matches!(
             self.type_kind(axis.key_ty),
-            Type::SizedNumeric(Primitive::Numerus, width)
+            Type::SizedNumeric(Primitive::Int, width)
                 if width.is_signed_int() || width.is_unsigned_int()
-        ) && !matches!(
-            self.type_kind(axis.key_ty),
-            Type::Primitive(Primitive::Numerus)
-        ) {
+        ) && !matches!(self.type_kind(axis.key_ty), Type::Primitive(Primitive::Int))
+        {
             self.error(span, "scan key type is not an integer");
         }
         let Some(function_position) = position.checked_add(captures) else {

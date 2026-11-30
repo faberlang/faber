@@ -47,8 +47,8 @@ fn verb_callable(failable: bool) -> InterfaceCallable {
         type_params: Vec::new(),
         tensor_edge_policy_requirements: Vec::new(),
         params: Vec::new(),
-        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Textus)),
-        err: failable.then(|| Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Textus))),
+        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::String)),
+        err: failable.then(|| Box::new(InterfaceTypeSnapshot::Primitive(Primitive::String))),
         is_async: false,
         is_generator: false,
         eligibility: None,
@@ -170,7 +170,7 @@ fn selective_constant_is_recorded_under_its_import_binding() {
                 FileExport {
                     name: "BASE".to_owned(),
                     kind: FileExportKind::Const(
-                        InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                        InterfaceTypeSnapshot::Primitive(Primitive::Int),
                         Some(InterfaceConstValue::Int(5)),
                     ),
                 },
@@ -339,7 +339,7 @@ fn package_imported_failable_signature_lowers_as_try_call() {
     let recorded = collected(&unit);
     let verb = unit.interner.intern(VERB);
     let imported_def = recorded.exports[&verb];
-    let error_ty = unit.types.primitive(Primitive::Textus);
+    let error_ty = unit.types.primitive(Primitive::String);
 
     assert_eq!(recorded.function_errors.get(&imported_def), Some(&MirType::semantic(error_ty)));
 
@@ -414,7 +414,7 @@ fn imported_size_generic_struct_registers_ordered_params_and_validates_projectio
     let size_param = |name: &str| InterfaceGenericParam { name: name.to_owned(), kind: GenericParamKind::Size };
     let tensor = |axes: Vec<&str>| {
         InterfaceTypeSnapshot::Tensor(
-            Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Fractus)),
+            Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Float)),
             InterfaceIndexSnapshot::Tuple(
                 axes.into_iter()
                     .map(|axis| InterfaceIndexSnapshot::Param(axis.to_owned()))
@@ -471,8 +471,8 @@ fn imported_size_generic_struct_registers_ordered_params_and_validates_projectio
     let applied =
         MirType::semantic(types.intern(Type::Applied(nominal, dims.iter().copied().map(AppliedArg::Size).collect())));
     let expected_shape = types.intern_index(IndexExpr::Tuple(vec![dims[5], dims[6]]));
-    let expected = MirType::semantic(types.tensor_with_shape(types.primitive(Primitive::Fractus), expected_shape));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let expected = MirType::semantic(types.tensor_with_shape(types.primitive(Primitive::Float), expected_shape));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let field = interner.intern("hcdom");
 
     let path = interner.intern("gradus:decode_token");
@@ -614,9 +614,9 @@ fn imported_async_failable_receiver_method_awaits_and_validates() {
                     tensor_edge_policy_requirements: Vec::new(),
                     params: Vec::new(),
                     ret: Box::new(InterfaceTypeSnapshot::Option(Box::new(InterfaceTypeSnapshot::Primitive(
-                        Primitive::Octeti,
+                        Primitive::Bytes,
                     )))),
-                    err: Some(Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Textus))),
+                    err: Some(Box::new(InterfaceTypeSnapshot::Primitive(Primitive::String))),
                     is_async: true,
                     is_generator: false,
                     eligibility: None,
@@ -648,10 +648,10 @@ fn imported_async_failable_receiver_method_awaits_and_validates() {
         .find(|method| interner.resolve(method.name) == "read_async")
         .expect("the package exports the async method");
     let payload_ty = match types.get(imported_method.sig.ret) {
-        Type::PromissumFailable(payload, _) => *payload,
+        Type::PromiseFailable(payload, _) => *payload,
         other => panic!("async failable method has promise result: {other:?}"),
     };
-    let error_ty = types.primitive(Primitive::Textus);
+    let error_ty = types.primitive(Primitive::String);
     let target_def = DefId(190);
     let import_def = DefId(50);
     let path = interner.intern("norma:net/connection");
@@ -781,7 +781,7 @@ fn imported_async_failable_receiver_method_awaits_and_validates() {
         locals: builder.storage.locals,
         temps: builder.temps,
         blocks,
-        return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+        return_ty: MirType::semantic(types.primitive(Primitive::Void)),
         error_ty: Some(MirType::semantic(error_ty)),
         is_async: true,
         is_generator: false,

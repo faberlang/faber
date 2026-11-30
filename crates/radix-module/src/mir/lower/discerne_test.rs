@@ -430,8 +430,8 @@ fn range_itera_stops_when_bounds_fail_to_lower() {
     use crate::semantic::{Primitive, TypeTable};
 
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let numerus = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
     let span = crate::lexer::Span::default();
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(span);
@@ -1117,7 +1117,7 @@ fn rejects_fabricated_iace_without_alternate_exit_type() {
     use crate::hir::{HirExpression, HirExpressionKind, HirId, HirLiteral, HirStatement, HirStatementKind};
 
     let mut unit = analyze("functio fail() → numerus { redde 0 }");
-    let textus = unit.types.primitive(crate::semantic::Primitive::Textus);
+    let textus = unit.types.primitive(crate::semantic::Primitive::String);
     let span = crate::lexer::Span::default();
     let crate::hir::HirItemKind::Function(function) = &mut unit.hir.items[0].kind else {
         panic!("expected function");
@@ -1134,7 +1134,7 @@ fn rejects_fabricated_iace_without_alternate_exit_type() {
                     ty: Some(textus),
                     span,
                 })),
-                ty: Some(unit.types.primitive(crate::semantic::Primitive::Vacuum)),
+                ty: Some(unit.types.primitive(crate::semantic::Primitive::Void)),
                 span,
             }),
             span,

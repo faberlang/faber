@@ -301,13 +301,13 @@ impl TypeChecker<'_> {
             let mut shape_vars: FxHashMap<Symbol, crate::IndexId> = FxHashMap::default();
             for binding in &call.bindings {
                 match binding.witness {
-                    crate::GenericWitness::Typus(ty) => {
+                    crate::GenericWitness::Type(ty) => {
                         param_vars.insert(binding.name, self.resolve_inferred_type(ty));
                     }
-                    crate::GenericWitness::Magnitudo(idx) => {
+                    crate::GenericWitness::Size(idx) => {
                         shape_vars.insert(binding.name, self.resolve_index(idx));
                     }
-                    crate::GenericWitness::Via(_) => {}
+                    crate::GenericWitness::Policy(_) => {}
                 }
             }
 
@@ -408,7 +408,7 @@ impl TypeChecker<'_> {
         let mut suffix_parts = Vec::with_capacity(witnesses.len());
         for witness in witnesses {
             let raw = match witness {
-                crate::GenericWitness::Typus(ty) => match self.interner {
+                crate::GenericWitness::Type(ty) => match self.interner {
                     Some(interner) => crate::format_type::format_faber_type(
                         *ty,
                         self.types,
@@ -417,8 +417,8 @@ impl TypeChecker<'_> {
                     ),
                     None => format!("ty_{}", ty.0),
                 },
-                crate::GenericWitness::Magnitudo(idx) => format!("sz_{}", idx.0),
-                crate::GenericWitness::Via(
+                crate::GenericWitness::Size(idx) => format!("sz_{}", idx.0),
+                crate::GenericWitness::Policy(
                     radix_types::GenericPolicyArg::Policy(sym)
                     | radix_types::GenericPolicyArg::Param(sym),
                 ) => self.interner.map_or_else(
@@ -459,7 +459,7 @@ impl TypeChecker<'_> {
         let mut witnesses = Vec::with_capacity(call.bindings.len());
         for binding in &call.bindings {
             match binding.witness {
-                crate::GenericWitness::Typus(ty) => {
+                crate::GenericWitness::Type(ty) => {
                     let resolved = self.resolve_inferred_type(ty);
                     if self.type_has_error(resolved) {
                         return None;
@@ -472,9 +472,9 @@ impl TypeChecker<'_> {
                         );
                         return None;
                     }
-                    witnesses.push(crate::GenericWitness::Typus(resolved));
+                    witnesses.push(crate::GenericWitness::Type(resolved));
                 }
-                crate::GenericWitness::Magnitudo(idx) => {
+                crate::GenericWitness::Size(idx) => {
                     let resolved = self.resolve_index(idx);
                     if matches!(
                         self.types.get_index(resolved),
@@ -487,9 +487,9 @@ impl TypeChecker<'_> {
                         );
                         return None;
                     }
-                    witnesses.push(crate::GenericWitness::Magnitudo(resolved));
+                    witnesses.push(crate::GenericWitness::Size(resolved));
                 }
-                crate::GenericWitness::Via(policy) => {
+                crate::GenericWitness::Policy(policy) => {
                     if matches!(policy, radix_types::GenericPolicyArg::Param(_)) {
                         self.error_issue(
                             SemanticErrorKind::TypeMismatch,
@@ -498,7 +498,7 @@ impl TypeChecker<'_> {
                         );
                         return None;
                     }
-                    witnesses.push(crate::GenericWitness::Via(policy));
+                    witnesses.push(crate::GenericWitness::Policy(policy));
                 }
             }
         }
@@ -531,12 +531,12 @@ impl TypeChecker<'_> {
             | Type::Atomic(inner)
             | Type::Complex(inner)
             | Type::Set(inner)
-            | Type::Promissum(inner)
+            | Type::Promise(inner)
             | Type::Cursor(inner)
             | Type::Option(inner)
             | Type::Ref(_, inner)
             | Type::Alias(_, inner)
-            | Type::Intervallum(inner, _) => self.type_has_param_or_infer_inner(inner, seen),
+            | Type::Range(inner, _) => self.type_has_param_or_infer_inner(inner, seen),
             Type::RangedArray { element, .. }
             | Type::BoundedQueue { element, .. }
             | Type::BoundedStack { element, .. }
@@ -544,10 +544,10 @@ impl TypeChecker<'_> {
             | Type::Tensor(element, _)
             | Type::Vector(element, _)
             | Type::Matrix(element, _)
-            | Type::Sparsa(element, _) => self.type_has_param_or_infer_inner(element, seen),
+            | Type::Sparse(element, _) => self.type_has_param_or_infer_inner(element, seen),
             Type::Map(k, v)
             | Type::Ledger(k, v)
-            | Type::PromissumFailable(k, v)
+            | Type::PromiseFailable(k, v)
             | Type::AsyncCursor(k, v) => {
                 self.type_has_param_or_infer_inner(k, seen)
                     || self.type_has_param_or_infer_inner(v, seen)
@@ -565,7 +565,7 @@ impl TypeChecker<'_> {
                             self.type_has_param_or_infer_inner(t, seen)
                         }
                         radix_types::AppliedArg::Size(_) => false,
-                        radix_types::AppliedArg::Via(policy) => {
+                        radix_types::AppliedArg::Policy(policy) => {
                             matches!(policy, radix_types::GenericPolicyArg::Param(_))
                         }
                     })

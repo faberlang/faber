@@ -254,7 +254,7 @@ fn typescript_emits_matrix_arithmetic_lifts_but_rejects_unimplemented_matrix_for
 #[test]
 fn shared_gate_defers_register_policy_to_typescript_but_keeps_other_targets_gated() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Fractus);
+    let number = types.primitive(Primitive::Float);
     let width = types.intern_index(IndexExpr::Literal(3));
     let vector = types.vector_with_width(number, width);
     let expression = HirExpression {

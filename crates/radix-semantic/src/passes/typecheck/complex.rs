@@ -425,7 +425,7 @@ impl TypeChecker<'_> {
 
     fn is_unbounded_byte_buffer_type(&self, ty: TypeId) -> bool {
         match self.types.get(self.peel_type(ty)) {
-            Type::Primitive(Primitive::Octeti) => true,
+            Type::Primitive(Primitive::Bytes) => true,
             Type::Array(elem) => {
                 matches!(
                     self.types.get(self.peel_type(*elem)),
@@ -439,7 +439,7 @@ impl TypeChecker<'_> {
     fn is_byte_buffer_type(&self, ty: TypeId) -> bool {
         let peeled = self.peel_type(ty);
         match self.types.get(peeled) {
-            Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => true,
+            Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => true,
             Type::Array(elem)
             | Type::BoundedArray { element: elem, .. }
             | Type::RangedArray { element: elem, .. } => {
@@ -524,19 +524,19 @@ impl TypeChecker<'_> {
             | Type::Stack(inner)
             | Type::BoundedStack { element: inner, .. }
             | Type::Atomic(inner)
-            | Type::Intervallum(inner, _)
+            | Type::Range(inner, _)
             | Type::Set(inner)
-            | Type::Promissum(inner)
+            | Type::Promise(inner)
             | Type::Cursor(inner)
             | Type::Option(inner)
             | Type::Ref(_, inner)
             | Type::Tensor(inner, _)
             | Type::Vector(inner, _)
             | Type::Matrix(inner, _)
-            | Type::Sparsa(inner, _) => self.validate_complex_types_in_inner(inner, span, seen),
+            | Type::Sparse(inner, _) => self.validate_complex_types_in_inner(inner, span, seen),
             Type::Map(a, b)
             | Type::Ledger(a, b)
-            | Type::PromissumFailable(a, b)
+            | Type::PromiseFailable(a, b)
             | Type::AsyncCursor(a, b) => {
                 let a_err = self.validate_complex_types_in_inner(a, span, seen);
                 let b_err = self.validate_complex_types_in_inner(b, span, seen);
@@ -616,7 +616,7 @@ impl TypeChecker<'_> {
                 AppliedArg::Size(size) => {
                     shape_vars.insert(*param, *size);
                 }
-                AppliedArg::Via(_) => {}
+                AppliedArg::Policy(_) => {}
             }
         }
         let mut err = false;
@@ -689,15 +689,15 @@ impl TypeChecker<'_> {
             let mut policy_vars = FxHashMap::default();
             for binding in &call.bindings {
                 match binding.witness {
-                    GenericWitness::Typus(ty) => {
+                    GenericWitness::Type(ty) => {
                         let resolved = self.canonicalize_type(ty);
                         vars.insert(binding.name, resolved);
                     }
-                    GenericWitness::Magnitudo(size) => {
+                    GenericWitness::Size(size) => {
                         let resolved = self.canonicalize_index(size);
                         shape_vars.insert(binding.name, resolved);
                     }
-                    GenericWitness::Via(policy) => {
+                    GenericWitness::Policy(policy) => {
                         policy_vars.insert(binding.name, policy);
                     }
                 }
@@ -791,19 +791,19 @@ fn type_mentions_complex(
         | Type::Stack(inner)
         | Type::BoundedStack { element: inner, .. }
         | Type::Atomic(inner)
-        | Type::Intervallum(inner, _)
+        | Type::Range(inner, _)
         | Type::Set(inner)
-        | Type::Promissum(inner)
+        | Type::Promise(inner)
         | Type::Cursor(inner)
         | Type::Option(inner)
         | Type::Ref(_, inner)
         | Type::Tensor(inner, _)
         | Type::Vector(inner, _)
         | Type::Matrix(inner, _)
-        | Type::Sparsa(inner, _) => type_mentions_complex(types, *inner, seen),
+        | Type::Sparse(inner, _) => type_mentions_complex(types, *inner, seen),
         Type::Map(a, b)
         | Type::Ledger(a, b)
-        | Type::PromissumFailable(a, b)
+        | Type::PromiseFailable(a, b)
         | Type::AsyncCursor(a, b) => {
             type_mentions_complex(types, *a, seen) || type_mentions_complex(types, *b, seen)
         }
@@ -826,7 +826,7 @@ fn type_mentions_complex(
             type_mentions_complex(types, *base, seen)
                 || args.iter().any(|arg| match arg {
                     AppliedArg::Type(id) => type_mentions_complex(types, *id, seen),
-                    AppliedArg::Size(_) | AppliedArg::Via(_) => false,
+                    AppliedArg::Size(_) | AppliedArg::Policy(_) => false,
                 })
         }
         _ => false,

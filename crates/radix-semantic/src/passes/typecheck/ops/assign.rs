@@ -51,7 +51,7 @@ impl TypeChecker<'_> {
             .peel_access_marker(self.resolve_inferred_type(target_ty));
         if matches!(
             self.types.get(payload),
-            Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal()
+            Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
         ) {
             self.invalid_operand_types(POSTFIX_INC_DEC_NUMBER_OPERAND, span);
         }
@@ -313,12 +313,12 @@ impl TypeChecker<'_> {
             | Type::RangedArray { element: inner, .. }
             | Type::Set(inner)
             | Type::Tensor(inner, _)
-            | Type::Sparsa(inner, _)
+            | Type::Sparse(inner, _)
             | Type::Matrix(inner, _)
             | Type::Vector(inner, _)
             | Type::Atomic(inner)
             | Type::Complex(inner)
-            | Type::Intervallum(inner, _)
+            | Type::Range(inner, _)
             | Type::Option(inner) => self.destination_type_has_inference_hole_inner(*inner, seen),
             Type::Map(key, value) | Type::Ledger(key, value) => {
                 self.destination_type_has_inference_hole_inner(*key, seen)
@@ -339,7 +339,9 @@ impl TypeChecker<'_> {
                         radix_types::AppliedArg::Type(id) => {
                             self.destination_type_has_inference_hole_inner(*id, seen)
                         }
-                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => false,
+                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => {
+                            false
+                        }
                     })
             }
             _ => false,

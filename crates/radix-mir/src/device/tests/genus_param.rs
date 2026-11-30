@@ -95,7 +95,7 @@ fn run_with_mut(
 ) -> Run {
     let mut types = TypeTable::new();
     let f32_id = f32_ty(&mut types).semantic_id();
-    let i64_id = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let i64_id = types.sized_numeric(Primitive::Int, NumericWidth::I64);
     let genus = types.intern(Type::Struct(GENUS));
     let tensor_field_id = rank2_tensor_ty(&mut types, [2, 4]).semantic_id();
     let field_ids: Vec<TypeId> = fields
@@ -106,15 +106,15 @@ fn run_with_mut(
                 let width = types.intern_index(IndexExpr::Literal(2));
                 types.intern(Type::Vector(f32_id, width))
             }
-            Field::Bool => types.primitive(Primitive::Bivalens),
+            Field::Bool => types.primitive(Primitive::Bool),
             Field::NestedGenus => types.intern(Type::Struct(NESTED)),
             Field::NestedGenusTensor => types.intern(Type::Struct(NESTED_TENSOR)),
             Field::Tensor => tensor_field_id,
         })
         .collect();
     let tensor = rank2_tensor_ty(&mut types, [2, 4]);
-    let u32t = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
-    let vacuum = MirType::semantic(types.intern(Type::Primitive(Primitive::Vacuum)));
+    let u32t = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U32));
+    let vacuum = MirType::semantic(types.intern(Type::Primitive(Primitive::Void)));
     let genus = MirType::semantic(genus);
     let mut interner = Interner::new();
 
@@ -1034,7 +1034,7 @@ fn class_tensor_field_writes_require_mut_param_and_mut_field() {
 #[test]
 fn signature_instantiates_specialized_genus_fields_at_the_device_abi() {
     let mut types = TypeTable::new();
-    let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let f32_ty = MirType::semantic(f32_id);
     let mut interner = Interner::new();
     let d_param = interner.intern("D");
@@ -1064,7 +1064,7 @@ fn signature_instantiates_specialized_genus_fields_at_the_device_abi() {
         types.find_equal(&Type::Tensor(f32_id, shape_2_4)).is_some(),
         "the application's concrete tensor field was materialized"
     );
-    let u32t = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
+    let u32t = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U32));
 
     let mut validation = MirValidationContext::new(&types);
     validation.struct_type_params = params;
@@ -1169,7 +1169,7 @@ fn signature_instantiates_specialized_genus_fields_at_the_device_abi() {
             },
             span,
         }],
-        return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+        return_ty: MirType::semantic(types.primitive(Primitive::Void)),
         error_ty: None,
         is_async: false,
         is_generator: false,
@@ -1235,8 +1235,8 @@ fn signature_instantiates_specialized_genus_fields_at_the_device_abi() {
 #[test]
 fn signature_refuses_a_specialized_genus_with_a_non_admitted_uniform_field() {
     let mut types = TypeTable::new();
-    let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let flag_ty = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let flag_ty = MirType::semantic(types.primitive(Primitive::Bool));
     let mut interner = Interner::new();
     let n_param = interner.intern("N");
     let t_param = interner.intern("T");
@@ -1266,7 +1266,7 @@ fn signature_refuses_a_specialized_genus_with_a_non_admitted_uniform_field() {
     )]);
     crate::class_param::materialize_applied_class_fields(&mut types, &params, &fields)
         .expect("materialization converges");
-    let u32t = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
+    let u32t = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U32));
 
     let mut validation = MirValidationContext::new(&types);
     validation.struct_type_params = params;
@@ -1346,7 +1346,7 @@ fn signature_refuses_a_specialized_genus_with_a_non_admitted_uniform_field() {
             },
             span,
         }],
-        return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+        return_ty: MirType::semantic(types.primitive(Primitive::Void)),
         error_ty: None,
         is_async: false,
         is_generator: false,

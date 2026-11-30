@@ -58,9 +58,9 @@ fn value_assign(id: u32, place: radix_mir::MirPlace, kind: MirValueKind, ty: Mir
 /// generator that prints before each of its unbounded yields, and a consumer
 /// that prints each value and stops with `rumpe` at one.
 fn lazy_cursor_generator(types: &mut TypeTable, interner: &mut Interner) -> (MirFunction, MirType) {
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let mir_int = MirType::semantic(int);
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let mir_text = MirType::semantic(text);
     let template = interner.intern("produce §");
     let function = MirFunction {
@@ -97,7 +97,7 @@ fn lazy_cursor_generator(types: &mut TypeTable, interner: &mut Interner) -> (Mir
                     runtime_statement(
                         MirIntrinsic::Diagnostic(radix_mir::MirDiagnosticKind::Nota),
                         vec![MirOperand::Temp(radix_mir::MirTempId(0))],
-                        MirType::semantic(types.primitive(Primitive::Vacuum)),
+                        MirType::semantic(types.primitive(Primitive::Void)),
                     ),
                     runtime_to(
                         radix_mir::MirPlace::temp(radix_mir::MirTempId(1)),
@@ -147,9 +147,9 @@ fn lazy_cursor_generator(types: &mut TypeTable, interner: &mut Interner) -> (Mir
 fn native_consumer(types: &mut TypeTable, interner: &mut Interner, mir_int: MirType) -> MirFunction {
     let int = mir_int.semantic_id();
     let cursor = types.cursor(int);
-    let bool_ty = types.primitive(Primitive::Bivalens);
-    let text = types.primitive(Primitive::Textus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let text = types.primitive(Primitive::String);
+    let vacuum = types.primitive(Primitive::Void);
     let mir_cursor = MirType::semantic(cursor);
     let mir_bool = MirType::semantic(bool_ty);
     let mir_text = MirType::semantic(text);
@@ -310,19 +310,19 @@ fn machine_consumer(
     mir_int: MirType,
     resume_id: MirFunctionId,
 ) -> MirFunction {
-    let bool_ty = types.primitive(Primitive::Bivalens);
-    let text = types.primitive(Primitive::Textus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let text = types.primitive(Primitive::String);
+    let vacuum = types.primitive(Primitive::Void);
     let mir_bool = MirType::semantic(bool_ty);
     let mir_text = MirType::semantic(text);
     let mir_vacuum = MirType::semantic(vacuum);
     let template = interner.intern("consume §");
     let done = interner.intern("done");
     let frame_ty = MirType::semantic(types.record([
-        (interner.intern("state"), types.primitive(Primitive::Numerus)),
-        (interner.intern("i"), types.primitive(Primitive::Numerus)),
-        (interner.intern("formatted"), types.primitive(Primitive::Textus)),
-        (interner.intern("yielded"), types.primitive(Primitive::Numerus)),
+        (interner.intern("state"), types.primitive(Primitive::Int)),
+        (interner.intern("i"), types.primitive(Primitive::Int)),
+        (interner.intern("formatted"), types.primitive(Primitive::String)),
+        (interner.intern("yielded"), types.primitive(Primitive::Int)),
     ]));
     let c = |index: u32| radix_mir::MirPlace::local(MirLocalId(index));
     MirFunction {
@@ -469,16 +469,16 @@ fn runner_differential_matches_lazy_cursor_interleaving_and_rumpe() {
 
     // Transformed: shared pass builds init/resume from a real type table.
     let int = mir_int.semantic_id();
-    let mir_text = MirType::semantic(types.primitive(Primitive::Textus));
+    let mir_text = MirType::semantic(types.primitive(Primitive::String));
     let state = interner.intern("state");
     let slot = interner.intern("i");
     let formatted = interner.intern("formatted");
     let yielded = interner.intern("yielded");
     let frame_ty = MirType::semantic(types.record([
         (state, int),
-        (slot, types.primitive(Primitive::Numerus)),
-        (formatted, types.primitive(Primitive::Textus)),
-        (yielded, types.primitive(Primitive::Numerus)),
+        (slot, types.primitive(Primitive::Int)),
+        (formatted, types.primitive(Primitive::String)),
+        (yielded, types.primitive(Primitive::Int)),
     ]));
     let layout = GeneratorFrameLayout {
         frame_ty,

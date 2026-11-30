@@ -78,8 +78,8 @@ fn call_errors(types: &TypeTable, param_ty: TypeId, arg_ty: TypeId, vacuum: Type
 fn ref_argument_matches_immutable_and_copy_ref_parameters() {
     for mutability in [SemanticMutability::Immutable, SemanticMutability::Copy] {
         let mut types = TypeTable::new();
-        let inner = types.primitive(Primitive::Numerus);
-        let vacuum = types.primitive(Primitive::Vacuum);
+        let inner = types.primitive(Primitive::Int);
+        let vacuum = types.primitive(Primitive::Void);
         let reference = types.reference(mutability, inner);
         assert_eq!(
             call_errors(&types, reference, reference, vacuum),
@@ -91,8 +91,8 @@ fn ref_argument_matches_immutable_and_copy_ref_parameters() {
 #[test]
 fn payload_argument_matches_mutable_ref_parameter() {
     let mut types = TypeTable::new();
-    let inner = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let inner = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
     let reference = types.reference(SemanticMutability::Mutable, inner);
     assert_eq!(
         call_errors(&types, reference, inner, vacuum),

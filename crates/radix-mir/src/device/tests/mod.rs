@@ -26,7 +26,7 @@ fn test_span() -> Span {
 }
 
 fn f32_ty(types: &mut TypeTable) -> MirType {
-    MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32))
+    MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F32))
 }
 
 /// A rank-2 `tf32[M, N]` tensor type with static literal dims (the MLP
@@ -43,7 +43,7 @@ fn rank2_tensor_ty(types: &mut TypeTable, dims: [u64; 2]) -> MirType {
 
 /// The `list<number>` shape-list type `magnitudines()` returns.
 fn shape_lista_ty(types: &mut TypeTable) -> MirType {
-    MirType::semantic(types.array(types.primitive(Primitive::Numerus)))
+    MirType::semantic(types.array(types.primitive(Primitive::Int)))
 }
 
 /// A single-element tuple of one tensor type (the multi-output result
@@ -63,5 +63,5 @@ fn kernel_device_context() -> MirDeviceContext {
 
 /// A kernel-surface `i64` type (the `LayerNorm` axis const's slot type).
 fn i64_ty(types: &mut TypeTable) -> MirType {
-    MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I64))
+    MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I64))
 }

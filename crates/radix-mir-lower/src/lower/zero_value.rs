@@ -99,30 +99,30 @@ impl FunctionBuilder<'_> {
     pub(crate) fn type_zero_operand(&mut self, ty: TypeId, span: Span) -> Option<MirOperand> {
         let mir_ty = MirType::semantic(ty);
         match self.normalized_type(ty) {
-            Type::Primitive(Primitive::Fractus) => Some(MirOperand::Constant(MirConstant::Float(0.0))),
-            Type::Primitive(Primitive::Bivalens) => Some(MirOperand::Constant(MirConstant::Bool(false))),
-            Type::Primitive(Primitive::Nihil | Primitive::Ignotum) | Type::Option(_) => {
+            Type::Primitive(Primitive::Float) => Some(MirOperand::Constant(MirConstant::Float(0.0))),
+            Type::Primitive(Primitive::Bool) => Some(MirOperand::Constant(MirConstant::Bool(false))),
+            Type::Primitive(Primitive::None | Primitive::Unknown) | Type::Option(_) => {
                 Some(MirOperand::Constant(MirConstant::Nil))
             }
-            Type::Primitive(Primitive::Vacuum) => Some(MirOperand::Constant(MirConstant::Unit)),
-            Type::Primitive(Primitive::Numerus) => Some(MirOperand::Constant(MirConstant::Int(0))),
+            Type::Primitive(Primitive::Void) => Some(MirOperand::Constant(MirConstant::Unit)),
+            Type::Primitive(Primitive::Int) => Some(MirOperand::Constant(MirConstant::Int(0))),
             // Bare zeros have primitive types; typed temps retain sized slot types for field/local
             // validation.
-            Type::SizedNumeric(Primitive::Numerus, _) => {
+            Type::SizedNumeric(Primitive::Int, _) => {
                 Some(self.assign_temp(MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))), mir_ty, span))
             }
             // An unranged policy-float cell zero-inits as the bare float of its width.
             // Ranged floats refuse zero-init (matching `Type::RangedInt`) so an out-of-range
             // `0.0` is never silently materialized without a store check.
-            Type::SizedNumeric(Primitive::Fractus, _) | Type::PolicyFloat(_, _) => Some(self.assign_temp(
+            Type::SizedNumeric(Primitive::Float, _) | Type::PolicyFloat(_, _) => Some(self.assign_temp(
                 MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(0.0))),
                 mir_ty,
                 span,
             )),
-            Type::Primitive(Primitive::Textus | Primitive::Ascii) => {
+            Type::Primitive(Primitive::String | Primitive::Ascii) => {
                 Some(MirOperand::Constant(MirConstant::String(self.context.empty_textus)))
             }
-            Type::Primitive(Primitive::Octeti) => Some(MirOperand::Constant(MirConstant::Octeti(Vec::new()))),
+            Type::Primitive(Primitive::Bytes) => Some(MirOperand::Constant(MirConstant::Octeti(Vec::new()))),
             Type::Primitive(Primitive::Regex) => {
                 self.errors
                     .push(MirError::not_yet(span, "regex type zero-init before MIR lowering completed"));
@@ -134,7 +134,7 @@ impl FunctionBuilder<'_> {
                 None
             }
             Type::Union(members) => {
-                let nihil = self.types.primitive(Primitive::Nihil);
+                let nihil = self.types.primitive(Primitive::None);
                 if members.contains(&nihil) {
                     Some(MirOperand::Constant(MirConstant::Nil))
                 } else {
@@ -163,7 +163,7 @@ impl FunctionBuilder<'_> {
             Type::Set(_) => {
                 Some(self.construct_temp(MirAggregateKind::Set, MirAggregateFields::Ordered(Vec::new()), mir_ty, span))
             }
-            Type::Sparsa(_, _) => Some(self.construct_temp(
+            Type::Sparse(_, _) => Some(self.construct_temp(
                 MirAggregateKind::SparseTensor,
                 MirAggregateFields::Ordered(Vec::new()),
                 mir_ty,

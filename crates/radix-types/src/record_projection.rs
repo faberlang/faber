@@ -181,7 +181,7 @@ fn scan_sparse(
                 path.pop();
             }
         }
-        Type::Sparsa(_, _) => {
+        Type::Sparse(_, _) => {
             return Err(ProjectionError::SparseGradientUnsettled { path: path.clone() });
         }
         _ => {}
@@ -323,7 +323,7 @@ impl RecordLeafSchema {
                     {
                         types.tensor_with_shape(tensor.element, tensor.shape)
                     } else {
-                        types.primitive(Primitive::Nihil)
+                        types.primitive(Primitive::None)
                     }
                 }
                 _ => leaf.ty,
@@ -454,7 +454,7 @@ impl RecordProjection {
                         };
                         ty
                     } else {
-                        types.primitive(Primitive::Nihil)
+                        types.primitive(Primitive::None)
                     }
                 }
                 _ => leaf.ty,
@@ -695,8 +695,8 @@ fn floating_element(
     path: &[Symbol],
 ) -> Result<bool, ProjectionError> {
     Ok(match types.get(normalize(ty, types, path)?) {
-        Type::Primitive(Primitive::Fractus) => true,
-        Type::SizedNumeric(Primitive::Fractus, width) => width.is_float(),
+        Type::Primitive(Primitive::Float) => true,
+        Type::SizedNumeric(Primitive::Float, width) => width.is_float(),
         _ => false,
     })
 }
@@ -706,13 +706,13 @@ fn scalar_metadata(ty: &Type) -> bool {
         ty,
         Type::Primitive(
             Primitive::Ascii
-                | Primitive::Textus
-                | Primitive::Numerus
-                | Primitive::Fractus
-                | Primitive::Bivalens
-                | Primitive::Nihil
-                | Primitive::Instans
-                | Primitive::Littera
+                | Primitive::String
+                | Primitive::Int
+                | Primitive::Float
+                | Primitive::Bool
+                | Primitive::None
+                | Primitive::Instant
+                | Primitive::Char
         ) | Type::SizedNumeric(_, _)
             | Type::Bits(_)
             | Type::Words { .. }
@@ -721,8 +721,8 @@ fn scalar_metadata(ty: &Type) -> bool {
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
             | Type::PolicyFloat(_, _)
-            | Type::SizedInstans(_)
+            | Type::SizedInstant(_)
             | Type::BoundedAscii { .. }
-            | Type::BoundedTextus { .. }
+            | Type::BoundedString { .. }
     )
 }

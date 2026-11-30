@@ -31,7 +31,7 @@ fn generate(
 ) -> Result<(), CodegenError> {
     let mut interner = Interner::new();
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let statement = statement(&types, &mut interner);
     let hir = HirModule {
         items: Vec::new(),
@@ -70,7 +70,7 @@ fn expr(kind: HirExpressionKind, numerus: radix_types::TypeId) -> HirStatement {
 #[test]
 fn await_discard_expression_is_named() {
     let error = generate(|types, _| {
-        let numerus = types.primitive(Primitive::Numerus);
+        let numerus = types.primitive(Primitive::Int);
         expr(HirExpressionKind::Await(inner(numerus)), numerus)
     })
     .expect_err("an await-discard expression has no C lowering");
@@ -88,7 +88,7 @@ fn await_discard_expression_is_named() {
 #[test]
 fn return_await_expression_is_named() {
     let error = generate(|types, _| {
-        let numerus = types.primitive(Primitive::Numerus);
+        let numerus = types.primitive(Primitive::Int);
         expr(HirExpressionKind::ReturnAwait(inner(numerus)), numerus)
     })
     .expect_err("a return-await expression has no C lowering");
@@ -106,7 +106,7 @@ fn return_await_expression_is_named() {
 #[test]
 fn awaited_local_with_a_store_site_is_named() {
     let error = generate(|types, interner| {
-        let numerus = types.primitive(Primitive::Numerus);
+        let numerus = types.primitive(Primitive::Int);
         let name = interner.intern("immotum");
         HirStatement {
             id: HirId(4),

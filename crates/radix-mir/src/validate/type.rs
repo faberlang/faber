@@ -75,10 +75,10 @@ impl Validator<'_, '_> {
         span: Span,
     ) -> Option<MirType> {
         if self.is_handler_error_nuntius_projection(base_ty, field) {
-            return Some(self.primitive(Primitive::Textus));
+            return Some(self.primitive(Primitive::String));
         }
-        if matches!(self.type_kind(base_ty), Type::Primitive(Primitive::Ignotum)) {
-            return Some(self.primitive(Primitive::Ignotum));
+        if matches!(self.type_kind(base_ty), Type::Primitive(Primitive::Unknown)) {
+            return Some(self.primitive(Primitive::Unknown));
         }
         match self.type_kind(base_ty).clone() {
             Type::Struct(def_id) => self
@@ -143,7 +143,7 @@ impl Validator<'_, '_> {
                         radix_types::AppliedArg::Size(index) => {
                             shapes.insert(*param, index);
                         }
-                        radix_types::AppliedArg::Via(_) => {}
+                        radix_types::AppliedArg::Policy(_) => {}
                     }
                 }
                 self.instantiate_existing(raw_field_ty, &bindings, &shapes, span)
@@ -152,7 +152,7 @@ impl Validator<'_, '_> {
             }
             Type::Map(key, value) | Type::Ledger(key, value) => {
                 self.require_assignable(
-                    self.primitive(Primitive::Textus),
+                    self.primitive(Primitive::String),
                     MirType::semantic(key),
                     span,
                     "map field projection key type mismatch",
@@ -171,12 +171,12 @@ impl Validator<'_, '_> {
                 }
                 for member in members {
                     let ty = self.project_field(MirType::semantic(member), field, span)?;
-                    if !matches!(self.type_kind(ty), Type::Primitive(Primitive::Textus)) {
+                    if !matches!(self.type_kind(ty), Type::Primitive(Primitive::String)) {
                         self.error(span, "message projection union field is not text");
                         return None;
                     }
                 }
-                Some(self.primitive(Primitive::Textus))
+                Some(self.primitive(Primitive::String))
             }
             _ => {
                 self.error(span, "field projection base is not a struct or record");
@@ -315,7 +315,7 @@ impl Validator<'_, '_> {
     /// constituents before probing the field.
     fn is_message_carrier(&self, ty: MirType) -> bool {
         match self.type_kind(ty) {
-            Type::Primitive(Primitive::Textus | Primitive::Ignotum) => true,
+            Type::Primitive(Primitive::String | Primitive::Unknown) => true,
             Type::Enum(def_id) => self.is_builtin_fault_family(*def_id),
             Type::Union(members) => {
                 !members.is_empty()
@@ -417,7 +417,7 @@ impl Validator<'_, '_> {
             | Type::BoundedArray { element: inner, .. }
             | Type::RangedArray { element: inner, .. }
                 if index.is_some_and(|(_, index_ty)| {
-                    matches!(self.type_kind(index_ty), Type::Intervallum(..))
+                    matches!(self.type_kind(index_ty), Type::Range(..))
                 }) =>
             {
                 // A range selects a list window rather than an element. Reuse
@@ -427,7 +427,7 @@ impl Validator<'_, '_> {
                 if let Some(bound) = self.intervallum_bound(index_ty) {
                     self.require_assignable(
                         MirType::semantic(bound),
-                        self.primitive(Primitive::Numerus),
+                        self.primitive(Primitive::Int),
                         span,
                         "list window range bounds are not numerus",
                     );
@@ -470,17 +470,17 @@ impl Validator<'_, '_> {
             // Bounded text buffers use the shared scalar-result rules, while
             // ranges produce text windows. Bounded byte buffers are separate:
             // their range result preserves the `bytes` carrier.
-            Type::BoundedAscii { .. } | Type::BoundedTextus { .. } => {
+            Type::BoundedAscii { .. } | Type::BoundedString { .. } => {
                 if let Some((_, index_ty)) = index
                     && let Some(bound) = self.intervallum_bound(index_ty)
                 {
                     self.require_assignable(
                         MirType::semantic(bound),
-                        self.primitive(Primitive::Numerus),
+                        self.primitive(Primitive::Int),
                         span,
                         "bounded cord index range bounds are not numerus",
                     );
-                    return Some(self.primitive(Primitive::Textus));
+                    return Some(self.primitive(Primitive::String));
                 }
                 self.require_numerus_index(index, span, "bounded buffer index is not numerus");
                 match crate::ty::index_projection_result_ty(base_ty, self.context.types.as_table())
@@ -517,9 +517,9 @@ impl Validator<'_, '_> {
                 }
                 Some(MirType::semantic(value))
             }
-            Type::Primitive(Primitive::Textus) => Some(self.project_textus_index(index, span)),
+            Type::Primitive(Primitive::String) => Some(self.project_textus_index(index, span)),
             Type::Primitive(Primitive::Ascii) => Some(self.project_ascii_index(index, span)),
-            Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => {
+            Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => {
                 self.project_octeti_index(base_ty, index, span)
             }
             Type::Words { .. } => {
@@ -550,7 +550,7 @@ impl Validator<'_, '_> {
     /// This is a direct kind test: aliases are not peeled and no error is added.
     fn intervallum_bound(&self, ty: MirType) -> Option<TypeId> {
         match self.type_kind(ty) {
-            Type::Intervallum(bound, _) => Some(*bound),
+            Type::Range(bound, _) => Some(*bound),
             _ => None,
         }
     }
@@ -565,7 +565,7 @@ impl Validator<'_, '_> {
         message: &str,
     ) {
         if let Some((_, index_ty)) = index
-            && !self.assignable(index_ty, self.primitive(Primitive::Numerus))
+            && !self.assignable(index_ty, self.primitive(Primitive::Int))
             && !self.is_u64_index_scalar(index_ty)
         {
             self.error(span, message);
@@ -581,7 +581,7 @@ impl Validator<'_, '_> {
         }
         matches!(
             types.get(current),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
                 | Type::RangedInt {
                     width: NumericWidth::U64,
                     ..
@@ -607,15 +607,15 @@ impl Validator<'_, '_> {
             if let Some(range_bound) = self.intervallum_bound(index_ty) {
                 self.require_assignable(
                     MirType::semantic(range_bound),
-                    self.primitive(Primitive::Numerus),
+                    self.primitive(Primitive::Int),
                     span,
                     "textus index range bounds are not numerus",
                 );
-                return self.primitive(Primitive::Textus);
+                return self.primitive(Primitive::String);
             }
             self.require_numerus_index(index, span, "textus index is not numerus");
         }
-        self.primitive(Primitive::Textus)
+        self.primitive(Primitive::String)
     }
 
     /// Index ascii text: a range keeps the `ascii` carrier, a scalar index reads one character.
@@ -630,7 +630,7 @@ impl Validator<'_, '_> {
             if let Some(range_bound) = self.intervallum_bound(index_ty) {
                 self.require_assignable(
                     MirType::semantic(range_bound),
-                    self.primitive(Primitive::Numerus),
+                    self.primitive(Primitive::Int),
                     span,
                     "ascii index range bounds are not numerus",
                 );
@@ -638,7 +638,7 @@ impl Validator<'_, '_> {
             }
             self.require_numerus_index(index, span, "ascii index is not numerus");
         }
-        self.primitive(Primitive::Littera)
+        self.primitive(Primitive::Char)
     }
 
     /// Preserve the byte-buffer carrier for a range, or derive a scalar byte type.
@@ -658,11 +658,11 @@ impl Validator<'_, '_> {
             if let Some(range_bound) = self.intervallum_bound(index_ty) {
                 self.require_assignable(
                     MirType::semantic(range_bound),
-                    self.primitive(Primitive::Numerus),
+                    self.primitive(Primitive::Int),
                     span,
                     "octeti index range bounds are not numerus",
                 );
-                return Some(self.primitive(Primitive::Octeti));
+                return Some(self.primitive(Primitive::Bytes));
             }
             self.require_numerus_index(index, span, "octeti index is not numerus");
         }
@@ -763,10 +763,7 @@ impl Validator<'_, '_> {
                         view.element,
                         MirDeviceViewElement::Scalar(MirScalarLayout::U8)
                     )
-                    && matches!(
-                        self.type_kind(result_ty),
-                        Type::Primitive(Primitive::Octeti)
-                    );
+                    && matches!(self.type_kind(result_ty), Type::Primitive(Primitive::Bytes));
                 if expected.is_some_and(|expected| result_layout.kind != expected) && !octeti_window
                 {
                     self.error(span, "device view projection element layout mismatch");
@@ -968,8 +965,8 @@ impl Validator<'_, '_> {
     /// Both plain and sized `number` are accepted; no width or bounds proof is made.
     pub(crate) fn require_device_view_index(&mut self, index_ty: MirType, span: Span) {
         match self.type_kind(index_ty) {
-            Type::Primitive(Primitive::Numerus)
-            | Type::SizedNumeric(Primitive::Numerus, _)
+            Type::Primitive(Primitive::Int)
+            | Type::SizedNumeric(Primitive::Int, _)
             | Type::RangedInt { .. }
             | Type::WitnessRangedInt { .. } => {}
             _ => self.error(span, "device view index is not integer"),
@@ -1040,7 +1037,7 @@ impl Validator<'_, '_> {
             }
             Type::Array(inner)
             | Type::Set(inner)
-            | Type::Promissum(inner)
+            | Type::Promise(inner)
             | Type::Cursor(inner)
             | Type::Queue(inner)
             | Type::Stack(inner)
@@ -1048,7 +1045,7 @@ impl Validator<'_, '_> {
             | Type::Vector(inner, _)
             | Type::Matrix(inner, _)
             | Type::Complex(inner)
-            | Type::Sparsa(inner, _)
+            | Type::Sparse(inner, _)
             | Type::Atomic(inner)
             | Type::Option(inner)
             | Type::Ref(_, inner)
@@ -1057,7 +1054,7 @@ impl Validator<'_, '_> {
             | Type::RangedArray { element: inner, .. }
             | Type::BoundedQueue { element: inner, .. }
             | Type::BoundedStack { element: inner, .. } => self.validate_type_id(inner, span, seen),
-            Type::PromissumFailable(success, alternate) | Type::AsyncCursor(success, alternate) => {
+            Type::PromiseFailable(success, alternate) | Type::AsyncCursor(success, alternate) => {
                 self.validate_type_id(success, span, seen);
                 self.validate_type_id(alternate, span, seen);
             }
@@ -1101,16 +1098,16 @@ impl Validator<'_, '_> {
             | Type::WitnessRangedInt { .. }
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. }
-            | Type::SizedInstans(_)
-            | Type::Intervallum(..)
+            | Type::SizedInstant(_)
+            | Type::Range(..)
             | Type::Tuple(_)
             | Type::Struct(_)
             | Type::Enum(_)
             | Type::Interface(_)
             | Type::Param(_)
-            | Type::BoundedTextus { .. }
+            | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
-            | Type::BoundedOcteti { .. }
+            | Type::BoundedBytes { .. }
             | Type::SymbolicFloat { .. } => {}
         }
     }
@@ -1187,10 +1184,7 @@ impl Validator<'_, '_> {
     /// on the producer for the single-scalar payload requirement.
     fn littera_constant_fits(&self, operand: &MirOperand, expected: MirType) -> bool {
         matches!(operand, MirOperand::Constant(MirConstant::Ascii(_)))
-            && matches!(
-                self.type_kind(expected),
-                Type::Primitive(Primitive::Littera)
-            )
+            && matches!(self.type_kind(expected), Type::Primitive(Primitive::Char))
     }
 
     /// Admit a default-typed float literal in a policy-float slot.
@@ -1220,13 +1214,13 @@ impl Validator<'_, '_> {
             MirConstant::Magnus(_) => {
                 return matches!(
                     self.type_kind(expected),
-                    Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf)
+                    Type::SizedNumeric(Primitive::Int, NumericWidth::Inf)
                 );
             }
             _ => return false,
         };
         match self.type_kind(expected) {
-            Type::SizedNumeric(Primitive::Numerus, width)
+            Type::SizedNumeric(Primitive::Int, width)
             | Type::ModularWord(width)
             | Type::SaturatingWord(width) => {
                 let (lo, hi) = numerus_width_range(*width);
@@ -1243,7 +1237,7 @@ impl Validator<'_, '_> {
                 (_, Some(v)) => (*lo..=*hi).contains(&i128::from(v)),
                 (None, None) => false,
             },
-            Type::Primitive(Primitive::Numerus) => {
+            Type::Primitive(Primitive::Int) => {
                 signed.is_some() || unsigned.is_some_and(|v| i64::try_from(v).is_ok())
             }
             // Bits slots accept a fitting nonnegative pattern, not a signed
@@ -1280,35 +1274,35 @@ impl Validator<'_, '_> {
     /// No literal payload is validated and no new type is interned.
     pub(crate) fn constant_ty(&self, value: &MirConstant) -> MirType {
         match value {
-            MirConstant::Int(_) => self.primitive(Primitive::Numerus),
+            MirConstant::Int(_) => self.primitive(Primitive::Int),
             // Unsigned constants carry the sized `number<u64>` type so typed
             // boundaries (tabula keys, copia members) accept them exactly.
             MirConstant::UInt(_) => self
                 .context
                 .types
-                .find_sized_numeric(Primitive::Numerus, NumericWidth::U64)
-                .map_or_else(|| self.primitive(Primitive::Numerus), MirType::semantic),
+                .find_sized_numeric(Primitive::Int, NumericWidth::U64)
+                .map_or_else(|| self.primitive(Primitive::Int), MirType::semantic),
             // A shape-size scalar is a float-sized compile-time value (the
             // symbolic companion divides by it at runtime).
             MirConstant::Float(_) | MirConstant::ShapeSize { .. } => {
-                self.primitive(Primitive::Fractus)
+                self.primitive(Primitive::Float)
             }
-            MirConstant::String(_) => self.primitive(Primitive::Textus),
+            MirConstant::String(_) => self.primitive(Primitive::String),
             MirConstant::Ascii(_) => self.primitive(Primitive::Ascii),
-            MirConstant::Bool(_) => self.primitive(Primitive::Bivalens),
-            MirConstant::Nil => self.primitive(Primitive::Nihil),
-            MirConstant::Unit => self.primitive(Primitive::Vacuum),
-            MirConstant::Octeti(_) => self.primitive(Primitive::Octeti),
+            MirConstant::Bool(_) => self.primitive(Primitive::Bool),
+            MirConstant::Nil => self.primitive(Primitive::None),
+            MirConstant::Unit => self.primitive(Primitive::Void),
+            MirConstant::Octeti(_) => self.primitive(Primitive::Bytes),
             MirConstant::Regex { .. } => self.primitive(Primitive::Regex),
-            MirConstant::Function(_) => self.primitive(Primitive::Ignotum),
+            MirConstant::Function(_) => self.primitive(Primitive::Unknown),
             // An exact bignum constant is the unbounded integer; the sized
             // type is interned whenever an `inf` is declared, and the
             // fallback keeps hand-built programs typing as a plain integer.
             MirConstant::Magnus(_) => self
                 .context
                 .types
-                .find_sized_numeric(Primitive::Numerus, NumericWidth::Inf)
-                .map_or_else(|| self.primitive(Primitive::Numerus), MirType::semantic),
+                .find_sized_numeric(Primitive::Int, NumericWidth::Inf)
+                .map_or_else(|| self.primitive(Primitive::Int), MirType::semantic),
         }
     }
 
@@ -1339,7 +1333,7 @@ impl Validator<'_, '_> {
 
     /// Test exact identity with the canonical `vacuum` semantic type.
     pub(crate) fn is_vacuum(&self, ty: MirType) -> bool {
-        ty.semantic_id() == self.context.types.primitive(Primitive::Vacuum)
+        ty.semantic_id() == self.context.types.primitive(Primitive::Void)
     }
 
     /// Recognize bare `vacuum` or `nihil` as allowing a no-value return.
@@ -1347,13 +1341,13 @@ impl Validator<'_, '_> {
     pub(crate) fn is_unit_return(&self, ty: MirType) -> bool {
         matches!(
             self.context.types.get(ty.semantic_id()),
-            Type::Primitive(Primitive::Vacuum | Primitive::Nihil)
+            Type::Primitive(Primitive::Void | Primitive::None)
         )
     }
 
     /// Test exact identity with the canonical never-returning semantic type.
     pub(crate) fn is_numquam(&self, ty: MirType) -> bool {
-        ty.semantic_id() == self.context.types.primitive(Primitive::Numquam)
+        ty.semantic_id() == self.context.types.primitive(Primitive::Never)
     }
 
     /// Borrow the semantic type from the context's arena, ignoring layout metadata.

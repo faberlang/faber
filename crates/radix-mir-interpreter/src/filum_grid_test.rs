@@ -70,9 +70,9 @@ fn run_grouped(
     key_values: Vec<Value>,
 ) -> Result<Value, RunnerError> {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let bool_ty = types.primitive(Primitive::Bivalens);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let bool_ty = types.primitive(Primitive::Bool);
     let source_element = if op == MirReduceOp::Count {
         bool_ty
     } else {
@@ -215,9 +215,9 @@ fn run_ungrouped_with_op(
 ) -> Result<Value, RunnerError> {
     let mut types = TypeTable::new();
     let primitive = if width.is_float() {
-        Primitive::Fractus
+        Primitive::Float
     } else {
-        Primitive::Numerus
+        Primitive::Int
     };
     let element = types.sized_numeric(primitive, width);
     let extent = i64::try_from(source_values.len()).expect("test source extent");
@@ -408,7 +408,7 @@ fn float_thread_sum_uses_block_order_for_grid_and_exact_host_order_for_nested() 
 #[test]
 fn flat_nested_host_sum_invokes_the_term_helper_and_accumulates_exactly() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let _source_ty = tensor_type(&mut types, f32_ty, 3);
     let source = Value::Tensor(Rc::new(RefCell::new(TensorValue::contiguous(
         vec![

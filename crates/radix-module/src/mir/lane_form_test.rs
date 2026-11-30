@@ -280,12 +280,12 @@ fn lane_id_and_grid_arithmetic_are_u32_while_binders_stay_int() {
     let types = &lowered.validated.validation().types;
     let function = &lowered.validated.program().functions[0];
     let u32_ty = types
-        .find_sized_numeric(Primitive::Numerus, NumericWidth::U32)
+        .find_sized_numeric(Primitive::Int, NumericWidth::U32)
         .expect("device lowering interns the u32 word");
-    let int_ty = types.primitive(Primitive::Numerus);
+    let int_ty = types.primitive(Primitive::Int);
     assert!(matches!(
         types.get(u32_ty),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U32)
     ));
     let lane = function
         .params
@@ -320,9 +320,9 @@ fn coordinate_float_conversions_use_checked_views_of_int_binders() {
         .expect("coordinate conversions must agree with their operand types");
     let types = &lowered.validated.validation().types;
     let function = &lowered.validated.program().functions[0];
-    let int_ty = types.primitive(Primitive::Numerus);
+    let int_ty = types.primitive(Primitive::Int);
     let i32_ty = types
-        .find_sized_numeric(Primitive::Numerus, NumericWidth::I32)
+        .find_sized_numeric(Primitive::Int, NumericWidth::I32)
         .expect("checked i32 coordinate");
     assert_eq!(
         function

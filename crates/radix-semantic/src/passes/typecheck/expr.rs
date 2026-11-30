@@ -507,8 +507,8 @@ impl TypeChecker<'_> {
     pub(super) fn retype_integer_constant_as_float(&self, lit: &mut HirLiteral, ty: TypeId) {
         if !matches!(
             self.types.get(ty),
-            Type::Primitive(Primitive::Fractus)
-                | Type::SizedNumeric(Primitive::Fractus, _)
+            Type::Primitive(Primitive::Float)
+                | Type::SizedNumeric(Primitive::Float, _)
                 | Type::PolicyFloat(_, _)
         ) {
             return;
@@ -664,7 +664,7 @@ impl TypeChecker<'_> {
     /// separately. `out` is not cleared. No inference solving or access-marker
     /// peeling occurs here.
     fn collect_non_none_members(&self, ty: TypeId, out: &mut Vec<TypeId>) -> bool {
-        let nihil = self.types.primitive(Primitive::Nihil);
+        let nihil = self.types.primitive(Primitive::None);
         match self.types.get(ty) {
             Type::Alias(_, inner) => self.collect_non_none_members(*inner, out),
             Type::Option(inner) => {
@@ -1965,7 +1965,7 @@ impl TypeChecker<'_> {
     fn bounded_ascii_text_conversion_required(&self, ty: TypeId, expected: TypeId) -> bool {
         let actual = self.peel_nominal_aliases(self.resolve_inferred_type(ty));
         let expected = self.peel_nominal_aliases(self.resolve_inferred_type(expected));
-        matches!(self.types.get(expected), Type::Primitive(Primitive::Textus))
+        matches!(self.types.get(expected), Type::Primitive(Primitive::String))
             && matches!(self.types.get(actual), Type::BoundedAscii { capacity }
                 if matches!(self.types.get_index(*capacity), crate::IndexExpr::Literal(width) if *width > 1))
     }
@@ -2057,7 +2057,7 @@ impl TypeChecker<'_> {
                     | Type::Ledger(_, _)
                     | Type::Set(_)
                     | Type::Tensor(..)
-                    | Type::Sparsa(..)
+                    | Type::Sparse(..)
                     | Type::Vector(..)
                     | Type::Matrix(..)
             )
@@ -2118,7 +2118,7 @@ impl TypeChecker<'_> {
             | Type::Set(_) => {
                 return resolved;
             }
-            Type::Tensor(_, shape) | Type::Sparsa(_, shape) => *shape,
+            Type::Tensor(_, shape) | Type::Sparse(_, shape) => *shape,
             _ => {
                 self.invalid_operand_types("vacua_requires_collection_type", span);
                 return self.error_type;

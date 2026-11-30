@@ -8,8 +8,8 @@ use super::*;
 #[test]
 fn gradient_read_handle_not_opaque_rejected() {
     let types = TypeTable::new();
-    let number_mty = MirType::semantic(types.primitive(Primitive::Numerus));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let number_mty = MirType::semantic(types.primitive(Primitive::Int));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     // Gradient Read with an integer handle (should be an opaque pointer).
     let program = MirProgram {
@@ -70,8 +70,8 @@ fn gradient_read_handle_not_opaque_rejected() {
 #[test]
 fn gradient_create_rank_not_number_rejected() {
     let types = TypeTable::new();
-    let bivalens_mty = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let bivalens_mty = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let program = MirProgram {
         functions: vec![MirFunction {
@@ -229,7 +229,7 @@ fn cci_collection_program(
             projections: vec![],
         }),
     );
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -271,7 +271,7 @@ fn cci_collection_program(
 }
 
 fn array_mty(types: &mut TypeTable) -> MirType {
-    MirType::semantic(types.array(types.primitive(Primitive::Numerus)))
+    MirType::semantic(types.array(types.primitive(Primitive::Int)))
 }
 
 /// A single unary scalar collection-op program: one scalar receiver local at
@@ -301,7 +301,7 @@ fn unary_scalar_collection_program(
             span: Span::default(),
         },
     ];
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -352,7 +352,7 @@ fn approximate_collection_program(
     receiver_ty: MirType,
     argument_ty: MirType,
 ) -> MirProgram {
-    let return_ty = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let return_ty = MirType::semantic(types.primitive(Primitive::Bool));
     let locals = vec![
         MirLocal {
             id: MirLocalId(0),
@@ -389,7 +389,7 @@ fn approximate_collection_program(
             projections: vec![],
         })
     };
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -695,7 +695,7 @@ fn rope_rejects_odd_uint_dim() {
 #[test]
 fn rms_norm_rejects_non_tensor_receiver() {
     let mut types = TypeTable::new();
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
     let program = cci_collection_program(
         &mut types,
         MirCollectionOp::TensorRmsNorm,
@@ -718,7 +718,7 @@ fn rms_norm_rejects_non_tensor_receiver() {
 #[test]
 fn rope_rejects_non_tensor_receiver() {
     let mut types = TypeTable::new();
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
     let program = cci_collection_program(
         &mut types,
         MirCollectionOp::TensorRope,
@@ -744,7 +744,7 @@ fn gather_ids_mty(
     element: radix_types::NumericWidth,
     dims: &[u64],
 ) -> MirType {
-    let element_ty = types.sized_numeric(Primitive::Numerus, element);
+    let element_ty = types.sized_numeric(Primitive::Int, element);
     let dim_ids: Vec<_> = dims
         .iter()
         .map(|&d| types.intern_index(IndexExpr::Literal(d)))
@@ -825,7 +825,7 @@ fn gather_accepts_signed_ids_and_rejects_non_rank_one_ids() {
 fn scatter_add_program_with_ids(types: &mut TypeTable, ids_ty: MirType) -> MirProgram {
     let updates_ty = tensor_mty(types, &[2, 3]);
     let return_ty = tensor_mty(types, &[2, 3]);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -931,7 +931,7 @@ fn scatter_add_rejects_a_list_ids_operand() {
 #[test]
 fn scatter_add_rejects_float_ids_tensor() {
     let mut types = TypeTable::new();
-    let element = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let element = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let dim = types.intern_index(IndexExpr::Literal(2));
     let shape = types.intern_index(IndexExpr::Tuple(vec![dim]));
     let ids = MirType::semantic(types.tensor_with_shape(element, shape));
@@ -973,11 +973,11 @@ const ROUNDING_OPS: [MirCollectionOp; 4] = [
 ];
 
 fn f32_receiver_mty(types: &mut TypeTable) -> MirType {
-    MirType::semantic(types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32))
+    MirType::semantic(types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32))
 }
 
 fn number_mty(types: &mut TypeTable) -> MirType {
-    MirType::semantic(types.primitive(Primitive::Numerus))
+    MirType::semantic(types.primitive(Primitive::Int))
 }
 
 #[test]
@@ -999,7 +999,7 @@ fn rounding_f32_receiver_valid_for_all_rounding_ops() {
 fn rounding_plain_float_receiver_valid_for_all_rounding_ops() {
     for op in ROUNDING_OPS {
         let mut types = TypeTable::new();
-        let receiver_ty = MirType::semantic(types.primitive(Primitive::Fractus));
+        let receiver_ty = MirType::semantic(types.primitive(Primitive::Float));
         let return_ty = number_mty(&mut types);
         let program = unary_scalar_collection_program(&mut types, op, receiver_ty, return_ty);
         let errors = validate(&program, &types);
@@ -1042,7 +1042,7 @@ fn rounding_sized_signed_result_valid_for_all_rounding_ops() {
         ] {
             let mut types = TypeTable::new();
             let receiver_ty = f32_receiver_mty(&mut types);
-            let return_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, width));
+            let return_ty = MirType::semantic(types.sized_numeric(Primitive::Int, width));
             let program = unary_scalar_collection_program(&mut types, op, receiver_ty, return_ty);
             let errors = validate(&program, &types);
             assert!(
@@ -1058,7 +1058,7 @@ fn rounding_float_result_is_still_rejected() {
     for op in ROUNDING_OPS {
         let mut types = TypeTable::new();
         let receiver_ty = f32_receiver_mty(&mut types);
-        let return_ty = MirType::semantic(types.primitive(Primitive::Fractus));
+        let return_ty = MirType::semantic(types.primitive(Primitive::Float));
         let program = unary_scalar_collection_program(&mut types, op, receiver_ty, return_ty);
         let errors = validate(&program, &types);
         assert!(
@@ -1143,11 +1143,11 @@ const ABSOLUTE_SIGNUM_OPS: [MirCollectionOp; 2] =
     [MirCollectionOp::Absolute, MirCollectionOp::Signum];
 
 fn float_mty(types: &mut TypeTable) -> MirType {
-    MirType::semantic(types.primitive(Primitive::Fractus))
+    MirType::semantic(types.primitive(Primitive::Float))
 }
 
 fn i32_receiver_mty(types: &mut TypeTable) -> MirType {
-    MirType::semantic(types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32))
+    MirType::semantic(types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I32))
 }
 
 #[test]
@@ -1221,7 +1221,7 @@ fn absolute_of_sized_number_takes_a_range_typed_integer_result() {
     let mut types = TypeTable::new();
     let receiver_ty = i32_receiver_mty(&mut types);
     let u32_ty =
-        MirType::semantic(types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::U32));
+        MirType::semantic(types.sized_numeric(Primitive::Int, radix_types::NumericWidth::U32));
     let program =
         unary_scalar_collection_program(&mut types, MirCollectionOp::Absolute, receiver_ty, u32_ty);
     assert_eq!(validate(&program, &types).len(), 0);
@@ -1340,11 +1340,11 @@ fn tensor_slice_nd_program(
     inclusives_list_len: u64,
     arity: usize,
 ) -> MirProgram {
-    let receiver_ty = MirType::semantic(tensor_type(types, Primitive::Fractus, &[2, 3]));
-    let number = types.primitive(Primitive::Numerus);
+    let receiver_ty = MirType::semantic(tensor_type(types, Primitive::Float, &[2, 3]));
+    let number = types.primitive(Primitive::Int);
     let starts_capacity = types.intern_index(IndexExpr::Literal(int_list_len));
     let int_list_ty = MirType::semantic(types.bounded_array(number, starts_capacity));
-    let bivalens = types.primitive(Primitive::Bivalens);
+    let bivalens = types.primitive(Primitive::Bool);
     let keeps_capacity = types.intern_index(IndexExpr::Literal(keeps_list_len));
     let keeps_ty = MirType::semantic(types.bounded_array(bivalens, keeps_capacity));
     let inclusives_capacity = types.intern_index(IndexExpr::Literal(inclusives_list_len));
@@ -1426,7 +1426,7 @@ fn tensor_slice_nd_program(
                 },
                 span: Span::default(),
             }],
-            return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+            return_ty: MirType::semantic(types.primitive(Primitive::Void)),
             error_ty: None,
             is_async: false,
             is_generator: false,

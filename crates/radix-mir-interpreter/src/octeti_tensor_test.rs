@@ -102,7 +102,7 @@ fn tensor_u8_bytes_without_hint() {
         (NumericWidth::U8, vec![0x00, 0x7f, 0xff]),
         (NumericWidth::I8, vec![0x01, 0xff, 0x80]),
     ] {
-        let back = round_trip(bytes.clone(), (Primitive::Numerus, width), &[3], "le", None);
+        let back = round_trip(bytes.clone(), (Primitive::Int, width), &[3], "le", None);
         assert_eq!(back, bytes, "{width:?}");
     }
 }
@@ -127,7 +127,7 @@ fn complex_tensor_byte_images_and_lengths() {
         ),
     ] {
         let mut types = TypeTable::new();
-        let component = types.sized_numeric(Primitive::Fractus, width);
+        let component = types.sized_numeric(Primitive::Float, width);
         let element = types.intern(radix_types::Type::Complex(component));
         let dim = types.intern_index(IndexExpr::Literal(1));
         let shape = types.intern_index(IndexExpr::Tuple(vec![dim]));
@@ -308,10 +308,10 @@ mod record {
     fn q_fields(fixture: &mut Fixture) -> Vec<(Symbol, TypeId)> {
         let f16 = fixture
             .types
-            .sized_numeric(Primitive::Fractus, NumericWidth::F16);
+            .sized_numeric(Primitive::Float, NumericWidth::F16);
         let i8 = fixture
             .types
-            .sized_numeric(Primitive::Numerus, NumericWidth::I8);
+            .sized_numeric(Primitive::Int, NumericWidth::I8);
         let capacity = fixture.types.intern_index(IndexExpr::Literal(32));
         let slots = fixture.types.bounded_array(i8, capacity);
         vec![(HEAD, f16), (SLOTS, slots)]
@@ -507,7 +507,7 @@ mod record {
         let mut fixture = q_record();
         let f64_ty = fixture
             .types
-            .sized_numeric(Primitive::Fractus, NumericWidth::F64);
+            .sized_numeric(Primitive::Float, NumericWidth::F64);
         let err = convert(
             &fixture,
             &[(HEAD, f64_ty)],
@@ -591,7 +591,7 @@ fn non_byte_aligned_complex_tensor_keeps_boxed_storage() {
 
     let mut types = TypeTable::new();
     let width = NumericWidth::float_bits(true, 4, 7).expect("float[4, 7] width");
-    let component = types.sized_numeric(Primitive::Fractus, width);
+    let component = types.sized_numeric(Primitive::Float, width);
     let complex = types.complex(component);
     let value = tensor_value_typed(
         &types,

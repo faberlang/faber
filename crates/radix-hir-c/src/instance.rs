@@ -243,7 +243,7 @@ fn unsafe_argument(
                 });
             }
             args.iter().any(|arg| match arg {
-                AppliedArg::Size(_) | AppliedArg::Via(_) => true,
+                AppliedArg::Size(_) | AppliedArg::Policy(_) => true,
                 AppliedArg::Type(arg) => child(*arg, seen),
             })
         }
@@ -254,10 +254,10 @@ fn unsafe_argument(
         | Type::Option(t)
         | Type::Ref(_, t)
         | Type::Alias(_, t)
-        | Type::Promissum(t)
+        | Type::Promise(t)
         | Type::Cursor(t)
         | Type::Atomic(t)
-        | Type::Intervallum(t, _) => child(*t, seen),
+        | Type::Range(t, _) => child(*t, seen),
         Type::BoundedArray { element, .. }
         | Type::RangedArray { element, .. }
         | Type::BoundedQueue { element, .. }
@@ -265,10 +265,10 @@ fn unsafe_argument(
         | Type::Tensor(element, _)
         | Type::Vector(element, _)
         | Type::Matrix(element, _)
-        | Type::Sparsa(element, _) => child(*element, seen),
+        | Type::Sparse(element, _) => child(*element, seen),
         Type::Map(a, b)
         | Type::Ledger(a, b)
-        | Type::PromissumFailable(a, b)
+        | Type::PromiseFailable(a, b)
         | Type::AsyncCursor(a, b) => child(*a, seen) || child(*b, seen),
         Type::Record(fields) => fields.values().any(|t| child(*t, seen)),
         Type::Union(fields) | Type::Tuple(fields) | Type::Intersection(fields) => {

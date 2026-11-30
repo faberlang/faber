@@ -197,7 +197,7 @@ fn yield_states_follow_block_and_statement_source_order() {
 
 fn lazy_generator() -> (MirFunction, TypeTable, GeneratorFrameLayout) {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let mir_int = MirType::semantic(int);
     let mut interner = Interner::new();
     let state: Symbol = interner.intern("state");
@@ -427,7 +427,7 @@ fn analysis_retains_temps_across_a_yield() {
 #[test]
 fn lowering_restores_temps_and_assigns_the_cede_destination() {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let mir_int = MirType::semantic(int);
     let mut interner = Interner::new();
     let state: Symbol = interner.intern("state");

@@ -557,8 +557,8 @@ fn valid_resolved_use_local_round_trips() {
 fn authored_type_artifact() -> crate::artifact::HirArtifact {
     let mut artifact = stub_artifact();
     let mut types = TypeTable::new();
-    let u32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let u32_ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let dim_two = types.intern_index(IndexExpr::Literal(2));
     let shape = types.intern_index(IndexExpr::Tuple(vec![dim_two, dim_two]));
     let tensor_ty = types.tensor_with_shape(f32_ty, shape);
@@ -755,7 +755,7 @@ fn zero_argument_u8_array_form_validates() {
     // authored form is accepted for the u8 element in either byte spelling.
     let byte_spellings = [
         Type::Bits(radix_types::BitsWidth::B8),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U8),
     ];
     for element in byte_spellings {
         let artifact = zero_arg_array_artifact(element.clone());
@@ -768,8 +768,8 @@ fn zero_argument_u8_array_form_validates() {
 #[test]
 fn zero_argument_non_u8_array_form_fails_closed() {
     let rejected_elements = [
-        Type::Primitive(Primitive::Textus),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16),
+        Type::Primitive(Primitive::String),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U16),
     ];
     for element in rejected_elements {
         let artifact = zero_arg_array_artifact(element.clone());
@@ -797,7 +797,7 @@ fn imported_alias_artifact(
 ) -> crate::artifact::HirArtifact {
     let mut artifact = stub_artifact();
     let mut types = TypeTable::new();
-    let element_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16));
+    let element_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U16));
     let alias_ty = witness(&mut types, element_ty);
     let local_def = DefId(USER_DEF_ID_BASE + 20);
     artifact.interner = vec![
@@ -934,7 +934,7 @@ fn bounded_octeti_artifact(
     let b8 = types.intern(Type::Bits(BitsWidth::B8));
     let capacity = types.intern_index(radix_types::IndexExpr::Literal(8));
     let witness = types.bounded_array(b8, capacity);
-    assert!(matches!(types.get(witness), Type::BoundedOcteti { .. }));
+    assert!(matches!(types.get(witness), Type::BoundedBytes { .. }));
     let local_def = DefId(USER_DEF_ID_BASE + 20);
     artifact.interner = vec!["main".to_owned(), "test".to_owned(), "b".to_owned()];
     let radix_hir::HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
@@ -1045,7 +1045,7 @@ fn bounded_octeti_malformed_forms_fail_closed() {
 fn generic_alias_named_form_artifact(child: Type) -> crate::artifact::HirArtifact {
     let mut artifact = stub_artifact();
     let mut types = TypeTable::new();
-    let int_ty = types.primitive(Primitive::Numerus);
+    let int_ty = types.primitive(Primitive::Int);
     let child_ty = types.intern(child);
     let param_symbol = Symbol(3);
     let param_ty = types.intern(Type::Param(param_symbol));
@@ -1138,7 +1138,7 @@ fn generic_alias_named_form_annotation_loads() {
     // `type Pairs<T> = list<T>` applied as `Pairs<int>` at a `list<int>` site:
     // the recorded alias body is parametric, so the named form matches it only
     // through the generic fallback's structural binding of `T`.
-    let artifact = generic_alias_named_form_artifact(Type::Primitive(Primitive::Numerus));
+    let artifact = generic_alias_named_form_artifact(Type::Primitive(Primitive::Int));
     crate::decode(&crate::encode(&artifact).expect("encode generic alias artifact"))
         .unwrap_or_else(|err| panic!("a generic transparent alias annotation must load: {err:?}"));
 }
@@ -1148,7 +1148,7 @@ fn generic_alias_named_form_wrong_arg_fails_closed() {
     // The site witness stays `list<int>` while the authored argument witnesses
     // `string`; binding `T` to `string` cannot match `list<int>`, so the
     // generic fallback refuses exactly like the non-generic witness path.
-    let artifact = generic_alias_named_form_artifact(Type::Primitive(Primitive::Textus));
+    let artifact = generic_alias_named_form_artifact(Type::Primitive(Primitive::String));
     let err = crate::decode(&crate::encode(&artifact).expect("encode generic alias artifact"))
         .expect_err("a generic alias argument that contradicts the site witness must fail closed");
     assert!(
@@ -1166,7 +1166,7 @@ fn generic_alias_named_form_wrong_arg_fails_closed() {
 fn transparent_tensor_record_alias_artifact(witness_width: u64) -> crate::artifact::HirArtifact {
     let mut artifact = stub_artifact();
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let body_dim = types.intern_index(IndexExpr::Literal(4));
     let body_shape = types.intern_index(IndexExpr::Tuple(vec![body_dim]));
     let body_tensor = types.tensor_with_shape(f32_ty, body_shape);
@@ -1269,7 +1269,7 @@ fn transparent_alias_record_tensor_wrong_shape_fails_closed() {
 fn generic_alias_type_artifact(element: Type) -> crate::artifact::HirArtifact {
     let mut artifact = stub_artifact();
     let mut types = TypeTable::new();
-    let u32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let u32_ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     let param_ty = types.intern(Type::Param(Symbol(2)));
     let body_ty = types.array(param_ty);
     let alias_def = DefId(USER_DEF_ID_BASE + 10);
@@ -1354,7 +1354,7 @@ fn generic_alias_annotation_loads() {
     // `Pairs<u32>` applied at a `list<u32>` site: the recorded alias body is
     // parametric, so the authored named form agrees with the site witness
     // only through the generic fallback's structural binding of `T`.
-    let element = Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32);
+    let element = Type::SizedNumeric(Primitive::Int, NumericWidth::U32);
     let artifact = generic_alias_type_artifact(element);
     crate::decode(&crate::encode(&artifact).expect("encode generic alias artifact"))
         .unwrap_or_else(|err| panic!("a generic transparent alias annotation must load: {err:?}"));
@@ -1365,7 +1365,7 @@ fn generic_alias_annotation_mismatched_element_fails_closed() {
     // The site witness is `list<u64>` while the authored argument binds `T` to
     // `u32`; the widths share the numeric variant, so only the structural
     // match catches the contradiction and it must refuse rather than accept.
-    let element = Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64);
+    let element = Type::SizedNumeric(Primitive::Int, NumericWidth::U64);
     let artifact = generic_alias_type_artifact(element);
     let err = crate::decode(&crate::encode(&artifact).expect("encode generic alias artifact"))
         .expect_err("a generic alias whose element contradicts the authored argument must fail");
@@ -1697,7 +1697,7 @@ fn hole_at_non_hole_type_slot_fails_closed() {
 fn closure_parameter_hole_type_slot_loads() {
     let mut artifact = stub_artifact();
     let types = TypeTable::new();
-    let ty = types.primitive(Primitive::Numerus);
+    let ty = types.primitive(Primitive::Int);
     artifact.types = types.snapshot();
     let param_def = DefId(USER_DEF_ID_BASE + 2);
     let closure = HirExpression {
@@ -1810,7 +1810,7 @@ fn family_pattern_before_type_test_does_not_claim_pattern_type_site() {
     let mut artifact = stub_artifact();
     let mut types = TypeTable::new();
     let record_ty = types.record(std::iter::empty());
-    let authored_ty = types.primitive(Primitive::Numerus);
+    let authored_ty = types.primitive(Primitive::Int);
     artifact.types = types.snapshot();
     stub_function(&mut artifact).body = Some(HirBlock::simple(
         vec![HirStatement {
@@ -1946,7 +1946,7 @@ fn function_export_dangling_generic_param_name_fails_closed() {
 
     let mut artifact = stub_artifact();
     let types = TypeTable::new();
-    let ret = types.primitive(Primitive::Numerus);
+    let ret = types.primitive(Primitive::Int);
     artifact.types = types.snapshot();
     artifact.resolver = ResolverSnapshot {
         namespace_exports: Vec::new(),
@@ -1961,7 +1961,7 @@ fn function_export_dangling_generic_param_name_fails_closed() {
                         type_params: vec![GenericParamDescriptor {
                             domain: None,
                             name: Symbol(99_999),
-                            sort: GenericParamSort::Typus,
+                            sort: GenericParamSort::Type,
                             constraint: TypeParamConstraint::Any,
                             default: None,
                         }],
@@ -2011,7 +2011,7 @@ fn function_export_valid_generic_param_name_loads() {
 
     let mut artifact = stub_artifact();
     let types = TypeTable::new();
-    let ret = types.primitive(Primitive::Numerus);
+    let ret = types.primitive(Primitive::Int);
     artifact.types = types.snapshot();
     artifact.resolver = ResolverSnapshot {
         namespace_exports: Vec::new(),
@@ -2026,7 +2026,7 @@ fn function_export_valid_generic_param_name_loads() {
                         type_params: vec![GenericParamDescriptor {
                             domain: None,
                             name: Symbol(1),
-                            sort: GenericParamSort::Typus,
+                            sort: GenericParamSort::Type,
                             constraint: TypeParamConstraint::Any,
                             default: None,
                         }],
@@ -2070,7 +2070,7 @@ fn inferred_constructor_ascription_site_is_registered() {
     fn conversio_artifact() -> crate::artifact::HirArtifact {
         let mut artifact = stub_artifact();
         let mut types = TypeTable::new();
-        let target = types.intern(Type::Primitive(Primitive::Numerus));
+        let target = types.intern(Type::Primitive(Primitive::Int));
         artifact.types = types.snapshot();
         let conversion_expr = HirExpression {
             id: HirId(1),
@@ -2150,8 +2150,8 @@ fn generic_alias_body_matches_binds_params_by_name() {
     let mut types = TypeTable::new();
     let param_k = types.intern(Type::Param(Symbol(1)));
     let param_v = types.intern(Type::Param(Symbol(2)));
-    let int_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
-    let string_ty = types.primitive(Primitive::Textus);
+    let int_ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
+    let string_ty = types.primitive(Primitive::String);
     let swapped_body = types.intern(Type::Map(param_v, param_k));
     let swapped_witness = types.intern(Type::Map(string_ty, int_ty));
     let misordered_witness = types.intern(Type::Map(int_ty, string_ty));
@@ -2185,7 +2185,7 @@ fn generic_alias_body_matches_binds_params_by_name() {
 fn generic_alias_body_matches_fails_closed() {
     let mut types = TypeTable::new();
     let param_t = types.intern(Type::Param(Symbol(1)));
-    let int_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let int_ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     let list_body = types.array(param_t);
     let list_int = types.array(int_ty);
     let body_alias = types.intern(Type::Alias(DefId(USER_DEF_ID_BASE + 1), list_body));
@@ -2269,9 +2269,9 @@ fn transparent_generic_alias_witness_binds_authored_args() {
     let list_t = types.array(param_t);
     let pairs_def = DefId(USER_DEF_ID_BASE + 7);
     let _alias_body = types.intern(Type::Alias(pairs_def, list_t));
-    let int_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let int_ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     let list_int = types.array(int_ty);
-    let string_ty = types.primitive(Primitive::Textus);
+    let string_ty = types.primitive(Primitive::String);
     let _list_string = types.array(string_ty);
     let snapshot = types.snapshot();
     let sym_pairs = Symbol(2);
@@ -2429,8 +2429,8 @@ fn conversation_typed_form_pairs_the_bare_carrier() {
     // author spelled two type arguments. Only the recorded conversation
     // constructor may pair that way.
     let artifact = conversation_artifact(Some(CONVERSATION), |types| {
-        let opener = types.primitive(Primitive::Nihil);
-        let reply = types.primitive(Primitive::Textus);
+        let opener = types.primitive(Primitive::None);
+        let reply = types.primitive(Primitive::String);
         (
             Type::Struct(CONVERSATION),
             vec![typed_child(opener), typed_child(reply)],
@@ -2453,7 +2453,7 @@ fn conversation_bare_form_pairs_the_bare_carrier() {
 fn conversation_form_with_wrong_arity_fails_closed() {
     for arity in [1usize, 3] {
         let artifact = conversation_artifact(Some(CONVERSATION), move |types| {
-            let int = types.primitive(Primitive::Numerus);
+            let int = types.primitive(Primitive::Int);
             (Type::Struct(CONVERSATION), vec![typed_child(int); arity])
         });
         let err =
@@ -2474,7 +2474,7 @@ fn conversation_form_with_wrong_arity_fails_closed() {
 #[test]
 fn conversation_form_with_non_type_child_fails_closed() {
     let artifact = conversation_artifact(Some(CONVERSATION), |types| {
-        let int = types.primitive(Primitive::Numerus);
+        let int = types.primitive(Primitive::Int);
         let size = types.intern_index(IndexExpr::Literal(2));
         (
             Type::Struct(CONVERSATION),
@@ -2498,7 +2498,7 @@ fn conversation_form_with_non_type_child_fails_closed() {
 #[test]
 fn conversation_form_with_dangling_child_fails_closed() {
     let artifact = conversation_artifact(Some(CONVERSATION), |types| {
-        let int = types.primitive(Primitive::Numerus);
+        let int = types.primitive(Primitive::Int);
         (
             Type::Struct(CONVERSATION),
             vec![typed_child(int), typed_child(TypeId(u32::MAX))],
@@ -2522,7 +2522,7 @@ fn conversation_form_under_another_constructor_fails_closed() {
     // argument-arity rule even though the witness is a bare struct.
     for metadata in [None, Some(CARRIERLESS)] {
         let artifact = conversation_artifact(metadata, |types| {
-            let int = types.primitive(Primitive::Numerus);
+            let int = types.primitive(Primitive::Int);
             (
                 Type::Struct(CONVERSATION),
                 vec![typed_child(int), typed_child(int)],
@@ -2548,7 +2548,7 @@ fn conversation_form_with_a_non_carrier_witness_fails_closed() {
     // An alias witness names the recorded constructor but is not its bare
     // carrier struct, so the pairing must not admit it.
     let artifact = conversation_artifact(Some(CONVERSATION), |types| {
-        let int = types.primitive(Primitive::Numerus);
+        let int = types.primitive(Primitive::Int);
         (
             Type::Alias(CONVERSATION, int),
             vec![typed_child(int), typed_child(int)],
@@ -2613,7 +2613,7 @@ fn unrelated_named_type_with_extra_arguments_fails_closed() {
     // witness never pairs with authored arguments, even when the artifact
     // records a conversation constructor.
     let mut artifact = conversation_artifact(Some(CONVERSATION), |types| {
-        let int = types.primitive(Primitive::Numerus);
+        let int = types.primitive(Primitive::Int);
         (
             Type::Struct(CARRIERLESS),
             vec![typed_child(int), typed_child(int)],
@@ -2646,7 +2646,7 @@ fn artifact_with_compiled_device_contract(
     };
     let mut artifact = stub_artifact();
     let types = TypeTable::new();
-    let ret = types.primitive(Primitive::Numerus);
+    let ret = types.primitive(Primitive::Int);
     artifact.types = types.snapshot();
     artifact.resolver.file_interfaces.push((
         Symbol(0),
@@ -2785,7 +2785,7 @@ fn interface_method_eligibility_row_loads() {
 fn artifact_with_ordinary_eligibility_contract() -> crate::artifact::HirArtifact {
     let mut artifact = artifact_with_compiled_device_contract(radix_types::DeviceMode::Eligible);
     let mut types = TypeTable::new();
-    let ret = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32));
+    let ret = types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32));
     artifact.types = types.snapshot();
     let interface = &mut artifact.resolver.file_interfaces[0].1;
     interface.device_contracts.clear();
@@ -2848,7 +2848,7 @@ fn ordinary_eligibility_contract_rejects_malformed_members_bodies_and_signatures
                 if corruption == 5 {
                     sig.is_async = true;
                 } else {
-                    sig.ret = TypeTable::new().primitive(Primitive::Numerus);
+                    sig.ret = TypeTable::new().primitive(Primitive::Int);
                 }
             }
         }
@@ -2965,12 +2965,12 @@ fn policy_domain_descriptor_symbols_validate_on_decode() {
                         members: vec![member],
                     }),
                     name: Symbol(1),
-                    sort: GenericParamSort::Via,
+                    sort: GenericParamSort::Policy,
                     constraint: TypeParamConstraint::Any,
                     default: None,
                 }],
                 params: Vec::new(),
-                ret: types.primitive(Primitive::Numerus),
+                ret: types.primitive(Primitive::Int),
                 err: None,
                 is_async: false,
                 is_generator: false,
@@ -3029,7 +3029,7 @@ fn policy_domain_method_descriptor_symbols_validate_on_decode() {
         let sig = FuncSig {
             type_params: vec![GenericParamDescriptor {
                 name: Symbol(1),
-                sort: GenericParamSort::Via,
+                sort: GenericParamSort::Policy,
                 constraint: TypeParamConstraint::Any,
                 default: None,
                 domain: Some(PolicyDomain {
@@ -3037,7 +3037,7 @@ fn policy_domain_method_descriptor_symbols_validate_on_decode() {
                 }),
             }],
             params: Vec::new(),
-            ret: types.primitive(Primitive::Numerus),
+            ret: types.primitive(Primitive::Int),
             err: None,
             is_async: false,
             is_generator: false,

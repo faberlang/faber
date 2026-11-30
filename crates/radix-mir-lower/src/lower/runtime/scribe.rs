@@ -12,7 +12,7 @@ impl FunctionBuilder<'_> {
     /// failure also returns `None`. Emitting this intrinsic does not panic the compiler.
     pub(in crate::lower) fn lower_mori(&mut self, value: &HirExpression, span: Span) -> Option<MirOperand> {
         let value = self.lower_expr_value(value)?;
-        let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
+        let numquam = MirType::semantic(self.types.primitive(Primitive::Never));
         self.append_stmt(MirStatement {
             kind: MirStatementKind::RuntimeCall {
                 destination: None,
@@ -72,13 +72,13 @@ impl FunctionBuilder<'_> {
             for arg in args {
                 lowered_args.push(self.lower_expr_value(arg)?);
             }
-            let text_ty = MirType::semantic(self.types.primitive(Primitive::Textus));
+            let text_ty = MirType::semantic(self.types.primitive(Primitive::String));
             let formatted =
                 self.runtime_call_value(MirIntrinsic::FormatString { template }, lowered_args, text_ty, expr.span);
             self.runtime_call_value(intrinsic, vec![formatted], return_ty, expr.span);
             return Some(MirOperand::Constant(MirConstant::Unit));
         }
-        let text_ty = MirType::semantic(self.types.primitive(Primitive::Textus));
+        let text_ty = MirType::semantic(self.types.primitive(Primitive::String));
         // A single joined diagnostic preserves argument grouping instead of emitting extra lines.
         if args.len() > 1
             && args.iter().all(|arg| {
@@ -129,12 +129,12 @@ impl FunctionBuilder<'_> {
         }
         match self.normalized_type(arg_ty.semantic_id()) {
             Type::Primitive(
-                Primitive::Bivalens
-                | Primitive::Numerus
-                | Primitive::Fractus
-                | Primitive::Octeti
-                | Primitive::Valor
-                | Primitive::Instans,
+                Primitive::Bool
+                | Primitive::Int
+                | Primitive::Float
+                | Primitive::Bytes
+                | Primitive::Value
+                | Primitive::Instant,
             )
             | Type::Array(_)
             // Literals may have bounded types; they share the list display path.
@@ -148,7 +148,7 @@ impl FunctionBuilder<'_> {
             | Type::RangedInt { .. }
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. }
-            | Type::SizedInstans(_) => true,
+            | Type::SizedInstant(_) => true,
             Type::Option(inner) => {
                 let inner_ty = MirType::semantic(*inner);
                 inner_ty != arg_ty && self.scribe_arg_renders_to_text(inner_ty, text_ty)
@@ -172,9 +172,9 @@ impl FunctionBuilder<'_> {
             return value;
         }
         match self.normalized_type(ty.semantic_id()) {
-            Type::Primitive(Primitive::Textus) => value,
+            Type::Primitive(Primitive::String) => value,
             Type::Primitive(
-                Primitive::Bivalens | Primitive::Fractus | Primitive::Instans | Primitive::Octeti | Primitive::Valor,
+                Primitive::Bool | Primitive::Float | Primitive::Instant | Primitive::Bytes | Primitive::Value,
             )
             | Type::SizedNumeric(_, _)
             | Type::Bits(_)
@@ -183,7 +183,7 @@ impl FunctionBuilder<'_> {
             | Type::RangedInt { .. }
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. }
-            | Type::SizedInstans(_)
+            | Type::SizedInstant(_)
             | Type::Array(_)
             | Type::BoundedArray { .. }
             | Type::RangedArray { .. }
@@ -194,7 +194,7 @@ impl FunctionBuilder<'_> {
                 text_ty,
                 span,
             ),
-            Type::Primitive(Primitive::Numerus) => self.runtime_call_value(
+            Type::Primitive(Primitive::Int) => self.runtime_call_value(
                 MirIntrinsic::Convert(MirConversion {
                     store: None,
                     flavor: MirConversionFlavor::Runtime,
@@ -232,7 +232,7 @@ impl FunctionBuilder<'_> {
         text_ty: MirType,
         span: Span,
     ) -> MirOperand {
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
         let present = self.assign_temp(MirValueKind::Option(MirOptionOp::IsNotNil(option.clone())), bivalens, span);
         let result = self.push_temp(text_ty, span);
         let some_id = self.fresh_block(span);

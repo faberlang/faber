@@ -184,7 +184,7 @@ impl TypeChecker<'_> {
                 pack.intrinsic_canonical(radix_intrinsics::IntrinsicReceiver::Tensor, &surface)
                     .or_else(|| {
                         pack.intrinsic_canonical(
-                            radix_intrinsics::IntrinsicReceiver::Lista,
+                            radix_intrinsics::IntrinsicReceiver::List,
                             &surface,
                         )
                     })
@@ -336,7 +336,7 @@ impl TypeChecker<'_> {
         let mut mean_float_element = None;
         if mean {
             if self.is_integer(element) {
-                mean_float_element = Some(self.types.primitive(Primitive::Fractus));
+                mean_float_element = Some(self.types.primitive(Primitive::Float));
             } else if !self.is_float(element) {
                 self.error_issue(
                     SemanticErrorKind::TypeMismatch,
@@ -466,7 +466,7 @@ impl TypeChecker<'_> {
         expr.kind = if dynamic_mean {
             let integer_mean = self.is_integer(element);
             let division_element = if integer_mean {
-                self.types.primitive(Primitive::Fractus)
+                self.types.primitive(Primitive::Float)
             } else {
                 element
             };
@@ -527,7 +527,7 @@ impl TypeChecker<'_> {
                 HirExpressionKind::Literal(radix_hir::HirLiteral::Float(1.0)),
                 span,
             );
-            let one = if division_element == self.types.primitive(Primitive::Fractus) {
+            let one = if division_element == self.types.primitive(Primitive::Float) {
                 one_literal
             } else {
                 self.synthesized(
@@ -1217,7 +1217,7 @@ pub(super) fn check_reduction_expr(
             span,
         );
     }
-    let boolean = checker.types.primitive(Primitive::Bivalens);
+    let boolean = checker.types.primitive(Primitive::Bool);
     let term_ty = if let (Some(binding), Some(body)) = (binding, body) {
         if prelude.is_empty() {
             checker.insert_binding(binding.0, element);
@@ -1528,7 +1528,7 @@ fn check_range_reduction_expr(
         refuse(checker, ISSUE_REDUCTA_PRELUDE_REQUIRES_TERM);
         return checker.error_type;
     }
-    let boolean = checker.types.primitive(Primitive::Bivalens);
+    let boolean = checker.types.primitive(Primitive::Bool);
     let bodyless_value = binding.is_none() && body.is_none();
     let term_ty = match (binding, body) {
         (None, None)
@@ -1745,8 +1745,8 @@ fn check_group_keys(
 pub(super) fn is_numeric_scalar(types: &TypeTable, ty: TypeId) -> bool {
     matches!(
         types.get(ty),
-        Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-            | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+        Type::Primitive(Primitive::Int | Primitive::Float)
+            | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
     )
 }
 

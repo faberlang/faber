@@ -191,7 +191,7 @@ impl TypeChecker<'_> {
         let resolved = self.value_carrier_type(ty);
         let (_, payload) = self.types.peel_access_marker(resolved);
         match self.types.get(payload).clone() {
-            Type::Sparsa(elem, shape) => Some((self.resolve_inferred_type(elem), shape)),
+            Type::Sparse(elem, shape) => Some((self.resolve_inferred_type(elem), shape)),
             _ => None,
         }
     }

@@ -82,7 +82,7 @@ const SENTINELS: [&str; 52] = [
 /// `sym(i)`.
 fn sentinel_program(sym: &dyn Fn(usize) -> Symbol) -> MirProgram {
     let types = TypeTable::new();
-    let ty = MirType::semantic(types.primitive(Primitive::Numerus));
+    let ty = MirType::semantic(types.primitive(Primitive::Int));
     let span = Span::default();
     let string = |slot: usize| MirConstant::String(sym(slot));
 

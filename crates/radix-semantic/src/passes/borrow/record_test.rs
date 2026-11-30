@@ -40,7 +40,7 @@ fn merge_field_row_unions_known_places_and_lets_unknown_win() {
 fn sibling_scalar_fields_do_not_structurally_overlap_when_record_indexed() {
     let resolver = Resolver::new();
     let mut types = TypeTable::new();
-    let int_ty = types.intern(Type::Primitive(Primitive::Numerus));
+    let int_ty = types.intern(Type::Primitive(Primitive::Int));
     let interner = Interner::new();
     let mut checker =
         BorrowChecker::new(&resolver, &types, &interner, CheckPolicy::ModesOnly, None);

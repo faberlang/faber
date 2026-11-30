@@ -49,7 +49,7 @@ fn f32_ty(types: &mut TypeTable) -> MirType {
 }
 
 fn text_ty(types: &TypeTable) -> MirType {
-    MirType::semantic(types.primitive(crate::semantic::Primitive::Textus))
+    MirType::semantic(types.primitive(crate::semantic::Primitive::String))
 }
 
 fn param(local: u32, ty: MirType, mode: MirParamMode) -> MirParam {
@@ -355,7 +355,7 @@ fn nucleus_to_ordinary_is_rejected() {
 #[test]
 fn tensor_shape_mismatch_emits_type() {
     let mut types = TypeTable::new();
-    let element = types.sized_numeric(crate::semantic::Primitive::Fractus, crate::semantic::NumericWidth::F32);
+    let element = types.sized_numeric(crate::semantic::Primitive::Float, crate::semantic::NumericWidth::F32);
     let shape4 = types.intern_index(crate::semantic::IndexExpr::Literal(4));
     let shape8 = types.intern_index(crate::semantic::IndexExpr::Literal(8));
     let t4 = MirType::semantic(types.tensor_with_shape(element, shape4));
@@ -386,7 +386,7 @@ fn tensor_shape_mismatch_emits_type() {
 #[test]
 fn same_shape_with_distinct_index_ids_is_accepted() {
     let mut types = TypeTable::new();
-    let element = types.sized_numeric(crate::semantic::Primitive::Fractus, crate::semantic::NumericWidth::F32);
+    let element = types.sized_numeric(crate::semantic::Primitive::Float, crate::semantic::NumericWidth::F32);
     let shape = types.intern_index(crate::semantic::IndexExpr::Literal(4));
     let same_shape = types.intern_index(crate::semantic::IndexExpr::Literal(4));
     assert_ne!(shape, same_shape);
@@ -483,7 +483,7 @@ fn argument_mismatch_is_scoped_to_caller_function() {
 fn shape_mismatch_survives_untyped_prior_operand() {
     let mut types = TypeTable::new();
     let f32 = f32_ty(&mut types);
-    let element = types.sized_numeric(crate::semantic::Primitive::Fractus, crate::semantic::NumericWidth::F32);
+    let element = types.sized_numeric(crate::semantic::Primitive::Float, crate::semantic::NumericWidth::F32);
     let shape4 = types.intern_index(crate::semantic::IndexExpr::Literal(4));
     let shape8 = types.intern_index(crate::semantic::IndexExpr::Literal(8));
     let t4 = MirType::semantic(types.tensor_with_shape(element, shape4));
@@ -1206,10 +1206,10 @@ fn pick(tensor<f32, [24]> clock, i32 i) → f32 {
 /// one `param_ty` parameter.
 fn lane_argument_program(types: &mut TypeTable, param_ty: Option<MirType>) -> (Vec<MirFunction>, MirType) {
     use crate::semantic::{IndexExpr, NumericWidth, Primitive, Type};
-    let f32_elem = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_elem = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let width = types.intern_index(IndexExpr::Literal(4));
     let vec4 = MirType::semantic(types.intern(Type::Vector(f32_elem, width)));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let helper_param = param_ty.unwrap_or(MirType::semantic(f32_elem));
     let helper = function(
         1,

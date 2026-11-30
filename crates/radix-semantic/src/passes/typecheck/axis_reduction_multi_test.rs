@@ -14,7 +14,7 @@ fn result_shape(source: &str) -> Vec<i64> {
     };
     assert_eq!(
         unit.types.get(*element),
-        &Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32),
+        &Type::SizedNumeric(Primitive::Float, NumericWidth::F32),
         "expected a tf32 element"
     );
     let IndexExpr::Tuple(dims) = unit.types.get_index(*shape) else {

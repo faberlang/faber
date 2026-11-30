@@ -37,7 +37,7 @@ incipit {
     assert!(
         matches!(
             unit.types.get(tys[0]),
-            crate::Type::Primitive(crate::Primitive::Numerus)
+            crate::Type::Primitive(crate::Primitive::Int)
         ),
         "both<_, textus>(1, \"k\") must solve A to bare numerus, got {:?}",
         unit.types.get(tys[0])
@@ -61,7 +61,7 @@ incipit {
     assert!(
         matches!(
             unit.types.get(tys[0]),
-            crate::Type::Primitive(crate::Primitive::Textus)
+            crate::Type::Primitive(crate::Primitive::String)
         ),
         "both<numerus, _>(1, \"k\") must solve B to textus, got {:?}",
         unit.types.get(tys[0])
@@ -311,7 +311,7 @@ use crate::passes::visibility_annotation::VisibilityTier;
 
 fn math_namespace_interface() -> crate::file_interface::FileInterface {
     let f32_elem = Box::new(InterfaceTypeSnapshot::SizedNumeric(
-        crate::Primitive::Fractus,
+        crate::Primitive::Float,
         radix_types::NumericWidth::F32,
     ));
     let shape_mn = InterfaceIndexSnapshot::Tuple(vec![
@@ -452,7 +452,7 @@ functio _probe(tensor<f32, [4, 8]> a, tensor<f32, [4, 8]> b) → tensor<f32, [4,
     assert!(
         !matches!(
             unit.types.get(call_ty),
-            crate::Type::Primitive(crate::Primitive::Ignotum)
+            crate::Type::Primitive(crate::Primitive::Unknown)
         ),
         "imported generic call must not fall through the ignotum route"
     );

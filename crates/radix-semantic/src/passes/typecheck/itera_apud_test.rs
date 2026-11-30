@@ -853,19 +853,14 @@ functio k(tensor<f32, [2, 8]> weights, varia tensor<f32, [2]> out) → vacuum {
     );
     let types = &result.result.types;
     let i32 = types
-        .find_sized_numeric(
-            radix_types::Primitive::Numerus,
-            radix_types::NumericWidth::I32,
-        )
+        .find_sized_numeric(radix_types::Primitive::Int, radix_types::NumericWidth::I32)
         .expect("kernel coordinate carrier i32 is interned");
     assert!(
         types.find_array(i32).is_some(),
         "the plain lista<i32> row must exist for MIR lowering's coordinate list"
     );
     let numerus = types
-        .find_equal(&radix_types::Type::Primitive(
-            radix_types::Primitive::Numerus,
-        ))
+        .find_equal(&radix_types::Type::Primitive(radix_types::Primitive::Int))
         .expect("plain numerus is interned");
     assert!(
         types.find_array(numerus).is_some(),

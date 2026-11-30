@@ -547,7 +547,7 @@ impl<'a> LoweringContextCollector<'a> {
             let return_ty = if function.is_async && function.is_generator {
                 let alternate = function
                     .err_ty
-                    .unwrap_or_else(|| self.validation.types.primitive(Primitive::Numquam));
+                    .unwrap_or_else(|| self.validation.types.primitive(Primitive::Never));
                 self.validation
                     .types
                     .find_equal(&Type::AsyncCursor(return_ty, alternate))
@@ -1580,8 +1580,8 @@ fn imported_method_call_signature(types: &TypeTable, signature: &radix_types::Fu
         result = *inner;
     }
     match types.get(result) {
-        Type::Promissum(payload) => (*payload, signature.err),
-        Type::PromissumFailable(payload, error) => (*payload, signature.err.or(Some(*error))),
+        Type::Promise(payload) => (*payload, signature.err),
+        Type::PromiseFailable(payload, error) => (*payload, signature.err.or(Some(*error))),
         _ => (signature.ret, signature.err),
     }
 }

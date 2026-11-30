@@ -3282,7 +3282,7 @@ impl ReaderPackToml {
                 let (canonical, aliases) =
                     canonical_and_aliases(row, self.type_aliases.get(&key), &key);
                 let kind = type_binding_kind_for_key(&key)
-                    .unwrap_or(TypeBindingKind::Primitive(Primitive::Ignotum));
+                    .unwrap_or(TypeBindingKind::Primitive(Primitive::Unknown));
                 (
                     key.clone(),
                     TypeBinding {

@@ -27,23 +27,23 @@ fn span() -> Span {
 }
 
 fn vacuum_ty(types: &mut TypeTable) -> MirType {
-    MirType::semantic(types.primitive(Primitive::Vacuum))
+    MirType::semantic(types.primitive(Primitive::Void))
 }
 
 fn f32_ty(types: &mut TypeTable) -> MirType {
-    MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32))
+    MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F32))
 }
 
 fn i64_ty(types: &mut TypeTable) -> MirType {
-    MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I64))
+    MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I64))
 }
 
 fn i32_ty(types: &mut TypeTable) -> MirType {
-    MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I32))
+    MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I32))
 }
 
 fn text_ty(types: &mut TypeTable) -> MirType {
-    MirType::semantic(types.primitive(Primitive::Textus))
+    MirType::semantic(types.primitive(Primitive::String))
 }
 
 fn gap_shapes(result: Lowerability) -> Vec<String> {

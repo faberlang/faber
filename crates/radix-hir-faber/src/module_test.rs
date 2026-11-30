@@ -19,9 +19,9 @@ impl KeywordSurface for TestSurface {
                 radix_types::TensorFamilyKind::Tensor
                 | radix_types::TensorFamilyKind::Vector
                 | radix_types::TensorFamilyKind::Matrix
-                | radix_types::TensorFamilyKind::Sparsa
+                | radix_types::TensorFamilyKind::Sparse
                 | radix_types::TensorFamilyKind::Atomic
-                | radix_types::TensorFamilyKind::Intervallum,
+                | radix_types::TensorFamilyKind::Range,
             ) => "type",
             _ => "type",
         }

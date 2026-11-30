@@ -120,7 +120,7 @@ impl TypeChecker<'_> {
         }
         if matches!(
             self.types.get(error_ty),
-            Type::Primitive(Primitive::Textus | Primitive::Ignotum)
+            Type::Primitive(Primitive::String | Primitive::Unknown)
         ) {
             return;
         }
@@ -163,7 +163,7 @@ impl TypeChecker<'_> {
             self.check_text_failure_channel(source_ty, target_resolved, span);
             return;
         }
-        let value_ty = self.types.primitive(Primitive::Valor);
+        let value_ty = self.types.primitive(Primitive::Value);
         // A bare failable `↦` inside a `capta` accumulates its failure
         // payload into the trap hole, exactly as a failable call's error type
         // does (`reject_failable_call`).
@@ -188,7 +188,7 @@ impl TypeChecker<'_> {
         }
         if matches!(
             self.types.get(error_ty),
-            Type::Primitive(Primitive::Valor | Primitive::Ignotum)
+            Type::Primitive(Primitive::Value | Primitive::Unknown)
         ) {
             return;
         }
@@ -248,7 +248,7 @@ impl TypeChecker<'_> {
         }
         if matches!(
             self.types.get(error_ty),
-            Type::Primitive(Primitive::Ignotum)
+            Type::Primitive(Primitive::Unknown)
         ) {
             return true;
         }
@@ -409,11 +409,11 @@ impl TypeChecker<'_> {
         fact: &NumericFact,
     ) -> Option<NumericWidth> {
         match (self.types.get(target_ty), fact.family) {
-            (Type::Primitive(Primitive::Numerus), NumericFactFamily::SignedInt { .. }) => {
+            (Type::Primitive(Primitive::Int), NumericFactFamily::SignedInt { .. }) => {
                 Some(NumericWidth::I64)
             }
             (
-                Type::SizedNumeric(Primitive::Numerus, width),
+                Type::SizedNumeric(Primitive::Int, width),
                 NumericFactFamily::SignedInt { .. } | NumericFactFamily::UnsignedInt { .. },
             ) => Some(*width),
             _ => None,
@@ -431,15 +431,15 @@ impl TypeChecker<'_> {
         if self.is_ordo_from_number(source, target) {
             return true;
         }
-        if matches!(self.types.get(source), Type::Primitive(Primitive::Valor))
-            && !matches!(self.types.get(target), Type::Primitive(Primitive::Valor))
+        if matches!(self.types.get(source), Type::Primitive(Primitive::Value))
+            && !matches!(self.types.get(target), Type::Primitive(Primitive::Value))
         {
             return true;
         }
         if matches!(self.types.get(target), Type::Primitive(Primitive::Json)) {
             return matches!(
                 self.types.get(source),
-                Type::Primitive(Primitive::Textus | Primitive::Valor) | Type::Struct(_)
+                Type::Primitive(Primitive::String | Primitive::Value) | Type::Struct(_)
             );
         }
         if matches!(self.types.get(source), Type::Primitive(Primitive::Json))
@@ -450,7 +450,7 @@ impl TypeChecker<'_> {
         if self.is_instans_type(target) {
             return matches!(
                 self.types.get(source),
-                Type::Primitive(Primitive::Textus | Primitive::Valor)
+                Type::Primitive(Primitive::String | Primitive::Value)
             );
         }
         match (
@@ -479,7 +479,7 @@ impl TypeChecker<'_> {
                     Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. },
                     Type::RangedArray { .. }
                 ) | (
-                    Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. },
+                    Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. },
                     Type::Tensor(_, _)
                 )
             ),
@@ -513,7 +513,7 @@ impl TypeChecker<'_> {
     fn is_instans_type(&self, ty: TypeId) -> bool {
         matches!(
             self.types.get(self.resolve_inferred_type(ty)),
-            Type::Primitive(Primitive::Instans) | Type::SizedInstans(_)
+            Type::Primitive(Primitive::Instant) | Type::SizedInstant(_)
         )
     }
 }

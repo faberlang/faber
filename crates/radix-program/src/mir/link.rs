@@ -196,7 +196,7 @@ impl HirVisitorMut for SyntheticCapeBindingPass<'_> {
         if let HirExpressionKind::Handled { body, catch } = &mut expr.kind {
             let unresolved = matches!(
                 catch.binding_ty.map(|ty| self.types.get(ty)),
-                Some(Type::Primitive(Primitive::Ignotum)) | None
+                Some(Type::Primitive(Primitive::Unknown)) | None
             );
             if unresolved {
                 let mut collector = CapeFailableCollector {

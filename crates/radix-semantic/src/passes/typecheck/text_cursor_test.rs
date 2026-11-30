@@ -18,9 +18,9 @@ fn text_cursor_type_is_cursor_of_character() {
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
     let text = checker.text_type();
     let text_ty = checker.types.get(text).clone();
-    assert_eq!(receivers_for_type(&text_ty), &[IntrinsicReceiver::Textus]);
+    assert_eq!(receivers_for_type(&text_ty), &[IntrinsicReceiver::String]);
     let entry = lookup_method_for_type(&text_ty, "cursor", 0).expect("textus.cursor");
-    assert_eq!(entry.return_kind, IntrinsicReturnKind::CursorLittera);
+    assert_eq!(entry.return_kind, IntrinsicReturnKind::CursorChar);
     let element = checker.text_element_type();
     let cursor_ty = checker.types.cursor(element);
     let Type::Cursor(inner) = checker.types.get(cursor_ty).clone() else {
@@ -30,10 +30,7 @@ fn text_cursor_type_is_cursor_of_character() {
         );
     };
     assert!(
-        matches!(
-            checker.types.get(inner),
-            Type::Primitive(Primitive::Littera)
-        ),
+        matches!(checker.types.get(inner), Type::Primitive(Primitive::Char)),
         "textus.cursor() element is littera (D10.1), got {:?}",
         checker.types.get(inner)
     );

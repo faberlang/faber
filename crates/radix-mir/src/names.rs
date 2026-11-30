@@ -252,7 +252,7 @@ impl<'a> MirNames<'a> {
         if incipit.is_some() {
             return incipit;
         }
-        let vacuum = self.types.primitive(Primitive::Vacuum);
+        let vacuum = self.types.primitive(Primitive::Void);
         self.program
             .functions
             .iter()
@@ -302,7 +302,7 @@ impl<'a> MirNames<'a> {
     /// Access wrappers and other type forms are not normalized for entry selection.
     fn is_vacuum_ty(&self, ty: MirType) -> bool {
         match self.types.get(ty.semantic_id()) {
-            Type::Primitive(Primitive::Vacuum) => true,
+            Type::Primitive(Primitive::Void) => true,
             Type::Alias(_, target) => self.is_vacuum_ty(MirType::semantic(*target)),
             _ => false,
         }
@@ -312,7 +312,7 @@ impl<'a> MirNames<'a> {
     /// rather than admitting every sized or integer-like representation.
     fn is_number_ty(&self, ty: MirType) -> bool {
         match self.types.get(ty.semantic_id()) {
-            Type::Primitive(Primitive::Numerus) => true,
+            Type::Primitive(Primitive::Int) => true,
             Type::Alias(_, target) => self.is_number_ty(MirType::semantic(*target)),
             _ => false,
         }

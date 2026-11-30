@@ -91,7 +91,7 @@ impl KeywordSurface for PolicyParamLocale {
 
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
-            TypeBindingKind::Primitive(Primitive::Numerus) => {
+            TypeBindingKind::Primitive(Primitive::Int) => {
                 if self.english {
                     "int"
                 } else {

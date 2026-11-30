@@ -334,7 +334,7 @@ fn tensor_of(types: &mut TypeTable, dims: &[IndexExpr]) -> MirType {
         .map(|dim| types.intern_index(dim.clone()))
         .collect();
     let shape = types.intern_index(IndexExpr::Tuple(dims));
-    let element = types.primitive(Primitive::Fractus);
+    let element = types.primitive(Primitive::Float);
     MirType::semantic(types.tensor_with_shape(element, shape))
 }
 

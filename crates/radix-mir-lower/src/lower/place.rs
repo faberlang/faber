@@ -77,10 +77,10 @@ impl FunctionBuilder<'_> {
             // boundaries see the pinned type instead of the unknown sink.
             let ty = self.expr_ty(expr)?;
             let object_is_ignotum = object.ty.is_some_and(|object_ty| {
-                matches!(self.normalized_type(object_ty), Type::Primitive(Primitive::Ignotum))
+                matches!(self.normalized_type(object_ty), Type::Primitive(Primitive::Unknown))
             });
             if object_is_ignotum
-                && !matches!(self.normalized_type(ty.semantic_id()), Type::Primitive(Primitive::Ignotum))
+                && !matches!(self.normalized_type(ty.semantic_id()), Type::Primitive(Primitive::Unknown))
             {
                 return Some(self.assign_temp(MirValueKind::Operand(value), ty, expr.span));
             }
@@ -135,7 +135,7 @@ impl FunctionBuilder<'_> {
         };
         matches!(
             self.normalized_type(ty),
-            Type::Primitive(Primitive::Textus | Primitive::Ignotum)
+            Type::Primitive(Primitive::String | Primitive::Unknown)
         )
     }
 
@@ -288,9 +288,9 @@ impl FunctionBuilder<'_> {
             Type::Array(_)
                 | Type::BoundedArray { .. }
                 | Type::RangedArray { .. }
-                | Type::BoundedOcteti { .. }
-                | Type::Primitive(Primitive::Octeti)
-        ) && matches!(self.normalized_type(index_ty), Type::Intervallum(..))
+                | Type::BoundedBytes { .. }
+                | Type::Primitive(Primitive::Bytes)
+        ) && matches!(self.normalized_type(index_ty), Type::Range(..))
     }
 
     /// Build, but do not append, the projection for a checked HIR bracket access.
@@ -407,11 +407,11 @@ impl FunctionBuilder<'_> {
         match self.normalized_type(ty) {
             Type::RangedInt { width, .. } | Type::WitnessRangedInt { width, .. } => {
                 if *width == NumericWidth::I64 {
-                    self.types.primitive(Primitive::Numerus)
+                    self.types.primitive(Primitive::Int)
                 } else {
                     self.types
-                        .find_sized_numeric(Primitive::Numerus, *width)
-                        .unwrap_or_else(|| self.types.primitive(Primitive::Numerus))
+                        .find_sized_numeric(Primitive::Int, *width)
+                        .unwrap_or_else(|| self.types.primitive(Primitive::Int))
                 }
             }
             _ => ty,
@@ -444,7 +444,7 @@ impl FunctionBuilder<'_> {
         extents: &[Option<i64>],
         span: Span,
     ) -> Option<MirOperand> {
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
         let ty = self.linear_index_arithmetic_ty(elements[0].ty, numerus);
         let mut coordinates = Vec::with_capacity(elements.len());
         for element in elements {
@@ -614,7 +614,7 @@ impl FunctionBuilder<'_> {
         }
         let base_ty = match base.ty {
             Some(ty) => MirType::semantic(ty),
-            None => MirType::semantic(self.types.primitive(Primitive::Numerus)),
+            None => MirType::semantic(self.types.primitive(Primitive::Int)),
         };
         Some(DeviceSliceView { base: base_place, base_ty, extents, axes })
     }
@@ -826,10 +826,10 @@ impl FunctionBuilder<'_> {
         // pass, so the axis entries take the counter type an ordinary `itera`
         // range defaults to. The list types are interned by
         // `ensure_tensor_bracket_index_array_types`.
-        let counter = self.types.primitive(Primitive::Numerus);
+        let counter = self.types.primitive(Primitive::Int);
         let int_list_ty =
             MirType::semantic(self.require_array(counter, index.span, "tensor bracket range index list")?);
-        let flags = self.types.primitive(Primitive::Bivalens);
+        let flags = self.types.primitive(Primitive::Bool);
         let bool_list_ty =
             MirType::semantic(self.require_array(flags, index.span, "tensor bracket range flag list")?);
         let starts = self.one_element_list(start_op, int_list_ty, index.span);
@@ -872,10 +872,10 @@ impl FunctionBuilder<'_> {
         // pass, so the axis entries take the counter type an ordinary `itera`
         // range defaults to. The list types are interned by
         // `ensure_tensor_bracket_index_array_types`.
-        let counter = self.types.primitive(Primitive::Numerus);
+        let counter = self.types.primitive(Primitive::Int);
         let int_list_ty =
             MirType::semantic(self.require_array(counter, index.span, "tensor bracket slot index list")?);
-        let flags = self.types.primitive(Primitive::Bivalens);
+        let flags = self.types.primitive(Primitive::Bool);
         let bool_list_ty = MirType::semantic(self.require_array(flags, index.span, "tensor bracket slot flag list")?);
         let mut starts = Vec::with_capacity(elements.len());
         let mut ends = Vec::with_capacity(elements.len());
@@ -1100,7 +1100,7 @@ impl FunctionBuilder<'_> {
             None if matches!(index.kind, HirExpressionKind::Literal(HirLiteral::Int(_))) => {
                 // `air_unroll` creates untyped integer literals for each fixed tensor lane. The
                 // literal itself is enough to select the scalar coordinate carrier.
-                self.types.primitive(Primitive::Numerus)
+                self.types.primitive(Primitive::Int)
             }
             None => return None,
         };

@@ -14,9 +14,9 @@ const PARAM: DefId = DefId(1);
 #[test]
 fn negation_reads_mut_scalar_params_with_their_numeric_type() {
     let mut types = TypeTable::new();
-    let float = types.primitive(Primitive::Fractus);
-    let integer = types.primitive(Primitive::Numerus);
-    let decimal = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::D64));
+    let float = types.primitive(Primitive::Float);
+    let integer = types.primitive(Primitive::Int);
+    let decimal = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::D64));
     let cases = [float, integer, decimal].map(|ty| (ty, types.reference(SemanticMutability::Mutable, ty)));
     let mut interner = Interner::new();
     let name = interner.intern("p");

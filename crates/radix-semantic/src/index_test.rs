@@ -90,7 +90,7 @@ fn unspecified_shape_is_singleton_per_table() {
 #[test]
 fn tensor_equality_requires_element_and_shape() {
     let mut types = TypeTable::new();
-    let elem = types.primitive(Primitive::Fractus);
+    let elem = types.primitive(Primitive::Float);
     let shape_a = types.intern_index(IndexExpr::Literal(2));
     let shape_b = types.intern_index(IndexExpr::Literal(3));
     let t1 = types.tensor_with_shape(elem, shape_a);
@@ -105,7 +105,7 @@ fn tensor_equality_requires_element_and_shape() {
 fn alias_substitution_preserves_interval_step() {
     let mut types = TypeTable::new();
     let param = types.intern(Type::Param(Symbol(1)));
-    let replacement = types.primitive(Primitive::Fractus);
+    let replacement = types.primitive(Primitive::Float);
     let step = types.intern_index(IndexExpr::Literal(3));
     let interval = types.intervallum_with_step(param, step);
     let mut vars = handroll::FxHashMap::default();
@@ -115,7 +115,7 @@ fn alias_substitution_preserves_interval_step() {
 
     assert!(matches!(
         types.get(substituted),
-        Type::Intervallum(bound, actual_step) if *bound == replacement && *actual_step == step
+        Type::Range(bound, actual_step) if *bound == replacement && *actual_step == step
     ));
 }
 
@@ -141,7 +141,7 @@ fn infer_index_vars_equal_by_id() {
 #[test]
 fn freshen_gives_each_use_independent_capacity_holes() {
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Numerus);
+    let element = types.primitive(Primitive::Int);
     let stored = types.fresh_index_infer_var();
     let stored_hole = types.intern_index(IndexExpr::Infer(stored));
 
@@ -171,7 +171,7 @@ fn freshen_gives_each_use_independent_capacity_holes() {
 #[test]
 fn freshen_reaches_shape_and_dimension_holes() {
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Numerus);
+    let element = types.primitive(Primitive::Int);
     let stored = types.fresh_index_infer_var();
     let hole = types.intern_index(IndexExpr::Infer(stored));
     let four = types.intern_index(IndexExpr::Literal(4));
@@ -206,7 +206,7 @@ fn freshen_reaches_shape_and_dimension_holes() {
 #[test]
 fn freshen_keeps_carriers_without_holes() {
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Numerus);
+    let element = types.primitive(Primitive::Int);
     let capacity = types.intern_index(IndexExpr::Literal(8));
     let queue = types.bounded_queue(element, capacity);
     assert_eq!(freshen_alias_index_holes(&mut types, queue), queue);

@@ -54,7 +54,7 @@ fn detached_mir_is_send() {
 #[test]
 fn detached_mir_attaches_on_another_thread() {
     let types = TypeTable::new();
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let validated = ValidatedMir::new(trivial_program(vacuum), MirValidationContext::new(&types))
         .expect("program validates");
 
@@ -80,7 +80,7 @@ fn detached_mir_attaches_on_another_thread() {
 #[test]
 fn detach_accepts_owned_interner_and_refuses_borrowed() {
     let types = TypeTable::new();
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let interner = radix_lexer::Interner::new();
 
     let mut context = MirValidationContext::new(&types);

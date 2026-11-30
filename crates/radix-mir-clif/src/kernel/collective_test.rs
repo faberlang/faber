@@ -79,9 +79,9 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
     } else {
         (NumericWidth::F32, CellCodec::F32)
     };
-    let element = types.sized_numeric(Primitive::Fractus, width);
+    let element = types.sized_numeric(Primitive::Float, width);
     let float = MirType::semantic(element);
-    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let integer = MirType::semantic(types.primitive(Primitive::Int));
     let dims: &[u64] = if matches!(
         probe,
         Probe::Transpose
@@ -113,7 +113,7 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
     } else {
         tensor
     };
-    let bool_element = types.primitive(Primitive::Bivalens);
+    let bool_element = types.primitive(Primitive::Bool);
     let bool_tensor = MirType::semantic(types.tensor_with_shape(bool_element, shape));
     // A rank-zero tensor carries one cell with no axes: the select broadcast
     // operand. The rank-two type has no broadcast against a rank-one mask.
@@ -135,7 +135,7 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
         .collect();
     let table_shape = types.intern_index(IndexExpr::Tuple(table_axes));
     let gather_table = MirType::semantic(types.tensor_with_shape(element, table_shape));
-    let ids_element = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let ids_element = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     let ids_axes = [2_u64]
         .iter()
         .map(|n| types.intern_index(IndexExpr::Literal(*n)))

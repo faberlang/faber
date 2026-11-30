@@ -617,7 +617,7 @@ impl HirVisitor for CallGraphScan<'_, '_> {
 fn scalar(types: &TypeTable, ty: TypeId) -> bool {
     matches!(
         types.get(ty),
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
     )
 }
 
@@ -632,7 +632,7 @@ fn tensor_type(types: &TypeTable, ty: TypeId) -> bool {
 
 /// Recognize only the direct unit-like result accepted for store-through tensor helpers.
 fn vacuum(types: &TypeTable, ty: TypeId) -> bool {
-    matches!(types.get(ty), Type::Primitive(Primitive::Vacuum))
+    matches!(types.get(ty), Type::Primitive(Primitive::Void))
 }
 
 /// Require f32 elements and a positive literal shape through aliases and mutable/immutable refs.

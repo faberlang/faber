@@ -82,7 +82,7 @@ fn is_saturating_u8(ty: &Type) -> bool {
 }
 
 fn is_plain_numerus(ty: &Type) -> bool {
-    matches!(ty, Type::Primitive(Primitive::Numerus))
+    matches!(ty, Type::Primitive(Primitive::Int))
 }
 
 #[test]

@@ -285,7 +285,7 @@ impl TypeChecker<'_> {
         match self.config.locale_pack {
             Some(pack) if pack.metadata.id != "la" => pack
                 .intrinsic_canonical(IntrinsicReceiver::Numeric, surface)
-                .or_else(|| pack.intrinsic_canonical(IntrinsicReceiver::Fractus, surface))
+                .or_else(|| pack.intrinsic_canonical(IntrinsicReceiver::Float, surface))
                 .map(str::to_owned),
             _ => Some(surface.to_owned()),
         }

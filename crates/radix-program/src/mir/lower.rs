@@ -2467,7 +2467,7 @@ pub(super) fn is_explicit_entry_function(
         && function.params.is_empty()
         && matches!(
             types.get(function.return_ty.semantic_id()),
-            Type::Primitive(Primitive::Vacuum)
+            Type::Primitive(Primitive::Void)
         )
 }
 

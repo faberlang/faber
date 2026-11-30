@@ -43,11 +43,11 @@ impl FunctionBuilder<'_> {
         let receiver_ty = self.expr_ty(receiver)?;
         let unsized_float = matches!(
             self.normalized_type(receiver_ty.semantic_id()),
-            Type::Primitive(Primitive::Fractus)
+            Type::Primitive(Primitive::Float)
         );
         let sized_float = matches!(
             self.normalized_type(result_ty.semantic_id()),
-            Type::SizedNumeric(Primitive::Fractus, _)
+            Type::SizedNumeric(Primitive::Float, _)
         );
         if unsized_float && sized_float {
             return Some(self.assign_temp(MirValueKind::Operand(lowered), result_ty, span));
@@ -555,13 +555,13 @@ impl FunctionBuilder<'_> {
         };
         if !matches!(
             self.types.get(*element),
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+            Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
         ) {
             return tensor_ty;
         }
         let Some(double) = self
             .types
-            .find_equal(&Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64))
+            .find_equal(&Type::SizedNumeric(Primitive::Float, NumericWidth::F64))
         else {
             return tensor_ty;
         };
@@ -638,7 +638,7 @@ impl FunctionBuilder<'_> {
                 expr.span,
             ));
         }
-        if !matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Fractus) {
+        if !matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Float) {
             return None;
         }
         let halved = self.binary_temp(MirBinOp::Mul, x, half.clone(), result_ty, expr.span);

@@ -28,10 +28,10 @@ pub enum OrderingKind {
     /// `textus`: Unicode code-point order.
     Text,
     /// `instans`: point-in-time order.
-    Instans,
+    Instant,
     /// A user `genus` whose `implet` clause names the ordering contract with
     /// itself as the argument; `compare` is the genus's own method.
-    Genus(DefId),
+    Class(DefId),
     /// A type parameter whose ordering bound was confirmed by the caller.
     /// The concrete comparison witness is selected after instantiation.
     Param,
@@ -65,19 +65,19 @@ pub fn ordering_kind(
 ) -> Option<OrderingKind> {
     let (_, ty) = types.peel_access_marker(ty);
     match types.get(ty) {
-        Type::Primitive(Primitive::Numerus) => Some(OrderingKind::Integer),
-        Type::SizedNumeric(Primitive::Numerus, width) if !width.is_decimal() => {
+        Type::Primitive(Primitive::Int) => Some(OrderingKind::Integer),
+        Type::SizedNumeric(Primitive::Int, width) if !width.is_decimal() => {
             Some(OrderingKind::Integer)
         }
         // Raw bits have no numeric widening, but their unsigned pattern still has total order.
         Type::Bits(_) => Some(OrderingKind::Integer),
-        Type::Primitive(Primitive::Fractus) => Some(OrderingKind::Float),
-        Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => {
+        Type::Primitive(Primitive::Float) => Some(OrderingKind::Float),
+        Type::SizedNumeric(Primitive::Float, width) if width.is_float() => {
             Some(OrderingKind::Float)
         }
-        Type::Primitive(Primitive::Textus) => Some(OrderingKind::Text),
-        Type::Primitive(Primitive::Instans) | Type::SizedInstans(_) => Some(OrderingKind::Instans),
-        Type::Struct(def) if genus_conforms(*def) => Some(OrderingKind::Genus(*def)),
+        Type::Primitive(Primitive::String) => Some(OrderingKind::Text),
+        Type::Primitive(Primitive::Instant) | Type::SizedInstant(_) => Some(OrderingKind::Instant),
+        Type::Struct(def) if genus_conforms(*def) => Some(OrderingKind::Class(*def)),
         Type::Param(sym) if param_conforms(*sym) => Some(OrderingKind::Param),
         Type::Tuple(elements) if !elements.is_empty() => elements
             .iter()

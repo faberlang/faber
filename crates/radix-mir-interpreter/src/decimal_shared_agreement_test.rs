@@ -14,8 +14,8 @@ use radix_types::{NumericWidth, Primitive, Type, TypeTable};
 
 fn run_text_to_decimal(text: &str, width: NumericWidth) -> Result<Value, RunnerError> {
     let mut types = TypeTable::new();
-    let source_ty = types.intern(Type::Primitive(Primitive::Textus));
-    let target_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, width));
+    let source_ty = types.intern(Type::Primitive(Primitive::String));
+    let target_ty = types.intern(Type::SizedNumeric(Primitive::Int, width));
     let interner = Interner::new();
     let context = MirValidationContext::new(&types);
     let mut program = MirProgram::new();

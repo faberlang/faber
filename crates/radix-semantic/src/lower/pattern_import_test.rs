@@ -29,7 +29,7 @@ fn circle_interface() -> FileInterface {
             params: Vec::new(),
             fields: vec![InterfaceStructField {
                 name: "radius".to_owned(),
-                ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
                 optional: false,
                 required: true,
                 default: None,

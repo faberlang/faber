@@ -29,9 +29,9 @@ pub(super) fn bindings_are_concrete(
     types: &TypeTable,
 ) -> bool {
     bindings.iter().all(|binding| match binding.witness {
-        GenericWitness::Typus(ty) => !type_contains_symbolic(ty, types),
-        GenericWitness::Magnitudo(index) => !index_contains_symbolic(index, types),
-        GenericWitness::Via(policy) => matches!(policy, GenericPolicyArg::Policy(_)),
+        GenericWitness::Type(ty) => !type_contains_symbolic(ty, types),
+        GenericWitness::Size(index) => !index_contains_symbolic(index, types),
+        GenericWitness::Policy(policy) => matches!(policy, GenericPolicyArg::Policy(_)),
     })
 }
 
@@ -98,7 +98,7 @@ pub(super) fn infer_concrete_call(
                                     });
                                 bound[idx] = Some((
                                     GenericBindingSource::Explicit,
-                                    GenericWitness::Magnitudo(resolved_index),
+                                    GenericWitness::Size(resolved_index),
                                 ));
                             }
                             ExplicitSize::Shape(dims) => {
@@ -114,7 +114,7 @@ pub(super) fn infer_concrete_call(
                                     caller_types.intern_index(IndexExpr::Tuple(elem_indices));
                                 bound[idx] = Some((
                                     GenericBindingSource::Explicit,
-                                    GenericWitness::Magnitudo(resolved_index),
+                                    GenericWitness::Size(resolved_index),
                                 ));
                             }
                             ExplicitSize::Name(_) => {}
@@ -126,7 +126,7 @@ pub(super) fn infer_concrete_call(
                         && !type_contains_symbolic(ty, caller_types)
                     {
                         bound[idx] =
-                            Some((GenericBindingSource::Explicit, GenericWitness::Typus(ty)));
+                            Some((GenericBindingSource::Explicit, GenericWitness::Type(ty)));
                     }
                 }
                 GenericParamKind::Policy => {
@@ -137,7 +137,7 @@ pub(super) fn infer_concrete_call(
                     {
                         bound[idx] = Some((
                             GenericBindingSource::Explicit,
-                            GenericWitness::Via(GenericPolicyArg::Policy(policy_sym)),
+                            GenericWitness::Policy(GenericPolicyArg::Policy(policy_sym)),
                         ));
                     }
                 }
@@ -206,15 +206,15 @@ impl CallTypeUnifier<'_> {
                 {
                     self.bound[idx].get_or_insert((
                         GenericBindingSource::Inferred,
-                        GenericWitness::Typus(actual),
+                        GenericWitness::Type(actual),
                     ));
                 }
             }
             (Type::Tensor(fe, fs), Type::Tensor(ae, as_))
             | (Type::Vector(fe, fs), Type::Vector(ae, as_))
             | (Type::Matrix(fe, fs), Type::Matrix(ae, as_))
-            | (Type::Sparsa(fe, fs), Type::Sparsa(ae, as_))
-            | (Type::Intervallum(fe, fs), Type::Intervallum(ae, as_)) => {
+            | (Type::Sparse(fe, fs), Type::Sparse(ae, as_))
+            | (Type::Range(fe, fs), Type::Range(ae, as_)) => {
                 self.unify_type(*fe, *ae);
                 self.unify_index(*fs, *as_);
             }
@@ -223,7 +223,7 @@ impl CallTypeUnifier<'_> {
             | (Type::Stack(fe), Type::Stack(ae))
             | (Type::Set(fe), Type::Set(ae))
             | (Type::Option(fe), Type::Option(ae))
-            | (Type::Promissum(fe), Type::Promissum(ae))
+            | (Type::Promise(fe), Type::Promise(ae))
             | (Type::Cursor(fe), Type::Cursor(ae))
             | (Type::Atomic(fe), Type::Atomic(ae)) => self.unify_type(*fe, *ae),
             (
@@ -259,9 +259,9 @@ impl CallTypeUnifier<'_> {
                 self.unify_type(*fe, *ae);
                 self.unify_index(*fc, *ac);
             }
-            (Type::BoundedTextus { capacity: fc }, Type::BoundedTextus { capacity: ac })
+            (Type::BoundedString { capacity: fc }, Type::BoundedString { capacity: ac })
             | (Type::BoundedAscii { capacity: fc }, Type::BoundedAscii { capacity: ac })
-            | (Type::BoundedOcteti { capacity: fc }, Type::BoundedOcteti { capacity: ac })
+            | (Type::BoundedBytes { capacity: fc }, Type::BoundedBytes { capacity: ac })
             | (Type::Words { count: fc }, Type::Words { count: ac })
             | (Type::Pages { count: fc }, Type::Pages { count: ac }) => {
                 self.unify_index(*fc, *ac);
@@ -301,7 +301,7 @@ impl CallTypeUnifier<'_> {
                 {
                     self.bound[idx].get_or_insert((
                         GenericBindingSource::Inferred,
-                        GenericWitness::Magnitudo(actual),
+                        GenericWitness::Size(actual),
                     ));
                 }
             }
@@ -322,7 +322,7 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable) -> bool {
         | Type::Queue(inner)
         | Type::Stack(inner)
         | Type::Set(inner)
-        | Type::Promissum(inner)
+        | Type::Promise(inner)
         | Type::Cursor(inner)
         | Type::Atomic(inner)
         | Type::Option(inner)
@@ -333,9 +333,9 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable) -> bool {
         | Type::BoundedStack { element, capacity } => {
             type_contains_symbolic(*element, types) || index_contains_symbolic(*capacity, types)
         }
-        Type::BoundedTextus { capacity }
+        Type::BoundedString { capacity }
         | Type::BoundedAscii { capacity }
-        | Type::BoundedOcteti { capacity }
+        | Type::BoundedBytes { capacity }
         | Type::Words { count: capacity }
         | Type::Pages { count: capacity } => index_contains_symbolic(*capacity, types),
         Type::WitnessRangedInt { lo, hi, .. } => {
@@ -344,15 +344,15 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable) -> bool {
         Type::RangedArray { element, .. } => type_contains_symbolic(*element, types),
         Type::Map(k, v)
         | Type::Ledger(k, v)
-        | Type::PromissumFailable(k, v)
+        | Type::PromiseFailable(k, v)
         | Type::AsyncCursor(k, v) => {
             type_contains_symbolic(*k, types) || type_contains_symbolic(*v, types)
         }
         Type::Tensor(elem, shape)
         | Type::Vector(elem, shape)
         | Type::Matrix(elem, shape)
-        | Type::Sparsa(elem, shape)
-        | Type::Intervallum(elem, shape) => {
+        | Type::Sparse(elem, shape)
+        | Type::Range(elem, shape) => {
             type_contains_symbolic(*elem, types) || index_contains_symbolic(*shape, types)
         }
         Type::Tuple(items) | Type::Union(items) | Type::Intersection(items) => items
@@ -364,7 +364,7 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable) -> bool {
                 || args.iter().any(|arg| match arg {
                     AppliedArg::Type(t) => type_contains_symbolic(*t, types),
                     AppliedArg::Size(i) => index_contains_symbolic(*i, types),
-                    AppliedArg::Via(policy) => matches!(policy, GenericPolicyArg::Param(_)),
+                    AppliedArg::Policy(policy) => matches!(policy, GenericPolicyArg::Param(_)),
                 })
         }
         Type::Func(sig) => {
@@ -383,7 +383,7 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable) -> bool {
         | Type::RangedInt { .. }
         | Type::PolicyFloat(_, _)
         | Type::RangedFloat { .. }
-        | Type::SizedInstans(_)
+        | Type::SizedInstant(_)
         | Type::Struct(_)
         | Type::Enum(_)
         | Type::Interface(_)

@@ -87,7 +87,7 @@ impl Validator<'_, '_> {
             .get(index)
             .and_then(|arg| self.validate_operand(scope, arg, span))
         {
-            self.require_assignable(arg_ty, self.primitive(Primitive::Numerus), span, message);
+            self.require_assignable(arg_ty, self.primitive(Primitive::Int), span, message);
         }
     }
 
@@ -99,12 +99,12 @@ impl Validator<'_, '_> {
         matches!(
             self.type_kind(ty),
             Type::Primitive(
-                Primitive::Numerus
-                    | Primitive::Fractus
-                    | Primitive::Bivalens
-                    | Primitive::Nihil
-                    | Primitive::Vacuum
-                    | Primitive::Textus
+                Primitive::Int
+                    | Primitive::Float
+                    | Primitive::Bool
+                    | Primitive::None
+                    | Primitive::Void
+                    | Primitive::String
             )
         )
     }

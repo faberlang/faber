@@ -2423,7 +2423,7 @@ impl FunctionLower<'_, '_> {
                 .is_some_and(|ty| {
                     matches!(
                         resolve(self.state.input.types, ty.semantic_id()),
-                        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                        Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
                             | Type::ModularWord(NumericWidth::U64)
                             | Type::SaturatingWord(NumericWidth::U64)
                     )

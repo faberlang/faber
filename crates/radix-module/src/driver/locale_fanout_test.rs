@@ -245,8 +245,8 @@ fn en_tensor_empty_roundtrip_uses_pack_surface() {
             en_pack.type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Tensor)),
         ),
         ("vacua", en_pack.contextual_keyword_surface("vacua")),
-        ("list", en_pack.type_surface(TypeBindingKind::Collection(CollectionKind::Lista))),
-        ("int", en_pack.type_surface(TypeBindingKind::Primitive(Primitive::Numerus))),
+        ("list", en_pack.type_surface(TypeBindingKind::Collection(CollectionKind::List))),
+        ("int", en_pack.type_surface(TypeBindingKind::Primitive(Primitive::Int))),
     ] {
         assert!(
             body.contains(expected),
@@ -304,8 +304,8 @@ fn th_tensor_empty_roundtrip_uses_pack_surface() {
             th_pack.type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Tensor)),
         ),
         ("vacua", th_pack.contextual_keyword_surface("vacua")),
-        ("list", th_pack.type_surface(TypeBindingKind::Collection(CollectionKind::Lista))),
-        ("int", th_pack.type_surface(TypeBindingKind::Primitive(Primitive::Numerus))),
+        ("list", th_pack.type_surface(TypeBindingKind::Collection(CollectionKind::List))),
+        ("int", th_pack.type_surface(TypeBindingKind::Primitive(Primitive::Int))),
     ] {
         assert!(
             body.contains(expected),

@@ -16,7 +16,7 @@ use std::collections::HashMap;
 #[test]
 fn mir_type_wraps_semantic_type_and_reserves_layout_slot() {
     let types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let plain = MirType::semantic(text);
     let laid_out = MirType::with_layout(text, MirLayoutId(7));
 
@@ -29,7 +29,7 @@ fn mir_type_wraps_semantic_type_and_reserves_layout_slot() {
 #[test]
 fn synthetic_device_metadata_attaches_to_source_less_functions() {
     let types = TypeTable::new();
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let function = MirFunction {
         id: MirFunctionId(7),
         source: None,
@@ -74,7 +74,7 @@ fn synthetic_device_metadata_attaches_to_source_less_functions() {
 #[test]
 fn dump_program_renders_basic_blocks_deterministically() {
     let types = TypeTable::new();
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
 
     let program = MirProgram {
         functions: vec![MirFunction {
@@ -136,8 +136,8 @@ function f0 -> ty#1 {
 #[test]
 fn dump_program_renders_runtime_calls_and_branches() {
     let types = TypeTable::new();
-    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let program = MirProgram {
         functions: vec![MirFunction {
@@ -220,8 +220,8 @@ function f3 -> ty#5 {
 #[test]
 fn dump_program_renders_aggregate_payloads_and_operand_index_projection() {
     let types = TypeTable::new();
-    let text = MirType::semantic(types.primitive(Primitive::Textus));
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let text = MirType::semantic(types.primitive(Primitive::String));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
 
     let indexed_place = MirPlace {
         base: MirPlaceBase::Local(MirLocalId(1)),
@@ -313,7 +313,7 @@ function f0 -> ty#1 {
 #[test]
 fn dump_program_renders_option_operations() {
     let types = TypeTable::new();
-    let text = MirType::semantic(types.primitive(Primitive::Textus));
+    let text = MirType::semantic(types.primitive(Primitive::String));
 
     let program = MirProgram {
         functions: vec![MirFunction {
@@ -411,9 +411,9 @@ function f0 -> ty#0 {
 #[test]
 fn dump_program_renders_structured_runtime_intrinsics() {
     let types = TypeTable::new();
-    let text = MirType::semantic(types.primitive(Primitive::Textus));
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let text = MirType::semantic(types.primitive(Primitive::String));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let program = MirProgram {
         functions: vec![MirFunction {

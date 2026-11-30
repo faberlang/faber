@@ -51,10 +51,10 @@ fn tensor_fill_row_broadcast_jit_dispatches_row_and_scalar_calls() {
     unsafe extern "C" fn trap(_: *const c_void, _: *const u8, _: i64) {}
 
     let mut types = TypeTable::new();
-    let float = types.primitive(Primitive::Fractus);
+    let float = types.primitive(Primitive::Float);
     let extent = types.intern_index(IndexExpr::Literal(2));
     let tensor = MirType::semantic(types.intern(Type::Tensor(float, extent)));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let place = |id| MirPlace::local(MirLocalId(id));
     let construct = |id| MirStatement {
         kind: MirStatementKind::Construct {
@@ -175,12 +175,12 @@ fn tensor_fill_row_broadcast_jit_dispatches_row_and_scalar_calls() {
 #[test]
 fn tensor_fill_row_broadcast_rejects_mismatched_element_types() {
     let mut types = TypeTable::new();
-    let float = types.primitive(Primitive::Fractus);
-    let integer = types.primitive(Primitive::Numerus);
+    let float = types.primitive(Primitive::Float);
+    let integer = types.primitive(Primitive::Int);
     let extent = types.intern_index(IndexExpr::Literal(2));
     let receiver = MirType::semantic(types.intern(Type::Tensor(float, extent)));
     let fill = MirType::semantic(types.intern(Type::Tensor(integer, extent)));
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = single_function(FunctionShape {
         params: vec![],
         locals: vec![local(0, receiver), local(1, fill), local(2, receiver)],
@@ -227,10 +227,10 @@ fn tensor_fill_row_broadcast_scalar_constants_keep_element_guards() {
         fill: MirOperand,
         fill_slot: Option<MirType>,
     ) -> MirProgram {
-        let float = types.primitive(Primitive::Fractus);
+        let float = types.primitive(Primitive::Float);
         let extent = types.intern_index(IndexExpr::Literal(2));
         let tensor = MirType::semantic(types.intern(Type::Tensor(float, extent)));
-        let vacuum = ty(types, Primitive::Vacuum);
+        let vacuum = ty(types, Primitive::Void);
         let mut locals = vec![local(0, tensor.clone())];
         if let Some(slot) = fill_slot {
             locals.push(local(1, slot));
@@ -293,7 +293,7 @@ fn tensor_fill_row_broadcast_scalar_constants_keep_element_guards() {
     assert_eq!(error.slug, None);
 
     let mut types = TypeTable::new();
-    let float = types.primitive(Primitive::Fractus);
+    let float = types.primitive(Primitive::Float);
     let width = types.intern_index(IndexExpr::Literal(2));
     let vector = MirType::semantic(types.intern(Type::Vector(float, width)));
     let program = fill_program(

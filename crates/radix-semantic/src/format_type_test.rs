@@ -16,7 +16,7 @@ use radix_parser::parse;
 fn format_faber_type_renders_indexed_tensor() {
     let interner = Interner::new();
     let mut types = TypeTable::new();
-    let elem = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let elem = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let rank0 = types.rank0_shape();
     let tensor = types.tensor_with_shape(elem, rank0);
 
@@ -29,7 +29,7 @@ fn format_faber_type_renders_indexed_tensor() {
 fn format_faber_type_renders_literal_tuple_shape() {
     let interner = Interner::new();
     let mut types = TypeTable::new();
-    let elem = types.primitive(Primitive::Numerus);
+    let elem = types.primitive(Primitive::Int);
     let d2 = types.intern_index(IndexExpr::Literal(2));
     let d3 = types.intern_index(IndexExpr::Literal(3));
     let shape = types.intern_index(IndexExpr::Tuple(vec![d2, d3]));
@@ -44,7 +44,7 @@ fn format_faber_type_renders_literal_tuple_shape() {
 fn format_faber_type_renders_matrix_shape() {
     let interner = Interner::new();
     let mut types = TypeTable::new();
-    let elem = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let elem = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let d4 = types.intern_index(IndexExpr::Literal(4));
     let shape = types.intern_index(IndexExpr::Tuple(vec![d4, d4]));
     let matrix = types.matrix_with_shape(elem, shape);
@@ -58,7 +58,7 @@ fn format_faber_type_renders_matrix_shape() {
 fn format_faber_type_renders_atomic_element() {
     let interner = Interner::new();
     let mut types = TypeTable::new();
-    let elem = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let elem = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let atomic = types.atomic(elem);
 
     let name = |_| "unused".to_owned();
@@ -70,8 +70,8 @@ fn format_faber_type_renders_atomic_element() {
 fn format_faber_type_renders_failable_promise_channels() {
     let interner = Interner::new();
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
-    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Int);
+    let text = types.primitive(Primitive::String);
     let future = types.promissum_failable(number, text);
 
     let name = |_| "unused".to_owned();
@@ -86,8 +86,8 @@ fn format_faber_type_renders_latin_record_surface_with_sorted_fields() {
     let mut types = TypeTable::new();
     let w = interner.intern("w");
     let g = interner.intern("g");
-    let float_f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let number = types.primitive(Primitive::Numerus);
+    let float_f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let number = types.primitive(Primitive::Int);
     // Insertion order is w then g; canonical render is sorted by label.
     let record = types.record([(w, number), (g, float_f32)]);
 
@@ -102,8 +102,8 @@ fn format_faber_type_latin_record_surface_round_trips_through_parser() {
     let mut types = TypeTable::new();
     let w = interner.intern("w");
     let g = interner.intern("g");
-    let float_f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let number = types.primitive(Primitive::Numerus);
+    let float_f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let number = types.primitive(Primitive::Int);
     let record = types.record([(w, number), (g, float_f32)]);
 
     let name = |_| "unused".to_owned();
@@ -148,7 +148,7 @@ fn policy_float_cells_format_with_policy_word_and_width() {
 fn format_faber_type_renders_interval_step_suffix() {
     let interner = Interner::new();
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let lit2 = types.intern_index(IndexExpr::Literal(2));
     let stepped = types.intervallum_with_step(number, lit2);
     let plain = types.intervallum(number);
@@ -170,18 +170,18 @@ fn format_faber_type_renders_interval_step_suffix() {
 fn format_faber_type_renders_interval_step_one_stays_bare() {
     let interner = Interner::new();
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let lit1 = types.intern_index(IndexExpr::Literal(1));
     let canonical = types.intervallum_with_step(number, lit1);
     let plain = types.intervallum(number);
     // `intervallum_with_step` canonicalizes `Literal(1)`, so intern the raw
     // step directly to prove the formatter itself keeps step 1 bare.
-    let raw_lit1 = types.intern(Type::Intervallum(number, lit1));
+    let raw_lit1 = types.intern(Type::Range(number, lit1));
     let affine = types.intern_index(IndexExpr::Affine {
         base: lit1,
         offset: 0,
     });
-    let symbolic = types.intern(Type::Intervallum(number, affine));
+    let symbolic = types.intern(Type::Range(number, affine));
 
     let name = |_| "unused".to_owned();
     let canonical = format_faber_type(canonical, &types, &interner, &name);
@@ -207,7 +207,7 @@ fn format_faber_type_spells_a_bounded_capacity_after_size() {
     let mut types = TypeTable::new();
     let four = types.intern_index(IndexExpr::Literal(4));
     let one = types.intern_index(IndexExpr::Literal(1));
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let name = |_| "unused".to_owned();
 
     let queue = types.bounded_queue(number, four);
@@ -250,7 +250,7 @@ fn format_faber_type_spells_a_bounded_capacity_after_size() {
 fn format_faber_type_pads_the_list_length_range_glyph() {
     let interner = Interner::new();
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let ranged = types.ranged_array(number, 1, Some(8));
     let open = types.ranged_array(number, 2, None);
 
@@ -302,10 +302,10 @@ fn format_faber_type_for_locale_projects_en_and_la_surfaces() {
     let n64 = types.intern_index(IndexExpr::Literal(64));
     let n_sym = interner.intern("N");
     let n_param = types.intern_index(IndexExpr::Param(n_sym));
-    let int_ty = types.primitive(Primitive::Numerus);
-    let str_ty = types.primitive(Primitive::Textus);
-    let bool_ty = types.primitive(Primitive::Bivalens);
-    let float_ty = types.primitive(Primitive::Fractus);
+    let int_ty = types.primitive(Primitive::Int);
+    let str_ty = types.primitive(Primitive::String);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let float_ty = types.primitive(Primitive::Float);
     let list_int = types.array(int_ty);
     let bounded_str = types.bounded_textus(n64);
     let map_str_int = types.map(str_ty, int_ty);
@@ -391,10 +391,10 @@ fn format_faber_type_for_locale_avoids_latin_leaks_in_non_latin_packs() {
     let n64 = types.intern_index(IndexExpr::Literal(64));
     let n_sym = interner.intern("N");
     let n_param = types.intern_index(IndexExpr::Param(n_sym));
-    let int_ty = types.primitive(Primitive::Numerus);
-    let str_ty = types.primitive(Primitive::Textus);
-    let bool_ty = types.primitive(Primitive::Bivalens);
-    let float_ty = types.primitive(Primitive::Fractus);
+    let int_ty = types.primitive(Primitive::Int);
+    let str_ty = types.primitive(Primitive::String);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let float_ty = types.primitive(Primitive::Float);
     let samples = [
         types.array(int_ty),
         types.bounded_textus(n64),

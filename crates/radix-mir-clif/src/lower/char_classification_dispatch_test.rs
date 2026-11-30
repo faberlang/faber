@@ -101,9 +101,9 @@ fn char_classification_dispatches_and_executes_unicode_cases() {
         (C::Ascii, "é", 'é', false),
     ];
     let types = TypeTable::new();
-    let character = MirType::semantic(types.primitive(Primitive::Littera));
-    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let character = MirType::semantic(types.primitive(Primitive::Char));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let mut interner = Interner::new();
     let mut locals = Vec::new();
     let mut temps = Vec::new();

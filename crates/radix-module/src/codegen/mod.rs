@@ -902,7 +902,7 @@ fn register_cross_file_defids(
                         let index = sig
                             .type_params
                             .iter()
-                            .filter(|param| matches!(param.sort, radix_types::GenericParamSort::Typus))
+                            .filter(|param| matches!(param.sort, radix_types::GenericParamSort::Type))
                             .position(|param| param.name == *policy);
                         if let Some(index) = index
                             && !policies.contains(&(index, *policy))
@@ -1689,14 +1689,14 @@ fn stdio_write_sig_matches(
     if !sig.type_params.is_empty() || sig.is_async || sig.is_generator || sig.err.is_none() {
         return false;
     }
-    if !matches!(types.get(sig.ret), Type::Primitive(Primitive::Vacuum)) {
+    if !matches!(types.get(sig.ret), Type::Primitive(Primitive::Void)) {
         return false;
     }
     let [param] = sig.params.as_slice() else {
         return false;
     };
     match types.get(param.ty) {
-        Type::Primitive(Primitive::Textus)
+        Type::Primitive(Primitive::String)
             if matches!(shim, go::StdioWriteShim::Line | go::StdioWriteShim::Partial) =>
         {
             true

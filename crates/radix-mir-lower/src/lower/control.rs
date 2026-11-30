@@ -509,7 +509,7 @@ impl FunctionBuilder<'_> {
         }
         let Some(f32_id) = self
             .types
-            .find_sized_numeric(Primitive::Fractus, NumericWidth::F32)
+            .find_sized_numeric(Primitive::Float, NumericWidth::F32)
         else {
             return false;
         };
@@ -534,8 +534,8 @@ impl FunctionBuilder<'_> {
     fn emit_vec3_to_vec4_construct(&mut self, destination: MirPlace, value: MirOperand, ty: MirType, span: Span) {
         let f32_id = self
             .types
-            .find_sized_numeric(Primitive::Fractus, NumericWidth::F32)
-            .unwrap_or_else(|| self.types.primitive(Primitive::Fractus));
+            .find_sized_numeric(Primitive::Float, NumericWidth::F32)
+            .unwrap_or_else(|| self.types.primitive(Primitive::Float));
         let elem_ty = MirType::semantic(f32_id);
 
         let src_place = match value {
@@ -709,7 +709,7 @@ impl FunctionBuilder<'_> {
                         return None;
                     };
                     let interval_element = match self.normalized_type(iter_ty) {
-                        Type::Intervallum(element, _) => Some(*element),
+                        Type::Range(element, _) => Some(*element),
                         _ => None,
                     };
                     let Some(element) = interval_element else {
@@ -1150,10 +1150,10 @@ fn bounded_kernel_reduction_identity<'a>(
     Some((
         accumulator,
         match types.get(binding_ty.semantic_id()) {
-            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
+            Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => {
                 MirConstant::Float(float_identity)
             }
-            Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
+            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => {
                 MirConstant::Int(integer_identity)
             }
             _ => return None,

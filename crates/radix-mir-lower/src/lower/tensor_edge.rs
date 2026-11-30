@@ -304,7 +304,7 @@ pub(super) fn portable_tensor_edge_type_identity(
                     AppliedArg::Size(shape) => Some(MirTensorEdgeAppliedArg::Size(
                         portable_tensor_edge_shape_identity(types, *shape)?,
                     )),
-                    AppliedArg::Via(_) => None,
+                    AppliedArg::Policy(_) => None,
                 })
                 .collect::<Option<Vec<_>>>()?,
         ),
@@ -330,7 +330,7 @@ pub(super) fn portable_tensor_edge_type_identity(
             Box::new(portable_tensor_edge_type_identity(types, interner, *element)?),
             portable_tensor_edge_shape_identity(types, *shape)?,
         ),
-        Type::Sparsa(element, shape) => MirTensorEdgeTypeIdentity::Sparsa(
+        Type::Sparse(element, shape) => MirTensorEdgeTypeIdentity::Sparsa(
             Box::new(portable_tensor_edge_type_identity(types, interner, *element)?),
             portable_tensor_edge_shape_identity(types, *shape)?,
         ),
@@ -339,7 +339,7 @@ pub(super) fn portable_tensor_edge_type_identity(
         Type::ModularWord(width) => MirTensorEdgeTypeIdentity::ModularWord(*width),
         Type::SaturatingWord(width) => MirTensorEdgeTypeIdentity::SaturatingWord(*width),
         Type::PolicyFloat(policy, width) => MirTensorEdgeTypeIdentity::PolicyFloat(*policy, *width),
-        Type::SizedInstans(precision) => MirTensorEdgeTypeIdentity::SizedInstans(*precision),
+        Type::SizedInstant(precision) => MirTensorEdgeTypeIdentity::SizedInstans(*precision),
         Type::Tuple(items) => MirTensorEdgeTypeIdentity::Tuple(
             items
                 .iter()
@@ -369,18 +369,18 @@ pub(super) fn portable_tensor_edge_type_identity(
         | Type::BoundedQueue { .. }
         | Type::Stack(_)
         | Type::BoundedStack { .. }
-        | Type::BoundedTextus { .. }
+        | Type::BoundedString { .. }
         | Type::BoundedAscii { .. }
-        | Type::BoundedOcteti { .. }
+        | Type::BoundedBytes { .. }
         | Type::Map(_, _)
         | Type::Ledger(_, _)
         | Type::Set(_)
-        | Type::Promissum(_)
-        | Type::PromissumFailable(_, _)
+        | Type::Promise(_)
+        | Type::PromiseFailable(_, _)
         | Type::Cursor(_)
         | Type::AsyncCursor(_, _)
         | Type::Atomic(_)
-        | Type::Intervallum(..)
+        | Type::Range(..)
         // Bits have no tensor-edge provider identity.
         | Type::Bits(_)
         | Type::Words { .. }

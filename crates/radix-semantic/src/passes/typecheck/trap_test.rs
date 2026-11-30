@@ -36,11 +36,11 @@ fn trap_binds_inference_hole_to_tagged_result() {
     };
     let (success, error) = trapped_slots(&result, local_ty);
     assert!(
-        is_primitive(&result, success, Primitive::Numerus),
+        is_primitive(&result, success, Primitive::Int),
         "R must be the body's success type"
     );
     assert!(
-        is_primitive(&result, error, Primitive::Textus),
+        is_primitive(&result, error, Primitive::String),
         "T must be the escaping error type"
     );
 }
@@ -68,8 +68,8 @@ fn trap_union_hole_annotation_solves_to_tagged_result() {
     );
     let tys = entry_local_tys(&result);
     let (success, error) = trapped_slots(&result, tys[0]);
-    assert!(is_primitive(&result, success, Primitive::Numerus));
-    assert!(is_primitive(&result, error, Primitive::Textus));
+    assert!(is_primitive(&result, success, Primitive::Int));
+    assert!(is_primitive(&result, error, Primitive::String));
 }
 
 #[test]
@@ -84,10 +84,10 @@ fn trap_of_unit_success_keeps_the_success_slot_explicit() {
     let tys = entry_local_tys(&result);
     let (success, error) = trapped_slots(&result, tys[0]);
     assert!(
-        is_primitive(&result, success, Primitive::Vacuum),
+        is_primitive(&result, success, Primitive::Void),
         "vacuum success must stay the explicit R slot"
     );
-    assert!(is_primitive(&result, error, Primitive::Textus));
+    assert!(is_primitive(&result, error, Primitive::String));
 }
 
 #[test]
@@ -164,8 +164,8 @@ fn trap_captures_raise_payload() {
     ));
     let tys = entry_local_tys(&result);
     let (success, error) = trapped_slots(&result, tys[0]);
-    assert!(is_primitive(&result, success, Primitive::Numerus));
-    assert!(is_primitive(&result, error, Primitive::Textus));
+    assert!(is_primitive(&result, success, Primitive::Int));
+    assert!(is_primitive(&result, error, Primitive::String));
 }
 
 #[test]
@@ -180,7 +180,7 @@ fn trap_accumulates_each_escaping_error_type_into_the_t_slot() {
     let tys = entry_local_tys(&result);
     let (_, error) = trapped_slots(&result, tys[0]);
     assert!(
-        is_primitive(&result, error, Primitive::Textus),
+        is_primitive(&result, error, Primitive::String),
         "one escaping error type solves to that type, not a singleton union"
     );
     // A body whose two calls throw different error types unions them.
@@ -201,13 +201,13 @@ fn trap_accumulates_each_escaping_error_type_into_the_t_slot() {
             assert!(
                 members
                     .iter()
-                    .any(|ty| is_primitive(&result, *ty, Primitive::Textus)),
+                    .any(|ty| is_primitive(&result, *ty, Primitive::String)),
                 "textus error member: {members:?}"
             );
             assert!(
                 members
                     .iter()
-                    .any(|ty| is_primitive(&result, *ty, Primitive::Numerus)),
+                    .any(|ty| is_primitive(&result, *ty, Primitive::Int)),
                 "numerus error member: {members:?}"
             );
         }
@@ -303,9 +303,9 @@ fn trap_of_infallible_body_warns_and_empties_the_error_channel() {
     );
     let tys = entry_local_tys(&result);
     let (success, error) = trapped_slots(&result, tys[0]);
-    assert!(is_primitive(&result, success, Primitive::Numerus));
+    assert!(is_primitive(&result, success, Primitive::Int));
     assert!(
-        is_primitive(&result, error, Primitive::Numquam),
+        is_primitive(&result, error, Primitive::Never),
         "the empty error channel types as numquam"
     );
 }

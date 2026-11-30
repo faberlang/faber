@@ -18,7 +18,7 @@ use radix_types::{Lowerability, TypeTable};
 /// local (`list_read == true`).
 fn kernel_with_read(types: &mut TypeTable, list_read: bool) -> MirFunction {
     let r2 = rank2_tensor_ty(types, [2, 4]);
-    let i32_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I32));
+    let i32_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I32));
     let list_ty = shape_lista_ty(types);
     let span = test_span();
     let local = |id: u32, ty: MirType| MirLocal {

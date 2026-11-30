@@ -526,8 +526,8 @@ pub(super) fn device_target_index(target: Target) -> Option<usize> {
 /// independent of backend build features; they do not prove device execution.
 fn supports_width(target: Target, requirement: &KernelWidthRequirement) -> bool {
     match requirement.primitive {
-        Primitive::Numerus => supports_integer_width(target, requirement),
-        Primitive::Fractus => match requirement.width {
+        Primitive::Int => supports_integer_width(target, requirement),
+        Primitive::Float => match requirement.width {
             NumericWidth::F32 => true,
             NumericWidth::F16 | NumericWidth::BF16 => target.is_device_target(),
             _ => false,
@@ -580,7 +580,7 @@ pub(super) fn wide_lane_width(range: &KernelValueRange) -> NumericWidth {
 /// The width refusal for one requirement: float or integer flavour, by the
 /// requirement's family.
 fn width_failure(requirement: &KernelWidthRequirement) -> KernelRequirementFailure {
-    if requirement.primitive == Primitive::Fractus {
+    if requirement.primitive == Primitive::Float {
         KernelRequirementFailure::UnsupportedFloatWidth {
             span: requirement.span,
             width: requirement.width,

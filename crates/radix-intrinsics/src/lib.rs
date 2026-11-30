@@ -234,39 +234,39 @@ pub fn receivers_for_type(ty: &Type) -> &'static [IntrinsicReceiver] {
         Type::Array(_)
         | Type::BoundedArray { .. }
         | Type::RangedArray { .. }
-        | Type::Primitive(Primitive::Octeti)
-        | Type::BoundedOcteti { .. } => &[IntrinsicReceiver::Lista],
+        | Type::Primitive(Primitive::Bytes)
+        | Type::BoundedBytes { .. } => &[IntrinsicReceiver::List],
         Type::Queue(_) | Type::BoundedQueue { .. } => &[IntrinsicReceiver::Queue],
         Type::Stack(_) | Type::BoundedStack { .. } => &[IntrinsicReceiver::Stack],
-        Type::Map(_, _) => &[IntrinsicReceiver::Tabula],
-        Type::Set(_) => &[IntrinsicReceiver::Copia],
-        Type::Primitive(Primitive::Littera) => &[IntrinsicReceiver::Littera],
-        Type::Primitive(Primitive::Textus) | Type::BoundedTextus { .. } => {
-            &[IntrinsicReceiver::Textus]
+        Type::Map(_, _) => &[IntrinsicReceiver::Map],
+        Type::Set(_) => &[IntrinsicReceiver::Set],
+        Type::Primitive(Primitive::Char) => &[IntrinsicReceiver::Char],
+        Type::Primitive(Primitive::String) | Type::BoundedString { .. } => {
+            &[IntrinsicReceiver::String]
         }
         Type::Primitive(Primitive::Ascii) => &[IntrinsicReceiver::Ascii],
         // Include Textus here, not just in method lookup: locale authorization is also
         // family-scoped and must see bounded ASCII's shared text vocabulary. Bare ASCII
         // remains cursor-only.
-        Type::BoundedAscii { .. } => &[IntrinsicReceiver::Ascii, IntrinsicReceiver::Textus],
+        Type::BoundedAscii { .. } => &[IntrinsicReceiver::Ascii, IntrinsicReceiver::String],
         Type::Primitive(Primitive::Regex) => &[IntrinsicReceiver::Regex],
         Type::Primitive(Primitive::Match) => &[IntrinsicReceiver::Match],
-        Type::Primitive(Primitive::Numerus)
-        | Type::SizedNumeric(Primitive::Numerus, _)
+        Type::Primitive(Primitive::Int)
+        | Type::SizedNumeric(Primitive::Int, _)
         | Type::ModularWord(_)
         | Type::SaturatingWord(_) => &[IntrinsicReceiver::Numeric],
-        Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
-            &[IntrinsicReceiver::Fractus, IntrinsicReceiver::Numeric]
+        Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => {
+            &[IntrinsicReceiver::Float, IntrinsicReceiver::Numeric]
         }
         // A trapping/saturating float cell reads as an ordinary float of its
         // width: method math computes as on the bare carrier and the cell
         // policy applies at the store, so the float method surface is shared.
-        Type::PolicyFloat(_, _) => &[IntrinsicReceiver::Fractus, IntrinsicReceiver::Numeric],
+        Type::PolicyFloat(_, _) => &[IntrinsicReceiver::Float, IntrinsicReceiver::Numeric],
         Type::Tensor(_, _) => &[IntrinsicReceiver::Tensor],
         Type::Matrix(_, _) => &[IntrinsicReceiver::Matrix],
         Type::Vector(_, _) => &[IntrinsicReceiver::Vector],
-        Type::Sparsa(_, _) => &[IntrinsicReceiver::Sparsa],
-        Type::Intervallum(..) => &[IntrinsicReceiver::Intervallum],
+        Type::Sparse(_, _) => &[IntrinsicReceiver::Sparse],
+        Type::Range(..) => &[IntrinsicReceiver::Range],
         Type::Atomic(_) => &[IntrinsicReceiver::Atomic],
         Type::Complex(_) => &[IntrinsicReceiver::Complex],
         _ => &[],
@@ -364,10 +364,10 @@ fn bounded_cord_appende(
         && arg_count == 1
         && matches!(
             receiver_ty,
-            Type::BoundedTextus { .. } | Type::BoundedAscii { .. }
+            Type::BoundedString { .. } | Type::BoundedAscii { .. }
         )
     {
-        lookup_method(IntrinsicReceiver::Lista, "appende", 1)
+        lookup_method(IntrinsicReceiver::List, "appende", 1)
     } else {
         None
     }
@@ -428,12 +428,12 @@ pub fn mir_collection_op(entry: &MethodIntrinsic) -> Option<MirCollectionOp> {
         | IntrinsicMirKind::HigherOrderFind
         | IntrinsicMirKind::ListExtend
         | IntrinsicMirKind::ByteSliceView
-        | IntrinsicMirKind::HigherOrderFiltrata
+        | IntrinsicMirKind::HigherOrderFilter
         | IntrinsicMirKind::HigherOrderMap
         | IntrinsicMirKind::HigherOrderReduce
         | IntrinsicMirKind::HigherOrderSortBy
-        | IntrinsicMirKind::HigherOrderCumulata
-        | IntrinsicMirKind::TensorLimes
+        | IntrinsicMirKind::HigherOrderScan
+        | IntrinsicMirKind::TensorEdgePolicy
         | IntrinsicMirKind::RegisterMath(_)
         | IntrinsicMirKind::Complex(_)
         | IntrinsicMirKind::CodegenOnly => None,
@@ -455,12 +455,12 @@ pub fn mir_atomic_op(entry: &MethodIntrinsic) -> Option<MirAtomicOp> {
         | IntrinsicMirKind::HigherOrderFind
         | IntrinsicMirKind::ListExtend
         | IntrinsicMirKind::ByteSliceView
-        | IntrinsicMirKind::HigherOrderFiltrata
+        | IntrinsicMirKind::HigherOrderFilter
         | IntrinsicMirKind::HigherOrderMap
         | IntrinsicMirKind::HigherOrderReduce
         | IntrinsicMirKind::HigherOrderSortBy
-        | IntrinsicMirKind::HigherOrderCumulata
-        | IntrinsicMirKind::TensorLimes
+        | IntrinsicMirKind::HigherOrderScan
+        | IntrinsicMirKind::TensorEdgePolicy
         | IntrinsicMirKind::RegisterMath(_)
         | IntrinsicMirKind::Complex(_)
         | IntrinsicMirKind::CodegenOnly => None,
@@ -489,11 +489,11 @@ pub fn mir_is_higher_order_lista(entry: &MethodIntrinsic) -> bool {
         IntrinsicMirKind::HigherOrderAll
             | IntrinsicMirKind::HigherOrderAny
             | IntrinsicMirKind::HigherOrderFind
-            | IntrinsicMirKind::HigherOrderFiltrata
+            | IntrinsicMirKind::HigherOrderFilter
             | IntrinsicMirKind::HigherOrderMap
             | IntrinsicMirKind::HigherOrderReduce
             | IntrinsicMirKind::HigherOrderSortBy
-            | IntrinsicMirKind::HigherOrderCumulata
+            | IntrinsicMirKind::HigherOrderScan
     )
 }
 
@@ -506,7 +506,7 @@ pub fn mir_is_higher_order_lista(entry: &MethodIntrinsic) -> bool {
 #[must_use]
 pub fn is_mutating_receiver(entry: &MethodIntrinsic) -> bool {
     match entry.return_kind {
-        IntrinsicReturnKind::Vacuum => true,
+        IntrinsicReturnKind::Void => true,
         _ => matches!(
             entry.mir_kind,
             IntrinsicMirKind::Collection(

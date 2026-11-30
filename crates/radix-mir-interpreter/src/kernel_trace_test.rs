@@ -381,8 +381,8 @@ fn capture_program() -> Capture {
     let types = TypeTable::new();
     let mut interner = Interner::new();
     let name = interner.intern("decode_rope_q");
-    let scalar = MirType::semantic(types.primitive(Primitive::Numerus));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let scalar = MirType::semantic(types.primitive(Primitive::Int));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let span = Span::default();
     let local = |id: u32| MirLocal {
         id: MirLocalId(id),
@@ -460,7 +460,7 @@ fn capture_program() -> Capture {
         vec![param(1, MirParamMode::Ref), param(2, MirParamMode::MutRef)],
         compute,
     );
-    scalar_return.return_ty = MirType::semantic(types.primitive(Primitive::Fractus));
+    scalar_return.return_ty = MirType::semantic(types.primitive(Primitive::Float));
     program.functions.push(scalar_return);
     Capture {
         program,

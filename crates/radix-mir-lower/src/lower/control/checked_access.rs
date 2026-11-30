@@ -155,7 +155,7 @@ impl FunctionBuilder<'_> {
                     Some(dimensions) => dimensions.iter().copied().map(Some).collect(),
                     None => vec![None; rank],
                 };
-                let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+                let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
                 let index_ty = self.linear_index_arithmetic_ty(index[0].ty, numerus);
                 self.lower_row_major_linear_index_operands(&tensor, &values, index_ty, &extents, span)?
             };
@@ -216,8 +216,8 @@ impl FunctionBuilder<'_> {
     fn is_fractus_family(&self, ty: TypeId) -> bool {
         matches!(
             self.normalized_type(ty),
-            Type::Primitive(Primitive::Fractus)
-                | Type::SizedNumeric(Primitive::Fractus, _)
+            Type::Primitive(Primitive::Float)
+                | Type::SizedNumeric(Primitive::Float, _)
                 | Type::PolicyFloat(_, _)
                 | Type::RangedFloat { .. }
         )
@@ -298,7 +298,7 @@ impl FunctionBuilder<'_> {
         rank: usize,
         span: Span,
     ) -> Option<Vec<MirOperand>> {
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
         (0..rank)
             .map(|axis| match literal {
                 Some(dimensions) => Some(MirOperand::Constant(MirConstant::Int(dimensions[axis]))),
@@ -323,7 +323,7 @@ impl FunctionBuilder<'_> {
         extents: &[MirOperand],
         span: Span,
     ) -> Option<MirOperand> {
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
         let mut within: Option<MirOperand> = None;
         for (value, extent) in values.iter().zip(extents) {
             let low = self.binary_temp(
@@ -370,7 +370,7 @@ impl FunctionBuilder<'_> {
             return None;
         }
         let channel = self.signature.error_ty?;
-        if !matches!(self.types.get(channel.semantic_id()), Type::Primitive(Primitive::Textus)) {
+        if !matches!(self.types.get(channel.semantic_id()), Type::Primitive(Primitive::String)) {
             return None;
         }
         let is_set = op == MirCollectionOp::TensorSet;
@@ -427,7 +427,7 @@ impl FunctionBuilder<'_> {
         expr_ty: MirType,
         span: Span,
     ) -> Option<MirOperand> {
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
         let rank = coordinates.len();
         let tensor = self.materialize_operand_place(lowered_receiver.clone(), receiver_ty, span);
         let extents = self.tensor_axis_extents(&tensor, literal, rank, span)?;

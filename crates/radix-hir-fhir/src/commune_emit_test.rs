@@ -14,8 +14,8 @@ fn span() -> Span {
 fn commune_fields_round_trip_on_union_payload() {
     let mut interner = Interner::new();
     let types = TypeTable::new();
-    let text_type = types.primitive(Primitive::Textus);
-    let number_type = types.primitive(Primitive::Numerus);
+    let text_type = types.primitive(Primitive::String);
+    let number_type = types.primitive(Primitive::Int);
     let enum_def = DefId(radix_types::USER_DEF_ID_BASE);
     let incompatible_def = DefId(radix_types::USER_DEF_ID_BASE + 1);
     let mismatch_def = DefId(radix_types::USER_DEF_ID_BASE + 2);

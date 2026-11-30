@@ -8,9 +8,9 @@ use super::*;
 #[test]
 fn unary_neg_on_bivalens_rejected() {
     let types = TypeTable::new();
-    let bivalens = types.primitive(Primitive::Bivalens);
+    let bivalens = types.primitive(Primitive::Bool);
     let bivalens_mty = MirType::semantic(bivalens);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let program = MirProgram {
         functions: vec![MirFunction {
@@ -83,9 +83,9 @@ fn unary_neg_on_bivalens_rejected() {
 #[test]
 fn unary_sqrt_on_number_rejected() {
     let types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let number_mty = MirType::semantic(number);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let program = MirProgram {
         functions: vec![MirFunction {
@@ -169,7 +169,7 @@ fn unary_float_ops_on_tensor_f32_accepted() {
         MirUnOp::Log,
     ] {
         let mut types = TypeTable::new();
-        let tensor_f32 = MirType::semantic(tensor_type(&mut types, Primitive::Fractus, &[4, 4]));
+        let tensor_f32 = MirType::semantic(tensor_type(&mut types, Primitive::Float, &[4, 4]));
         let errors = validate(
             &unary_op_program(&types, op, tensor_f32, tensor_f32),
             &types,
@@ -186,7 +186,7 @@ fn unary_float_ops_on_tensor_f32_accepted() {
 #[test]
 fn unary_sqrt_on_tensor_number_rejected() {
     let mut types = TypeTable::new();
-    let tensor_number = MirType::semantic(tensor_type(&mut types, Primitive::Numerus, &[4, 4]));
+    let tensor_number = MirType::semantic(tensor_type(&mut types, Primitive::Int, &[4, 4]));
     let errors = validate(
         &unary_op_program(&types, MirUnOp::Sqrt, tensor_number, tensor_number),
         &types,
@@ -201,10 +201,10 @@ fn unary_sqrt_on_tensor_number_rejected() {
 #[test]
 fn binary_add_non_numeric_operand_rejected() {
     let types = TypeTable::new();
-    let bivalens = types.primitive(Primitive::Bivalens);
+    let bivalens = types.primitive(Primitive::Bool);
     let bivalens_mty = MirType::semantic(bivalens);
-    let number_mty = MirType::semantic(types.primitive(Primitive::Numerus));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let number_mty = MirType::semantic(types.primitive(Primitive::Int));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let program = MirProgram {
         functions: vec![MirFunction {
@@ -278,9 +278,9 @@ fn binary_add_non_numeric_operand_rejected() {
 #[test]
 fn binary_eq_result_not_bivalens_rejected() {
     let types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let number_mty = MirType::semantic(number);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let program = MirProgram {
         functions: vec![MirFunction {
@@ -354,9 +354,9 @@ fn binary_eq_result_not_bivalens_rejected() {
 #[test]
 fn binary_and_non_bivalens_rejected() {
     let types = TypeTable::new();
-    let _number_mty = MirType::semantic(types.primitive(Primitive::Numerus));
-    let bivalens_mty = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let _number_mty = MirType::semantic(types.primitive(Primitive::Int));
+    let bivalens_mty = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let program = MirProgram {
         functions: vec![MirFunction {
@@ -423,11 +423,11 @@ fn binary_and_non_bivalens_rejected() {
 #[test]
 fn tuple_field_projection_rejected() {
     let mut types = TypeTable::new();
-    let bivalens = types.primitive(Primitive::Bivalens);
+    let bivalens = types.primitive(Primitive::Bool);
     let tuple_tid = types.tuple(vec![bivalens, bivalens]);
     let tuple_mty = MirType::semantic(tuple_tid);
     let bivalens_mty = MirType::semantic(bivalens);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let program = MirProgram {
         functions: vec![MirFunction {
@@ -503,7 +503,7 @@ fn applied_field_projection_substitutes_type_and_size_arguments() {
     let shape = types.intern_index(IndexExpr::Param(size_param));
     let raw_field = MirType::semantic(types.tensor_with_shape(element, shape));
     let extent = types.intern_index(IndexExpr::Literal(4));
-    let float = types.primitive(Primitive::Fractus);
+    let float = types.primitive(Primitive::Float);
     let expected = MirType::semantic(types.tensor_with_shape(float, extent));
     let nominal = types.intern(Type::Struct(DefId(10)));
     let applied = MirType::semantic(types.intern(Type::Applied(
@@ -570,7 +570,7 @@ fn imported_applied_size_class_field_projection_substitutes_all_arguments() {
         Symbol(66),
     ];
     let field = Symbol(70);
-    let element = types.primitive(Primitive::Fractus);
+    let element = types.primitive(Primitive::Float);
     let penultimate = types.intern_index(IndexExpr::Param(param_names[5]));
     let last = types.intern_index(IndexExpr::Param(param_names[6]));
     let shape = types.intern_index(IndexExpr::Tuple(vec![penultimate, last]));
@@ -633,7 +633,7 @@ fn policy_float_cell_arithmetic_validates() {
         let mut types = TypeTable::new();
         let cell = types.intern(Type::PolicyFloat(policy, NumericWidth::F32));
         let cell_mty = MirType::semantic(cell);
-        let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+        let vacuum = MirType::semantic(types.primitive(Primitive::Void));
         let local = |id: u32| MirLocal {
             id: MirLocalId(id),
             ty: cell_mty,

@@ -551,7 +551,7 @@ impl<'a> ClifCapability<'a> {
                             || (matches!(types.get(source_type), Type::Tensor(..))
                                 && matches!(
                                     types.get(target_type),
-                                    Type::Primitive(Primitive::Valor)
+                                    Type::Primitive(Primitive::Value)
                                 ));
                     if !tensor_conversion {
                         continue;
@@ -600,9 +600,9 @@ impl<'a> ClifCapability<'a> {
         let float_element = |element: TypeId| {
             matches!(
                 self.types.get(self.resolve_alias(element)),
-                Type::Primitive(Primitive::Fractus)
+                Type::Primitive(Primitive::Float)
                     | Type::SizedNumeric(
-                        Primitive::Fractus,
+                        Primitive::Float,
                         radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64
                     )
             )
@@ -701,34 +701,34 @@ impl<'a> ClifCapability<'a> {
     fn type_gap(&self, ty: MirType) -> Option<Gap> {
         match self.types.get(ty.semantic_id()) {
             Type::Primitive(
-                Primitive::Numerus
-                | Primitive::Fractus
-                | Primitive::Bivalens
-                | Primitive::Vacuum
-                | Primitive::Numquam
-                | Primitive::Textus
+                Primitive::Int
+                | Primitive::Float
+                | Primitive::Bool
+                | Primitive::Void
+                | Primitive::Never
+                | Primitive::String
                 | Primitive::Ascii
-                | Primitive::Littera
+                | Primitive::Char
                 | Primitive::Regex
                 | Primitive::Match
                 | Primitive::Json
-                | Primitive::Valor
-                | Primitive::Instans
-                | Primitive::Nihil
-                | Primitive::Ignotum,
+                | Primitive::Value
+                | Primitive::Instant
+                | Primitive::None
+                | Primitive::Unknown,
             )
-            | Type::SizedNumeric(Primitive::Numerus, _)
+            | Type::SizedNumeric(Primitive::Int, _)
             | Type::Bits(_)
             | Type::Words { .. }
             | Type::Complex(_)
             | Type::Pages { .. }
-            | Type::SizedInstans(_)
-            | Type::BoundedTextus { .. }
+            | Type::SizedInstant(_)
+            | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
             | Type::Struct(_)
             | Type::Enum(_)
             | Type::Interface(_) => None,
-            Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => None,
+            Type::SizedNumeric(Primitive::Float, width) if width.is_float() => None,
             Type::PolicyFloat(_, width) | Type::RangedFloat { width, .. } if width.is_float() => {
                 None
             }
@@ -736,7 +736,7 @@ impl<'a> ClifCapability<'a> {
             Type::PolicyFloat(..) | Type::RangedFloat { .. } => {
                 Some(gap_not_yet!("policy_float", "policy float value"))
             }
-            Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => {
+            Type::BoundedBytes { .. } | Type::Primitive(Primitive::Bytes) => {
                 // Lowering needs an already interned b8 identity for its list carrier;
                 // classification cannot extend the borrowed semantic arena to create one.
                 crate::lower::byte_element(self.types)
@@ -779,9 +779,7 @@ impl<'a> ClifCapability<'a> {
             // A read-only reference is the value it borrows; a mutable one is
             // only a shared handle for the kinds that are handles.
             Type::Ref(SemanticMutability::Mutable, inner) => self.mutable_reference_gap(*inner),
-            Type::Ref(_, inner) | Type::Promissum(inner) => {
-                self.type_gap(MirType::semantic(*inner))
-            }
+            Type::Ref(_, inner) | Type::Promise(inner) => self.type_gap(MirType::semantic(*inner)),
             Type::ModularWord(width) | Type::SaturatingWord(width)
                 if width.integer_range().is_some() =>
             {
@@ -802,12 +800,11 @@ impl<'a> ClifCapability<'a> {
             }
             Type::ModularWord(_) => Some(gap_not_yet!("wrapping", "wrapping value")),
             Type::SaturatingWord(_) => Some(gap_not_yet!("saturating", "saturating value")),
-            Type::PromissumFailable(_, _) => Some(gap_not_yet!("async_value", "async value")),
-            Type::Intervallum(element, _) => (!matches!(
-                self.types.get(*element),
-                Type::Primitive(Primitive::Numerus)
-            ))
-            .then(|| gap_not_yet!("interval", "interval value")),
+            Type::PromiseFailable(_, _) => Some(gap_not_yet!("async_value", "async value")),
+            Type::Range(element, _) => {
+                (!matches!(self.types.get(*element), Type::Primitive(Primitive::Int)))
+                    .then(|| gap_not_yet!("interval", "interval value"))
+            }
             Type::Vector(element, _) => self.type_gap(MirType::semantic(*element)),
             // Register matrices are row-major lists addressed by literal cells; a shape that is
             // not two literal axes has no list extent to lower.
@@ -847,12 +844,12 @@ impl<'a> ClifCapability<'a> {
             // needs a storage and synchronization contract no route supplies.
             Type::TensorEdgePolicy(_) if self.device.is_some() => None,
             Type::TensorEdgePolicy(_) => Some(Gap::Policy("device value".to_owned())),
-            Type::Sparsa(element, _) if self.device.is_some() => {
+            Type::Sparse(element, _) if self.device.is_some() => {
                 crate::lower::tensor_kind_code(self.types, *element)
                     .is_none()
                     .then(|| Gap::Policy("sparse tensor element".to_owned()))
             }
-            Type::Sparsa(..) => Some(Gap::Policy("sparse tensor".to_owned())),
+            Type::Sparse(..) => Some(Gap::Policy("sparse tensor".to_owned())),
             Type::Param(_) | Type::Infer(_) | Type::InferUnion(_) | Type::Error => {
                 Some(Gap::Layout("unresolved type".to_owned()))
             }
@@ -947,7 +944,7 @@ impl<'a> ClifCapability<'a> {
         if matches!(
             self.types.get(member),
             Type::Primitive(
-                Primitive::Nihil | Primitive::Ignotum | Primitive::Json | Primitive::Valor
+                Primitive::None | Primitive::Unknown | Primitive::Json | Primitive::Value
             ) | Type::Option(_)
                 | Type::Bits(_)
                 | Type::Union(_)
@@ -961,7 +958,7 @@ impl<'a> ClifCapability<'a> {
     /// Map/set checks retain a named character-display refusal rather than admitting all
     /// scalar element types solely because they have a payload carrier.
     fn is_letter(&self, id: TypeId) -> bool {
-        matches!(self.types.get(id), Type::Primitive(Primitive::Littera))
+        matches!(self.types.get(id), Type::Primitive(Primitive::Char))
     }
 
     /// Short readable type-kind name for gap shapes, derived from the type's debug prefix.
@@ -1032,20 +1029,20 @@ impl<'a> ClifCapability<'a> {
                 .get(self.resolve_alias(conversion.target_ty.semantic_id()))
             {
                 Type::Primitive(
-                    Primitive::Numerus
-                    | Primitive::Fractus
-                    | Primitive::Bivalens
-                    | Primitive::Textus
-                    | Primitive::Vacuum
-                    | Primitive::Instans
-                    | Primitive::Valor
+                    Primitive::Int
+                    | Primitive::Float
+                    | Primitive::Bool
+                    | Primitive::String
+                    | Primitive::Void
+                    | Primitive::Instant
+                    | Primitive::Value
                     | Primitive::Json,
                 )
-                | Type::SizedInstans(_) => true,
+                | Type::SizedInstant(_) => true,
                 Type::Array(element) | Type::BoundedArray { element, .. } => {
                     matches!(
                         self.types.get(self.resolve_alias(*element)),
-                        Type::Primitive(Primitive::Textus | Primitive::Numerus)
+                        Type::Primitive(Primitive::String | Primitive::Int)
                             | Type::Bits(BitsWidth::B8)
                     )
                 }
@@ -1057,7 +1054,7 @@ impl<'a> ClifCapability<'a> {
     fn is_unknown(&self, ty: MirType) -> bool {
         matches!(
             self.types.get(ty.semantic_id()),
-            Type::Primitive(Primitive::Ignotum)
+            Type::Primitive(Primitive::Unknown)
         )
     }
 
@@ -1136,21 +1133,21 @@ impl<'a> ClifCapability<'a> {
             (Type::Array(from), Type::Array(to)) => {
                 matches!(
                     self.types.get(self.resolve_alias(*from)),
-                    Type::Primitive(Primitive::Valor)
+                    Type::Primitive(Primitive::Value)
                 ) && matches!(
                     self.types.get(self.resolve_alias(*to)),
-                    Type::Primitive(Primitive::Numerus)
+                    Type::Primitive(Primitive::Int)
                 )
             }
             (Type::Map(from_key, from_value), Type::Map(to_key, to_value)) => {
                 self.types.equals(*from_key, *to_key)
                     && matches!(
                         self.types.get(self.resolve_alias(*from_value)),
-                        Type::Primitive(Primitive::Valor)
+                        Type::Primitive(Primitive::Value)
                     )
                     && matches!(
                         self.types.get(self.resolve_alias(*to_value)),
-                        Type::Primitive(Primitive::Numerus)
+                        Type::Primitive(Primitive::Int)
                     )
             }
             _ => false,
@@ -1168,7 +1165,7 @@ impl<'a> ClifCapability<'a> {
                     && self.type_gap(conversion.source_ty).is_none()
                     && matches!(
                         self.types.get(conversion.target_ty.semantic_id()),
-                        Type::Primitive(Primitive::Textus | Primitive::Ascii)
+                        Type::Primitive(Primitive::String | Primitive::Ascii)
                     )
         );
         let set_to_list = matches!(
@@ -1282,7 +1279,7 @@ impl<'a> ClifCapability<'a> {
                     )
                     && matches!(
                         self.types.get(conversion.target_ty.semantic_id()),
-                        Type::Primitive(Primitive::Json | Primitive::Valor)
+                        Type::Primitive(Primitive::Json | Primitive::Value)
                     )
         );
         let struct_to_valor = matches!(
@@ -1295,7 +1292,7 @@ impl<'a> ClifCapability<'a> {
                     )
                     && matches!(
                         self.types.get(self.resolve_alias(conversion.target_ty.semantic_id())),
-                        Type::Primitive(Primitive::Valor)
+                        Type::Primitive(Primitive::Value)
                     )
         );
         let tensor_to_valor = matches!(
@@ -1308,7 +1305,7 @@ impl<'a> ClifCapability<'a> {
                     )
                     && matches!(
                         self.types.get(self.resolve_alias(conversion.target_ty.semantic_id())),
-                        Type::Primitive(Primitive::Valor)
+                        Type::Primitive(Primitive::Value)
                     )
         );
         // The same box unboxed as a map: the payload tag decides at run time
@@ -1320,7 +1317,7 @@ impl<'a> ClifCapability<'a> {
                     && matches!(
                         self.types
                             .get(self.resolve_alias(conversion.source_ty.semantic_id())),
-                        Type::Primitive(Primitive::Json | Primitive::Valor)
+                        Type::Primitive(Primitive::Json | Primitive::Value)
                     )
                     && matches!(
                         self.types
@@ -1341,7 +1338,7 @@ impl<'a> ClifCapability<'a> {
                     && matches!(
                         self.types
                             .get(self.resolve_alias(conversion.target_ty.semantic_id())),
-                        Type::Primitive(Primitive::Json | Primitive::Valor)
+                        Type::Primitive(Primitive::Json | Primitive::Value)
                     )
         );
         // A `value` or `json` document decoded as a struct: the emitter walks the target's
@@ -1354,7 +1351,7 @@ impl<'a> ClifCapability<'a> {
                 if conversion.store.is_none()
                     && matches!(
                         self.types.get(self.resolve_alias(conversion.source_ty.semantic_id())),
-                        Type::Primitive(Primitive::Valor | Primitive::Json)
+                        Type::Primitive(Primitive::Value | Primitive::Json)
                     )
                     && matches!(
                         self.types.get(self.resolve_alias(conversion.target_ty.semantic_id())),
@@ -1375,7 +1372,7 @@ impl<'a> ClifCapability<'a> {
                     && matches!(
                         self.types
                             .get(self.resolve_alias(conversion.target_ty.semantic_id())),
-                        Type::Primitive(Primitive::Valor)
+                        Type::Primitive(Primitive::Value)
                     )
         );
         // `value ↦ list<value>` copies the document's list; the runner's element extraction
@@ -1388,7 +1385,7 @@ impl<'a> ClifCapability<'a> {
                     && matches!(
                         self.types
                             .get(self.resolve_alias(conversion.source_ty.semantic_id())),
-                        Type::Primitive(Primitive::Valor)
+                        Type::Primitive(Primitive::Value)
                     )
                     && matches!(
                         self.types
@@ -1397,11 +1394,11 @@ impl<'a> ClifCapability<'a> {
                             if matches!(
                                 self.types.get(self.resolve_alias(*element)),
                                 Type::Primitive(
-                                    Primitive::Valor
-                                        | Primitive::Numerus
-                                        | Primitive::Fractus
-                                        | Primitive::Bivalens
-                                        | Primitive::Textus
+                                    Primitive::Value
+                                        | Primitive::Int
+                                        | Primitive::Float
+                                        | Primitive::Bool
+                                        | Primitive::String
                                         | Primitive::Ascii
                                 ) | Type::Bits(BitsWidth::B8)
                                     | Type::Struct(_)
@@ -1418,7 +1415,7 @@ impl<'a> ClifCapability<'a> {
                     && matches!(
                         self.types
                             .get(self.resolve_alias(conversion.source_ty.semantic_id())),
-                        Type::Primitive(Primitive::Valor)
+                        Type::Primitive(Primitive::Value)
                     )
                     && matches!(
                         self.types
@@ -1455,7 +1452,7 @@ impl<'a> ClifCapability<'a> {
                     && matches!(
                         self.types
                             .get(self.resolve_alias(conversion.source_ty.semantic_id())),
-                        Type::Primitive(Primitive::Valor)
+                        Type::Primitive(Primitive::Value)
                     )
                     && matches!(
                         self.types
@@ -1851,8 +1848,8 @@ impl MirVisitor for ClifCapability<'_> {
         ) && self.type_gap(value.ty).is_none()
             && matches!(
                 self.types.get(value.ty.semantic_id()),
-                Type::Primitive(Primitive::Numerus)
-                    | Type::SizedNumeric(Primitive::Numerus, _)
+                Type::Primitive(Primitive::Int)
+                    | Type::SizedNumeric(Primitive::Int, _)
                     | Type::ModularWord(_)
                     | Type::SaturatingWord(_)
             );
@@ -1931,7 +1928,7 @@ impl MirVisitor for ClifCapability<'_> {
             ) && matches!(
                 self.types
                     .get(self.resolve_alias(conversion.target_ty.semantic_id())),
-                Type::SizedNumeric(Primitive::Numerus, radix_types::NumericWidth::U64)
+                Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::U64)
             )) || crate::lower::bytes_u64_read(
                 self.types,
                 conversion.source_ty.semantic_id(),
@@ -1939,11 +1936,11 @@ impl MirVisitor for ClifCapability<'_> {
             ) || (matches!(
                 self.types
                     .get(self.resolve_alias(conversion.source_ty.semantic_id())),
-                Type::Primitive(Primitive::Textus | Primitive::Ascii)
+                Type::Primitive(Primitive::String | Primitive::Ascii)
             ) && matches!(
                 self.types
                     .get(self.resolve_alias(conversion.target_ty.semantic_id())),
-                Type::SizedNumeric(Primitive::Numerus, radix_types::NumericWidth::U64)
+                Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::U64)
             )))
         {
             if !self.bit_pattern_ok {
@@ -2592,8 +2589,8 @@ mod generator_materialization_tests {
     #[test]
     fn materialization_rejects_unconditional_loops_failable_and_effectful_generators() {
         let types = TypeTable::new();
-        let number = MirType::semantic(types.primitive(Primitive::Numerus));
-        let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+        let number = MirType::semantic(types.primitive(Primitive::Int));
+        let vacuum = MirType::semantic(types.primitive(Primitive::Void));
         let finite = generator(number, MirTerminatorKind::Return(None), Vec::new(), None);
         assert!(generator_can_be_materialized(&finite));
 

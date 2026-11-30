@@ -138,7 +138,7 @@ fn link_function_metadata_accepts_context_and_body_sources() {
         context_def,
         crate::MirFunctionSignature {
             params: vec![],
-            return_ty: crate::MirType::semantic(types.primitive(radix_types::Primitive::Vacuum)),
+            return_ty: crate::MirType::semantic(types.primitive(radix_types::Primitive::Void)),
             error_ty: None,
         },
     );

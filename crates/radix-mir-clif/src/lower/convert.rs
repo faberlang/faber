@@ -121,8 +121,8 @@ impl Num {
 /// Widths without an integer interval or with a lower bound outside `i64` are not represented.
 fn int_kind(table: &TypeTable, id: TypeId) -> Option<IntKind> {
     let (policy, width, range) = match resolve(table, id) {
-        Type::Primitive(Primitive::Numerus) => (IntPolicy::Trap, NumericWidth::I64, None),
-        Type::SizedNumeric(Primitive::Numerus, width) => (IntPolicy::Trap, *width, None),
+        Type::Primitive(Primitive::Int) => (IntPolicy::Trap, NumericWidth::I64, None),
+        Type::SizedNumeric(Primitive::Int, width) => (IntPolicy::Trap, *width, None),
         Type::ModularWord(width) => (IntPolicy::Wrap, *width, None),
         Type::SaturatingWord(width) => (IntPolicy::Saturate, *width, None),
         Type::RangedInt {
@@ -169,8 +169,8 @@ fn int_kind(table: &TypeTable, id: TypeId) -> Option<IntKind> {
 /// are not peeled into their payload category. No pair support or runtime hint is checked here.
 pub(super) fn num_of(table: &TypeTable, id: TypeId) -> Option<Num> {
     match resolve(table, id) {
-        Type::Primitive(Primitive::Instans) => return Some(Num::Ins(0)),
-        Type::SizedInstans(precision) => {
+        Type::Primitive(Primitive::Instant) => return Some(Num::Ins(0)),
+        Type::SizedInstant(precision) => {
             return Some(Num::Ins(match precision {
                 radix_types::InstansPrecision::Millis => 1,
                 radix_types::InstansPrecision::Micros => 2,
@@ -181,18 +181,18 @@ pub(super) fn num_of(table: &TypeTable, id: TypeId) -> Option<Num> {
     }
     if matches!(
         resolve(table, id),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::Inf)
             | Type::ModularWord(NumericWidth::Inf)
             | Type::SaturatingWord(NumericWidth::Inf)
     ) {
         return Some(Num::Inf);
     }
-    if matches!(resolve(table, id), Type::Primitive(Primitive::Nihil)) {
+    if matches!(resolve(table, id), Type::Primitive(Primitive::None)) {
         return Some(Num::Nil);
     }
     if matches!(
         resolve(table, id),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::D64)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
     ) {
         return Some(Num::Dec);
     }
@@ -200,10 +200,8 @@ pub(super) fn num_of(table: &TypeTable, id: TypeId) -> Option<Num> {
         return Some(Num::Int(kind));
     }
     match resolve(table, id) {
-        Type::Primitive(Primitive::Fractus) => Some(Num::Float(NumericWidth::F64)),
-        Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => {
-            Some(Num::Float(*width))
-        }
+        Type::Primitive(Primitive::Float) => Some(Num::Float(NumericWidth::F64)),
+        Type::SizedNumeric(Primitive::Float, width) if width.is_float() => Some(Num::Float(*width)),
         Type::PolicyFloat(policy, width) if width.is_float() => {
             Some(Num::PolicyFloat(*policy, *width))
         }
@@ -214,16 +212,16 @@ pub(super) fn num_of(table: &TypeTable, id: TypeId) -> Option<Num> {
             hi,
             hi_inclusive,
         } if width.is_float() => Some(Num::RangedFloat(*policy, *width, *lo, *hi, *hi_inclusive)),
-        Type::Primitive(Primitive::Bivalens) => Some(Num::Bool),
-        Type::Primitive(Primitive::Textus | Primitive::Ascii) => Some(Num::Text),
-        Type::Primitive(Primitive::Littera) => Some(Num::Char),
+        Type::Primitive(Primitive::Bool) => Some(Num::Bool),
+        Type::Primitive(Primitive::String | Primitive::Ascii) => Some(Num::Text),
+        Type::Primitive(Primitive::Char) => Some(Num::Char),
         Type::Primitive(Primitive::Regex) => Some(Num::Regex),
-        Type::Primitive(Primitive::Json | Primitive::Valor) => Some(Num::Dyn),
+        Type::Primitive(Primitive::Json | Primitive::Value) => Some(Num::Dyn),
         // An absent open-data value is the box's null.
         Type::Option(inner)
             if matches!(
                 resolve(table, *inner),
-                Type::Primitive(Primitive::Json | Primitive::Valor)
+                Type::Primitive(Primitive::Json | Primitive::Value)
             ) =>
         {
             Some(Num::Dyn)
@@ -391,7 +389,7 @@ pub(crate) fn optional_numeric_conversion(
     };
     if matches!(
         resolve(table, *inner),
-        Type::Option(_) | Type::Primitive(Primitive::Json | Primitive::Valor)
+        Type::Option(_) | Type::Primitive(Primitive::Json | Primitive::Value)
     ) {
         return None;
     }
@@ -405,7 +403,7 @@ pub(crate) fn wrapping_u64_to_u64(table: &TypeTable, source: TypeId, target: Typ
     matches!(resolve(table, source), Type::ModularWord(NumericWidth::U64))
         && matches!(
             resolve(table, target),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
         )
 }
 
@@ -518,7 +516,7 @@ fn list_element(table: &TypeTable, id: TypeId) -> Option<TypeId> {
         | Type::AsyncCursor(element, _)
         | Type::Queue(element)
         | Type::Stack(element) => Some(*element),
-        Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => byte_element(table),
+        Type::BoundedBytes { .. } | Type::Primitive(Primitive::Bytes) => byte_element(table),
         _ => None,
     }
 }
@@ -555,7 +553,7 @@ pub(crate) fn byte_element(table: &TypeTable) -> Option<TypeId> {
 fn is_byte_scalar(table: &TypeTable, element: TypeId) -> bool {
     matches!(
         resolve(table, element),
-        Type::Bits(BitsWidth::B8) | Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8)
+        Type::Bits(BitsWidth::B8) | Type::SizedNumeric(Primitive::Int, NumericWidth::U8)
     )
 }
 
@@ -568,7 +566,7 @@ fn same_type(table: &TypeTable, a: TypeId, b: TypeId) -> bool {
 /// pattern: only the element tag differs.
 fn bits_unsigned_pair(table: &TypeTable, a: TypeId, b: TypeId) -> bool {
     let pair = |bits: &Type, int: &Type| match (bits, int) {
-        (Type::Bits(width), Type::SizedNumeric(Primitive::Numerus, int_width)) => {
+        (Type::Bits(width), Type::SizedNumeric(Primitive::Int, int_width)) => {
             width.bits() < 64 && int_bits(*int_width) == width.bits() && !signed_width(*int_width)
         }
         _ => false,
@@ -609,7 +607,7 @@ fn int_cells_widen(table: &TypeTable, from: TypeId, to: TypeId) -> bool {
 /// unsigned is unrepresentable) and 4 and 8 byte floats.
 fn read_scalar(target: &Type) -> Option<Seq> {
     Some(match target {
-        Type::SizedNumeric(Primitive::Numerus, width) => match width {
+        Type::SizedNumeric(Primitive::Int, width) => match width {
             NumericWidth::I16 => Seq::ReadScalar {
                 bytes: 2,
                 signed: true,
@@ -637,12 +635,12 @@ fn read_scalar(target: &Type) -> Option<Seq> {
             },
             _ => return None,
         },
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Seq::ReadScalar {
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => Seq::ReadScalar {
             bytes: 4,
             signed: false,
             float: true,
         },
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => Seq::ReadScalar {
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => Seq::ReadScalar {
             bytes: 8,
             signed: false,
             float: true,
@@ -657,12 +655,12 @@ fn read_scalar(target: &Type) -> Option<Seq> {
 fn encode_scalar(from: TypeId, table: &TypeTable) -> Option<Seq> {
     let element = resolve(table, from);
     Some(match element {
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Seq::EncodeBytes {
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => Seq::EncodeBytes {
             bytes: 4,
             signed: false,
             float: true,
         },
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => Seq::EncodeBytes {
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => Seq::EncodeBytes {
             bytes: 8,
             signed: false,
             float: true,
@@ -698,16 +696,14 @@ pub(crate) fn tensor_bytes_conversion(
         return None;
     }
     let (bytes, float) = match resolve(table, *element) {
-        Type::Primitive(Primitive::Fractus)
-        | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => (8, true),
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => (4, true),
-        Type::Primitive(Primitive::Numerus)
-        | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64 | NumericWidth::U64) => {
-            (8, false)
-        }
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32 | NumericWidth::U32) => (4, false),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I16 | NumericWidth::U16) => (2, false),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::U8) => (1, false),
+        Type::Primitive(Primitive::Float)
+        | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => (8, true),
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => (4, true),
+        Type::Primitive(Primitive::Int)
+        | Type::SizedNumeric(Primitive::Int, NumericWidth::I64 | NumericWidth::U64) => (8, false),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I32 | NumericWidth::U32) => (4, false),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I16 | NumericWidth::U16) => (2, false),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I8 | NumericWidth::U8) => (1, false),
         _ => return None,
     };
     Some(TensorBytes {
@@ -746,9 +742,9 @@ pub(crate) fn bytes_tensor_conversion(
     // The small integer widths have no dense kind of their own: the bridge decodes them into
     // the widened `i64` backing under their own codes.
     let kind = match resolve(table, *element) {
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8) => abi::device::TENSOR_KIND_I8,
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I16) => abi::device::TENSOR_KIND_I16,
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16) => abi::device::TENSOR_KIND_U16,
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I8) => abi::device::TENSOR_KIND_I8,
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I16) => abi::device::TENSOR_KIND_I16,
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U16) => abi::device::TENSOR_KIND_U16,
         _ => super::dense_kind_code(table, *element)?,
     };
     (kind != abi::device::DENSE_KIND_BOOL).then_some(BytesTensor::Dense {
@@ -768,8 +764,8 @@ pub(crate) fn tensor_representation_conversion(
     target: TypeId,
 ) -> bool {
     match (resolve(table, source), resolve(table, target)) {
-        (Type::Tensor(from, from_shape), Type::Sparsa(to, to_shape))
-        | (Type::Sparsa(from, from_shape), Type::Tensor(to, to_shape)) => {
+        (Type::Tensor(from, from_shape), Type::Sparse(to, to_shape))
+        | (Type::Sparse(from, from_shape), Type::Tensor(to, to_shape)) => {
             table.equals(*from, *to) && table.index_equals(*from_shape, *to_shape)
         }
         _ => false,
@@ -838,10 +834,10 @@ pub(crate) fn tensor_identity_conversion(
     source: TypeId,
     target: TypeId,
 ) -> bool {
-    let (Type::Tensor(from, _) | Type::Sparsa(from, _)) = resolve(table, source) else {
+    let (Type::Tensor(from, _) | Type::Sparse(from, _)) = resolve(table, source) else {
         return false;
     };
-    let (Type::Tensor(to, _) | Type::Sparsa(to, _)) = resolve(table, target) else {
+    let (Type::Tensor(to, _) | Type::Sparse(to, _)) = resolve(table, target) else {
         return false;
     };
     resolve(table, *from) == resolve(table, *to)
@@ -864,15 +860,11 @@ pub(crate) fn numeric_tensor_retag(table: &TypeTable, source: TypeId, target: Ty
     else {
         return false;
     };
-    let unbounded = |element: &Type| {
-        matches!(
-            element,
-            Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-        )
-    };
+    let unbounded =
+        |element: &Type| matches!(element, Type::Primitive(Primitive::Int | Primitive::Float));
     let integer = |element: &Type| match element {
-        Type::Primitive(Primitive::Numerus) => true,
-        Type::SizedNumeric(Primitive::Numerus, width) => width.integer_range().is_some(),
+        Type::Primitive(Primitive::Int) => true,
+        Type::SizedNumeric(Primitive::Int, width) => width.integer_range().is_some(),
         _ => false,
     };
     let (from, to) = (resolve(table, *from), resolve(table, *to));
@@ -939,8 +931,8 @@ pub(crate) fn tensor_integer_store(
         return None;
     };
     let width = |element| match resolve(table, element) {
-        Type::Primitive(Primitive::Numerus) => Some(NumericWidth::I64),
-        Type::SizedNumeric(Primitive::Numerus, width) if width.integer_range().is_some() => {
+        Type::Primitive(Primitive::Int) => Some(NumericWidth::I64),
+        Type::SizedNumeric(Primitive::Int, width) if width.integer_range().is_some() => {
             Some(*width)
         }
         _ => None,
@@ -956,12 +948,8 @@ pub(crate) fn tensor_integer_store(
 /// the widened backing every other tensor operation uses.
 pub(crate) fn tensor_store_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
     match resolve(table, element) {
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8) => {
-            Some(abi::device::TENSOR_KIND_I8)
-        }
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I16) => {
-            Some(abi::device::TENSOR_KIND_I16)
-        }
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I8) => Some(abi::device::TENSOR_KIND_I8),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I16) => Some(abi::device::TENSOR_KIND_I16),
         _ => super::tensor_kind_code(table, element),
     }
 }
@@ -971,7 +959,7 @@ pub(crate) fn tensor_store_kind_code(table: &TypeTable, element: TypeId) -> Opti
 pub(crate) fn bytes_u64_read(table: &TypeTable, source: TypeId, target: TypeId) -> bool {
     matches!(
         resolve(table, target),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
     ) && list_element(table, source).is_some_and(|element| is_byte_scalar(table, element))
 }
 
@@ -997,7 +985,7 @@ pub(crate) fn u64_to_trapping_int(
 fn bits_cell(table: &TypeTable, id: TypeId) -> Option<(u32, i64)> {
     Some(match resolve(table, id) {
         Type::Bits(width) => (width.bits(), 0),
-        Type::SizedNumeric(Primitive::Numerus, width) => match width {
+        Type::SizedNumeric(Primitive::Int, width) => match width {
             NumericWidth::U8 => (8, 1),
             NumericWidth::U16 => (16, 1),
             NumericWidth::U32 => (32, 1),
@@ -1016,9 +1004,9 @@ fn bits_cell(table: &TypeTable, id: TypeId) -> Option<(u32, i64)> {
 /// one of these extras: a read of their cells would not give back the byte pattern.
 fn bits_target_cell(table: &TypeTable, id: TypeId) -> Option<(u32, i64)> {
     match resolve(table, id) {
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64) => Some((64, 1)),
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Some((32, 3)),
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => Some((64, 3)),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U64) => Some((64, 1)),
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => Some((32, 3)),
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => Some((64, 3)),
         _ => bits_cell(table, id),
     }
 }
@@ -1028,8 +1016,8 @@ fn bits_target_cell(table: &TypeTable, id: TypeId) -> Option<(u32, i64)> {
 /// would not give back the element pattern and it stays out of the regroup.
 fn source_cell(table: &TypeTable, id: TypeId) -> Option<(u32, i64)> {
     match resolve(table, id) {
-        Type::Primitive(Primitive::Fractus)
-        | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => Some((64, 3)),
+        Type::Primitive(Primitive::Float)
+        | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => Some((64, 3)),
         _ => bits_cell(table, id),
     }
 }
@@ -1074,15 +1062,15 @@ pub(crate) fn sequence_conversion(
         (
             Type::Array(_)
             | Type::BoundedArray { .. }
-            | Type::BoundedOcteti { .. }
-            | Type::Primitive(Primitive::Octeti),
+            | Type::BoundedBytes { .. }
+            | Type::Primitive(Primitive::Bytes),
             scalar,
         ) if list_element(table, source).is_some_and(|element| is_byte_scalar(table, element))
             && read_scalar(scalar).is_some() =>
         {
             read_scalar(scalar)
         }
-        (Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf), Type::Array(to))
+        (Type::SizedNumeric(Primitive::Int, NumericWidth::Inf), Type::Array(to))
             if matches!(resolve(table, *to), Type::Bits(BitsWidth::B8)) =>
         {
             Some(Seq::InfBytes)
@@ -1090,9 +1078,9 @@ pub(crate) fn sequence_conversion(
         (
             Type::Array(_)
             | Type::BoundedArray { .. }
-            | Type::BoundedOcteti { .. }
-            | Type::Primitive(Primitive::Octeti),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf),
+            | Type::BoundedBytes { .. }
+            | Type::Primitive(Primitive::Bytes),
+            Type::SizedNumeric(Primitive::Int, NumericWidth::Inf),
         ) if list_element(table, source).is_some_and(|element| is_byte_scalar(table, element)) => {
             Some(Seq::BytesInf)
         }
@@ -1107,14 +1095,14 @@ pub(crate) fn sequence_conversion(
         {
             encode_scalar(*from, table)
         }
-        (Type::SizedNumeric(kind, width), Type::BoundedOcteti { capacity }) => {
+        (Type::SizedNumeric(kind, width), Type::BoundedBytes { capacity }) => {
             let seq = match (kind, width) {
-                (Primitive::Numerus, NumericWidth::I8 | NumericWidth::U8) => (1, false),
-                (Primitive::Numerus, NumericWidth::I16 | NumericWidth::U16) => (2, false),
-                (Primitive::Numerus, NumericWidth::I32 | NumericWidth::U32) => (4, false),
-                (Primitive::Numerus, NumericWidth::I64 | NumericWidth::U64) => (8, false),
-                (Primitive::Fractus, NumericWidth::F32) => (4, true),
-                (Primitive::Fractus, NumericWidth::F64) => (8, true),
+                (Primitive::Int, NumericWidth::I8 | NumericWidth::U8) => (1, false),
+                (Primitive::Int, NumericWidth::I16 | NumericWidth::U16) => (2, false),
+                (Primitive::Int, NumericWidth::I32 | NumericWidth::U32) => (4, false),
+                (Primitive::Int, NumericWidth::I64 | NumericWidth::U64) => (8, false),
+                (Primitive::Float, NumericWidth::F32) => (4, true),
+                (Primitive::Float, NumericWidth::F64) => (8, true),
                 _ => return None,
             };
             (literal(capacity)? == u64::from(seq.0)).then_some(Seq::WriteScalar {
@@ -1123,8 +1111,8 @@ pub(crate) fn sequence_conversion(
             })
         }
         (
-            Type::Primitive(Primitive::Textus) | Type::BoundedTextus { .. },
-            Type::BoundedTextus { capacity },
+            Type::Primitive(Primitive::String) | Type::BoundedString { .. },
+            Type::BoundedString { capacity },
         )
         | (
             Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. },
@@ -1132,11 +1120,11 @@ pub(crate) fn sequence_conversion(
         ) => Some(Seq::BoundText {
             capacity: literal(capacity)?,
         }),
-        (Type::Primitive(Primitive::Textus), Type::Primitive(Primitive::Ascii)) => {
+        (Type::Primitive(Primitive::String), Type::Primitive(Primitive::Ascii)) => {
             Some(Seq::NarrowAscii)
         }
         (
-            Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _),
+            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _),
             Type::BoundedAscii { capacity },
         ) => match resolve(table, source) {
             Type::SizedNumeric(_, NumericWidth::U64) => None,
@@ -1144,8 +1132,8 @@ pub(crate) fn sequence_conversion(
                 capacity: literal(capacity)?,
             }),
         },
-        (Type::BoundedTextus { .. }, Type::Primitive(Primitive::Textus))
-        | (Type::BoundedAscii { .. }, Type::Primitive(Primitive::Textus | Primitive::Ascii)) => {
+        (Type::BoundedString { .. }, Type::Primitive(Primitive::String))
+        | (Type::BoundedAscii { .. }, Type::Primitive(Primitive::String | Primitive::Ascii)) => {
             Some(Seq::Release)
         }
         (Type::Array(from) | Type::BoundedArray { element: from, .. }, Type::Set(to))
@@ -1153,13 +1141,13 @@ pub(crate) fn sequence_conversion(
         {
             Some(Seq::ToSet)
         }
-        (Type::Primitive(Primitive::Textus | Primitive::Ascii), Type::Array(to)) => {
+        (Type::Primitive(Primitive::String | Primitive::Ascii), Type::Array(to)) => {
             match resolve(table, *to) {
                 Type::Bits(width) => Some(Seq::Encode(width.bits())),
                 _ => None,
             }
         }
-        (Type::Array(from), Type::Primitive(Primitive::Textus)) => match resolve(table, *from) {
+        (Type::Array(from), Type::Primitive(Primitive::String)) => match resolve(table, *from) {
             Type::Bits(width) => Some(Seq::Decode(width.bits())),
             _ => None,
         },
@@ -1204,7 +1192,7 @@ pub(crate) fn sequence_conversion(
             | Type::RangedArray { .. }
             | Type::Queue(_)
             | Type::Stack(_)
-            | Type::BoundedOcteti { .. },
+            | Type::BoundedBytes { .. },
             Type::Array(_) | Type::BoundedArray { .. } | Type::Queue(_) | Type::Stack(_),
         ) if rewidth(table, source, list_element(table, target)?).is_some() => {
             let plan = rewidth(table, source, list_element(table, target)?)?;
@@ -1235,7 +1223,7 @@ pub(crate) fn sequence_conversion(
                 Num::Float(NumericWidth::F32 | NumericWidth::F64) => true,
                 Num::Inf => matches!(
                     resolve(table, *from),
-                    Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf)
+                    Type::SizedNumeric(Primitive::Int, NumericWidth::Inf)
                 ),
                 _ => false,
             };
@@ -1253,7 +1241,7 @@ pub(crate) fn sequence_conversion(
                 Num::Inf
                     if matches!(
                         resolve(table, *to),
-                        Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf)
+                        Type::SizedNumeric(Primitive::Int, NumericWidth::Inf)
                     ) =>
                 {
                     (0, true, false)
@@ -1281,8 +1269,8 @@ pub(crate) fn sequence_conversion(
             | Type::AsyncCursor(_, _)
             | Type::Queue(_)
             | Type::Stack(_)
-            | Type::BoundedOcteti { .. }
-            | Type::Primitive(Primitive::Octeti),
+            | Type::BoundedBytes { .. }
+            | Type::Primitive(Primitive::Bytes),
         ) => sequence_copy(table, source, target_type),
         _ => None,
     }
@@ -1305,7 +1293,7 @@ fn sequence_copy(table: &TypeTable, source: TypeId, target_type: &Type) -> Optio
     };
     let from = list_element(table, source)?;
     let capacity = match target_type {
-        Type::BoundedArray { capacity, .. } | Type::BoundedOcteti { capacity } => {
+        Type::BoundedArray { capacity, .. } | Type::BoundedBytes { capacity } => {
             match table.get_index(*capacity) {
                 radix_types::IndexExpr::Literal(bound) => Some(*bound),
                 _ => return None,
@@ -1392,7 +1380,7 @@ pub(crate) fn dynamic_collection_kind(table: &TypeTable, target: TypeId) -> Opti
         Type::Map(key, value)
             if matches!(
                 resolve(table, *key),
-                Type::Primitive(Primitive::Textus | Primitive::Ascii)
+                Type::Primitive(Primitive::String | Primitive::Ascii)
             ) =>
         {
             *value
@@ -1400,12 +1388,13 @@ pub(crate) fn dynamic_collection_kind(table: &TypeTable, target: TypeId) -> Opti
         _ => return None,
     };
     Some(match resolve(table, element) {
-        Type::Primitive(Primitive::Numerus)
-        | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => 0,
-        Type::Primitive(Primitive::Fractus)
-        | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => 1,
-        Type::Primitive(Primitive::Bivalens) => 2,
-        Type::Primitive(Primitive::Textus | Primitive::Ascii) => 3,
+        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, NumericWidth::I64) => {
+            0
+        }
+        Type::Primitive(Primitive::Float)
+        | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => 1,
+        Type::Primitive(Primitive::Bool) => 2,
+        Type::Primitive(Primitive::String | Primitive::Ascii) => 3,
         _ => return None,
     })
 }
@@ -1422,17 +1411,17 @@ pub(crate) fn dynamic_collection_conversion(
             Type::Array(from) | Type::BoundedArray { element: from, .. },
             Type::BoundedArray { .. },
         ) => {
-            matches!(resolve(table, *from), Type::Primitive(Primitive::Valor))
+            matches!(resolve(table, *from), Type::Primitive(Primitive::Value))
         }
         (Type::Map(source_key, from), Type::Map(target_key, _)) => {
-            matches!(resolve(table, *from), Type::Primitive(Primitive::Valor))
+            matches!(resolve(table, *from), Type::Primitive(Primitive::Value))
                 && matches!(
                     resolve(table, *source_key),
-                    Type::Primitive(Primitive::Textus | Primitive::Ascii)
+                    Type::Primitive(Primitive::String | Primitive::Ascii)
                 )
                 && matches!(
                     resolve(table, *target_key),
-                    Type::Primitive(Primitive::Textus | Primitive::Ascii)
+                    Type::Primitive(Primitive::String | Primitive::Ascii)
                 )
         }
         _ => false,
@@ -1465,7 +1454,7 @@ impl FunctionLower<'_, '_> {
         };
         let dynamic = matches!(
             resolve(self.state.input.types, *inner),
-            Type::Primitive(Primitive::Json | Primitive::Valor)
+            Type::Primitive(Primitive::Json | Primitive::Value)
         );
         let payload = if dynamic {
             boxed
@@ -1602,8 +1591,8 @@ impl FunctionLower<'_, '_> {
             Type::ModularWord(NumericWidth::U64)
         ) && matches!(
             resolve(table, conversion.target_ty.semantic_id()),
-            Type::Primitive(Primitive::Fractus)
-                | Type::SizedNumeric(Primitive::Fractus, _)
+            Type::Primitive(Primitive::Float)
+                | Type::SizedNumeric(Primitive::Float, _)
                 | Type::PolicyFloat(_, _)
                 | Type::RangedFloat { .. }
         ) {
@@ -1611,10 +1600,10 @@ impl FunctionLower<'_, '_> {
         }
         if matches!(
             resolve(table, conversion.target_ty.semantic_id()),
-            Type::BoundedOcteti { .. }
+            Type::BoundedBytes { .. }
         ) && matches!(
             resolve(table, conversion.source_ty.semantic_id()),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
         ) {
             return Ok(self.builder.ins().ireduce(types::I64, value));
         }
@@ -1908,7 +1897,7 @@ impl FunctionLower<'_, '_> {
                     .ok_or_else(|| Decline::new("copy result"))?;
                 let bounded_bytes_failure = matches!(
                     resolve(self.state.input.types, conversion.target_ty.semantic_id()),
-                    Type::BoundedOcteti { .. }
+                    Type::BoundedBytes { .. }
                 ) && matches!(
                     resolve(
                         self.state.input.types,
@@ -2309,7 +2298,7 @@ impl FunctionLower<'_, '_> {
             Type::Map(_, value) | Type::Ledger(_, value)
                 if matches!(
                     resolve(self.state.input.types, *value),
-                    Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _)
+                    Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _)
                 ) =>
             {
                 1
@@ -2548,7 +2537,7 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("open list target"));
         };
         let list = match resolve(self.state.input.types, *element) {
-            Type::Primitive(Primitive::Valor) => self
+            Type::Primitive(Primitive::Value) => self
                 .call_runtime(&abi::DYN_LIST, &[value])?
                 .ok_or_else(|| Decline::new("open list result"))?,
             Type::Bits(BitsWidth::B8) => self
@@ -2796,7 +2785,7 @@ impl FunctionLower<'_, '_> {
         let def = self.struct_def(conversion.target_ty)?;
         let source_is_valor = matches!(
             resolve(self.state.input.types, conversion.source_ty.semantic_id()),
-            Type::Primitive(Primitive::Valor)
+            Type::Primitive(Primitive::Value)
         );
         let root_name = self
             .state
@@ -3030,7 +3019,7 @@ impl FunctionLower<'_, '_> {
         // has no natural default, and malformed or non-text payloads fail the containing record.
         if matches!(
             resolve(self.state.input.types, field_ty),
-            Type::Primitive(Primitive::Instans) | Type::SizedInstans(_)
+            Type::Primitive(Primitive::Instant) | Type::SizedInstant(_)
         ) {
             let text_tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
             let (present, bits) = payload(self, text_tag)?;
@@ -3038,9 +3027,9 @@ impl FunctionLower<'_, '_> {
             let empty_bits = self.element_bits_unpinned(empty, Rep::Text);
             let text = self.builder.ins().select(present, bits, empty_bits);
             let precision = match resolve(self.state.input.types, field_ty) {
-                Type::SizedInstans(radix_types::InstansPrecision::Millis) => 1,
-                Type::SizedInstans(radix_types::InstansPrecision::Micros) => 2,
-                Type::SizedInstans(radix_types::InstansPrecision::Nanos) => 3,
+                Type::SizedInstant(radix_types::InstansPrecision::Millis) => 1,
+                Type::SizedInstant(radix_types::InstansPrecision::Micros) => 2,
+                Type::SizedInstant(radix_types::InstansPrecision::Nanos) => 3,
                 _ => 0,
             };
             let precision = self.builder.ins().iconst(types::I32, precision);
@@ -3056,13 +3045,13 @@ impl FunctionLower<'_, '_> {
             return Ok((instant, tag, failed));
         }
         match resolve(self.state.input.types, field_ty) {
-            Type::Primitive(Primitive::Numerus)
-            | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => {
+            Type::Primitive(Primitive::Int)
+            | Type::SizedNumeric(Primitive::Int, NumericWidth::I64) => {
                 let (present, bits) = payload(self, int_tag)?;
                 let failure = scalar_failure(self, present);
                 Ok((bits, int_tag, failure))
             }
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32 | NumericWidth::I16) => {
+            Type::SizedNumeric(Primitive::Int, NumericWidth::I32 | NumericWidth::I16) => {
                 let (present, bits) = payload(self, int_tag)?;
                 let (low, high) = match resolve(self.state.input.types, field_ty) {
                     Type::SizedNumeric(_, NumericWidth::I32) => {
@@ -3085,7 +3074,7 @@ impl FunctionLower<'_, '_> {
                 };
                 Ok((bits, int_tag, failure))
             }
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8 | NumericWidth::U16) => {
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U8 | NumericWidth::U16) => {
                 let (present, bits) = payload(self, int_tag)?;
                 let high = match resolve(self.state.input.types, field_ty) {
                     Type::SizedNumeric(_, NumericWidth::U8) => 255_i64,
@@ -3106,8 +3095,8 @@ impl FunctionLower<'_, '_> {
                 };
                 Ok((bits, int_tag, failure))
             }
-            Type::Primitive(Primitive::Fractus)
-            | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32 | NumericWidth::F64) => {
+            Type::Primitive(Primitive::Float)
+            | Type::SizedNumeric(Primitive::Float, NumericWidth::F32 | NumericWidth::F64) => {
                 let (int_present, int_bits) = payload(self, int_tag)?;
                 let float_tag = self.builder.ins().iconst(types::I32, abi::TAG_FLOAT);
                 let (float_present, float_bits) = payload(self, float_tag)?;
@@ -3122,14 +3111,14 @@ impl FunctionLower<'_, '_> {
                 let failure = scalar_failure(self, any_present);
                 Ok((bits, float_tag, failure))
             }
-            Type::Primitive(Primitive::Bivalens) => {
+            Type::Primitive(Primitive::Bool) => {
                 let bool_tag = self.builder.ins().iconst(types::I32, abi::TAG_BOOL);
                 let (present, bits) = payload(self, bool_tag)?;
                 let failure = scalar_failure(self, present);
                 let tag = self.builder.ins().iconst(types::I32, abi::TAG_BOOL);
                 Ok((bits, tag, failure))
             }
-            Type::Primitive(Primitive::Textus) => {
+            Type::Primitive(Primitive::String) => {
                 let text_tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
                 let (present, bits) = payload(self, text_tag)?;
                 // A missing text takes an empty default under the valor policy.
@@ -3172,7 +3161,7 @@ impl FunctionLower<'_, '_> {
                 }
                 Ok((bits, text_tag, failure))
             }
-            Type::Primitive(Primitive::Littera) => {
+            Type::Primitive(Primitive::Char) => {
                 let text_tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
                 let (present, payload_bits) = payload(self, text_tag)?;
                 let empty = self.text_literal(b"")?;
@@ -3290,7 +3279,7 @@ impl FunctionLower<'_, '_> {
                 };
                 if !matches!(
                     resolve(self.state.input.types, *key),
-                    Type::Primitive(Primitive::Textus | Primitive::Ascii)
+                    Type::Primitive(Primitive::String | Primitive::Ascii)
                 ) {
                     return Err(crate::lower::decline_not_yet!(
                         "struct_json_map_key_kind",
@@ -3346,13 +3335,13 @@ impl FunctionLower<'_, '_> {
                 .copied()
                 .ok_or_else(|| Decline::new("struct json record field type"))?;
             let kind = match resolve(self.state.input.types, field_ty.semantic_id()) {
-                Type::Primitive(Primitive::Numerus)
-                | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => 'i',
-                Type::Primitive(Primitive::Fractus)
-                | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => 'd',
-                Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => 'f',
-                Type::Primitive(Primitive::Bivalens) => 'b',
-                Type::Primitive(Primitive::Textus | Primitive::Ascii) => 's',
+                Type::Primitive(Primitive::Int)
+                | Type::SizedNumeric(Primitive::Int, NumericWidth::I64) => 'i',
+                Type::Primitive(Primitive::Float)
+                | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => 'd',
+                Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => 'f',
+                Type::Primitive(Primitive::Bool) => 'b',
+                Type::Primitive(Primitive::String | Primitive::Ascii) => 's',
                 _ => {
                     return Err(crate::lower::decline_not_yet!(
                         "struct_json_record_field_kind",
@@ -3391,12 +3380,12 @@ impl FunctionLower<'_, '_> {
     /// The element kind for the scalar families supported by dynamic-list materialization.
     fn scalar_element_kind(&self, element: TypeId) -> Option<i64> {
         match resolve(self.state.input.types, element) {
-            Type::Primitive(Primitive::Numerus)
-            | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => Some(0),
-            Type::Primitive(Primitive::Fractus)
-            | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => Some(1),
-            Type::Primitive(Primitive::Bivalens) => Some(2),
-            Type::Primitive(Primitive::Textus | Primitive::Ascii) => Some(3),
+            Type::Primitive(Primitive::Int)
+            | Type::SizedNumeric(Primitive::Int, NumericWidth::I64) => Some(0),
+            Type::Primitive(Primitive::Float)
+            | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => Some(1),
+            Type::Primitive(Primitive::Bool) => Some(2),
+            Type::Primitive(Primitive::String | Primitive::Ascii) => Some(3),
             Type::Array(_) | Type::BoundedArray { .. } | Type::Struct(_) => Some(4),
             _ => None,
         }
@@ -3633,7 +3622,7 @@ impl FunctionLower<'_, '_> {
             let radix = self.builder.ins().iconst(types::I32, radix);
             let inf = matches!(
                 resolve(self.state.input.types, conversion.source_ty.semantic_id()),
-                Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf)
+                Type::SizedNumeric(Primitive::Int, NumericWidth::Inf)
             );
             // EDGE: every non-inf source rides the signed `i64` carrier (`u64` has no pack
             // plan; its high bit would otherwise read as a sign), so one signed compare
@@ -4361,8 +4350,8 @@ impl FunctionLower<'_, '_> {
                     failed,
                     Failure::conversion(
                         "OutOfRange",
-                        primitive_site_name(Primitive::Textus)?,
-                        primitive_site_name(Primitive::Numerus)?,
+                        primitive_site_name(Primitive::String)?,
+                        primitive_site_name(Primitive::Int)?,
                     ),
                 )),
             )
@@ -4925,8 +4914,8 @@ impl FunctionLower<'_, '_> {
                 failed,
                 Failure::conversion(
                     "OutOfRange",
-                    primitive_site_name(Primitive::Fractus)?,
-                    primitive_site_name(Primitive::Numerus)?,
+                    primitive_site_name(Primitive::Float)?,
+                    primitive_site_name(Primitive::Int)?,
                 ),
             )),
         ))
@@ -5236,35 +5225,35 @@ pub(crate) fn member_tests(table: &TypeTable, target: TypeId) -> Option<Vec<Memb
         }
         // An unbounded integer is an integer inside `i64` (the plain tag) or
         // one beyond it (the inf tag): `est inf` holds for every integer.
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf) => {
+        Type::SizedNumeric(Primitive::Int, NumericWidth::Inf) => {
             return Some(vec![
                 MemberTest::Tag(abi::TAG_INT),
                 MemberTest::Tag(abi::TAG_INF),
             ]);
         }
         // A decimal has its own payload and no open-data box.
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::D64) => {
+        Type::SizedNumeric(Primitive::Int, NumericWidth::D64) => {
             return None;
         }
-        Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
+        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => {
             MemberTest::Tag(abi::TAG_INT)
         }
-        Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
+        Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => {
             MemberTest::Tag(abi::TAG_FLOAT)
         }
-        Type::Primitive(Primitive::Bivalens) => MemberTest::Tag(abi::TAG_BOOL),
+        Type::Primitive(Primitive::Bool) => MemberTest::Tag(abi::TAG_BOOL),
         // An instant boxes with `TAG_INS` whatever its precision, matching the interpreter's
         // membership test, which accepts any instant value for either target spelling.
-        Type::Primitive(Primitive::Instans) | Type::SizedInstans(_) => {
+        Type::Primitive(Primitive::Instant) | Type::SizedInstant(_) => {
             MemberTest::Tag(abi::TAG_INS)
         }
-        Type::Primitive(Primitive::Textus | Primitive::Ascii) => MemberTest::Tag(abi::TAG_TEXT),
+        Type::Primitive(Primitive::String | Primitive::Ascii) => MemberTest::Tag(abi::TAG_TEXT),
         Type::Array(_) | Type::BoundedArray { .. } => MemberTest::Tag(abi::TAG_LIST),
         Type::Map(..) => MemberTest::Tag(abi::TAG_MAP),
         Type::Struct(def) => MemberTest::Struct(*def),
         Type::Record(_) => MemberTest::Record,
         Type::Tensor(..) => MemberTest::Tag(abi::TAG_TENSOR),
-        Type::Primitive(Primitive::Nihil) => MemberTest::Nil,
+        Type::Primitive(Primitive::None) => MemberTest::Nil,
         _ => return None,
     }])
 }
@@ -5480,10 +5469,10 @@ fn list_words_literal_count(table: &TypeTable, ty: TypeId) -> Option<u64> {
 fn classify_words_scalar32(table: &TypeTable, ty: TypeId) -> Option<WordsScalar32> {
     let (_, peeled) = table.peel_access_marker(ty);
     match resolve(table, peeled) {
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32) => Some(WordsScalar32::I32),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32) => Some(WordsScalar32::U32),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I32) => Some(WordsScalar32::I32),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U32) => Some(WordsScalar32::U32),
         Type::Bits(BitsWidth::B32) => Some(WordsScalar32::B32),
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Some(WordsScalar32::F32),
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => Some(WordsScalar32::F32),
         _ => None,
     }
 }
@@ -5491,10 +5480,10 @@ fn classify_words_scalar32(table: &TypeTable, ty: TypeId) -> Option<WordsScalar3
 fn classify_words_scalar64(table: &TypeTable, ty: TypeId) -> Option<WordsScalar64> {
     let (_, peeled) = table.peel_access_marker(ty);
     match resolve(table, peeled) {
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => Some(WordsScalar64::I64),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64) => Some(WordsScalar64::U64),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I64) => Some(WordsScalar64::I64),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U64) => Some(WordsScalar64::U64),
         Type::Bits(BitsWidth::B64) => Some(WordsScalar64::B64),
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => Some(WordsScalar64::F64),
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => Some(WordsScalar64::F64),
         _ => None,
     }
 }
@@ -5512,7 +5501,7 @@ fn is_b32_list(table: &TypeTable, ty: TypeId) -> bool {
 fn is_b8_list(table: &TypeTable, ty: TypeId) -> bool {
     let (_, peeled) = table.peel_access_marker(ty);
     match resolve(table, peeled) {
-        Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => true,
+        Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => true,
         Type::Array(elem) | Type::BoundedArray { element: elem, .. } => {
             matches!(resolve(table, *elem), Type::Bits(BitsWidth::B8))
         }
@@ -5591,7 +5580,7 @@ pub(crate) fn words_conversion_plan(
             return Some(WordsPlan::B8ListToWords(n));
         }
         let (_, peeled) = table.peel_access_marker(source);
-        if matches!(resolve(table, peeled), Type::Primitive(Primitive::Textus)) {
+        if matches!(resolve(table, peeled), Type::Primitive(Primitive::String)) {
             return Some(WordsPlan::TextToWordsHex(n));
         }
     }

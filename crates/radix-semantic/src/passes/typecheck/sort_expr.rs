@@ -87,7 +87,7 @@ pub(super) fn check_sort_expr(
         | Type::RangedArray { element, .. } => SortSource::Array(*element),
         Type::Set(element) => SortSource::Set(*element),
         Type::Map(key, value) | Type::Ledger(key, value) => SortSource::Map(*key, *value),
-        Type::Tensor(..) | Type::Matrix(..) | Type::Sparsa(..) => SortSource::Tensor,
+        Type::Tensor(..) | Type::Matrix(..) | Type::Sparse(..) => SortSource::Tensor,
         _ => SortSource::Other,
     };
     let element = match (kind, source_mode) {

@@ -121,7 +121,7 @@ fn imported_point_interface() -> crate::file_interface::FileInterface {
     };
     let field = |name: &str, modifier| InterfaceStructField {
         name: name.to_owned(),
-        ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+        ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
         optional: false,
         required: true,
         default: None,

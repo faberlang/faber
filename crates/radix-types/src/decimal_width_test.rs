@@ -8,26 +8,26 @@ use crate::{NumericWidth, Primitive, WidthError};
 fn d_markers_parse_on_integer_only() {
     // `d32` was removed (D11.7): a dedicated error, never a width.
     assert_eq!(
-        NumericWidth::from_marker("d32", Primitive::Numerus),
+        NumericWidth::from_marker("d32", Primitive::Int),
         Err(WidthError::RemovedDecimal)
     );
     assert_eq!(
-        NumericWidth::from_marker("d64", Primitive::Numerus),
+        NumericWidth::from_marker("d64", Primitive::Int),
         Ok(NumericWidth::D64)
     );
     // d-markers reject on float (the mirror of FloatOnNumerus).
     assert_eq!(
-        NumericWidth::from_marker("d32", Primitive::Fractus),
+        NumericWidth::from_marker("d32", Primitive::Float),
         Err(WidthError::UnrecognizedMarker)
     );
     assert_eq!(
-        NumericWidth::from_marker("d64", Primitive::Fractus),
+        NumericWidth::from_marker("d64", Primitive::Float),
         Err(WidthError::UnrecognizedMarker)
     );
     // f-markers still reject on integer (surgical relaxation only).
     assert_eq!(
-        NumericWidth::from_marker("f32", Primitive::Numerus),
-        Err(WidthError::FloatOnNumerus)
+        NumericWidth::from_marker("f32", Primitive::Int),
+        Err(WidthError::FloatOnInt)
     );
 }
 
@@ -80,8 +80,8 @@ fn decimal_text_to_scaled_is_exact() {
 fn decimal_widths_reject_as_index_scalars() {
     use crate::{TypeTable, is_decimal_index_scalar, is_integer_index_scalar};
     let mut types = TypeTable::new();
-    let d64 = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
-    let i32 = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let d64 = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+    let i32 = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     assert!(!is_integer_index_scalar(&types, d64));
     assert!(is_integer_index_scalar(&types, i32));
     assert!(is_decimal_index_scalar(&types, d64));
@@ -92,9 +92,9 @@ fn decimal_widths_reject_as_index_scalars() {
 fn tensor_media_width_rejects_decimal_elements() {
     use crate::{TypeTable, tensor_media_width};
     let mut types = TypeTable::new();
-    let d64 = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
-    let i32 = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let d64 = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+    let i32 = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     assert_eq!(tensor_media_width(&types, d64), None);
     assert_eq!(tensor_media_width(&types, i32), Some(NumericWidth::F64));
     assert_eq!(tensor_media_width(&types, f32), Some(NumericWidth::F32));

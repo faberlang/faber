@@ -41,7 +41,7 @@ fn shape_error_interface() -> FileInterface {
     let mut interface = FileInterface::new();
     let message = InterfaceStructField {
         name: "message".to_owned(),
-        ty: InterfaceTypeSnapshot::Primitive(Primitive::Textus),
+        ty: InterfaceTypeSnapshot::Primitive(Primitive::String),
         optional: false,
         required: true,
         default: None,
@@ -66,7 +66,7 @@ fn shape_error_interface() -> FileInterface {
                     fields: vec![
                         InterfaceStructField {
                             name: "expected".to_owned(),
-                            ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                            ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
                             optional: false,
                             required: true,
                             default: None,
@@ -75,7 +75,7 @@ fn shape_error_interface() -> FileInterface {
                         },
                         InterfaceStructField {
                             name: "actual".to_owned(),
-                            ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                            ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
                             optional: false,
                             required: true,
                             default: None,

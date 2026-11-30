@@ -91,9 +91,9 @@ fn fixture(
     build: impl FnOnce(MirType, MirType) -> Vec<MirStatement>,
 ) -> Fixture {
     let mut types = TypeTable::new();
-    let float = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let int = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let float = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let int = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
     let extents: Vec<_> = dims
         .iter()
         .map(|dim| types.intern_index(IndexExpr::Literal(*dim)))
@@ -669,7 +669,7 @@ fn prepared_setup_is_far_cheaper_than_rebuilding_a_runner() {
 #[test]
 fn a_whole_call_returns_the_kernel_value() {
     let types = TypeTable::new();
-    let int = MirType::semantic(types.primitive(Primitive::Numerus));
+    let int = MirType::semantic(types.primitive(Primitive::Int));
     let function = MirFunction {
         id: MirFunctionId(0),
         source: None,
@@ -735,8 +735,8 @@ fn a_whole_call_returns_the_kernel_value() {
 /// returns, or throws the constant text `boom` when `throws`.
 fn rebinding_fixture(throws: bool) -> Fixture {
     let types = TypeTable::new();
-    let int = MirType::semantic(types.primitive(Primitive::Numerus));
-    let text = MirType::semantic(types.primitive(Primitive::Textus));
+    let int = MirType::semantic(types.primitive(Primitive::Int));
+    let text = MirType::semantic(types.primitive(Primitive::String));
     let mut interner = Interner::new();
     let boom = interner.intern("boom");
     let terminator = if throws {
@@ -777,7 +777,7 @@ fn rebinding_fixture(throws: bool) -> Fixture {
             },
             span: span(),
         }],
-        return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+        return_ty: MirType::semantic(types.primitive(Primitive::Void)),
         error_ty: throws.then_some(text),
         is_async: false,
         is_generator: false,

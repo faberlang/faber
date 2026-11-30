@@ -8,14 +8,14 @@ use super::*;
 /// six concrete `[4, 4]` tensors are passed to a generic `[N, N]` signature,
 /// and the concrete destination is checked against the same symbolic return.
 fn mlp_shape_mismatch_program(types: &mut TypeTable) -> MirProgram {
-    let element = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let element = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let n = types.intern_index(IndexExpr::Param(Symbol(900)));
     let symbolic_shape = types.intern_index(IndexExpr::Tuple(vec![n, n]));
     let expected = MirType::semantic(types.tensor_with_shape(element, symbolic_shape));
     let four = types.intern_index(IndexExpr::Literal(4));
     let actual_shape = types.intern_index(IndexExpr::Tuple(vec![four, four]));
     let actual = MirType::semantic(types.tensor_with_shape(element, actual_shape));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     // `callee`/`caller` are the standard domain pair; the similarity is deliberate.
     #[allow(clippy::similar_names)]
@@ -120,7 +120,7 @@ fn mlp_shape_try_call_program(types: &mut TypeTable) -> MirProgram {
     else {
         panic!("shape fixture statement is not a call");
     };
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     program.functions[1].error_ty = Some(vacuum);
     program.functions[0].locals.push(MirLocal {
         id: MirLocalId(7),
@@ -185,7 +185,7 @@ fn mlp_shape_witness_binds_through_try_call_args_and_destination() {
 fn mlp_shape_wrong_shape_call_preserves_argument_mismatch() {
     let mut types = TypeTable::new();
     let mut program = mlp_shape_mismatch_program(&mut types);
-    let element = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let element = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let eight = types.intern_index(IndexExpr::Literal(8));
     let wrong_shape = types.intern_index(IndexExpr::Tuple(vec![eight, eight]));
     let wrong = MirType::semantic(types.tensor_with_shape(element, wrong_shape));
@@ -211,7 +211,7 @@ fn mlp_shape_wrong_shape_call_preserves_argument_mismatch() {
 fn mlp_shape_destination_mismatch_preserves_structured_issue() {
     let mut types = TypeTable::new();
     let mut program = mlp_shape_mismatch_program(&mut types);
-    let element = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let element = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let eight = types.intern_index(IndexExpr::Literal(8));
     let wrong_shape = types.intern_index(IndexExpr::Tuple(vec![eight, eight]));
     program.functions[0].locals[6].ty =
@@ -231,7 +231,7 @@ fn runtime_shape_call_program(
     second_static_extent: Option<u64>,
     try_call: bool,
 ) -> MirProgram {
-    let element = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let element = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let formal_extent =
         types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
             parameter: 0,
@@ -252,8 +252,8 @@ fn runtime_shape_call_program(
     let formal = shape(types, formal_extent, static_two);
     let first = shape(types, actual_first, static_two);
     let second = shape(types, actual_second, second_extent);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let text = MirType::semantic(types.primitive(Primitive::Textus));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+    let text = MirType::semantic(types.primitive(Primitive::String));
     let args = vec![
         MirOperand::Place(MirPlace {
             base: MirPlaceBase::Local(MirLocalId(0)),
@@ -748,7 +748,7 @@ fn expression_axis_destination_program(
     types: &mut TypeTable,
     destination_axis: IndexExpr,
 ) -> MirProgram {
-    let element = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let element = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let three = types.intern_index(IndexExpr::Literal(3));
     let destination_axis = types.intern_index(destination_axis);
     let concrete = MirType::semantic(types.tensor_with_shape(element, three));
@@ -788,7 +788,7 @@ fn expression_axis_destination_program(
         shader_stage: None,
         span: Span::default(),
     };
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let caller = function(
         0,
         Vec::new(),

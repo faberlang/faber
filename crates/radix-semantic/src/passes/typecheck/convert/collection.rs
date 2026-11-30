@@ -28,7 +28,7 @@ impl TypeChecker<'_> {
 
         let Some((from_elem, from_shape, to_elem, to_shape)) = sparse_tensor_pair(source, target)
         else {
-            if matches!(source, Type::Sparsa(_, _)) || matches!(target, Type::Sparsa(_, _)) {
+            if matches!(source, Type::Sparse(_, _)) || matches!(target, Type::Sparse(_, _)) {
                 self.invalid_conversion(ISSUE_SPARSA_COLLECTION_UNSUPPORTED, span);
                 return Some(self.error_type);
             }
@@ -228,8 +228,8 @@ impl TypeChecker<'_> {
     fn is_tensor_scalar_extract_target(ty: &Type) -> bool {
         matches!(
             ty,
-            Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-                | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+            Type::Primitive(Primitive::Int | Primitive::Float)
+                | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
         )
     }
 
@@ -591,7 +591,7 @@ impl TypeChecker<'_> {
         if static_float_magnitude(expr).is_some() {
             return matches!(
                 self.types.get(target_elem),
-                Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _)
+                Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _)
             );
         }
         expr.ty.is_some_and(|ty| {
@@ -667,7 +667,7 @@ impl TypeChecker<'_> {
                 key: None,
                 value: None,
             }),
-            Type::Promissum(elem) | Type::PromissumFailable(elem, _) => {
+            Type::Promise(elem) | Type::PromiseFailable(elem, _) => {
                 Some(CollectionConversionShape {
                     family: CollectionConversionFamily::Promissum,
                     elem: Some(*elem),

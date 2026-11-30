@@ -55,7 +55,7 @@ fn reduction_node_round_trips_through_fhir_validation() {
 
     let mut artifact = stub_artifact();
     let types = TypeTable::new();
-    let number_type = types.primitive(Primitive::Numerus);
+    let number_type = types.primitive(Primitive::Int);
     artifact.types = types.snapshot();
 
     let expression = HirExpression {
@@ -433,7 +433,7 @@ fn reduction_prelude_witness_covers_round_trips_and_malformed_wire() {
     fn base_artifact(with_prelude: bool) -> HirArtifact {
         let mut artifact = stub_artifact();
         let types = TypeTable::new();
-        let number_type = types.primitive(Primitive::Numerus);
+        let number_type = types.primitive(Primitive::Int);
         artifact.types = types.snapshot();
         let prelude = if with_prelude {
             vec![HirStatement {

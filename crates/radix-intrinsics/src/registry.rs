@@ -240,31 +240,31 @@ intrinsic_ids! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IntrinsicReceiver {
     /// Character receiver family, reserved for scalar classification methods.
-    Littera,
+    Char,
     /// List methods, also shared by byte buffers; capacity and length ranges stay in the type.
-    Lista,
+    List,
     /// Map methods parameterized by key and value types; callers adapt ledger receivers here.
-    Tabula,
+    Map,
     /// Set methods parameterized by the element type.
-    Copia,
+    Set,
     /// Text methods, also used after the ASCII family for bounded ASCII receivers.
-    Textus,
+    String,
     /// ASCII cursor methods; bare ASCII uses only this family, not the text family.
     Ascii,
     /// Shared integer/float methods; float and modular-word restrictions are checked elsewhere.
     Numeric,
     /// Float-specific rounding and scalar math, tried before the shared numeric family.
-    Fractus,
+    Float,
     /// Tensor methods whose element/shape legality is established during semantic analysis.
     Tensor,
     /// Fixed-shape, rank-two register values; numeric element and shape rules are separate.
     Matrix,
     /// Sparse tensor methods; semantic analysis requires numeric elements.
-    Sparsa,
+    Sparse,
     /// Fixed-length register vectors; element and lane constraints are checked by consumers.
     Vector,
     /// Numeric interval queries and algebra; stride restrictions are not encoded here.
-    Intervallum,
+    Range,
     /// Atomic-cell operations; payload and storage support are not implied by this tag.
     Atomic,
     /// FIFO queue methods for plain and capacity-bounded receivers.
@@ -293,13 +293,13 @@ pub enum IntrinsicParamKind {
     /// Map value type `V`; requires keyed receiver context.
     Value,
     /// A `numerus` index/count/axis slot; bounds and marker rules are checked separately.
-    NumerusIndex,
+    IntIndex,
     /// A text value, independent of the receiver element type.
-    Textus,
+    String,
     /// Regex replacement: text, or a syntactic one-argument match-to-text closure.
     /// The checker selects callback typing from the argument expression; this is not an
     /// ordinary union of text and function types.
-    TextusOrReplacer,
+    StringOrReplacer,
     /// A set of the receiver element type, for set algebra and subset tests.
     SetInner,
     /// A one-argument element-to-boolean callback for filtering, testing, or searching.
@@ -314,7 +314,7 @@ pub enum IntrinsicParamKind {
     /// A numeric list used for shape, offset, or coordinate arguments.
     /// Tensor-family checking admits integer element widths structurally; rank, bounds, and
     /// allowed shape holes depend on the method rather than this recipe alone.
-    NumerusArray,
+    IntArray,
     /// A list of the receiver element type, used for flat tensor data and list extension.
     ElementArray,
     /// A rank-one `u32` tensor of row IDs for `gather`, with an inferred extent `n`.
@@ -352,13 +352,13 @@ pub enum IntrinsicParamKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntrinsicReturnKind {
     /// No value result (`vacuum`); the mutation classifier treats this as an in-place method.
-    Vacuum,
+    Void,
     /// A boolean predicate result.
     Bool,
     /// A bare `numerus` result, commonly a length, count, rank, or match offset.
-    Numerus,
+    Int,
     /// A text result, not the receiver element type.
-    Textus,
+    String,
     /// The receiver element or atomic payload type; sparse reads use zero for absent entries.
     Inner,
     /// The map value type `V`, used for the checked `tabula.apud` read.
@@ -394,14 +394,14 @@ pub enum IntrinsicReturnKind {
     /// A numeric extremum index, or `nihil` for an empty source; never a `-1` sentinel.
     /// Semantic analysis requires numeric elements. Tie and floating-point selection behavior
     /// belong to the `MirCollectionOp` extrema operations, not to this type recipe.
-    OptionNumerus,
+    OptionInt,
     /// A bare `numerus` result for float rounding; the input float width is not preserved.
-    NumerusFromFractus,
+    IntFromFloat,
     /// Float mean result: `fractus<f64>` for integer elements, matching width for floats.
     /// Unsupported elements/widths are rejected by the checker rather than using integer division.
-    FractusFromElement,
+    FloatFromElement,
     /// A dense tensor retaining the sparse receiver element type and shape.
-    DenseFromSparsa,
+    DenseFromSparse,
     /// A tensor retaining the element type with gather-derived shape `[n, last extent]`.
     /// The result initially has a fresh shape hole; tensor constraints relate `n` to the
     /// rank-one ID tensor. This recipe alone does not validate row indices or dimensions.
@@ -417,18 +417,18 @@ pub enum IntrinsicReturnKind {
     /// source yields an empty list.
     ReducerArray,
     /// A list of text segments, as for text or regex splitting.
-    TextusArray,
+    StringArray,
     /// An inferred regex match or `nihil` when no match exists; no source type name is required.
     OptionMatch,
     /// A list of inferred regex matches; an empty list means no matches.
     MatchArray,
     /// Text or `nihil` for an unavailable read/capture.
     /// For capture groups, absence includes both a nonexistent group and a nonparticipating one.
-    OptionTextus,
+    OptionString,
     /// A `cursor<littera>` for walking text or ASCII scalars, not byte offsets.
-    CursorLittera,
+    CursorChar,
     /// The type bound to the first declared type generic, validated as a tensor for `formata`.
-    GenericTypus,
+    GenericType,
 }
 
 /// A dispatch tag for lowering, not a proof of target availability.
@@ -456,7 +456,7 @@ pub enum IntrinsicMirKind {
     /// A character classification predicate, returning a Boolean for one Unicode scalar.
     CharClassification(radix_types::CharClassification),
     /// Callback-based filtering of a list or set, preserving the collection family.
-    HigherOrderFiltrata,
+    HigherOrderFilter,
     /// Callback-based mapping with an inferred output element type for lists or sets.
     HigherOrderMap,
     /// Seeded serial fold with a shared accumulator type and one final result.
@@ -471,13 +471,13 @@ pub enum IntrinsicMirKind {
     /// elements.
     RegisterMath(MirMathFunction),
     /// Seeded serial prefix scan, expanded by MIR lowering into collection operations.
-    HigherOrderCumulata,
+    HigherOrderScan,
     /// No direct MIR operation recorded in this row.
     /// Consumers may implement specialized lowering (for example numeric operators or `SiLU`)
     /// or refuse the method; this tag alone establishes neither support nor refusal.
     CodegenOnly,
     /// A tensor edge-policy operation requiring a resolved policy payload during MIR lowering.
-    TensorLimes,
+    TensorEdgePolicy,
     /// A scalar complex operation (`conj`, `abs`, `exp`, `ln`, `sqrt`, `sin`, `cos`).
     Complex(MirComplexOp),
 }
@@ -489,7 +489,7 @@ pub enum IntrinsicMirKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatalogGenericDefault {
     /// The primitive `valor` payload default for an untyped conversation view.
-    Valor,
+    Value,
     /// A concrete compiler-owned policy word, such as `interleaved` or `full`.
     PolicyWord(&'static str),
 }
@@ -516,7 +516,7 @@ impl CatalogGenericParam {
     pub const fn typus(name: &'static str) -> Self {
         Self {
             name,
-            sort: GenericParamSort::Typus,
+            sort: GenericParamSort::Type,
             default: None,
         }
     }
@@ -528,8 +528,8 @@ impl CatalogGenericParam {
     pub const fn typus_default_valor(name: &'static str) -> Self {
         Self {
             name,
-            sort: GenericParamSort::Typus,
-            default: Some(CatalogGenericDefault::Valor),
+            sort: GenericParamSort::Type,
+            default: Some(CatalogGenericDefault::Value),
         }
     }
 
@@ -538,7 +538,7 @@ impl CatalogGenericParam {
     pub const fn magnitudo(name: &'static str) -> Self {
         Self {
             name,
-            sort: GenericParamSort::Magnitudo,
+            sort: GenericParamSort::Size,
             default: None,
         }
     }
@@ -548,7 +548,7 @@ impl CatalogGenericParam {
     pub const fn via(name: &'static str) -> Self {
         Self {
             name,
-            sort: GenericParamSort::Via,
+            sort: GenericParamSort::Policy,
             default: None,
         }
     }
@@ -565,7 +565,7 @@ impl CatalogGenericParam {
     ) -> Self {
         Self {
             name,
-            sort: GenericParamSort::Via,
+            sort: GenericParamSort::Policy,
             default: Some(CatalogGenericDefault::PolicyWord(default)),
         }
     }
@@ -793,7 +793,7 @@ pub static TENSOR_CONSTRUCTOR_ENTRY: MethodIntrinsic = intrinsic!(
     Tensor,
     "crea",
     2,
-    &[IntrinsicParamKind::Inner, IntrinsicParamKind::NumerusArray],
+    &[IntrinsicParamKind::Inner, IntrinsicParamKind::IntArray],
     SameAsReceiver,
     collection TensorCreate
 );
@@ -806,7 +806,7 @@ pub const INDEXED_GATHER_ROW: MethodIntrinsic = MethodIntrinsic {
         Tensor,
         "gather",
         2,
-        &[IntrinsicParamKind::NumerusIndex, IntrinsicParamKind::TensorIntegerIds],
+        &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::TensorIntegerIds],
         GatherShape,
         collection TensorGather
     )
@@ -828,7 +828,7 @@ pub const INDEXED_SCATTER_ROW: MethodIntrinsic = MethodIntrinsic {
         "scatter",
         3,
         &[
-            IntrinsicParamKind::NumerusIndex,
+            IntrinsicParamKind::IntIndex,
             IntrinsicParamKind::TensorIntegerIds,
             IntrinsicParamKind::TensorPeer,
         ],
@@ -874,8 +874,8 @@ pub const ATTENTION_ROWS: [MethodIntrinsic; 2] = [
             IntrinsicParamKind::TensorPeer,
             IntrinsicParamKind::TensorPeer,
             IntrinsicParamKind::Inner,
-            IntrinsicParamKind::NumerusIndex,
-            IntrinsicParamKind::NumerusIndex,
+            IntrinsicParamKind::IntIndex,
+            IntrinsicParamKind::IntIndex,
         ],
         ..ATTENTION_UNCACHED
     },
@@ -900,46 +900,46 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     ),
     intrinsic!(Atomic, "exchange", 1, &[IntrinsicParamKind::AtomicElement], Inner, atomic Exchange),
     intrinsic!(Atomic, "load", 0, &[], Inner, atomic Load),
-    intrinsic!(Atomic, "store", 1, &[IntrinsicParamKind::AtomicElement], Vacuum, atomic Store),
+    intrinsic!(Atomic, "store", 1, &[IntrinsicParamKind::AtomicElement], Void, atomic Store),
     // lista
-    intrinsic!(Lista, "accipe", 1, &[IntrinsicParamKind::NumerusIndex], OptionInner, collection Index),
-    intrinsic!(Lista, "addita", 1, &[IntrinsicParamKind::Inner], ArrayInner, collection AppendImmutable),
-    intrinsic!(Lista, "appende", 1, &[IntrinsicParamKind::Inner], Vacuum, collection Append),
+    intrinsic!(List, "accipe", 1, &[IntrinsicParamKind::IntIndex], OptionInner, collection Index),
+    intrinsic!(List, "addita", 1, &[IntrinsicParamKind::Inner], ArrayInner, collection AppendImmutable),
+    intrinsic!(List, "appende", 1, &[IntrinsicParamKind::Inner], Void, collection Append),
     // The sink method shares append's parameter, mutation, and lowering contract rather than
     // introducing a second storage operation.
-    intrinsic!(Lista, "immerge", 1, &[IntrinsicParamKind::Inner], Vacuum, collection Append),
+    intrinsic!(List, "immerge", 1, &[IntrinsicParamKind::Inner], Void, collection Append),
     // Optional and checked reads share Index, but not their result/failure contracts. `apud`
     // returns the element directly and uses an alternate exit instead of nullable absence.
     MethodIntrinsic {
         failable: true,
-        ..intrinsic!(Lista, "apud", 1, &[IntrinsicParamKind::NumerusIndex], Inner, collection Index)
+        ..intrinsic!(List, "apud", 1, &[IntrinsicParamKind::IntIndex], Inner, collection Index)
     },
     // Extrema indices use ordinary nullable typing so empty input composes with coalescing.
     // Selection and tie behavior belong to MirCollectionOp::ArgMax/ArgMin, not another name table.
-    intrinsic!(Lista, "argmaxima", 0, &[], OptionNumerus, collection ArgMax),
-    intrinsic!(Lista, "argminima", 0, &[], OptionNumerus, collection ArgMin),
-    intrinsic!(Lista, "continet", 1, &[IntrinsicParamKind::Inner], Bool, collection Contains),
+    intrinsic!(List, "argmaxima", 0, &[], OptionInt, collection ArgMax),
+    intrinsic!(List, "argminima", 0, &[], OptionInt, collection ArgMin),
+    intrinsic!(List, "continet", 1, &[IntrinsicParamKind::Inner], Bool, collection Contains),
     intrinsic!(
-        Lista,
+        List,
         "cumulata",
         2,
         &[IntrinsicParamKind::Reducer, IntrinsicParamKind::Accumulator],
         ReducerArray,
-        HigherOrderCumulata
+        HigherOrderScan
     ),
-    intrinsic!(Lista, "decapita", 0, &[], OptionInner, collection RemoveFirst),
+    intrinsic!(List, "decapita", 0, &[], OptionInner, collection RemoveFirst),
     intrinsic!(
-        Lista,
+        List,
         "filtrata",
         1,
         &[IntrinsicParamKind::Predicate],
         ArrayInner,
-        HigherOrderFiltrata
+        HigherOrderFilter
     ),
     // A nonempty list does not guarantee a predicate match, so search cannot share the
     // nonnullable refinement used by unconditional first/last reads.
     intrinsic!(
-        Lista,
+        List,
         "reperta",
         1,
         &[IntrinsicParamKind::Predicate],
@@ -949,20 +949,20 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // Extension accepts a list, not one element. Its dedicated checker restricts the growing
     // receiver to an unbounded list/byte buffer; source lists can be bounded.
     intrinsic!(
-        Lista,
+        List,
         "extende",
         1,
         &[IntrinsicParamKind::ElementArray],
-        Vacuum,
+        Void,
         ListExtend
     ),
-    intrinsic!(Lista, "inversa", 0, &[], ArrayInner, collection Reverse),
-    intrinsic!(Lista, "inverte", 0, &[], Vacuum, collection ReverseInPlace),
-    intrinsic!(Lista, "longitudo", 0, &[], Numerus, collection Length),
-    intrinsic!(Lista, "maximus", 1, &[IntrinsicParamKind::Inner], SameAsReceiver, collection Maximum),
-    intrinsic!(Lista, "minimus", 1, &[IntrinsicParamKind::Inner], SameAsReceiver, collection Minimum),
+    intrinsic!(List, "inversa", 0, &[], ArrayInner, collection Reverse),
+    intrinsic!(List, "inverte", 0, &[], Void, collection ReverseInPlace),
+    intrinsic!(List, "longitudo", 0, &[], Int, collection Length),
+    intrinsic!(List, "maximus", 1, &[IntrinsicParamKind::Inner], SameAsReceiver, collection Maximum),
+    intrinsic!(List, "minimus", 1, &[IntrinsicParamKind::Inner], SameAsReceiver, collection Minimum),
     intrinsic!(
-        Lista,
+        List,
         "mappata",
         1,
         &[IntrinsicParamKind::Mapper],
@@ -973,28 +973,28 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // silent clamp; the row also serves byte lists, which share the Lista family.
     MethodIntrinsic {
         failable: true,
-        ..intrinsic!(Lista, "omissa", 1, &[IntrinsicParamKind::NumerusIndex], ArrayInner, collection DropFirst)
+        ..intrinsic!(List, "omissa", 1, &[IntrinsicParamKind::IntIndex], ArrayInner, collection DropFirst)
     },
     intrinsic!(
-        Lista,
+        List,
         "omnia",
         1,
         &[IntrinsicParamKind::Predicate],
         Bool,
         HigherOrderAll
     ),
-    intrinsic!(Lista, "ordina", 0, &[], Vacuum, CodegenOnly),
+    intrinsic!(List, "ordina", 0, &[], Void, CodegenOnly),
     intrinsic!(
-        Lista,
+        List,
         "ordina",
         1,
         &[IntrinsicParamKind::Mapper],
-        Vacuum,
+        Void,
         HigherOrderSortBy
     ),
-    intrinsic!(Lista, "ordinata", 0, &[], ArrayInner, collection Sort),
+    intrinsic!(List, "ordinata", 0, &[], ArrayInner, collection Sort),
     intrinsic!(
-        Lista,
+        List,
         "ordinata",
         1,
         &[IntrinsicParamKind::Mapper],
@@ -1005,11 +1005,11 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // The explicit policy override is needed even though Take is a shared collection op.
     MethodIntrinsic {
         failable: true,
-        ..intrinsic!(Lista, "prima", 1, &[IntrinsicParamKind::NumerusIndex], ArrayInner, collection Take)
+        ..intrinsic!(List, "prima", 1, &[IntrinsicParamKind::IntIndex], ArrayInner, collection Take)
     },
-    intrinsic!(Lista, "primus", 0, &[], OptionInner, collection First),
+    intrinsic!(List, "primus", 0, &[], OptionInner, collection First),
     intrinsic!(
-        Lista,
+        List,
         "quilibet",
         1,
         &[IntrinsicParamKind::Predicate],
@@ -1017,23 +1017,23 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         HigherOrderAny
     ),
     intrinsic!(
-        Lista,
+        List,
         "reducta",
         2,
         &[IntrinsicParamKind::Reducer, IntrinsicParamKind::Accumulator],
         ReducerInfer,
         HigherOrderReduce
     ),
-    intrinsic!(Lista, "detrahe", 0, &[], OptionInner, collection RemoveLast),
+    intrinsic!(List, "detrahe", 0, &[], OptionInner, collection RemoveLast),
     // List and text windows share a Slice op and an alternate-exit bounds contract. The row
     // must retain failability rather than silently returning a clamped window.
     MethodIntrinsic {
         failable: true,
         ..intrinsic!(
-            Lista,
+            List,
             "sectio",
             2,
-            &[IntrinsicParamKind::NumerusIndex, IntrinsicParamKind::NumerusIndex],
+            &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::IntIndex],
             ArrayInner,
             collection Slice
         )
@@ -1046,120 +1046,120 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         missing_generic_issue: Some("slice_view_size_required"),
         failable: true,
         ..intrinsic_row!(
-            Lista,
+            List,
             "sectio",
             1,
-            &[IntrinsicParamKind::NumerusIndex],
+            &[IntrinsicParamKind::IntIndex],
             SameAsReceiver,
             IntrinsicMirKind::ByteSliceView
         )
     },
-    intrinsic!(Lista, "summa", 0, &[], NumericSum, collection Sum),
+    intrinsic!(List, "summa", 0, &[], NumericSum, collection Sum),
     // The 2026-11-25 ruling reports a negative or past-the-end count on `⇥`, not a
     // silent clamp; the row also serves byte lists, which share the Lista family.
     MethodIntrinsic {
         failable: true,
-        ..intrinsic!(Lista, "ultima", 1, &[IntrinsicParamKind::NumerusIndex], ArrayInner, collection TakeLast)
+        ..intrinsic!(List, "ultima", 1, &[IntrinsicParamKind::IntIndex], ArrayInner, collection TakeLast)
     },
-    intrinsic!(Lista, "ultimus", 0, &[], OptionInner, collection Last),
-    intrinsic!(Lista, "vacua", 0, &[], Bool, collection IsEmpty),
+    intrinsic!(List, "ultimus", 0, &[], OptionInner, collection Last),
+    intrinsic!(List, "vacua", 0, &[], Bool, collection IsEmpty),
     // tabula
-    intrinsic!(Tabula, "accipe", 1, &[IntrinsicParamKind::Key], OptionValue, collection Index),
+    intrinsic!(Map, "accipe", 1, &[IntrinsicParamKind::Key], OptionValue, collection Index),
     // A missing key is an alternate exit for this checked read, not the nullable result
     // carried by `accipe`, even though both rows classify as Index.
     MethodIntrinsic {
         failable: true,
-        ..intrinsic!(Tabula, "apud", 1, &[IntrinsicParamKind::Key], Value, collection Index)
+        ..intrinsic!(Map, "apud", 1, &[IntrinsicParamKind::Key], Value, collection Index)
     },
-    intrinsic!(Tabula, "claves", 0, &[], ArrayKey, collection Keys),
-    intrinsic!(Tabula, "dele", 1, &[IntrinsicParamKind::Key], Bool, collection Delete),
-    intrinsic!(Tabula, "habet", 1, &[IntrinsicParamKind::Key], Bool, collection Contains),
-    intrinsic!(Tabula, "longitudo", 0, &[], Numerus, collection Length),
+    intrinsic!(Map, "claves", 0, &[], ArrayKey, collection Keys),
+    intrinsic!(Map, "dele", 1, &[IntrinsicParamKind::Key], Bool, collection Delete),
+    intrinsic!(Map, "habet", 1, &[IntrinsicParamKind::Key], Bool, collection Contains),
+    intrinsic!(Map, "longitudo", 0, &[], Int, collection Length),
     intrinsic!(
-        Tabula,
+        Map,
         "pone",
         2,
         &[IntrinsicParamKind::Key, IntrinsicParamKind::Value],
-        Vacuum,
+        Void,
         collection Put
     ),
-    intrinsic!(Tabula, "vacua", 0, &[], Bool, collection IsEmpty),
-    intrinsic!(Tabula, "valores", 0, &[], ArrayValue, collection Values),
+    intrinsic!(Map, "vacua", 0, &[], Bool, collection IsEmpty),
+    intrinsic!(Map, "valores", 0, &[], ArrayValue, collection Values),
     // copia
-    intrinsic!(Copia, "adde", 1, &[IntrinsicParamKind::Inner], Vacuum, collection Append),
-    intrinsic!(Copia, "immerge", 1, &[IntrinsicParamKind::Inner], Vacuum, collection Append),
-    intrinsic!(Copia, "dele", 1, &[IntrinsicParamKind::Inner], Bool, collection Delete),
-    intrinsic!(Copia, "differentia", 1, &[IntrinsicParamKind::SetInner], SetInner, collection Difference),
+    intrinsic!(Set, "adde", 1, &[IntrinsicParamKind::Inner], Void, collection Append),
+    intrinsic!(Set, "immerge", 1, &[IntrinsicParamKind::Inner], Void, collection Append),
+    intrinsic!(Set, "dele", 1, &[IntrinsicParamKind::Inner], Bool, collection Delete),
+    intrinsic!(Set, "differentia", 1, &[IntrinsicParamKind::SetInner], SetInner, collection Difference),
     intrinsic!(
-        Copia,
+        Set,
         "filtrata",
         1,
         &[IntrinsicParamKind::Predicate],
         SetInner,
-        HigherOrderFiltrata
+        HigherOrderFilter
     ),
-    intrinsic!(Copia, "habet", 1, &[IntrinsicParamKind::Inner], Bool, collection Contains),
-    intrinsic!(Copia, "intersectio", 1, &[IntrinsicParamKind::SetInner], SetInner, collection Intersection),
-    intrinsic!(Copia, "longitudo", 0, &[], Numerus, collection Length),
+    intrinsic!(Set, "habet", 1, &[IntrinsicParamKind::Inner], Bool, collection Contains),
+    intrinsic!(Set, "intersectio", 1, &[IntrinsicParamKind::SetInner], SetInner, collection Intersection),
+    intrinsic!(Set, "longitudo", 0, &[], Int, collection Length),
     intrinsic!(
-        Copia,
+        Set,
         "mappata",
         1,
         &[IntrinsicParamKind::Mapper],
         MapperSet,
         HigherOrderMap
     ),
-    intrinsic!(Copia, "subseteq", 1, &[IntrinsicParamKind::SetInner], Bool, collection IsSubset),
-    intrinsic!(Copia, "supseteq", 1, &[IntrinsicParamKind::SetInner], Bool, collection IsSuperset),
-    intrinsic!(Copia, "symmetrica", 1, &[IntrinsicParamKind::SetInner], SetInner, collection SymmetricDifference),
-    intrinsic!(Copia, "unio", 1, &[IntrinsicParamKind::SetInner], SetInner, collection Union),
-    intrinsic!(Copia, "vacua", 0, &[], Bool, collection IsEmpty),
+    intrinsic!(Set, "subseteq", 1, &[IntrinsicParamKind::SetInner], Bool, collection IsSubset),
+    intrinsic!(Set, "supseteq", 1, &[IntrinsicParamKind::SetInner], Bool, collection IsSuperset),
+    intrinsic!(Set, "symmetrica", 1, &[IntrinsicParamKind::SetInner], SetInner, collection SymmetricDifference),
+    intrinsic!(Set, "unio", 1, &[IntrinsicParamKind::SetInner], SetInner, collection Union),
+    intrinsic!(Set, "vacua", 0, &[], Bool, collection IsEmpty),
     // littera — scalar classifications are ordinary bool-returning methods.
-    intrinsic!(Littera, "digit", 0, &[], Bool, char_classification Digit),
-    intrinsic!(Littera, "letter", 0, &[], Bool, char_classification Letter),
-    intrinsic!(Littera, "space", 0, &[], Bool, char_classification Space),
-    intrinsic!(Littera, "upper", 0, &[], Bool, char_classification Upper),
-    intrinsic!(Littera, "lower", 0, &[], Bool, char_classification Lower),
-    intrinsic!(Littera, "control", 0, &[], Bool, char_classification Control),
-    intrinsic!(Littera, "ascii", 0, &[], Bool, char_classification Ascii),
+    intrinsic!(Char, "digit", 0, &[], Bool, char_classification Digit),
+    intrinsic!(Char, "letter", 0, &[], Bool, char_classification Letter),
+    intrinsic!(Char, "space", 0, &[], Bool, char_classification Space),
+    intrinsic!(Char, "upper", 0, &[], Bool, char_classification Upper),
+    intrinsic!(Char, "lower", 0, &[], Bool, char_classification Lower),
+    intrinsic!(Char, "control", 0, &[], Bool, char_classification Control),
+    intrinsic!(Char, "ascii", 0, &[], Bool, char_classification Ascii),
     // ascii
-    intrinsic!(Ascii, "cursor", 0, &[], CursorLittera, collection CordCursor),
+    intrinsic!(Ascii, "cursor", 0, &[], CursorChar, collection CordCursor),
     // textus
-    intrinsic!(Textus, "accipe", 1, &[IntrinsicParamKind::NumerusIndex], OptionTextus, collection Index),
+    intrinsic!(String, "accipe", 1, &[IntrinsicParamKind::IntIndex], OptionString, collection Index),
     // Text follows the same optional/checked read split as lists: a checked result is text,
     // while an out-of-range index uses the alternate exit.
     MethodIntrinsic {
         failable: true,
-        ..intrinsic!(Textus, "apud", 1, &[IntrinsicParamKind::NumerusIndex], Textus, collection Index)
+        ..intrinsic!(String, "apud", 1, &[IntrinsicParamKind::IntIndex], String, collection Index)
     },
-    intrinsic!(Textus, "continet", 1, &[IntrinsicParamKind::Textus], Bool, collection Contains),
-    intrinsic!(Textus, "cursor", 0, &[], CursorLittera, collection CordCursor),
-    intrinsic!(Textus, "divide", 1, &[IntrinsicParamKind::Textus], TextusArray, collection Split),
-    intrinsic!(Textus, "finis", 1, &[IntrinsicParamKind::Textus], Bool, collection EndsWith),
-    intrinsic!(Textus, "initium", 1, &[IntrinsicParamKind::Textus], Bool, collection StartsWith),
-    intrinsic!(Textus, "longitudo", 0, &[], Numerus, collection Length),
-    intrinsic!(Textus, "maiuscula", 0, &[], Textus, collection Uppercase),
-    intrinsic!(Textus, "minuscula", 0, &[], Textus, collection Lowercase),
-    intrinsic!(Textus, "munita", 0, &[], Textus, collection TextEscape),
-    intrinsic!(Textus, "muta", 2, &[IntrinsicParamKind::Textus, IntrinsicParamKind::Textus], Textus, collection Replace),
-    intrinsic!(Textus, "recide", 0, &[], Textus, collection Trim),
+    intrinsic!(String, "continet", 1, &[IntrinsicParamKind::String], Bool, collection Contains),
+    intrinsic!(String, "cursor", 0, &[], CursorChar, collection CordCursor),
+    intrinsic!(String, "divide", 1, &[IntrinsicParamKind::String], StringArray, collection Split),
+    intrinsic!(String, "finis", 1, &[IntrinsicParamKind::String], Bool, collection EndsWith),
+    intrinsic!(String, "initium", 1, &[IntrinsicParamKind::String], Bool, collection StartsWith),
+    intrinsic!(String, "longitudo", 0, &[], Int, collection Length),
+    intrinsic!(String, "maiuscula", 0, &[], String, collection Uppercase),
+    intrinsic!(String, "minuscula", 0, &[], String, collection Lowercase),
+    intrinsic!(String, "munita", 0, &[], String, collection TextEscape),
+    intrinsic!(String, "muta", 2, &[IntrinsicParamKind::String, IntrinsicParamKind::String], String, collection Replace),
+    intrinsic!(String, "recide", 0, &[], String, collection Trim),
     intrinsic!(
-        Textus,
+        String,
         "sectio",
         2,
-        &[IntrinsicParamKind::NumerusIndex, IntrinsicParamKind::NumerusIndex],
-        Textus,
+        &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::IntIndex],
+        String,
         collection Slice
     ),
-    intrinsic!(Textus, "vacua", 0, &[], Bool, collection IsEmpty),
+    intrinsic!(String, "vacua", 0, &[], Bool, collection IsEmpty),
     // queue (FIFO)
-    intrinsic!(Queue, "appende", 1, &[IntrinsicParamKind::Inner], Vacuum, collection Append),
+    intrinsic!(Queue, "appende", 1, &[IntrinsicParamKind::Inner], Void, collection Append),
     intrinsic!(Queue, "decapita", 0, &[], OptionInner, collection RemoveFirst),
-    intrinsic!(Queue, "longitudo", 0, &[], Numerus, collection Length),
+    intrinsic!(Queue, "longitudo", 0, &[], Int, collection Length),
     // stack (LIFO)
-    intrinsic!(Stack, "appende", 1, &[IntrinsicParamKind::Inner], Vacuum, collection Append),
+    intrinsic!(Stack, "appende", 1, &[IntrinsicParamKind::Inner], Void, collection Append),
     intrinsic!(Stack, "detrahe", 0, &[], OptionInner, collection RemoveLast),
-    intrinsic!(Stack, "longitudo", 0, &[], Numerus, collection Length),
+    intrinsic!(Stack, "longitudo", 0, &[], Int, collection Length),
     // numeric (numerus + fractus)
     intrinsic!(Numeric, "abs", 0, &[], SameAsReceiver, collection Absolute),
     intrinsic!(
@@ -1175,7 +1175,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         "adde",
         1,
         &[IntrinsicParamKind::Inner],
-        Vacuum,
+        Void,
         CodegenOnly
     ),
     intrinsic!(
@@ -1183,7 +1183,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         "alterna",
         1,
         &[IntrinsicParamKind::Inner],
-        Vacuum,
+        Void,
         CodegenOnly
     ),
     intrinsic!(
@@ -1194,7 +1194,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         SameAsReceiver,
         CodegenOnly
     ),
-    intrinsic!(Numeric, "complementa", 0, &[], Vacuum, CodegenOnly),
+    intrinsic!(Numeric, "complementa", 0, &[], Void, CodegenOnly),
     intrinsic!(
         Numeric,
         "complementata",
@@ -1216,7 +1216,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         "coniunge",
         1,
         &[IntrinsicParamKind::Inner],
-        Vacuum,
+        Void,
         CodegenOnly
     ),
     intrinsic!(
@@ -1232,7 +1232,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         "disiunge",
         1,
         &[IntrinsicParamKind::Inner],
-        Vacuum,
+        Void,
         CodegenOnly
     ),
     MethodIntrinsic {
@@ -1242,7 +1242,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             "dextra",
             1,
             &[IntrinsicParamKind::Inner],
-            Vacuum,
+            Void,
             CodegenOnly
         )
     },
@@ -1264,7 +1264,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             "divida",
             1,
             &[IntrinsicParamKind::Inner],
-            Vacuum,
+            Void,
             CodegenOnly
         )
     },
@@ -1320,7 +1320,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             "modula",
             1,
             &[IntrinsicParamKind::Inner],
-            Vacuum,
+            Void,
             CodegenOnly
         )
     },
@@ -1340,7 +1340,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         "multiplica",
         1,
         &[IntrinsicParamKind::Inner],
-        Vacuum,
+        Void,
         CodegenOnly
     ),
     intrinsic!(
@@ -1351,7 +1351,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         SameAsReceiver,
         CodegenOnly
     ),
-    intrinsic!(Numeric, "nega", 0, &[], Vacuum, CodegenOnly),
+    intrinsic!(Numeric, "nega", 0, &[], Void, CodegenOnly),
     intrinsic!(Numeric, "negativa", 0, &[], SameAsReceiver, CodegenOnly),
     MethodIntrinsic {
         failable: true,
@@ -1372,7 +1372,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             "sinistra",
             1,
             &[IntrinsicParamKind::Inner],
-            Vacuum,
+            Void,
             CodegenOnly
         )
     },
@@ -1392,7 +1392,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         "subtrahe",
         1,
         &[IntrinsicParamKind::Inner],
-        Vacuum,
+        Void,
         CodegenOnly
     ),
     intrinsic!(
@@ -1405,7 +1405,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     ),
     // fractus-only
     intrinsic!(
-        Fractus,
+        Float,
         "approximata",
         2,
         &[IntrinsicParamKind::Inner, IntrinsicParamKind::Inner],
@@ -1416,33 +1416,33 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // while the glyph twins (`⌊x⌋`, `⌈x⌉`, `⌊x⌉`) keep trapping.
     MethodIntrinsic {
         failable: true,
-        ..intrinsic!(Fractus, "floor", 0, &[], NumerusFromFractus, collection Floor)
+        ..intrinsic!(Float, "floor", 0, &[], IntFromFloat, collection Floor)
     },
     MethodIntrinsic {
         failable: true,
-        ..intrinsic!(Fractus, "round", 0, &[], NumerusFromFractus, collection Round)
+        ..intrinsic!(Float, "round", 0, &[], IntFromFloat, collection Round)
     },
     MethodIntrinsic {
         failable: true,
-        ..intrinsic!(Fractus, "ceiling", 0, &[], NumerusFromFractus, collection Ceiling)
+        ..intrinsic!(Float, "ceiling", 0, &[], IntFromFloat, collection Ceiling)
     },
     MethodIntrinsic {
         failable: true,
-        ..intrinsic!(Fractus, "truncate", 0, &[], NumerusFromFractus, collection Truncate)
+        ..intrinsic!(Float, "truncate", 0, &[], IntFromFloat, collection Truncate)
     },
     // Scalar float and lifted tensor math share function identities, but use distinct MIR
     // wrappers so a consumer can distinguish scalar evaluation from elementwise lifting.
     // Scalar absolute value already belongs to the shared Numeric family.
-    intrinsic!(Fractus, "sqrt", 0, &[], SameAsReceiver, scalar_math Sqrt),
-    intrinsic!(Fractus, "cbrt", 0, &[], SameAsReceiver, scalar_math Cbrt),
-    intrinsic!(Fractus, "exp", 0, &[], SameAsReceiver, scalar_math Exp),
-    intrinsic!(Fractus, "ln", 0, &[], SameAsReceiver, scalar_math Ln),
-    intrinsic!(Fractus, "log10", 0, &[], SameAsReceiver, scalar_math Log10),
-    intrinsic!(Fractus, "sin", 0, &[], SameAsReceiver, scalar_math Sin),
-    intrinsic!(Fractus, "cos", 0, &[], SameAsReceiver, scalar_math Cos),
-    intrinsic!(Fractus, "tan", 0, &[], SameAsReceiver, scalar_math Tan),
+    intrinsic!(Float, "sqrt", 0, &[], SameAsReceiver, scalar_math Sqrt),
+    intrinsic!(Float, "cbrt", 0, &[], SameAsReceiver, scalar_math Cbrt),
+    intrinsic!(Float, "exp", 0, &[], SameAsReceiver, scalar_math Exp),
+    intrinsic!(Float, "ln", 0, &[], SameAsReceiver, scalar_math Ln),
+    intrinsic!(Float, "log10", 0, &[], SameAsReceiver, scalar_math Log10),
+    intrinsic!(Float, "sin", 0, &[], SameAsReceiver, scalar_math Sin),
+    intrinsic!(Float, "cos", 0, &[], SameAsReceiver, scalar_math Cos),
+    intrinsic!(Float, "tan", 0, &[], SameAsReceiver, scalar_math Tan),
     intrinsic!(
-        Fractus,
+        Float,
         "atan2",
         1,
         &[IntrinsicParamKind::Inner],
@@ -1450,28 +1450,28 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         collection Atan2
     ),
     intrinsic!(
-        Fractus,
+        Float,
         "hypot",
         1,
         &[IntrinsicParamKind::Inner],
         SameAsReceiver,
         collection Hypot
     ),
-    intrinsic!(Fractus, "asin", 0, &[], SameAsReceiver, scalar_math Asin),
-    intrinsic!(Fractus, "acos", 0, &[], SameAsReceiver, scalar_math Acos),
-    intrinsic!(Fractus, "atan", 0, &[], SameAsReceiver, scalar_math Atan),
-    intrinsic!(Fractus, "sinh", 0, &[], SameAsReceiver, scalar_math Sinh),
-    intrinsic!(Fractus, "cosh", 0, &[], SameAsReceiver, scalar_math Cosh),
-    intrinsic!(Fractus, "tanh", 0, &[], SameAsReceiver, scalar_math Tanh),
-    intrinsic!(Fractus, "asinh", 0, &[], SameAsReceiver, scalar_math Asinh),
-    intrinsic!(Fractus, "acosh", 0, &[], SameAsReceiver, scalar_math Acosh),
-    intrinsic!(Fractus, "atanh", 0, &[], SameAsReceiver, scalar_math Atanh),
-    intrinsic!(Fractus, "exp2", 0, &[], SameAsReceiver, scalar_math Exp2),
-    intrinsic!(Fractus, "log2", 0, &[], SameAsReceiver, scalar_math Log2),
-    intrinsic!(Fractus, "expm1", 0, &[], SameAsReceiver, scalar_math Expm1),
-    intrinsic!(Fractus, "log1p", 0, &[], SameAsReceiver, scalar_math Log1p),
+    intrinsic!(Float, "asin", 0, &[], SameAsReceiver, scalar_math Asin),
+    intrinsic!(Float, "acos", 0, &[], SameAsReceiver, scalar_math Acos),
+    intrinsic!(Float, "atan", 0, &[], SameAsReceiver, scalar_math Atan),
+    intrinsic!(Float, "sinh", 0, &[], SameAsReceiver, scalar_math Sinh),
+    intrinsic!(Float, "cosh", 0, &[], SameAsReceiver, scalar_math Cosh),
+    intrinsic!(Float, "tanh", 0, &[], SameAsReceiver, scalar_math Tanh),
+    intrinsic!(Float, "asinh", 0, &[], SameAsReceiver, scalar_math Asinh),
+    intrinsic!(Float, "acosh", 0, &[], SameAsReceiver, scalar_math Acosh),
+    intrinsic!(Float, "atanh", 0, &[], SameAsReceiver, scalar_math Atanh),
+    intrinsic!(Float, "exp2", 0, &[], SameAsReceiver, scalar_math Exp2),
+    intrinsic!(Float, "log2", 0, &[], SameAsReceiver, scalar_math Log2),
+    intrinsic!(Float, "expm1", 0, &[], SameAsReceiver, scalar_math Expm1),
+    intrinsic!(Float, "log1p", 0, &[], SameAsReceiver, scalar_math Log1p),
     intrinsic!(
-        Fractus,
+        Float,
         "ldexp",
         1,
         &[IntrinsicParamKind::LdexpExponent],
@@ -1480,33 +1480,33 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     ),
     // The logistic activation composes existing scalar ops, like SiLU on tensors: its
     // special MIR expansion is why CodegenOnly is not a support verdict.
-    intrinsic!(Fractus, "sigmoid", 0, &[], SameAsReceiver, CodegenOnly),
+    intrinsic!(Float, "sigmoid", 0, &[], SameAsReceiver, CodegenOnly),
     // sparsa
-    intrinsic!(Sparsa, "accipe", 1, &[IntrinsicParamKind::NumerusArray], Inner, collection SparseGet),
-    intrinsic!(Sparsa, "densata", 0, &[], DenseFromSparsa, collection SparseDensify),
-    intrinsic!(Sparsa, "longitudo", 0, &[], Numerus, collection Length),
-    intrinsic!(Sparsa, "shape", 0, &[], ArrayInner, collection TensorShape),
-    intrinsic!(Sparsa, "count_nonzero", 0, &[], Numerus, collection SparseNonzeroCount),
+    intrinsic!(Sparse, "accipe", 1, &[IntrinsicParamKind::IntArray], Inner, collection SparseGet),
+    intrinsic!(Sparse, "densata", 0, &[], DenseFromSparse, collection SparseDensify),
+    intrinsic!(Sparse, "longitudo", 0, &[], Int, collection Length),
+    intrinsic!(Sparse, "shape", 0, &[], ArrayInner, collection TensorShape),
+    intrinsic!(Sparse, "count_nonzero", 0, &[], Int, collection SparseNonzeroCount),
     intrinsic!(
-        Sparsa,
+        Sparse,
         "ponde",
         2,
-        &[IntrinsicParamKind::NumerusArray, IntrinsicParamKind::Inner],
-        Vacuum,
+        &[IntrinsicParamKind::IntArray, IntrinsicParamKind::Inner],
+        Void,
         collection SparseSet
     ),
     // tensor
     // Length counts elements, not axes or Euclidean magnitude; rank and norm therefore need
     // separate identities and operations despite all three having no value arguments.
-    intrinsic!(Tensor, "longitudo", 0, &[], Numerus, collection Length),
-    intrinsic!(Tensor, "rank", 0, &[], Numerus, collection TensorRank),
+    intrinsic!(Tensor, "longitudo", 0, &[], Int, collection Length),
+    intrinsic!(Tensor, "rank", 0, &[], Int, collection TensorRank),
     intrinsic!(Tensor, "norm", 0, &[], Inner, collection TensorNorm),
     intrinsic!(Tensor, "shape", 0, &[], ArrayInner, collection TensorShape),
     intrinsic!(
         Tensor,
         "reshape",
         1,
-        &[IntrinsicParamKind::NumerusArray],
+        &[IntrinsicParamKind::IntArray],
         SameAsReceiver,
         collection TensorReshape
     ),
@@ -1519,7 +1519,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             Tensor,
             "accipe",
             1,
-            &[IntrinsicParamKind::NumerusArray],
+            &[IntrinsicParamKind::IntArray],
             Inner,
             collection TensorGet
         )
@@ -1586,7 +1586,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Tensor, "maximus", 1, &[IntrinsicParamKind::Inner], SameAsReceiver, collection Maximum),
     intrinsic!(Tensor, "minimus", 1, &[IntrinsicParamKind::Inner], SameAsReceiver, collection Minimum),
     intrinsic!(Tensor, "summa", 0, &[], NumericSum, collection Sum),
-    intrinsic!(Tensor, "mean", 0, &[], FractusFromElement, collection TensorMean),
+    intrinsic!(Tensor, "mean", 0, &[], FloatFromElement, collection TensorMean),
     // Whole-tensor extrema use the same non-empty scalar result contract as tensor reductions;
     // the axis-call sugar below supplies a seed for empty output buckets.
     intrinsic!(Tensor, "maxima", 0, &[], Inner, collection TensorMax),
@@ -1600,8 +1600,8 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             Tensor,
             "ponde",
             2,
-            &[IntrinsicParamKind::NumerusArray, IntrinsicParamKind::Inner],
-            Vacuum,
+            &[IntrinsicParamKind::IntArray, IntrinsicParamKind::Inner],
+            Void,
             collection TensorSet
         )
     },
@@ -1613,7 +1613,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         valid_via_words: &[],
         arg_count: 0,
         params: &[],
-        return_kind: IntrinsicReturnKind::GenericTypus,
+        return_kind: IntrinsicReturnKind::GenericType,
         // A complete type argument supplies the target shape without a value argument.
         // MIR lowering synthesizes the shape operand from that result type; the shared reshape
         // operation still checks element count at runtime when it cannot be proven statically.
@@ -1645,7 +1645,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             "rms_norm",
             3,
             &[
-                IntrinsicParamKind::NumerusIndex,
+                IntrinsicParamKind::IntIndex,
                 IntrinsicParamKind::Inner,
                 IntrinsicParamKind::TensorPeer,
             ],
@@ -1662,10 +1662,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         ],
         valid_via_words: &["interleaved", "half"],
         arg_count: 2,
-        params: &[
-            IntrinsicParamKind::NumerusIndex,
-            IntrinsicParamKind::TensorPeer,
-        ],
+        params: &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::TensorPeer],
         return_kind: IntrinsicReturnKind::SameAsReceiver,
         mir_kind: IntrinsicMirKind::Collection(MirCollectionOp::TensorRope),
         missing_generic_issue: Some("rope_dim_required"),
@@ -1682,10 +1679,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         generic: &[CatalogGenericParam::magnitudo("dim")],
         valid_via_words: &[],
         arg_count: 2,
-        params: &[
-            IntrinsicParamKind::NumerusIndex,
-            IntrinsicParamKind::TensorPeer,
-        ],
+        params: &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::TensorPeer],
         return_kind: IntrinsicReturnKind::SameAsReceiver,
         mir_kind: IntrinsicMirKind::Collection(MirCollectionOp::TensorRopeHalf),
         missing_generic_issue: Some("rope_half_dim_required"),
@@ -1808,7 +1802,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             Tensor,
             "layer_norm",
             2,
-            &[IntrinsicParamKind::NumerusIndex, IntrinsicParamKind::Inner],
+            &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::Inner],
             SameAsReceiver,
             collection TensorLayerNorm
         )
@@ -1820,7 +1814,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             "layer_norm",
             3,
             &[
-                IntrinsicParamKind::NumerusIndex,
+                IntrinsicParamKind::IntIndex,
                 IntrinsicParamKind::Inner,
                 IntrinsicParamKind::TensorPeer,
             ],
@@ -1835,7 +1829,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             "layer_norm",
             4,
             &[
-                IntrinsicParamKind::NumerusIndex,
+                IntrinsicParamKind::IntIndex,
                 IntrinsicParamKind::Inner,
                 IntrinsicParamKind::TensorPeer,
                 IntrinsicParamKind::TensorPeer,
@@ -1858,7 +1852,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             Tensor,
             "sectio",
             2,
-            &[IntrinsicParamKind::NumerusIndex, IntrinsicParamKind::NumerusIndex],
+            &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::IntIndex],
             SameAsReceiver,
             collection TensorSlice
         )
@@ -1870,9 +1864,9 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             "sectio",
             3,
             &[
-                IntrinsicParamKind::NumerusIndex,
-                IntrinsicParamKind::NumerusIndex,
-                IntrinsicParamKind::NumerusIndex,
+                IntrinsicParamKind::IntIndex,
+                IntrinsicParamKind::IntIndex,
+                IntrinsicParamKind::IntIndex,
             ],
             SameAsReceiver,
             collection TensorSlice
@@ -1882,7 +1876,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         Tensor,
         "expande",
         1,
-        &[IntrinsicParamKind::NumerusArray],
+        &[IntrinsicParamKind::IntArray],
         SameAsReceiver,
         collection TensorExpand
     ),
@@ -1890,7 +1884,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         Tensor,
         "disloco",
         1,
-        &[IntrinsicParamKind::NumerusArray],
+        &[IntrinsicParamKind::IntArray],
         SameAsReceiver,
         collection TensorShift
     ),
@@ -1902,7 +1896,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         arg_count: 0,
         params: &[],
         return_kind: IntrinsicReturnKind::SameAsReceiver,
-        mir_kind: IntrinsicMirKind::TensorLimes,
+        mir_kind: IntrinsicMirKind::TensorEdgePolicy,
         missing_generic_issue: Some("tensor_limes_policy_required"),
         excess_generic_issue: Some("tensor_limes_policy_arity"),
         value_arity_issue: Some("tensor_limes_value_arity"),
@@ -1990,7 +1984,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         CodegenOnly
     ),
     // Matrix length is rows times columns, not the number of rows or axes.
-    intrinsic!(Matrix, "longitudo", 0, &[], Numerus, collection Length),
+    intrinsic!(Matrix, "longitudo", 0, &[], Int, collection Length),
     // Matrix coordinate access reuses tensor operations. Optional `accipe` differs from the
     // checked `apud`/`ponde` contracts through its nullable result and absent alternate exit,
     // not through a different get operation.
@@ -1998,7 +1992,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         Matrix,
         "accipe",
         1,
-        &[IntrinsicParamKind::NumerusArray],
+        &[IntrinsicParamKind::IntArray],
         OptionInner,
         collection TensorGet
     ),
@@ -2009,7 +2003,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             Matrix,
             "apud",
             1,
-            &[IntrinsicParamKind::NumerusArray],
+            &[IntrinsicParamKind::IntArray],
             Inner,
             collection TensorGet
         )
@@ -2021,8 +2015,8 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
             Matrix,
             "ponde",
             2,
-            &[IntrinsicParamKind::NumerusArray, IntrinsicParamKind::Inner],
-            Vacuum,
+            &[IntrinsicParamKind::IntArray, IntrinsicParamKind::Inner],
+            Void,
             collection TensorSet
         )
     },
@@ -2121,14 +2115,14 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         CodegenOnly
     ),
     // Vector length is its lane count; a Euclidean norm must not share that identity.
-    intrinsic!(Vector, "longitudo", 0, &[], Numerus, CodegenOnly),
+    intrinsic!(Vector, "longitudo", 0, &[], Int, CodegenOnly),
     intrinsic!(Vector, "norm", 0, &[], Inner, CodegenOnly),
     intrinsic!(Vector, "normalize", 0, &[], SameAsReceiver, CodegenOnly),
     intrinsic!(
         Vector,
         "swizzle",
         1,
-        &[IntrinsicParamKind::Textus],
+        &[IntrinsicParamKind::String],
         SameAsReceiver,
         CodegenOnly
     ),
@@ -2160,10 +2154,10 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Vector, "log1p", 0, &[], SameAsReceiver, register_math Log1p),
     intrinsic!(Vector, "ldexp", 1, &[IntrinsicParamKind::LdexpExponent], SameAsReceiver, collection Ldexp),
     // intervallum
-    intrinsic!(Intervallum, "clamp", 1, &[IntrinsicParamKind::ReceiverSelf], SameAsReceiver, collection IntervalClamp),
-    intrinsic!(Intervallum, "continet", 1, &[IntrinsicParamKind::Inner], Bool, collection IntervalContains),
+    intrinsic!(Range, "clamp", 1, &[IntrinsicParamKind::ReceiverSelf], SameAsReceiver, collection IntervalClamp),
+    intrinsic!(Range, "continet", 1, &[IntrinsicParamKind::Inner], Bool, collection IntervalContains),
     intrinsic!(
-        Intervallum,
+        Range,
         "inter",
         1,
         &[IntrinsicParamKind::ReceiverSelf],
@@ -2171,30 +2165,30 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         collection IntervalIntersect
     ),
     intrinsic!(
-        Intervallum,
+        Range,
         "union",
         1,
         &[IntrinsicParamKind::ReceiverSelf],
         OptionReceiver,
         collection IntervalUnion
     ),
-    intrinsic!(Intervallum, "longitudo", 0, &[], Numerus, collection IntervalLength),
+    intrinsic!(Range, "longitudo", 0, &[], Int, collection IntervalLength),
     // regex
     // Matching a pattern produces a predicate, while finding retains a match object for
     // accessors. Keeping separate identities avoids discarding that result distinction.
-    intrinsic!(Regex, "consentit", 1, &[IntrinsicParamKind::Textus], Bool, collection RegexMatches),
-    intrinsic!(Regex, "inventa", 1, &[IntrinsicParamKind::Textus], OptionMatch, collection RegexFind),
-    intrinsic!(Regex, "collecta", 1, &[IntrinsicParamKind::Textus], MatchArray, collection RegexFindAll),
-    intrinsic!(Regex, "divide", 1, &[IntrinsicParamKind::Textus], TextusArray, collection RegexSplit),
+    intrinsic!(Regex, "consentit", 1, &[IntrinsicParamKind::String], Bool, collection RegexMatches),
+    intrinsic!(Regex, "inventa", 1, &[IntrinsicParamKind::String], OptionMatch, collection RegexFind),
+    intrinsic!(Regex, "collecta", 1, &[IntrinsicParamKind::String], MatchArray, collection RegexFindAll),
+    intrinsic!(Regex, "divide", 1, &[IntrinsicParamKind::String], StringArray, collection RegexSplit),
     // Literal and callback replacement share one row; syntax-directed checking chooses the
     // second slot's form. Text escaping is a text method, not a regex replacement mode.
-    intrinsic!(Regex, "muta", 2, &[IntrinsicParamKind::Textus, IntrinsicParamKind::TextusOrReplacer], Textus, collection RegexReplace),
+    intrinsic!(Regex, "muta", 2, &[IntrinsicParamKind::String, IntrinsicParamKind::StringOrReplacer], String, collection RegexReplace),
     // match
-    intrinsic!(Match, "inventum", 0, &[], Textus, collection MatchText),
-    intrinsic!(Match, "principium", 0, &[], Numerus, collection MatchStart),
-    intrinsic!(Match, "terminus", 0, &[], Numerus, collection MatchEnd),
-    intrinsic!(Match, "coetus", 1, &[IntrinsicParamKind::NumerusIndex], OptionTextus, collection MatchGroup),
-    intrinsic!(Match, "nominatus", 1, &[IntrinsicParamKind::Textus], OptionTextus, collection MatchNamed),
+    intrinsic!(Match, "inventum", 0, &[], String, collection MatchText),
+    intrinsic!(Match, "principium", 0, &[], Int, collection MatchStart),
+    intrinsic!(Match, "terminus", 0, &[], Int, collection MatchEnd),
+    intrinsic!(Match, "coetus", 1, &[IntrinsicParamKind::IntIndex], OptionString, collection MatchGroup),
+    intrinsic!(Match, "nominatus", 1, &[IntrinsicParamKind::String], OptionString, collection MatchNamed),
     // complex
     intrinsic!(Complex, "conj", 0, &[], SameAsReceiver, complex Conj),
     intrinsic!(Complex, "abs", 0, &[], Inner, complex Abs),
@@ -2212,11 +2206,11 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NamespaceReturnKind {
     /// The first bound type argument, validated as the complete target tensor type.
-    GenericTypus,
+    GenericType,
     /// An inbound `tuus<T>` conversation view with the bound or inferred payload type.
-    SermoTuus,
+    ReceiveView,
     /// An outbound `meus<T>` conversation view with the bound or inferred payload type.
-    SermoMeus,
+    SendView,
 }
 
 /// A constructor or conversation-view signature keyed by canonical owner and method name.
@@ -2257,9 +2251,9 @@ pub struct NamespaceIntrinsic {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SermoViewKind {
     /// Outbound/send view (`meus`), whose projected catalog method closes the view.
-    Meus,
+    Send,
     /// Inbound/receive view (`tuus`), with receive, cursor, drain, and close method names.
-    Tuus,
+    Receive,
 }
 
 /// A directional-view method identity participating in reader-locale projection.
@@ -2282,23 +2276,23 @@ pub struct SermoViewMethod {
 /// constructors or replace the bespoke method signatures in semantic checking.
 pub static SERMO_VIEW_METHODS: &[SermoViewMethod] = &[
     SermoViewMethod {
-        view: SermoViewKind::Meus,
+        view: SermoViewKind::Send,
         faber_name: "fini",
     },
     SermoViewMethod {
-        view: SermoViewKind::Tuus,
+        view: SermoViewKind::Receive,
         faber_name: "accipe",
     },
     SermoViewMethod {
-        view: SermoViewKind::Tuus,
+        view: SermoViewKind::Receive,
         faber_name: "cursor",
     },
     SermoViewMethod {
-        view: SermoViewKind::Tuus,
+        view: SermoViewKind::Receive,
         faber_name: "exhauri",
     },
     SermoViewMethod {
-        view: SermoViewKind::Tuus,
+        view: SermoViewKind::Receive,
         faber_name: "fini",
     },
 ];
@@ -2319,7 +2313,7 @@ pub static NAMESPACE_INTRINSICS: &[NamespaceIntrinsic] = &[
         excess_generic_issue: Some("sermo_view_payload_type_arg_count"),
         value_arity_issue: None,
         diagnostic_method: Some("sermo.meus"),
-        return_kind: NamespaceReturnKind::SermoMeus,
+        return_kind: NamespaceReturnKind::SendView,
     },
     NamespaceIntrinsic {
         namespace: "sermo",
@@ -2330,7 +2324,7 @@ pub static NAMESPACE_INTRINSICS: &[NamespaceIntrinsic] = &[
         excess_generic_issue: Some("sermo_view_payload_type_arg_count"),
         value_arity_issue: None,
         diagnostic_method: Some("sermo.tuus"),
-        return_kind: NamespaceReturnKind::SermoTuus,
+        return_kind: NamespaceReturnKind::ReceiveView,
     },
     NamespaceIntrinsic {
         namespace: "tensor",
@@ -2341,7 +2335,7 @@ pub static NAMESPACE_INTRINSICS: &[NamespaceIntrinsic] = &[
         excess_generic_issue: None,
         value_arity_issue: None,
         diagnostic_method: None,
-        return_kind: NamespaceReturnKind::GenericTypus,
+        return_kind: NamespaceReturnKind::GenericType,
     },
     NamespaceIntrinsic {
         namespace: "tensor",
@@ -2352,6 +2346,6 @@ pub static NAMESPACE_INTRINSICS: &[NamespaceIntrinsic] = &[
         excess_generic_issue: None,
         value_arity_issue: None,
         diagnostic_method: None,
-        return_kind: NamespaceReturnKind::GenericTypus,
+        return_kind: NamespaceReturnKind::GenericType,
     },
 ];

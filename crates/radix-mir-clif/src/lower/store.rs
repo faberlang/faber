@@ -24,10 +24,10 @@ fn unbounded_numeric_tensor_retag(
     };
     matches!(
         resolve(table, *from),
-        Type::Primitive(Primitive::Numerus | Primitive::Fractus)
+        Type::Primitive(Primitive::Int | Primitive::Float)
     ) && matches!(
         resolve(table, *to),
-        Type::Primitive(Primitive::Numerus | Primitive::Fractus)
+        Type::Primitive(Primitive::Int | Primitive::Float)
     )
 }
 
@@ -250,13 +250,13 @@ impl FunctionLower<'_, '_> {
         let types = self.state.input.types;
         if !matches!(
             resolve(types, conversion.target_ty.semantic_id()),
-            Type::Primitive(Primitive::Valor)
+            Type::Primitive(Primitive::Value)
         ) {
             return;
         }
         let source = resolve(types, conversion.source_ty.semantic_id());
         let byte_list = is_byte_list(types, conversion.source_ty.semantic_id())
-            || (matches!(source, Type::Primitive(Primitive::Valor))
+            || (matches!(source, Type::Primitive(Primitive::Value))
                 && args
                     .first()
                     .is_some_and(|operand| self.is_byte_list_valor(operand)));
@@ -378,7 +378,7 @@ impl FunctionLower<'_, '_> {
                 && self.is_wide(value)
                 && matches!(
                     resolve(self.state.input.types, conversion.source_ty.semantic_id()),
-                    Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                    Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
                 )
             {
                 value = self.u64_pattern(value)?;
@@ -391,7 +391,7 @@ impl FunctionLower<'_, '_> {
             Type::Bits(BitsWidth::B64)
         ) && matches!(
             resolve(self.state.input.types, conversion.target_ty.semantic_id()),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
         ) {
             // The pattern's upper half does not fit the `i64` carrier, so the value is
             // zero-extended into an exact slot, which only a plan-checked flow may own.
@@ -534,7 +534,7 @@ impl FunctionLower<'_, '_> {
             && slot_rep == Rep::Record
             && matches!(
                 resolve(self.state.input.types, conversion.source_ty.semantic_id()),
-                Type::Primitive(Primitive::Json | Primitive::Valor)
+                Type::Primitive(Primitive::Json | Primitive::Value)
             )
             && matches!(
                 resolve(self.state.input.types, conversion.target_ty.semantic_id()),
@@ -544,7 +544,7 @@ impl FunctionLower<'_, '_> {
             let target = resolve(self.state.input.types, conversion.target_ty.semantic_id());
             if matches!(
                 resolve(self.state.input.types, conversion.source_ty.semantic_id()),
-                Type::Primitive(Primitive::Valor)
+                Type::Primitive(Primitive::Value)
             ) && let Type::Struct(def) = target
                 && self
                     .state
@@ -569,7 +569,7 @@ impl FunctionLower<'_, '_> {
             && slot_rep == Rep::Opt
             && matches!(
                 resolve(self.state.input.types, conversion.target_ty.semantic_id()),
-                Type::Primitive(Primitive::Valor)
+                Type::Primitive(Primitive::Value)
             )
         {
             return self.tensor_valor_convert(conversion, value, variable);
@@ -579,7 +579,7 @@ impl FunctionLower<'_, '_> {
             && slot_rep == Rep::Opt
             && matches!(
                 resolve(self.state.input.types, conversion.target_ty.semantic_id()),
-                Type::Primitive(Primitive::Json | Primitive::Valor)
+                Type::Primitive(Primitive::Json | Primitive::Value)
             )
         {
             let tag = self
@@ -613,17 +613,17 @@ impl FunctionLower<'_, '_> {
                     (source, target),
                     (
                         Type::Primitive(Primitive::Json),
-                        Type::Primitive(Primitive::Valor)
+                        Type::Primitive(Primitive::Value)
                     )
                 ))
-            && matches!(target, Type::Primitive(Primitive::Json | Primitive::Valor))
+            && matches!(target, Type::Primitive(Primitive::Json | Primitive::Value))
         {
             self.builder.def_var(variable, value);
             return Ok(());
         }
         if rep == Rep::Opt
             && slot_rep == Rep::Record
-            && matches!(source, Type::Primitive(Primitive::Valor))
+            && matches!(source, Type::Primitive(Primitive::Value))
             && matches!(target, Type::Struct(_))
         {
             return self.valor_struct_convert(conversion, value, variable);
@@ -632,21 +632,21 @@ impl FunctionLower<'_, '_> {
             && slot_rep == Rep::Map
             && matches!(
                 resolve(self.state.input.types, conversion.source_ty.semantic_id()),
-                Type::Primitive(Primitive::Json | Primitive::Valor)
+                Type::Primitive(Primitive::Json | Primitive::Value)
             )
         {
             return self.open_map_convert(conversion, value, variable);
         }
         if rep == Rep::Opt
             && slot_rep == Rep::Opt
-            && matches!(source, Type::Primitive(Primitive::Valor))
+            && matches!(source, Type::Primitive(Primitive::Value))
             && matches!(target, Type::Primitive(Primitive::Json))
         {
             return self.open_json_convert(conversion, value, variable);
         }
         if rep == Rep::Opt
             && slot_rep == Rep::List
-            && matches!(source, Type::Primitive(Primitive::Valor))
+            && matches!(source, Type::Primitive(Primitive::Value))
             && matches!(target, Type::Array(_) | Type::BoundedArray { .. })
         {
             return self.open_list_convert(conversion, value, variable);
@@ -655,21 +655,21 @@ impl FunctionLower<'_, '_> {
             (Type::Array(from), Type::Array(to)) => {
                 matches!(
                     resolve(self.state.input.types, *from),
-                    Type::Primitive(Primitive::Valor)
+                    Type::Primitive(Primitive::Value)
                 ) && matches!(
                     resolve(self.state.input.types, *to),
-                    Type::Primitive(Primitive::Numerus)
+                    Type::Primitive(Primitive::Int)
                 )
             }
             (Type::Map(from_key, from_value), Type::Map(to_key, to_value)) => {
                 self.state.input.types.equals(*from_key, *to_key)
                     && matches!(
                         resolve(self.state.input.types, *from_value),
-                        Type::Primitive(Primitive::Valor)
+                        Type::Primitive(Primitive::Value)
                     )
                     && matches!(
                         resolve(self.state.input.types, *to_value),
-                        Type::Primitive(Primitive::Numerus)
+                        Type::Primitive(Primitive::Int)
                     )
             }
             _ => false,
@@ -896,7 +896,7 @@ impl FunctionLower<'_, '_> {
             (Rep::Int, Rep::Float) => {
                 let unsigned = matches!(
                     resolve(self.state.input.types, conversion.source_ty.semantic_id()),
-                    Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                    Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
                         | Type::ModularWord(NumericWidth::U64)
                         | Type::SaturatingWord(NumericWidth::U64)
                         | Type::RangedInt {
@@ -1235,8 +1235,8 @@ impl FunctionLower<'_, '_> {
         destination: &MirPlace,
     ) -> Lowered<()> {
         let width = match resolve(self.state.input.types, target.semantic_id()) {
-            Type::Primitive(Primitive::Numerus) => NumericWidth::I64,
-            Type::SizedNumeric(Primitive::Numerus, width) => *width,
+            Type::Primitive(Primitive::Int) => NumericWidth::I64,
+            Type::SizedNumeric(Primitive::Int, width) => *width,
             // Ruling 51: a word or ranged slot takes the inf under the
             // destination's own policy — the Convert lowering's exact wrap or
             // clamp rows, neither of which fails, so no failure edge.
@@ -1402,10 +1402,10 @@ impl FunctionLower<'_, '_> {
         }
         let (policy, width, ranged_bounds, ranged_type) = match resolve(table, target.semantic_id())
         {
-            Type::Primitive(Primitive::Numerus) => {
+            Type::Primitive(Primitive::Int) => {
                 (StorePolicy::Trapping, NumericWidth::I64, None, None)
             }
-            Type::SizedNumeric(Primitive::Numerus, width) => {
+            Type::SizedNumeric(Primitive::Int, width) => {
                 (StorePolicy::Trapping, *width, None, None)
             }
             Type::ModularWord(width) => (StorePolicy::Wrapping, *width, None, None),

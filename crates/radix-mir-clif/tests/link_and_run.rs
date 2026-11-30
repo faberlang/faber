@@ -303,10 +303,10 @@ fn function(
 /// a bool. Function 1 is the entry; `tail` appends statements to it.
 fn fixture(tail: Vec<MirStatement>, extra_temps: Vec<MirTemp>) -> (MirProgram, TypeTable) {
     let types = TypeTable::new();
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
-    let float = MirType::semantic(types.primitive(Primitive::Fractus));
-    let bivalens = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let float = MirType::semantic(types.primitive(Primitive::Float));
+    let bivalens = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let n = MirLocalId(0);
     let place_n = || MirOperand::Place(MirPlace::local(n));
     let fact = function(
@@ -529,11 +529,11 @@ fn json_integer_payload_rounds_to_f32_struct_field() {
     let (mut program, mut types) = fixture(vec![], vec![]);
     let json = MirType::semantic(types.primitive(Primitive::Json));
     let f32_ty =
-        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)));
-    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32)));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
     let record_def = DefId(42);
     let record = MirType::semantic(types.intern(Type::Struct(record_def)));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let mut interner = Interner::new();
     let field = interner.intern("measurement");
     let key = interner.intern("measurement");
@@ -633,7 +633,7 @@ fn json_integer_payload_rounds_to_f32_struct_field() {
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn collection_map_calls_a_function_value_held_in_a_local() {
     let mut types = TypeTable::new();
-    let number_id = types.primitive(Primitive::Numerus);
+    let number_id = types.primitive(Primitive::Int);
     let list_id = types.array(number_id);
     let callback_id = types.function(FuncSig {
         type_params: Vec::new(),
@@ -653,8 +653,8 @@ fn collection_map_calls_a_function_value_held_in_a_local() {
     let number = MirType::semantic(number_id);
     let list = MirType::semantic(list_id);
     let callback = MirType::semantic(callback_id);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let bivalens = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+    let bivalens = MirType::semantic(types.primitive(Primitive::Bool));
 
     let mapper = function(
         0,
@@ -870,9 +870,9 @@ fn collection_map_calls_a_function_value_held_in_a_local() {
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
     let (mut program, mut types) = fixture(vec![], vec![]);
-    let text = MirType::semantic(types.primitive(Primitive::Textus));
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
-    let value = MirType::semantic(types.primitive(Primitive::Valor));
+    let text = MirType::semantic(types.primitive(Primitive::String));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let value = MirType::semantic(types.primitive(Primitive::Value));
     let nested_map = MirType::semantic(types.map(text.semantic_id(), number.semantic_id()));
     let outer_map = MirType::semantic(types.map(text.semantic_id(), nested_map.semantic_id()));
     let projected_maps = MirType::semantic(types.array(nested_map.semantic_id()));
@@ -993,7 +993,7 @@ fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
         }),
         nota(
             MirOperand::Temp(MirTempId(2)),
-            MirType::semantic(types.primitive(Primitive::Vacuum)),
+            MirType::semantic(types.primitive(Primitive::Void)),
         ),
     ]);
 
@@ -1015,12 +1015,12 @@ fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn boxed_collection_record_round_trips_as_the_same_record() {
     let (mut program, mut types) = fixture(vec![], vec![]);
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
     let list = MirType::semantic(types.array(number.semantic_id()));
-    let value = MirType::semantic(types.primitive(Primitive::Valor));
+    let value = MirType::semantic(types.primitive(Primitive::Value));
     let definition = DefId(91);
     let record = MirType::semantic(types.intern(Type::Struct(definition)));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let mut interner = Interner::new();
     let field = interner.intern("samples");
 
@@ -1146,9 +1146,9 @@ fn boxed_collection_record_round_trips_as_the_same_record() {
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn mutable_union_parameter_writes_reach_the_caller() {
     let mut types = TypeTable::new();
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
-    let bivalens = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let bivalens = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let circ_def = DefId(1);
     let sq_def = DefId(2);
     let circ = MirType::semantic(types.intern(Type::Struct(circ_def)));
@@ -1349,8 +1349,8 @@ fn mutable_union_parameter_writes_reach_the_caller() {
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn mutable_union_parameter_member_change_traps_on_the_concrete_argument() {
     let mut types = TypeTable::new();
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let circ_def = DefId(1);
     let sq_def = DefId(2);
     let circ = MirType::semantic(types.intern(Type::Struct(circ_def)));
@@ -1487,12 +1487,12 @@ fn mutable_union_parameter_member_change_traps_on_the_concrete_argument() {
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn instant_type_check_answers_for_boxed_members() {
     let (mut program, mut types) = fixture(vec![], vec![]);
-    let instant = MirType::semantic(types.primitive(Primitive::Instans));
-    let millis = MirType::semantic(types.intern(Type::SizedInstans(InstansPrecision::Millis)));
-    let text = MirType::semantic(types.primitive(Primitive::Textus));
-    let value = MirType::semantic(types.primitive(Primitive::Valor));
-    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let instant = MirType::semantic(types.primitive(Primitive::Instant));
+    let millis = MirType::semantic(types.intern(Type::SizedInstant(InstansPrecision::Millis)));
+    let text = MirType::semantic(types.primitive(Primitive::String));
+    let value = MirType::semantic(types.primitive(Primitive::Value));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let mut interner = Interner::new();
     let wire = interner.intern("2024-06-01T12:00:00Z");
 
@@ -1589,8 +1589,8 @@ fn instant_type_check_answers_for_boxed_members() {
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn boxed_type_check_keeps_tagged_members_alongside_untagged_tensor_family() {
     let (mut program, mut types) = fixture(vec![], vec![]);
-    let text = MirType::semantic(types.primitive(Primitive::Textus));
-    let float = types.primitive(Primitive::Fractus);
+    let text = MirType::semantic(types.primitive(Primitive::String));
+    let float = types.primitive(Primitive::Float);
     let array = MirType::semantic(types.array(float));
     let extent = types.intern_index(IndexExpr::Literal(2));
     let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
@@ -1598,9 +1598,9 @@ fn boxed_type_check_keeps_tagged_members_alongside_untagged_tensor_family() {
     let mixed = MirType::semantic(
         types.intern(Type::Union(vec![text.semantic_id(), tensor.semantic_id()])),
     );
-    let value = MirType::semantic(types.primitive(Primitive::Valor));
-    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let value = MirType::semantic(types.primitive(Primitive::Value));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let mut interner = Interner::new();
     let message = interner.intern("boxed text");
 
@@ -1718,12 +1718,12 @@ fn boxed_type_check_keeps_tagged_members_alongside_untagged_tensor_family() {
 fn projected_list_program(index: i64, proven: bool, integer: bool) -> (MirProgram, TypeTable) {
     let (mut program, mut types) = fixture(vec![], vec![]);
     let element = MirType::semantic(types.primitive(if integer {
-        Primitive::Numerus
+        Primitive::Int
     } else {
-        Primitive::Fractus
+        Primitive::Float
     }));
     let list = MirType::semantic(types.array(element.semantic_id()));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let (first, second, stored) = if integer {
         (
             MirConstant::Int(-7),
@@ -1880,7 +1880,7 @@ fn recursive_function_links_and_prints_scalars() {
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn division_by_zero_exits_one_with_a_named_trap() {
     let types = TypeTable::new();
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
     let (program, _) = fixture(
         vec![assign(
             MirPlace::temp(MirTempId(1)),
@@ -1978,15 +1978,15 @@ fn ascii_pack_program(
     failing: MirConstant,
 ) -> (MirProgram, TypeTable) {
     let mut types = TypeTable::new();
-    let source = types.sized_numeric(Primitive::Numerus, width);
-    let byte = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
+    let source = types.sized_numeric(Primitive::Int, width);
+    let byte = types.sized_numeric(Primitive::Int, NumericWidth::U8);
     let capacity = |types: &mut TypeTable, width: u64| {
         let index = types.intern_index(radix_types::IndexExpr::Literal(width));
         types.bounded_ascii(index)
     };
     let ascii2 = MirType::semantic(capacity(&mut types, 2));
     let ascii4 = MirType::semantic(capacity(&mut types, 4));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let pack =
         |destination: u32, target: MirType, source: radix_types::TypeId, value: MirConstant| {
             statement(MirStatementKind::RuntimeCall {
@@ -2038,8 +2038,8 @@ fn ascii_pack_program(
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn power_of_two_division_preserves_signed_floor_results() {
     let types = TypeTable::new();
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let cases = [
         (MirBinOp::Div, -9, 2, -5),
         (MirBinOp::Mod, -9, 2, 1),
@@ -2108,10 +2108,10 @@ fn integer_power_program(
     base_value: i64,
 ) -> (MirProgram, TypeTable) {
     let mut types = TypeTable::new();
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
-    let result_ty = MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Numerus, width)));
-    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let result_ty = MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, width)));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let accumulator = MirLocalId(0);
     let base = MirLocalId(1);
     let count = MirLocalId(2);
@@ -2346,8 +2346,8 @@ fn integer_power_over_a_negative_base_keeps_the_sign_and_the_exact_result() {
 fn modular_division_keeps_exact_integer_result_until_store() {
     let (mut program, mut types) = fixture(vec![], vec![]);
     let modular = MirType::semantic(types.intern(Type::ModularWord(NumericWidth::I8)));
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let entry = &mut program.functions[1];
     entry.temps.extend([
         temp(1, modular),
@@ -2437,8 +2437,8 @@ fn modular_division_keeps_exact_integer_result_until_store() {
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn exact_intermediates_pass_the_i64_carrier() {
     let types = TypeTable::new();
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let (_, table) = fixture(vec![], vec![]);
     let max = || MirOperand::Constant(MirConstant::Int(i64::MAX));
     let int = |value: i64| MirOperand::Constant(MirConstant::Int(value));
@@ -2496,9 +2496,9 @@ fn exact_intermediates_pass_the_i64_carrier() {
 fn decimals_compute_exactly_and_print_shortest() {
     let (_, mut table) = fixture(vec![], vec![]);
     let d64 =
-        MirType::semantic(table.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::D64)));
-    let bivalens = MirType::semantic(table.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(table.primitive(Primitive::Vacuum));
+        MirType::semantic(table.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::D64)));
+    let bivalens = MirType::semantic(table.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(table.primitive(Primitive::Void));
     let carrier = |value: i64| MirOperand::Constant(MirConstant::Int(value));
     let wide = |temp: u32| MirOperand::Temp(MirTempId(temp));
     let tail = vec![
@@ -2571,10 +2571,10 @@ fn decimals_compute_exactly_and_print_shortest() {
 #[allow(clippy::too_many_lines)] // one native MIR fixture exercises the decimal method family
 fn decimal_methods_preserve_exact_handles() {
     let (_, mut table) = fixture(vec![], vec![]);
-    let decimal = table.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::D64));
+    let decimal = table.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::D64));
     let d64 = MirType::semantic(decimal);
     let list = MirType::semantic(table.intern(Type::Array(decimal)));
-    let vacuum = MirType::semantic(table.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(table.primitive(Primitive::Void));
     let value = |id| MirOperand::Temp(MirTempId(id));
     let carrier = |bits| MirOperand::Constant(MirConstant::Int(bits));
     let method = |id, op, args| {
@@ -2711,9 +2711,9 @@ fn decimal_methods_preserve_exact_handles() {
 fn sermo_clock_leaf_materializes_and_prints() {
     let (_, mut table) = fixture(vec![], vec![]);
     let handle = MirType::semantic(table.intern(Type::Struct(DefId(1))));
-    let number = MirType::semantic(table.primitive(Primitive::Numerus));
-    let bivalens = MirType::semantic(table.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(table.primitive(Primitive::Vacuum));
+    let number = MirType::semantic(table.primitive(Primitive::Int));
+    let bivalens = MirType::semantic(table.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(table.primitive(Primitive::Void));
     let mut interner = Interner::new();
     let route = interner.intern("tempus:monotonicum");
     let tail = vec![
@@ -2774,8 +2774,8 @@ fn sermo_clock_leaf_materializes_and_prints() {
 fn sermo_fault_answers_the_bool_recovery() {
     let (_, mut table) = fixture(vec![], vec![]);
     let handle = MirType::semantic(table.intern(Type::Struct(DefId(1))));
-    let bivalens = MirType::semantic(table.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(table.primitive(Primitive::Vacuum));
+    let bivalens = MirType::semantic(table.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(table.primitive(Primitive::Void));
     let mut interner = Interner::new();
     let route = interner.intern("tempus:dormiet");
     let tail = vec![
@@ -2836,8 +2836,8 @@ fn sermo_fault_answers_the_bool_recovery() {
 fn sermo_fault_runs_deferred_bool_recovery_region() {
     let (mut program, mut table) = fixture(vec![], vec![]);
     let handle = MirType::semantic(table.intern(Type::Struct(DefId(1))));
-    let bivalens = MirType::semantic(table.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(table.primitive(Primitive::Vacuum));
+    let bivalens = MirType::semantic(table.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(table.primitive(Primitive::Void));
     let mut interner = Interner::new();
     let route = interner.intern("tempus:dormiet");
     let main = function(
@@ -2950,8 +2950,8 @@ fn sermo_fault_runs_deferred_bool_recovery_region() {
 fn sermo_fault_answers_the_text_recovery() {
     let (_, mut table) = fixture(vec![], vec![]);
     let handle = MirType::semantic(table.intern(Type::Struct(DefId(1))));
-    let text = MirType::semantic(table.primitive(Primitive::Textus));
-    let vacuum = MirType::semantic(table.primitive(Primitive::Vacuum));
+    let text = MirType::semantic(table.primitive(Primitive::String));
+    let vacuum = MirType::semantic(table.primitive(Primitive::Void));
     let mut interner = Interner::new();
     let route = interner.intern("tempus:dormiet");
     let recovery = interner.intern("substitutus");
@@ -3010,15 +3010,15 @@ fn sermo_fault_answers_the_text_recovery() {
 /// then compute and print both sum and mean. The MIR mirrors what package
 /// lowering emits for a small `tf64[4]` program.
 fn tensor_lift_program(types: &mut TypeTable) -> (MirProgram, TypeTable) {
-    let float_id = types.primitive(Primitive::Fractus);
-    let integer_id = types.primitive(Primitive::Numerus);
+    let float_id = types.primitive(Primitive::Float);
+    let integer_id = types.primitive(Primitive::Int);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
     let tensor_id = types.intern(Type::Tensor(float_id, extent));
     let shape_list_id = types.array(integer_id);
     let tensor = MirType::semantic(tensor_id);
     let shape_list = MirType::semantic(shape_list_id);
     let float = MirType::semantic(float_id);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let construct = |place: MirPlace, aggregate: MirAggregate| {
         statement(MirStatementKind::Construct {
@@ -3152,15 +3152,15 @@ fn take_table(types: &TypeTable) -> TypeTable {
 /// the function's tensor roots first, or that collection frees the still-live
 /// first result and the closing read traps with `clif tensor handle`.
 fn repeated_bound_fill_program(types: &mut TypeTable) -> (MirProgram, TypeTable) {
-    let float_id = types.primitive(Primitive::Fractus);
-    let integer_id = types.primitive(Primitive::Numerus);
+    let float_id = types.primitive(Primitive::Float);
+    let integer_id = types.primitive(Primitive::Int);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(1));
     let tensor_id = types.intern(Type::Tensor(float_id, extent));
     let shape_list_id = types.array(integer_id);
     let tensor = MirType::semantic(tensor_id);
     let shape_list = MirType::semantic(shape_list_id);
     let float = MirType::semantic(float_id);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let construct = |place: MirPlace, aggregate: MirAggregate| {
         statement(MirStatementKind::Construct {
@@ -3365,19 +3365,19 @@ fn host_tensor_object_prints_dense_cells() {
     for (name, element, fill, expected) in [
         (
             "f32",
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32),
+            Type::SizedNumeric(Primitive::Float, NumericWidth::F32),
             MirConstant::Float(0.1),
             "[0.1, 0.1, 0.1, 0.1]\n",
         ),
         (
             "i32",
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32),
+            Type::SizedNumeric(Primitive::Int, NumericWidth::I32),
             MirConstant::Int(-7),
             "[-7, -7, -7, -7]\n",
         ),
         (
             "bool",
-            Type::Primitive(Primitive::Bivalens),
+            Type::Primitive(Primitive::Bool),
             MirConstant::Bool(true),
             "[true, true, true, true]\n",
         ),
@@ -3387,9 +3387,9 @@ fn host_tensor_object_prints_dense_cells() {
         let axes = [2, 2].map(|n| types.intern_index(radix_types::IndexExpr::Literal(n)));
         let shape = types.intern_index(radix_types::IndexExpr::Tuple(axes.to_vec()));
         let tensor = MirType::semantic(types.intern(Type::Tensor(element, shape)));
-        let shape_list = MirType::semantic(types.array(types.primitive(Primitive::Numerus)));
+        let shape_list = MirType::semantic(types.array(types.primitive(Primitive::Int)));
         let element = MirType::semantic(element);
-        let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+        let unit = MirType::semantic(types.primitive(Primitive::Void));
         let place = |id| MirPlace::local(MirLocalId(id));
         let construct = |id, ty, kind, items| {
             statement(MirStatementKind::Construct {
@@ -3471,9 +3471,9 @@ fn host_tensor_object_prints_dense_cells() {
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn host_tensor_object_prints_an_explicitly_retagged_integer_product() {
     let mut types = TypeTable::new();
-    let narrow = types.sized_numeric(Primitive::Numerus, NumericWidth::I16);
-    let wide = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let numerus = types.primitive(Primitive::Numerus);
+    let narrow = types.sized_numeric(Primitive::Int, NumericWidth::I16);
+    let wide = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let numerus = types.primitive(Primitive::Int);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
     let narrow_tensor_id = types.intern(Type::Tensor(narrow, extent));
     let wide_tensor_id = types.intern(Type::Tensor(wide, extent));
@@ -3481,7 +3481,7 @@ fn host_tensor_object_prints_an_explicitly_retagged_integer_product() {
     let wide_tensor = MirType::semantic(wide_tensor_id);
     let data_list = MirType::semantic(types.array(narrow));
     let shape_list = MirType::semantic(types.array(numerus));
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
     let place = |id| MirPlace::local(MirLocalId(id));
     let construct = |id, ty, kind, items| {
         statement(MirStatementKind::Construct {
@@ -3615,7 +3615,7 @@ fn i8_matmul_program(
     left_fill: i64,
     right_fill: i64,
 ) -> (MirProgram, TypeTable) {
-    let i8_element = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8));
+    let i8_element = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I8));
     let mut tensor = |extents: &[u64]| {
         let axes = extents
             .iter()
@@ -3627,9 +3627,9 @@ fn i8_matmul_program(
     let left = tensor(&[1, 3]);
     let right = tensor(&[3, 1]);
     let product = tensor(&[1, 1]);
-    let shape_list = MirType::semantic(types.array(types.primitive(Primitive::Numerus)));
+    let shape_list = MirType::semantic(types.array(types.primitive(Primitive::Int)));
     let element = MirType::semantic(i8_element);
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
     let place = |id| MirPlace::local(MirLocalId(id));
     let construct = |id, ty, kind, items| {
         statement(MirStatementKind::Construct {
@@ -3802,10 +3802,10 @@ fn host_tensor_i8_matmul_stores_in_range_cells_exactly() {
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn json_struct_decode_validates_ascii_and_character_fields() {
     let (mut program, mut types) = fixture(vec![], vec![]);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let json = MirType::semantic(types.primitive(Primitive::Json));
     let ascii = MirType::semantic(types.primitive(Primitive::Ascii));
-    let character = MirType::semantic(types.primitive(Primitive::Littera));
+    let character = MirType::semantic(types.primitive(Primitive::Char));
     let definition = DefId(73);
     let record = MirType::semantic(types.intern(Type::Struct(definition)));
     let mut interner = Interner::new();
@@ -3931,10 +3931,10 @@ fn json_struct_decode_validates_ascii_and_character_fields() {
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn json_struct_decode_recovers_from_non_map_payloads() {
     let (mut program, mut types) = fixture(vec![], vec![]);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let json = MirType::semantic(types.primitive(Primitive::Json));
-    let value = MirType::semantic(types.primitive(Primitive::Valor));
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let value = MirType::semantic(types.primitive(Primitive::Value));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
     let child_def = DefId(74);
     let parent_def = DefId(75);
     let child = MirType::semantic(types.intern(Type::Struct(child_def)));
@@ -4140,7 +4140,7 @@ fn vector_to_tensor_program(
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(axes));
     let vector = MirType::semantic(types.intern(Type::Vector(element, width)));
     let tensor = MirType::semantic(types.intern(Type::Tensor(element, shape)));
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
     let place = |id| MirPlace::local(MirLocalId(id));
     let statements = vec![
         statement(MirStatementKind::Construct {
@@ -4211,17 +4211,17 @@ fn vector_to_tensor_program(
 fn vector_to_tensor_copies_lanes_in_order_and_preserves_scalar_kinds() {
     for (element, values, expected) in [
         (
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32),
+            Type::SizedNumeric(Primitive::Float, NumericWidth::F32),
             vec![MirConstant::Float(1.25), MirConstant::Float(-2.5)],
             "[1.25, -2.5]\n",
         ),
         (
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32),
+            Type::SizedNumeric(Primitive::Int, NumericWidth::I32),
             vec![MirConstant::Int(-7), MirConstant::Int(42)],
             "[-7, 42]\n",
         ),
         (
-            Type::Primitive(Primitive::Bivalens),
+            Type::Primitive(Primitive::Bool),
             vec![MirConstant::Bool(true), MirConstant::Bool(false)],
             "[true, false]\n",
         ),
@@ -4251,7 +4251,7 @@ fn vector_to_tensor_copies_lanes_in_order_and_preserves_scalar_kinds() {
 fn vector_to_tensor_count_mismatch_recovers_or_reports_the_vector_failure() {
     for recover in [true, false] {
         let mut types = TypeTable::new();
-        let element = types.primitive(Primitive::Numerus);
+        let element = types.primitive(Primitive::Int);
         let program = vector_to_tensor_program(
             &mut types,
             element,
@@ -4286,12 +4286,12 @@ fn vector_to_tensor_count_mismatch_recovers_or_reports_the_vector_failure() {
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn rectangular_matrix_cells_display_and_value_copies_link_and_run() {
     let (mut program, mut types) = fixture(vec![], vec![]);
-    let element = MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32));
+    let element = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F32));
     let rows = types.intern_index(radix_types::IndexExpr::Literal(2));
     let columns = types.intern_index(radix_types::IndexExpr::Literal(3));
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![rows, columns]));
     let matrix = MirType::semantic(types.intern(Type::Matrix(element.semantic_id(), shape)));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let cell = |id| MirPlace {
         base: MirPlaceBase::Temp(MirTempId(id)),
         projections: vec![MirProjection::MatrixCell { row: 1, column: 2 }],
@@ -4364,9 +4364,9 @@ fn min_over_minus_one_store_program(
     width: NumericWidth,
     slot: &str,
 ) -> (MirProgram, TypeTable) {
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
-    let sized = MirType::semantic(types.sized_numeric(Primitive::Numerus, width));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let numerus = MirType::semantic(types.primitive(Primitive::Int));
+    let sized = MirType::semantic(types.sized_numeric(Primitive::Int, width));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let mut minuend = local(0, numerus);
     minuend.mutable = true;
     let mut divisor = local(1, numerus);
@@ -4478,10 +4478,10 @@ fn min_over_minus_one_stores_exact_in_u64_and_traps_only_in_i64() {
 /// instead, a producer whose body walks `def#7` and cedes only its even values.
 fn stepped_walk_program(limit: Option<i64>, stop: i64, filtered: bool) -> (MirProgram, TypeTable) {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let number = MirType::semantic(numerus);
-    let bivalens = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let bivalens = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let list = MirType::semantic(types.intern(Type::Array(numerus)));
     let int = |value| MirOperand::Constant(MirConstant::Int(value));
     let at = |id| MirOperand::Place(MirPlace::local(MirLocalId(id)));
@@ -4696,10 +4696,10 @@ fn stepped_walk_program(limit: Option<i64>, stop: i64, filtered: bool) -> (MirPr
 
 /// Function 2, source `filter`: walks the producer `source` and cedes only its even values.
 fn evens_over(types: &mut TypeTable, source: DefId, filter: DefId) -> MirFunction {
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let number = MirType::semantic(numerus);
-    let bivalens = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let bivalens = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let list = MirType::semantic(types.intern(Type::Array(numerus)));
     let int = |value| MirOperand::Constant(MirConstant::Int(value));
     let at = |id| MirOperand::Place(MirPlace::local(MirLocalId(id)));
@@ -4933,8 +4933,8 @@ struct FillProgram {
 }
 
 fn fill_row_program(case: &FillProgram, types: &mut TypeTable) -> (MirProgram, TypeTable) {
-    let float_id = types.primitive(Primitive::Fractus);
-    let integer_id = types.primitive(Primitive::Numerus);
+    let float_id = types.primitive(Primitive::Float);
+    let integer_id = types.primitive(Primitive::Int);
     let receiver_axes: Vec<_> = case
         .receiver_shape
         .iter()
@@ -4955,7 +4955,7 @@ fn fill_row_program(case: &FillProgram, types: &mut TypeTable) -> (MirProgram, T
     let shape_list = MirType::semantic(types.array(integer_id));
     let data_list = MirType::semantic(types.array(float_id));
     let float = MirType::semantic(float_id);
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
 
     let place = |id| MirPlace::local(MirLocalId(id));
     let construct = |id, ty, kind, items| {
@@ -5258,8 +5258,8 @@ fn host_tensor_fill_row_broadcast_rejects_incompatible_row_shapes() {
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn host_tensor_fill_row_broadcast_and_scalar_fill_modes() {
     let mut types = TypeTable::new();
-    let float_id = types.primitive(Primitive::Fractus);
-    let integer_id = types.primitive(Primitive::Numerus);
+    let float_id = types.primitive(Primitive::Float);
+    let integer_id = types.primitive(Primitive::Int);
     let two = types.intern_index(radix_types::IndexExpr::Literal(2));
     let three = types.intern_index(radix_types::IndexExpr::Literal(3));
     let rank_two = types.intern_index(radix_types::IndexExpr::Tuple(vec![two, three]));
@@ -5269,7 +5269,7 @@ fn host_tensor_fill_row_broadcast_and_scalar_fill_modes() {
     let shape_list = MirType::semantic(types.array(integer_id));
     let data_list = MirType::semantic(types.array(integer_id));
     let float = MirType::semantic(float_id);
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
     let place = |id| MirPlace::local(MirLocalId(id));
     let construct = |id, ty, kind, items| {
         statement(MirStatementKind::Construct {

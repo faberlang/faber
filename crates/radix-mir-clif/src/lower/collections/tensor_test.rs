@@ -15,10 +15,10 @@ use crate::lower::{FunctionLower, ProgramInput, lower_program};
 #[test]
 fn element_is_decimal_matches_only_d64() {
     let mut types = TypeTable::new();
-    let d64_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::D64));
-    let i64_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64));
-    let f64_ty = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64));
-    let int_ty = types.primitive(Primitive::Numerus);
+    let d64_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::D64));
+    let i64_ty = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I64));
+    let f64_ty = types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F64));
+    let int_ty = types.primitive(Primitive::Int);
 
     assert!(FunctionLower::element_is_decimal(&types, d64_ty));
     assert!(!FunctionLower::element_is_decimal(&types, i64_ty));
@@ -75,8 +75,8 @@ fn tensor_call_program(
 fn decimal_tensor_sum_declines_with_named_slug() {
     let mut types = TypeTable::new();
     let interner = Interner::new();
-    let unit_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let d64_id = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::D64));
+    let unit_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let d64_id = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::D64));
     let shape = types.intern_index(IndexExpr::Literal(4));
     let tensor_ty = MirType::semantic(types.intern(Type::Tensor(d64_id, shape)));
     let local = MirLocalId(0);
@@ -123,11 +123,11 @@ fn decimal_tensor_sum_declines_with_named_slug() {
 fn tensor_create_without_destination_declines_without_panicking() {
     let mut types = TypeTable::new();
     let interner = Interner::new();
-    let unit_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let f64_id = types.primitive(Primitive::Fractus);
+    let unit_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let f64_id = types.primitive(Primitive::Float);
     let shape = types.intern_index(IndexExpr::Literal(4));
     let tensor_ty = MirType::semantic(types.intern(Type::Tensor(f64_id, shape)));
-    let int_id = types.primitive(Primitive::Numerus);
+    let int_id = types.primitive(Primitive::Int);
     let shape_list_ty = MirType::semantic(types.array(int_id));
     let shape_local = MirLocalId(0);
     let program = tensor_call_program(
@@ -171,8 +171,8 @@ fn tensor_create_without_destination_declines_without_panicking() {
 fn tensor_fill_row_broadcast_constant_scalar_operand_lowers_both_modes() {
     let mut types = TypeTable::new();
     let interner = Interner::new();
-    let unit_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let float_id = types.primitive(Primitive::Fractus);
+    let unit_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let float_id = types.primitive(Primitive::Float);
     let row = types.intern_index(IndexExpr::Literal(2));
     let column = types.intern_index(IndexExpr::Literal(3));
     let shape = types.intern_index(IndexExpr::Tuple(vec![row, column]));

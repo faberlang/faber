@@ -103,7 +103,7 @@ fn declared_forms_match_authored_spelling_and_canonical_witness() {
     );
     assert!(matches!(
         fixture.result.types.get(long_child.ty),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U32)
     ));
     assert_eq!(Some(long_form.ty), long_ty, "witness equals HIR type");
 
@@ -428,8 +428,8 @@ fn stream_authored_head_is_named() {
         );
     };
     for (child, expected, name) in [
-        (opener, Primitive::Nihil, "none"),
-        (reply, Primitive::Textus, "string"),
+        (opener, Primitive::None, "none"),
+        (reply, Primitive::String, "string"),
     ] {
         assert_eq!(
             child.head,
@@ -502,7 +502,7 @@ fn typed_stream_annotation_keeps_its_authored_children() {
         assert!(
             matches!(
                 fixture.result.types.get(child.ty),
-                Type::Primitive(Primitive::Numerus)
+                Type::Primitive(Primitive::Int)
             ),
             "child witnesses the authored `numerus`"
         );
@@ -529,7 +529,7 @@ fn witness_canonicalization_survives_inference_solving() {
     assert_eq!(Some(form.ty), local_ty);
     assert!(matches!(
         fixture.result.types.get(form.ty),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U32)
     ));
 }
 
@@ -555,7 +555,7 @@ fn imported_authored_type_carries_named_heads() {
                 params: Vec::new(),
                 fields: vec![InterfaceStructField {
                     name: "radius".to_owned(),
-                    ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                    ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
                     optional: false,
                     required: true,
                     default: None,

@@ -52,8 +52,8 @@ fn decimal_text_to_carrier_rounds_half_even_at_the_width_scale() {
 #[test]
 fn decimal_width_helpers_agree_on_decimal_and_non_decimal_types() {
     let mut types = TypeTable::new();
-    let d64 = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
-    let i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let d64 = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+    let i64 = types.sized_numeric(Primitive::Int, NumericWidth::I64);
 
     assert_eq!(
         decimal_expr_width(&path(1, d64), &types),
@@ -91,8 +91,8 @@ fn decimal_width_helpers_agree_on_decimal_and_non_decimal_types() {
 #[test]
 fn alias_of_a_decimal_reports_the_decimal_width() {
     let mut types = TypeTable::new();
-    let d64 = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
-    let i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let d64 = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+    let i64 = types.sized_numeric(Primitive::Int, NumericWidth::I64);
     let alias = types.intern(Type::Alias(radix_types::DefId(9_001), d64));
     let alias_of_alias = types.intern(Type::Alias(radix_types::DefId(9_002), alias));
     let int_alias = types.intern(Type::Alias(radix_types::DefId(9_003), i64));
@@ -132,8 +132,8 @@ fn true_division_over_decimals_is_decimal_arithmetic() {
     // binop (a scale-above-8 quotient stored into `d64` otherwise skips the
     // store rounding and prints at its own scale).
     let mut types = TypeTable::new();
-    let d64 = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
-    let int = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let d64 = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+    let int = types.sized_numeric(Primitive::Int, NumericWidth::I64);
 
     assert_eq!(
         decimal_binop_width(HirBinOp::TrueDiv, &path(1, d64), &path(2, d64), &types),
@@ -228,7 +228,7 @@ fn conditional_expression(
 fn branching_construct_yields_exact_decimal_when_a_tail_is_arithmetic() {
     use super::yields_exact_decimal_tail;
     let mut types = TypeTable::new();
-    let d64 = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
+    let d64 = types.sized_numeric(Primitive::Int, NumericWidth::D64);
 
     // Either tail being decimal arithmetic is enough.
     assert!(yields_exact_decimal_tail(
@@ -283,8 +283,8 @@ fn branching_construct_yields_exact_decimal_when_a_tail_is_arithmetic() {
 fn branching_construct_of_other_type_or_plain_arithmetic_is_not_a_decimal_tail() {
     use super::yields_exact_decimal_tail;
     let mut types = TypeTable::new();
-    let d64 = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
-    let i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let d64 = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+    let i64 = types.sized_numeric(Primitive::Int, NumericWidth::I64);
     // Not itself decimal-typed.
     assert!(!yields_exact_decimal_tail(
         &conditional_expression(i64, mul(10, d64), path(11, d64)),

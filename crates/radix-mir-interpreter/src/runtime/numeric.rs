@@ -43,10 +43,10 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         };
         // Use the declared carrier so later comparisons do not see an unexpected Float.
         match self.types.get(return_ty.semantic_id()) {
-            Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
+            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => {
                 Ok(Value::Int(numeric as i64))
             }
-            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
+            Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => {
                 Ok(Value::Float(numeric))
             }
             _ => Err(RunnerError::internal(
@@ -363,8 +363,8 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 continue;
             };
             match self.types.get(ty) {
-                Type::Primitive(Primitive::Fractus) => return NumericWidth::F64,
-                Type::SizedNumeric(Primitive::Fractus, width) | Type::PolicyFloat(_, width) => {
+                Type::Primitive(Primitive::Float) => return NumericWidth::F64,
+                Type::SizedNumeric(Primitive::Float, width) | Type::PolicyFloat(_, width) => {
                     if matches!(width, NumericWidth::F64) {
                         return NumericWidth::F64;
                     }

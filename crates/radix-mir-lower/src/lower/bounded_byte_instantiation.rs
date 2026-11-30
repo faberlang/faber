@@ -19,7 +19,7 @@ pub(super) fn ensure_byte_index_type(types: &mut TypeTable) {
         .iter()
         .any(|ty| matches!(ty, Type::Bits(BitsWidth::B8)))
     {
-        types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
+        types.sized_numeric(Primitive::Int, NumericWidth::U8);
     }
 }
 
@@ -133,7 +133,7 @@ impl ByteReads<'_> {
         }
         let source_ty = self
             .types
-            .find_sized_numeric(Primitive::Numerus, NumericWidth::U8)
+            .find_sized_numeric(Primitive::Int, NumericWidth::U8)
             .map(MirType::semantic)
             .ok_or_else(|| MirError::missing_type(span, "bounded byte index source"))?;
         let target_ty = self

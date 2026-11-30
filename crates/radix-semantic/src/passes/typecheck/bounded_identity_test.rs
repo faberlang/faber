@@ -16,9 +16,9 @@ fn intern_cap(types: &mut TypeTable, n: u64) -> crate::IndexId {
 #[test]
 fn bounded_identity_distinct_from_bare_and_across_n() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let ascii = types.primitive(Primitive::Ascii);
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let n8 = intern_cap(&mut types, 8);
     let n9 = intern_cap(&mut types, 9);
     let n64 = intern_cap(&mut types, 64);
@@ -127,13 +127,13 @@ fn resolve_interns_bounded_forms() {
     let (types, ty) = resolve_alias("typus X = textus<magnitudo 4>");
     assert!(matches!(
         types.get(ty),
-        Type::BoundedTextus { capacity } if matches!(types.get_index(*capacity), IndexExpr::Literal(4))
+        Type::BoundedString { capacity } if matches!(types.get_index(*capacity), IndexExpr::Literal(4))
     ));
 
     let (types, ty) = resolve_alias("typus X = lista<b8, magnitudo 8>");
     assert!(matches!(
         types.get(ty),
-        Type::BoundedOcteti { capacity } if matches!(types.get_index(*capacity), IndexExpr::Literal(8))
+        Type::BoundedBytes { capacity } if matches!(types.get_index(*capacity), IndexExpr::Literal(8))
     ));
 
     let (types, ty) = resolve_alias("typus X = lista<numerus, magnitudo 8>");

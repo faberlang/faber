@@ -38,7 +38,7 @@ fn tensor_value(data: Vec<Value>, shape: Vec<i64>) -> Value {
 }
 
 fn int_element(width: NumericWidth) -> Type {
-    Type::SizedNumeric(Primitive::Numerus, width)
+    Type::SizedNumeric(Primitive::Int, width)
 }
 
 /// Run `function` over `input` (given shape) with `element` as the result

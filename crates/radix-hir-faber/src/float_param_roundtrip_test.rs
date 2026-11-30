@@ -82,7 +82,7 @@ impl KeywordSurface for FloatParamLocale {
 
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
-            TypeBindingKind::Primitive(Primitive::Fractus) => self.float_spelling(),
+            TypeBindingKind::Primitive(Primitive::Float) => self.float_spelling(),
             _ => "type",
         }
     }

@@ -127,8 +127,8 @@ pub fn stored_lane<S: LaneSink>(
 pub fn is_integer_lane(types: &TypeTable, ty: MirType) -> bool {
     matches!(
         types.get(types.peel_access_marker(ty.semantic_id()).1),
-        Type::Primitive(Primitive::Numerus)
-            | Type::SizedNumeric(Primitive::Numerus, _)
+        Type::Primitive(Primitive::Int)
+            | Type::SizedNumeric(Primitive::Int, _)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }

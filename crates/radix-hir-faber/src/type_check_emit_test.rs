@@ -32,8 +32,8 @@ impl KeywordSurface for EnSurface {
 
     fn type_surface(&self, kind: TypeBindingKind) -> &'static str {
         match kind {
-            TypeBindingKind::Primitive(Primitive::Numerus) => "int",
-            TypeBindingKind::Primitive(Primitive::Nihil) => "none",
+            TypeBindingKind::Primitive(Primitive::Int) => "int",
+            TypeBindingKind::Primitive(Primitive::None) => "none",
             _ => "type",
         }
     }
@@ -41,11 +41,11 @@ impl KeywordSurface for EnSurface {
 
 fn render_element_type_test(use_alias_form: bool) -> String {
     let mut types = TypeTable::new();
-    let int_ty = types.primitive(Primitive::Numerus);
-    let none_ty = types.primitive(Primitive::Nihil);
+    let int_ty = types.primitive(Primitive::Int);
+    let none_ty = types.primitive(Primitive::None);
     let element_ty = types.intern(Type::Union(vec![int_ty, none_ty]));
     let list_ty = types.array(element_ty);
-    let bool_ty = types.primitive(Primitive::Bivalens);
+    let bool_ty = types.primitive(Primitive::Bool);
 
     let mut interner = Interner::new();
     let xs_name = interner.intern("xs");

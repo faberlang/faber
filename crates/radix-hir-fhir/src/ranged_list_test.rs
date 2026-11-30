@@ -11,7 +11,7 @@ use radix_types::{Primitive, Type, TypeTable};
 #[test]
 fn a_length_range_round_trips_with_element_and_ends() {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let finite = types.ranged_array(int, 4, Some(7));
     let open = types.ranged_array(int, 1, None);
     let mut artifact = stub_artifact();
@@ -41,7 +41,7 @@ fn a_length_range_round_trips_with_element_and_ends() {
 #[test]
 fn a_length_range_round_trips_through_the_msgpack_envelope() {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let huge = types.ranged_array(int, 1, Some(u64::MAX));
     let mut artifact = stub_artifact();
     artifact.types = types.snapshot();

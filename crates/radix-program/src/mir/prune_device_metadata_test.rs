@@ -90,7 +90,7 @@ fn library(
 
 fn unit_ty() -> MirType {
     let mut types = TypeTable::new();
-    MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32))
+    MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F32))
 }
 
 fn prune(parts: &mut LibraryMirParts, seed: &[u32]) {

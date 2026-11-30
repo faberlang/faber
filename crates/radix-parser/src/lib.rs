@@ -1645,7 +1645,7 @@ impl Parser {
             return false;
         };
         let text = self.interner.resolve(sym);
-        let nihil = radix_types::BuiltinTypeHead::Primitive(radix_types::Primitive::Nihil);
+        let nihil = radix_types::BuiltinTypeHead::Primitive(radix_types::Primitive::None);
         match self.reader_type_latin_keys.get(text) {
             Some(latin) => radix_types::BuiltinTypeHead::from_canonical_name(latin) == Some(nihil),
             // The Latin word in a surface whose pack names the null type
@@ -1667,7 +1667,7 @@ impl Parser {
     /// declares no type rows (registry-direct Latin).
     fn null_type_surface(&self) -> String {
         let key =
-            radix_types::BuiltinTypeHead::Primitive(radix_types::Primitive::Nihil).canonical_name();
+            radix_types::BuiltinTypeHead::Primitive(radix_types::Primitive::None).canonical_name();
         self.reader_type_surfaces
             .get(key)
             .cloned()
@@ -2211,7 +2211,7 @@ impl Parser {
     fn note_value_binding(&mut self, ident: &Ident) {
         if radix_types::BuiltinTypeHead::from_canonical_name(self.interner.resolve(ident.name))
             == Some(radix_types::BuiltinTypeHead::Primitive(
-                radix_types::Primitive::Nihil,
+                radix_types::Primitive::None,
             ))
         {
             self.nihil_value_bound = true;

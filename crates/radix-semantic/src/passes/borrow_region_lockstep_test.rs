@@ -112,7 +112,7 @@ fn lockstep_module(integer: radix_types::TypeId) -> HirModule {
 #[test]
 fn lockstep_joined_source_is_an_enclosing_flow_read_and_the_body_binder_is_accepted() {
     let types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     let module = lockstep_module(integer);
     let HirStatementKind::Expr(_) = &module.entry.as_ref().unwrap().statements[2].kind else {
         unreachable!()

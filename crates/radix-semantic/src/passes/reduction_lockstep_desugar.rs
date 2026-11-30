@@ -113,10 +113,9 @@ impl HirVisitorMut for Rewriter<'_> {
             return;
         }
         let coordinate_ty = if self.kernel {
-            self.types
-                .sized_numeric(Primitive::Numerus, NumericWidth::I32)
+            self.types.sized_numeric(Primitive::Int, NumericWidth::I32)
         } else {
-            self.types.primitive(Primitive::Numerus)
+            self.types.primitive(Primitive::Int)
         };
         let index_ty = self.types.array(coordinate_ty);
 

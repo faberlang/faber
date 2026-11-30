@@ -142,7 +142,7 @@ impl TypeChecker<'_> {
     /// diagnostics accumulate without rolling back the recorded binding type.
     pub fn check_cape(&mut self, catch: &mut HirCape, err_ty: TypeId) {
         let err_ty = match self.resolve_inferred_type(err_ty) {
-            resolved if self.is_infer(resolved) => self.types.primitive(Primitive::Ignotum),
+            resolved if self.is_infer(resolved) => self.types.primitive(Primitive::Unknown),
             resolved => resolved,
         };
         catch.binding_ty = Some(err_ty);
@@ -220,7 +220,7 @@ impl TypeChecker<'_> {
                 span,
                 &[],
             );
-            self.types.primitive(Primitive::Numquam)
+            self.types.primitive(Primitive::Never)
         };
 
         let Some(trapped_def) = self.resolver.builtin_trapped_def_id() else {
@@ -461,7 +461,7 @@ impl TypeChecker<'_> {
         }
         if matches!(
             self.types.get(resolved),
-            Type::Primitive(Primitive::Ignotum)
+            Type::Primitive(Primitive::Unknown)
         ) {
             return;
         }
@@ -527,7 +527,7 @@ impl TypeChecker<'_> {
         let ty = self.types.peel_access_marker(ty).1;
         matches!(
             self.types.get(self.peel_nominal_aliases(ty)),
-            Type::Primitive(Primitive::Ignotum)
+            Type::Primitive(Primitive::Unknown)
         )
     }
 
@@ -553,7 +553,7 @@ impl TypeChecker<'_> {
         // They use the truth-value route, never the aggregate-select route.
         if matches!(
             self.types.get(self.peel_nominal_aliases(resolved)),
-            Type::Primitive(Primitive::Ignotum)
+            Type::Primitive(Primitive::Unknown)
         ) {
             return None;
         }
@@ -930,7 +930,7 @@ impl TypeChecker<'_> {
     fn type_is_nihil(&self, ty: TypeId) -> bool {
         matches!(
             self.types.get(self.resolve_inferred_type(ty)),
-            Type::Primitive(Primitive::Nihil)
+            Type::Primitive(Primitive::None)
         )
     }
 
@@ -969,7 +969,7 @@ impl TypeChecker<'_> {
             ty = next;
         }
         let (marker, payload_ty) = self.types.peel_access_marker(ty);
-        let nihil = self.types.primitive(Primitive::Nihil);
+        let nihil = self.types.primitive(Primitive::None);
         let Some(refined_payload) = self.peel_member_type(payload_ty, nihil) else {
             return (None, None);
         };
@@ -1106,7 +1106,7 @@ impl TypeChecker<'_> {
         let resolved = self.resolve_inferred_type(ty);
         if let Type::Option(inner) = self.types.get(resolved) {
             // Only the implicit `nihil` member peels an `Option` layer.
-            let nihil = self.types.primitive(Primitive::Nihil);
+            let nihil = self.types.primitive(Primitive::None);
             let member = self.resolve_inferred_type(member);
             return (self.types.equals(member, nihil) || member == nihil).then_some(*inner);
         }

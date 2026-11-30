@@ -399,8 +399,8 @@ fn is_exact_integer_ty(types: &TypeTable, ty: TypeId) -> bool {
     loop {
         match types.get(ty) {
             Type::Alias(_, inner) => ty = *inner,
-            Type::Primitive(Primitive::Numerus) => return true,
-            Type::SizedNumeric(Primitive::Numerus, width) => return !width.is_decimal(),
+            Type::Primitive(Primitive::Int) => return true,
+            Type::SizedNumeric(Primitive::Int, width) => return !width.is_decimal(),
             _ => return false,
         }
     }

@@ -293,9 +293,9 @@ fn nota(operand: MirOperand, vacuum: MirType) -> MirStatement {
 /// The producer, `def#1`: `i = 0; dum (limit?) { nota(i + 100); cede i; i += 1 }`. With
 /// `bounded` the loop runs while `i < limit` (a parameter); without it the loop never ends.
 fn generator(types: &TypeTable, bounded: bool) -> MirFunction {
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
-    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     // Locals: 0 = i, 1 = limit. Temps: 0 = i + 100, 1 = cede result, 2 = i < limit.
     let body = vec![
         assign(
@@ -407,7 +407,7 @@ fn generator(types: &TypeTable, bounded: bool) -> MirFunction {
 
 /// A plain helper, `def#2`, a producer body can call: it does nothing and returns unit.
 fn helper(types: &TypeTable) -> MirFunction {
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     MirFunction {
         id: MirFunctionId(2),
         source: Some(DefId(2)),
@@ -438,10 +438,10 @@ fn consumer_of(
     args: Vec<MirOperand>,
     stop: i64,
 ) -> MirFunction {
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
-    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+    let numerus = types.primitive(Primitive::Int);
     let list = MirType::semantic(types.intern(Type::Array(numerus)));
     // Locals: 0 = index, 1 = x. Temps: 0 = cursor, 1 = length, 2 = index < length, 3 = stop?,
     // 4 = index + 1.
@@ -576,10 +576,10 @@ fn consumer_of(
 /// values: `itera ex naturals() sit n { si n % 2 == 0 { cede n } }`. Its own walk runs as a
 /// consumer inside its producer body.
 fn evens(types: &mut TypeTable) -> MirFunction {
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
-    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let numerus = types.primitive(Primitive::Numerus);
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+    let numerus = types.primitive(Primitive::Int);
     let list = MirType::semantic(types.intern(Type::Array(numerus)));
     // Locals: 0 = index, 1 = n. Temps: 0 = cursor, 1 = length, 2 = index < length,
     // 3 = n % 2, 4 = even?, 5 = cede result, 6 = index + 1.
@@ -895,7 +895,7 @@ fn eager_cursor_stream_erases_a_unit_producer_parameter() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut types = TypeTable::new();
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
     let mut entry = consumer(
         &mut types,
         vec![MirOperand::Constant(MirConstant::Unit), int(3)],
@@ -947,8 +947,8 @@ fn early_exit_before_exhaustion_cancels_a_bounded_producer() {
 #[test]
 fn stepped_walk_admission_names_each_refused_shape() {
     let mut types = TypeTable::new();
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let gaps = |program: &MirProgram, types: &TypeTable| -> Vec<String> {
         crate::capability::classify_with_types(program, types)
             .gaps()
@@ -994,8 +994,8 @@ fn stepped_walk_admission_names_each_refused_shape() {
 /// A failable producer, `def#1`: after two cedes it throws `throw_value`:
 /// `dum { nota(i + 100); cede i; i += 1 }`, with `si i == 2 { iace <throw_value> }` first.
 fn throwing_generator(types: &TypeTable, throw_value: i64) -> MirFunction {
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
-    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
     let mut failable = generator(types, false);
     failable.error_ty = Some(number);
     failable.temps.push(temp(10, boolean));
@@ -1037,8 +1037,8 @@ fn run_failable_looping_producer(throw_value: i64, propagate: bool, unit_arg: bo
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut types = TypeTable::new();
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let mut failable = throwing_generator(&types, throw_value);
 
@@ -1165,8 +1165,8 @@ fn failable_stepped_producer_completes_without_error() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut types = TypeTable::new();
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let mut producer = generator(&types, true);
     producer.error_ty = Some(number);
     let mut entry = consumer(&mut types, vec![int(2)], -1);
@@ -1213,8 +1213,8 @@ fn failable_stepped_consumer_propagation_returns_status_one_and_payload() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut types = TypeTable::new();
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     // Middle, `def#2`: walks the throwing producer (def#1) and rethrows its payload.
     let mut middle = consumer_of(&mut types, DefId(1), Vec::new(), -1);

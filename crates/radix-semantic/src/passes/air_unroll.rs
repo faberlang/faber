@@ -384,7 +384,7 @@ fn rewrite_block(
                     continue;
                 }
                 *presentation = nested_presentation;
-                let index_ty = types.primitive(crate::Primitive::Numerus);
+                let index_ty = types.primitive(crate::Primitive::Int);
                 let (unrolled, acc_final) =
                     emit_unrolled_lanes(presentation, &ready, interner, ids, index_ty);
                 freeze_accumulators(block, &acc_final);
@@ -462,7 +462,7 @@ fn rewrite_block(
                     errors.push(decline(ready.span, causa));
                 } else {
                     *presentation = nested_presentation;
-                    let index_ty = types.primitive(crate::Primitive::Numerus);
+                    let index_ty = types.primitive(crate::Primitive::Int);
                     let (unrolled, acc_final) =
                         emit_unrolled_lanes(presentation, &ready, interner, ids, index_ty);
                     // WHY: the loop is the tail, so every statement precedes it
@@ -1032,9 +1032,9 @@ fn bounded_capacity(ty: TypeId, types: &TypeTable) -> Option<usize> {
     let (_, ty) = types.peel_access_marker(ty);
     let capacity = match types.get(ty) {
         Type::BoundedArray { capacity, .. }
-        | Type::BoundedTextus { capacity }
+        | Type::BoundedString { capacity }
         | Type::BoundedAscii { capacity }
-        | Type::BoundedOcteti { capacity } => *capacity,
+        | Type::BoundedBytes { capacity } => *capacity,
         _ => return None,
     };
     let IndexExpr::Literal(value) = types.get_index(capacity) else {
@@ -1050,12 +1050,11 @@ fn bounded_capacity(ty: TypeId, types: &TypeTable) -> Option<usize> {
 /// declines rather than inventing a type or mutating the shared table.
 fn scalar_bounded_element(ty: TypeId, types: &TypeTable) -> Option<TypeId> {
     match types.get(ty) {
-        Type::BoundedOcteti { .. } => types.find_sized_numeric(
-            radix_types::Primitive::Numerus,
-            radix_types::NumericWidth::U8,
-        ),
-        Type::BoundedAscii { .. } | Type::BoundedTextus { .. } => {
-            Some(types.primitive(radix_types::Primitive::Littera))
+        Type::BoundedBytes { .. } => {
+            types.find_sized_numeric(radix_types::Primitive::Int, radix_types::NumericWidth::U8)
+        }
+        Type::BoundedAscii { .. } | Type::BoundedString { .. } => {
+            Some(types.primitive(radix_types::Primitive::Char))
         }
         _ => None,
     }
@@ -1309,7 +1308,7 @@ fn classify_ex_loop(
     // construction facts match capacity; a bounded parameter's type is insufficient.
     let bounded_element = match types.get(source_ty) {
         Type::BoundedArray { element, .. } => Some(*element),
-        Type::BoundedOcteti { .. } | Type::BoundedAscii { .. } | Type::BoundedTextus { .. } => {
+        Type::BoundedBytes { .. } | Type::BoundedAscii { .. } | Type::BoundedString { .. } => {
             scalar_bounded_element(source_ty, types)
         }
         _ => None,

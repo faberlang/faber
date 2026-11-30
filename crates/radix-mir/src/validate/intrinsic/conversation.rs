@@ -93,7 +93,7 @@ impl Validator<'_, '_> {
         {
             self.require_exact(
                 kind_ty,
-                self.primitive(Primitive::Textus),
+                self.primitive(Primitive::String),
                 span,
                 "sermo resource id kind is not textus",
             );
@@ -144,19 +144,19 @@ impl Validator<'_, '_> {
             MirSermoOp::ReleaseStorage => self.validate_sermo_release_storage(call, span),
             MirSermoOp::ResourceId => self.require_exact(
                 call.return_ty,
-                self.primitive(Primitive::Numerus),
+                self.primitive(Primitive::Int),
                 span,
                 "sermo resource id result is not numerus",
             ),
             MirSermoOp::ResourceIdFailed => self.require_exact(
                 call.return_ty,
-                self.primitive(Primitive::Bivalens),
+                self.primitive(Primitive::Bool),
                 span,
                 "sermo resource id failed result is not bivalens",
             ),
             MirSermoOp::ResourceIdError => self.require_exact(
                 call.return_ty,
-                self.primitive(Primitive::Textus),
+                self.primitive(Primitive::String),
                 span,
                 "sermo resource id error result is not textus",
             ),
@@ -172,7 +172,7 @@ impl Validator<'_, '_> {
             }
             MirSermoOp::Send | MirSermoOp::Flush => self.require_exact(
                 call.return_ty,
-                self.primitive(Primitive::Vacuum),
+                self.primitive(Primitive::Void),
                 span,
                 "sermo send result is not vacuum",
             ),
@@ -183,13 +183,13 @@ impl Validator<'_, '_> {
             }
             MirSermoOp::Close | MirSermoOp::CloseFailed => self.require_exact(
                 call.return_ty,
-                self.primitive(Primitive::Bivalens),
+                self.primitive(Primitive::Bool),
                 span,
                 "sermo close result is not bivalens",
             ),
             MirSermoOp::CloseError => self.require_exact(
                 call.return_ty,
-                self.primitive(Primitive::Textus),
+                self.primitive(Primitive::String),
                 span,
                 "sermo close error is not textus",
             ),
@@ -220,7 +220,7 @@ impl Validator<'_, '_> {
         }
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Vacuum),
+            self.primitive(Primitive::Void),
             span,
             "sermo storage release result is not vacuum",
         );

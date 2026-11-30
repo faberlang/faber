@@ -589,8 +589,8 @@ impl<'a> DeviceSafeClassifier<'a> {
         ) && call.args.len() == 2
             && matches!(
                 self.types().get(call.return_ty.semantic_id()),
-                Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-                    | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+                Type::Primitive(Primitive::Int | Primitive::Float)
+                    | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
             )
     }
 
@@ -627,8 +627,8 @@ impl<'a> DeviceSafeClassifier<'a> {
     fn is_plain_scalar_conversion_ty(&self, ty: MirType) -> bool {
         matches!(
             self.types().get(ty.semantic_id()),
-            Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-                | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+            Type::Primitive(Primitive::Int | Primitive::Float)
+                | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
                 | Type::Bits(_)
                 | Type::Words { .. }
                 | Type::Pages { .. }
@@ -648,7 +648,7 @@ impl<'a> DeviceSafeClassifier<'a> {
             && !crate::is_d64_type(conversion.target_ty, self.types())
             && matches!(
                 self.types().get(conversion.target_ty.semantic_id()),
-                Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _)
+                Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
             )
     }
 
@@ -658,8 +658,8 @@ impl<'a> DeviceSafeClassifier<'a> {
     fn check_device_type(&mut self, ty: MirType) {
         let semantic = self.types().get(ty.semantic_id()).clone();
         match semantic {
-            Type::Primitive(Primitive::Bivalens | Primitive::Vacuum | Primitive::Numquam)
-            | Type::SizedNumeric(Primitive::Fractus, _)
+            Type::Primitive(Primitive::Bool | Primitive::Void | Primitive::Never)
+            | Type::SizedNumeric(Primitive::Float, _)
             | Type::Alias(_, _)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
@@ -684,25 +684,25 @@ impl<'a> DeviceSafeClassifier<'a> {
                 self.machine
                     .record_policy("tensor edge-policy marker is not a runtime value type");
             }
-            Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-            | Type::SizedNumeric(Primitive::Numerus, _) => {
+            Type::Primitive(Primitive::Int | Primitive::Float)
+            | Type::SizedNumeric(Primitive::Int, _) => {
                 self.check_device_layout(ty);
             }
             // These runtime families lack a shared device lowering, including policy-bearing
             // numeric cells. A plausible scalar layout must not silently admit host semantics.
             Type::Primitive(
-                Primitive::Textus
+                Primitive::String
                 | Primitive::Ascii
-                | Primitive::Littera
-                | Primitive::Octeti
+                | Primitive::Char
+                | Primitive::Bytes
                 | Primitive::Regex
                 | Primitive::Match
                 | Primitive::Json
-                | Primitive::Valor
-                | Primitive::Ignotum
-                | Primitive::Instans,
+                | Primitive::Value
+                | Primitive::Unknown
+                | Primitive::Instant,
             )
-            | Type::SizedInstans(_)
+            | Type::SizedInstant(_)
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. }
             | Type::SizedNumeric(_, _) => {
@@ -732,14 +732,14 @@ impl<'a> DeviceSafeClassifier<'a> {
             | Type::Ledger(_, _)
             | Type::Record(_)
             | Type::Set(_)
-            | Type::Promissum(_)
-            | Type::PromissumFailable(_, _)
+            | Type::Promise(_)
+            | Type::PromiseFailable(_, _)
             | Type::AsyncCursor(_, _)
             | Type::Cursor(_)
             | Type::Queue(_)
             | Type::Stack(_)
-            | Type::Sparsa(_, _)
-            | Type::Intervallum(..)
+            | Type::Sparse(_, _)
+            | Type::Range(..)
             | Type::Option(_)
             | Type::Ref(_, _)
             | Type::Enum(_)
@@ -752,15 +752,15 @@ impl<'a> DeviceSafeClassifier<'a> {
             | Type::RangedArray { .. }
             | Type::BoundedQueue { .. }
             | Type::BoundedStack { .. }
-            | Type::BoundedTextus { .. }
+            | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
-            | Type::BoundedOcteti { .. }
+            | Type::BoundedBytes { .. }
             | Type::SymbolicFloat { .. }
             | Type::Struct(_) => {
                 self.machine
                     .record_policy(format!("device aggregate value type {semantic:?}"));
             }
-            Type::Primitive(Primitive::Nihil) => {
+            Type::Primitive(Primitive::None) => {
                 self.machine.record_policy(SHAPE_DEVICE_NIHIL_VALUE);
             }
         }
@@ -1023,7 +1023,7 @@ impl<'a> DeviceSafeClassifier<'a> {
     fn is_vector_surrogate_element(&self, inner: TypeId) -> bool {
         matches!(
             self.types().get(inner),
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+            Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
         )
     }
 

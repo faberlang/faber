@@ -82,7 +82,7 @@ fn box_contract() -> ModuleImportContract {
             params: Vec::new(),
             fields: vec![InterfaceStructField {
                 name: "n".to_owned(),
-                ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
                 optional: false,
                 required: true,
                 default: None,
@@ -94,7 +94,7 @@ fn box_contract() -> ModuleImportContract {
                 callable: InterfaceCallable {
                     type_params: Vec::new(),
                     params: Vec::new(),
-                    ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
+                    ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
                     err: None,
                     is_async: false,
                     is_generator: false,

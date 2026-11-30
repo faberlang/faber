@@ -105,8 +105,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         }
         let result_type = self.types.get(op.result_element_ty.semantic_id());
         let float_width = match result_type {
-            Type::Primitive(Primitive::Fractus) => Some(NumericWidth::F64),
-            Type::SizedNumeric(Primitive::Fractus, width) | Type::PolicyFloat(_, width)
+            Type::Primitive(Primitive::Float) => Some(NumericWidth::F64),
+            Type::SizedNumeric(Primitive::Float, width) | Type::PolicyFloat(_, width)
                 if width.is_float() =>
             {
                 Some(*width)
@@ -319,14 +319,14 @@ fn blocked_scan(
 fn scan_identity(op: MirReduceOp, result_type: &Type) -> Option<Value> {
     let float = matches!(
         result_type,
-        Type::Primitive(Primitive::Fractus)
-            | Type::SizedNumeric(Primitive::Fractus, _)
+        Type::Primitive(Primitive::Float)
+            | Type::SizedNumeric(Primitive::Float, _)
             | Type::PolicyFloat(_, _)
     );
     let unsigned = matches!(
         result_type,
         Type::SizedNumeric(
-            Primitive::Numerus,
+            Primitive::Int,
             NumericWidth::U8 | NumericWidth::U16 | NumericWidth::U32 | NumericWidth::U64
         ) | Type::ModularWord(
             NumericWidth::U8 | NumericWidth::U16 | NumericWidth::U32 | NumericWidth::U64

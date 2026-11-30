@@ -14,7 +14,7 @@ fn temp_argument_for_ref_definition_param_becomes_temp_place() {
     let struct_def = DefId(10);
     let method_def = DefId(11);
     let struct_ty = types.intern(Type::Struct(struct_def));
-    let int_ty = types.primitive(Primitive::Numerus);
+    let int_ty = types.primitive(Primitive::Int);
     let mut access_params = FxHashMap::default();
     access_params.insert(method_def, vec![None, Some(struct_ty), None]);
 
@@ -71,8 +71,8 @@ fn temp_argument_for_ref_definition_param_becomes_temp_place() {
 #[test]
 fn constant_argument_for_ref_callable_param_materializes_typed_temp_place() {
     let mut types = TypeTable::new();
-    let string_ty = types.primitive(Primitive::Textus);
-    let int_ty = types.primitive(Primitive::Numerus);
+    let string_ty = types.primitive(Primitive::String);
+    let int_ty = types.primitive(Primitive::Int);
     let ref_string = types.access_marker(AccessMarker::Ref, string_ty);
     let callable_ty = types.intern(Type::Func(FuncSig {
         type_params: Vec::new(),

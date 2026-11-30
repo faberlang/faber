@@ -473,7 +473,7 @@ pub(super) fn contains_rumpe_expr(expr: &HirExpression) -> bool {
 fn is_unit_return(ty: crate::TypeId, types: &TypeTable) -> bool {
     matches!(
         types.get(ty),
-        crate::Type::Primitive(crate::Primitive::Vacuum | crate::Primitive::Nihil)
+        crate::Type::Primitive(crate::Primitive::Void | crate::Primitive::None)
     )
 }
 

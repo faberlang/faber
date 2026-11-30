@@ -70,7 +70,7 @@ impl FunctionBuilder<'_> {
         let coordinate_ty = if self.device.role == Some(MirDeviceRole::Kernel) && !self.device.air_coordinates {
             let Some(coordinate) = self
                 .types
-                .find_sized_numeric(Primitive::Numerus, NumericWidth::I32)
+                .find_sized_numeric(Primitive::Int, NumericWidth::I32)
             else {
                 self.errors
                     .push(MirError::missing_type(iter.span, "kernel coordinate carrier"));
@@ -84,7 +84,7 @@ impl FunctionBuilder<'_> {
                         .iter()
                         .find_map(|(def, _)| coordinate_type(iter.body, *def))
                 })
-                .unwrap_or_else(|| self.types.primitive(Primitive::Numerus));
+                .unwrap_or_else(|| self.types.primitive(Primitive::Int));
             // Shaped loop counters increment past the last valid index before checking the exit
             // condition, and `lower_shaped_tensor_body` packs all axes into one uniform `TensorGet`
             // index list. Unwrap per-axis `RangedInt`/`WitnessRangedInt` cells to their plain
@@ -120,7 +120,7 @@ impl FunctionBuilder<'_> {
             MirBinOp::Lt,
             MirOperand::Place(MirPlace::local(coordinate)),
             bounds[level].clone(),
-            MirType::semantic(self.types.primitive(Primitive::Bivalens)),
+            MirType::semantic(self.types.primitive(Primitive::Bool)),
             iter.span,
         );
         self.terminate_current(
@@ -286,7 +286,7 @@ impl FunctionBuilder<'_> {
         increment_id: MirBlockId,
         loop_after_id: MirBlockId,
     ) -> Option<()> {
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
         let Some(row) = self.bindings.get(&row_def).map(|binding| binding.local) else {
             self.errors
                 .push(MirError::validation(iter.iter.span, "matrix row coordinate has no binding"));
@@ -352,10 +352,10 @@ impl FunctionBuilder<'_> {
     /// Find a buffer's existing u8/scalar element type, or `None` if unavailable.
     pub(super) fn scalar_buffer_element(&self, ty: &Type) -> Option<TypeId> {
         match ty {
-            Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => self
+            Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => self
                 .types
-                .find_sized_numeric(Primitive::Numerus, NumericWidth::U8),
-            Type::BoundedAscii { .. } | Type::BoundedTextus { .. } => Some(self.types.primitive(Primitive::Littera)),
+                .find_sized_numeric(Primitive::Int, NumericWidth::U8),
+            Type::BoundedAscii { .. } | Type::BoundedString { .. } => Some(self.types.primitive(Primitive::Char)),
             _ => None,
         }
     }

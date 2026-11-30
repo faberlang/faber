@@ -92,27 +92,27 @@ impl KeywordSurface for LatinSurface {
 
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
-            TypeBindingKind::Primitive(Primitive::Textus) => "textus",
-            TypeBindingKind::Primitive(Primitive::Numerus) => "numerus",
-            TypeBindingKind::Primitive(Primitive::Fractus) => "fractus",
-            TypeBindingKind::Primitive(Primitive::Bivalens) => "bivalens",
-            TypeBindingKind::Primitive(Primitive::Nihil) => "nihil",
-            TypeBindingKind::Primitive(Primitive::Vacuum) => "vacuum",
-            TypeBindingKind::Primitive(Primitive::Valor) => "valor",
+            TypeBindingKind::Primitive(Primitive::String) => "textus",
+            TypeBindingKind::Primitive(Primitive::Int) => "numerus",
+            TypeBindingKind::Primitive(Primitive::Float) => "fractus",
+            TypeBindingKind::Primitive(Primitive::Bool) => "bivalens",
+            TypeBindingKind::Primitive(Primitive::None) => "nihil",
+            TypeBindingKind::Primitive(Primitive::Void) => "vacuum",
+            TypeBindingKind::Primitive(Primitive::Value) => "valor",
             TypeBindingKind::Primitive(Primitive::Ascii) => "ascii",
-            TypeBindingKind::Primitive(Primitive::Octeti) => "octeti",
-            TypeBindingKind::Primitive(Primitive::Instans) => "instans",
-            TypeBindingKind::Collection(CollectionKind::Lista) => "lista",
-            TypeBindingKind::Collection(CollectionKind::Tabula) => "tabula",
-            TypeBindingKind::Collection(CollectionKind::Copia) => "copia",
-            TypeBindingKind::Collection(CollectionKind::Promissum) => "promissum",
+            TypeBindingKind::Primitive(Primitive::Bytes) => "octeti",
+            TypeBindingKind::Primitive(Primitive::Instant) => "instans",
+            TypeBindingKind::Collection(CollectionKind::List) => "lista",
+            TypeBindingKind::Collection(CollectionKind::Map) => "tabula",
+            TypeBindingKind::Collection(CollectionKind::Set) => "copia",
+            TypeBindingKind::Collection(CollectionKind::Promise) => "promissum",
             TypeBindingKind::Collection(CollectionKind::Cursor) => "cursor",
             TypeBindingKind::TensorFamily(TensorFamilyKind::Tensor) => "tensor",
             TypeBindingKind::TensorFamily(TensorFamilyKind::Vector) => "vector",
             TypeBindingKind::TensorFamily(TensorFamilyKind::Matrix) => "matrix",
-            TypeBindingKind::TensorFamily(TensorFamilyKind::Sparsa) => "sparsa",
+            TypeBindingKind::TensorFamily(TensorFamilyKind::Sparse) => "sparsa",
             TypeBindingKind::TensorFamily(TensorFamilyKind::Atomic) => "atomic",
-            TypeBindingKind::TensorFamily(TensorFamilyKind::Intervallum) => "intervallum",
+            TypeBindingKind::TensorFamily(TensorFamilyKind::Range) => "intervallum",
             TypeBindingKind::ModularWord => "modulus",
             TypeBindingKind::Ratio => "ratio",
             TypeBindingKind::Words => "verba",
@@ -151,7 +151,7 @@ fn type_to_faber_renders_intervallum_step() {
     let interner = Interner::new();
     let surface = LatinSurface;
 
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let step_two = types.intern_index(radix_types::IndexExpr::Literal(2));
     let step_one = types.intern_index(radix_types::IndexExpr::Literal(1));
     let stepped = types.intervallum_with_step(number, step_two);
@@ -177,7 +177,7 @@ fn type_to_faber_renders_intervallum_step() {
 #[test]
 fn flatten_option_strips_nested_wrappers() {
     let mut types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let once = types.option(text);
     let twice = types.option(once);
     let interner = Interner::new();
@@ -232,10 +232,10 @@ impl KeywordSurface for ProbeSurface {
             TypeBindingKind::TensorFamily(TensorFamilyKind::Tensor) => "TENSOR_MARKER",
             TypeBindingKind::TensorFamily(TensorFamilyKind::Vector) => "VECTOR_MARKER",
             TypeBindingKind::TensorFamily(TensorFamilyKind::Matrix) => "MATRIX_MARKER",
-            TypeBindingKind::TensorFamily(TensorFamilyKind::Sparsa) => "SPARSA_MARKER",
+            TypeBindingKind::TensorFamily(TensorFamilyKind::Sparse) => "SPARSA_MARKER",
             TypeBindingKind::TensorFamily(TensorFamilyKind::Atomic) => "ATOMIC_MARKER",
-            TypeBindingKind::TensorFamily(TensorFamilyKind::Intervallum) => "INTERVALLUM_MARKER",
-            TypeBindingKind::Primitive(Primitive::Numerus) => "numerus",
+            TypeBindingKind::TensorFamily(TensorFamilyKind::Range) => "INTERVALLUM_MARKER",
+            TypeBindingKind::Primitive(Primitive::Int) => "numerus",
             _ => "ignotum",
         }
     }
@@ -322,8 +322,8 @@ fn record_type_renders_as_sorted_ratio() {
 
     let g = interner.intern("g");
     let w = interner.intern("w");
-    let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
-    let number = types.primitive(Primitive::Numerus);
+    let f32_ty = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
+    let number = types.primitive(Primitive::Int);
     let record = types.record([(w, number), (g, f32_ty)]);
     let codegen = FaberCodegen::new(&types, &interner);
 
@@ -341,7 +341,7 @@ fn closure_params_preserve_sponte_and_defaults() {
     let name_y = interner.intern("y");
 
     let types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
 
     let closure = HirExpression {
         id: HirId(10),
@@ -502,8 +502,8 @@ fn marker_hole_prints_its_family() {
     let interner = Interner::new();
 
     let holes = [
-        (MarkerFamily::Modulus, "modulus<_>"),
-        (MarkerFamily::Instans, "instans<_>"),
+        (MarkerFamily::Wrapping, "modulus<_>"),
+        (MarkerFamily::Instant, "instans<_>"),
     ]
     .map(|(family, expected)| {
         (
@@ -556,7 +556,7 @@ impl KeywordSurface for ErratumProbeSurface {
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
             TypeBindingKind::Erratum => "error",
-            TypeBindingKind::Primitive(Primitive::Numerus) => "numerus",
+            TypeBindingKind::Primitive(Primitive::Int) => "numerus",
             _ => "ignotum",
         }
     }
@@ -573,7 +573,7 @@ fn erratum_type_head_projects_through_the_pack_surface() {
     let mut interner = Interner::new();
     let surface = ErratumProbeSurface;
 
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let builtin_base = types.intern(Type::Struct(DefId(1)));
     let builtin = types.intern(Type::Applied(
         builtin_base,

@@ -96,7 +96,7 @@ fn imported_grouped_reduction_keeps_its_declared_types_after_the_merge() {
                     assert!(
                         matches!(
                             types.get(reduction.term_ty.semantic_id()),
-                            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+                            Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
                         ),
                         "term type {:?}",
                         types.get(reduction.term_ty.semantic_id())
@@ -104,7 +104,7 @@ fn imported_grouped_reduction_keeps_its_declared_types_after_the_merge() {
                     assert!(
                         matches!(
                             types.get(group.result_element_ty.semantic_id()),
-                            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+                            Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
                         ),
                         "result element type {:?}",
                         types.get(group.result_element_ty.semantic_id())
@@ -113,7 +113,7 @@ fn imported_grouped_reduction_keeps_its_declared_types_after_the_merge() {
                         assert!(
                             matches!(
                                 types.get(key.key_ty.semantic_id()),
-                                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8)
+                                Type::SizedNumeric(Primitive::Int, NumericWidth::U8)
                             ),
                             "key type {:?}",
                             types.get(key.key_ty.semantic_id())

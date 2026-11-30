@@ -100,9 +100,9 @@ impl super::FaberCodegen<'_> {
         match ty {
             // The retired `bytes`/`bytes` word re-emits as a list of `b8`,
             // bounded or not.
-            Type::Primitive(Primitive::Octeti) => format!(
+            Type::Primitive(Primitive::Bytes) => format!(
                 "{}<{}>",
-                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Lista)),
+                surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
                 BitsWidth::B8.faber_marker()
             ),
             Type::Primitive(prim) => surface
@@ -112,14 +112,14 @@ impl super::FaberCodegen<'_> {
                 .type_surface(TypeBindingKind::TensorEdgePolicy(*policy))
                 .to_owned(),
 
-            Type::SizedInstans(precision) => format!(
+            Type::SizedInstant(precision) => format!(
                 "{}<{}>",
-                surface.type_surface(TypeBindingKind::Primitive(Primitive::Instans)),
+                surface.type_surface(TypeBindingKind::Primitive(Primitive::Instant)),
                 precision.faber_marker()
             ),
 
             Type::Array(elem) => self.format_unary_type(
-                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Lista)),
+                surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
                 *elem,
                 names,
                 surface,
@@ -140,7 +140,7 @@ impl super::FaberCodegen<'_> {
             ),
 
             Type::Map(key, value) => self.format_binary_type(
-                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Tabula)),
+                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Map)),
                 *key,
                 *value,
                 names,
@@ -148,7 +148,7 @@ impl super::FaberCodegen<'_> {
             ),
 
             Type::Ledger(key, value) => self.format_binary_type(
-                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Tabulae)),
+                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Ledger)),
                 *key,
                 *value,
                 names,
@@ -158,22 +158,22 @@ impl super::FaberCodegen<'_> {
             Type::Record(fields) => self.format_record_type(fields, names, surface),
 
             Type::Set(elem) => self.format_unary_type(
-                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Copia)),
+                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Set)),
                 *elem,
                 names,
                 surface,
             ),
 
-            Type::Promissum(inner) => self.format_unary_type(
-                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Promissum)),
+            Type::Promise(inner) => self.format_unary_type(
+                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Promise)),
                 *inner,
                 names,
                 surface,
             ),
 
-            Type::PromissumFailable(success, alternate) => format!(
+            Type::PromiseFailable(success, alternate) => format!(
                 "{}<{} ⇥ {}>",
-                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Promissum)),
+                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Promise)),
                 self.type_to_faber(*success, names, surface),
                 self.type_to_faber(*alternate, names, surface)
             ),
@@ -215,8 +215,8 @@ impl super::FaberCodegen<'_> {
                 surface,
             ),
 
-            Type::Sparsa(elem, shape) => self.format_tensor_family_type(
-                TensorFamilyKind::Sparsa,
+            Type::Sparse(elem, shape) => self.format_tensor_family_type(
+                TensorFamilyKind::Sparse,
                 *elem,
                 *shape,
                 names,
@@ -237,9 +237,9 @@ impl super::FaberCodegen<'_> {
                 surface,
             ),
 
-            Type::Intervallum(bound, step) => {
-                let head = surface
-                    .type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Intervallum));
+            Type::Range(bound, step) => {
+                let head =
+                    surface.type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Range));
                 match self.types.get_index(*step) {
                     // Step 1 is the canonical silence: both a bare interval
                     // and an explicit `1` re-emit as `intervallum<T>`.
@@ -260,14 +260,14 @@ impl super::FaberCodegen<'_> {
             // `float<f32>` spellings are retired; the policy words
             // (`trapping`, `wrapping`, `saturating`) keep their own heads.
             Type::SizedNumeric(prim, width) => match prim {
-                Primitive::Numerus => width.faber_marker().to_owned(),
-                Primitive::Fractus => width
+                Primitive::Int => width.faber_marker().to_owned(),
+                Primitive::Float => width
                     .faber_spelling(
-                        surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus)),
+                        surface.type_surface(TypeBindingKind::Primitive(Primitive::Float)),
                     )
                     .into_owned(),
                 _ => surface
-                    .type_surface(TypeBindingKind::Primitive(Primitive::Ignotum))
+                    .type_surface(TypeBindingKind::Primitive(Primitive::Unknown))
                     .to_owned(),
             },
 
@@ -309,7 +309,7 @@ impl super::FaberCodegen<'_> {
                 "{}<{}>",
                 surface.type_surface(policy_word_binding(*policy)),
                 width.faber_spelling(
-                    surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus))
+                    surface.type_surface(TypeBindingKind::Primitive(Primitive::Float))
                 )
             ),
 
@@ -320,7 +320,7 @@ impl super::FaberCodegen<'_> {
                 // la `nihil`), never the value literal.
                 format!(
                     "{inner} ∪ {}",
-                    surface.type_surface(TypeBindingKind::Primitive(Primitive::Nihil))
+                    surface.type_surface(TypeBindingKind::Primitive(Primitive::None))
                 )
             }
 
@@ -412,7 +412,7 @@ impl super::FaberCodegen<'_> {
                         radix_types::AppliedArg::Size(id) => {
                             self.generic_size_arg_to_faber(*id, surface)
                         }
-                        radix_types::AppliedArg::Via(
+                        radix_types::AppliedArg::Policy(
                             radix_types::GenericPolicyArg::Policy(sym)
                             | radix_types::GenericPolicyArg::Param(sym),
                         ) => format!(
@@ -429,14 +429,14 @@ impl super::FaberCodegen<'_> {
             Type::InferUnion(_) => "∪".to_owned(),
             Type::MarkerHole { family, .. } => {
                 let head = match family {
-                    MarkerFamily::Modulus => {
+                    MarkerFamily::Wrapping => {
                         surface.contextual_keyword(radix_lexer::KeywordId::Modulus)
                     }
-                    MarkerFamily::Saturatus => {
+                    MarkerFamily::Saturating => {
                         surface.type_surface(TypeBindingKind::SaturatingWord)
                     }
-                    MarkerFamily::Instans => {
-                        surface.type_surface(TypeBindingKind::Primitive(Primitive::Instans))
+                    MarkerFamily::Instant => {
+                        surface.type_surface(TypeBindingKind::Primitive(Primitive::Instant))
                     }
                 };
                 format!("{head}<_>")
@@ -461,13 +461,13 @@ impl super::FaberCodegen<'_> {
             Type::Error => "<error>".to_owned(),
             Type::BoundedArray { element, capacity } => format!(
                 "{}<{}, {}>",
-                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Lista)),
+                surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
                 self.type_to_faber(*element, names, surface),
                 self.list_count_to_faber(*capacity, surface)
             ),
             Type::RangedArray { element, min, max } => format!(
                 "{}<{}, {}>",
-                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Lista)),
+                surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
                 self.type_to_faber(*element, names, surface),
                 Self::list_range_to_faber(*min, *max, surface)
             ),
@@ -483,15 +483,15 @@ impl super::FaberCodegen<'_> {
                 self.type_to_faber(*element, names, surface),
                 self.list_count_to_faber(*capacity, surface)
             ),
-            Type::BoundedTextus { capacity } => {
-                self.bounded_primitive_head(Primitive::Textus, *capacity, surface)
+            Type::BoundedString { capacity } => {
+                self.bounded_primitive_head(Primitive::String, *capacity, surface)
             }
             Type::BoundedAscii { capacity } => {
                 self.bounded_primitive_head(Primitive::Ascii, *capacity, surface)
             }
-            Type::BoundedOcteti { capacity } => format!(
+            Type::BoundedBytes { capacity } => format!(
                 "{}<{}, {}>",
-                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Lista)),
+                surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
                 BitsWidth::B8.faber_marker(),
                 self.list_count_to_faber(*capacity, surface)
             ),
@@ -520,7 +520,7 @@ impl super::FaberCodegen<'_> {
                 ),
             },
             Type::SymbolicFloat { sign, exp, mant } => {
-                let head = surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus));
+                let head = surface.type_surface(TypeBindingKind::Primitive(Primitive::Float));
                 let exp_s = self.format_figura(*exp, surface);
                 let mant_s = self.format_figura(*mant, surface);
                 if matches!(self.types.get_index(*sign), IndexExpr::Literal(1)) {
@@ -718,7 +718,7 @@ impl super::FaberCodegen<'_> {
     ) -> Result<String, CodegenError> {
         match self.types.get(form.ty) {
             Type::Error => Ok("<error>".to_owned()),
-            Type::SizedNumeric(Primitive::Numerus, width) => {
+            Type::SizedNumeric(Primitive::Int, width) => {
                 let range = self.authored_range(form)?;
                 Ok(Self::policy_type_to_faber(
                     radix_types::IntPolicy::Trapping,
@@ -739,7 +739,7 @@ impl super::FaberCodegen<'_> {
                     "{}<{}>",
                     surface.type_surface(policy_word_binding(*policy)),
                     width.faber_spelling(
-                        surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus))
+                        surface.type_surface(TypeBindingKind::Primitive(Primitive::Float))
                     )
                 ))
             }
@@ -754,7 +754,7 @@ impl super::FaberCodegen<'_> {
                     "{}<{}, {}>",
                     surface.type_surface(policy_word_binding(*policy)),
                     width.faber_spelling(
-                        surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus))
+                        surface.type_surface(TypeBindingKind::Primitive(Primitive::Float))
                     ),
                     range
                 )),
@@ -796,10 +796,10 @@ impl super::FaberCodegen<'_> {
         form: &HirTypeForm,
         surface: &impl KeywordSurface,
     ) -> Result<String, CodegenError> {
-        let marker = surface.type_surface(TypeBindingKind::Primitive(Primitive::Numerus));
+        let marker = surface.type_surface(TypeBindingKind::Primitive(Primitive::Int));
         match self.types.get(form.ty) {
             Type::Error => Ok("<error>".to_owned()),
-            Type::SizedNumeric(Primitive::Numerus, radix_types::NumericWidth::I64) => {
+            Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::I64) => {
                 let range = self.authored_range(form)?;
                 Ok(Self::policy_type_to_faber_marker(
                     radix_types::IntPolicy::Trapping,
@@ -875,7 +875,7 @@ impl super::FaberCodegen<'_> {
     ) -> Result<String, CodegenError> {
         match self.types.get(form.ty) {
             Type::Error => Ok("<error>".to_owned()),
-            Type::SizedNumeric(Primitive::Numerus, width) if width.is_unbounded() => {
+            Type::SizedNumeric(Primitive::Int, width) if width.is_unbounded() => {
                 let range = self.authored_range(form)?;
                 let policy = match word {
                     TypeBindingKind::ModularWord => radix_types::IntPolicy::Wrapping,
@@ -988,7 +988,7 @@ impl super::FaberCodegen<'_> {
                     &self.format_figura(*shape, surface),
                 ))
             }
-            Type::Sparsa(_, shape) => {
+            Type::Sparse(_, shape) => {
                 let marker = self.fused_width_marker(form)?;
                 Ok(fused_with_shape(
                     "s",
@@ -1024,7 +1024,7 @@ impl super::FaberCodegen<'_> {
             // list, `size 0 … ∞` the plain one), so the authored range wins.
             Type::Array(_)
             | Type::BoundedArray { .. }
-            | Type::BoundedOcteti { .. }
+            | Type::BoundedBytes { .. }
             | Type::RangedArray { .. }
                 if form
                     .args
@@ -1040,17 +1040,17 @@ impl super::FaberCodegen<'_> {
                 };
                 Ok(format!(
                     "{}<{}, {} {}>",
-                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::Lista)),
+                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
                     self.type_form_to_faber(child, names, surface)?,
                     surface.keyword(TokenKind::Magnitudo),
                     self.range_argument_to_faber(range)
                 ))
             }
-            Type::Primitive(Primitive::Octeti) => {
+            Type::Primitive(Primitive::Bytes) => {
                 Self::expect_no_form_args(form)?;
                 Ok(format!(
                     "{}<{}>",
-                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::Lista)),
+                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
                     BitsWidth::B8.faber_marker()
                 ))
             }
@@ -1069,10 +1069,10 @@ impl super::FaberCodegen<'_> {
             Type::SizedNumeric(prim, width) => {
                 Self::expect_no_form_args(form)?;
                 match prim {
-                    Primitive::Numerus => Ok(width.faber_marker().to_owned()),
-                    Primitive::Fractus => Ok(width
+                    Primitive::Int => Ok(width.faber_marker().to_owned()),
+                    Primitive::Float => Ok(width
                         .faber_spelling(
-                            surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus)),
+                            surface.type_surface(TypeBindingKind::Primitive(Primitive::Float)),
                         )
                         .into_owned()),
                     _ => Err(malformed_type_form(
@@ -1082,7 +1082,7 @@ impl super::FaberCodegen<'_> {
             }
             Type::SymbolicFloat { sign, exp, mant } => {
                 Self::expect_no_form_args(form)?;
-                let head = surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus));
+                let head = surface.type_surface(TypeBindingKind::Primitive(Primitive::Float));
                 let exp_s = self.format_figura(*exp, surface);
                 let mant_s = self.format_figura(*mant, surface);
                 if matches!(self.types.get_index(*sign), IndexExpr::Literal(1)) {
@@ -1092,11 +1092,11 @@ impl super::FaberCodegen<'_> {
                     Ok(format!("{head}[{sign_s}, {exp_s}, {mant_s}]"))
                 }
             }
-            Type::SizedInstans(precision) => {
+            Type::SizedInstant(precision) => {
                 Self::expect_no_form_args(form)?;
                 Ok(format!(
                     "{}<{}>",
-                    surface.type_surface(TypeBindingKind::Primitive(Primitive::Instans)),
+                    surface.type_surface(TypeBindingKind::Primitive(Primitive::Instant)),
                     precision.faber_marker()
                 ))
             }
@@ -1150,7 +1150,7 @@ impl super::FaberCodegen<'_> {
                     "{}<{}>",
                     surface.type_surface(policy_word_binding(*policy)),
                     width.faber_spelling(
-                        surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus))
+                        surface.type_surface(TypeBindingKind::Primitive(Primitive::Float))
                     )
                 ))
             }
@@ -1165,7 +1165,7 @@ impl super::FaberCodegen<'_> {
                     "{}<{}, {}>",
                     surface.type_surface(policy_word_binding(*policy)),
                     width.faber_spelling(
-                        surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus))
+                        surface.type_surface(TypeBindingKind::Primitive(Primitive::Float))
                     ),
                     range
                 )),
@@ -1194,15 +1194,15 @@ impl super::FaberCodegen<'_> {
                     *policy, *width, *lo, *hi, surface,
                 )),
             },
-            Type::BoundedTextus { capacity } => {
+            Type::BoundedString { capacity } => {
                 Self::expect_no_form_args(form)?;
-                Ok(self.bounded_primitive_head(Primitive::Textus, *capacity, surface))
+                Ok(self.bounded_primitive_head(Primitive::String, *capacity, surface))
             }
             Type::BoundedAscii { capacity } => {
                 Self::expect_no_form_args(form)?;
                 Ok(self.bounded_primitive_head(Primitive::Ascii, *capacity, surface))
             }
-            Type::BoundedOcteti { capacity } => {
+            Type::BoundedBytes { capacity } => {
                 // A bounded byte buffer spells `list<b8, magnitudo N>`,
                 // so the live authored form carries the `b8` type child; the
                 // retired `bytes<N>`/`bytes<N>` word carried none. Both
@@ -1214,7 +1214,7 @@ impl super::FaberCodegen<'_> {
                 };
                 Ok(format!(
                     "{}<{}, {}>",
-                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::Lista)),
+                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
                     element,
                     self.list_count_to_faber(*capacity, surface)
                 ))
@@ -1227,13 +1227,13 @@ impl super::FaberCodegen<'_> {
             {
                 Ok(format!(
                     "{}<{}>",
-                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::Lista)),
+                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
                     BitsWidth::B8.faber_marker()
                 ))
             }
             Type::Array(_) => Ok(format!(
                 "{}<{}>",
-                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Lista)),
+                surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
                 self.single_type_form_child(form, names, surface)?
             )),
             Type::Queue(_) => Ok(format!(
@@ -1248,7 +1248,7 @@ impl super::FaberCodegen<'_> {
             )),
             Type::Set(_) => Ok(format!(
                 "{}<{}>",
-                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Copia)),
+                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Set)),
                 self.single_type_form_child(form, names, surface)?
             )),
             Type::Cursor(_) => Ok(format!(
@@ -1256,16 +1256,16 @@ impl super::FaberCodegen<'_> {
                 surface.type_surface(TypeBindingKind::Collection(CollectionKind::Cursor)),
                 self.single_type_form_child(form, names, surface)?
             )),
-            Type::Promissum(_) => Ok(format!(
+            Type::Promise(_) => Ok(format!(
                 "{}<{}>",
-                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Promissum)),
+                surface.type_surface(TypeBindingKind::Collection(CollectionKind::Promise)),
                 self.single_type_form_child(form, names, surface)?
             )),
-            Type::PromissumFailable(_, _) => {
+            Type::PromiseFailable(_, _) => {
                 let members = self.exact_type_form_children(form, 2, names, surface)?;
                 Ok(format!(
                     "{}<{} ⇥ {}>",
-                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::Promissum)),
+                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::Promise)),
                     members[0],
                     members[1]
                 ))
@@ -1286,7 +1286,7 @@ impl super::FaberCodegen<'_> {
                 let members = self.exact_type_form_children(form, 2, names, surface)?;
                 Ok(format!(
                     "{}<{}, {}>",
-                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::Tabula)),
+                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::Map)),
                     members[0],
                     members[1]
                 ))
@@ -1295,7 +1295,7 @@ impl super::FaberCodegen<'_> {
                 let members = self.exact_type_form_children(form, 2, names, surface)?;
                 Ok(format!(
                     "{}<{}, {}>",
-                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::Tabulae)),
+                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::Ledger)),
                     members[0],
                     members[1]
                 ))
@@ -1336,9 +1336,9 @@ impl super::FaberCodegen<'_> {
                 let elem = self.single_type_form_child(form, names, surface)?;
                 Ok(self.figura_tensor_head(TensorFamilyKind::Matrix, &elem, *shape, surface))
             }
-            Type::Sparsa(_, shape) => {
+            Type::Sparse(_, shape) => {
                 let elem = self.single_type_form_child(form, names, surface)?;
-                Ok(self.figura_tensor_head(TensorFamilyKind::Sparsa, &elem, *shape, surface))
+                Ok(self.figura_tensor_head(TensorFamilyKind::Sparse, &elem, *shape, surface))
             }
             Type::Atomic(_) => Ok(format!(
                 "{}<{}>",
@@ -1350,15 +1350,14 @@ impl super::FaberCodegen<'_> {
                 surface.type_surface(TypeBindingKind::Complex),
                 self.single_type_form_child(form, names, surface)?
             )),
-            Type::Intervallum(_, step) => match form.args.as_slice() {
+            Type::Range(_, step) => match form.args.as_slice() {
                 [HirTypeFormArg::Type(child)]
                     if matches!(self.types.get_index(*step), IndexExpr::Literal(1)) =>
                 {
                     Ok(format!(
                         "{}<{}>",
-                        surface.type_surface(TypeBindingKind::TensorFamily(
-                            TensorFamilyKind::Intervallum
-                        )),
+                        surface
+                            .type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Range)),
                         self.type_form_to_faber(child, names, surface)?
                     ))
                 }
@@ -1367,15 +1366,13 @@ impl super::FaberCodegen<'_> {
                     HirTypeFormArg::Size(authored_step),
                 ] if authored_step == step => Ok(format!(
                     "{}<{}, {}>",
-                    surface
-                        .type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Intervallum)),
+                    surface.type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Range)),
                     self.type_form_to_faber(child, names, surface)?,
                     self.format_figura(*step, surface)
                 )),
                 [HirTypeFormArg::Type(child), ..] => Ok(format!(
                     "{}<{}, {}>",
-                    surface
-                        .type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Intervallum)),
+                    surface.type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Range)),
                     self.type_form_to_faber(child, names, surface)?,
                     self.format_figura(*step, surface)
                 )),
@@ -1387,7 +1384,7 @@ impl super::FaberCodegen<'_> {
                 let elem = self.single_type_form_child(form, names, surface)?;
                 Ok(format!(
                     "{}<{elem}, {}>",
-                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::Lista)),
+                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
                     self.list_count_to_faber(*capacity, surface)
                 ))
             }
@@ -1395,7 +1392,7 @@ impl super::FaberCodegen<'_> {
                 let elem = self.single_type_form_child(form, names, surface)?;
                 Ok(format!(
                     "{}<{elem}, {}>",
-                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::Lista)),
+                    surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
                     Self::list_range_to_faber(*min, *max, surface)
                 ))
             }
@@ -1444,7 +1441,7 @@ impl super::FaberCodegen<'_> {
                     let inner = self.type_form_to_faber(payload, names, surface)?;
                     Ok(format!(
                         "{inner} ∪ {}",
-                        surface.type_surface(TypeBindingKind::Primitive(Primitive::Nihil))
+                        surface.type_surface(TypeBindingKind::Primitive(Primitive::None))
                     ))
                 }
                 _ => Err(malformed_type_form(
@@ -1800,9 +1797,8 @@ impl super::FaberCodegen<'_> {
         format!(
             "{}<{}, {range}>",
             surface.type_surface(policy_word_binding(policy)),
-            width.faber_spelling(
-                surface.type_surface(TypeBindingKind::Primitive(Primitive::Fractus))
-            )
+            width
+                .faber_spelling(surface.type_surface(TypeBindingKind::Primitive(Primitive::Float)))
         )
     }
 
@@ -1926,7 +1922,7 @@ impl super::FaberCodegen<'_> {
     ) -> String {
         if members.is_empty() {
             return surface
-                .type_surface(TypeBindingKind::Primitive(Primitive::Ignotum))
+                .type_surface(TypeBindingKind::Primitive(Primitive::Unknown))
                 .to_owned();
         }
         members

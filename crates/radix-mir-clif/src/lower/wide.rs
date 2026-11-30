@@ -51,8 +51,8 @@ const EXACT_MAX: i128 = u64::MAX as i128;
 pub(super) fn cap_int(table: &TypeTable, ty: MirType) -> bool {
     matches!(
         resolve(table, ty.semantic_id()),
-        Type::Primitive(Primitive::Numerus)
-            | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64 | NumericWidth::U64)
+        Type::Primitive(Primitive::Int)
+            | Type::SizedNumeric(Primitive::Int, NumericWidth::I64 | NumericWidth::U64)
             // A saturating 64-bit successor at its maximum is an exact value its store clamps,
             // and the saturating `u64` word keeps its clamp endpoint `u64::MAX` whole.
             | Type::SaturatingWord(NumericWidth::I64 | NumericWidth::U64)
@@ -89,17 +89,17 @@ fn bits_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool
             Type::Bits(BitsWidth::B64)
         ) && matches!(
             resolve(table, conversion.target_ty.semantic_id()),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
         ) || super::bytes_u64_read(
             table,
             conversion.source_ty.semantic_id(),
             conversion.target_ty.semantic_id(),
         ) || (matches!(
             resolve(table, conversion.source_ty.semantic_id()),
-            Type::Primitive(Primitive::Textus | Primitive::Ascii)
+            Type::Primitive(Primitive::String | Primitive::Ascii)
         ) && matches!(
             resolve(table, conversion.target_ty.semantic_id()),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
         )))
 }
 
@@ -108,11 +108,11 @@ fn text_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool
     conversion.store.is_none()
         && matches!(
             resolve(table, conversion.source_ty.semantic_id()),
-            Type::Primitive(Primitive::Textus)
+            Type::Primitive(Primitive::String)
         )
         && matches!(
             resolve(table, conversion.target_ty.semantic_id()),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
         )
 }
 
@@ -169,7 +169,7 @@ fn exact_u64_consumer(
 fn u64_to_unbounded_int(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool {
     matches!(
         resolve(table, conversion.target_ty.semantic_id()),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::Inf)
             | Type::ModularWord(NumericWidth::Inf)
             | Type::SaturatingWord(NumericWidth::Inf)
     )
@@ -191,7 +191,7 @@ fn u64_store_convert(table: &TypeTable, call: &radix_mir::MirRuntimeCall) -> boo
 fn is_u64_carried(table: &TypeTable, ty: MirType) -> bool {
     matches!(
         resolve(table, ty.semantic_id()),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
             | Type::SaturatingWord(NumericWidth::U64)
     )
 }
@@ -200,7 +200,7 @@ fn is_u64_carried(table: &TypeTable, ty: MirType) -> bool {
 pub(super) fn is_u64_sized(table: &TypeTable, ty: MirType) -> bool {
     matches!(
         resolve(table, ty.semantic_id()),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
     )
 }
 
@@ -824,7 +824,7 @@ fn wide_u64_bits_consumer(table: &TypeTable, statement: &radix_mir::MirStatement
         && call.args.len() == 1
         && matches!(
             resolve(table, conversion.source_ty.semantic_id()),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
         )
         && matches!(
             resolve(table, conversion.target_ty.semantic_id()),
@@ -902,7 +902,7 @@ fn exact_integer_list_sum(
     };
     matches!(
         resolve(table, element),
-        Type::Primitive(Primitive::Numerus) | Type::ModularWord(NumericWidth::U64)
+        Type::Primitive(Primitive::Int) | Type::ModularWord(NumericWidth::U64)
     )
 }
 

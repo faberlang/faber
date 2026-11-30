@@ -241,11 +241,11 @@ pub fn instance_key(
         witnesses: bindings
             .iter()
             .map(|binding| match binding.witness {
-                GenericWitness::Magnitudo(index)
+                GenericWitness::Size(index)
                     if !require_concrete_sizes
                         && !concrete_index(index, types, &mut FxHashSet::default()) =>
                 {
-                    GenericWitness::Magnitudo(IndexId(u32::MAX))
+                    GenericWitness::Size(IndexId(u32::MAX))
                 }
                 other => other,
             })
@@ -620,7 +620,7 @@ fn numeric_instance_name(
     let suffixes = bindings
         .iter()
         .filter_map(|binding| match binding.witness {
-            GenericWitness::Typus(ty) => Some(match types.get(ty) {
+            GenericWitness::Type(ty) => Some(match types.get(ty) {
                 Type::Words { count } => match types.get_index(*count) {
                     radix_types::IndexExpr::Literal(n) => format!("w{n}"),
                     _ => format!("t{}", ty.0),
@@ -633,10 +633,8 @@ fn numeric_instance_name(
                 _ => radix_types::effective_width(types, ty)
                     .map_or_else(|| format!("t{}", ty.0), |w| w.faber_marker().to_owned()),
             }),
-            GenericWitness::Magnitudo(index) => {
-                concrete_size_value(index, types).map(|v| v.to_string())
-            }
-            GenericWitness::Via(
+            GenericWitness::Size(index) => concrete_size_value(index, types).map(|v| v.to_string()),
+            GenericWitness::Policy(
                 radix_types::GenericPolicyArg::Policy(sym)
                 | radix_types::GenericPolicyArg::Param(sym),
             ) => Some(interner.resolve(sym).to_owned()),
@@ -878,7 +876,7 @@ fn inherited_bindings(
                 name: binding.name,
                 source: binding.source,
                 witness: match binding.witness {
-                    GenericWitness::Typus(ty) => GenericWitness::Typus(substitute_type(
+                    GenericWitness::Type(ty) => GenericWitness::Type(substitute_type(
                         ty,
                         type_map,
                         index_map,
@@ -886,11 +884,11 @@ fn inherited_bindings(
                         types,
                         interner,
                     )),
-                    GenericWitness::Magnitudo(index) => {
-                        GenericWitness::Magnitudo(substitute_index(index, index_map, types))
+                    GenericWitness::Size(index) => {
+                        GenericWitness::Size(substitute_index(index, index_map, types))
                     }
-                    GenericWitness::Via(policy) => {
-                        GenericWitness::Via(policy.substitute_bindings(policy_bindings))
+                    GenericWitness::Policy(policy) => {
+                        GenericWitness::Policy(policy.substitute_bindings(policy_bindings))
                     }
                 },
             })
@@ -929,7 +927,7 @@ fn explicit_binding_vector(
                 Some(ResolvedGenericBinding {
                     name: param.name,
                     source: radix_types::GenericBindingSource::Explicit,
-                    witness: GenericWitness::Magnitudo(explicit_size_index(*ty, types, interner)?),
+                    witness: GenericWitness::Size(explicit_size_index(*ty, types, interner)?),
                 })
             })
             .collect();
@@ -953,7 +951,7 @@ fn explicit_binding_vector(
             .map(|(param, ty)| ResolvedGenericBinding {
                 name: param.name,
                 source: radix_types::GenericBindingSource::Explicit,
-                witness: GenericWitness::Typus(ty),
+                witness: GenericWitness::Type(ty),
             })
             .collect(),
     )
@@ -996,13 +994,13 @@ fn bindings_have_declared_sorts(
             (param.kind, binding.witness),
             (
                 radix_syntax::GenericParamKind::Type,
-                GenericWitness::Typus(_)
+                GenericWitness::Type(_)
             ) | (
                 radix_syntax::GenericParamKind::Size,
-                GenericWitness::Magnitudo(_)
+                GenericWitness::Size(_)
             ) | (
                 radix_syntax::GenericParamKind::Policy,
-                GenericWitness::Via(_)
+                GenericWitness::Policy(_)
             )
         )
     })
@@ -1019,16 +1017,16 @@ fn bindings_are_concrete(
 ) -> bool {
     bindings_have_declared_sorts(bindings, params)
         && bindings.iter().all(|binding| match binding.witness {
-            GenericWitness::Typus(ty) => !contains_unresolved_type(
+            GenericWitness::Type(ty) => !contains_unresolved_type(
                 ty,
                 types,
                 &mut FxHashSet::default(),
                 require_concrete_sizes,
             ),
-            GenericWitness::Magnitudo(index) => {
+            GenericWitness::Size(index) => {
                 !require_concrete_sizes || concrete_index(index, types, &mut FxHashSet::default())
             }
-            GenericWitness::Via(policy) => {
+            GenericWitness::Policy(policy) => {
                 matches!(policy, radix_types::GenericPolicyArg::Policy(_))
             }
         })
@@ -1109,7 +1107,7 @@ fn contains_unresolved_type(
         | Type::PolicyFloat(_, _)
         | Type::RangedFloat { .. }
         | Type::TensorEdgePolicy(_)
-        | Type::SizedInstans(_)
+        | Type::SizedInstant(_)
         | Type::Struct(_)
         | Type::Enum(_)
         | Type::Interface(_)
@@ -1119,11 +1117,11 @@ fn contains_unresolved_type(
         | Type::Queue(inner)
         | Type::Stack(inner)
         | Type::Set(inner)
-        | Type::Promissum(inner)
+        | Type::Promise(inner)
         | Type::Cursor(inner)
         | Type::Atomic(inner)
         | Type::Complex(inner)
-        | Type::Intervallum(inner, _)
+        | Type::Range(inner, _)
         | Type::Option(inner) => {
             contains_unresolved_type(*inner, types, seen, require_concrete_sizes)
         }
@@ -1141,9 +1139,9 @@ fn contains_unresolved_type(
                     require_concrete_sizes,
                 )
         }
-        Type::BoundedTextus { capacity }
+        Type::BoundedString { capacity }
         | Type::BoundedAscii { capacity }
-        | Type::BoundedOcteti { capacity }
+        | Type::BoundedBytes { capacity }
         | Type::Words { count: capacity }
         | Type::Pages { count: capacity } => !index_is_specializable(
             *capacity,
@@ -1171,7 +1169,7 @@ fn contains_unresolved_type(
         }
         Type::Map(key, value)
         | Type::Ledger(key, value)
-        | Type::PromissumFailable(key, value)
+        | Type::PromiseFailable(key, value)
         | Type::AsyncCursor(key, value) => {
             contains_unresolved_type(*key, types, seen, require_concrete_sizes)
                 || contains_unresolved_type(*value, types, seen, require_concrete_sizes)
@@ -1182,7 +1180,7 @@ fn contains_unresolved_type(
         Type::Tensor(element, shape)
         | Type::Vector(element, shape)
         | Type::Matrix(element, shape)
-        | Type::Sparsa(element, shape) => {
+        | Type::Sparse(element, shape) => {
             contains_unresolved_type(*element, types, seen, require_concrete_sizes)
                 || !index_is_specializable(
                     *shape,
@@ -1214,7 +1212,7 @@ fn contains_unresolved_type(
                         &mut FxHashSet::default(),
                         require_concrete_sizes,
                     ),
-                    radix_types::AppliedArg::Via(policy) => {
+                    radix_types::AppliedArg::Policy(policy) => {
                         matches!(policy, radix_types::GenericPolicyArg::Param(_))
                     }
                 })
@@ -1243,16 +1241,16 @@ fn binding_maps(
     let mut policy_bindings = Vec::new();
     for binding in bindings {
         match binding.witness {
-            GenericWitness::Typus(ty) => {
+            GenericWitness::Type(ty) => {
                 type_map.insert(binding.name, ty);
             }
-            GenericWitness::Magnitudo(index) => {
+            GenericWitness::Size(index) => {
                 if require_concrete_sizes || concrete_index(index, types, &mut FxHashSet::default())
                 {
                     index_map.insert(binding.name, index);
                 }
             }
-            GenericWitness::Via(policy) => {
+            GenericWitness::Policy(policy) => {
                 policy_bindings.push((binding.name, policy));
             }
         }
@@ -1293,7 +1291,7 @@ fn concrete_size_values(
         let Some(binding) = bindings.iter().find(|binding| binding.name == param.name) else {
             continue;
         };
-        if let GenericWitness::Magnitudo(index) = binding.witness
+        if let GenericWitness::Size(index) = binding.witness
             && let Some(value) = concrete_size_value(index, types)
         {
             values.insert(param.def_id, value);
@@ -1462,17 +1460,11 @@ fn integer_param_envelopes(
             let witness = *type_map.get(&param.name)?;
             let envelope = if matches!(
                 types.get(witness),
-                Type::SizedNumeric(
-                    radix_types::Primitive::Numerus,
-                    radix_types::NumericWidth::U64
-                )
+                Type::SizedNumeric(radix_types::Primitive::Int, radix_types::NumericWidth::U64)
             ) {
-                types.sized_numeric(
-                    radix_types::Primitive::Numerus,
-                    radix_types::NumericWidth::Inf,
-                )
+                types.sized_numeric(radix_types::Primitive::Int, radix_types::NumericWidth::Inf)
             } else {
-                types.primitive(radix_types::Primitive::Numerus)
+                types.primitive(radix_types::Primitive::Int)
             };
             Some((param.name, envelope))
         })
@@ -1688,7 +1680,7 @@ fn substitute_type(
             types,
             interner,
         )),
-        Type::Promissum(inner) => Type::Promissum(substitute_type(
+        Type::Promise(inner) => Type::Promise(substitute_type(
             inner,
             type_map,
             index_map,
@@ -1717,7 +1709,7 @@ fn substitute_type(
                 substitute_type(inner, type_map, index_map, policy_bindings, types, interner);
             return types.complex(component);
         }
-        Type::Intervallum(inner, step) => Type::Intervallum(
+        Type::Range(inner, step) => Type::Range(
             substitute_type(inner, type_map, index_map, policy_bindings, types, interner),
             substitute_index(step, index_map, types),
         ),
@@ -1774,13 +1766,13 @@ fn substitute_type(
             ),
             capacity: substitute_index(capacity, index_map, types),
         },
-        Type::BoundedTextus { capacity } => Type::BoundedTextus {
+        Type::BoundedString { capacity } => Type::BoundedString {
             capacity: substitute_index(capacity, index_map, types),
         },
         Type::BoundedAscii { capacity } => Type::BoundedAscii {
             capacity: substitute_index(capacity, index_map, types),
         },
-        Type::BoundedOcteti { capacity } => Type::BoundedOcteti {
+        Type::BoundedBytes { capacity } => Type::BoundedBytes {
             capacity: substitute_index(capacity, index_map, types),
         },
         Type::Map(key, value) => Type::Map(
@@ -1791,7 +1783,7 @@ fn substitute_type(
             substitute_type(key, type_map, index_map, policy_bindings, types, interner),
             substitute_type(value, type_map, index_map, policy_bindings, types, interner),
         ),
-        Type::PromissumFailable(success, alternate) => Type::PromissumFailable(
+        Type::PromiseFailable(success, alternate) => Type::PromiseFailable(
             substitute_type(
                 success,
                 type_map,
@@ -1853,7 +1845,7 @@ fn substitute_type(
             ),
             substitute_index(shape, index_map, types),
         ),
-        Type::Sparsa(element, shape) => Type::Sparsa(
+        Type::Sparse(element, shape) => Type::Sparse(
             substitute_type(
                 element,
                 type_map,
@@ -1922,8 +1914,8 @@ fn substitute_type(
                     radix_types::AppliedArg::Size(index) => {
                         radix_types::AppliedArg::Size(substitute_index(index, index_map, types))
                     }
-                    radix_types::AppliedArg::Via(policy) => {
-                        radix_types::AppliedArg::Via(policy.substitute_bindings(policy_bindings))
+                    radix_types::AppliedArg::Policy(policy) => {
+                        radix_types::AppliedArg::Policy(policy.substitute_bindings(policy_bindings))
                     }
                 })
                 .collect(),

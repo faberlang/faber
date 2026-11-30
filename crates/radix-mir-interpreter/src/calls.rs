@@ -73,12 +73,12 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             } else if fault.is_some() || database_fault.is_some() {
                 matches!(
                     self.types.get(error_ty.semantic_id()),
-                    Type::Primitive(Primitive::Textus | Primitive::Ignotum | Primitive::Valor)
+                    Type::Primitive(Primitive::String | Primitive::Unknown | Primitive::Value)
                 )
             } else {
                 matches!(
                     self.types.get(error_ty.semantic_id()),
-                    Type::Primitive(Primitive::Textus | Primitive::Ignotum)
+                    Type::Primitive(Primitive::String | Primitive::Unknown)
                 )
             };
         if !accepts_payload {
@@ -92,7 +92,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         // fault, ignotum/value carries structured records, and text carries prose.
         let primitive = match self.types.get(error_ty.semantic_id()) {
             Type::Primitive(primitive) => *primitive,
-            _ => Primitive::Textus,
+            _ => Primitive::String,
         };
 
         let value = if let Type::Enum(def) = self.types.get(error_ty.semantic_id()) {
@@ -134,7 +134,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         };
         if !matches!(
             self.types.get(callee_error_ty.semantic_id()),
-            Type::Primitive(Primitive::Textus | Primitive::Ignotum)
+            Type::Primitive(Primitive::String | Primitive::Unknown)
         ) || !error_place.projections.is_empty()
         {
             return Ok(false);
@@ -150,7 +150,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         Ok(error_place_ty.is_some_and(|ty| {
             matches!(
                 self.types.get(ty),
-                Type::Primitive(Primitive::Textus | Primitive::Ignotum)
+                Type::Primitive(Primitive::String | Primitive::Unknown)
             )
         }))
     }

@@ -579,10 +579,10 @@ impl<'a> DerivedCapabilityQueries<'a> {
             | Type::Queue(t)
             | Type::Stack(t)
             | Type::Set(t)
-            | Type::Promissum(t)
+            | Type::Promise(t)
             | Type::Cursor(t)
             | Type::Atomic(t)
-            | Type::Intervallum(t, _)
+            | Type::Range(t, _)
             | Type::Option(t)
             | Type::Alias(_, t)
             | Type::Ref(_, t) => vec![*t],
@@ -590,10 +590,10 @@ impl<'a> DerivedCapabilityQueries<'a> {
             | Type::RangedArray { element, .. }
             | Type::BoundedQueue { element, .. }
             | Type::BoundedStack { element, .. } => vec![*element],
-            Type::Map(k, v) | Type::PromissumFailable(k, v) | Type::AsyncCursor(k, v) => {
+            Type::Map(k, v) | Type::PromiseFailable(k, v) | Type::AsyncCursor(k, v) => {
                 vec![*k, *v]
             }
-            Type::Tensor(t, _) | Type::Vector(t, _) | Type::Matrix(t, _) | Type::Sparsa(t, _) => {
+            Type::Tensor(t, _) | Type::Vector(t, _) | Type::Matrix(t, _) | Type::Sparse(t, _) => {
                 vec![*t]
             }
             Type::Record(fields) => {
@@ -614,7 +614,7 @@ impl<'a> DerivedCapabilityQueries<'a> {
                 let mut out = vec![*base];
                 out.extend(args.iter().filter_map(|arg| match arg {
                     AppliedArg::Type(t) => Some(*t),
-                    AppliedArg::Size(_) | AppliedArg::Via(_) => None,
+                    AppliedArg::Size(_) | AppliedArg::Policy(_) => None,
                 }));
                 out
             }
@@ -737,48 +737,47 @@ impl<'a> DerivedCapabilityQueries<'a> {
             TypeLaw::Transfer | TypeLaw::ExplicitDuplicate => true,
             TypeLaw::TrivialDuplicate => matches!(
                 prim,
-                Primitive::Numerus
-                    | Primitive::Fractus
-                    | Primitive::Bivalens
-                    | Primitive::Instans
-                    | Primitive::Nihil
+                Primitive::Int
+                    | Primitive::Float
+                    | Primitive::Bool
+                    | Primitive::Instant
+                    | Primitive::None
             ),
             TypeLaw::StrictEquality => matches!(
                 prim,
-                Primitive::Numerus
-                    | Primitive::Fractus
-                    | Primitive::Bivalens
+                Primitive::Int
+                    | Primitive::Float
+                    | Primitive::Bool
                     | Primitive::Ascii
-                    | Primitive::Textus
-                    | Primitive::Instans
-                    | Primitive::Nihil
+                    | Primitive::String
+                    | Primitive::Instant
+                    | Primitive::None
             ),
             // Floating equality is not reflexive for every value (NaN), so a
             // bare `fractus` never proves reflexivity.
             TypeLaw::ReflexiveEquality => matches!(
                 prim,
-                Primitive::Numerus
-                    | Primitive::Bivalens
+                Primitive::Int
+                    | Primitive::Bool
                     | Primitive::Ascii
-                    | Primitive::Textus
-                    | Primitive::Instans
-                    | Primitive::Nihil
+                    | Primitive::String
+                    | Primitive::Instant
+                    | Primitive::None
             ),
             // Canonical hash keys admit only non-floating values; the
             // hashability walk also recurses through tuple/genus fields.
             TypeLaw::CanonicalHash => matches!(
                 prim,
-                Primitive::Numerus
-                    | Primitive::Bivalens
+                Primitive::Int
+                    | Primitive::Bool
                     | Primitive::Ascii
-                    | Primitive::Textus
-                    | Primitive::Instans
-                    | Primitive::Nihil
+                    | Primitive::String
+                    | Primitive::Instant
+                    | Primitive::None
             ),
-            TypeLaw::Ordering => matches!(
-                prim,
-                Primitive::Numerus | Primitive::Fractus | Primitive::Instans
-            ),
+            TypeLaw::Ordering => {
+                matches!(prim, Primitive::Int | Primitive::Float | Primitive::Instant)
+            }
         }
     }
 
@@ -789,10 +788,10 @@ impl<'a> DerivedCapabilityQueries<'a> {
     /// duplicate. This helper does not validate whether a primitive/width pairing is legal.
     fn sized_numeric_law(prim: Primitive, width: NumericWidth, law: TypeLaw) -> bool {
         if matches!(law, TypeLaw::CanonicalHash) {
-            return prim != Primitive::Fractus;
+            return prim != Primitive::Float;
         }
         match prim {
-            Primitive::Fractus => !matches!(law, TypeLaw::ReflexiveEquality),
+            Primitive::Float => !matches!(law, TypeLaw::ReflexiveEquality),
             // Heap-backed unbounded numerics need explicit duplication; no bitwise-copy proof.
             _ => !(width.is_unbounded() && matches!(law, TypeLaw::TrivialDuplicate)),
         }
@@ -848,11 +847,11 @@ impl<'a> DerivedCapabilityQueries<'a> {
             },
             Type::Primitive(prim) => Ok(Self::primitive_law(*prim, law)),
             Type::SizedNumeric(prim, width) => Ok(Self::sized_numeric_law(*prim, *width, law)),
-            Type::ModularWord(_) | Type::SaturatingWord(_) | Type::SizedInstans(_) => Ok(true),
+            Type::ModularWord(_) | Type::SaturatingWord(_) | Type::SizedInstant(_) => Ok(true),
             // A policy-float cell carries the laws of the bare float of its
             // width: it evaluates as that float.
             Type::PolicyFloat(_, width) => {
-                Ok(Self::sized_numeric_law(Primitive::Fractus, *width, law))
+                Ok(Self::sized_numeric_law(Primitive::Float, *width, law))
             }
             Type::Option(inner) => {
                 Ok(self.type_law(*inner, law, visiting)? && !matches!(law, TypeLaw::Ordering))
@@ -1035,14 +1034,14 @@ impl<'a> DerivedCapabilityQueries<'a> {
                 self.merge_optional_index(&mut identity.capacity, *capacity)?;
                 self.child_identity(ty, visiting, identity)
             }
-            Type::BoundedTextus { capacity }
+            Type::BoundedString { capacity }
             | Type::BoundedAscii { capacity }
-            | Type::BoundedOcteti { capacity } => {
+            | Type::BoundedBytes { capacity } => {
                 self.index_solved(*capacity)?;
                 self.merge_optional_index(&mut identity.capacity, *capacity)?;
                 Ok(())
             }
-            Type::Tensor(_, shape) | Type::Matrix(_, shape) | Type::Sparsa(_, shape) => {
+            Type::Tensor(_, shape) | Type::Matrix(_, shape) | Type::Sparse(_, shape) => {
                 self.record_shape(*shape, identity)?;
                 self.child_identity(ty, visiting, identity)
             }
@@ -1056,7 +1055,7 @@ impl<'a> DerivedCapabilityQueries<'a> {
                         AppliedArg::Type(inner) => {
                             self.solved_identity(*inner, visiting, identity)?;
                         }
-                        AppliedArg::Via(_) => {}
+                        AppliedArg::Policy(_) => {}
                     }
                 }
                 Ok(())

@@ -322,7 +322,7 @@ impl TypeChecker<'_> {
             return false;
         };
         let inner = *inner;
-        let nihil = self.types.primitive(Primitive::Nihil);
+        let nihil = self.types.primitive(Primitive::None);
         if self.is_infer(slot)
             || self.infer_union_var_of(slot).is_some()
             || self.types.is_assignable(nihil, slot)
@@ -487,7 +487,7 @@ impl TypeChecker<'_> {
             checker.peel_nominal_aliases(ty)
         };
         let value = peel(self, ty);
-        if !matches!(self.types.get(value), Type::Primitive(Primitive::Ignotum)) {
+        if !matches!(self.types.get(value), Type::Primitive(Primitive::Unknown)) {
             return None;
         }
         let slot = peel(self, slot_ty);
@@ -496,14 +496,14 @@ impl TypeChecker<'_> {
         }
         if self
             .numeric_shape(slot)
-            .is_some_and(|s| s.prim == Primitive::Fractus)
+            .is_some_and(|s| s.prim == Primitive::Float)
         {
             return Some(self.wrap_implicit_store(expr, ty, slot, site));
         }
-        if matches!(self.types.get(slot), Type::Primitive(Primitive::Textus)) {
+        if matches!(self.types.get(slot), Type::Primitive(Primitive::String)) {
             return Some(self.wrap_implicit_store(expr, ty, slot, site));
         }
-        if matches!(self.types.get(slot), Type::Primitive(Primitive::Bivalens)) {
+        if matches!(self.types.get(slot), Type::Primitive(Primitive::Bool)) {
             return Some(self.wrap_implicit_store(expr, ty, slot, site));
         }
         // A `T ∪ none` cell: the foreign null bridges verbatim, so the store
@@ -546,7 +546,7 @@ impl TypeChecker<'_> {
         let mut aggregates = members
             .into_iter()
             .map(peel)
-            .filter(|member| !matches!(self.types.get(*member), Type::Primitive(Primitive::Nihil)));
+            .filter(|member| !matches!(self.types.get(*member), Type::Primitive(Primitive::None)));
         let Some(only) = aggregates.next() else {
             return false;
         };
@@ -563,7 +563,7 @@ impl TypeChecker<'_> {
                 | Type::Tensor(..)
                 | Type::Vector(..)
                 | Type::Matrix(..)
-                | Type::Sparsa(..)
+                | Type::Sparse(..)
                 | Type::Tuple(_)
         )
     }
@@ -587,7 +587,7 @@ impl TypeChecker<'_> {
         let mut scalars = members
             .into_iter()
             .map(peel)
-            .filter(|member| !matches!(self.types.get(*member), Type::Primitive(Primitive::Nihil)));
+            .filter(|member| !matches!(self.types.get(*member), Type::Primitive(Primitive::None)));
         let Some(only) = scalars.next() else {
             return false;
         };
@@ -597,10 +597,10 @@ impl TypeChecker<'_> {
         self.store_int_slot(only).is_some()
             || self
                 .numeric_shape(only)
-                .is_some_and(|s| s.prim == Primitive::Fractus)
+                .is_some_and(|s| s.prim == Primitive::Float)
             || matches!(
                 self.types.get(only),
-                Type::Primitive(Primitive::Textus | Primitive::Bivalens)
+                Type::Primitive(Primitive::String | Primitive::Bool)
             )
     }
 
@@ -701,7 +701,7 @@ impl TypeChecker<'_> {
             | Type::BoundedArray { element: inner, .. }
             | Type::RangedArray { element: inner, .. }
             | Type::Tensor(inner, _)
-            | Type::Sparsa(inner, _)
+            | Type::Sparse(inner, _)
             | Type::Matrix(inner, _)
             | Type::Vector(inner, _) => Some(*inner),
             _ => None,
@@ -815,7 +815,7 @@ impl TypeChecker<'_> {
             }
             matches!(
                 self.types.get(ty),
-                Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal()
+                Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
             )
             .then_some(ty)
         };
@@ -1038,9 +1038,7 @@ impl TypeChecker<'_> {
     /// over a `trapping` operand.
     fn is_plain_float(&self, ty: TypeId) -> bool {
         self.numeric_shape(self.resolve_inferred_type(ty))
-            .is_some_and(|shape| {
-                shape.prim == Primitive::Fractus && shape.family == IntFamily::Plain
-            })
+            .is_some_and(|shape| shape.prim == Primitive::Float && shape.family == IntFamily::Plain)
     }
 
     /// The checked float slot a store lands in: the slot itself, or the single
@@ -1159,7 +1157,7 @@ impl TypeChecker<'_> {
         if width == NumericWidth::F64 {
             self.float_type()
         } else {
-            self.types.sized_numeric(Primitive::Fractus, width)
+            self.types.sized_numeric(Primitive::Float, width)
         }
     }
 
@@ -1314,7 +1312,7 @@ impl TypeChecker<'_> {
             ty = self.resolve_inferred_type(*inner);
         }
         let shape = self.numeric_shape(ty)?;
-        if shape.prim != Primitive::Numerus {
+        if shape.prim != Primitive::Int {
             return None;
         }
         // Deliberate: the unbounded `inf` has no range, so it is not a checked
@@ -1452,7 +1450,7 @@ impl TypeChecker<'_> {
             (Type::Tensor(from, from_shape), Type::Tensor(to, to_shape))
             | (Type::Vector(from, from_shape), Type::Vector(to, to_shape))
             | (Type::Matrix(from, from_shape), Type::Matrix(to, to_shape))
-            | (Type::Sparsa(from, from_shape), Type::Sparsa(to, to_shape))
+            | (Type::Sparse(from, from_shape), Type::Sparse(to, to_shape))
                 if self.types.index_equals(*from_shape, *to_shape) =>
             {
                 (*from, *to)

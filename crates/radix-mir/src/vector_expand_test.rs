@@ -29,7 +29,7 @@ struct Fixture {
 
 fn fixture(width: u64) -> Fixture {
     let mut types = TypeTable::new();
-    let scalar = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let scalar = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let index = types.intern_index(IndexExpr::Literal(width));
     let vector = types.vector_with_width(scalar, index);
     Fixture {
@@ -850,7 +850,7 @@ fn a_checked_negation_stores_every_lane_under_the_element_type() {
 /// A fixture plus the bool vector type of the same width.
 fn mask_fixture(width: u64) -> (Fixture, MirType) {
     let mut fixture = fixture(width);
-    let flag = fixture.types.primitive(Primitive::Bivalens);
+    let flag = fixture.types.primitive(Primitive::Bool);
     let index = fixture.types.intern_index(IndexExpr::Literal(width));
     let mask = fixture.types.vector_with_width(flag, index);
     (fixture, MirType::semantic(mask))

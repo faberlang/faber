@@ -44,7 +44,7 @@ impl FunctionBuilder<'_> {
     /// This represents runtime state changes only; it does not alter lexical stacks
     /// or select a device backend during lowering. A sealed frontier records an error.
     pub(super) fn emit_eligibility_marker(&mut self, op: radix_mir::MirEligibilityScopeOp, span: Span) {
-        let unit = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+        let unit = MirType::semantic(self.types.primitive(Primitive::Void));
         self.runtime_call_to_place(None, MirIntrinsic::EligibilityScope(op), Vec::new(), unit, span);
     }
 
@@ -109,7 +109,7 @@ impl FunctionBuilder<'_> {
                     // Exits belong only to the failing edge. Emitting them before TryCall would
                     // also revoke permission on its normal continuation.
                     let cleanup = self.fresh_block(span);
-                    let unit = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+                    let unit = MirType::semantic(self.types.primitive(Primitive::Void));
                     let block = self.block_mut(cleanup);
                     block.statements.extend((0..count).map(|_| MirStatement {
                         kind: MirStatementKind::RuntimeCall {
@@ -143,7 +143,7 @@ impl FunctionBuilder<'_> {
         args: Vec<MirOperand>,
         span: Span,
     ) {
-        let vacuum = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+        let vacuum = MirType::semantic(self.types.primitive(Primitive::Void));
         self.runtime_call_to_place(None, MirIntrinsic::DeviceBlock(op), args, vacuum, span);
     }
 

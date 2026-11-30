@@ -124,7 +124,7 @@ impl TypeChecker<'_> {
     fn returns_vacuum_with_err(&self, method: &HirInterfaceMethod) -> bool {
         method
             .ret_ty
-            .is_some_and(|ret| matches!(self.types.get(ret), Type::Primitive(Primitive::Vacuum)))
+            .is_some_and(|ret| matches!(self.types.get(ret), Type::Primitive(Primitive::Void)))
             && method.err_ty.is_some()
     }
 }

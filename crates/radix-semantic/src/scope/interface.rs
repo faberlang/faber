@@ -831,7 +831,7 @@ impl Resolver {
             };
             let Some(opener) = import(
                 export.opener.as_ref(),
-                radix_types::Primitive::Nihil,
+                radix_types::Primitive::None,
                 types,
                 interner,
             ) else {
@@ -839,7 +839,7 @@ impl Resolver {
             };
             let Some(reply) = import(
                 export.reply.as_ref(),
-                radix_types::Primitive::Vacuum,
+                radix_types::Primitive::Void,
                 types,
                 interner,
             ) else {

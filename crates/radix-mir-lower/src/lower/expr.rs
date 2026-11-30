@@ -47,7 +47,7 @@ impl FunctionBuilder<'_> {
             lowered_args.push(self.lower_expr_value(arg)?);
         }
         let ty = self.expr_ty(expr)?;
-        let text_ty = MirType::semantic(self.types.primitive(Primitive::Textus));
+        let text_ty = MirType::semantic(self.types.primitive(Primitive::String));
         let formatted =
             self.runtime_call_value(MirIntrinsic::FormatString { template }, lowered_args, text_ty, expr.span);
         if ty != text_ty && self.types.nullable_inner(ty.semantic_id()) == Some(text_ty.semantic_id()) {

@@ -57,7 +57,7 @@ fn constant_index(index: i64) -> MirOperand {
 fn run(fields: &[Field], body: Body) -> Lowerability {
     let mut types = TypeTable::new();
     let f32_id = f32_ty(&mut types).semantic_id();
-    let u8_id = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
+    let u8_id = types.sized_numeric(Primitive::Int, NumericWidth::U8);
     let block = types.intern(Type::Struct(BLOCK));
     let field_ids: Vec<TypeId> = fields
         .iter()
@@ -67,12 +67,12 @@ fn run(fields: &[Field], body: Body) -> Lowerability {
                 let capacity = types.intern_index(IndexExpr::Literal(2));
                 types.bounded_array(u8_id, capacity)
             }
-            Field::F64 => types.sized_numeric(Primitive::Fractus, NumericWidth::F64),
-            Field::F16 => types.sized_numeric(Primitive::Fractus, NumericWidth::F16),
-            Field::I16 => types.sized_numeric(Primitive::Numerus, NumericWidth::I16),
+            Field::F64 => types.sized_numeric(Primitive::Float, NumericWidth::F64),
+            Field::F16 => types.sized_numeric(Primitive::Float, NumericWidth::F16),
+            Field::I16 => types.sized_numeric(Primitive::Int, NumericWidth::I16),
             Field::ListI8x2 => {
                 let capacity = types.intern_index(IndexExpr::Literal(2));
-                let i8_id = types.sized_numeric(Primitive::Numerus, NumericWidth::I8);
+                let i8_id = types.sized_numeric(Primitive::Int, NumericWidth::I8);
                 types.bounded_array(i8_id, capacity)
             }
         })
@@ -81,9 +81,9 @@ fn run(fields: &[Field], body: Body) -> Lowerability {
     let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
     let tensor_id = types.tensor_with_shape(block, shape);
     let tensor = MirType::semantic(tensor_id);
-    let u32_id = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let u32_id = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     let u32t = MirType::semantic(u32_id);
-    let vacuum = MirType::semantic(types.intern(Type::Primitive(Primitive::Vacuum)));
+    let vacuum = MirType::semantic(types.intern(Type::Primitive(Primitive::Void)));
     let mut interner = Interner::new();
 
     let params = vec![
@@ -137,9 +137,9 @@ fn run(fields: &[Field], body: Body) -> Lowerability {
     let statements = match body {
         Body::Empty => Vec::new(),
         Body::ReadNarrow { .. } | Body::ReadI16 => {
-            let f16t = narrow(&mut types, Primitive::Fractus, NumericWidth::F16);
-            let i8t = narrow(&mut types, Primitive::Numerus, NumericWidth::I8);
-            let i16t = narrow(&mut types, Primitive::Numerus, NumericWidth::I16);
+            let f16t = narrow(&mut types, Primitive::Float, NumericWidth::F16);
+            let i8t = narrow(&mut types, Primitive::Int, NumericWidth::I8);
+            let i16t = narrow(&mut types, Primitive::Int, NumericWidth::I16);
             let reads: Vec<(usize, Option<MirProjection>, MirType)> = match body {
                 Body::ReadI16 => vec![(0, None, i16t)],
                 _ => vec![

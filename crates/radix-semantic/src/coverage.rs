@@ -396,7 +396,7 @@ fn type_children(ty: &Type) -> Vec<TypeId> {
         | Type::RangedFloat { .. }
         | Type::SymbolicFloat { .. }
         | Type::TensorEdgePolicy(_)
-        | Type::SizedInstans(_)
+        | Type::SizedInstant(_)
         | Type::Param(_)
         | Type::Infer(_)
         | Type::InferUnion(_)
@@ -407,20 +407,20 @@ fn type_children(ty: &Type) -> Vec<TypeId> {
         | Type::Interface(_) => Vec::new(),
         Type::Array(element)
         | Type::Set(element)
-        | Type::Promissum(element)
+        | Type::Promise(element)
         | Type::Cursor(element)
         | Type::Queue(element)
         | Type::Stack(element)
         | Type::Atomic(element)
         | Type::Complex(element)
-        | Type::Intervallum(element, _)
+        | Type::Range(element, _)
         | Type::Option(element)
         | Type::Ref(_, element)
         | Type::BoundedArray { element, .. }
         | Type::RangedArray { element, .. }
         | Type::BoundedQueue { element, .. }
         | Type::BoundedStack { element, .. } => vec![*element],
-        Type::PromissumFailable(first, alternate) | Type::AsyncCursor(first, alternate) => {
+        Type::PromiseFailable(first, alternate) | Type::AsyncCursor(first, alternate) => {
             vec![*first, *alternate]
         }
         Type::Map(key, value) | Type::Ledger(key, value) => vec![*key, *value],
@@ -428,7 +428,7 @@ fn type_children(ty: &Type) -> Vec<TypeId> {
         Type::Tensor(element, _)
         | Type::Vector(element, _)
         | Type::Matrix(element, _)
-        | Type::Sparsa(element, _) => {
+        | Type::Sparse(element, _) => {
             vec![*element]
         }
         Type::Alias(_, inner) => vec![*inner],
@@ -448,13 +448,13 @@ fn type_children(ty: &Type) -> Vec<TypeId> {
             let mut children = vec![*base];
             children.extend(args.iter().filter_map(|arg| match arg {
                 radix_types::AppliedArg::Type(id) => Some(*id),
-                radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
+                radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => None,
             }));
             children
         }
         Type::Union(members) | Type::Intersection(members) => members.clone(),
         Type::Tuple(elements) => elements.clone(),
-        Type::BoundedTextus { .. } | Type::BoundedAscii { .. } | Type::BoundedOcteti { .. } => {
+        Type::BoundedString { .. } | Type::BoundedAscii { .. } | Type::BoundedBytes { .. } => {
             Vec::new()
         }
     }

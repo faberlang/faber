@@ -27,5 +27,5 @@ pub fn entry_exit_expr<'a>(entry: &'a HirBlock, types: &TypeTable) -> Option<&'a
     entry
         .expr
         .as_deref()
-        .filter(|expr| expr.ty == Some(types.primitive(Primitive::Numerus)))
+        .filter(|expr| expr.ty == Some(types.primitive(Primitive::Int)))
 }

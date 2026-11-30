@@ -26,7 +26,7 @@ impl KeywordSurface for LatinSurface {
 
     fn type_surface(&self, kind: TypeBindingKind) -> &'static str {
         match kind {
-            TypeBindingKind::Primitive(Primitive::Nihil) => "nihil",
+            TypeBindingKind::Primitive(Primitive::None) => "nihil",
             _ => "numerus",
         }
     }
@@ -50,7 +50,7 @@ fn block_body(breakable: Option<HirBreakableKind>) -> HirExpression {
 fn render(arity: u32, body: HirExpression) -> String {
     let types = TypeTable::new();
     let parameter_types = (0..arity)
-        .map(|_| types.primitive(Primitive::Numerus))
+        .map(|_| types.primitive(Primitive::Int))
         .collect::<Vec<_>>();
     render_with_parameter_types(&types, parameter_types, body)
 }

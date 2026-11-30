@@ -17,7 +17,7 @@ fn record_projection_refuses_unresolved_shape_holes() {
     let mut types = TypeTable::new();
     let mut names = Interner::new();
     let field = names.intern("weight");
-    let element = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let element = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let unspecified = types.intern_index(IndexExpr::Unspecified);
     let inference = types.intern_index(IndexExpr::Infer(crate::IndexVar(1)));
     let inference_axis = types.intern_index(IndexExpr::Tuple(vec![inference]));
@@ -58,24 +58,24 @@ impl Fixture {
         let integer_tensor = names.intern("integer_tensor");
         let n = names.intern("N");
         let mut types = TypeTable::new();
-        let f16_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F16);
-        let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-        let f64_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+        let f16_ty = types.sized_numeric(Primitive::Float, NumericWidth::F16);
+        let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+        let f64_ty = types.sized_numeric(Primitive::Float, NumericWidth::F64);
         let n = types.intern_index(IndexExpr::Param(n));
         let two = types.intern_index(IndexExpr::Literal(2));
         let weight_shape = types.intern_index(IndexExpr::Tuple(vec![n, two]));
         let bias_shape = types.intern_index(IndexExpr::Tuple(vec![two]));
         let w = types.tensor_with_shape(f32_ty, weight_shape);
         let b = types.tensor_with_shape(f16_ty, bias_shape);
-        let i = types.tensor_with_shape(types.primitive(Primitive::Numerus), bias_shape);
+        let i = types.tensor_with_shape(types.primitive(Primitive::Int), bias_shape);
         let block = types.record([(weight, w), (bias, b)]);
         let alias = types.intern(Type::Alias(DefId(1), block));
         let access = types.intern(Type::Ref(SemanticMutability::Immutable, alias));
         let model = types.record([
-            (step, types.primitive(Primitive::Numerus)),
+            (step, types.primitive(Primitive::Int)),
             (frozen, w),
             (encoder, access),
-            (enabled, types.primitive(Primitive::Bivalens)),
+            (enabled, types.primitive(Primitive::Bool)),
             (integer_tensor, i),
         ]);
         Self {
@@ -224,7 +224,7 @@ fn record_projection_preserves_symbolic_shapes_and_maps_mixed_moment_dtypes()
         selected.validate_counterpart(moments, &f.types, &f.names, |_| f32_ty),
         Err(ProjectionError::ElementMismatch { .. })
     ));
-    let integer = f.types.primitive(Primitive::Numerus);
+    let integer = f.types.primitive(Primitive::Int);
     assert!(matches!(
         selected.map_elements(&mut f.types, |_| integer),
         Err(ProjectionError::InvalidMappedElement { .. })
@@ -257,7 +257,7 @@ fn record_projection_identity_uses_root_and_path_never_equal_types() -> Result<(
 #[test]
 fn record_projection_rejects_opaque_carriers_and_nonrecord_roots() {
     let mut f = Fixture::new();
-    let scalar = f.types.primitive(Primitive::Numerus);
+    let scalar = f.types.primitive(Primitive::Int);
     let shape = f.types.intern_index(IndexExpr::Literal(2));
     let tensor = f.types.tensor_with_shape(f.f32_ty, shape);
     for ty in [scalar, tensor] {
@@ -275,7 +275,7 @@ fn record_projection_rejects_opaque_carriers_and_nonrecord_roots() {
         applied,
         hidden,
         enumeration,
-        f.types.primitive(Primitive::Ignotum),
+        f.types.primitive(Primitive::Unknown),
     ] {
         let model = f.types.record([(f.weight, ty)]);
         assert_eq!(
@@ -305,7 +305,7 @@ fn record_projection_detects_missing_extra_metadata_and_wrong_shapes() -> Result
     let encoder = fields[&f.encoder];
     let extra = f.types.record([
         (f.encoder, encoder),
-        (f.step, f.types.primitive(Primitive::Numerus)),
+        (f.step, f.types.primitive(Primitive::Int)),
     ]);
     assert_eq!(
         selected.validate_counterpart(extra, &f.types, &f.names, |_| f.f32_ty),
@@ -324,7 +324,7 @@ fn record_projection_detects_missing_extra_metadata_and_wrong_shapes() -> Result
         selected.validate_counterpart(model, &f.types, &f.names, |_| f.f32_ty),
         Err(ProjectionError::ShapeMismatch { .. })
     ));
-    let scalar = f.types.primitive(Primitive::Numerus);
+    let scalar = f.types.primitive(Primitive::Int);
     let block = f.types.record([(f.weight, scalar)]);
     let model = f.types.record([(f.encoder, block)]);
     assert!(matches!(
@@ -356,7 +356,7 @@ fn record_projection_order_ignores_field_insertion_and_interner_ids() -> Result<
         let z = names.intern("z");
         let mut types = TypeTable::new();
         let shape = types.intern_index(IndexExpr::Tuple(vec![]));
-        let tensor = types.tensor_with_shape(types.primitive(Primitive::Fractus), shape);
+        let tensor = types.tensor_with_shape(types.primitive(Primitive::Float), shape);
         let nested = types.record([(z, tensor), (a, tensor)]);
         let fields = if reverse {
             [(z, tensor), (a, nested)]
@@ -405,7 +405,7 @@ fn record_projection_metadata_only_subtrees_still_reject_overlaps() -> Result<()
     let mut f = Fixture::new();
     let metadata = f
         .types
-        .record([(f.step, f.types.primitive(Primitive::Numerus))]);
+        .record([(f.step, f.types.primitive(Primitive::Int))]);
     let model = f.types.record([(f.encoder, metadata)]);
     let schema = RecordLeafSchema::extract(DefId(1), model, &f.types, &f.names)?;
     assert_eq!(
@@ -496,7 +496,7 @@ fn record_gradient_type_keeps_selected_tensors_and_forwards_metadata() {
     assert_eq!(step.tensor, None);
     assert!(matches!(
         f.types.get(step.ty),
-        Type::Primitive(Primitive::Numerus)
+        Type::Primitive(Primitive::Int)
     ));
     assert_eq!(
         model_gradient_leaves(&mut f, None),
@@ -537,7 +537,7 @@ fn record_gradient_type_makes_unselected_float_leaves_nihil() {
     assert_eq!(frozen.tensor, None);
     assert!(matches!(
         f.types.get(frozen.ty),
-        Type::Primitive(Primitive::Nihil)
+        Type::Primitive(Primitive::None)
     ));
     let original_frozen = schema
         .leaves()
@@ -548,7 +548,7 @@ fn record_gradient_type_makes_unselected_float_leaves_nihil() {
     assert!(!f.types.equals(frozen.ty, original_frozen));
     assert!(matches!(
         f.types.get(leaf(&[f.step]).ty),
-        Type::Primitive(Primitive::Numerus)
+        Type::Primitive(Primitive::Int)
     ));
     let encoder = f.encoder;
     assert_eq!(
@@ -574,7 +574,7 @@ fn companion_gradient_slot_keeps_differentiates_tensor_only() {
         gradient_slot(tensor, &mut f.types, &f.names),
         Ok(Some(GradientSlot::Tensor(tensor)))
     );
-    let scalar = f.types.primitive(Primitive::Numerus);
+    let scalar = f.types.primitive(Primitive::Int);
     assert!(!differentiates(scalar, &f.types));
     assert_eq!(gradient_slot(scalar, &mut f.types, &f.names), Ok(None));
     // Records gain a slot in the ABI description but keep the tensor-only answer.
@@ -623,7 +623,7 @@ fn companion_gradient_slot_with_explicit_selection_freezes_the_rest() {
 fn companion_gradient_slot_refuses_sparse_leaves_before_unsupported_type() {
     let mut f = Fixture::new();
     let shape = f.types.intern_index(IndexExpr::Literal(2));
-    let sparse = f.types.intern(Type::Sparsa(f.f32_ty, shape));
+    let sparse = f.types.intern(Type::Sparse(f.f32_ty, shape));
     let block = f.types.record([(f.weight, sparse)]);
     let model = f.types.record([(f.encoder, block)]);
     assert_eq!(
@@ -652,7 +652,7 @@ fn companion_abi_describe_plans_one_slot_per_differentiable_parameter() {
     let mut f = Fixture::new();
     let shape = f.types.intern_index(IndexExpr::Literal(2));
     let tensor = f.types.tensor_with_shape(f.f32_ty, shape);
-    let scalar = f.types.primitive(Primitive::Numerus);
+    let scalar = f.types.primitive(Primitive::Int);
     let ret = f.types.unit();
     let abi =
         BackwardCompanionAbi::describe(&[tensor, scalar, f.model], ret, &mut f.types, &f.names)
@@ -681,7 +681,7 @@ fn companion_gradient_slot_existing_reads_the_planned_slot() -> Result<(), Proje
         gradient_slot_type_existing(tensor, &f.types, &f.names)?,
         Some(tensor)
     );
-    let scalar = f.types.primitive(Primitive::Numerus);
+    let scalar = f.types.primitive(Primitive::Int);
     assert_eq!(
         gradient_slot_type_existing(scalar, &f.types, &f.names)?,
         None
@@ -701,7 +701,7 @@ fn companion_gradient_slot_existing_reads_the_planned_slot() -> Result<(), Proje
         Some(gradient)
     );
     // A sparse leaf keeps the planning identity through the read-only query.
-    let sparse = f.types.intern(Type::Sparsa(f.f32_ty, shape));
+    let sparse = f.types.intern(Type::Sparse(f.f32_ty, shape));
     let block = f.types.record([(f.weight, sparse)]);
     let model = f.types.record([(f.encoder, block)]);
     assert_eq!(

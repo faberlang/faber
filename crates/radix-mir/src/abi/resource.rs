@@ -873,7 +873,7 @@ pub fn require_same_element_type(
 pub fn is_vacuum(ty: MirType, validation: &MirValidationContext<'_>) -> bool {
     matches!(
         validation.types.get(ty.semantic_id()),
-        Type::Primitive(Primitive::Vacuum)
+        Type::Primitive(Primitive::Void)
     )
 }
 

@@ -108,7 +108,7 @@ impl FunctionBuilder<'_> {
                 match ty.filter(|ty| {
                     matches!(
                         self.normalized_type(*ty),
-                        Type::BoundedAscii { .. } | Type::Primitive(Primitive::Littera)
+                        Type::BoundedAscii { .. } | Type::Primitive(Primitive::Char)
                     )
                 }) {
                     Some(ty) => Some(self.assign_temp(MirValueKind::Operand(operand), MirType::semantic(ty), span)),
@@ -131,7 +131,7 @@ impl FunctionBuilder<'_> {
         loop {
             match self.types.get(ty) {
                 Type::Alias(_, inner) => ty = *inner,
-                Type::SizedNumeric(Primitive::Fractus, _) | Type::PolicyFloat(_, _) | Type::RangedFloat { .. } => {
+                Type::SizedNumeric(Primitive::Float, _) | Type::PolicyFloat(_, _) | Type::RangedFloat { .. } => {
                     return Some(MirType::semantic(ty));
                 }
                 _ => return None,
@@ -147,7 +147,7 @@ impl FunctionBuilder<'_> {
         loop {
             match self.types.get(ty) {
                 Type::Alias(_, inner) => ty = *inner,
-                Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal() => return Some(*width),
+                Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => return Some(*width),
                 _ => return None,
             }
         }
@@ -160,7 +160,7 @@ impl FunctionBuilder<'_> {
         loop {
             match self.types.get(ty) {
                 Type::Alias(_, inner) => ty = *inner,
-                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
                 | Type::ModularWord(NumericWidth::U64)
                 | Type::SaturatingWord(NumericWidth::U64)
                 | Type::RangedInt { width: NumericWidth::U64, .. }

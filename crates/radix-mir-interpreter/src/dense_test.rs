@@ -522,7 +522,7 @@ mod born_typed {
         // 0.5 .. 3.5 are f32-exact, so the typed reads equal the boxed reads.
         let flat = floats(&[0.5, 1.5, 2.5, 3.5]);
         let tensor = from_flat(
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32),
+            Type::SizedNumeric(Primitive::Float, NumericWidth::F32),
             flat.clone(),
         );
         let tensor = tensor.borrow();
@@ -536,7 +536,7 @@ mod born_typed {
         // Born typed never changes a read: 0.1 is not an f32, so this stays boxed.
         let flat = floats(&[0.1, 1.5, 2.5, 3.5]);
         let tensor = from_flat(
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32),
+            Type::SizedNumeric(Primitive::Float, NumericWidth::F32),
             flat.clone(),
         );
         let tensor = tensor.borrow();
@@ -548,7 +548,7 @@ mod born_typed {
     fn i32_and_u8_tensors_are_born_typed() {
         let ints = |values: &[i64]| values.iter().copied().map(Value::Int).collect::<Vec<_>>();
         let i32_tensor = from_flat(
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32),
+            Type::SizedNumeric(Primitive::Int, NumericWidth::I32),
             ints(&[-1, 2, 3, 4]),
         );
         assert_eq!(i32_tensor.borrow().data.kind(), Some(DenseKind::I32));
@@ -557,7 +557,7 @@ mod born_typed {
             Some(ints(&[-1, 2, 3, 4]))
         );
         let u8_tensor = from_flat(
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8),
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U8),
             ints(&[0, 7, 200, 255]),
         );
         assert_eq!(u8_tensor.borrow().data.kind(), Some(DenseKind::U8));
@@ -566,16 +566,16 @@ mod born_typed {
             Some(ints(&[0, 7, 200, 255]))
         );
         // Bare integer and float are I64 and F64.
-        let bare = from_flat(Type::Primitive(Primitive::Numerus), ints(&[1, 2, 3, 4]));
+        let bare = from_flat(Type::Primitive(Primitive::Int), ints(&[1, 2, 3, 4]));
         assert_eq!(bare.borrow().data.kind(), Some(DenseKind::I64));
-        let bare = from_flat(Type::Primitive(Primitive::Fractus), floats(&[1.0; 4]));
+        let bare = from_flat(Type::Primitive(Primitive::Float), floats(&[1.0; 4]));
         assert_eq!(bare.borrow().data.kind(), Some(DenseKind::F64));
     }
 
     #[test]
     fn vector_elements_stay_boxed() {
         let mut types = TypeTable::new();
-        let f32_ty = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32));
+        let f32_ty = types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32));
         let width = types.intern_index(IndexExpr::Literal(2));
         let vector = types.vector_with_width(f32_ty, width);
         let dim = types.intern_index(IndexExpr::Literal(2));
@@ -604,7 +604,7 @@ mod born_typed {
         let mut types = TypeTable::new();
         let return_ty = tensor_type(
             &mut types,
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32),
+            Type::SizedNumeric(Primitive::Float, NumericWidth::F32),
             &[2, 2],
         );
         let left = tensor_of(floats(&[0.1, 0.2, 0.3, 0.4]), vec![2, 2]);
@@ -638,7 +638,7 @@ mod born_typed {
     #[test]
     fn copy_keeps_the_born_kind() {
         let tensor = from_flat(
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8),
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U8),
             vec![Value::Int(1), Value::Int(2), Value::Int(3), Value::Int(4)],
         );
         let Value::Tensor(copy) = Value::Tensor(tensor).deep_copy() else {
@@ -669,10 +669,7 @@ fn one_i32_row_layout() -> (
     const DEF: radix_hir::DefId = radix_hir::DefId(7);
     let mut types = radix_types::TypeTable::new();
     let genus = types.intern(radix_types::Type::Struct(DEF));
-    let row_ty = types.sized_numeric(
-        radix_types::Primitive::Numerus,
-        radix_types::NumericWidth::I32,
-    );
+    let row_ty = types.sized_numeric(radix_types::Primitive::Int, radix_types::NumericWidth::I32);
     let mut interner = radix_lexer::Interner::new();
     let name = interner.intern("n");
     let mut ctx = radix_mir::MirValidationContext::new(&types);

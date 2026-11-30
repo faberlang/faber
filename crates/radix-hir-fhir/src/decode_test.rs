@@ -320,8 +320,8 @@ fn decode_round_trips_registry_conversion_rows() {
 
     let mut artifact = stub_artifact();
     let types = TypeTable::new();
-    let source = types.primitive(Primitive::Numerus);
-    let destination = types.primitive(Primitive::Fractus);
+    let source = types.primitive(Primitive::Int);
+    let destination = types.primitive(Primitive::Float);
     artifact.types = types.snapshot();
     artifact.resolver = ResolverSnapshot {
         namespace_exports: Vec::new(),
@@ -375,8 +375,8 @@ fn decode_rejects_registry_row_with_dangling_fn_def() {
 
     let mut artifact = stub_artifact();
     let types = TypeTable::new();
-    let source = types.primitive(Primitive::Numerus);
-    let destination = types.primitive(Primitive::Fractus);
+    let source = types.primitive(Primitive::Int);
+    let destination = types.primitive(Primitive::Float);
     artifact.types = types.snapshot();
     let phantom = DefId(USER_DEF_ID_BASE + 12);
     artifact.resolver = ResolverSnapshot {

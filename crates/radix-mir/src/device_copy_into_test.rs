@@ -14,7 +14,7 @@ use radix_lexer::Span;
 use radix_types::{IndexExpr, NumericWidth, Primitive, TypeTable};
 
 fn tensor_ty(types: &mut TypeTable, dims: &[u64]) -> MirType {
-    let element = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let element = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let dim_ids: Vec<_> = dims
         .iter()
         .map(|&dim| types.intern_index(IndexExpr::Literal(dim)))
@@ -106,7 +106,7 @@ fn assigns(function: &MirFunction) -> Vec<(&MirPlace, &MirValue)> {
 fn a_param_destination_becomes_the_forwarding_assign() {
     let mut types = TypeTable::new();
     let tensor = tensor_ty(&mut types, &[2, 3]);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let mut function = kernel_function(
         tensor,
         vacuum,
@@ -143,7 +143,7 @@ fn a_param_destination_becomes_the_forwarding_assign() {
 fn a_temp_source_is_forwarded_and_value_ids_stay_unique() {
     let mut types = TypeTable::new();
     let tensor = tensor_ty(&mut types, &[2, 3]);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let existing = MirStatement {
         kind: MirStatementKind::Assign {
             place: place(0),
@@ -188,7 +188,7 @@ fn a_temp_source_is_forwarded_and_value_ids_stay_unique() {
 fn a_projected_or_temp_destination_is_left_for_the_gate() {
     let mut types = TypeTable::new();
     let tensor = tensor_ty(&mut types, &[2, 3]);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let projected = MirPlace {
         base: MirPlaceBase::Local(MirLocalId(1)),
         projections: vec![MirProjection::Field(radix_lexer::Symbol(0))],

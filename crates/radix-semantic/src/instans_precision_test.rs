@@ -60,7 +60,7 @@ fn decimal_precision_widening_lattice() {
 #[test]
 fn decimal_assignable_in_type_table() {
     let mut types = TypeTable::new();
-    let bare = types.primitive(Primitive::Instans);
+    let bare = types.primitive(Primitive::Instant);
     let millis = types.sized_instans(InstansPrecision::Millis);
     let nanos = types.sized_instans(InstansPrecision::Nanos);
 

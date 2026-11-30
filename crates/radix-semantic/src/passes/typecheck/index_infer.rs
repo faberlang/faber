@@ -847,7 +847,7 @@ impl TypeChecker<'_> {
         };
         let mut runtime_symbols = FxHashSet::default();
         for (ordinal, param) in params.iter().enumerate() {
-            if param.sort != GenericParamSort::Magnitudo {
+            if param.sort != GenericParamSort::Size {
                 continue;
             }
             let Some(witness) = shape_vars.get(&param.name).copied() else {
@@ -933,7 +933,7 @@ impl TypeChecker<'_> {
         match self.types.get(ty).clone() {
             Type::Tensor(_, shape)
             | Type::Matrix(_, shape)
-            | Type::Sparsa(_, shape)
+            | Type::Sparse(_, shape)
             | Type::Vector(_, shape) => {
                 out.push(CollectedTensorShape {
                     parameter,
@@ -950,7 +950,7 @@ impl TypeChecker<'_> {
                 let element = self.resolve_inferred_type(element);
                 if let Type::Tensor(_, shape)
                 | Type::Matrix(_, shape)
-                | Type::Sparsa(_, shape)
+                | Type::Sparse(_, shape)
                 | Type::Vector(_, shape) = self.types.get(element).clone()
                 {
                     out.push(CollectedTensorShape {
@@ -1161,8 +1161,8 @@ impl TypeChecker<'_> {
         let capacity = match self.types.get(resolved) {
             Type::Tensor(_, shape) => *shape,
             Type::BoundedAscii { capacity }
-            | Type::BoundedTextus { capacity }
-            | Type::BoundedOcteti { capacity }
+            | Type::BoundedString { capacity }
+            | Type::BoundedBytes { capacity }
             | Type::Words { count: capacity }
             | Type::Pages { count: capacity }
             | Type::BoundedArray { capacity, .. } => *capacity,
@@ -1237,11 +1237,11 @@ fn collect_value_parameter_extents(
         | Type::Queue(inner)
         | Type::Stack(inner)
         | Type::Set(inner)
-        | Type::Promissum(inner)
+        | Type::Promise(inner)
         | Type::Cursor(inner)
         | Type::Atomic(inner)
         | Type::Complex(inner)
-        | Type::Intervallum(inner, _)
+        | Type::Range(inner, _)
         | Type::Option(inner)
         | Type::Ref(_, inner)
         | Type::Alias(_, inner) => check_type(*inner, seen_types, seen_indices, out),
@@ -1251,9 +1251,9 @@ fn collect_value_parameter_extents(
             check_index(*capacity, seen_indices, out);
             check_type(*element, seen_types, seen_indices, out);
         }
-        Type::BoundedTextus { capacity }
+        Type::BoundedString { capacity }
         | Type::BoundedAscii { capacity }
-        | Type::BoundedOcteti { capacity }
+        | Type::BoundedBytes { capacity }
         | Type::Words { count: capacity }
         | Type::Pages { count: capacity } => {
             check_index(*capacity, seen_indices, out);
@@ -1272,14 +1272,14 @@ fn collect_value_parameter_extents(
                 check_type(*field, seen_types, seen_indices, out);
             }
         }
-        Type::PromissumFailable(success, alternate) | Type::AsyncCursor(success, alternate) => {
+        Type::PromiseFailable(success, alternate) | Type::AsyncCursor(success, alternate) => {
             check_type(*success, seen_types, seen_indices, out);
             check_type(*alternate, seen_types, seen_indices, out);
         }
         Type::Tensor(element, shape)
         | Type::Vector(element, shape)
         | Type::Matrix(element, shape)
-        | Type::Sparsa(element, shape) => {
+        | Type::Sparse(element, shape) => {
             check_index(*shape, seen_indices, out);
             check_type(*element, seen_types, seen_indices, out);
         }
@@ -1300,7 +1300,7 @@ fn collect_value_parameter_extents(
                         check_type(*ty, seen_types, seen_indices, out);
                     }
                     radix_types::AppliedArg::Size(index) => check_index(*index, seen_indices, out),
-                    radix_types::AppliedArg::Via(_) => {}
+                    radix_types::AppliedArg::Policy(_) => {}
                 }
             }
         }

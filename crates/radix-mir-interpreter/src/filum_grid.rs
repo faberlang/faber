@@ -142,14 +142,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         };
         let round_f32 = matches!(
             self.types.get(op.term_ty.semantic_id()),
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+            Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
         );
         let float_sum_width = if op.form != MirFilumForm::Grid
             && op.op == MirReduceOp::Sum
             && matches!(
                 self.types.get(op.term_ty.semantic_id()),
-                Type::Primitive(Primitive::Fractus)
-                    | Type::SizedNumeric(Primitive::Fractus, _)
+                Type::Primitive(Primitive::Float)
+                    | Type::SizedNumeric(Primitive::Float, _)
                     | Type::PolicyFloat(_, _)
             ) {
             self.prepared
@@ -169,7 +169,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             && matches!(op.op, MirReduceOp::Sum | MirReduceOp::Product)
             && matches!(
                 self.types.get(op.term_ty.semantic_id()),
-                Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _)
+                Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _)
             );
         let total = extents
             .iter()
@@ -554,8 +554,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let result_float_width = if op.op == MirReduceOp::Sum
             && matches!(
                 self.types.get(result_element),
-                Type::Primitive(Primitive::Fractus)
-                    | Type::SizedNumeric(Primitive::Fractus, _)
+                Type::Primitive(Primitive::Float)
+                    | Type::SizedNumeric(Primitive::Float, _)
                     | Type::PolicyFloat(_, _)
             ) {
             self.prepared
@@ -577,7 +577,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             .ok_or_else(|| RunnerError::internal(span, "filum grid reduce extent overflow"))?;
         let round_f32 = matches!(
             self.types.get(op.term_ty.semantic_id()),
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+            Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
         );
         let mut coordinate = vec![0_usize; rank];
         for linear in 0..total {
@@ -720,14 +720,14 @@ fn reduction_zero(
     span: Span,
 ) -> Result<Value, RunnerError> {
     match types.get(element) {
-        Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
+        Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => {
             Ok(Value::Float(0.0))
         }
         Type::SizedNumeric(
-            Primitive::Numerus,
+            Primitive::Int,
             NumericWidth::U8 | NumericWidth::U16 | NumericWidth::U32 | NumericWidth::U64,
         ) => Ok(Value::UInt(0)),
-        Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
+        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => {
             Ok(Value::Int(0))
         }
         _ => Err(RunnerError::internal(

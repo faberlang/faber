@@ -58,7 +58,7 @@ fn issue_of(error: &CodegenError) -> Option<&str> {
 #[test]
 fn shared_gate_defers_tensor_policy_to_owned_emitters_and_keeps_others_gated() {
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Fractus);
+    let element = types.primitive(Primitive::Float);
     let shape = types.intern_index(radix_types::IndexExpr::Literal(2));
     let tensor = types.tensor_with_shape(element, shape);
     let expression = HirExpression {

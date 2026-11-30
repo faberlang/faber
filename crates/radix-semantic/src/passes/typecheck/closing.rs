@@ -115,10 +115,10 @@ impl TypeChecker<'_> {
             .is_some_and(|interner| interner.resolve(method.name) == CLOSING_METHOD);
         let returns_bool = method
             .ret_ty
-            .is_some_and(|ret| matches!(self.types.get(ret), Type::Primitive(Primitive::Bivalens)));
+            .is_some_and(|ret| matches!(self.types.get(ret), Type::Primitive(Primitive::Bool)));
         let fails_text = method
             .err_ty
-            .is_some_and(|err| matches!(self.types.get(err), Type::Primitive(Primitive::Textus)));
+            .is_some_and(|err| matches!(self.types.get(err), Type::Primitive(Primitive::String)));
         interface.type_params.is_empty()
             && method.params.is_empty()
             && names_close
@@ -176,8 +176,8 @@ impl TypeChecker<'_> {
             self.invalid_operand_types("sermo_resource_target_unsupported", span);
             return Some(self.error_type);
         }
-        let text = self.types.primitive(Primitive::Textus);
-        let ret = self.types.primitive(Primitive::Numerus);
+        let text = self.types.primitive(Primitive::String);
+        let ret = self.types.primitive(Primitive::Int);
         let sig = FuncSig {
             type_params: Vec::new(),
             params: vec![ParamType {
@@ -236,7 +236,7 @@ impl TypeChecker<'_> {
             type_params: Vec::new(),
             params: Vec::new(),
             ret,
-            err: Some(self.types.primitive(Primitive::Textus)),
+            err: Some(self.types.primitive(Primitive::String)),
             is_async: false,
             is_generator: false,
             is_free: false,
@@ -475,14 +475,14 @@ fn child_types(ty: &Type, out: &mut Vec<TypeId>) {
         | Type::Atomic(inner)
         | Type::Complex(inner)
         | Type::Cursor(inner)
-        | Type::Promissum(inner) => out.push(*inner),
+        | Type::Promise(inner) => out.push(*inner),
         Type::BoundedArray { element, .. }
         | Type::RangedArray { element, .. }
         | Type::BoundedQueue { element, .. }
         | Type::BoundedStack { element, .. } => out.push(*element),
         Type::Map(key, value)
         | Type::Ledger(key, value)
-        | Type::PromissumFailable(key, value)
+        | Type::PromiseFailable(key, value)
         | Type::AsyncCursor(key, value) => out.extend([*key, *value]),
         Type::Record(fields) => out.extend(fields.values().copied()),
         Type::Tuple(members) | Type::Union(members) | Type::Intersection(members) => {
@@ -492,7 +492,7 @@ fn child_types(ty: &Type, out: &mut Vec<TypeId>) {
             out.push(*base);
             out.extend(args.iter().filter_map(|arg| match arg {
                 AppliedArg::Type(arg) => Some(*arg),
-                AppliedArg::Size(_) | AppliedArg::Via(_) => None,
+                AppliedArg::Size(_) | AppliedArg::Policy(_) => None,
             }));
         }
         _ => {}

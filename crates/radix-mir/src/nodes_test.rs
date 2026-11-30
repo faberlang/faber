@@ -70,7 +70,7 @@ fn explicit_entry_function_finds_number_returning_sourceless_entry() {
     let program = MirProgram {
         functions: vec![entry_candidate(
             0,
-            MirType::semantic(types.primitive(Primitive::Numerus)),
+            MirType::semantic(types.primitive(Primitive::Int)),
         )],
     };
     let names = MirNames::new(&program, &types, &interner);
@@ -91,8 +91,8 @@ fn explicit_entry_function_prefers_vacuum_candidate_over_number() {
     let interner = Interner::new();
     let program = MirProgram {
         functions: vec![
-            entry_candidate(0, MirType::semantic(types.primitive(Primitive::Vacuum))),
-            entry_candidate(1, MirType::semantic(types.primitive(Primitive::Numerus))),
+            entry_candidate(0, MirType::semantic(types.primitive(Primitive::Void))),
+            entry_candidate(1, MirType::semantic(types.primitive(Primitive::Int))),
         ],
     };
     let names = MirNames::new(&program, &types, &interner);
@@ -165,7 +165,7 @@ fn host_lane_capture_list_checks_order_arity_and_storage() {
     };
 
     let types = TypeTable::new();
-    let ty = MirType::semantic(types.primitive(Primitive::Numerus));
+    let ty = MirType::semantic(types.primitive(Primitive::Int));
     let param = |mode| MirParam {
         local: MirLocalId(0),
         name: None,

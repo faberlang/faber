@@ -599,7 +599,7 @@ fn is_octeti_byte_element(
         Some(
             radix_types::Type::Bits(radix_types::BitsWidth::B8)
                 | radix_types::Type::SizedNumeric(
-                    radix_types::Primitive::Numerus,
+                    radix_types::Primitive::Int,
                     radix_types::NumericWidth::U8,
                 ),
         )
@@ -812,7 +812,7 @@ fn validate_named_form(
                 // through `size_argument_kind`.
                 validate_size_arg(arg, expected, site, check_index)?;
             }
-            radix_types::AppliedArg::Via(
+            radix_types::AppliedArg::Policy(
                 radix_types::GenericPolicyArg::Policy(sym)
                 | radix_types::GenericPolicyArg::Param(sym),
             ) => {
@@ -864,11 +864,11 @@ fn omitted_named_arguments_match(
             .zip(&applied_args[provided..])
             .all(|(default, applied)| match (default, applied) {
                 (
-                    Some(radix_types::SemanticGenericParamDefault::Typus(expected)),
+                    Some(radix_types::SemanticGenericParamDefault::Type(expected)),
                     radix_types::AppliedArg::Type(actual),
                 ) => expected == actual,
                 (
-                    Some(radix_types::SemanticGenericParamDefault::Magnitudo(expected)),
+                    Some(radix_types::SemanticGenericParamDefault::Size(expected)),
                     radix_types::AppliedArg::Size(actual),
                 ) => matches!(
                     types.indices().get(actual.0 as usize),
@@ -1038,7 +1038,7 @@ fn alias_body_matches(
         | (Some(radix_types::Type::Queue(left)), Some(radix_types::Type::Queue(right)))
         | (Some(radix_types::Type::Stack(left)), Some(radix_types::Type::Stack(right)))
         | (Some(radix_types::Type::Set(left)), Some(radix_types::Type::Set(right)))
-        | (Some(radix_types::Type::Promissum(left)), Some(radix_types::Type::Promissum(right)))
+        | (Some(radix_types::Type::Promise(left)), Some(radix_types::Type::Promise(right)))
         | (Some(radix_types::Type::Cursor(left)), Some(radix_types::Type::Cursor(right)))
         | (Some(radix_types::Type::Atomic(left)), Some(radix_types::Type::Atomic(right)))
         | (Some(radix_types::Type::Complex(left)), Some(radix_types::Type::Complex(right)))
@@ -1051,8 +1051,8 @@ fn alias_body_matches(
             Some(radix_types::Type::Map(right_key, right_value)),
         )
         | (
-            Some(radix_types::Type::PromissumFailable(left_key, left_value)),
-            Some(radix_types::Type::PromissumFailable(right_key, right_value)),
+            Some(radix_types::Type::PromiseFailable(left_key, left_value)),
+            Some(radix_types::Type::PromiseFailable(right_key, right_value)),
         )
         | (
             Some(radix_types::Type::AsyncCursor(left_key, left_value)),
@@ -1063,13 +1063,13 @@ fn alias_body_matches(
                 radix_types::Type::Tensor(left, left_shape)
                 | radix_types::Type::Vector(left, left_shape)
                 | radix_types::Type::Matrix(left, left_shape)
-                | radix_types::Type::Sparsa(left, left_shape),
+                | radix_types::Type::Sparse(left, left_shape),
             ),
             Some(
                 radix_types::Type::Tensor(right, right_shape)
                 | radix_types::Type::Vector(right, right_shape)
                 | radix_types::Type::Matrix(right, right_shape)
-                | radix_types::Type::Sparsa(right, right_shape),
+                | radix_types::Type::Sparse(right, right_shape),
             ),
         ) => {
             let same_variant = matches!(
@@ -1087,8 +1087,8 @@ fn alias_body_matches(
                     Some(radix_types::Type::Matrix(..)),
                     Some(radix_types::Type::Matrix(..)),
                 ) | (
-                    Some(radix_types::Type::Sparsa(..)),
-                    Some(radix_types::Type::Sparsa(..)),
+                    Some(radix_types::Type::Sparse(..)),
+                    Some(radix_types::Type::Sparse(..)),
                 )
             );
             same_variant
@@ -1195,7 +1195,7 @@ pub(super) fn generic_alias_body_matches(
             | radix_types::Type::Queue(body_child)
             | radix_types::Type::Stack(body_child)
             | radix_types::Type::Set(body_child)
-            | radix_types::Type::Promissum(body_child)
+            | radix_types::Type::Promise(body_child)
             | radix_types::Type::Cursor(body_child)
             | radix_types::Type::Atomic(body_child)
             | radix_types::Type::Complex(body_child)
@@ -1204,15 +1204,15 @@ pub(super) fn generic_alias_body_matches(
             | radix_types::Type::Queue(witness_child)
             | radix_types::Type::Stack(witness_child)
             | radix_types::Type::Set(witness_child)
-            | radix_types::Type::Promissum(witness_child)
+            | radix_types::Type::Promise(witness_child)
             | radix_types::Type::Cursor(witness_child)
             | radix_types::Type::Atomic(witness_child)
             | radix_types::Type::Complex(witness_child)
             | radix_types::Type::Option(witness_child),
         ) => same_variant && recurse(*body_child, *witness_child),
         (
-            radix_types::Type::Intervallum(body_child, body_step),
-            radix_types::Type::Intervallum(witness_child, witness_step),
+            radix_types::Type::Range(body_child, body_step),
+            radix_types::Type::Range(witness_child, witness_step),
         ) => body_step == witness_step && recurse(*body_child, *witness_child),
         (
             radix_types::Type::Ref(body_mutability, body_child),
@@ -1268,20 +1268,20 @@ pub(super) fn generic_alias_body_matches(
             radix_types::Type::Tensor(body_child, body_shape)
             | radix_types::Type::Vector(body_child, body_shape)
             | radix_types::Type::Matrix(body_child, body_shape)
-            | radix_types::Type::Sparsa(body_child, body_shape),
+            | radix_types::Type::Sparse(body_child, body_shape),
             radix_types::Type::Tensor(witness_child, witness_shape)
             | radix_types::Type::Vector(witness_child, witness_shape)
             | radix_types::Type::Matrix(witness_child, witness_shape)
-            | radix_types::Type::Sparsa(witness_child, witness_shape),
+            | radix_types::Type::Sparse(witness_child, witness_shape),
         ) => same_variant && body_shape == witness_shape && recurse(*body_child, *witness_child),
         (
             radix_types::Type::Map(body_key, body_value)
             | radix_types::Type::Ledger(body_key, body_value)
-            | radix_types::Type::PromissumFailable(body_key, body_value)
+            | radix_types::Type::PromiseFailable(body_key, body_value)
             | radix_types::Type::AsyncCursor(body_key, body_value),
             radix_types::Type::Map(witness_key, witness_value)
             | radix_types::Type::Ledger(witness_key, witness_value)
-            | radix_types::Type::PromissumFailable(witness_key, witness_value)
+            | radix_types::Type::PromiseFailable(witness_key, witness_value)
             | radix_types::Type::AsyncCursor(witness_key, witness_value),
         ) => {
             same_variant && recurse(*body_key, *witness_key) && recurse(*body_value, *witness_value)
@@ -1324,19 +1324,19 @@ pub(super) fn generic_alias_body_matches(
                             radix_types::AppliedArg::Size(witness),
                         ) => body == witness,
                         (
-                            radix_types::AppliedArg::Via(body),
-                            radix_types::AppliedArg::Via(witness),
+                            radix_types::AppliedArg::Policy(body),
+                            radix_types::AppliedArg::Policy(witness),
                         ) => body == witness,
                         (
                             radix_types::AppliedArg::Type(_),
-                            radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_),
+                            radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_),
                         )
                         | (
                             radix_types::AppliedArg::Size(_),
-                            radix_types::AppliedArg::Type(_) | radix_types::AppliedArg::Via(_),
+                            radix_types::AppliedArg::Type(_) | radix_types::AppliedArg::Policy(_),
                         )
                         | (
-                            radix_types::AppliedArg::Via(_),
+                            radix_types::AppliedArg::Policy(_),
                             radix_types::AppliedArg::Type(_) | radix_types::AppliedArg::Size(_),
                         ) => false,
                     })
@@ -1511,7 +1511,7 @@ fn validate_policy_range(
     };
     if matches!(
         ty,
-        radix_types::Type::SizedNumeric(radix_types::Primitive::Numerus, width)
+        radix_types::Type::SizedNumeric(radix_types::Primitive::Int, width)
             if width.is_unbounded()
     ) {
         return if matches!(lo, radix_types::numeric_width::RangeEnd::NegInf)
@@ -1524,7 +1524,7 @@ fn validate_policy_range(
     }
     let (width, bounds) = match ty {
         radix_types::Type::RangedInt { width, lo, hi, .. } => (*width, (*lo, *hi)),
-        radix_types::Type::SizedNumeric(radix_types::Primitive::Numerus, width)
+        radix_types::Type::SizedNumeric(radix_types::Primitive::Int, width)
         | radix_types::Type::ModularWord(width)
         | radix_types::Type::SaturatingWord(width) => (
             *width,
@@ -1564,7 +1564,7 @@ fn validate_list_size_range(
         radix_types::Type::Array(_) => (0, None),
         radix_types::Type::RangedArray { min, max, .. } => (*min, *max),
         radix_types::Type::BoundedArray { capacity, .. }
-        | radix_types::Type::BoundedOcteti { capacity } => {
+        | radix_types::Type::BoundedBytes { capacity } => {
             match types.indices().get(capacity.0 as usize) {
                 Some(radix_types::IndexExpr::Literal(max)) => (0, Some(*max)),
                 _ => return Err(type_presentation_issue("list_range_witness", site)),
@@ -1676,11 +1676,11 @@ fn validate_type_form(
                     // Level 2 is the explicit policy word (`trapping<u8>`);
                     // a retained full-width range is the sole permitted arg.
                     // Level 6 is `trapping<int, -∞ … ∞>` canonicalized to `i64`.
-                    let policy_ok = level.0 != 2 || *prim == radix_types::Primitive::Numerus;
+                    let policy_ok = level.0 != 2 || *prim == radix_types::Primitive::Int;
                     let inf_word_ok = !matches!(level.0, 3 | 4)
-                        || (*prim == radix_types::Primitive::Numerus && width.is_unbounded());
+                        || (*prim == radix_types::Primitive::Int && width.is_unbounded());
                     let int_width_ok = level.0 != 6
-                        || (*prim == radix_types::Primitive::Numerus
+                        || (*prim == radix_types::Primitive::Int
                             && *width == radix_types::NumericWidth::I64);
                     let range_arg =
                         matches!(form.args.as_slice(), [radix_hir::HirTypeFormArg::Range(_)]);
@@ -1691,7 +1691,7 @@ fn validate_type_form(
                         || !(form.args.is_empty()
                             || (range_arg
                                 && matches!(level.0, 2..=4 | 6)
-                                && *prim == radix_types::Primitive::Numerus))
+                                && *prim == radix_types::Primitive::Int))
                     {
                         return Err(type_presentation_issue("numeric_level_or_arity", site));
                     }
@@ -1737,8 +1737,8 @@ fn validate_type_form(
                 }
                 radix_types::Type::Primitive(_)
                 | radix_types::Type::TensorEdgePolicy(_)
-                | radix_types::Type::SizedInstans(_)
-                | radix_types::Type::BoundedTextus { .. }
+                | radix_types::Type::SizedInstant(_)
+                | radix_types::Type::BoundedString { .. }
                 | radix_types::Type::BoundedAscii { .. } => {
                     if level.0 != 0 || !form.args.is_empty() {
                         return Err(type_presentation_issue("semantic_level_or_arity", site));
@@ -1767,7 +1767,7 @@ fn validate_type_form(
                         return Err(type_presentation_issue("policy_range_witness", site));
                     }
                 }
-                radix_types::Type::BoundedOcteti { .. } => {
+                radix_types::Type::BoundedBytes { .. } => {
                     // The authored `list<b8, size N>`: the bounded byte buffer is
                     // authored as a list head over one raw-byte (`b8`) element
                     // argument; the capacity lives in the root witness, as for
@@ -1876,7 +1876,7 @@ fn validate_type_form(
                         if !matches!(
                             types.types().get(child.ty.0 as usize),
                             Some(radix_types::Type::SizedNumeric(
-                                radix_types::Primitive::Fractus,
+                                radix_types::Primitive::Float,
                                 radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64
                             ))
                         ) || !matches!(
@@ -1919,7 +1919,7 @@ fn validate_type_form(
                 radix_types::Type::Tensor(element, shape)
                 | radix_types::Type::Vector(element, shape)
                 | radix_types::Type::Matrix(element, shape)
-                | radix_types::Type::Sparsa(element, shape) => {
+                | radix_types::Type::Sparse(element, shape) => {
                     // Only the tensor form carries an explicit shape argument;
                     // the other families keep their shape in the semantic witness.
                     let has_explicit_shape = matches!(ty, radix_types::Type::Tensor(..));
@@ -2038,11 +2038,11 @@ fn validate_type_form(
                         )?;
                     }
                 }
-                radix_types::Type::Promissum(element)
+                radix_types::Type::Promise(element)
                 | radix_types::Type::Cursor(element)
                 | radix_types::Type::Set(element)
                 | radix_types::Type::Atomic(element)
-                | radix_types::Type::Intervallum(element, _)
+                | radix_types::Type::Range(element, _)
                 | radix_types::Type::Option(element) => {
                     if level.0 != 0 {
                         return Err(type_presentation_issue("semantic_level", site));
@@ -2088,7 +2088,7 @@ fn validate_type_form(
                         )?;
                     }
                 }
-                radix_types::Type::PromissumFailable(success, alternate)
+                radix_types::Type::PromiseFailable(success, alternate)
                 | radix_types::Type::AsyncCursor(success, alternate) => {
                     if level.0 != 0 || form.args.len() != 2 {
                         return Err(type_presentation_issue("binary_argument_arity", site));

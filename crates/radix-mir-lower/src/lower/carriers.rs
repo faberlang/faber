@@ -40,7 +40,7 @@ pub(super) fn carry_flagged_intermediates(
     if spans.is_empty() {
         return;
     }
-    let carrier = MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64)));
+    let carrier = MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::I64)));
     for function in &mut program.functions {
         carry_function(function, spans, types, carrier);
     }
@@ -58,7 +58,7 @@ enum Cell {
 /// The cell kind of a type narrower than the carrier, or `None` for any other type.
 fn narrow_cell(ty: MirType, types: &TypeTable) -> Option<Cell> {
     match types.get(ty.semantic_id()) {
-        Type::SizedNumeric(Primitive::Numerus, width) if is_narrow(*width) => Some(Cell::Checked),
+        Type::SizedNumeric(Primitive::Int, width) if is_narrow(*width) => Some(Cell::Checked),
         Type::ModularWord(width) if is_narrow(*width) => Some(Cell::Wrapping),
         Type::Alias(_, target) => narrow_cell(MirType::semantic(*target), types),
         _ => None,

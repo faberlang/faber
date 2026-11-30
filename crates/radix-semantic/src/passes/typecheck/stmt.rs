@@ -775,7 +775,7 @@ impl TypeChecker<'_> {
         };
         if !matches!(
             self.types.get(self.resolve_inferred_type(index_ty)),
-            Type::Intervallum(..)
+            Type::Range(..)
         ) {
             return false;
         }
@@ -983,8 +983,8 @@ impl TypeChecker<'_> {
         issue: &'static str,
     ) -> TypeId {
         match self.types.get(self.resolve_inferred_type(future_ty)) {
-            Type::Promissum(inner) => *inner,
-            Type::PromissumFailable(success, alternate) => {
+            Type::Promise(inner) => *inner,
+            Type::PromiseFailable(success, alternate) => {
                 let success = *success;
                 let alternate = *alternate;
                 self.check_await_alternate_channel(alternate, span);

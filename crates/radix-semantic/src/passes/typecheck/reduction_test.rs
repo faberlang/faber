@@ -182,12 +182,12 @@ incipit {
     let ty = |id: crate::TypeId| result.types.get(id).clone();
     assert_eq!(
         ty(collector.0[0]),
-        Type::Primitive(Primitive::Numerus),
+        Type::Primitive(Primitive::Int),
         "a signed product total sits at the 64-bit cap"
     );
     assert_eq!(
         ty(collector.0[1]),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U64),
         "an unsigned product total sits at the 64-bit cap"
     );
 }
@@ -318,7 +318,7 @@ fn range_reduction_first_preserves_unsigned_member_type() {
     };
     assert_eq!(
         result.types.get(*inner),
-        &Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+        &Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
     );
     assert_rejects_with_issue_la(
         "incipit { nota reducta via prima ex 3 … 0 sit i { redde i } }",

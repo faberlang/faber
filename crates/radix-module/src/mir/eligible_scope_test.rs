@@ -532,7 +532,7 @@ main {{
         kind: HirStatementKind::Expr(HirExpression {
             id: HirId(10_001),
             kind: HirExpressionKind::Literal(HirLiteral::Bool(true)),
-            ty: Some(unit.types.primitive(Primitive::Bivalens)),
+            ty: Some(unit.types.primitive(Primitive::Bool)),
             span: postlude_span,
         }),
         span: postlude_span,

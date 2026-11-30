@@ -488,15 +488,15 @@ fn nullable_union_types_lower_to_option_and_plain_unions_stay_unions() {
     let Type::Option(inner) = types.get(params[0].ty) else {
         panic!("expected nullable parameter to lower to Option");
     };
-    assert!(matches!(types.get(*inner), Type::Primitive(Primitive::Textus)));
+    assert!(matches!(types.get(*inner), Type::Primitive(Primitive::String)));
 
     let ret_ty = ret_ty.expect("expected explicit return type");
     let Type::Union(members) = types.get(ret_ty) else {
         panic!("expected non-null union return type");
     };
     assert_eq!(members.len(), 2);
-    assert!(matches!(types.get(members[0]), Type::Primitive(Primitive::Textus)));
-    assert!(matches!(types.get(members[1]), Type::Primitive(Primitive::Numerus)));
+    assert!(matches!(types.get(members[0]), Type::Primitive(Primitive::String)));
+    assert!(matches!(types.get(members[1]), Type::Primitive(Primitive::Int)));
 }
 
 #[test]
@@ -530,7 +530,7 @@ fn union_hole_lowers_to_infer_union_distinct_from_infer() {
     // return is the re-pin.
     let ret_ty = ret_ty.expect("expected explicit return type");
     assert!(
-        matches!(types.get(ret_ty), Type::Primitive(Primitive::Numerus)),
+        matches!(types.get(ret_ty), Type::Primitive(Primitive::Int)),
         "`→ numerus` return type should lower to Type::Numerus, got {:?}",
         types.get(ret_ty)
     );
@@ -560,7 +560,7 @@ functio g(textus ∪ textus ∪ numerus y) → vacuum {}";
     // wrapped back into a `Type::Union`.
     let alias_peeled = functions[0].params[0].ty;
     assert!(
-        matches!(types.get(alias_peeled), Type::Primitive(Primitive::Numerus)),
+        matches!(types.get(alias_peeled), Type::Primitive(Primitive::Int)),
         "alias member must collapse with its peeled target, got {:?}",
         types.get(alias_peeled)
     );
@@ -577,12 +577,12 @@ functio g(textus ∪ textus ∪ numerus y) → vacuum {}";
     assert!(
         members
             .iter()
-            .any(|member| matches!(types.get(*member), Type::Primitive(Primitive::Textus)))
+            .any(|member| matches!(types.get(*member), Type::Primitive(Primitive::String)))
     );
     assert!(
         members
             .iter()
-            .any(|member| matches!(types.get(*member), Type::Primitive(Primitive::Numerus)))
+            .any(|member| matches!(types.get(*member), Type::Primitive(Primitive::Int)))
     );
 }
 
@@ -613,8 +613,8 @@ functio h(numerus ∪ L ∪ Id ∪ textus z) → vacuum {}";
         .collect();
     assert_eq!(functions.len(), 3);
 
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let numerus = types.primitive(Primitive::Int);
+    let textus = types.primitive(Primitive::String);
 
     for func in &functions {
         let ty = func.params[0].ty;
@@ -671,8 +671,8 @@ functio f(numerus ∪ L ∪ A x) → vacuum {}";
         2,
         "alias chain must collapse with its peeled target, got {members:?}"
     );
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let numerus = types.primitive(Primitive::Int);
+    let textus = types.primitive(Primitive::String);
     assert!(members.iter().any(|member| types.equals(*member, numerus)));
     assert!(members.iter().any(|member| types.equals(*member, textus)));
 }
@@ -726,7 +726,7 @@ functio load<T>(T value) → T {
     let HirFunction { type_params, .. } = function.as_ref();
     assert_eq!(
         type_params[0].constraint,
-        HirTypeParamConstraint::OneOf(vec![types.primitive(Primitive::Numerus)]),
+        HirTypeParamConstraint::OneOf(vec![types.primitive(Primitive::Int)]),
         "duplicate @allowed members must dedup to a single member"
     );
 }
@@ -778,7 +778,7 @@ functio load<T>(T value) → T {
     assert_eq!(functions.len(), 1);
     assert_eq!(
         functions[0].type_params[0].constraint,
-        HirTypeParamConstraint::OneOf(vec![types.primitive(Primitive::Numerus)]),
+        HirTypeParamConstraint::OneOf(vec![types.primitive(Primitive::Int)]),
         "alias member must collapse with its peeled target"
     );
 }
@@ -844,8 +844,8 @@ functio load<T>(T value) → T {
     let HirTypeParamConstraint::OneOf(members) = &functions[0].type_params[0].constraint else {
         panic!("expected OneOf constraint");
     };
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let numerus = types.primitive(Primitive::Int);
+    let textus = types.primitive(Primitive::String);
     assert_eq!(
         members.len(),
         2,
@@ -873,8 +873,8 @@ functio load<T>(T value) → T {
     let HirTypeParamConstraint::OneOf(members) = &type_params[0].constraint else {
         panic!("expected OneOf constraint");
     };
-    let numerus = types.primitive(Primitive::Numerus);
-    let textus = types.primitive(Primitive::Textus);
+    let numerus = types.primitive(Primitive::Int);
+    let textus = types.primitive(Primitive::String);
     assert_eq!(members.len(), 2, "distinct concrete members must be preserved, got {members:?}");
     assert!(members.iter().any(|member| types.equals(*member, numerus)));
     assert!(members.iter().any(|member| types.equals(*member, textus)));

@@ -37,7 +37,7 @@ fn gpu_builtin_return_type(builtin: MirKernelBuiltin, types: &mut TypeTable) -> 
     if builtin.returns_vector() {
         return gpu_vector_builtin_return_type(types);
     }
-    types.sized_numeric(Primitive::Numerus, NumericWidth::U32)
+    types.sized_numeric(Primitive::Int, NumericWidth::U32)
 }
 
 /// Intern the shared unsigned vector return type using the vocabulary's width constant.
@@ -45,7 +45,7 @@ fn gpu_builtin_return_type(builtin: MirKernelBuiltin, types: &mut TypeTable) -> 
 /// The literal index term and vector type belong to `types`; this is a semantic shape, not
 /// a promise about a particular device's vector layout.
 fn gpu_vector_builtin_return_type(types: &mut TypeTable) -> TypeId {
-    let u32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let u32_ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     let width = types.intern_index(IndexExpr::Literal(GPU_BUILTIN_VECTOR_WIDTH));
     types.vector_with_width(u32_ty, width)
 }

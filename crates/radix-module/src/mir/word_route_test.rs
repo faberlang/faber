@@ -52,7 +52,7 @@ fn bare_integer_result_with_word_operand_carries_the_word_route() {
     assert!(
         matches!(
             analyzed.types.get(result_ty),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32)
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U32)
         ),
         "range-based HIR typing keeps this result in the trapping-integer family: {:?}",
         analyzed.types.get(result_ty)

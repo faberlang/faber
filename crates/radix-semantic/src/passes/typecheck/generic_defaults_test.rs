@@ -61,7 +61,7 @@ fn assert_type_witness(
     binding: &ResolvedGenericBinding,
     primitive: Primitive,
 ) {
-    let GenericWitness::Typus(ty) = binding.witness else {
+    let GenericWitness::Type(ty) = binding.witness else {
         panic!("expected a type witness, got {:?}", binding.witness);
     };
     assert!(
@@ -75,7 +75,7 @@ fn assert_type_witness(
 }
 
 fn assert_size_witness(fixture: &AnalyzedFixture, binding: &ResolvedGenericBinding, value: u64) {
-    let GenericWitness::Magnitudo(id) = binding.witness else {
+    let GenericWitness::Size(id) = binding.witness else {
         panic!("expected a size witness, got {:?}", binding.witness);
     };
     assert!(
@@ -122,7 +122,7 @@ incipit {
     accepts(&fixture);
     let binding = binding_named(&fixture, "T");
     assert_eq!(binding.source, GenericBindingSource::Explicit);
-    assert_type_witness(&fixture, binding, Primitive::Numerus);
+    assert_type_witness(&fixture, binding, Primitive::Int);
 }
 
 #[test]
@@ -139,7 +139,7 @@ incipit {
     accepts(&fixture);
     let binding = binding_named(&fixture, "T");
     assert_eq!(binding.source, GenericBindingSource::Inferred);
-    assert_type_witness(&fixture, binding, Primitive::Numerus);
+    assert_type_witness(&fixture, binding, Primitive::Int);
 }
 
 #[test]
@@ -156,7 +156,7 @@ incipit {
     accepts(&fixture);
     let binding = binding_named(&fixture, "T");
     assert_eq!(binding.source, GenericBindingSource::Defaulted);
-    assert_type_witness(&fixture, binding, Primitive::Textus);
+    assert_type_witness(&fixture, binding, Primitive::String);
 }
 
 #[test]
@@ -190,10 +190,10 @@ incipit {
     accepts(&fixture);
     let explicit = binding_named(&fixture, "T");
     assert_eq!(explicit.source, GenericBindingSource::Explicit);
-    assert_type_witness(&fixture, explicit, Primitive::Numerus);
+    assert_type_witness(&fixture, explicit, Primitive::Int);
     let defaulted = binding_named(&fixture, "U");
     assert_eq!(defaulted.source, GenericBindingSource::Defaulted);
-    assert_type_witness(&fixture, defaulted, Primitive::Textus);
+    assert_type_witness(&fixture, defaulted, Primitive::String);
 }
 
 #[test]
@@ -230,7 +230,7 @@ incipit {
     accepts(&fixture);
     let typus = binding_named(&fixture, "T");
     assert_eq!(typus.source, GenericBindingSource::Defaulted);
-    assert_type_witness(&fixture, typus, Primitive::Textus);
+    assert_type_witness(&fixture, typus, Primitive::String);
     let magnitudo = binding_named(&fixture, "D");
     assert_eq!(magnitudo.source, GenericBindingSource::Defaulted);
     assert_size_witness(&fixture, magnitudo, 8);

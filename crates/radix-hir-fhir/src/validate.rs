@@ -2006,9 +2006,9 @@ pub(crate) fn validate_referential_integrity(
         checks: &IntegrityChecks<'_>,
     ) -> Result<(), HirArtifactError> {
         match default {
-            Some(radix_types::SemanticGenericParamDefault::Typus(ty)) => checks.check_type(*ty)?,
-            Some(radix_types::SemanticGenericParamDefault::Magnitudo(_))
-            | Some(radix_types::SemanticGenericParamDefault::Via(_))
+            Some(radix_types::SemanticGenericParamDefault::Type(ty)) => checks.check_type(*ty)?,
+            Some(radix_types::SemanticGenericParamDefault::Size(_))
+            | Some(radix_types::SemanticGenericParamDefault::PolicyName(_))
             | Some(radix_types::SemanticGenericParamDefault::Policy(_))
             | None => {}
         }
@@ -2082,7 +2082,7 @@ pub(crate) fn validate_referential_integrity(
                     checks.check_type(*ty)?;
                 }
             }
-            radix_types::TypeParamConstraint::Implet(bounds) => {
+            radix_types::TypeParamConstraint::Implements(bounds) => {
                 for bound in bounds {
                     checks.check_def(bound.contract)?;
                     for ty in &bound.args {
@@ -3210,25 +3210,25 @@ pub(crate) fn validate_referential_integrity(
             | radix_types::Type::WitnessRangedInt { .. }
             | radix_types::Type::PolicyFloat(_, _)
             | radix_types::Type::RangedFloat { .. }
-            | radix_types::Type::SizedInstans(_)
+            | radix_types::Type::SizedInstant(_)
             | radix_types::Type::Infer(_)
             | radix_types::Type::InferUnion(_)
             | radix_types::Type::MarkerHole { .. }
             | radix_types::Type::Error => {}
             radix_types::Type::Array(t)
             | radix_types::Type::Set(t)
-            | radix_types::Type::Promissum(t)
+            | radix_types::Type::Promise(t)
             | radix_types::Type::Cursor(t)
             | radix_types::Type::Queue(t)
             | radix_types::Type::Stack(t)
             | radix_types::Type::Atomic(t)
             | radix_types::Type::Complex(t)
-            | radix_types::Type::Intervallum(t, _)
+            | radix_types::Type::Range(t, _)
             | radix_types::Type::Option(t)
             | radix_types::Type::Ref(_, t) => {
                 checks.check_type(*t)?;
             }
-            radix_types::Type::PromissumFailable(t, e) | radix_types::Type::AsyncCursor(t, e) => {
+            radix_types::Type::PromiseFailable(t, e) | radix_types::Type::AsyncCursor(t, e) => {
                 checks.check_type(*t)?;
                 checks.check_type(*e)?;
             }
@@ -3248,7 +3248,7 @@ pub(crate) fn validate_referential_integrity(
             radix_types::Type::Tensor(t, i)
             | radix_types::Type::Vector(t, i)
             | radix_types::Type::Matrix(t, i)
-            | radix_types::Type::Sparsa(t, i)
+            | radix_types::Type::Sparse(t, i)
             | radix_types::Type::BoundedArray {
                 element: t,
                 capacity: i,
@@ -3264,9 +3264,9 @@ pub(crate) fn validate_referential_integrity(
                 checks.check_type(*t)?;
                 checks.check_index(*i)?;
             }
-            radix_types::Type::BoundedTextus { capacity }
+            radix_types::Type::BoundedString { capacity }
             | radix_types::Type::BoundedAscii { capacity }
-            | radix_types::Type::BoundedOcteti { capacity }
+            | radix_types::Type::BoundedBytes { capacity }
             | radix_types::Type::Words { count: capacity }
             | radix_types::Type::Pages { count: capacity } => {
                 checks.check_index(*capacity)?;
@@ -3293,7 +3293,7 @@ pub(crate) fn validate_referential_integrity(
                 for param in &sig.type_params {
                     validate_generic_param_constraint(&param.constraint, checks)?;
                     validate_generic_param_domain(param, checks)?;
-                    if let Some(radix_types::SemanticGenericParamDefault::Typus(ty)) = param.default
+                    if let Some(radix_types::SemanticGenericParamDefault::Type(ty)) = param.default
                     {
                         checks.check_type(ty)?;
                     }
@@ -3312,7 +3312,7 @@ pub(crate) fn validate_referential_integrity(
                     match arg {
                         radix_types::AppliedArg::Type(id) => checks.check_type(*id)?,
                         radix_types::AppliedArg::Size(id) => checks.check_index(*id)?,
-                        radix_types::AppliedArg::Via(
+                        radix_types::AppliedArg::Policy(
                             radix_types::GenericPolicyArg::Policy(sym)
                             | radix_types::GenericPolicyArg::Param(sym),
                         ) => checks.check_symbol(*sym)?,
@@ -3475,7 +3475,7 @@ pub(crate) fn validate_referential_integrity(
                 matches!(
                     checks.types.get(ty.0 as usize),
                     Some(radix_types::Type::SizedNumeric(
-                        radix_types::Primitive::Fractus,
+                        radix_types::Primitive::Float,
                         radix_types::NumericWidth::F32
                     ))
                 )
@@ -3581,7 +3581,7 @@ pub(crate) fn validate_referential_integrity(
                         checks.check_symbol(param.name)?;
                         validate_generic_param_constraint(&param.constraint, checks)?;
                         validate_generic_param_domain(param, checks)?;
-                        if let Some(radix_types::SemanticGenericParamDefault::Typus(ty)) =
+                        if let Some(radix_types::SemanticGenericParamDefault::Type(ty)) =
                             param.default
                         {
                             checks.check_type(ty)?;
@@ -3674,7 +3674,7 @@ pub(crate) fn validate_referential_integrity(
                             checks.check_symbol(param.name)?;
                             validate_generic_param_constraint(&param.constraint, checks)?;
                             validate_generic_param_domain(param, checks)?;
-                            if let Some(radix_types::SemanticGenericParamDefault::Typus(ty)) =
+                            if let Some(radix_types::SemanticGenericParamDefault::Type(ty)) =
                                 param.default
                             {
                                 checks.check_type(ty)?;
@@ -3879,9 +3879,9 @@ pub(crate) fn validate_referential_integrity(
             for binding in &row.bindings {
                 checks.check_symbol(binding.name)?;
                 match binding.witness {
-                    radix_types::GenericWitness::Typus(ty) => checks.check_type(ty)?,
-                    radix_types::GenericWitness::Magnitudo(xi) => checks.check_index(xi)?,
-                    radix_types::GenericWitness::Via(
+                    radix_types::GenericWitness::Type(ty) => checks.check_type(ty)?,
+                    radix_types::GenericWitness::Size(xi) => checks.check_index(xi)?,
+                    radix_types::GenericWitness::Policy(
                         radix_types::GenericPolicyArg::Policy(sym)
                         | radix_types::GenericPolicyArg::Param(sym),
                     ) => checks.check_symbol(sym)?,

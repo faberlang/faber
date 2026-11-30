@@ -68,8 +68,8 @@ fn bits_builtin_row_carries_no_declared_channel() {
     let mut types = TypeTable::new();
     let mut resolver = Resolver::new();
     let interner = Interner::new();
-    let u32 = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let u32 = types.sized_numeric(Primitive::Int, NumericWidth::U32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     resolver
         .register_builtin_conversion(ConversionPair::new(u32, f32), Span::new(1, 2))
         .expect("builtin row enrollment");

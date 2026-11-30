@@ -59,8 +59,8 @@ fn embedded_source_reads_the_five_families() {
     assert_eq!(
         failed.fields,
         vec![
-            ("from", crate::Primitive::Textus),
-            ("to", crate::Primitive::Textus)
+            ("from", crate::Primitive::String),
+            ("to", crate::Primitive::String)
         ],
         "the conversion variant carries the per-site type names as text"
     );

@@ -85,7 +85,7 @@ fn builtin_type_head_round_trips_every_catalog_and_special_head() {
     }
 
     assert_eq!(BuiltinTypeHead::from_canonical_name("UserStruct"), None);
-    assert!(BuiltinTypeHead::Collection(CollectionKind::Lista).is_bounded_capacity_head());
-    assert!(BuiltinTypeHead::Primitive(Primitive::Textus).is_bounded_capacity_head());
+    assert!(BuiltinTypeHead::Collection(CollectionKind::List).is_bounded_capacity_head());
+    assert!(BuiltinTypeHead::Primitive(Primitive::String).is_bounded_capacity_head());
     assert!(!BuiltinTypeHead::TensorFamily(TensorFamilyKind::Tensor).is_bounded_capacity_head());
 }

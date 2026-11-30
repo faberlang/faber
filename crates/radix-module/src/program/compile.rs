@@ -2833,7 +2833,7 @@ fn func_export_from_stmt(
     }
     let ret = match &decl.ret {
         Some(ret) => interface_type_from_type_expr(ret, interner, &type_param_names, nominal_kinds, ctx)?,
-        None => InterfaceTypeSnapshot::Primitive(Primitive::Vacuum),
+        None => InterfaceTypeSnapshot::Primitive(Primitive::Void),
     };
     let err = match &decl.err {
         Some(err_ty) => Some(Box::new(interface_type_from_type_expr(
@@ -2944,7 +2944,7 @@ fn class_export_from_stmt(
             }
             let ret = match &method.ret {
                 Some(ret) => interface_type_from_type_expr(ret, interner, &type_param_names, nominal_kinds, ctx)?,
-                None => InterfaceTypeSnapshot::Primitive(Primitive::Vacuum),
+                None => InterfaceTypeSnapshot::Primitive(Primitive::Void),
             };
             let err = match &method.err {
                 Some(err_ty) => Some(Box::new(interface_type_from_type_expr(
@@ -3450,15 +3450,15 @@ fn interface_type_from_type_expr(
                     && matches!(
                         prim,
                         Primitive::Ascii
-                            | Primitive::Textus
-                            | Primitive::Numerus
-                            | Primitive::Fractus
-                            | Primitive::Bivalens
-                            | Primitive::Nihil
-                            | Primitive::Vacuum
+                            | Primitive::String
+                            | Primitive::Int
+                            | Primitive::Float
+                            | Primitive::Bool
+                            | Primitive::None
+                            | Primitive::Void
                             | Primitive::Json
-                            | Primitive::Valor
-                            | Primitive::Instans
+                            | Primitive::Value
+                            | Primitive::Instant
                     )
                 {
                     return Some(InterfaceTypeSnapshot::Primitive(prim));
@@ -3472,30 +3472,30 @@ fn interface_type_from_type_expr(
                     "b32" => Some(InterfaceTypeSnapshot::Bits(BitsWidth::B32)),
                     "b64" => Some(InterfaceTypeSnapshot::Bits(BitsWidth::B64)),
                     // Width sugar used in numeric modules.
-                    "i8" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Numerus, NumericWidth::I8)),
-                    "i16" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Numerus, NumericWidth::I16)),
-                    "i32" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Numerus, NumericWidth::I32)),
-                    "i64" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Numerus, NumericWidth::I64)),
-                    "u8" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Numerus, NumericWidth::U8)),
-                    "u16" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Numerus, NumericWidth::U16)),
-                    "u32" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Numerus, NumericWidth::U32)),
-                    "u64" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Numerus, NumericWidth::U64)),
-                    "f16" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Fractus, NumericWidth::F16)),
-                    "f32" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Fractus, NumericWidth::F32)),
-                    "f64" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Fractus, NumericWidth::F64)),
+                    "i8" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, NumericWidth::I8)),
+                    "i16" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, NumericWidth::I16)),
+                    "i32" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, NumericWidth::I32)),
+                    "i64" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, NumericWidth::I64)),
+                    "u8" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, NumericWidth::U8)),
+                    "u16" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, NumericWidth::U16)),
+                    "u32" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, NumericWidth::U32)),
+                    "u64" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, NumericWidth::U64)),
+                    "f16" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Float, NumericWidth::F16)),
+                    "f32" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Float, NumericWidth::F32)),
+                    "f64" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Float, NumericWidth::F64)),
                     // The unbounded integer is a bare width marker, never a nominal.
-                    "inf" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Numerus, NumericWidth::Inf)),
+                    "inf" => Some(InterfaceTypeSnapshot::SizedNumeric(Primitive::Int, NumericWidth::Inf)),
                     name => Some(nominal_snapshot(name, nominal_kinds, ctx.module_identity.as_ref())),
                 };
             }
             if params.len() == 1
-                && head == Some(radix_types::BuiltinTypeHead::Collection(radix_types::CollectionKind::Lista))
+                && head == Some(radix_types::BuiltinTypeHead::Collection(radix_types::CollectionKind::List))
             {
                 let elem = interface_type_from_generic_arg(&params[0], interner, type_params, nominal_kinds, ctx)?;
                 return Some(InterfaceTypeSnapshot::Array(Box::new(elem)));
             }
             if params.len() == 2
-                && (head == Some(radix_types::BuiltinTypeHead::Collection(radix_types::CollectionKind::Tabula))
+                && (head == Some(radix_types::BuiltinTypeHead::Collection(radix_types::CollectionKind::Map))
                     || base == "dictum")
             {
                 let key = interface_type_from_generic_arg(&params[0], interner, type_params, nominal_kinds, ctx)?;
@@ -3503,7 +3503,7 @@ fn interface_type_from_type_expr(
                 return Some(InterfaceTypeSnapshot::Map(Box::new(key), Box::new(val)));
             }
             if params.len() == 1
-                && head == Some(radix_types::BuiltinTypeHead::Collection(radix_types::CollectionKind::Copia))
+                && head == Some(radix_types::BuiltinTypeHead::Collection(radix_types::CollectionKind::Set))
             {
                 let elem = interface_type_from_generic_arg(&params[0], interner, type_params, nominal_kinds, ctx)?;
                 return Some(InterfaceTypeSnapshot::Set(Box::new(elem)));
@@ -3514,8 +3514,8 @@ fn interface_type_from_type_expr(
                 if let Some(width_ident) = generic_arg_bare_name(&params[0]) {
                     let width_name = interner.resolve(width_ident.name);
                     let family = match head {
-                        Some(radix_types::BuiltinTypeHead::Primitive(Primitive::Numerus)) => Some(Primitive::Numerus),
-                        Some(radix_types::BuiltinTypeHead::Primitive(Primitive::Fractus)) => Some(Primitive::Fractus),
+                        Some(radix_types::BuiltinTypeHead::Primitive(Primitive::Int)) => Some(Primitive::Int),
+                        Some(radix_types::BuiltinTypeHead::Primitive(Primitive::Float)) => Some(Primitive::Float),
                         _ => None,
                     };
                     if let Some(prim) = family
@@ -3526,7 +3526,7 @@ fn interface_type_from_type_expr(
                 }
             }
             if params.len() == 1
-                && head == Some(radix_types::BuiltinTypeHead::Primitive(Primitive::Instans))
+                && head == Some(radix_types::BuiltinTypeHead::Primitive(Primitive::Instant))
                 && let Some(marker_ident) = generic_arg_bare_name(&params[0])
                 && let Ok(precision) = InstansPrecision::from_marker(interner.resolve(marker_ident.name))
             {
@@ -3605,8 +3605,8 @@ fn interface_type_from_type_expr(
             let left = interface_type_from_type_expr(&members[0], interner, type_params, nominal_kinds, ctx)?;
             let right = interface_type_from_type_expr(&members[1], interner, type_params, nominal_kinds, ctx)?;
             match (left, right) {
-                (InterfaceTypeSnapshot::Primitive(Primitive::Nihil), other)
-                | (other, InterfaceTypeSnapshot::Primitive(Primitive::Nihil)) => {
+                (InterfaceTypeSnapshot::Primitive(Primitive::None), other)
+                | (other, InterfaceTypeSnapshot::Primitive(Primitive::None)) => {
                     Some(InterfaceTypeSnapshot::Option(Box::new(other)))
                 }
                 (left, right) => Some(InterfaceTypeSnapshot::Union(vec![left, right])),
@@ -3934,7 +3934,7 @@ fn interface_method_from_ast(
     }
     let ret = match &method.ret {
         Some(ret) => interface_type_from_type_expr(ret, interner, type_param_names, nominal_kinds, ctx)?,
-        None => InterfaceTypeSnapshot::Primitive(Primitive::Vacuum),
+        None => InterfaceTypeSnapshot::Primitive(Primitive::Void),
     };
     let err = match &method.err {
         Some(err_ty) => Some(Box::new(interface_type_from_type_expr(

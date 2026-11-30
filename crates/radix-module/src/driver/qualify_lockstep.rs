@@ -23,8 +23,8 @@ struct LockstepScan<'a> {
 
 fn cobol_integer_cell(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
-        Type::Primitive(Primitive::Numerus) => true,
-        Type::SizedNumeric(Primitive::Numerus, width) => *width != NumericWidth::D64,
+        Type::Primitive(Primitive::Int) => true,
+        Type::SizedNumeric(Primitive::Int, width) => *width != NumericWidth::D64,
         Type::SaturatingWord(_) => true,
         Type::ModularWord(width) => !matches!(width, NumericWidth::I64 | NumericWidth::U64 | NumericWidth::D64),
         Type::Alias(_, inner)
@@ -37,8 +37,8 @@ fn cobol_integer_cell(types: &TypeTable, ty: TypeId) -> bool {
 
 fn cobol_trapping_integer_cell(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
-        Type::Primitive(Primitive::Numerus) => true,
-        Type::SizedNumeric(Primitive::Numerus, width) => *width != NumericWidth::D64,
+        Type::Primitive(Primitive::Int) => true,
+        Type::SizedNumeric(Primitive::Int, width) => *width != NumericWidth::D64,
         Type::Alias(_, inner)
         | Type::Ref(SemanticMutability::Immutable | SemanticMutability::Own | SemanticMutability::Copy, inner) => {
             cobol_trapping_integer_cell(types, *inner)
@@ -49,7 +49,7 @@ fn cobol_trapping_integer_cell(types: &TypeTable, ty: TypeId) -> bool {
 
 fn range_source(types: &TypeTable, expr: &HirExpression) -> bool {
     let Some(ty) = expr.ty else { return false };
-    let Type::Intervallum(bound, _) = types.get(ty) else {
+    let Type::Range(bound, _) = types.get(ty) else {
         return false;
     };
     cobol_integer_cell(types, *bound)
@@ -65,9 +65,9 @@ fn cobol_result_supported(types: &TypeTable, op: radix_hir::HirReductionOp, ty: 
         return cobol_result_supported(types, op, *inner);
     }
     if matches!(op, radix_hir::HirReductionOp::All | radix_hir::HirReductionOp::Any) {
-        return matches!(types.get(ty), Type::Primitive(Primitive::Bivalens));
+        return matches!(types.get(ty), Type::Primitive(Primitive::Bool));
     }
-    if matches!(types.get(ty), Type::Primitive(Primitive::Bivalens)) {
+    if matches!(types.get(ty), Type::Primitive(Primitive::Bool)) {
         return false;
     }
     if let Type::Option(payload) = types.get(ty) {

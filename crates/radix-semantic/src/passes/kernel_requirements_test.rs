@@ -49,14 +49,14 @@ fn params_interface(
     interface.insert(FileExport {
         name: "CLK_T_WHOLE".to_owned(),
         kind: FileExportKind::Const(
-            InterfaceTypeSnapshot::Primitive(crate::Primitive::Numerus),
+            InterfaceTypeSnapshot::Primitive(crate::Primitive::Int),
             whole,
         ),
     });
     interface.insert(FileExport {
         name: "CLK_T_FRAC".to_owned(),
         kind: FileExportKind::Const(
-            InterfaceTypeSnapshot::Primitive(crate::Primitive::Numerus),
+            InterfaceTypeSnapshot::Primitive(crate::Primitive::Int),
             frac,
         ),
     });
@@ -1387,7 +1387,7 @@ main {}
             .target_reports
             .iter()
             .flat_map(|report| &report.widths)
-            .any(|width| width.primitive == Primitive::Fractus && width.width == NumericWidth::F64),
+            .any(|width| width.primitive == Primitive::Float && width.width == NumericWidth::F64),
         "authored and inferred f64 widths are recorded: {:?}",
         kernel.target_reports
     );
@@ -2146,7 +2146,7 @@ fn merge_seeded_target_report_intersects_failures_and_unions_requirements() {
     let span = Span::default();
     let exact = KernelWidthRequirement {
         span,
-        primitive: Primitive::Numerus,
+        primitive: Primitive::Int,
         width: NumericWidth::I32,
         policy: KernelNumericPolicy::Exact,
     };

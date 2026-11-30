@@ -90,8 +90,8 @@ impl ExactReader<'_> {
         loop {
             match self.types.get(ty) {
                 Type::Alias(_, inner) => ty = *inner,
-                Type::Primitive(Primitive::Fractus) => return Some(NumericWidth::F64),
-                Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => {
+                Type::Primitive(Primitive::Float) => return Some(NumericWidth::F64),
+                Type::SizedNumeric(Primitive::Float, width) if width.is_float() => {
                     return Some(*width);
                 }
                 _ => return None,

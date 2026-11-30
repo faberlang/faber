@@ -36,7 +36,7 @@ fn has_issue(unit: &AnalyzedFixture, expected: &str) -> bool {
 /// One `axis numerus` parameter.
 fn axis_param() -> InterfaceParam {
     InterfaceParam {
-        ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+        ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
         mode: crate::SemanticParamMode::Owned,
         optional: false,
         sponte: false,
@@ -48,7 +48,7 @@ fn rows_callable() -> InterfaceCallable {
     InterfaceCallable {
         type_params: Vec::new(),
         params: vec![axis_param()],
-        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
+        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
         err: None,
         is_async: false,
         is_generator: false,

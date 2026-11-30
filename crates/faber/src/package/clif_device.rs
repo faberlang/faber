@@ -926,7 +926,7 @@ fn clif_jit_tensor_method_diagnostic(
                                 if matches!(
                                     types.get(*element),
                                     radix_types::Type::SizedNumeric(
-                                        radix_types::Primitive::Fractus,
+                                        radix_types::Primitive::Float,
                                         radix_types::NumericWidth::F32,
                                     )
                                 )
@@ -943,7 +943,7 @@ fn clif_jit_tensor_method_diagnostic(
                         && matches!(
                             types.get(call.return_ty.semantic_id()),
                             radix_types::Type::SizedNumeric(
-                                radix_types::Primitive::Fractus,
+                                radix_types::Primitive::Float,
                                 radix_types::NumericWidth::F32,
                             )
                         ) =>
@@ -986,8 +986,8 @@ fn constant_status_refusal(
                 .is_some_and(|function| {
                     matches!(
                         types.get(function.return_ty.semantic_id()),
-                        radix_types::Type::Primitive(radix_types::Primitive::Numerus)
-                            | radix_types::Type::SizedNumeric(radix_types::Primitive::Numerus, _)
+                        radix_types::Type::Primitive(radix_types::Primitive::Int)
+                            | radix_types::Type::SizedNumeric(radix_types::Primitive::Int, _)
                     )
                 });
         (!entry_returns_status).then(|| {
@@ -1050,19 +1050,19 @@ fn has_host_tensors_in(
         let tensor_parameter = function.params.iter().any(|parameter| {
             matches!(
                 types.get(parameter.ty.semantic_id()),
-                radix_types::Type::Tensor(..) | radix_types::Type::Sparsa(..)
+                radix_types::Type::Tensor(..) | radix_types::Type::Sparse(..)
             )
         });
         let tensor_local = function.locals.iter().any(|local| {
             matches!(
                 types.get(local.ty.semantic_id()),
-                radix_types::Type::Tensor(..) | radix_types::Type::Sparsa(..)
+                radix_types::Type::Tensor(..) | radix_types::Type::Sparse(..)
             )
         });
         let tensor_temp = function.temps.iter().any(|temp| {
             matches!(
                 types.get(temp.ty.semantic_id()),
-                radix_types::Type::Tensor(..) | radix_types::Type::Sparsa(..)
+                radix_types::Type::Tensor(..) | radix_types::Type::Sparse(..)
             )
         });
         tensor_parameter
@@ -1553,15 +1553,15 @@ fn genus_field_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32> {
     use radix_types::{NumericWidth, Primitive, Type};
     let ty = peel_genus_aliases(table, ty.semantic_id());
     let tag = match table.get(ty) {
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => abi::TAG_FLOAT32,
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64)
-        | Type::Primitive(Primitive::Fractus) => abi::TAG_FLOAT,
-        Type::Primitive(Primitive::Numerus)
-        | Type::SizedNumeric(Primitive::Numerus, _)
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => abi::TAG_FLOAT32,
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F64)
+        | Type::Primitive(Primitive::Float) => abi::TAG_FLOAT,
+        Type::Primitive(Primitive::Int)
+        | Type::SizedNumeric(Primitive::Int, _)
         | Type::ModularWord(_)
         | Type::SaturatingWord(_) => abi::TAG_INT,
-        Type::Primitive(Primitive::Bivalens) => abi::TAG_BOOL,
-        Type::Primitive(Primitive::Textus) => abi::TAG_TEXT,
+        Type::Primitive(Primitive::Bool) => abi::TAG_BOOL,
+        Type::Primitive(Primitive::String) => abi::TAG_TEXT,
         Type::Tensor(..) => abi::TAG_TENSOR,
         _ => return None,
     };
@@ -1575,7 +1575,7 @@ fn record_field_cell_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<
     let resolved = peel_genus_aliases(table, ty.semantic_id());
     let narrow_float = matches!(
         table.get(resolved),
-        Type::SizedNumeric(Primitive::Fractus, width)
+        Type::SizedNumeric(Primitive::Float, width)
             | Type::PolicyFloat(_, width)
             | Type::RangedFloat { width, .. }
             if *width != NumericWidth::F64
@@ -1594,7 +1594,7 @@ fn genus_carrier_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32>
     let resolved = peel_genus_aliases(table, ty.semantic_id());
     if matches!(
         table.get(resolved),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
             | Type::ModularWord(NumericWidth::U64)
             | Type::SaturatingWord(NumericWidth::U64)
     ) {

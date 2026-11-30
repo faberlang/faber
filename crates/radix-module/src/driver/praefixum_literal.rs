@@ -110,15 +110,15 @@ impl<'u> LiteralBuilder<'u> {
     pub(super) fn build(&mut self, value: &Value, ty: TypeId) -> Result<HirExpression, SemanticError> {
         let resolved = self.resolve(ty);
         match (self.unit.types.get(resolved).clone(), value) {
-            (Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _), Value::Int(v)) => {
+            (Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _), Value::Int(v)) => {
                 let magnitude = self.literal(HirLiteral::Int(v.unsigned_abs()), ty);
                 Ok(if *v < 0 { self.negated(magnitude, ty) } else { magnitude })
             }
-            (Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _), Value::UInt(v)) => {
+            (Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _), Value::UInt(v)) => {
                 Ok(self.literal(HirLiteral::Int(*v), ty))
             }
             // Preserve arbitrary-precision magnitudes instead of truncating to a machine carrier.
-            (Type::SizedNumeric(Primitive::Numerus, _), Value::Magnus(v)) => {
+            (Type::SizedNumeric(Primitive::Int, _), Value::Magnus(v)) => {
                 let magnitude = self.literal(HirLiteral::BigInt(v.abs().to_string().into()), ty);
                 Ok(if v.is_negative() {
                     self.negated(magnitude, ty)
@@ -126,7 +126,7 @@ impl<'u> LiteralBuilder<'u> {
                     magnitude
                 })
             }
-            (Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _), Value::Float(v))
+            (Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _), Value::Float(v))
                 if v.is_finite() =>
             {
                 let magnitude = self.literal(HirLiteral::Float(v.abs()), ty);
@@ -136,12 +136,12 @@ impl<'u> LiteralBuilder<'u> {
                     magnitude
                 })
             }
-            (Type::Primitive(Primitive::Bivalens), Value::Bool(b)) => Ok(self.literal(HirLiteral::Bool(*b), ty)),
-            (Type::Primitive(Primitive::Textus), Value::Str(text)) => {
+            (Type::Primitive(Primitive::Bool), Value::Bool(b)) => Ok(self.literal(HirLiteral::Bool(*b), ty)),
+            (Type::Primitive(Primitive::String), Value::Str(text)) => {
                 let payload = self.unit.interner.intern(&textus_literal_payload(text));
                 Ok(self.literal(HirLiteral::String(payload), ty))
             }
-            (Type::Primitive(Primitive::Octeti), Value::Octeti(bytes)) => {
+            (Type::Primitive(Primitive::Bytes), Value::Octeti(bytes)) => {
                 let payload = self.unit.interner.intern(&octeti_literal_payload(bytes));
                 Ok(self.literal(HirLiteral::Octeti(payload), ty))
             }
@@ -175,7 +175,7 @@ impl<'u> LiteralBuilder<'u> {
                 // keys. Struct keys have no payload tie-breaker, so their relative order remains
                 // the map's iteration order even when reconstruction succeeds.
                 entries.sort_by(|(a, _), (b, _)| map_key_order(a, b));
-                let text_keys = matches!(self.unit.types.get(self.resolve(key_ty)), Type::Primitive(Primitive::Textus));
+                let text_keys = matches!(self.unit.types.get(self.resolve(key_ty)), Type::Primitive(Primitive::String));
                 let mut fields = Vec::with_capacity(entries.len());
                 for (key, value) in &entries {
                     let key = match key {

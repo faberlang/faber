@@ -13,7 +13,7 @@ fn holds_dynamic_data(types: &TypeTable, ty: TypeId, depth: u8) -> bool {
         return false;
     }
     match resolve(types, ty) {
-        Type::Primitive(Primitive::Valor | Primitive::Json) => true,
+        Type::Primitive(Primitive::Value | Primitive::Json) => true,
         Type::Map(_, element)
         | Type::Option(element)
         | Type::Queue(element)
@@ -79,7 +79,7 @@ impl FunctionLower<'_, '_> {
             return 0;
         };
         match resolve(self.state.input.types, ty.semantic_id()) {
-            Type::SizedNumeric(Primitive::Fractus, width)
+            Type::SizedNumeric(Primitive::Float, width)
             | Type::PolicyFloat(_, width)
             | Type::RangedFloat { width, .. }
                 if width.is_float() && *width != NumericWidth::F64 =>
@@ -247,7 +247,7 @@ impl FunctionLower<'_, '_> {
             return None;
         };
         match resolve(self.state.input.types, *inner) {
-            Type::Intervallum(_, step) => Some(*step),
+            Type::Range(_, step) => Some(*step),
             _ => None,
         }
     }
@@ -283,7 +283,7 @@ impl FunctionLower<'_, '_> {
     fn tuple_or_interval_text(&mut self, value: Value, ty: TypeId) -> Lowered<Value> {
         match resolve(self.state.input.types, ty) {
             Type::Tuple(_) => self.tuple_text(value, ty),
-            Type::Intervallum(_, step) => self.interval_text(value, *step),
+            Type::Range(_, step) => self.interval_text(value, *step),
             _ => Err(crate::lower::decline_not_yet!(
                 "tuple_display_type",
                 "tuple display type"
@@ -371,7 +371,7 @@ impl FunctionLower<'_, '_> {
                 self.tuple_text(value, element)?
             } else {
                 let narrow = match resolve(self.state.input.types, element) {
-                    Type::SizedNumeric(Primitive::Fractus, width)
+                    Type::SizedNumeric(Primitive::Float, width)
                         if width.is_float() && *width != NumericWidth::F64 =>
                     {
                         1

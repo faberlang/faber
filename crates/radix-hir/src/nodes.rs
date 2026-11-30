@@ -736,9 +736,9 @@ impl HirTypeParam {
         GenericParamDescriptor {
             name: self.name,
             sort: match self.kind {
-                GenericParamKind::Type => GenericParamSort::Typus,
-                GenericParamKind::Size => GenericParamSort::Magnitudo,
-                GenericParamKind::Policy => GenericParamSort::Via,
+                GenericParamKind::Type => GenericParamSort::Type,
+                GenericParamKind::Size => GenericParamSort::Size,
+                GenericParamKind::Policy => GenericParamSort::Policy,
             },
             constraint: match &self.constraint {
                 HirTypeParamConstraint::Any => TypeParamConstraint::Any,
@@ -746,7 +746,7 @@ impl HirTypeParam {
                     TypeParamConstraint::OneOf(allowed.clone())
                 }
                 HirTypeParamConstraint::Implet(bounds) => {
-                    TypeParamConstraint::Implet(bounds.clone())
+                    TypeParamConstraint::Implements(bounds.clone())
                 }
                 HirTypeParamConstraint::Float => TypeParamConstraint::Float,
                 HirTypeParamConstraint::Signed => TypeParamConstraint::Signed,
@@ -1761,8 +1761,9 @@ impl HirLocal {
         let slot = self.ty?;
         let future = init.ty?;
         let awaited = match types.get(future) {
-            radix_types::Type::Promissum(inner)
-            | radix_types::Type::PromissumFailable(inner, _) => *inner,
+            radix_types::Type::Promise(inner) | radix_types::Type::PromiseFailable(inner, _) => {
+                *inner
+            }
             _ => return None,
         };
         let awaited_expr = HirExpression {

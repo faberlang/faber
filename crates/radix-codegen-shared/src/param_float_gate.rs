@@ -37,7 +37,7 @@ fn first_param_float_spelling(types: &TypeTable) -> Option<String> {
         )]
         let ty = radix_types::TypeId(index as u32);
         match types.get(ty) {
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::FloatBits(format))
+            Type::SizedNumeric(Primitive::Float, NumericWidth::FloatBits(format))
             | Type::PolicyFloat(_, NumericWidth::FloatBits(format))
             | Type::RangedFloat {
                 width: NumericWidth::FloatBits(format),

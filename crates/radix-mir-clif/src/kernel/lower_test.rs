@@ -29,15 +29,15 @@ enum ProbeElement {
 
 fn probe_element_type(types: &mut TypeTable, element: ProbeElement) -> MirType {
     let id = match element {
-        ProbeElement::I64 => types.sized_numeric(Primitive::Numerus, NumericWidth::I64),
-        ProbeElement::U64 => types.sized_numeric(Primitive::Numerus, NumericWidth::U64),
+        ProbeElement::I64 => types.sized_numeric(Primitive::Int, NumericWidth::I64),
+        ProbeElement::U64 => types.sized_numeric(Primitive::Int, NumericWidth::U64),
         ProbeElement::WordU64 => types.intern(Type::ModularWord(NumericWidth::U64)),
         ProbeElement::WordU63 => types.intern(Type::ModularWord(NumericWidth::UnsignedBits(63))),
         ProbeElement::WordI63 => types.intern(Type::ModularWord(NumericWidth::SignedBits(63))),
-        ProbeElement::D64 => types.sized_numeric(Primitive::Numerus, NumericWidth::D64),
-        ProbeElement::F64 => types.sized_numeric(Primitive::Fractus, NumericWidth::F64),
-        ProbeElement::Bf16 => types.sized_numeric(Primitive::Fractus, NumericWidth::BF16),
-        ProbeElement::Bool => types.primitive(Primitive::Bivalens),
+        ProbeElement::D64 => types.sized_numeric(Primitive::Int, NumericWidth::D64),
+        ProbeElement::F64 => types.sized_numeric(Primitive::Float, NumericWidth::F64),
+        ProbeElement::Bf16 => types.sized_numeric(Primitive::Float, NumericWidth::BF16),
+        ProbeElement::Bool => types.primitive(Primitive::Bool),
     };
     MirType::semantic(id)
 }
@@ -98,8 +98,8 @@ fn compile_probe_kernel_projected(
         right_scalar.map(|ty| MirType::semantic(types.tensor_with_shape(ty.semantic_id(), shape)));
     let output_tensor =
         MirType::semantic(types.tensor_with_shape(output_scalar.semantic_id(), shape));
-    let lane_type = MirType::semantic(types.primitive(Primitive::Numerus));
-    let unit_type = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let lane_type = MirType::semantic(types.primitive(Primitive::Int));
+    let unit_type = MirType::semantic(types.primitive(Primitive::Void));
     let output_local = if right_tensor.is_some() { 2 } else { 1 };
     let lane_local = output_local + 1;
     let param = |id, ty, mode| MirParam {
@@ -291,13 +291,13 @@ fn writable_descriptor<T>(values: &mut [T], element: u32) -> abi::PackedArgRepr 
 
 fn lane_decimal_kernel(op: MirBinOp, direct_store: bool) -> (TypeTable, Interner, MirProgram) {
     let mut types = TypeTable::new();
-    let d64_id = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
+    let d64_id = types.sized_numeric(Primitive::Int, NumericWidth::D64);
     let d64 = MirType::semantic(d64_id);
     let extent = types.intern_index(IndexExpr::Literal(8));
     let index = types.intern_index(IndexExpr::Tuple(vec![extent]));
     let tensor = MirType::semantic(types.tensor_with_shape(d64_id, index));
-    let lane = MirType::semantic(types.primitive(Primitive::Numerus));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let lane = MirType::semantic(types.primitive(Primitive::Int));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let param = |id, ty, mode| MirParam {
         local: MirLocalId(id),
         name: None,
@@ -629,10 +629,10 @@ fn vector_lane_projection_loads_the_selected_packed_cell() {
 #[test]
 fn vector_lane_stores_decline_without_a_writable_vector_binding() {
     let mut types = TypeTable::new();
-    let scalar = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let scalar = types.sized_numeric(Primitive::Int, NumericWidth::I64);
     let width = types.intern_index(IndexExpr::Literal(4));
     let vector = MirType::semantic(types.vector_with_width(scalar, width));
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
     let function = MirFunction {
         id: MirFunctionId(0),
         source: None,
@@ -1101,9 +1101,9 @@ fn row_stripes_invalidates_loop_bounds_after_counter_modification() {
     use radix_types::{Primitive, Type, TypeTable};
 
     let mut types = TypeTable::new();
-    let int_id = types.intern(Type::Primitive(Primitive::Numerus));
-    let bool_id = types.intern(Type::Primitive(Primitive::Bivalens));
-    let float_id = types.intern(Type::Primitive(Primitive::Fractus));
+    let int_id = types.intern(Type::Primitive(Primitive::Int));
+    let bool_id = types.intern(Type::Primitive(Primitive::Bool));
+    let float_id = types.intern(Type::Primitive(Primitive::Float));
     let int_ty = MirType::semantic(int_id);
     let bool_ty = MirType::semantic(bool_id);
     let float_ty = MirType::semantic(float_id);
@@ -1275,9 +1275,9 @@ fn row_stripes_requires_loop_guard_to_dominate_body_blocks() {
     use radix_types::{Primitive, Type, TypeTable};
 
     let mut types = TypeTable::new();
-    let int_id = types.intern(Type::Primitive(Primitive::Numerus));
-    let bool_id = types.intern(Type::Primitive(Primitive::Bivalens));
-    let float_id = types.intern(Type::Primitive(Primitive::Fractus));
+    let int_id = types.intern(Type::Primitive(Primitive::Int));
+    let bool_id = types.intern(Type::Primitive(Primitive::Bool));
+    let float_id = types.intern(Type::Primitive(Primitive::Float));
     let int_ty = MirType::semantic(int_id);
     let bool_ty = MirType::semantic(bool_id);
     let float_ty = MirType::semantic(float_id);
@@ -1469,9 +1469,9 @@ fn row_stripes_rejects_singly_assigned_local_capturing_mutable_counter() {
 
     let s = span();
     let mut types = TypeTable::new();
-    let int_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I64));
-    let bool_ty = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let float_ty = MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F64));
+    let int_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I64));
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    let float_ty = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F64));
 
     let tensor_local = MirLocalId(0);
     let lane_local = MirLocalId(1);
@@ -1657,8 +1657,8 @@ fn row_stripes_rejects_reassigned_lane_local() {
 
     let s = span();
     let mut types = TypeTable::new();
-    let int_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I64));
-    let float_ty = MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F64));
+    let int_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I64));
+    let float_ty = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F64));
 
     let tensor_local = MirLocalId(0);
     let lane_local = MirLocalId(1);

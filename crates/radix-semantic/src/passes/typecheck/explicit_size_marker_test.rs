@@ -68,7 +68,7 @@ fn assert_type_witness(
     binding: &ResolvedGenericBinding,
     primitive: Primitive,
 ) {
-    let GenericWitness::Typus(ty) = binding.witness else {
+    let GenericWitness::Type(ty) = binding.witness else {
         panic!("expected a type witness, got {:?}", binding.witness);
     };
     assert!(
@@ -82,7 +82,7 @@ fn assert_type_witness(
 }
 
 fn assert_size_witness(fixture: &AnalyzedFixture, binding: &ResolvedGenericBinding, value: u64) {
-    let GenericWitness::Magnitudo(id) = binding.witness else {
+    let GenericWitness::Size(id) = binding.witness else {
         panic!("expected a size witness, got {:?}", binding.witness);
     };
     assert!(
@@ -93,7 +93,7 @@ fn assert_size_witness(fixture: &AnalyzedFixture, binding: &ResolvedGenericBindi
 }
 
 fn assert_shape_witness(fixture: &AnalyzedFixture, binding: &ResolvedGenericBinding, dims: &[u64]) {
-    let GenericWitness::Magnitudo(id) = binding.witness else {
+    let GenericWitness::Size(id) = binding.witness else {
         panic!("expected a size witness, got {:?}", binding.witness);
     };
     let IndexExpr::Tuple(parts) = fixture.result.types.get_index(id) else {
@@ -123,7 +123,7 @@ fn mixed_list_binds_the_type_then_the_marked_size() {
     accepts(&fixture);
     let element = binding_named(&fixture, "T");
     assert_eq!(element.source, GenericBindingSource::Explicit);
-    assert_type_witness(&fixture, element, Primitive::Numerus);
+    assert_type_witness(&fixture, element, Primitive::Int);
     let size = binding_named(&fixture, "N");
     assert_eq!(size.source, GenericBindingSource::Explicit);
     assert_size_witness(&fixture, size, 4);
@@ -138,7 +138,7 @@ fn the_marker_decides_the_slot_not_the_position() {
 }",
     );
     accepts(&fixture);
-    assert_type_witness(&fixture, binding_named(&fixture, "T"), Primitive::Numerus);
+    assert_type_witness(&fixture, binding_named(&fixture, "T"), Primitive::Int);
     assert_size_witness(&fixture, binding_named(&fixture, "N"), 4);
 }
 
@@ -153,7 +153,7 @@ fn a_shape_only_list_leaves_the_type_to_inference() {
     accepts(&fixture);
     let element = binding_named(&fixture, "T");
     assert_eq!(element.source, GenericBindingSource::Inferred);
-    assert_type_witness(&fixture, element, Primitive::Numerus);
+    assert_type_witness(&fixture, element, Primitive::Int);
     let size = binding_named(&fixture, "N");
     assert_eq!(size.source, GenericBindingSource::Explicit);
     assert_size_witness(&fixture, size, 4);

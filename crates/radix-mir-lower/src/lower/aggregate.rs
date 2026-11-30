@@ -135,7 +135,7 @@ impl FunctionBuilder<'_> {
                 ty,
                 expr.span,
             )),
-            Type::Sparsa(_, _) => Some(self.construct_temp(
+            Type::Sparse(_, _) => Some(self.construct_temp(
                 MirAggregateKind::SparseTensor,
                 MirAggregateFields::Ordered(Vec::new()),
                 ty,
@@ -899,11 +899,11 @@ impl FunctionBuilder<'_> {
         let source = source?;
         if !matches!(
             self.normalized_type(target),
-            Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _)
+            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
         ) {
             return None;
         }
-        if !matches!(self.normalized_type(source), Type::Primitive(Primitive::Bivalens)) {
+        if !matches!(self.normalized_type(source), Type::Primitive(Primitive::Bool)) {
             return None;
         }
         Some(MirConversion {
@@ -1299,7 +1299,7 @@ impl FunctionBuilder<'_> {
                 let fields = self.lower_json_array_items(items, span)?;
                 Some(self.construct_temp(MirAggregateKind::Array, MirAggregateFields::Ordered(fields), mir_ty, span))
             }
-            Type::Primitive(Primitive::Valor) => match value {
+            Type::Primitive(Primitive::Value) => match value {
                 radix_syntax::JsonValue::Object(members) => {
                     let fields = self.lower_json_map_members(members, span)?;
                     Some(self.construct_temp(MirAggregateKind::Map, MirAggregateFields::Keyed(fields), mir_ty, span))
@@ -1380,12 +1380,12 @@ impl FunctionBuilder<'_> {
             radix_syntax::JsonValue::Null => Some(MirOperand::Constant(MirConstant::Nil)),
             radix_syntax::JsonValue::Object(members) => {
                 let fields = self.lower_json_map_members(members, span)?;
-                let ty = MirType::semantic(self.types.primitive(Primitive::Valor));
+                let ty = MirType::semantic(self.types.primitive(Primitive::Value));
                 Some(self.construct_temp(MirAggregateKind::Map, MirAggregateFields::Keyed(fields), ty, span))
             }
             radix_syntax::JsonValue::Array(items) => {
                 let fields = self.lower_json_array_items(items, span)?;
-                let ty = MirType::semantic(self.types.primitive(Primitive::Valor));
+                let ty = MirType::semantic(self.types.primitive(Primitive::Value));
                 Some(self.construct_temp(MirAggregateKind::Array, MirAggregateFields::Ordered(fields), ty, span))
             }
         }
@@ -1422,8 +1422,8 @@ impl FunctionBuilder<'_> {
     /// boundaries; no literal range check is performed by this predicate.
     fn takes_sized_member_type(&self, member_ty: TypeId) -> bool {
         match self.normalized_type(self.types.peel_access_marker(member_ty).1) {
-            Type::SizedNumeric(Primitive::Numerus, width) => width.integer_range().is_some() || width.is_decimal(),
-            Type::SizedNumeric(Primitive::Fractus, _)
+            Type::SizedNumeric(Primitive::Int, width) => width.integer_range().is_some() || width.is_decimal(),
+            Type::SizedNumeric(Primitive::Float, _)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. } => true,

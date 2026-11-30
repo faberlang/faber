@@ -519,7 +519,7 @@ fn channel_view_method_rows_are_owned_and_resolve_in_every_pack() {
         // The inbound view's four methods are pairwise distinct spellings.
         let tuus: BTreeSet<&str> = SERMO_VIEW_METHODS
             .iter()
-            .filter(|entry| entry.view == SermoViewKind::Tuus)
+            .filter(|entry| entry.view == SermoViewKind::Receive)
             .map(|entry| pack.intrinsic_surface(entry.faber_name))
             .collect();
         assert_eq!(tuus.len(), 4, "{locale}: tuus view surfaces collide: {tuus:?}");

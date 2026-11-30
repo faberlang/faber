@@ -44,7 +44,7 @@ impl FunctionLower<'_, '_> {
         ty.is_some_and(|ty| {
             matches!(
                 resolve(self.state.input.types, ty.semantic_id()),
-                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
                     | Type::RangedInt {
                         width: NumericWidth::U64,
                         ..
@@ -134,7 +134,7 @@ impl FunctionLower<'_, '_> {
         };
         let unsigned_u64 = matches!(
             resolve(self.state.input.types, element.semantic_id()),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
                 | Type::ModularWord(NumericWidth::U64)
                 | Type::SaturatingWord(NumericWidth::U64)
         );
@@ -275,7 +275,7 @@ impl FunctionLower<'_, '_> {
             return 0;
         };
         match resolve(self.state.input.types, ty.semantic_id()) {
-            Type::SizedNumeric(Primitive::Fractus, width)
+            Type::SizedNumeric(Primitive::Float, width)
             | Type::PolicyFloat(_, width)
             | Type::RangedFloat { width, .. }
                 if width.is_float() && *width != NumericWidth::F64 =>
@@ -312,11 +312,11 @@ impl FunctionLower<'_, '_> {
     /// Round only narrow semantic float cells.
     pub(super) fn round_float_cell(&mut self, value: Value, ty: MirType) -> Lowered<Value> {
         match resolve(self.state.input.types, ty.semantic_id()) {
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F16)
+            Type::SizedNumeric(Primitive::Float, NumericWidth::F16)
             | Type::PolicyFloat(_, NumericWidth::F16) => self.round_f16(value),
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::BF16)
+            Type::SizedNumeric(Primitive::Float, NumericWidth::BF16)
             | Type::PolicyFloat(_, NumericWidth::BF16) => Ok(self.round_bf16(value)),
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::FloatBits(format)) => {
+            Type::SizedNumeric(Primitive::Float, NumericWidth::FloatBits(format)) => {
                 self.round_param_float(value, *format)
             }
             Type::PolicyFloat(
@@ -466,7 +466,7 @@ impl FunctionLower<'_, '_> {
         self.operand_type(operand).is_ok_and(|ty| {
             matches!(
                 resolve(self.state.input.types, ty.semantic_id()),
-                Type::Union(_) | Type::Primitive(Primitive::Ignotum)
+                Type::Union(_) | Type::Primitive(Primitive::Unknown)
             )
         })
     }
@@ -598,7 +598,7 @@ impl FunctionLower<'_, '_> {
         self.operand_type(operand).is_ok_and(|ty| {
             matches!(
                 resolve(self.state.input.types, ty.semantic_id()),
-                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
             )
         })
     }

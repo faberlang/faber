@@ -23,10 +23,7 @@ fn predicate_twins_accept_filter_shaped_lambdas_and_return_bool() {
     assert_eq!(tys.len(), 3, "one lista and two predicate results");
     for (index, name) in [(1, "omnia"), (2, "quilibet")] {
         assert!(
-            matches!(
-                unit.types.get(tys[index]),
-                Type::Primitive(Primitive::Bivalens)
-            ),
+            matches!(unit.types.get(tys[index]), Type::Primitive(Primitive::Bool)),
             "{name} must return bivalens, got {:?}",
             unit.types.get(tys[index])
         );
@@ -52,6 +49,6 @@ fn find_returns_the_option_of_the_element_type() {
     };
     assert!(matches!(
         unit.types.get(*inner),
-        Type::Primitive(Primitive::Numerus)
+        Type::Primitive(Primitive::Int)
     ));
 }

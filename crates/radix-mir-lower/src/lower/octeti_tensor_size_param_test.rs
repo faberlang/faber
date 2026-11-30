@@ -24,9 +24,9 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let mut types = TypeTable::new();
-        types.ensure_array(types.primitive(Primitive::Numerus));
-        let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-        let octeti = types.primitive(Primitive::Octeti);
+        types.ensure_array(types.primitive(Primitive::Int));
+        let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+        let octeti = types.primitive(Primitive::Bytes);
         let param = types.intern_index(IndexExpr::Param(SIZE_NAME));
         let shape = types.intern_index(IndexExpr::Tuple(vec![param]));
         let target = types.tensor_with_shape(f32_ty, shape);
@@ -198,8 +198,8 @@ fn list_source_expression_site_keeps_the_symbolic_shape_terms_despite_a_witness(
 #[test]
 fn runtime_extent_axis_lowers_the_runtime_shape_operand_on_the_list_source_path() {
     let mut types = TypeTable::new();
-    types.ensure_array(types.primitive(Primitive::Numerus));
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    types.ensure_array(types.primitive(Primitive::Int));
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let axis = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
         parameter: 0,
         axis: 0,

@@ -672,7 +672,7 @@ fn bind_unverified_selective_members(
     // verified (same leniency as a namespace import of an unresolved
     // library). Bind `ignotum` so use sites stay checkable instead of
     // poisoning every later expression with unknown_identifier.
-    let ignotum = types.primitive(Primitive::Ignotum);
+    let ignotum = types.primitive(Primitive::Unknown);
     for member in members {
         let binding = member.alias.as_ref().unwrap_or(&member.name);
         let Some(def_id) = resolver.lookup(binding.name) else {

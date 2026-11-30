@@ -787,7 +787,7 @@ fn package_mir_norma_fs_read_file_string_body_converts_to_text() {
         |lowered| {
             let program = lowered.validated.program();
             let types = lowered.validated.validation().types.as_table();
-            let text = types.primitive(Primitive::Textus);
+            let text = types.primitive(Primitive::String);
 
             let read_file = program
                 .functions

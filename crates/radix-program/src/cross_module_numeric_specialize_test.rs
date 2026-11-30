@@ -148,8 +148,8 @@ fn package_mir_materializes_cross_module_float_generic_instances_and_remaps_iden
                 })
                 .collect();
 
-            let f32_ty = Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32);
-            let f64_ty = Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64);
+            let f32_ty = Type::SizedNumeric(Primitive::Float, NumericWidth::F32);
+            let f64_ty = Type::SizedNumeric(Primitive::Float, NumericWidth::F64);
 
             assert!(
                 functions.iter().any(|(n, p, r)| {

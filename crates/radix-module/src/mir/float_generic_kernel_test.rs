@@ -28,7 +28,7 @@ fn has_float_width_param(func: &MirFunction, types: &radix_types::TypeTable, wid
     func.params.iter().any(|param| {
         matches!(
             types.get(param.ty.semantic_id()),
-            Type::SizedNumeric(Primitive::Fractus, found) if *found == width
+            Type::SizedNumeric(Primitive::Float, found) if *found == width
         )
     })
 }

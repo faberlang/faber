@@ -210,7 +210,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
 
     fn is_byte_buffer(&self, ty: TypeId) -> bool {
         match self.types.get(ty) {
-            Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => true,
+            Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => true,
             Type::Array(elem)
             | Type::BoundedArray { element: elem, .. }
             | Type::RangedArray { element: elem, .. } => {
@@ -248,7 +248,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
     fn wrap_output_bytes(&self, bytes: Vec<u8>, dst_ty: TypeId) -> Value {
         if matches!(
             self.types.get(dst_ty),
-            Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. }
+            Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. }
         ) {
             Value::Octeti(bytes)
         } else {
@@ -309,7 +309,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             current = *inner;
         }
         match self.types.get(current).clone() {
-            Type::BoundedOcteti { capacity } => {
+            Type::BoundedBytes { capacity } => {
                 let radix_types::IndexExpr::Literal(cap) = self.types.get_index(capacity) else {
                     return Err(RunnerError::internal(
                         span,

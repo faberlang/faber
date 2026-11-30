@@ -138,8 +138,8 @@ impl FunctionLower<'_, '_> {
         }
         if !matches!(
             resolve(self.state.input.types, *source_element),
-            Type::Primitive(Primitive::Fractus)
-                | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32 | NumericWidth::F64)
+            Type::Primitive(Primitive::Float)
+                | Type::SizedNumeric(Primitive::Float, NumericWidth::F32 | NumericWidth::F64)
         ) {
             return Err(Decline::new("tensor sum axis source element"));
         }

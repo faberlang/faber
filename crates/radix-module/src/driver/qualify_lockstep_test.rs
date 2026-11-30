@@ -27,7 +27,7 @@ fn analyzed(target: Target) -> AnalyzedModule {
         AnalyzeRequest::default(),
     )
     .expect("the plain module analyzes");
-    let integer = unit.types.primitive(Primitive::Numerus);
+    let integer = unit.types.primitive(Primitive::Int);
     let dim = unit.types.intern_index(IndexExpr::Literal(4));
     let shape = unit.types.intern_index(IndexExpr::Tuple(vec![dim]));
     let tensor = unit.types.intern(Type::Tensor(integer, shape));
@@ -389,7 +389,7 @@ fn cobol_range_lockstep_refuses_unsupported_results_identity_and_metadata() {
             panic!("reduction")
         };
         if refusal == "identity" {
-            let integer = unit.types.primitive(Primitive::Numerus);
+            let integer = unit.types.primitive(Primitive::Int);
             *identity = Some(Box::new(HirExpression {
                 id: HirId(901),
                 kind: HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0)),
@@ -444,7 +444,7 @@ fn cobol_range_lockstep_refuses_unsupported_results_identity_and_metadata() {
 fn cobol_optional_lockstep_extrema_require_trapping_integer_payloads() {
     let source = "main { print reduce via max exclusive 2 and exclusive 2 let i and j { return i + j } }";
     for (name, payload_type, supported) in [
-        ("trapping", Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32), true),
+        ("trapping", Type::SizedNumeric(Primitive::Int, NumericWidth::I32), true),
         ("modular", Type::ModularWord(NumericWidth::U8), false),
         ("saturating", Type::SaturatingWord(NumericWidth::U8), false),
     ] {

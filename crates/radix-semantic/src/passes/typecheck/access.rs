@@ -115,12 +115,12 @@ impl TypeChecker<'_> {
                 } else if self.fn_scope.size_params.defs().contains(def_id) {
                     // Lexical size parameters denote extents, not writable storage.
                     self.immutable_assignment("assignment_to_size_param", target.span);
-                    self.types.primitive(Primitive::Numerus)
+                    self.types.primitive(Primitive::Int)
                 } else if let Some(symbol) = self.resolver.get_symbol(*def_id) {
                     // Resolver-owned size parameters are read-only as well.
                     if symbol.kind == crate::SymbolKind::IndexParam {
                         self.immutable_assignment("assignment_to_size_param", target.span);
-                        self.types.primitive(Primitive::Numerus)
+                        self.types.primitive(Primitive::Int)
                     // Resolver-registered symbols may carry their own declared type.
                     } else if let Some(ty) = symbol.ty {
                         self.insert_binding(*def_id, ty);
@@ -317,8 +317,8 @@ impl TypeChecker<'_> {
         // Range reads instead return a text substring for both receiver families.
         if matches!(
             resolved_kind,
-            Type::Primitive(Primitive::Textus | Primitive::Ascii)
-                | Type::BoundedTextus { .. }
+            Type::Primitive(Primitive::String | Primitive::Ascii)
+                | Type::BoundedString { .. }
                 | Type::BoundedAscii { .. }
         ) {
             let valid_index = self.is_text_index_type(idx_ty);
@@ -326,9 +326,9 @@ impl TypeChecker<'_> {
                 self.invalid_operand_types(ISSUE_TEXT_INDEX_MUST_BE_NUMBER_OR_RANGE, index_span);
             }
             if self.is_range_index(idx_ty) {
-                return self.types.primitive(Primitive::Textus);
+                return self.types.primitive(Primitive::String);
             }
-            if valid_index && matches!(&resolved_kind, Type::Primitive(Primitive::Textus)) {
+            if valid_index && matches!(&resolved_kind, Type::Primitive(Primitive::String)) {
                 // Potentially expensive unbounded scalar access is a warning,
                 // not a refusal: keep its result type available to later checks.
                 self.errors.push(
@@ -355,13 +355,13 @@ impl TypeChecker<'_> {
         // scalar return; spare `len..N` is not a readable index.
         if matches!(
             resolved_kind,
-            Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. }
+            Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. }
         ) {
             if !self.is_text_index_type(idx_ty) {
                 self.invalid_operand_types(ISSUE_BYTES_INDEX_MUST_BE_NUMBER_OR_RANGE, index_span);
             }
             if self.is_range_index(idx_ty) {
-                return self.types.primitive(Primitive::Octeti);
+                return self.types.primitive(Primitive::Bytes);
             }
             return self.byte_element_type();
         }
@@ -436,9 +436,9 @@ impl TypeChecker<'_> {
                 }
                 return self.error_type;
             }
-            Type::Union(_) => Some((Some(self.types.primitive(Primitive::Ignotum)), None, None)),
-            Type::Primitive(Primitive::Ignotum) => {
-                Some((Some(self.types.primitive(Primitive::Ignotum)), None, None))
+            Type::Union(_) => Some((Some(self.types.primitive(Primitive::Unknown)), None, None)),
+            Type::Primitive(Primitive::Unknown) => {
+                Some((Some(self.types.primitive(Primitive::Unknown)), None, None))
             }
             Type::Infer(_) => Some((Some(self.fresh_infer()), None, None)),
             _ => None,
@@ -469,7 +469,7 @@ impl TypeChecker<'_> {
         }
 
         match self.types.get(self.resolve_inferred_type(idx_ty)).clone() {
-            Type::Intervallum(bound, _) => self.is_integer(bound),
+            Type::Range(bound, _) => self.is_integer(bound),
             Type::Union(types) => types.into_iter().all(|ty| self.is_integer(ty)),
             _ => false,
         }
@@ -480,7 +480,7 @@ impl TypeChecker<'_> {
     fn is_range_index(&mut self, idx_ty: TypeId) -> bool {
         matches!(
             self.types.get(self.resolve_inferred_type(idx_ty)),
-            Type::Intervallum(..)
+            Type::Range(..)
         )
     }
     /// Validate a tensor bracket index and return the element type `T`.
@@ -691,7 +691,7 @@ impl TypeChecker<'_> {
     fn nuntius_field_type(&self, receiver_ty: TypeId, name: Symbol) -> Option<TypeId> {
         let resolved = self.resolve_inferred_type(receiver_ty);
         let message_carrier = match self.types.get(resolved) {
-            Type::Primitive(Primitive::Textus | Primitive::Ignotum) => true,
+            Type::Primitive(Primitive::String | Primitive::Unknown) => true,
             Type::Enum(def) => self.is_builtin_fault_family(*def),
             _ => false,
         };
@@ -704,7 +704,7 @@ impl TypeChecker<'_> {
         {
             return None;
         }
-        Some(self.types.primitive(Primitive::Textus))
+        Some(self.types.primitive(Primitive::String))
     }
 
     /// Whether `def` is one of the implicit-prelude built-in fault unions.
@@ -757,8 +757,8 @@ impl TypeChecker<'_> {
                 == Some(radix_intrinsics::IntrinsicId::Length);
         let sequence_receiver = matches!(
             receiver,
-            Type::Primitive(Primitive::Textus | Primitive::Ascii)
-                | Type::BoundedTextus { .. }
+            Type::Primitive(Primitive::String | Primitive::Ascii)
+                | Type::BoundedString { .. }
                 | Type::BoundedAscii { .. }
                 | Type::Array(_)
                 | Type::BoundedArray { .. }
@@ -1211,9 +1211,9 @@ impl TypeChecker<'_> {
             radix_hir::HirOptionalChainKind::Member(name) => {
                 if matches!(
                     self.types.get(self.resolve_inferred_type(inner_ty)),
-                    Type::Primitive(Primitive::Nihil)
+                    Type::Primitive(Primitive::None)
                 ) {
-                    self.types.primitive(Primitive::Ignotum)
+                    self.types.primitive(Primitive::Unknown)
                 } else {
                     self.check_field_from_type(inner_ty, *name, object.span)
                 }
@@ -1635,10 +1635,10 @@ impl TypeChecker<'_> {
         if !self.trusted_imports.is_empty()
             && matches!(
                 self.types.get(self.resolve_inferred_type(obj_ty)),
-                Type::Primitive(Primitive::Ignotum)
+                Type::Primitive(Primitive::Unknown)
             )
         {
-            return self.types.primitive(Primitive::Ignotum);
+            return self.types.primitive(Primitive::Unknown);
         }
         if self
             .tensor_edge_policies
@@ -1738,9 +1738,9 @@ impl TypeChecker<'_> {
         match self.types.get(self.resolve_inferred_type(object_ty)) {
             Type::Applied(_, args) => args.first().and_then(|arg| match arg {
                 radix_types::AppliedArg::Type(id) => Some(*id),
-                radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
+                radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => None,
             }),
-            Type::Struct(_) => Some(self.types.primitive(Primitive::Valor)),
+            Type::Struct(_) => Some(self.types.primitive(Primitive::Value)),
             _ => None,
         }
     }
@@ -1752,7 +1752,7 @@ impl TypeChecker<'_> {
         if self.body.posture.is_nucleum_entry() {
             self.width_type(radix_types::NumericWidth::I32)
         } else {
-            self.types.primitive(Primitive::Numerus)
+            self.types.primitive(Primitive::Int)
         }
     }
 
@@ -1824,7 +1824,7 @@ impl TypeChecker<'_> {
                     return self.types.intern(Type::Interface(def_id));
                 }
                 crate::SymbolKind::Module => {
-                    return self.types.primitive(Primitive::Ignotum);
+                    return self.types.primitive(Primitive::Unknown);
                 }
                 // Reading an extent does not grant write access; assignment
                 // rejects the same resolver kind in `check_lvalue`.
@@ -1833,7 +1833,7 @@ impl TypeChecker<'_> {
             }
 
             if self.import_receivers.contains(&def_id) {
-                return self.types.primitive(Primitive::Ignotum);
+                return self.types.primitive(Primitive::Unknown);
             }
 
             // Resolver-stored types remain available when no lexical binding shadows them.
@@ -1842,7 +1842,7 @@ impl TypeChecker<'_> {
                 return ty;
             }
         } else if self.import_receivers.contains(&def_id) {
-            return self.types.primitive(Primitive::Ignotum);
+            return self.types.primitive(Primitive::Unknown);
         }
 
         // Function-local size parameters can lack resolver symbols, so the
@@ -1885,7 +1885,7 @@ fn applied_argument_bindings(
             radix_types::AppliedArg::Size(witness) => {
                 shape_vars.insert(*param, *witness);
             }
-            radix_types::AppliedArg::Via(policy) => {
+            radix_types::AppliedArg::Policy(policy) => {
                 policy_vars.insert(*param, *policy);
             }
         }

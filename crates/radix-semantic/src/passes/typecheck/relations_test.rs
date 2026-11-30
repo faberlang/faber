@@ -172,7 +172,7 @@ fn shape_interface(circulus_implements: bool) -> crate::file_interface::FileInte
             params: Vec::new(),
             fields: vec![InterfaceStructField {
                 name: "radius".to_owned(),
-                ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
                 optional: false,
                 required: true,
                 default: None,

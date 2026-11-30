@@ -86,11 +86,11 @@ impl Emitter<'_> {
                 self.need_class(Ty::List(Elem::Match));
             }
             MirCollectionOp::RegexSplit
-                if entry.return_kind == IntrinsicReturnKind::TextusArray =>
+                if entry.return_kind == IntrinsicReturnKind::StringArray =>
             {
                 self.need_class(Ty::List(Elem::Text));
             }
-            MirCollectionOp::RegexReplace if entry.return_kind == IntrinsicReturnKind::Textus => {}
+            MirCollectionOp::RegexReplace if entry.return_kind == IntrinsicReturnKind::String => {}
             _ => return Err(not_yet("regex method return type")),
         }
         self.support.need(Helper::Regex);
@@ -224,7 +224,7 @@ impl Emitter<'_> {
             ),
             _ => return Err(not_yet("regex match accessor signature")),
         };
-        let value = if matches!(entry.return_kind, IntrinsicReturnKind::OptionTextus) {
+        let value = if matches!(entry.return_kind, IntrinsicReturnKind::OptionString) {
             Value::Opt(Inner::Text)
         } else if matches!(op, MirCollectionOp::MatchStart | MirCollectionOp::MatchEnd) {
             Value::Int

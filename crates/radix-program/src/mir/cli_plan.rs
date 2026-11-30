@@ -1809,7 +1809,7 @@ pub(super) fn import_semantic_type_with_nominal(
             let capacity = import_index_expr_with_nominal(source, target, capacity, nominal);
             target.bounded_stack(element, capacity)
         }
-        Type::BoundedTextus { capacity } => {
+        Type::BoundedString { capacity } => {
             let capacity = import_index_expr_with_nominal(source, target, capacity, nominal);
             target.bounded_textus(capacity)
         }
@@ -1817,7 +1817,7 @@ pub(super) fn import_semantic_type_with_nominal(
             let capacity = import_index_expr_with_nominal(source, target, capacity, nominal);
             target.bounded_ascii(capacity)
         }
-        Type::BoundedOcteti { capacity } => {
+        Type::BoundedBytes { capacity } => {
             let capacity = import_index_expr_with_nominal(source, target, capacity, nominal);
             target.bounded_octeti(capacity)
         }
@@ -1862,11 +1862,11 @@ pub(super) fn import_semantic_type_with_nominal(
             let inner = import_semantic_type_with_nominal(source, target, inner, imported, nominal);
             target.set(inner)
         }
-        Type::Promissum(inner) => {
+        Type::Promise(inner) => {
             let inner = import_semantic_type_with_nominal(source, target, inner, imported, nominal);
             target.promissum(inner)
         }
-        Type::PromissumFailable(success, alternate) => {
+        Type::PromiseFailable(success, alternate) => {
             let success =
                 import_semantic_type_with_nominal(source, target, success, imported, nominal);
             let alternate =
@@ -1906,7 +1906,7 @@ pub(super) fn import_semantic_type_with_nominal(
             let shape = import_index_expr_with_nominal(source, target, shape, nominal);
             target.matrix_with_shape(inner, shape)
         }
-        Type::Sparsa(inner, shape) => {
+        Type::Sparse(inner, shape) => {
             let inner = import_semantic_type_with_nominal(source, target, inner, imported, nominal);
             let shape = import_index_expr_with_nominal(source, target, shape, nominal);
             target.sparsa_with_shape(inner, shape)
@@ -1915,7 +1915,7 @@ pub(super) fn import_semantic_type_with_nominal(
             let inner = import_semantic_type_with_nominal(source, target, inner, imported, nominal);
             target.atomic(inner)
         }
-        Type::Intervallum(inner, _) => {
+        Type::Range(inner, _) => {
             let inner = import_semantic_type_with_nominal(source, target, inner, imported, nominal);
             target.intervallum(inner)
         }
@@ -1961,7 +1961,7 @@ pub(super) fn import_semantic_type_with_nominal(
             hi,
             hi_inclusive,
         }),
-        Type::SizedInstans(precision) => target.sized_instans(precision),
+        Type::SizedInstant(precision) => target.sized_instans(precision),
         Type::Option(inner) => {
             let inner = import_semantic_type_with_nominal(source, target, inner, imported, nominal);
             target.option(inner)
@@ -1998,7 +1998,9 @@ pub(super) fn import_semantic_type_with_nominal(
                     radix_types::AppliedArg::Size(id) => radix_types::AppliedArg::Size(
                         import_index_expr_with_nominal(source, target, id, nominal),
                     ),
-                    radix_types::AppliedArg::Via(policy) => radix_types::AppliedArg::Via(policy),
+                    radix_types::AppliedArg::Policy(policy) => {
+                        radix_types::AppliedArg::Policy(policy)
+                    }
                 })
                 .collect();
             target.intern(Type::Applied(base, args))

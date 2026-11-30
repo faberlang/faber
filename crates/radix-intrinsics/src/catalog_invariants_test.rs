@@ -23,21 +23,18 @@ use radix_types::{
 
 #[test]
 fn char_classification_receiver_is_isolated_and_methods_are_zero_arity_booleans() {
-    let char_type = Type::Primitive(Primitive::Littera);
-    assert_eq!(
-        receivers_for_type(&char_type),
-        &[IntrinsicReceiver::Littera]
-    );
+    let char_type = Type::Primitive(Primitive::Char);
+    assert_eq!(receivers_for_type(&char_type), &[IntrinsicReceiver::Char]);
     assert_ne!(
         receivers_for_type(&Type::Primitive(Primitive::Ascii)),
-        &[IntrinsicReceiver::Littera]
+        &[IntrinsicReceiver::Char]
     );
     for name in [
         "digit", "letter", "space", "upper", "lower", "control", "ascii",
     ] {
-        let entry = lookup_method(IntrinsicReceiver::Littera, name, 0).expect(name);
+        let entry = lookup_method(IntrinsicReceiver::Char, name, 0).expect(name);
         assert_eq!(entry.return_kind, super::IntrinsicReturnKind::Bool);
-        assert!(lookup_method(IntrinsicReceiver::Littera, name, 1).is_none());
+        assert!(lookup_method(IntrinsicReceiver::Char, name, 1).is_none());
         assert!(lookup_method(IntrinsicReceiver::Ascii, name, 0).is_none());
     }
 }
@@ -63,23 +60,23 @@ fn registry_rows_are_unique_per_receiver_name_generic_arity_and_value_arity() {
 #[test]
 fn macro_rows_keep_default_policy_unless_named() {
     let special: HashSet<(IntrinsicReceiver, &str, usize)> = [
-        (IntrinsicReceiver::Lista, "apud", 1),
+        (IntrinsicReceiver::List, "apud", 1),
         // need: the list trims report on `⇥`, so they deviate from
         // the `intrinsic!` default policy exactly as the `at` read does.
-        (IntrinsicReceiver::Lista, "prima", 1),
-        (IntrinsicReceiver::Lista, "ultima", 1),
-        (IntrinsicReceiver::Lista, "omissa", 1),
-        (IntrinsicReceiver::Lista, "sectio", 2),
+        (IntrinsicReceiver::List, "prima", 1),
+        (IntrinsicReceiver::List, "ultima", 1),
+        (IntrinsicReceiver::List, "omissa", 1),
+        (IntrinsicReceiver::List, "sectio", 2),
         // `lista<b8>.sectio<magnitudo N>(off)` requires its static size and
         // reports a bounds failure on `⇥`.
-        (IntrinsicReceiver::Lista, "sectio", 1),
-        (IntrinsicReceiver::Tabula, "apud", 1),
-        (IntrinsicReceiver::Textus, "apud", 1),
+        (IntrinsicReceiver::List, "sectio", 1),
+        (IntrinsicReceiver::Map, "apud", 1),
+        (IntrinsicReceiver::String, "apud", 1),
         // Issue #2453: Fractus rounding methods report NaN, ±∞, and out-of-i64-range on `⇥ textus`.
-        (IntrinsicReceiver::Fractus, "floor", 0),
-        (IntrinsicReceiver::Fractus, "round", 0),
-        (IntrinsicReceiver::Fractus, "ceiling", 0),
-        (IntrinsicReceiver::Fractus, "truncate", 0),
+        (IntrinsicReceiver::Float, "floor", 0),
+        (IntrinsicReceiver::Float, "round", 0),
+        (IntrinsicReceiver::Float, "ceiling", 0),
+        (IntrinsicReceiver::Float, "truncate", 0),
         (IntrinsicReceiver::Tensor, "accipe", 1),
         (IntrinsicReceiver::Tensor, "sectio", 2),
         (IntrinsicReceiver::Tensor, "sectio", 3),
@@ -120,17 +117,17 @@ fn macro_rows_keep_default_policy_unless_named() {
 fn empty_generic_rows_reject_angle_brackets_and_declared_rows_are_explicit() {
     let formata = lookup_method(IntrinsicReceiver::Tensor, "formata", 0).expect("formata");
     assert_eq!(formata.generic_arity(), 1);
-    assert_eq!(formata.generic[0].sort, GenericParamSort::Typus);
+    assert_eq!(formata.generic[0].sort, GenericParamSort::Type);
     let limes = lookup_method(IntrinsicReceiver::Tensor, "limes", 0).expect("limes");
     assert_eq!(limes.generic_arity(), 1);
-    assert_eq!(limes.generic[0].sort, GenericParamSort::Typus);
+    assert_eq!(limes.generic[0].sort, GenericParamSort::Type);
     for entry in INTRINSICS {
         if matches!(
             entry.faber_name,
             "formata" | "rope" | "rope_half" | "softmax" | "limes"
         ) || matches!(
             (entry.receiver, entry.faber_name, entry.arg_count),
-            (IntrinsicReceiver::Lista, "sectio", 1)
+            (IntrinsicReceiver::List, "sectio", 1)
         ) {
             continue;
         }
@@ -168,29 +165,29 @@ fn namespace_catalog_rows_are_unique_and_generic() {
 
 #[test]
 fn lookup_resolves_registered_rows() {
-    assert!(lookup_method(IntrinsicReceiver::Tabula, "claves", 0).is_some());
+    assert!(lookup_method(IntrinsicReceiver::Map, "claves", 0).is_some());
     assert!(lookup_method(IntrinsicReceiver::Regex, "consentit", 1).is_some());
     assert!(lookup_method(IntrinsicReceiver::Regex, "inventa", 1).is_some());
     assert!(lookup_method(IntrinsicReceiver::Match, "inventum", 0).is_some());
     assert!(lookup_method(IntrinsicReceiver::Match, "coetus", 1).is_some());
     assert!(
-        lookup_method(IntrinsicReceiver::Tabula, "claves", 1).is_none(),
+        lookup_method(IntrinsicReceiver::Map, "claves", 1).is_none(),
         "arity must be exact"
     );
-    assert!(lookup_method(IntrinsicReceiver::Lista, "nonexistent", 0).is_none());
+    assert!(lookup_method(IntrinsicReceiver::List, "nonexistent", 0).is_none());
 }
 
 #[test]
 fn lookup_generic_arity_distinguishes_empty_rows() {
-    assert!(lookup_method_generic(IntrinsicReceiver::Lista, "longitudo", 0, 0).is_some());
+    assert!(lookup_method_generic(IntrinsicReceiver::List, "longitudo", 0, 0).is_some());
     assert!(
-        lookup_method_generic(IntrinsicReceiver::Lista, "longitudo", 1, 0).is_none(),
+        lookup_method_generic(IntrinsicReceiver::List, "longitudo", 1, 0).is_none(),
         "empty-generic rows do not match a nonempty generic arity"
     );
     let rope =
         lookup_method_generic(IntrinsicReceiver::Tensor, "rope", 2, 2).expect("generic rope row");
-    assert_eq!(rope.generic[0].sort, GenericParamSort::Magnitudo);
-    assert_eq!(rope.generic[1].sort, GenericParamSort::Via);
+    assert_eq!(rope.generic[0].sort, GenericParamSort::Size);
+    assert_eq!(rope.generic[1].sort, GenericParamSort::Policy);
     assert!(lookup_method_generic(IntrinsicReceiver::Tensor, "rope", 1, 2).is_none());
 }
 
@@ -198,7 +195,7 @@ fn lookup_generic_arity_distinguishes_empty_rows() {
 fn rope_half_row_is_generic_over_dim() {
     let rope = lookup_method_generic(IntrinsicReceiver::Tensor, "rope_half", 1, 2)
         .expect("generic rope_half row");
-    assert_eq!(rope.generic[0].sort, GenericParamSort::Magnitudo);
+    assert_eq!(rope.generic[0].sort, GenericParamSort::Size);
     assert!(lookup_method_generic(IntrinsicReceiver::Tensor, "rope_half", 0, 2).is_none());
 }
 
@@ -227,9 +224,9 @@ fn catalog_generic_param_sorts_are_declaration_data() {
     const DIM: &[CatalogGenericParam] = &[CatalogGenericParam::magnitudo("dim")];
     let typus = CatalogGenericParam::typus("T");
     let magnitudo = CatalogGenericParam::magnitudo("dim");
-    assert_eq!(typus.sort, GenericParamSort::Typus);
-    assert_eq!(magnitudo.sort, GenericParamSort::Magnitudo);
-    let empty_row = lookup_method(IntrinsicReceiver::Lista, "longitudo", 0).expect("longitudo");
+    assert_eq!(typus.sort, GenericParamSort::Type);
+    assert_eq!(magnitudo.sort, GenericParamSort::Size);
+    let empty_row = lookup_method(IntrinsicReceiver::List, "longitudo", 0).expect("longitudo");
     let declared = MethodIntrinsic {
         generic: DIM,
         ..*empty_row
@@ -256,15 +253,15 @@ fn catalog_generic_param_sorts_are_declaration_data() {
 #[test]
 fn cumulata_is_a_lista_scan_row() {
     let entry =
-        lookup_method(IntrinsicReceiver::Lista, "cumulata", 2).expect("lista cumulata scan row");
+        lookup_method(IntrinsicReceiver::List, "cumulata", 2).expect("lista cumulata scan row");
     assert_eq!(
         entry.params,
         &[IntrinsicParamKind::Reducer, IntrinsicParamKind::Accumulator]
     );
     assert_eq!(entry.return_kind, IntrinsicReturnKind::ReducerArray);
-    assert_eq!(entry.mir_kind, IntrinsicMirKind::HigherOrderCumulata);
+    assert_eq!(entry.mir_kind, IntrinsicMirKind::HigherOrderScan);
     let mut types = radix_types::TypeTable::new();
-    let element = types.intern(Type::Primitive(Primitive::Numerus));
+    let element = types.intern(Type::Primitive(Primitive::Int));
     let lista = Type::Array(element);
     assert_eq!(
         lookup_method_for_type(&lista, "cumulata", 2).map(|row| row.faber_name),
@@ -276,7 +273,7 @@ fn cumulata_is_a_lista_scan_row() {
 #[test]
 fn radix_cubica_rows_resolve() {
     let scalar =
-        lookup_method(IntrinsicReceiver::Fractus, "cbrt", 0).expect("fractus radix_cubica row");
+        lookup_method(IntrinsicReceiver::Float, "cbrt", 0).expect("fractus radix_cubica row");
     assert_eq!(scalar.return_kind, IntrinsicReturnKind::SameAsReceiver);
     assert!(scalar.params.is_empty() && scalar.generic.is_empty());
     assert_eq!(
@@ -294,14 +291,14 @@ fn radix_cubica_rows_resolve() {
     );
 
     assert!(
-        lookup_method(IntrinsicReceiver::Fractus, "cbrt", 1).is_none(),
+        lookup_method(IntrinsicReceiver::Float, "cbrt", 1).is_none(),
         "radix_cubica takes no arguments"
     );
 }
 
 #[test]
 fn byte_slice_view_classification_is_not_a_copy_or_atomic_operation() {
-    let slice = lookup_method(IntrinsicReceiver::Lista, "sectio", 2).expect("list slice");
+    let slice = lookup_method(IntrinsicReceiver::List, "sectio", 2).expect("list slice");
     let view = MethodIntrinsic {
         mir_kind: IntrinsicMirKind::ByteSliceView,
         ..*slice
@@ -317,14 +314,14 @@ fn byte_slice_view_classification_is_not_a_copy_or_atomic_operation() {
     assert!(slice.admits_via_word("arbitrary"));
     // The view is a distinct, generically sized row, not the two-argument copy.
     let view =
-        lookup_method_generic(IntrinsicReceiver::Lista, "sectio", 1, 1).expect("byte slice view");
+        lookup_method_generic(IntrinsicReceiver::List, "sectio", 1, 1).expect("byte slice view");
     assert_eq!(view.mir_kind, IntrinsicMirKind::ByteSliceView);
     assert!(view.valid_via_words.is_empty());
     assert!(view.admits_via_word("arbitrary"));
     assert!(view.failable);
-    assert_eq!(view.generic[0].sort, GenericParamSort::Magnitudo);
+    assert_eq!(view.generic[0].sort, GenericParamSort::Size);
     assert_eq!(view.missing_generic_issue, Some("slice_view_size_required"));
-    assert_eq!(view.params, &[IntrinsicParamKind::NumerusIndex]);
+    assert_eq!(view.params, &[IntrinsicParamKind::IntIndex]);
     assert_eq!(view.return_kind, IntrinsicReturnKind::SameAsReceiver);
     assert_eq!(view.excess_generic_issue, None);
     assert_eq!(view.value_arity_issue, None);
@@ -340,7 +337,7 @@ fn predicate_twins_are_boolean_lista_higher_order_rows() {
         ("omnia", IntrinsicMirKind::HigherOrderAll),
         ("quilibet", IntrinsicMirKind::HigherOrderAny),
     ] {
-        let entry = lookup_method(IntrinsicReceiver::Lista, name, 1)
+        let entry = lookup_method(IntrinsicReceiver::List, name, 1)
             .unwrap_or_else(|| panic!("lista {name} predicate row"));
         assert_eq!(entry.params, &[IntrinsicParamKind::Predicate]);
         assert_eq!(entry.return_kind, IntrinsicReturnKind::Bool);
@@ -351,7 +348,7 @@ fn predicate_twins_are_boolean_lista_higher_order_rows() {
     }
 
     let mut types = radix_types::TypeTable::new();
-    let element = types.intern(Type::Primitive(Primitive::Numerus));
+    let element = types.intern(Type::Primitive(Primitive::Int));
     let lista = Type::Array(element);
     assert_eq!(
         lookup_method_for_type(&lista, "omnia", 1).map(|row| row.faber_name),
@@ -365,7 +362,7 @@ fn predicate_twins_are_boolean_lista_higher_order_rows() {
 
 #[test]
 fn reperta_is_an_optional_predicate_search_row_beside_primus() {
-    let entry = lookup_method(IntrinsicReceiver::Lista, "reperta", 1).expect("lista reperta row");
+    let entry = lookup_method(IntrinsicReceiver::List, "reperta", 1).expect("lista reperta row");
     assert_eq!(entry.params, &[IntrinsicParamKind::Predicate]);
     assert_eq!(entry.return_kind, IntrinsicReturnKind::OptionInner);
     assert_eq!(entry.mir_kind, IntrinsicMirKind::HigherOrderFind);
@@ -373,23 +370,23 @@ fn reperta_is_an_optional_predicate_search_row_beside_primus() {
     assert_eq!(mir_collection_op(entry), None);
     assert_eq!(mir_atomic_op(entry), None);
     // One signature only: no zero-argument overload, and `primus` is untouched.
-    assert!(lookup_method(IntrinsicReceiver::Lista, "reperta", 0).is_none());
-    let primus = lookup_method(IntrinsicReceiver::Lista, "primus", 0).expect("primus row");
+    assert!(lookup_method(IntrinsicReceiver::List, "reperta", 0).is_none());
+    let primus = lookup_method(IntrinsicReceiver::List, "primus", 0).expect("primus row");
     assert_eq!(
         primus.mir_kind,
         IntrinsicMirKind::Collection(MirCollectionOp::First)
     );
     // The regex `inventa` row is its own row on its own receiver.
     assert!(lookup_method(IntrinsicReceiver::Regex, "reperta", 1).is_none());
-    assert!(lookup_method(IntrinsicReceiver::Lista, "inventa", 1).is_none());
+    assert!(lookup_method(IntrinsicReceiver::List, "inventa", 1).is_none());
     assert!(lookup_method(IntrinsicReceiver::Regex, "inventa", 1).is_some());
 }
 
 #[test]
 fn extende_is_a_vacuum_list_join_row_beside_appende() {
-    let entry = lookup_method(IntrinsicReceiver::Lista, "extende", 1).expect("lista extende row");
+    let entry = lookup_method(IntrinsicReceiver::List, "extende", 1).expect("lista extende row");
     assert_eq!(entry.params, &[IntrinsicParamKind::ElementArray]);
-    assert_eq!(entry.return_kind, IntrinsicReturnKind::Vacuum);
+    assert_eq!(entry.return_kind, IntrinsicReturnKind::Void);
     assert_eq!(entry.mir_kind, IntrinsicMirKind::ListExtend);
     // The join is lowered element by element in MIR: it is neither a single
     // collection op nor a higher-order closure row, and it mutates its receiver.
@@ -398,10 +395,10 @@ fn extende_is_a_vacuum_list_join_row_beside_appende() {
     assert!(!mir_is_higher_order_lista(entry));
     assert!(is_mutating_receiver(entry));
     // One signature, on lists only; `appende` (one element) is untouched.
-    assert!(lookup_method(IntrinsicReceiver::Lista, "extende", 0).is_none());
+    assert!(lookup_method(IntrinsicReceiver::List, "extende", 0).is_none());
     assert!(lookup_method(IntrinsicReceiver::Queue, "extende", 1).is_none());
-    assert!(lookup_method(IntrinsicReceiver::Copia, "extende", 1).is_none());
-    let appende = lookup_method(IntrinsicReceiver::Lista, "appende", 1).expect("appende row");
+    assert!(lookup_method(IntrinsicReceiver::Set, "extende", 1).is_none());
+    let appende = lookup_method(IntrinsicReceiver::List, "appende", 1).expect("appende row");
     assert_eq!(
         appende.mir_kind,
         IntrinsicMirKind::Collection(MirCollectionOp::Append)
@@ -411,16 +408,16 @@ fn extende_is_a_vacuum_list_join_row_beside_appende() {
 #[test]
 fn receivers_for_type_maps_semantic_families() {
     let mut types = radix_types::TypeTable::new();
-    let element = types.intern(Type::Primitive(Primitive::Numerus));
+    let element = types.intern(Type::Primitive(Primitive::Int));
     let lista = Type::Array(element);
-    assert_eq!(receivers_for_type(&lista), &[IntrinsicReceiver::Lista]);
+    assert_eq!(receivers_for_type(&lista), &[IntrinsicReceiver::List]);
     let capacity = types.intern_index(IndexExpr::Literal(8));
     let bounded = Type::BoundedArray { element, capacity };
-    assert_eq!(receivers_for_type(&bounded), &[IntrinsicReceiver::Lista]);
-    let bounded_textus = Type::BoundedTextus { capacity };
+    assert_eq!(receivers_for_type(&bounded), &[IntrinsicReceiver::List]);
+    let bounded_textus = Type::BoundedString { capacity };
     assert_eq!(
         receivers_for_type(&bounded_textus),
-        &[IntrinsicReceiver::Textus]
+        &[IntrinsicReceiver::String]
     );
     let bounded_ascii = Type::BoundedAscii { capacity };
     // ascii<N> shares the textus cord vocabulary, so the family list names
@@ -428,12 +425,12 @@ fn receivers_for_type_maps_semantic_families() {
     // lookup) must see `length` / `is_empty` on it.
     assert_eq!(
         receivers_for_type(&bounded_ascii),
-        &[IntrinsicReceiver::Ascii, IntrinsicReceiver::Textus]
+        &[IntrinsicReceiver::Ascii, IntrinsicReceiver::String]
     );
-    let bounded_octeti = Type::BoundedOcteti { capacity };
+    let bounded_octeti = Type::BoundedBytes { capacity };
     assert_eq!(
         receivers_for_type(&bounded_octeti),
-        &[IntrinsicReceiver::Lista]
+        &[IntrinsicReceiver::List]
     );
     assert_eq!(
         lookup_method_for_type(&bounded_ascii, "longitudo", 0)
@@ -447,10 +444,10 @@ fn receivers_for_type_maps_semantic_families() {
             .faber_name,
         "appende"
     );
-    let fractus = Type::Primitive(Primitive::Fractus);
+    let fractus = Type::Primitive(Primitive::Float);
     assert_eq!(
         receivers_for_type(&fractus),
-        &[IntrinsicReceiver::Fractus, IntrinsicReceiver::Numeric]
+        &[IntrinsicReceiver::Float, IntrinsicReceiver::Numeric]
     );
     let queue = Type::Queue(element);
     let stack = Type::Stack(element);
@@ -488,13 +485,13 @@ fn queue_and_stack_methods_share_core_collection_walkers() {
         ),
     ] {
         let push_entry = lookup_method(receiver, push, 1).expect("queue/stack push row");
-        assert_eq!(push_entry.return_kind, IntrinsicReturnKind::Vacuum);
+        assert_eq!(push_entry.return_kind, IntrinsicReturnKind::Void);
         assert_eq!(mir_collection_op(push_entry), Some(push_op));
         let pop_entry = lookup_method(receiver, pop, 0).expect("queue/stack pop row");
         assert_eq!(pop_entry.return_kind, IntrinsicReturnKind::OptionInner);
         assert_eq!(mir_collection_op(pop_entry), Some(pop_op));
         let length_entry = lookup_method(receiver, "longitudo", 0).expect("queue/stack length row");
-        assert_eq!(length_entry.return_kind, IntrinsicReturnKind::Numerus);
+        assert_eq!(length_entry.return_kind, IntrinsicReturnKind::Int);
         assert_eq!(
             mir_collection_op(length_entry),
             Some(MirCollectionOp::Length)
@@ -505,30 +502,30 @@ fn queue_and_stack_methods_share_core_collection_walkers() {
 #[test]
 fn marked_receiver_dispatch_peels_access_marker() {
     let mut types = radix_types::TypeTable::new();
-    let element = types.intern(Type::Primitive(Primitive::Numerus));
+    let element = types.intern(Type::Primitive(Primitive::Int));
     let lista = types.intern(Type::Array(element));
     let marked = types.reference(SemanticMutability::Mutable, lista);
 
     assert_eq!(
         receivers_for_type_id(marked, &types),
-        &[IntrinsicReceiver::Lista]
+        &[IntrinsicReceiver::List]
     );
     let entry = lookup_method_for_type_id(marked, &types, "longitudo", 0)
         .expect("marked lista receiver resolves read intrinsic");
-    assert_eq!(entry.receiver, IntrinsicReceiver::Lista);
+    assert_eq!(entry.receiver, IntrinsicReceiver::List);
 }
 
 #[test]
 fn nested_access_markers_are_consistent_for_special_dispatch() {
     let mut types = radix_types::TypeTable::new();
     let capacity = types.intern_index(IndexExpr::Literal(8));
-    let bounded_text = types.intern(Type::BoundedTextus { capacity });
+    let bounded_text = types.intern(Type::BoundedString { capacity });
     let inner = types.reference(SemanticMutability::Mutable, bounded_text);
     let nested = types.reference(SemanticMutability::Mutable, inner);
 
     let append = lookup_method_for_type_id(nested, &types, "appende", 1)
         .expect("bounded text fallback survives nested access markers");
-    assert_eq!(append.receiver, IntrinsicReceiver::Lista);
+    assert_eq!(append.receiver, IntrinsicReceiver::List);
 
     let modular = types.intern(Type::ModularWord(radix_types::NumericWidth::I8));
     let inner = types.reference(SemanticMutability::Mutable, modular);
@@ -538,10 +535,10 @@ fn nested_access_markers_are_consistent_for_special_dispatch() {
 
 #[test]
 fn lookup_for_type_prefers_fractus_rows_before_shared_numeric() {
-    let fractus = Type::Primitive(Primitive::Fractus);
+    let fractus = Type::Primitive(Primitive::Float);
     let entry =
         lookup_method_for_type(&fractus, "round", 0).expect("fractus rounding row resolves");
-    assert_eq!(entry.receiver, IntrinsicReceiver::Fractus);
+    assert_eq!(entry.receiver, IntrinsicReceiver::Float);
 }
 
 #[test]
@@ -560,7 +557,7 @@ fn mir_classification_accessors_partition_rows() {
             entry.faber_name
         );
     }
-    let summa = lookup_method(IntrinsicReceiver::Lista, "summa", 0).expect("lista summa row");
+    let summa = lookup_method(IntrinsicReceiver::List, "summa", 0).expect("lista summa row");
     assert_eq!(mir_collection_op(summa), Some(MirCollectionOp::Sum));
     let load = lookup_method(IntrinsicReceiver::Atomic, "load", 0).expect("atomic load row");
     assert_eq!(mir_atomic_op(load), Some(MirAtomicOp::Load));
@@ -568,23 +565,23 @@ fn mir_classification_accessors_partition_rows() {
 
 #[test]
 fn mutating_receiver_predicate_keys_on_catalog_rows() {
-    let appende = lookup_method(IntrinsicReceiver::Lista, "appende", 1).expect("lista appende");
+    let appende = lookup_method(IntrinsicReceiver::List, "appende", 1).expect("lista appende");
     assert!(
         is_mutating_receiver(appende),
         "Lista appende is the catalog mutating-receiver fact"
     );
     let longitudo =
-        lookup_method(IntrinsicReceiver::Lista, "longitudo", 0).expect("lista longitudo");
+        lookup_method(IntrinsicReceiver::List, "longitudo", 0).expect("lista longitudo");
     assert!(
         !is_mutating_receiver(longitudo),
         "Lista longitudo is a read"
     );
-    let addita = lookup_method(IntrinsicReceiver::Lista, "addita", 1).expect("lista addita");
+    let addita = lookup_method(IntrinsicReceiver::List, "addita", 1).expect("lista addita");
     assert!(
         !is_mutating_receiver(addita),
         "Lista addita returns a new list"
     );
-    let detrahe = lookup_method(IntrinsicReceiver::Lista, "detrahe", 0).expect("lista detrahe");
+    let detrahe = lookup_method(IntrinsicReceiver::List, "detrahe", 0).expect("lista detrahe");
     assert!(
         is_mutating_receiver(detrahe),
         "in-place pop mutates without a Vacuum return"
@@ -740,7 +737,7 @@ fn matrix_coordinate_three_reads_rows() {
     assert_eq!(apud.range_checked_arg, Some(0));
 
     let ponde = lookup_method(IntrinsicReceiver::Matrix, "ponde", 2).expect("Matrix ponde/2 row");
-    assert_eq!(ponde.return_kind, IntrinsicReturnKind::Vacuum);
+    assert_eq!(ponde.return_kind, IntrinsicReturnKind::Void);
     assert_eq!(mir_collection_op(ponde), Some(MirCollectionOp::TensorSet));
     assert!(ponde.failable);
     assert_eq!(ponde.range_checked_arg, Some(0));
@@ -980,7 +977,7 @@ fn synthetic_duplicates_return_none_and_first_match_keeps_catalog_position() {
     // The real catalogs cannot carry duplicate keys (uniqueness invariants
     // above), so the duplicate-key and first-match semantics are pinned on a
     // synthetic twin pair through the shared bucket helpers.
-    let template = *lookup_method(IntrinsicReceiver::Lista, "longitudo", 0).expect("template row");
+    let template = *lookup_method(IntrinsicReceiver::List, "longitudo", 0).expect("template row");
     let catalog: &[MethodIntrinsic] = &[
         MethodIntrinsic { ..template },
         MethodIntrinsic { ..template },
@@ -1019,7 +1016,7 @@ fn length_is_the_element_count_and_rank_and_norm_are_named_rows() {
         IntrinsicReceiver::Matrix,
     ] {
         let length = lookup_method(receiver, "longitudo", 0).expect("longitudo row");
-        assert!(matches!(length.return_kind, IntrinsicReturnKind::Numerus));
+        assert!(matches!(length.return_kind, IntrinsicReturnKind::Int));
     }
     let tensor_length = lookup_method(IntrinsicReceiver::Tensor, "longitudo", 0).expect("row");
     assert_eq!(
@@ -1029,7 +1026,7 @@ fn length_is_the_element_count_and_rank_and_norm_are_named_rows() {
 
     let rank = lookup_method(IntrinsicReceiver::Tensor, "rank", 0).expect("rank row");
     assert_eq!(mir_collection_op(rank), Some(MirCollectionOp::TensorRank));
-    assert!(matches!(rank.return_kind, IntrinsicReturnKind::Numerus));
+    assert!(matches!(rank.return_kind, IntrinsicReturnKind::Int));
 
     let norm = lookup_method(IntrinsicReceiver::Tensor, "norm", 0).expect("tensor norm row");
     assert_eq!(mir_collection_op(norm), Some(MirCollectionOp::TensorNorm));
@@ -1061,7 +1058,7 @@ fn tensor_slice_rows_are_failable_and_keep_the_tensor_slice_operation() {
 /// reporting on `⇥`.
 #[test]
 fn text_slice_row_is_infallible() {
-    let row = lookup_method(IntrinsicReceiver::Textus, "sectio", 2).expect("textus sectio");
+    let row = lookup_method(IntrinsicReceiver::String, "sectio", 2).expect("textus sectio");
     assert!(!row.failable);
     assert_eq!(mir_collection_op(row), Some(MirCollectionOp::Slice));
 }
@@ -1103,15 +1100,15 @@ fn set_inclusive_relations_use_math_stems() {
         ("subseteq", MirCollectionOp::IsSubset),
         ("supseteq", MirCollectionOp::IsSuperset),
     ] {
-        let entry = lookup_method(IntrinsicReceiver::Copia, name, 1).expect("set relation");
+        let entry = lookup_method(IntrinsicReceiver::Set, name, 1).expect("set relation");
         assert_eq!(entry.params, &[IntrinsicParamKind::SetInner]);
         assert_eq!(entry.return_kind, IntrinsicReturnKind::Bool);
         assert_eq!(entry.mir_kind, IntrinsicMirKind::Collection(op));
-        assert!(lookup_method(IntrinsicReceiver::Lista, name, 1).is_none());
-        assert!(lookup_method(IntrinsicReceiver::Copia, name, 0).is_none());
+        assert!(lookup_method(IntrinsicReceiver::List, name, 1).is_none());
+        assert!(lookup_method(IntrinsicReceiver::Set, name, 0).is_none());
     }
-    assert!(lookup_method(IntrinsicReceiver::Copia, "subcopia", 1).is_none());
-    assert!(lookup_method(IntrinsicReceiver::Copia, "supercopia", 1).is_none());
+    assert!(lookup_method(IntrinsicReceiver::Set, "subcopia", 1).is_none());
+    assert!(lookup_method(IntrinsicReceiver::Set, "supercopia", 1).is_none());
 }
 
 #[test]
@@ -1131,10 +1128,7 @@ fn staged_attention_rows_are_not_available_to_source_lookup() {
         assert_eq!(
             &row.params[3..],
             if arity == 5 {
-                &[
-                    IntrinsicParamKind::NumerusIndex,
-                    IntrinsicParamKind::NumerusIndex,
-                ][..]
+                &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::IntIndex][..]
             } else {
                 &[]
             }
@@ -1169,7 +1163,7 @@ fn staged_indexed_gather_does_not_change_method_lookup() {
     assert_eq!(
         row.params,
         &[
-            IntrinsicParamKind::NumerusIndex,
+            IntrinsicParamKind::IntIndex,
             IntrinsicParamKind::TensorIntegerIds
         ]
     );
@@ -1189,7 +1183,7 @@ fn staged_indexed_scatter_does_not_change_method_lookup() {
     assert_eq!(
         row.params,
         &[
-            IntrinsicParamKind::NumerusIndex,
+            IntrinsicParamKind::IntIndex,
             IntrinsicParamKind::TensorIntegerIds,
             IntrinsicParamKind::TensorPeer,
         ]
@@ -1211,7 +1205,7 @@ fn staged_indexed_scatter_does_not_change_method_lookup() {
     for arity in 0..=4 {
         assert!(lookup_method(IntrinsicReceiver::Tensor, "scatter", arity).is_none());
     }
-    assert!(lookup_method(IntrinsicReceiver::Lista, "scatter", 3).is_none());
+    assert!(lookup_method(IntrinsicReceiver::List, "scatter", 3).is_none());
 }
 
 #[test]

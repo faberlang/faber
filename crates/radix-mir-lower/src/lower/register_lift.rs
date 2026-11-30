@@ -153,7 +153,7 @@ impl FunctionBuilder<'_> {
         match self.normalized_type(payload) {
             Type::Vector(..) => LiftOperand::Vector,
             Type::Matrix(..) => LiftOperand::Matrix,
-            Type::Primitive(Primitive::Numerus | Primitive::Fractus | Primitive::Bivalens) | Type::SizedNumeric(..) => {
+            Type::Primitive(Primitive::Int | Primitive::Float | Primitive::Bool) | Type::SizedNumeric(..) => {
                 LiftOperand::Scalar
             }
             _ => LiftOperand::Other,

@@ -497,16 +497,16 @@ impl<'a> ComparableParamCollector<'a> {
             | Type::Option(inner)
             | Type::Ref(_, inner)
             | Type::Alias(_, inner)
-            | Type::Promissum(inner)
+            | Type::Promise(inner)
             | Type::Cursor(inner)
             | Type::Tensor(inner, _)
             | Type::Vector(inner, _)
             | Type::Matrix(inner, _)
-            | Type::Sparsa(inner, _)
+            | Type::Sparse(inner, _)
             | Type::Atomic(inner)
             | Type::Complex(inner)
-            | Type::Intervallum(inner, _) => self.collect_ty(*inner),
-            Type::Ledger(a, b) | Type::PromissumFailable(a, b) | Type::AsyncCursor(a, b) => {
+            | Type::Range(inner, _) => self.collect_ty(*inner),
+            Type::Ledger(a, b) | Type::PromiseFailable(a, b) | Type::AsyncCursor(a, b) => {
                 self.collect_ty(*a);
                 self.collect_ty(*b);
             }
@@ -545,9 +545,9 @@ impl<'a> ComparableParamCollector<'a> {
             }
             Type::Primitive(_)
             | Type::TensorEdgePolicy(_)
-            | Type::BoundedTextus { .. }
+            | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
-            | Type::BoundedOcteti { .. }
+            | Type::BoundedBytes { .. }
             | Type::SizedNumeric(_, _)
             | Type::Bits(_)
             | Type::Words { .. }
@@ -558,7 +558,7 @@ impl<'a> ComparableParamCollector<'a> {
             | Type::WitnessRangedInt { .. }
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. }
-            | Type::SizedInstans(_)
+            | Type::SizedInstant(_)
             | Type::Struct(_)
             | Type::Enum(_)
             | Type::Interface(_)
@@ -661,7 +661,7 @@ impl<'a> ComparableParamCollector<'a> {
         let param_names: Vec<Symbol> = sig
             .type_params
             .iter()
-            .filter(|p| p.sort == radix_types::GenericParamSort::Typus)
+            .filter(|p| p.sort == radix_types::GenericParamSort::Type)
             .map(|p| p.name)
             .collect();
         let param_tys: Vec<(Option<Symbol>, TypeId)> = sig
@@ -830,7 +830,7 @@ fn infer_type_param_subst(
         | (Type::Stack(a), Type::Stack(b))
         | (Type::Option(a), Type::Option(b))
         | (Type::Set(a), Type::Set(b))
-        | (Type::Promissum(a), Type::Promissum(b))
+        | (Type::Promise(a), Type::Promise(b))
         | (Type::Cursor(a), Type::Cursor(b))
         | (Type::Atomic(a), Type::Atomic(b))
         | (Type::Complex(a), Type::Complex(b)) => {
@@ -838,7 +838,7 @@ fn infer_type_param_subst(
         }
         (Type::Map(ak, av), Type::Map(bk, bv))
         | (Type::Ledger(ak, av), Type::Ledger(bk, bv))
-        | (Type::PromissumFailable(ak, av), Type::PromissumFailable(bk, bv))
+        | (Type::PromiseFailable(ak, av), Type::PromiseFailable(bk, bv))
         | (Type::AsyncCursor(ak, av), Type::AsyncCursor(bk, bv)) => {
             infer_type_param_subst(types, *ak, *bk, subst);
             infer_type_param_subst(types, *av, *bv, subst);

@@ -257,7 +257,7 @@ pub fn validate_hir(hir: &HirModule, types: &TypeTable, interner: &Interner) -> 
             refuse(method.span, "parameter_shape");
         }
         if function.ret_ty.is_none_or(|ty| {
-            !scalar(types, ty) && !matches!(types.get(ty), Type::Primitive(Primitive::Vacuum))
+            !scalar(types, ty) && !matches!(types.get(ty), Type::Primitive(Primitive::Void))
         }) {
             refuse(method.span, "return_shape");
         }
@@ -321,8 +321,8 @@ impl HirVisitor for Constructions<'_> {
 /// and acyclic; this predicate does not detect cycles or establish an ABI representation.
 fn scalar(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
-        Type::Primitive(Primitive::Numerus | Primitive::Bivalens) => true,
-        Type::SizedNumeric(Primitive::Numerus, width)
+        Type::Primitive(Primitive::Int | Primitive::Bool) => true,
+        Type::SizedNumeric(Primitive::Int, width)
         | Type::ModularWord(width)
         | Type::SaturatingWord(width) => matches!(
             width,

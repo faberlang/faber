@@ -53,7 +53,7 @@ impl FunctionBuilder<'_> {
             _ => {}
         }
         if recovery.is_none()
-            && matches!(self.normalized_type(source_type_id), Type::Intervallum(..))
+            && matches!(self.normalized_type(source_type_id), Type::Range(..))
             && matches!(self.normalized_type(target), Type::Array(_) | Type::Tensor(_, _))
         {
             let source = self.lower_expr_value(source)?;
@@ -185,7 +185,7 @@ impl FunctionBuilder<'_> {
             let param_tys: Vec<MirType> = std::iter::once(conversion_source_ty)
                 .chain(shape.as_ref().map(|(_, ty)| *ty))
                 .collect();
-            let value_ty = MirType::semantic(self.types.primitive(Primitive::Valor));
+            let value_ty = MirType::semantic(self.types.primitive(Primitive::Value));
             let (helper, default_args) =
                 self.push_conversio_helper(&param_tys, target, params, ty, value_ty, &struct_defaults, expr.span)?;
             let args: Vec<MirOperand> = std::iter::once(source)
@@ -310,15 +310,15 @@ impl FunctionBuilder<'_> {
         let scalar = self.runtime_call_value(
             MirIntrinsic::TensorShapeSize(base),
             arguments,
-            MirType::semantic(self.types.primitive(Primitive::Fractus)),
+            MirType::semantic(self.types.primitive(Primitive::Float)),
             span,
         );
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
         let converted = self.runtime_call_value(
             MirIntrinsic::Convert(MirConversion {
                 store: None,
                 flavor: MirConversionFlavor::Runtime,
-                source_ty: MirType::semantic(self.types.primitive(Primitive::Fractus)),
+                source_ty: MirType::semantic(self.types.primitive(Primitive::Float)),
                 target_ty: numerus,
                 params: Vec::new(),
                 recovery: None,
@@ -515,7 +515,7 @@ impl FunctionBuilder<'_> {
             IndexExpr::Param(symbol) => {
                 let witness = self.call_witness_for_symbol(symbol, index, site_call, callee, span)?;
                 match witness {
-                    radix_types::GenericWitness::Magnitudo(witness) => self.lower_call_witness_expr(
+                    radix_types::GenericWitness::Size(witness) => self.lower_call_witness_expr(
                         witness,
                         site_call,
                         callee,
@@ -523,10 +523,10 @@ impl FunctionBuilder<'_> {
                         callee_parameter_offset,
                         span,
                     ),
-                    radix_types::GenericWitness::Typus(_) => {
+                    radix_types::GenericWitness::Type(_) => {
                         Err("runtime witness store names a type parameter".to_owned())
                     }
-                    radix_types::GenericWitness::Via(_) => {
+                    radix_types::GenericWitness::Policy(_) => {
                         Err("runtime witness store names a policy parameter".to_owned())
                     }
                 }
@@ -586,13 +586,13 @@ impl FunctionBuilder<'_> {
             .get(&site_call)
             .and_then(|bindings| bindings.iter().find(|binding| binding.parameter == ordinal))
         {
-            return Ok(radix_types::GenericWitness::Magnitudo(binding.witness));
+            return Ok(radix_types::GenericWitness::Size(binding.witness));
         }
         let binding = row
             .bindings
             .get(usize::try_from(ordinal).unwrap_or(usize::MAX))
             .ok_or_else(|| "runtime shape relation retains an unbound generic dimension".to_owned())?;
-        if let radix_types::GenericWitness::Magnitudo(witness) = binding.witness
+        if let radix_types::GenericWitness::Size(witness) = binding.witness
             && witness == index
         {
             return Err("runtime shape relation retains an unbound generic dimension".to_owned());
@@ -645,7 +645,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<()> {
         let init_ty = self.expr_ty(init)?.semantic_id();
         let awaited = match self.normalized_type(init_ty) {
-            Type::Promissum(inner) | Type::PromissumFailable(inner, _) => *inner,
+            Type::Promise(inner) | Type::PromiseFailable(inner, _) => *inner,
             _ => init_ty,
         };
         let future = self.lower_expr_value(init)?;
@@ -744,7 +744,7 @@ impl FunctionBuilder<'_> {
         {
             matches!(
                 self.normalized_type(source_ty),
-                Type::SizedNumeric(Primitive::Numerus, radix_types::NumericWidth::I32)
+                Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::I32)
                     | Type::RangedInt { width: radix_types::NumericWidth::I32, .. }
                     | Type::WitnessRangedInt { width: radix_types::NumericWidth::I32, .. }
             )
@@ -780,12 +780,12 @@ impl FunctionBuilder<'_> {
         let result_payload = self.types.peel_access_marker(call_ty.semantic_id()).1;
         if !matches!(
             self.normalized_type(source_payload),
-            Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-                | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+            Type::Primitive(Primitive::Int | Primitive::Float)
+                | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
         ) || !matches!(
             self.normalized_type(result_payload),
-            Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-                | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+            Type::Primitive(Primitive::Int | Primitive::Float)
+                | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
         ) {
             return operand;
         }
@@ -804,7 +804,7 @@ impl FunctionBuilder<'_> {
     /// source contract agree with an otherwise integer-valued coordinate binder.
     pub(super) fn lower_conversio_source(&mut self, source: &HirExpression, target: TypeId) -> Option<MirOperand> {
         if let HirExpressionKind::Literal(HirLiteral::JsonValor(value)) = &source.kind
-            && matches!(self.normalized_type(target), Type::Primitive(Primitive::Valor))
+            && matches!(self.normalized_type(target), Type::Primitive(Primitive::Value))
         {
             return self.lower_json_value_literal(value, Some(target), source.span);
         }
@@ -886,7 +886,7 @@ impl FunctionBuilder<'_> {
             (&source.kind, self.normalized_type(target)),
             (
                 HirExpressionKind::Literal(HirLiteral::JsonValor(_)),
-                Type::Primitive(Primitive::Valor)
+                Type::Primitive(Primitive::Value)
             )
         ) {
             return MirType::semantic(target);
@@ -903,13 +903,13 @@ impl FunctionBuilder<'_> {
             )
         {
             if i64::try_from(*value).is_ok() {
-                return MirType::semantic(self.types.primitive(Primitive::Numerus));
+                return MirType::semantic(self.types.primitive(Primitive::Int));
             }
             if kind == radix_syntax::NumericParamKind::Unsigned {
                 return MirType::semantic(
                     self.types
-                        .find_sized_numeric(Primitive::Numerus, NumericWidth::U64)
-                        .unwrap_or_else(|| self.types.primitive(Primitive::Numerus)),
+                        .find_sized_numeric(Primitive::Int, NumericWidth::U64)
+                        .unwrap_or_else(|| self.types.primitive(Primitive::Int)),
                 );
             }
         }
@@ -917,11 +917,11 @@ impl FunctionBuilder<'_> {
             self.normalized_type(source_type_id)
         {
             let carrier = if *width == radix_types::NumericWidth::I64 {
-                self.types.primitive(Primitive::Numerus)
+                self.types.primitive(Primitive::Int)
             } else {
                 self.types
-                    .find_sized_numeric(Primitive::Numerus, *width)
-                    .unwrap_or_else(|| self.types.primitive(Primitive::Numerus))
+                    .find_sized_numeric(Primitive::Int, *width)
+                    .unwrap_or_else(|| self.types.primitive(Primitive::Int))
             };
             if self
                 .operand_storage_ty(source_operand)
@@ -957,7 +957,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<Vec<MirStructFieldDefaults>> {
         if !matches!(
             self.normalized_type(source),
-            Type::Primitive(Primitive::Valor | Primitive::Json)
+            Type::Primitive(Primitive::Value | Primitive::Json)
         ) {
             return Some(Vec::new());
         }

@@ -1597,7 +1597,7 @@ fn resolver_snapshot_round_trips_imported_enum_variants_and_shared_fields() {
             methods: Vec::new(),
             shared_fields: vec![InterfaceStructField {
                 name: "message".to_owned(),
-                ty: InterfaceTypeSnapshot::Primitive(crate::Primitive::Textus),
+                ty: InterfaceTypeSnapshot::Primitive(crate::Primitive::String),
                 optional: false,
                 required: true,
                 default: None,
@@ -1614,7 +1614,7 @@ fn resolver_snapshot_round_trips_imported_enum_variants_and_shared_fields() {
                     name: "Sized".to_owned(),
                     fields: vec![InterfaceStructField {
                         name: "payload".to_owned(),
-                        ty: InterfaceTypeSnapshot::Primitive(crate::Primitive::Numerus),
+                        ty: InterfaceTypeSnapshot::Primitive(crate::Primitive::Int),
                         optional: false,
                         required: true,
                         default: None,
@@ -1714,7 +1714,7 @@ fn imported_enums_and_aliases(
             kind: FileExportKind::TypeAlias(InterfaceAliasExport {
                 name: (*alias).to_owned(),
                 params: Vec::new(),
-                body: InterfaceTypeSnapshot::Primitive(crate::Primitive::Numerus),
+                body: InterfaceTypeSnapshot::Primitive(crate::Primitive::Int),
             }),
         });
     }
@@ -1818,7 +1818,7 @@ fn imported_axis_markers_round_trip_through_the_resolver() {
     };
     use std::collections::BTreeMap;
 
-    let number = || InterfaceTypeSnapshot::Primitive(Primitive::Numerus);
+    let number = || InterfaceTypeSnapshot::Primitive(Primitive::Int);
     let param = |axis| InterfaceParam {
         ty: number(),
         mode: SemanticParamMode::Owned,
@@ -2063,7 +2063,7 @@ fn imported_constant_text_payloads_are_interned_raw() {
                 FileExport {
                     name: member.to_owned(),
                     kind: FileExportKind::Const(
-                        InterfaceTypeSnapshot::Primitive(Primitive::Textus),
+                        InterfaceTypeSnapshot::Primitive(Primitive::String),
                         Some(InterfaceConstValue::Text(payload.to_owned())),
                     ),
                 },

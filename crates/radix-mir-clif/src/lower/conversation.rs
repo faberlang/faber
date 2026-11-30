@@ -69,18 +69,18 @@ impl FunctionLower<'_, '_> {
             _ => None,
         };
         let reply = match &target {
-            Type::Primitive(Primitive::Vacuum) => Reply::Drain,
-            Type::Primitive(Primitive::Numerus) => Reply::Int,
-            Type::Primitive(Primitive::Fractus) => Reply::Float,
-            Type::Primitive(Primitive::Bivalens) => Reply::Bool,
-            Type::Primitive(Primitive::Textus) => Reply::Text,
-            Type::Primitive(Primitive::Valor | Primitive::Json) => Reply::Valor,
-            Type::Primitive(Primitive::Instans) | Type::SizedInstans(_) => Reply::Instant,
+            Type::Primitive(Primitive::Void) => Reply::Drain,
+            Type::Primitive(Primitive::Int) => Reply::Int,
+            Type::Primitive(Primitive::Float) => Reply::Float,
+            Type::Primitive(Primitive::Bool) => Reply::Bool,
+            Type::Primitive(Primitive::String) => Reply::Text,
+            Type::Primitive(Primitive::Value | Primitive::Json) => Reply::Valor,
+            Type::Primitive(Primitive::Instant) | Type::SizedInstant(_) => Reply::Instant,
             Type::Array(element) | Type::BoundedArray { element, .. } => {
                 match resolve(types, *element) {
-                    Type::Primitive(Primitive::Textus) => Reply::Strs,
+                    Type::Primitive(Primitive::String) => Reply::Strs,
                     Type::Bits(BitsWidth::B8) => Reply::Bytes,
-                    Type::Primitive(Primitive::Numerus) => Reply::Ints,
+                    Type::Primitive(Primitive::Int) => Reply::Ints,
                     _ => {
                         return Err(crate::lower::decline_not_yet!(
                             "sermo_materialization_target",

@@ -82,7 +82,7 @@ pub fn reject_unbounded_integer(types: &TypeTable, target: Target) -> Result<(),
         let ty = TypeId(index as u32);
         matches!(
             types.get(ty),
-            Type::SizedNumeric(Primitive::Numerus, width) if width.is_unbounded()
+            Type::SizedNumeric(Primitive::Int, width) if width.is_unbounded()
         )
     });
     if !names_inf {

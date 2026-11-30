@@ -4,21 +4,21 @@ use super::*;
 fn type_table_seeds_primitives() {
     let table = TypeTable::new();
     for prim in [
-        Primitive::Textus,
-        Primitive::Numerus,
-        Primitive::Fractus,
-        Primitive::Bivalens,
-        Primitive::Nihil,
-        Primitive::Vacuum,
-        Primitive::Numquam,
-        Primitive::Ignotum,
-        Primitive::Octeti,
+        Primitive::String,
+        Primitive::Int,
+        Primitive::Float,
+        Primitive::Bool,
+        Primitive::None,
+        Primitive::Void,
+        Primitive::Never,
+        Primitive::Unknown,
+        Primitive::Bytes,
         Primitive::Regex,
         Primitive::Match,
         Primitive::Json,
-        Primitive::Valor,
+        Primitive::Value,
         Primitive::Ascii,
-        Primitive::Instans,
+        Primitive::Instant,
     ] {
         let id = table.primitive(prim);
         assert!(

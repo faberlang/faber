@@ -41,10 +41,10 @@ impl KernelDispatcher for Recorder {
 }
 
 fn kernel_program(types: &mut TypeTable) -> MirProgram {
-    let scalar = MirType::semantic(types.primitive(Primitive::Numerus));
+    let scalar = MirType::semantic(types.primitive(Primitive::Int));
     let scalar_id = scalar.semantic_id();
     let tuple = MirType::semantic(types.tuple(vec![scalar_id, scalar_id]));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let span = Span::default();
     // Element 0 of the local the dispatched companion's tuple binds to.
     let tuple_element = MirPlace {
@@ -256,7 +256,7 @@ fn execute_policy_supplies_lane_zero_for_a_direct_kernel_call() {
     let mut types = TypeTable::new();
     let interner = Interner::new();
     let mut program = kernel_program(&mut types);
-    let scalar = MirType::semantic(types.primitive(Primitive::Numerus));
+    let scalar = MirType::semantic(types.primitive(Primitive::Int));
     let tensor_shape = types.intern_index(radix_types::IndexExpr::Literal(1));
     let tensor = MirType::semantic(types.tensor_with_shape(scalar.semantic_id(), tensor_shape));
     let span = Span::default();
@@ -345,7 +345,7 @@ fn refused_lane_form_kernel_call_is_the_named_refusal_not_an_arity_error() {
     let mut types = TypeTable::new();
     let interner = Interner::new();
     let mut program = kernel_program(&mut types);
-    let scalar = MirType::semantic(types.primitive(Primitive::Numerus));
+    let scalar = MirType::semantic(types.primitive(Primitive::Int));
     let span = Span::default();
     program.functions[1].params.push(MirParam {
         local: MirLocalId(6),
@@ -507,7 +507,7 @@ const DISPATCHED_VALUE: i64 = 7;
 /// constant to a local and returns it. Only the caller's value and the
 /// dispatch records tell a host execution from a dispatched one.
 fn plain_callee_program(types: &mut TypeTable) -> MirProgram {
-    let scalar = MirType::semantic(types.primitive(Primitive::Numerus));
+    let scalar = MirType::semantic(types.primitive(Primitive::Int));
     let span = Span::default();
     let local = |id: u32| MirLocal {
         id: MirLocalId(id),
@@ -612,7 +612,7 @@ fn run_plain_callee(
                             radix_mir::MirEligibilityScopeOp::Enter,
                         ),
                         args: vec![],
-                        return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+                        return_ty: MirType::semantic(types.primitive(Primitive::Void)),
                     },
                 },
                 span: Span::default(),

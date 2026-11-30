@@ -61,8 +61,8 @@ fn closure_capture_projection_write_updates_environment_slot() {
     use std::rc::Rc;
 
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let numerus = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
     let scalar = MirType::semantic(numerus);
     let span = Span::default();
     let mut interner = Interner::new();
@@ -181,7 +181,7 @@ fn repeated_numbered_hole_reads_one_argument() {
     use radix_types::{Primitive, TypeTable};
 
     let types = TypeTable::new();
-    let textus = MirType::semantic(types.primitive(Primitive::Textus));
+    let textus = MirType::semantic(types.primitive(Primitive::String));
     let span = Span::default();
     let mut interner = Interner::new();
     let template = interner.intern("§0, §0, §0, and §1");
@@ -1884,7 +1884,7 @@ fn tensor_scatter_add_accumulates_repeated_ids_and_fails_closed_on_bad_id() {
     };
 
     let mut types = TypeTable::new();
-    let element = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32));
+    let element = types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32));
     let dims: Vec<_> = [4, 2]
         .iter()
         .map(|dim| types.intern_index(IndexExpr::Literal(*dim)))
@@ -2198,15 +2198,15 @@ fn tensor_shape_guard_before_try_call_uses_the_call_error_block() {
     use radix_types::{IndexExpr, NumericWidth, Primitive, TypeTable};
 
     let mut types = TypeTable::new();
-    let element = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let element = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let two = types.intern_index(IndexExpr::Literal(2));
     let three = types.intern_index(IndexExpr::Literal(3));
     let first_shape = types.intern_index(IndexExpr::Tuple(vec![two]));
     let second_shape = types.intern_index(IndexExpr::Tuple(vec![three]));
     let first_tensor = MirType::semantic(types.tensor_with_shape(element, first_shape));
     let second_tensor = MirType::semantic(types.tensor_with_shape(element, second_shape));
-    let text = MirType::semantic(types.primitive(Primitive::Textus));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let text = MirType::semantic(types.primitive(Primitive::String));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let mut interner = Interner::new();
     let entered = interner.intern("entered");
     let args = vec![
@@ -2598,7 +2598,7 @@ fn validated_loop_function<'a>(
     blocks: Vec<MirBlock>,
 ) -> ValidatedMir<'a> {
     let name = interner.intern("case");
-    let vacuum = MirType::semantic(types.primitive(radix_types::Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(radix_types::Primitive::Void));
     let mut context = MirValidationContext::new(types);
     context.interner = radix_mir::MirInterner::Borrowed(interner);
     let function = MirFunction {
@@ -2773,7 +2773,7 @@ fn direct_kernel_function_run_follows_the_kernel_policy() {
     let types = radix_types::TypeTable::new();
     let mut context = MirValidationContext::new(&types);
     context.interner = radix_mir::MirInterner::Borrowed(&interner);
-    let vacuum = MirType::semantic(types.primitive(radix_types::Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(radix_types::Primitive::Void));
     let function = MirFunction {
         id: MirFunctionId(0),
         source: None,
@@ -2937,7 +2937,7 @@ fn run_witness_ended_store(
     use radix_types::{IndexExpr, Primitive, TypeTable};
 
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let low_index = types.intern_index(IndexExpr::Literal(
         u64::try_from(low).expect("witness lower bounds in this test are nonnegative"),
     ));

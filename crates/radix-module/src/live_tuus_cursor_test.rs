@@ -65,7 +65,7 @@ fn make_recv_applied(types: &mut TypeTable, payload: TypeId) -> TypeId {
 #[test]
 fn valid_recv_cursor_call_returns_payload_type() {
     let mut types = TypeTable::new();
-    let textus_ty = types.primitive(Primitive::Textus);
+    let textus_ty = types.primitive(Primitive::String);
     let applied_ty = make_recv_applied(&mut types, textus_ty);
     let receiver = HirExpression {
         id: HirId(0),
@@ -96,7 +96,7 @@ fn ident_expr_returns_none() {
 #[test]
 fn wrong_method_name_returns_none() {
     let mut types = TypeTable::new();
-    let textus_ty = types.primitive(Primitive::Textus);
+    let textus_ty = types.primitive(Primitive::String);
     let applied_ty = make_recv_applied(&mut types, textus_ty);
     let receiver = HirExpression {
         id: HirId(0),
@@ -118,7 +118,7 @@ fn wrong_method_name_returns_none() {
 #[test]
 fn type_args_present_returns_none() {
     let mut types = TypeTable::new();
-    let textus_ty = types.primitive(Primitive::Textus);
+    let textus_ty = types.primitive(Primitive::String);
     let applied_ty = make_recv_applied(&mut types, textus_ty);
     let receiver = HirExpression {
         id: HirId(0),
@@ -140,7 +140,7 @@ fn type_args_present_returns_none() {
 #[test]
 fn args_present_returns_none() {
     let mut types = TypeTable::new();
-    let textus_ty = types.primitive(Primitive::Textus);
+    let textus_ty = types.primitive(Primitive::String);
     let applied_ty = make_recv_applied(&mut types, textus_ty);
     let receiver = HirExpression {
         id: HirId(0),
@@ -151,7 +151,7 @@ fn args_present_returns_none() {
     let arg = HirExpression {
         id: HirId(2),
         kind: HirExpressionKind::Literal(crate::hir::HirLiteral::Int(1)),
-        ty: Some(types.primitive(Primitive::Numerus)),
+        ty: Some(types.primitive(Primitive::Int)),
         span: test_span(),
     };
     let expr = HirExpression {
@@ -174,7 +174,7 @@ fn args_present_returns_none() {
 #[test]
 fn wrong_recv_def_id_returns_none() {
     let mut types = TypeTable::new();
-    let textus_ty = types.primitive(Primitive::Textus);
+    let textus_ty = types.primitive(Primitive::String);
     let wrong_def_id = DefId(99);
     let struct_id = types.intern(Type::Struct(wrong_def_id));
     let applied_ty = types.intern(Type::Applied(struct_id, vec![AppliedArg::Type(textus_ty)]));
@@ -198,7 +198,7 @@ fn wrong_recv_def_id_returns_none() {
 #[test]
 fn primitive_receiver_type_returns_none() {
     let types = TypeTable::new();
-    let textus_ty = types.primitive(Primitive::Textus);
+    let textus_ty = types.primitive(Primitive::String);
     let receiver = HirExpression {
         id: HirId(0),
         kind: HirExpressionKind::Path(DefId(100)),
@@ -235,7 +235,7 @@ fn receiver_without_type_returns_none() {
 #[test]
 fn non_struct_base_type_returns_none() {
     let mut types = TypeTable::new();
-    let textus_ty = types.primitive(Primitive::Textus);
+    let textus_ty = types.primitive(Primitive::String);
     let enum_id = types.intern(Type::Enum(DefId(50)));
     let applied_ty = types.intern(Type::Applied(enum_id, vec![AppliedArg::Type(textus_ty)]));
     let receiver = HirExpression {

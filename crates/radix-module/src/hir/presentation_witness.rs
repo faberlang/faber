@@ -461,24 +461,24 @@ fn normalize_type_form(form: &mut radix_hir::HirTypeForm, expected: TypeId, type
         | Type::Queue(inner)
         | Type::Stack(inner)
         | Type::Set(inner)
-        | Type::Promissum(inner)
+        | Type::Promise(inner)
         | Type::Cursor(inner)
         | Type::Atomic(inner)
-        | Type::Intervallum(inner, _)
+        | Type::Range(inner, _)
         | Type::BoundedArray { element: inner, .. }
         | Type::RangedArray { element: inner, .. }
         | Type::BoundedQueue { element: inner, .. }
         | Type::BoundedStack { element: inner, .. }
         | Type::Vector(inner, _)
         | Type::Matrix(inner, _)
-        | Type::Sparsa(inner, _) => {
+        | Type::Sparse(inner, _) => {
             normalize_first_type_arg(form, *inner, types);
         }
         Type::Tensor(inner, shape) => {
             normalize_first_type_arg(form, *inner, types);
             normalize_size_arg(form, *shape);
         }
-        Type::Map(key, value) | Type::PromissumFailable(key, value) | Type::AsyncCursor(key, value) => {
+        Type::Map(key, value) | Type::PromiseFailable(key, value) | Type::AsyncCursor(key, value) => {
             normalize_type_args(form, &[*key, *value], types);
         }
         Type::Option(inner) => {
@@ -509,7 +509,7 @@ fn normalize_type_form(form: &mut radix_hir::HirTypeForm, expected: TypeId, type
                 .iter()
                 .filter_map(|arg| match arg {
                     AppliedArg::Type(ty) => Some(*ty),
-                    AppliedArg::Size(_) | AppliedArg::Via(_) => None,
+                    AppliedArg::Size(_) | AppliedArg::Policy(_) => None,
                 })
                 .collect::<Vec<_>>();
             normalize_type_args(form, &members, types);
@@ -535,7 +535,7 @@ fn same_aggregate_witness(types: &TypeTable, left: TypeId, right: TypeId) -> boo
         (Type::Tensor(..), Type::Tensor(..))
             | (Type::Vector(..), Type::Vector(..))
             | (Type::Matrix(..), Type::Matrix(..))
-            | (Type::Sparsa(..), Type::Sparsa(..))
+            | (Type::Sparse(..), Type::Sparse(..))
             | (Type::Record(_), Type::Record(_))
     );
     same_constructor && types.equals(left, right)

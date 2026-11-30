@@ -476,9 +476,9 @@ incipit {
         visitor.found
     };
 
-    let int_ty = radix_types::Type::Primitive(radix_types::Primitive::Numerus);
+    let int_ty = radix_types::Type::Primitive(radix_types::Primitive::Int);
     let inf_ty = radix_types::Type::SizedNumeric(
-        radix_types::Primitive::Numerus,
+        radix_types::Primitive::Int,
         radix_types::NumericWidth::Inf,
     );
     assert_eq!(

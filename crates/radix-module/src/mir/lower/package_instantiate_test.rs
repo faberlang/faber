@@ -11,7 +11,7 @@ fn substitute_function_rewrites_generic_call_type_args() {
     let mut interner = Interner::new();
     let symbol = interner.intern("T");
     let generic = MirType::semantic(types.intern(Type::Param(symbol)));
-    let concrete = MirType::semantic(types.primitive(Primitive::Textus));
+    let concrete = MirType::semantic(types.primitive(Primitive::String));
     let mut function = MirFunction {
         id: MirFunctionId(0),
         source: None,
@@ -108,7 +108,7 @@ fn imported_device_fixture() -> DeviceFixture {
     let mut interner = Interner::new();
     let symbol = interner.intern("T");
     let generic = MirType::semantic(types.intern(Type::Param(symbol)));
-    let concrete = MirType::semantic(types.primitive(Primitive::Textus));
+    let concrete = MirType::semantic(types.primitive(Primitive::String));
     let template = MirFunction {
         id: MirFunctionId(0),
         source: Some(IMPORTED_SOURCE),
@@ -262,7 +262,7 @@ fn unresolved_imported_device_bindings_fail_closed_with_named_reason() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let size_symbol = interner.intern("M");
-    let concrete = MirType::semantic(types.primitive(Primitive::Textus));
+    let concrete = MirType::semantic(types.primitive(Primitive::String));
     // Template admits no bindable witness for its declared shape param, so
     // the call site resolves no binding for `M`.
     let template = MirFunction {
@@ -416,7 +416,7 @@ fn artifact_restored_signature_only_device_route_fails_closed() {
         kind: FileExportKind::Function(InterfaceCallable {
             type_params: Vec::new(),
             params: Vec::new(),
-            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Vacuum)),
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
             err: None,
             is_async: false,
             is_generator: false,
@@ -472,7 +472,7 @@ fn imported_device_pair_fixture() -> DeviceFixture {
     let symbol = interner.intern("T");
     let probe = interner.intern("probe");
     let generic = MirType::semantic(types.intern(Type::Param(symbol)));
-    let concrete = MirType::semantic(types.primitive(Primitive::Textus));
+    let concrete = MirType::semantic(types.primitive(Primitive::String));
     let imported_inner = MirFunction {
         id: MirFunctionId(0),
         source: Some(IMPORTED_INNER_SOURCE),
@@ -900,7 +900,7 @@ fn consumer_local_caller_hits_expansion_budget_identity() {
     let symbol = interner.intern("T");
     let probe = interner.intern("probe");
     let generic = MirType::semantic(types.intern(Type::Param(symbol)));
-    let concrete = MirType::semantic(types.primitive(Primitive::Textus));
+    let concrete = MirType::semantic(types.primitive(Primitive::String));
     let chain_sources: Vec<DefId> = (0..CHAIN_DEPTH)
         .map(|index| DefId(100 + index as u32))
         .collect();
@@ -1082,7 +1082,7 @@ fn two_shape_instances_keep_canonical_keys_and_do_not_merge() {
     const SOURCE: DefId = DefId(77);
     let mut types = TypeTable::new();
     let interner = Interner::new();
-    let element = types.primitive(Primitive::Fractus);
+    let element = types.primitive(Primitive::Float);
     let shape_param_a = types.intern_index(IndexExpr::Param(crate::lexer::Symbol(501)));
     let shape_param_b = types.intern_index(IndexExpr::Param(crate::lexer::Symbol(502)));
     let template_shape = types.intern_index(IndexExpr::Tuple(vec![shape_param_a, shape_param_b]));
@@ -1090,7 +1090,7 @@ fn two_shape_instances_keep_canonical_keys_and_do_not_merge() {
     let stale_param_b = types.intern_index(IndexExpr::Param(crate::lexer::Symbol(602)));
     let stale_shape = types.intern_index(IndexExpr::Tuple(vec![stale_param_a, stale_param_b]));
     let template_tensor = MirType::semantic(types.tensor_with_shape(element, template_shape));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let template = MirFunction {
         id: MirFunctionId(0),
         source: Some(SOURCE),
@@ -1270,8 +1270,8 @@ fn minted_instance_substitutes_shape_size_param_to_concrete_integer() {
     const SOURCE: DefId = DefId(78);
     let mut types = TypeTable::new();
     let interner = Interner::new();
-    let element = types.primitive(Primitive::Fractus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let element = types.primitive(Primitive::Float);
+    let vacuum = types.primitive(Primitive::Void);
     let param_row = types.intern_index(IndexExpr::Param(crate::lexer::Symbol(710)));
     let param_dim = types.intern_index(IndexExpr::Param(crate::lexer::Symbol(711)));
     let template_shape = types.intern_index(IndexExpr::Tuple(vec![param_row, param_dim]));
@@ -1542,8 +1542,8 @@ fn try_call_error_place_binds_the_generic_error_type() {
     let mut interner = Interner::new();
     let symbol = interner.intern("E");
     let error_param = MirType::semantic(types.intern(Type::Param(symbol)));
-    let textus = MirType::semantic(types.primitive(Primitive::Textus));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let textus = MirType::semantic(types.primitive(Primitive::String));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let callee_source = DefId(9);
     let template = MirFunction {
         id: MirFunctionId(0),
@@ -1638,8 +1638,8 @@ fn uint_constant_argument_binds_the_sized_u64_witness() {
     let mut interner = Interner::new();
     let symbol = interner.intern("T");
     let generic = MirType::semantic(types.intern(Type::Param(symbol)));
-    let u64_ty = types.sized_numeric(Primitive::Numerus, crate::semantic::NumericWidth::U64);
-    let plain = types.primitive(Primitive::Numerus);
+    let u64_ty = types.sized_numeric(Primitive::Int, crate::semantic::NumericWidth::U64);
+    let plain = types.primitive(Primitive::Int);
     assert_ne!(u64_ty, plain, "the fixture needs a sized u64 distinct from plain numerus");
     let template = MirFunction {
         id: MirFunctionId(0),
@@ -1670,7 +1670,7 @@ fn uint_constant_argument_binds_the_sized_u64_witness() {
         shader_stage: None,
         span: Span::default(),
     };
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let mut program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(1),
@@ -1736,7 +1736,7 @@ fn failed_size_only_explicit_type_arg_reports_once() {
     let mut interner = Interner::new();
     let nine = interner.intern(&radix_types::spell_explicit_size("9"));
     let explicit_nine = MirType::semantic(types.intern(Type::Param(nine)));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let template = MirFunction {
         id: MirFunctionId(0),
         source: Some(SOURCE),
@@ -1817,9 +1817,9 @@ fn seeded_monomorphization_preserves_uncarried_size_param_for_forwarded_call() {
     let idx_out = types.intern_index(radix_semantic::IndexExpr::Param(out_sym));
     let idx_3 = types.intern_index(radix_semantic::IndexExpr::Literal(3));
     let idx_4 = types.intern_index(radix_semantic::IndexExpr::Literal(4));
-    let f32_ty = types.primitive(Primitive::Fractus);
-    let int_ty = MirType::semantic(types.primitive(Primitive::Numerus));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let f32_ty = types.primitive(Primitive::Float);
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let generic_tensor = MirType::semantic(types.intern(Type::Tensor(f32_ty, idx_out)));
     let concrete_tensor = MirType::semantic(types.intern(Type::Tensor(f32_ty, idx_3)));
     let out_witness = types.intern_index(radix_semantic::IndexExpr::Runtime(

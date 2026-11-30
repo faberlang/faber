@@ -436,8 +436,8 @@ fn ensure_instance_failed_specialization_leaves_zero_torn_state() {
     let mut interner = parsed.interner.clone();
     let param_name = interner.intern("T");
     let param_ty = types.intern(Type::Param(param_name));
-    let concrete_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let void_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let concrete_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let void_ty = MirType::semantic(types.primitive(Primitive::Void));
     let span = Span::default();
     let source = DefId(77);
 

@@ -6,29 +6,29 @@ fn integer_policy_normalization_preserves_width_and_other_families() {
     for family in [IntFamily::Modular, IntFamily::Saturating] {
         for width in [NumericWidth::U8, NumericWidth::I64, NumericWidth::Inf] {
             let shape = NumericShape {
-                prim: Primitive::Numerus,
+                prim: Primitive::Int,
                 width: Some(width),
                 family,
             }
             .without_integer_policy();
             assert!(shape.family == IntFamily::Plain);
             assert_eq!(shape.width, Some(width));
-            assert_eq!(shape.prim, Primitive::Numerus);
+            assert_eq!(shape.prim, Primitive::Int);
         }
     }
     for shape in [
         NumericShape {
-            prim: Primitive::Numerus,
+            prim: Primitive::Int,
             width: Some(NumericWidth::D64),
             family: IntFamily::Saturating,
         },
         NumericShape {
-            prim: Primitive::Fractus,
+            prim: Primitive::Float,
             width: Some(NumericWidth::F32),
             family: IntFamily::Policy(FloatPolicy::Trapping),
         },
         NumericShape {
-            prim: Primitive::Numerus,
+            prim: Primitive::Int,
             width: None,
             family: IntFamily::IntegerParam(radix_lexer::Symbol(1), true),
         },

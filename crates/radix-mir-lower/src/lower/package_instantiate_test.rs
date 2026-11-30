@@ -8,7 +8,7 @@ use std::collections::HashMap;
 #[test]
 fn package_field_materialization_refuses_a_recursive_generic_field_graph() {
     let mut types = TypeTable::new();
-    let i32_ty = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32);
+    let i32_ty = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I32);
     let mut interner = Interner::new();
     let t_param = interner.intern("T");
     let next = interner.intern("next");

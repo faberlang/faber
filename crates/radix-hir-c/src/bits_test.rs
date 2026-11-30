@@ -56,10 +56,7 @@ fn bits_conversion_mixing_is_still_refused() {
 #[test]
 fn bits_arithmetic_refused_by_name() {
     let mut types = TypeTable::new();
-    let int = types.sized_numeric(
-        radix_types::Primitive::Numerus,
-        radix_types::NumericWidth::I64,
-    );
+    let int = types.sized_numeric(radix_types::Primitive::Int, radix_types::NumericWidth::I64);
     for width in [
         BitsWidth::B8,
         BitsWidth::B16,

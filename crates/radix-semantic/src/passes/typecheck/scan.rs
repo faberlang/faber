@@ -233,7 +233,7 @@ pub(super) fn check_scan_expr(
     checker.pop_scope();
 
     let term_ty = checker.resolve_inferred_type(term_ty);
-    let boolean = checker.types.primitive(Primitive::Bivalens);
+    let boolean = checker.types.primitive(Primitive::Bool);
     if matches!(
         op,
         HirReductionOp::All | HirReductionOp::Any | HirReductionOp::Count

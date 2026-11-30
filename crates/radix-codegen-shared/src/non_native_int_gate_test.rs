@@ -5,7 +5,7 @@ use radix_types::{NumericWidth, Primitive, TypeTable};
 #[test]
 fn admits_non_native_int_on_faber_fhir_rust_and_mir_execution_and_rejects_other_targets() {
     let mut types = TypeTable::new();
-    let _ = types.sized_numeric(Primitive::Numerus, NumericWidth::UnsignedBits(6));
+    let _ = types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(6));
 
     assert!(reject_non_native_int_type(&types, Target::HirFaber).is_ok());
     assert!(reject_non_native_int_type(&types, Target::HirFhir).is_ok());
@@ -51,8 +51,8 @@ fn admits_non_native_int_on_faber_fhir_rust_and_mir_execution_and_rejects_other_
 #[test]
 fn native_int_widths_pass_every_target() {
     let mut types = TypeTable::new();
-    let _ = types.sized_numeric(Primitive::Numerus, NumericWidth::I8);
-    let _ = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let _ = types.sized_numeric(Primitive::Int, NumericWidth::I8);
+    let _ = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     assert!(reject_non_native_int_type(&types, Target::MirClif).is_ok());
     assert!(reject_non_native_int_type(&types, Target::HirTypeScript).is_ok());
 }
@@ -66,7 +66,7 @@ fn clif_gate_rejects_packed_width_boundaries_with_type_and_target() {
         (NumericWidth::SignedBits(63), "i63"),
     ] {
         let mut types = TypeTable::new();
-        let _ = types.sized_numeric(Primitive::Numerus, width);
+        let _ = types.sized_numeric(Primitive::Int, width);
         let err = reject_non_native_int_type(&types, Target::MirClif)
             .expect_err("CLIF must still reject authored packed widths");
         for (name, value) in [

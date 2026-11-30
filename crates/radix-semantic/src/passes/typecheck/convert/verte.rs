@@ -155,7 +155,7 @@ impl TypeChecker<'_> {
 
         if matches!(
             self.types.get(source_resolved),
-            Type::Primitive(Primitive::Valor)
+            Type::Primitive(Primitive::Value)
         ) {
             self.invalid_conversion(ISSUE_VALUE_VERTE_UNSUPPORTED, span);
             return self.error_type;
@@ -187,7 +187,7 @@ impl TypeChecker<'_> {
             | Type::PolicyFloat(_, _)
             | Type::SizedNumeric(..)
             | Type::SymbolicFloat { .. }
-            | Type::Primitive(Primitive::Numerus | Primitive::Fractus) => {
+            | Type::Primitive(Primitive::Int | Primitive::Float) => {
                 self.check_verte_numeric_fact(source, source_resolved, effective_target, span);
             }
             Type::Map(..) => {
@@ -453,12 +453,12 @@ impl TypeChecker<'_> {
             | Type::RangedArray { element: inner, .. }
             | Type::Set(inner)
             | Type::Tensor(inner, _)
-            | Type::Sparsa(inner, _)
+            | Type::Sparse(inner, _)
             | Type::Matrix(inner, _)
             | Type::Vector(inner, _)
             | Type::Atomic(inner)
             | Type::Complex(inner)
-            | Type::Intervallum(inner, _)
+            | Type::Range(inner, _)
             | Type::Option(inner) => self.verte_type_has_inference_hole_inner(*inner, seen),
             Type::Map(key, value) | Type::Ledger(key, value) => {
                 self.verte_type_has_inference_hole_inner(*key, seen)
@@ -479,7 +479,9 @@ impl TypeChecker<'_> {
                         radix_types::AppliedArg::Type(id) => {
                             self.verte_type_has_inference_hole_inner(*id, seen)
                         }
-                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => false,
+                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => {
+                            false
+                        }
                     })
             }
             _ => false,
@@ -522,26 +524,26 @@ impl TypeChecker<'_> {
         // `None` in a slot is a size argument on the contract application:
         // the contract identity is the proof, and the size slot is not this
         // law's evidence.
-        let (target_def, target_args): (DefId, Vec<Option<TypeId>>) = match self
-            .types
-            .get(target_resolved)
-        {
-            Type::Interface(def) => (*def, Vec::new()),
-            Type::Applied(base, args) => {
-                let Type::Interface(def) = self.types.get(self.resolve_inferred_type(*base)) else {
-                    return false;
-                };
-                let args = args
-                    .iter()
-                    .map(|arg| match arg {
-                        radix_types::AppliedArg::Type(ty) => Some(*ty),
-                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
-                    })
-                    .collect();
-                (*def, args)
-            }
-            _ => return false,
-        };
+        let (target_def, target_args): (DefId, Vec<Option<TypeId>>) =
+            match self.types.get(target_resolved) {
+                Type::Interface(def) => (*def, Vec::new()),
+                Type::Applied(base, args) => {
+                    let Type::Interface(def) = self.types.get(self.resolve_inferred_type(*base))
+                    else {
+                        return false;
+                    };
+                    let args = args
+                        .iter()
+                        .map(|arg| match arg {
+                            radix_types::AppliedArg::Type(ty) => Some(*ty),
+                            radix_types::AppliedArg::Size(_)
+                            | radix_types::AppliedArg::Policy(_) => None,
+                        })
+                        .collect();
+                    (*def, args)
+                }
+                _ => return false,
+            };
         let Some(source_def) = self.struct_def_from_type(source) else {
             return false;
         };
@@ -912,7 +914,7 @@ impl TypeChecker<'_> {
             if !(self.is_infer(value_resolved)
                 || matches!(
                     self.types.get(value_resolved),
-                    Type::Primitive(Primitive::Ignotum)
+                    Type::Primitive(Primitive::Unknown)
                 )
                 || matches!(self.types.get(value_resolved), Type::Union(_)))
             {

@@ -83,11 +83,11 @@ fn unary_byte_vector_params_keep_count_one_packed_abi_widths() {
         (NumericWidth::I8, MirScalarLayout::I8),
     ] {
         let mut types = TypeTable::new();
-        let lane = types.sized_numeric(Primitive::Numerus, width);
+        let lane = types.sized_numeric(Primitive::Int, width);
         let vector_width = types.intern_index(IndexExpr::Literal(4));
         let vector = types.vector_with_width(lane, vector_width);
         let result = types.sized_numeric(
-            Primitive::Numerus,
+            Primitive::Int,
             if width == NumericWidth::U8 {
                 NumericWidth::U32
             } else {
@@ -160,8 +160,8 @@ fn scalar_shaped_kernel_carries_runtime_extent_in_launch_plan() {
     // The extent channel requires `number<u32>` to exist in the frozen
     // table (signature.rs `maybe_append_runtime_extent`); the registration
     // side effect is the point, not the returned id.
-    let _extent_count_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
-    let ty = MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32));
+    let _extent_count_ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
+    let ty = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F32));
     let validation = MirValidationContext::new(&types);
     let function = scalar_kernel_function(ty);
     let signature =
@@ -216,7 +216,7 @@ fn multi_element_shape_has_no_runtime_extent() {
     // U2 non-goals: statically-known multi-element shapes keep the static
     // limit — no extent resource.
     let mut types = TypeTable::new();
-    let element_ty = MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32));
+    let element_ty = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F32));
     let signature = MirKernelSignature {
         function: MirFunctionId(0),
         input: MirKernelResource {
@@ -343,7 +343,7 @@ fn multi_input_return_buffer_kernel_synthesizes_signature() {
     // input resource per param plus one output buffer, equal element
     // counts enforced.
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let element_ty = MirType::semantic(f32);
     let shape = types.intern_index(IndexExpr::Literal(4));
     let tensor_ty = MirType::semantic(types.tensor_with_shape(f32, shape));
@@ -387,7 +387,7 @@ fn multi_input_return_buffer_kernel_synthesizes_signature() {
 #[test]
 fn mutable_multi_input_scalar_return_keeps_state_readwrite_and_other_inputs_readonly() {
     let mut types = TypeTable::new();
-    let u64_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U64);
+    let u64_ty = types.sized_numeric(Primitive::Int, NumericWidth::U64);
     let scalar_ty = MirType::semantic(u64_ty);
     let shape = types.intern_index(IndexExpr::Literal(1));
     let tensor_ty = MirType::semantic(types.tensor_with_shape(u64_ty, shape));
@@ -412,7 +412,7 @@ fn mutable_multi_input_scalar_return_keeps_state_readwrite_and_other_inputs_read
 #[test]
 fn vec3_f32_tensor_resource_reflection_uses_twelve_bytes_per_element() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let width3 = types.intern_index(IndexExpr::Literal(3));
     let vector_ty = types.vector_with_width(f32_ty, width3);
     let extent = types.intern_index(IndexExpr::Literal(4));
@@ -432,7 +432,7 @@ fn vec3_f32_tensor_resource_reflection_uses_twelve_bytes_per_element() {
 #[test]
 fn single_input_scalar_return_kernel_synthesizes_single_invocation_signature() {
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let scalar_ty = MirType::semantic(f32);
     let shape = types.intern_index(IndexExpr::Literal(3));
     let tensor_ty = MirType::semantic(types.tensor_with_shape(f32, shape));
@@ -474,7 +474,7 @@ fn single_input_scalar_return_kernel_synthesizes_single_invocation_signature() {
 #[test]
 fn mutable_single_input_scalar_return_kernel_preserves_readwrite_state_access() {
     let mut types = TypeTable::new();
-    let u64_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U64);
+    let u64_ty = types.sized_numeric(Primitive::Int, NumericWidth::U64);
     let scalar_ty = MirType::semantic(u64_ty);
     let shape = types.intern_index(IndexExpr::Literal(1));
     let tensor_ty = MirType::semantic(types.tensor_with_shape(u64_ty, shape));
@@ -500,8 +500,8 @@ fn mutable_single_input_scalar_return_kernel_preserves_readwrite_state_access() 
 #[test]
 fn single_input_scalar_return_kernel_rejects_mismatched_element_types() {
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let f64 = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let f64 = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     let shape = types.intern_index(IndexExpr::Literal(3));
     let tensor_ty = MirType::semantic(types.tensor_with_shape(f32, shape));
     let validation = validation_with_device_tensor_layouts(&types);
@@ -518,7 +518,7 @@ fn single_input_scalar_return_kernel_rejects_mismatched_element_types() {
 #[test]
 fn single_input_return_buffer_kernel_does_not_treat_singleton_tensor_as_scalar() {
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape3 = types.intern_index(IndexExpr::Literal(3));
     let shape1 = types.intern_index(IndexExpr::Literal(1));
     let tensor3 = MirType::semantic(types.tensor_with_shape(f32, shape3));
@@ -535,7 +535,7 @@ fn single_input_return_buffer_kernel_does_not_treat_singleton_tensor_as_scalar()
 #[test]
 fn multi_input_scalar_return_kernel_synthesizes_single_invocation_signature() {
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let scalar_ty = MirType::semantic(f32);
     let shape = types.intern_index(IndexExpr::Literal(3));
     let tensor_ty = MirType::semantic(types.tensor_with_shape(f32, shape));
@@ -563,7 +563,7 @@ fn multi_input_scalar_return_kernel_synthesizes_single_invocation_signature() {
 #[test]
 fn multi_input_return_buffer_kernel_refuses_zero_extent_output() {
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let zero = types.intern_index(IndexExpr::Literal(0));
     let tensor_zero = MirType::semantic(types.tensor_with_shape(f32, zero));
     let scalar = MirType::semantic(f32);
@@ -580,7 +580,7 @@ fn multi_input_return_buffer_kernel_rejects_mismatched_counts() {
     // C3-a: mismatched element counts reject with the equality law's
     // error instead of silently producing a mismatched-shape signature.
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape4 = types.intern_index(IndexExpr::Literal(4));
     let shape8 = types.intern_index(IndexExpr::Literal(8));
     let tensor4 = MirType::semantic(types.tensor_with_shape(f32, shape4));
@@ -642,7 +642,7 @@ fn result_tuple_kernel_synthesizes_multi_output_signature() {
     // an accumulation-buffer resource) validates through the ABI contract
     // resolver and the plan pass.
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let element_ty = MirType::semantic(f32);
     let shape = types.intern_index(IndexExpr::Literal(4));
     let tensor_id = types.tensor_with_shape(f32, shape);
@@ -704,7 +704,7 @@ fn result_tuple_gradient_outputs_bind_distinct_slots() {
     // (grad_x, grad_w) tuple bind to DISTINCT output slots — never a
     // shared slot, so each gradient lands in its own device buffer.
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape = types.intern_index(IndexExpr::Literal(4));
     let tensor_id = types.tensor_with_shape(f32, shape);
     let tensor_ty = MirType::semantic(tensor_id);
@@ -731,7 +731,7 @@ fn result_tuple_outputs_are_separate_resources_not_an_aggregate() {
     // non-ordered aggregate rejection ("kernel tuple construct spread") is
     // unreachable through the multi-output ABI.
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let element_ty = MirType::semantic(f32);
     let shape = types.intern_index(IndexExpr::Literal(4));
     let tensor_id = types.tensor_with_shape(f32, shape);
@@ -765,7 +765,7 @@ fn result_tuple_outputs_are_separate_resources_not_an_aggregate() {
 #[test]
 fn result_tuple_unequal_extents_dispatch_is_union_not_first_output() {
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape2 = types.intern_index(IndexExpr::Literal(2));
     let shape4 = types.intern_index(IndexExpr::Literal(4));
     let tensor2 = MirType::semantic(types.tensor_with_shape(f32, shape2));
@@ -792,7 +792,7 @@ fn result_tuple_unequal_extents_dispatch_is_union_not_first_output() {
 #[test]
 fn result_tuple_unequal_extents_reverse_order_records_per_output_extents() {
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape2 = types.intern_index(IndexExpr::Literal(2));
     let shape4 = types.intern_index(IndexExpr::Literal(4));
     let tensor2 = MirType::semantic(types.tensor_with_shape(f32, shape2));
@@ -863,9 +863,7 @@ fn runtime_length_reduction_resolves_the_tree_reduction_contract() {
             kind: MirKernelResourceKind::StorageBuffer,
             role: MirKernelResourceRole::Input,
             access: MirKernelResourceAccess::Read,
-            element_ty: MirType::semantic(
-                types.sized_numeric(Primitive::Fractus, NumericWidth::F32),
-            ),
+            element_ty: MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F32)),
             element_count: RUNTIME_SHAPED_ELEMENT_COUNT,
             source_local: None,
             source_name: None,
@@ -879,9 +877,7 @@ fn runtime_length_reduction_resolves_the_tree_reduction_contract() {
             kind: MirKernelResourceKind::StorageBuffer,
             role: MirKernelResourceRole::Output,
             access: MirKernelResourceAccess::Write,
-            element_ty: MirType::semantic(
-                types.sized_numeric(Primitive::Fractus, NumericWidth::F32),
-            ),
+            element_ty: MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F32)),
             element_count: RUNTIME_SHAPED_ELEMENT_COUNT,
             source_local: None,
             source_name: None,
@@ -907,7 +903,7 @@ fn runtime_length_reduction_resolves_the_tree_reduction_contract() {
 /// `functio simple_loss(tf32[1000] x, tf32[1000] w) → f32 {
 ///    sit tensor<f32,[1000]> product ← x.multiplica(w); redde product.media() }`.
 fn mul_mean_scalar_return_function(types: &mut TypeTable, shape: IndexExpr) -> MirFunction {
-    let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape = types.intern_index(shape);
     let tensor_id = types.tensor_with_shape(f32_id, shape);
     let tensor_ty = MirType::semantic(tensor_id);
@@ -1030,7 +1026,7 @@ fn result_tuple_errors_classify_to_specific_issue_tags() {
 /// `functio transpono(tf32[M,N] x) → tf32[N,M] {
 ///    sit tensor<f32,[N,M]> t ← transponi(x); redde t }`.
 fn transpose_rank2_function(types: &mut TypeTable, dims: [u64; 2]) -> MirFunction {
-    let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let dim_ids = dims
         .iter()
         .map(|&dim| types.intern_index(IndexExpr::Literal(dim)))
@@ -1127,7 +1123,7 @@ fn transpose_contract_resolves_rank2_dims() {
 fn transpose_contract_accepts_runtime_rank2_and_batched_extents() {
     let mut types = TypeTable::new();
     let mut rank2 = transpose_rank2_function(&mut types, [4, 4]);
-    let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let runtime_shape = |types: &mut TypeTable, rank: usize| {
         let dims = (0..rank)
             .map(|axis| {
@@ -1169,7 +1165,7 @@ fn transpose_contract_accepts_runtime_rank2_and_batched_extents() {
 fn transpose_contract_rejects_zero_literal_axis_with_runtime_axis() {
     let mut types = TypeTable::new();
     let mut function = transpose_rank2_function(&mut types, [4, 4]);
-    let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let runtime = types.intern_index(IndexExpr::Runtime(
         radix_types::RuntimeExtentId::ScalarParameter { parameter: 0 },
     ));
@@ -1190,7 +1186,7 @@ fn transpose_contract_rejects_rank1_operand() {
     // A rank-1 operand has no `[M,N] → [N,M]` remap — typed diagnostic,
     // never a silent contract.
     let mut types = TypeTable::new();
-    let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape = types.intern_index(IndexExpr::Literal(4));
     let tensor_ty = MirType::semantic(types.intern(Type::Tensor(f32_id, shape)));
     let span = Span::default();
@@ -1246,7 +1242,7 @@ fn transpose_contract_rejects_rank1_operand() {
 /// rank-3+ operand whose leading batch axes stay and trailing pair swaps
 /// (U3 head-axis — the `[5,76,64] → [5,64,76]` K/Kᵀ shape).
 fn batched_transpose_function(types: &mut TypeTable, dims: &[u64]) -> MirFunction {
-    let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let intern_dims = |types: &mut TypeTable, dims: &[u64]| {
         let dim_ids = dims
             .iter()
@@ -1385,7 +1381,7 @@ fn transpose_signature_applies_elementwise_style_dispatch() {
     // synthesis seeds the 1D shape; the contract correction applies the
     // transpose dispatch on top.
     let mut types = TypeTable::new();
-    let element_ty = MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32));
+    let element_ty = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F32));
     let function = transpose_rank2_function(&mut types, [4, 4]);
     let validation = validation_with_device_tensor_layouts(&types);
 
@@ -1489,7 +1485,7 @@ fn multi_input_return_buffer_kernel_keeps_plain_elementwise_contract() {
     // dispatch and (1,1,1) workgroup remain, and the extra-input count
     // still holds one per param.
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape = types.intern_index(IndexExpr::Literal(4));
     let tensor_ty = MirType::semantic(types.tensor_with_shape(f32, shape));
     let validation = validation_with_device_tensor_layouts(&types);
@@ -1517,14 +1513,14 @@ fn kernel_abi_admits_f64_scalar_over_f32_tensor_graph() {
     // The shared kernel ABI describes values and byte layouts; backends such
     // as Metal and WGSL apply their own f64 capability refusal.
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let f64 = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let f64 = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     let f64_ty = MirType::semantic(f64);
     let shape = types.intern_index(IndexExpr::Literal(4));
     let tensor_id = types.tensor_with_shape(f32, shape);
     let tensor_ty = MirType::semantic(tensor_id);
     let tuple_return_ty = MirType::semantic(types.intern(Type::Tuple(vec![tensor_id, tensor_id])));
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let validation = validation_with_device_tensor_layouts(&types);
 
     let function = MirFunction {
@@ -1619,7 +1615,7 @@ fn kernel_abi_admits_f64_scalar_over_f32_tensor_graph() {
 #[test]
 fn storage_buffer_limit_record_allows_wider_lane_and_keeps_metal_oracle() {
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape = types.intern_index(IndexExpr::Literal(4));
     let tensor_ty = MirType::semantic(types.tensor_with_shape(f32, shape));
     let span = Span::default();
@@ -1707,7 +1703,7 @@ fn kernel_abi_admits_f64_for_pure_scalar_kernel() {
     // A pure-scalar f64 kernel uses the same eight-byte scalar cell as any
     // native f64 device lane; target admission remains a separate check.
     let mut types = TypeTable::new();
-    let f64 = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let f64 = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     let f64_ty = MirType::semantic(f64);
     let validation = validation_with_device_tensor_layouts(&types);
     let function = scalar_kernel_function(f64_ty);
@@ -1724,7 +1720,7 @@ fn kernel_abi_admits_f64_for_pure_scalar_kernel() {
 #[test]
 fn kernel_abi_admits_f64_device_tensor_cells() {
     let mut types = TypeTable::new();
-    let f64 = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let f64 = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     let shape = types.intern_index(IndexExpr::Literal(4));
     let tensor_ty = MirType::semantic(types.tensor_with_shape(f64, shape));
     let validation = validation_with_device_tensor_layouts(&types);
@@ -1815,7 +1811,7 @@ fn tensor_add_kernel(
 
 /// Tensor types for the S6-C2 rank-extension pair: `[2,8]`, `[8]`, `[2]`.
 fn rank_extension_types(types: &mut TypeTable) -> (MirType, MirType, MirType, MirType) {
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let f32_ty = MirType::semantic(f32);
     let dim2 = types.intern_index(IndexExpr::Literal(2));
     let dim8 = types.intern_index(IndexExpr::Literal(8));
@@ -1905,7 +1901,7 @@ fn abi_rejects_invalid_broadcast_pair_fail_closed() {
 }
 
 fn rank2_ty(types: &mut TypeTable, dims: [u64; 2]) -> MirType {
-    let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let dim_ids = dims
         .iter()
         .map(|&dim| types.intern_index(IndexExpr::Literal(dim)))
@@ -2118,7 +2114,7 @@ fn packed_storage_layout_set_is_frozen_pending_removal() {
 }
 
 fn rank3_ty(types: &mut TypeTable, dims: [u64; 3]) -> MirType {
-    let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let dim_ids = dims
         .iter()
         .map(|&dim| types.intern_index(IndexExpr::Literal(dim)))
@@ -2142,7 +2138,7 @@ fn v_projection_function(
     let input = rank2_ty(types, [m, hidden]);
     let weights = rank2_ty(types, [hidden, kv_heads * head_dim]);
     let output = rank3_ty(types, [kv_heads, m, head_dim]);
-    let u32_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
+    let u32_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U32));
     let span = Span::default();
     let param = |local: u32, ty: MirType| MirParam {
         local: MirLocalId(local),
@@ -2204,7 +2200,7 @@ fn v_projection_function(
             },
             span,
         }],
-        return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+        return_ty: MirType::semantic(types.primitive(Primitive::Void)),
         error_ty: None,
         is_async: false,
         is_generator: false,
@@ -2398,11 +2394,11 @@ fn kernel_admission_adds_rank_three_and_four_with_rank_five_closed() {
 #[test]
 fn builtin_parameter_spelling_does_not_select_builtin() {
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape = types.intern_index(IndexExpr::Literal(4));
     let tensor_ty = MirType::semantic(types.tensor_with_shape(f32, shape));
-    let index_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let index_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U32));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let validation = validation_with_device_tensor_layouts(&types);
     let mut interner = Interner::new();
     let builtin_spelling = interner.intern("workgroup_id_x");
@@ -2499,10 +2495,10 @@ fn single_lane_form_synthesizes_a_one_lane_signature() {
     // builtin inputs, a 1x1x1 dispatch. Pins the `single_lane_kernel` ABI
     // arm through the full storage-buffer synthesis.
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape = types.intern_index(IndexExpr::Literal(4));
     let tensor_ty = MirType::semantic(types.tensor_with_shape(f32, shape));
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let validation = validation_with_device_tensor_layouts(&types);
     let span = Span::default();
     let param = |local: u32, mode: MirParamMode| MirParam {
@@ -2652,7 +2648,7 @@ fn device_view_element_count_refuses_zero_and_overflow() {
     let zero = rank2_ty(&mut types, [0, 4]);
     let overflow = rank2_ty(&mut types, [4_294_967_296, 4_294_967_296]);
     let marker_collision = rank2_ty(&mut types, [RUNTIME_SHAPED_ELEMENT_COUNT, 1]);
-    let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let runtime_dim = types.intern_index(IndexExpr::Runtime(
         radix_types::RuntimeExtentId::ScalarParameter { parameter: 0 },
     ));
@@ -2709,8 +2705,8 @@ fn record_element_reflects_struct_size_as_byte_width() {
 
     let mut types = TypeTable::new();
     let record = types.intern(Type::Struct(RECORD));
-    let f16 = types.sized_numeric(Primitive::Fractus, NumericWidth::F16);
-    let i8 = types.sized_numeric(Primitive::Numerus, NumericWidth::I8);
+    let f16 = types.sized_numeric(Primitive::Float, NumericWidth::F16);
+    let i8 = types.sized_numeric(Primitive::Int, NumericWidth::I8);
     let capacity = types.intern_index(IndexExpr::Literal(32));
     let packed = types.bounded_array(i8, capacity);
     let mut validation = MirValidationContext::new(&types);
@@ -2733,8 +2729,8 @@ fn record_element_reflects_struct_size_as_byte_width() {
 
     let mut types = TypeTable::new();
     let record = types.intern(Type::Struct(RECORD));
-    let f16 = types.sized_numeric(Primitive::Fractus, NumericWidth::F16);
-    let f64 = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let f16 = types.sized_numeric(Primitive::Float, NumericWidth::F16);
+    let f64 = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     let mut validation = MirValidationContext::new(&types);
     validation.struct_fields.insert(
         RECORD,
@@ -2828,8 +2824,8 @@ fn parameter_aliases_follow_single_assignment_copy_chains() {
 #[test]
 fn constant_text_fault_sites_accept_ascii_without_runtime_text_storage() {
     let mut types = TypeTable::new();
-    let float = MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32));
-    let text = MirType::semantic(types.primitive(Primitive::Textus));
+    let float = MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F32));
+    let text = MirType::semantic(types.primitive(Primitive::String));
     let ascii = MirType::semantic(types.primitive(Primitive::Ascii));
     let message = Symbol(19);
     for constant in [MirConstant::String(message), MirConstant::Ascii(message)] {
@@ -2876,8 +2872,8 @@ fn constant_text_fault_sites_accept_ascii_without_runtime_text_storage() {
 #[test]
 fn an_optional_return_outside_a_grid_reduction_is_refused_by_name() {
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let none = types.primitive(Primitive::Nihil);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let none = types.primitive(Primitive::None);
     let optional = types.intern(Type::Union(vec![f32, none]));
     let validation = MirValidationContext::new(&types);
     let mut function = scalar_kernel_function(MirType::semantic(f32));
@@ -2891,9 +2887,9 @@ fn an_optional_return_outside_a_grid_reduction_is_refused_by_name() {
 #[test]
 fn an_optional_grid_reduce_result_uses_its_scalar_payload_layout() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let none = types.primitive(Primitive::Nihil);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let none = types.primitive(Primitive::None);
     let optional = types.intern(Type::Union(vec![i32_ty, none]));
     let source = MirType::semantic(f32_ty);
     let index = MirType::semantic(i32_ty);
@@ -2935,9 +2931,9 @@ fn an_optional_grid_reduce_result_uses_its_scalar_payload_layout() {
 #[test]
 fn rank_two_arg_grid_signature_uses_two_coordinate_cells() {
     let mut types = TypeTable::new();
-    let value = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let index = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let none = types.primitive(Primitive::Nihil);
+    let value = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let index = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let none = types.primitive(Primitive::None);
     let tuple = types.intern(Type::Tuple(vec![index, index]));
     let optional = types.intern(Type::Union(vec![tuple, none]));
     let extent = types.intern_index(IndexExpr::Literal(4));
@@ -3010,9 +3006,9 @@ fn an_optional_sized_scalar_grid_result_is_refused_by_the_kernel_cell_predicate(
     // instead of being carried as an output cell. The two predicates disagree on this spelling;
     // this test pins which one decides the result layout.
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let i16_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I16);
-    let none = types.primitive(Primitive::Nihil);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let i16_ty = types.sized_numeric(Primitive::Int, NumericWidth::I16);
+    let none = types.primitive(Primitive::None);
     let optional = types.intern(Type::Union(vec![i16_ty, none]));
     let source = MirType::semantic(f32_ty);
     let index = MirType::semantic(i16_ty);
@@ -3054,8 +3050,8 @@ fn an_optional_sized_scalar_grid_result_is_refused_by_the_kernel_cell_predicate(
 #[test]
 fn an_optional_non_scalar_grid_result_is_refused_by_name() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let none = types.primitive(Primitive::Nihil);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let none = types.primitive(Primitive::None);
     let bucket = types.intern_index(IndexExpr::Literal(4));
     let shape = types.intern_index(IndexExpr::Tuple(vec![bucket]));
     let tensor_ty = types.intern(Type::Tensor(f32_ty, shape));
@@ -3100,7 +3096,7 @@ fn an_optional_non_scalar_grid_result_is_refused_by_name() {
 #[test]
 fn a_body_without_a_grid_reduction_has_no_kernel_result_layout() {
     let mut types = TypeTable::new();
-    let value = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let value = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let validation = MirValidationContext::new(&types);
     let function = scalar_kernel_function(MirType::semantic(value));
 

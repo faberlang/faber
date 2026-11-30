@@ -393,7 +393,7 @@ impl FunctionLower<'_, '_> {
             Rep::Float => {
                 let narrow = matches!(
                     resolve(self.state.input.types, element.semantic_id()),
-                    Type::SizedNumeric(Primitive::Fractus, width)
+                    Type::SizedNumeric(Primitive::Float, width)
                         if width.is_float() && *width != NumericWidth::F64
                 );
                 if narrow {

@@ -41,7 +41,7 @@ fn call(id: u32, ty: radix_types::TypeId) -> HirExpression {
     }
 }
 fn tensor_types(types: &mut TypeTable) -> (radix_types::TypeId, radix_types::TypeId) {
-    let elem = types.primitive(Primitive::Numerus);
+    let elem = types.primitive(Primitive::Int);
     let one = types.intern_index(IndexExpr::Literal(4));
     let shape = types.intern_index(IndexExpr::Tuple(vec![one]));
     let tensor = types.intern(Type::Tensor(elem, shape));
@@ -304,7 +304,7 @@ fn kernel_coordinates_use_i32() {
     let HirExpressionKind::Index(_, index) = &local.init.as_ref().unwrap().kind else {
         panic!()
     };
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     assert_eq!(index.ty, Some(types.array(i32_ty)));
     let HirExpressionKind::Array(coords) = &index.kind else {
         panic!()
@@ -314,7 +314,7 @@ fn kernel_coordinates_use_i32() {
     };
     assert!(matches!(
         types.get(coord.ty.unwrap()),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I32)
     ));
 }
 

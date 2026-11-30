@@ -42,14 +42,14 @@ fn shape_namespace_interface() -> FileInterface {
             type_params: Vec::new(),
             params: vec![InterfaceParam {
                 ty: InterfaceTypeSnapshot::Array(Box::new(InterfaceTypeSnapshot::Primitive(
-                    Primitive::Numerus,
+                    Primitive::Int,
                 ))),
                 mode: SemanticParamMode::Owned,
                 optional: false,
                 sponte: false,
                 axis: false,
             }],
-            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
             err: Some(Box::new(shape_error.clone())),
             is_async: false,
             is_generator: false,
@@ -71,7 +71,7 @@ fn shape_namespace_interface() -> FileInterface {
                 sponte: false,
                 axis: false,
             }],
-            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Textus)),
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::String)),
             err: None,
             is_async: false,
             is_generator: false,
@@ -182,7 +182,7 @@ functio _numel_forma(lista<numerus> forma) → numerus ⇥ TensorError {
         .lookup(tensor_error_name)
         .expect("local TensorError");
     let enclosing_err = unit.types.intern(Type::Enum(tensor_error_def));
-    let ignotum = unit.types.primitive(Primitive::Ignotum);
+    let ignotum = unit.types.primitive(Primitive::Unknown);
     assert!(!unit.types.equals(foreign_err, enclosing_err));
     assert!(!unit.types.equals(foreign_err, ignotum));
 

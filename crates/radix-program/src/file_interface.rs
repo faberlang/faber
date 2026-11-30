@@ -690,7 +690,7 @@ fn snapshot_interface_method(
     let ret = method.ret_ty.unwrap_or_else(|| {
         analysis
             .types
-            .primitive(radix_module::semantic::Primitive::Vacuum)
+            .primitive(radix_module::semantic::Primitive::Void)
     });
     let sig = FuncSig {
         type_params: Vec::new(),
@@ -854,7 +854,7 @@ fn snapshot_struct_method(
     let ret = method.func.ret_ty.unwrap_or_else(|| {
         analysis
             .types
-            .primitive(radix_module::semantic::Primitive::Vacuum)
+            .primitive(radix_module::semantic::Primitive::Void)
     });
     let sig = FuncSig {
         type_params: HirTypeParam::descriptors(&method.func.type_params),
@@ -956,7 +956,7 @@ fn snapshot_function(
         Some(ty) => ty,
         None if func.field_walk_template => analysis
             .types
-            .primitive(radix_module::semantic::Primitive::Vacuum),
+            .primitive(radix_module::semantic::Primitive::Void),
         None => {
             return Err(crate::package_diagnostic_error(format!(
                 "public export `{name}` in `{file_label}` does not have a resolved return type"

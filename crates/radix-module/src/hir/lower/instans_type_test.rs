@@ -53,8 +53,8 @@ fn lowers_bare_and_sized_instant_types() {
     let param_tys: Vec<_> = func.params.iter().map(|param| param.ty).collect();
 
     assert_eq!(param_tys.len(), 4);
-    assert!(matches!(types.get(param_tys[0]), Type::Primitive(Primitive::Instans)));
-    assert!(matches!(types.get(param_tys[1]), Type::SizedInstans(InstansPrecision::Millis)));
-    assert!(matches!(types.get(param_tys[2]), Type::SizedInstans(InstansPrecision::Micros)));
-    assert!(matches!(types.get(param_tys[3]), Type::SizedInstans(InstansPrecision::Nanos)));
+    assert!(matches!(types.get(param_tys[0]), Type::Primitive(Primitive::Instant)));
+    assert!(matches!(types.get(param_tys[1]), Type::SizedInstant(InstansPrecision::Millis)));
+    assert!(matches!(types.get(param_tys[2]), Type::SizedInstant(InstansPrecision::Micros)));
+    assert!(matches!(types.get(param_tys[3]), Type::SizedInstant(InstansPrecision::Nanos)));
 }

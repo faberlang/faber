@@ -8,7 +8,7 @@
 //! exact bytes/`lista<numerus<u8>>` compatibility bridge.
 
 use crate::index::IndexExpr;
-use crate::instans_precision::InstansPrecision;
+use crate::instant_precision::InstansPrecision;
 use crate::numeric_width::NumericWidth;
 use crate::{ParamType, Primitive, SemanticMutability, SemanticParamMode, Type, TypeId, TypeTable};
 use rand::SeedableRng;
@@ -38,32 +38,32 @@ fn build_comprehensive_table() -> (TypeTable, Vec<TypeId>) {
     // ── Primitive types ──────────────────────────────────────────────────
     for prim in [
         Primitive::Ascii,
-        Primitive::Textus,
-        Primitive::Numerus,
-        Primitive::Fractus,
-        Primitive::Bivalens,
-        Primitive::Nihil,
-        Primitive::Vacuum,
-        Primitive::Numquam,
-        Primitive::Ignotum,
-        Primitive::Octeti,
+        Primitive::String,
+        Primitive::Int,
+        Primitive::Float,
+        Primitive::Bool,
+        Primitive::None,
+        Primitive::Void,
+        Primitive::Never,
+        Primitive::Unknown,
+        Primitive::Bytes,
         Primitive::Regex,
         Primitive::Match,
         Primitive::Json,
-        Primitive::Valor,
-        Primitive::Instans,
+        Primitive::Value,
+        Primitive::Instant,
     ] {
         ids.push(t.primitive(prim));
     }
 
-    let textus = t.primitive(Primitive::Textus);
-    let numerus = t.primitive(Primitive::Numerus);
-    let fractus = t.primitive(Primitive::Fractus);
-    let bivalens = t.primitive(Primitive::Bivalens);
-    let nihil = t.primitive(Primitive::Nihil);
-    let _ignotum = t.primitive(Primitive::Ignotum);
-    let _valor = t.primitive(Primitive::Valor);
-    let _instans = t.primitive(Primitive::Instans);
+    let textus = t.primitive(Primitive::String);
+    let numerus = t.primitive(Primitive::Int);
+    let fractus = t.primitive(Primitive::Float);
+    let bivalens = t.primitive(Primitive::Bool);
+    let nihil = t.primitive(Primitive::None);
+    let _ignotum = t.primitive(Primitive::Unknown);
+    let _valor = t.primitive(Primitive::Value);
+    let _instans = t.primitive(Primitive::Instant);
 
     // ── Sized numerics ───────────────────────────────────────────────────
     for w in [
@@ -76,10 +76,10 @@ fn build_comprehensive_table() -> (TypeTable, Vec<TypeId>) {
         NumericWidth::U32,
         NumericWidth::U64,
     ] {
-        ids.push(t.sized_numeric(Primitive::Numerus, w));
+        ids.push(t.sized_numeric(Primitive::Int, w));
     }
     for w in [NumericWidth::F16, NumericWidth::F32, NumericWidth::F64] {
-        ids.push(t.sized_numeric(Primitive::Fractus, w));
+        ids.push(t.sized_numeric(Primitive::Float, w));
     }
 
     // ── Sized instans ────────────────────────────────────────────────────
@@ -114,7 +114,7 @@ fn build_comprehensive_table() -> (TypeTable, Vec<TypeId>) {
     ids.push(t.sparsa_with_shape(fractus, lit2));
 
     // ── Atomic, Intervallum ──────────────────────────────────────────────
-    let i32 = t.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let i32 = t.sized_numeric(Primitive::Int, NumericWidth::I32);
     ids.push(t.atomic(i32));
     ids.push(t.intervallum(numerus));
 
@@ -202,7 +202,7 @@ fn coercion_edge(table: &TypeTable, from: TypeId, to: TypeId) -> Option<Coercion
     let unboxes = matches!(table.get(from), Type::Option(_))
         && !matches!(
             table.get(to),
-            Type::Option(_) | Type::Union(_) | Type::Primitive(Primitive::Ignotum)
+            Type::Option(_) | Type::Union(_) | Type::Primitive(Primitive::Unknown)
         );
     unboxes.then_some(CoercionEdge::OptionUnbox)
 }
@@ -292,8 +292,8 @@ fn option_unboxing_does_not_leak_null_into_concrete() {
     // Nihil → Option(T) is valid, and Option(T) → T via unboxing, but Nihil → T
     // must NOT hold (null must not leak into a non-optional slot).
     let mut table = TypeTable::new();
-    let nihil = table.primitive(Primitive::Nihil);
-    let textus = table.primitive(Primitive::Textus);
+    let nihil = table.primitive(Primitive::None);
+    let textus = table.primitive(Primitive::String);
     let opt_textus = table.option(textus);
 
     assert!(table.is_assignable(nihil, opt_textus), "Nihil <: Option(T)");
@@ -312,7 +312,7 @@ fn option_to_non_option_via_unboxing_is_not_reflexive() {
     // Option(T) unboxing is a coercion, not an identity: `equals(Option(T), T)`
     // is false.
     let mut table = TypeTable::new();
-    let textus = table.primitive(Primitive::Textus);
+    let textus = table.primitive(Primitive::String);
     let opt = table.option(textus);
 
     assert!(!table.equals(opt, textus), "Option(T) != T structurally");
@@ -329,20 +329,20 @@ fn transitivity_holds_for_primitive_lattice() {
     let table = TypeTable::new();
     let prims: Vec<TypeId> = [
         Primitive::Ascii,
-        Primitive::Textus,
-        Primitive::Numerus,
-        Primitive::Fractus,
-        Primitive::Bivalens,
-        Primitive::Nihil,
-        Primitive::Vacuum,
-        Primitive::Numquam,
-        Primitive::Ignotum,
-        Primitive::Octeti,
+        Primitive::String,
+        Primitive::Int,
+        Primitive::Float,
+        Primitive::Bool,
+        Primitive::None,
+        Primitive::Void,
+        Primitive::Never,
+        Primitive::Unknown,
+        Primitive::Bytes,
         Primitive::Regex,
         Primitive::Match,
         Primitive::Json,
-        Primitive::Valor,
-        Primitive::Instans,
+        Primitive::Value,
+        Primitive::Instant,
     ]
     .into_iter()
     .map(|p| table.primitive(p))
@@ -382,7 +382,7 @@ fn numeric_widening_chain_is_transitive() {
     ];
     let numerics: Vec<TypeId> = widths
         .iter()
-        .map(|w| table.sized_numeric(Primitive::Numerus, *w))
+        .map(|w| table.sized_numeric(Primitive::Int, *w))
         .collect();
 
     // Every pair (narrower, wider) is assignable, and the chain is transitive.
@@ -403,8 +403,8 @@ fn numeric_widening_chain_is_transitive() {
     }
 
     // Same for float (F32, F64)
-    let f32 = table.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let f64 = table.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let f32 = table.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let f64 = table.sized_numeric(Primitive::Float, NumericWidth::F64);
     assert!(table.is_assignable(f32, f64));
     assert!(!table.is_assignable(f64, f32));
     assert!(table.is_assignable(f32, f32));
@@ -416,7 +416,7 @@ fn numeric_widening_chain_is_transitive() {
 #[test]
 fn instant_widening_chain_is_transitive() {
     let mut table = TypeTable::new();
-    let bare = table.primitive(Primitive::Instans);
+    let bare = table.primitive(Primitive::Instant);
     let millis = table.sized_instans(InstansPrecision::Millis);
     let micros = table.sized_instans(InstansPrecision::Micros);
     let nanos = table.sized_instans(InstansPrecision::Nanos);
@@ -462,8 +462,8 @@ fn compound_reflexivity_holds_exhaustively() {
     // This catches issues with structural-recursive type containers whose
     // equals/is_assignable may fail on self-comparison for certain shapes.
     let mut table = TypeTable::new();
-    let textus = table.primitive(Primitive::Textus);
-    let numerus = table.primitive(Primitive::Numerus);
+    let textus = table.primitive(Primitive::String);
+    let numerus = table.primitive(Primitive::Int);
 
     // Manually intern a wide variety of compound types
     let mut type_ids = vec![
@@ -475,12 +475,12 @@ fn compound_reflexivity_holds_exhaustively() {
         table.cursor(textus),
     ];
 
-    let i32 = table.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let i32 = table.sized_numeric(Primitive::Int, NumericWidth::I32);
     type_ids.push(table.atomic(i32));
     type_ids.push(table.intervallum(numerus));
     type_ids.push(table.intern(Type::ModularWord(NumericWidth::U32)));
 
-    let f32 = table.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32 = table.sized_numeric(Primitive::Float, NumericWidth::F32);
     let lit1 = table.intern_index(IndexExpr::Literal(1));
     let lit2 = table.intern_index(IndexExpr::Literal(2));
     let tuple = table.intern_index(IndexExpr::Tuple(vec![lit1, lit2]));
@@ -535,21 +535,21 @@ impl TypeName for Type {
         match self {
             Type::Primitive(p) => match p {
                 Primitive::Ascii => "ascii",
-                Primitive::Textus => "textus",
-                Primitive::Numerus => "numerus",
-                Primitive::Fractus => "fractus",
-                Primitive::Bivalens => "bivalens",
-                Primitive::Nihil => "nihil",
-                Primitive::Vacuum => "vacuum",
-                Primitive::Numquam => "numquam",
-                Primitive::Ignotum => "ignotum",
-                Primitive::Octeti => "octeti",
+                Primitive::String => "textus",
+                Primitive::Int => "numerus",
+                Primitive::Float => "fractus",
+                Primitive::Bool => "bivalens",
+                Primitive::None => "nihil",
+                Primitive::Void => "vacuum",
+                Primitive::Never => "numquam",
+                Primitive::Unknown => "ignotum",
+                Primitive::Bytes => "octeti",
                 Primitive::Regex => "regex",
                 Primitive::Match => "match",
                 Primitive::Json => "json",
-                Primitive::Valor => "valor",
-                Primitive::Instans => "instans",
-                Primitive::Littera => "littera",
+                Primitive::Value => "valor",
+                Primitive::Instant => "instans",
+                Primitive::Char => "littera",
             },
             Type::SizedNumeric(p, w) => {
                 // Leak for diagnostic brevity
@@ -558,7 +558,7 @@ impl TypeName for Type {
             Type::Bits(w) => w.faber_marker(),
             Type::Words { .. } => "verba_n",
             Type::Pages { .. } => "paginae_n",
-            Type::SizedInstans(p) => Box::leak(format!("instans<{p:?}>").into_boxed_str()),
+            Type::SizedInstant(p) => Box::leak(format!("instans<{p:?}>").into_boxed_str()),
             Type::Array(_) => "lista",
             Type::BoundedArray { .. } => "lista_n",
             Type::RangedArray { .. } => "lista_range",
@@ -566,22 +566,22 @@ impl TypeName for Type {
             Type::BoundedQueue { .. } => "queue_n",
             Type::Stack(_) => "stack",
             Type::BoundedStack { .. } => "stack_n",
-            Type::BoundedTextus { .. } => "textus_n",
+            Type::BoundedString { .. } => "textus_n",
             Type::BoundedAscii { .. } => "ascii_n",
-            Type::BoundedOcteti { .. } => "octeti_n",
+            Type::BoundedBytes { .. } => "octeti_n",
             Type::Map(_, _) => "tabula",
             Type::Ledger(_, _) => "tabulae",
             Type::Option(_) => "option",
             Type::Set(_) => "copia",
-            Type::Promissum(_) | Type::PromissumFailable(_, _) => "promissum",
+            Type::Promise(_) | Type::PromiseFailable(_, _) => "promissum",
             Type::Cursor(_) => "cursor",
             Type::AsyncCursor(_, _) => "async_cursor",
             Type::Tensor(_, _) => "tensor",
             Type::Vector(_, _) => "vector",
             Type::Matrix(_, _) => "matrix",
-            Type::Sparsa(_, _) => "sparsa",
+            Type::Sparse(_, _) => "sparsa",
             Type::Atomic(_) => "atomic",
-            Type::Intervallum(..) => "intervallum",
+            Type::Range(..) => "intervallum",
             Type::ModularWord(_) => "modular",
             Type::SaturatingWord(_) => "saturating",
             Type::RangedInt { .. } => "ranged_int",

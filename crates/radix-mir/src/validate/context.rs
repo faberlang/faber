@@ -651,7 +651,7 @@ impl<'a> MirValidationContext<'a> {
             .iter()
             .map(|arg| match arg {
                 radix_types::AppliedArg::Type(id) => Some(*id),
-                radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
+                radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => None,
             })
             .collect::<Option<Vec<_>>>()?;
         let bindings = params
@@ -851,7 +851,7 @@ impl<'a> MirValidationContext<'a> {
     fn payload_has_pointer_niche(&self, ty: MirType) -> bool {
         if matches!(
             self.types.get(ty.semantic_id()),
-            Type::Primitive(Primitive::Nihil)
+            Type::Primitive(Primitive::None)
         ) {
             return false;
         }

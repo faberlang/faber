@@ -146,7 +146,7 @@ incipit {
         .expect("resolved V binding");
     assert_eq!(binding.source, GenericBindingSource::Explicit);
     match binding.witness {
-        GenericWitness::Via(GenericPolicyArg::Policy(sym)) => {
+        GenericWitness::Policy(GenericPolicyArg::Policy(sym)) => {
             assert_eq!(fixture.interner.resolve(sym), "summa");
         }
         other => panic!("expected concrete Via(Policy) witness, got {other:?}"),
@@ -175,7 +175,7 @@ incipit {
         .expect("resolved V binding");
     assert_eq!(binding.source, GenericBindingSource::Defaulted);
     match binding.witness {
-        GenericWitness::Via(GenericPolicyArg::Policy(sym)) => {
+        GenericWitness::Policy(GenericPolicyArg::Policy(sym)) => {
             assert_eq!(fixture.interner.resolve(sym), "summa");
         }
         other => panic!("expected defaulted Via(Policy) witness, got {other:?}"),
@@ -262,7 +262,7 @@ incipit {
                     && b.source == GenericBindingSource::Explicit
                     && matches!(
                         b.witness,
-                        GenericWitness::Via(GenericPolicyArg::Param(sym))
+                        GenericWitness::Policy(GenericPolicyArg::Param(sym))
                             if fixture.interner.resolve(sym) == "V"
                     )
             })

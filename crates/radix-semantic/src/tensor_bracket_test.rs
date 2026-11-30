@@ -14,7 +14,7 @@ use radix_lexer::Span;
 #[test]
 fn is_tensor_type_recognizes_tensor_surface() {
     let mut types = TypeTable::new();
-    let elem = types.sized_numeric(Primitive::Fractus, crate::NumericWidth::F32);
+    let elem = types.sized_numeric(Primitive::Float, crate::NumericWidth::F32);
     let rank0 = types.rank0_shape();
     let tensor = types.tensor_with_shape(elem, rank0);
 
@@ -25,7 +25,7 @@ fn is_tensor_type_recognizes_tensor_surface() {
 #[test]
 fn is_bracket_index_list_expr_detects_literal_and_typed_list() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let list = types.array(number);
 
     let literal = HirExpression {

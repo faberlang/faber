@@ -86,9 +86,9 @@ fn filum_reduce_result_form(types: &TypeTable, result_ty: TypeId, form: MirFilum
         return true;
     }
     match types.get(result_ty) {
-        Type::Primitive(Primitive::Fractus | Primitive::Numerus)
-        | Type::SizedNumeric(Primitive::Fractus | Primitive::Numerus, _) => true,
-        Type::Primitive(Primitive::Bivalens) if form != MirFilumForm::Declared => true,
+        Type::Primitive(Primitive::Float | Primitive::Int)
+        | Type::SizedNumeric(Primitive::Float | Primitive::Int, _) => true,
+        Type::Primitive(Primitive::Bool) if form != MirFilumForm::Declared => true,
         Type::Tensor(_, _) if grid && grouped_scalar_op => true,
         _ => false,
     }
@@ -180,10 +180,10 @@ impl FunctionBuilder<'_> {
             }) if params.is_empty()
                 && matches!(source.kind, HirExpressionKind::Path(id) if id == raw.0)
                 && source.ty.is_some_and(|ty| ty == *target || matches!(self.normalized_type(ty),
-                    Type::Primitive(Primitive::Numerus)
-                    | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::I16 | NumericWidth::I32 | NumericWidth::I64)))
+                    Type::Primitive(Primitive::Int)
+                    | Type::SizedNumeric(Primitive::Int, NumericWidth::I8 | NumericWidth::I16 | NumericWidth::I32 | NumericWidth::I64)))
                 && matches!(self.normalized_type(*target),
-                    Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32 | NumericWidth::F64))));
+                    Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, NumericWidth::F32 | NumericWidth::F64))));
             if !safe {
                 self.errors
                     .push(MirError::not_yet(expr.span, "reduction binder conversion prelude"));
@@ -272,7 +272,7 @@ impl FunctionBuilder<'_> {
             }
         }
 
-        let numerus_ty = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let numerus_ty = MirType::semantic(self.types.primitive(Primitive::Int));
         let mut saved_bindings: Vec<(DefId, Option<LocalBinding>)> = Vec::new();
         let mut coordinate_facts = Vec::with_capacity(coordinates.len());
         for (def_id, name) in coordinates {
@@ -532,7 +532,7 @@ impl FunctionBuilder<'_> {
         }
         for (def_id, name) in coordinates {
             let ty = reduction_coordinate_type(None, Some(group), *def_id)
-                .unwrap_or_else(|| self.types.primitive(Primitive::Numerus));
+                .unwrap_or_else(|| self.types.primitive(Primitive::Int));
             nested.add_param(*def_id, *name, ty, HirParamMode::Owned, span);
         }
         let entry = nested.fresh_block(span);
@@ -655,7 +655,7 @@ impl FunctionBuilder<'_> {
                 span,
             );
         }
-        let numerus = self.types.primitive(Primitive::Numerus);
+        let numerus = self.types.primitive(Primitive::Int);
         let coordinate_start = nested.storage.params.len();
         for (def_id, name) in coordinates {
             nested.add_param(*def_id, *name, numerus, HirParamMode::Owned, span);

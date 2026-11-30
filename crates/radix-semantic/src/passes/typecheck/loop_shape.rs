@@ -35,20 +35,20 @@ pub(super) const ISSUE_LOOP_COLLECTION_SHAPE_CHANGE: &str = "loop_collection_sha
 const SHAPE_CHANGING_METHODS: &[(IntrinsicReceiver, IntrinsicId)] = &[
     // list: append (appende and its sink twin immerge), extend, remove first/last,
     // in-place reverse, in-place sort.
-    (IntrinsicReceiver::Lista, IntrinsicId::Append),
-    (IntrinsicReceiver::Lista, IntrinsicId::Sink),
-    (IntrinsicReceiver::Lista, IntrinsicId::Extend),
-    (IntrinsicReceiver::Lista, IntrinsicId::RemoveFirst),
-    (IntrinsicReceiver::Lista, IntrinsicId::RemoveLast),
-    (IntrinsicReceiver::Lista, IntrinsicId::Reverse),
-    (IntrinsicReceiver::Lista, IntrinsicId::Sort),
+    (IntrinsicReceiver::List, IntrinsicId::Append),
+    (IntrinsicReceiver::List, IntrinsicId::Sink),
+    (IntrinsicReceiver::List, IntrinsicId::Extend),
+    (IntrinsicReceiver::List, IntrinsicId::RemoveFirst),
+    (IntrinsicReceiver::List, IntrinsicId::RemoveLast),
+    (IntrinsicReceiver::List, IntrinsicId::Reverse),
+    (IntrinsicReceiver::List, IntrinsicId::Sort),
     // copia: add (adde and its sink twin immerge), remove.
-    (IntrinsicReceiver::Copia, IntrinsicId::Add),
-    (IntrinsicReceiver::Copia, IntrinsicId::Sink),
-    (IntrinsicReceiver::Copia, IntrinsicId::Delete),
+    (IntrinsicReceiver::Set, IntrinsicId::Add),
+    (IntrinsicReceiver::Set, IntrinsicId::Sink),
+    (IntrinsicReceiver::Set, IntrinsicId::Delete),
     // tabula: put (even when it would only update), delete.
-    (IntrinsicReceiver::Tabula, IntrinsicId::Put),
-    (IntrinsicReceiver::Tabula, IntrinsicId::Delete),
+    (IntrinsicReceiver::Map, IntrinsicId::Put),
+    (IntrinsicReceiver::Map, IntrinsicId::Delete),
     // queue: append, remove first.
     (IntrinsicReceiver::Queue, IntrinsicId::Append),
     (IntrinsicReceiver::Queue, IntrinsicId::RemoveFirst),

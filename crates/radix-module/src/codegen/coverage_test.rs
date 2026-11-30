@@ -156,7 +156,7 @@ fn rust_accepts_matrix() {
     // matrix types. The classifier must report Capable.
     let hir = empty_program();
     let mut types = TypeTable::default();
-    let elem = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let elem = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let dim = types.intern_index(IndexExpr::Literal(2));
     let shape = types.intern_index(IndexExpr::Tuple(vec![dim, dim]));
     let _matrix = types.matrix_with_shape(elem, shape);
@@ -168,7 +168,7 @@ fn rust_accepts_matrix() {
 fn rust_accepts_atomic_types() {
     let hir = empty_program();
     let mut types = TypeTable::default();
-    let elem = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let elem = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     types.atomic(elem);
     let result = classify_hir_coverage(HirCoverageTarget::Rust, &hir, &types);
     assert!(
@@ -182,8 +182,8 @@ fn rust_accepts_atomic_types() {
 fn rust_accepts_bare_half_float_carriers() {
     let hir = empty_program();
     let mut types = TypeTable::default();
-    types.sized_numeric(Primitive::Fractus, NumericWidth::F16);
-    types.sized_numeric(Primitive::Fractus, NumericWidth::BF16);
+    types.sized_numeric(Primitive::Float, NumericWidth::F16);
+    types.sized_numeric(Primitive::Float, NumericWidth::BF16);
     let result = classify_hir_coverage(HirCoverageTarget::Rust, &hir, &types);
     assert!(
         result.is_capable(),

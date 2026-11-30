@@ -218,9 +218,7 @@ pub fn host_lane_copy_candidate(
     if *element != *binding_ty
         || !matches!(
             resolved_type(types, *element),
-            Type::Primitive(
-                Primitive::Numerus | Primitive::Fractus | Primitive::Bivalens | Primitive::Littera
-            )
+            Type::Primitive(Primitive::Int | Primitive::Float | Primitive::Bool | Primitive::Char)
         )
     {
         return None;
@@ -595,13 +593,13 @@ fn is_scalar(ty: Option<TypeId>, types: &TypeTable) -> bool {
             resolved_type(types, id),
             Type::Primitive(
                 Primitive::Ascii
-                    | Primitive::Textus
-                    | Primitive::Numerus
-                    | Primitive::Fractus
-                    | Primitive::Bivalens
-                    | Primitive::Nihil
-                    | Primitive::Instans
-                    | Primitive::Littera,
+                    | Primitive::String
+                    | Primitive::Int
+                    | Primitive::Float
+                    | Primitive::Bool
+                    | Primitive::None
+                    | Primitive::Instant
+                    | Primitive::Char,
             )
         )
     })
@@ -611,7 +609,7 @@ fn is_numeric_scalar(ty: Option<TypeId>, types: &TypeTable) -> bool {
     ty.is_some_and(|id| {
         matches!(
             resolved_type(types, id),
-            Type::Primitive(Primitive::Numerus | Primitive::Fractus | Primitive::Bivalens)
+            Type::Primitive(Primitive::Int | Primitive::Float | Primitive::Bool)
         )
     })
 }

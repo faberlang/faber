@@ -10,9 +10,9 @@ use super::{
 fn plain_float(table: &TypeTable, ty: TypeId) -> bool {
     matches!(
         resolve(table, ty),
-        Type::Primitive(super::Primitive::Fractus)
+        Type::Primitive(super::Primitive::Float)
             | Type::SizedNumeric(
-                super::Primitive::Fractus,
+                super::Primitive::Float,
                 super::NumericWidth::F32 | super::NumericWidth::F64 | super::NumericWidth::BF16
             )
     )
@@ -469,8 +469,8 @@ mod tests {
     #[test]
     fn matrix_conversions_preserve_element_identity_and_literal_shape() {
         let mut table = TypeTable::new();
-        let element = table.primitive(radix_types::Primitive::Fractus);
-        let number = table.primitive(radix_types::Primitive::Numerus);
+        let element = table.primitive(radix_types::Primitive::Float);
+        let number = table.primitive(radix_types::Primitive::Int);
         let rows = table.intern_index(radix_types::IndexExpr::Literal(2));
         let columns = table.intern_index(radix_types::IndexExpr::Literal(3));
         let dims = table.intern_index(radix_types::IndexExpr::Tuple(vec![rows, columns]));
@@ -479,7 +479,7 @@ mod tests {
         let nested = table.array(flat);
         let integers = table.array(number);
         let narrow = table.sized_numeric(
-            super::super::Primitive::Fractus,
+            super::super::Primitive::Float,
             super::super::NumericWidth::F32,
         );
         let narrow_matrix = table.intern(Type::Matrix(narrow, dims));

@@ -215,7 +215,7 @@ impl Space {
 /// Recognize booleans through aliases and references, but not arbitrary applied types.
 fn is_bivalens(ty: TypeId, types: &TypeTable) -> bool {
     match types.get(ty) {
-        Type::Primitive(Primitive::Bivalens) => true,
+        Type::Primitive(Primitive::Bool) => true,
         Type::Alias(_, inner) | Type::Ref(_, inner) => is_bivalens(*inner, types),
         _ => false,
     }
@@ -313,7 +313,7 @@ fn covers(head: Head, ctor: Ctor, types: &TypeTable) -> bool {
         (Head::Bool(a), Ctor::Bool(b)) => a == b,
         (Head::TypeTest(ty), Ctor::Member(member)) => types.equals(ty, member),
         (Head::Nil, Ctor::Member(member)) => {
-            matches!(types.get(member), Type::Primitive(Primitive::Nihil))
+            matches!(types.get(member), Type::Primitive(Primitive::None))
         }
         _ => false,
     }

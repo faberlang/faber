@@ -104,7 +104,7 @@ fn transplant_carries_static_ascription_with_object_entries() {
     let key = source.intern("k");
     let skey = source.intern("sk");
     let source_types = TypeTable::new();
-    let target = source_types.primitive(Primitive::Numerus);
+    let target = source_types.primitive(Primitive::Int);
     let mut entry = Interner::new();
 
     let one = hir_expr(1, HirExpressionKind::Literal(HirLiteral::Int(1)));
@@ -172,7 +172,7 @@ fn transplant_carries_runtime_conversion_and_refuses_routed_ones() {
     let hint = source.intern("hex");
     let slot = source.intern("slot");
     let source_types = TypeTable::new();
-    let target = source_types.primitive(Primitive::Numerus);
+    let target = source_types.primitive(Primitive::Int);
     let mut entry = Interner::new();
     let one = hir_expr(1, HirExpressionKind::Literal(HirLiteral::Int(1)));
     let site = radix_module::hir::HirStoreSite {

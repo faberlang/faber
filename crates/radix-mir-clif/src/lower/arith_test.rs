@@ -119,9 +119,9 @@ fn default_tolerance_approximate_equality_joins_inf_operands_exactly() {
     use crate::lower::{ProgramInput, lower_program_jit};
 
     let types = TypeTable::new();
-    let int = MirType::semantic(types.primitive(Primitive::Numerus));
-    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let int = MirType::semantic(types.primitive(Primitive::Int));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let big = MirOperand::Constant(MirConstant::Magnus("18446744073709551617".to_owned()));
     let near = MirOperand::Place(MirPlace::local(MirLocalId(0)));
     let default_tolerances = || {

@@ -281,7 +281,7 @@ fn coordinate_tuple(
     }
     if !matches!(
         validation.types.get(first),
-        Type::SizedNumeric(Primitive::Numerus, _)
+        Type::SizedNumeric(Primitive::Int, _)
     ) {
         return None;
     }

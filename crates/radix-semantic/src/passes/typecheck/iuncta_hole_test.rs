@@ -28,7 +28,7 @@ incipit {
     assert_eq!(elements.len(), 2);
     assert!(matches!(
         result.types.get(elements[1]),
-        Type::Primitive(Primitive::Numerus)
+        Type::Primitive(Primitive::Int)
     ));
 }
 

@@ -594,7 +594,7 @@ impl TypeChecker<'_> {
         }
         match self.types.get(self.resolve_inferred_type(lhs_ty)).clone() {
             Type::Option(inner) => self.check_coalesce_option_rhs(inner, rhs),
-            Type::Primitive(Primitive::Nihil) => self.check_expr(rhs),
+            Type::Primitive(Primitive::None) => self.check_expr(rhs),
             _ => {
                 let rhs_ty = self.check_expr(rhs);
                 self.common_type_with_consts(
@@ -623,7 +623,7 @@ impl TypeChecker<'_> {
             )
             && !matches!(
                 self.types.get(lhs_resolved),
-                Type::Option(_) | Type::Primitive(Primitive::Nihil)
+                Type::Option(_) | Type::Primitive(Primitive::None)
             )
             && lhs_resolved != self.error_type
         {
@@ -647,7 +647,7 @@ impl TypeChecker<'_> {
                 );
                 self.types.option(inner)
             }
-            Type::Primitive(Primitive::Nihil) => self.types.option(inner),
+            Type::Primitive(Primitive::None) => self.types.option(inner),
             _ => {
                 self.unify_assign_issue(rhs_ty, inner, rhs.span, COALESCE_FALLBACK_TYPE_MISMATCH);
                 inner

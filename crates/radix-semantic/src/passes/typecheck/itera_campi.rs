@@ -287,7 +287,7 @@ fn pattern_matches_field_type(
             if resolved_field == checker.error_type
                 || matches!(
                     checker.types.get(resolved_field),
-                    Type::Infer(_) | Type::Primitive(Primitive::Ignotum)
+                    Type::Infer(_) | Type::Primitive(Primitive::Unknown)
                 )
             {
                 return true;
@@ -317,7 +317,7 @@ fn pattern_matches_field_type(
             if resolved_field == checker.error_type
                 || matches!(
                     checker.types.get(resolved_field),
-                    Type::Infer(_) | Type::Primitive(Primitive::Ignotum)
+                    Type::Infer(_) | Type::Primitive(Primitive::Unknown)
                 )
             {
                 return true;
@@ -363,23 +363,23 @@ fn literal_matches_type(
         Type::Option(inner) => {
             matches!(lit, radix_hir::HirLiteral::Nil) || literal_matches_type(checker, lit, *inner)
         }
-        Type::Primitive(Primitive::Ignotum) | Type::Infer(_) => true,
-        Type::Primitive(Primitive::Nihil) => matches!(lit, radix_hir::HirLiteral::Nil),
-        Type::Primitive(Primitive::Bivalens) => matches!(lit, radix_hir::HirLiteral::Bool(_)),
-        Type::Primitive(Primitive::Textus) | Type::BoundedTextus { .. } => {
+        Type::Primitive(Primitive::Unknown) | Type::Infer(_) => true,
+        Type::Primitive(Primitive::None) => matches!(lit, radix_hir::HirLiteral::Nil),
+        Type::Primitive(Primitive::Bool) => matches!(lit, radix_hir::HirLiteral::Bool(_)),
+        Type::Primitive(Primitive::String) | Type::BoundedString { .. } => {
             matches!(lit, radix_hir::HirLiteral::String(_))
         }
         Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. } => {
             matches!(lit, radix_hir::HirLiteral::Ascii(_))
         }
-        Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => {
+        Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => {
             matches!(lit, radix_hir::HirLiteral::Octeti(_))
         }
         Type::Primitive(Primitive::Regex) => matches!(lit, radix_hir::HirLiteral::Regex(..)),
-        Type::Primitive(Primitive::Json) | Type::Primitive(Primitive::Valor) => {
+        Type::Primitive(Primitive::Json) | Type::Primitive(Primitive::Value) => {
             matches!(lit, radix_hir::HirLiteral::JsonValor(_))
         }
-        Type::Primitive(Primitive::Numerus | Primitive::Fractus)
+        Type::Primitive(Primitive::Int | Primitive::Float)
         | Type::SizedNumeric(..)
         | Type::ModularWord(_)
         | Type::SaturatingWord(_)

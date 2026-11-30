@@ -1119,7 +1119,7 @@ impl Lowerer<'_> {
     /// type carrier to make an explicit admission decision.
     fn type_param_domain_member_is_concrete(&self, ty: TypeId) -> bool {
         match self.types.get(ty) {
-            Type::Primitive(Primitive::Ignotum)
+            Type::Primitive(Primitive::Unknown)
             | Type::Param(_)
             | Type::Infer(_)
             | Type::InferUnion(_)
@@ -1134,18 +1134,18 @@ impl Lowerer<'_> {
             | Type::BoundedStack { element: inner, .. }
             | Type::Option(inner)
             | Type::Set(inner)
-            | Type::Promissum(inner)
+            | Type::Promise(inner)
             | Type::Cursor(inner)
             | Type::Atomic(inner)
             | Type::Complex(inner)
-            | Type::Intervallum(inner, _)
+            | Type::Range(inner, _)
             | Type::Alias(_, inner)
             | Type::Ref(_, inner)
             | Type::Tensor(inner, _)
             | Type::Vector(inner, _)
             | Type::Matrix(inner, _)
-            | Type::Sparsa(inner, _) => self.type_param_domain_member_is_concrete(*inner),
-            Type::PromissumFailable(first, second)
+            | Type::Sparse(inner, _) => self.type_param_domain_member_is_concrete(*inner),
+            Type::PromiseFailable(first, second)
             | Type::AsyncCursor(first, second)
             | Type::Map(first, second)
             | Type::Ledger(first, second) => {
@@ -1172,7 +1172,9 @@ impl Lowerer<'_> {
                         radix_types::AppliedArg::Type(id) => {
                             self.type_param_domain_member_is_concrete(*id)
                         }
-                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => true,
+                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => {
+                            true
+                        }
                     })
             }
             Type::Union(members) | Type::Intersection(members) | Type::Tuple(members) => members
@@ -1180,9 +1182,9 @@ impl Lowerer<'_> {
                 .all(|member| self.type_param_domain_member_is_concrete(*member)),
             Type::Primitive(_)
             | Type::TensorEdgePolicy(_)
-            | Type::BoundedTextus { .. }
+            | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
-            | Type::BoundedOcteti { .. }
+            | Type::BoundedBytes { .. }
             | Type::Words { .. }
             | Type::Pages { .. }
             | Type::SizedNumeric(..)
@@ -1194,7 +1196,7 @@ impl Lowerer<'_> {
             | Type::PolicyFloat(..)
             | Type::RangedFloat { .. }
             | Type::SymbolicFloat { .. }
-            | Type::SizedInstans(_)
+            | Type::SizedInstant(_)
             | Type::Struct(_)
             | Type::Enum(_)
             | Type::Interface(_) => true,

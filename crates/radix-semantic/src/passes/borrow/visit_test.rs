@@ -11,7 +11,7 @@ use radix_lexer::{Interner, Span};
 #[test]
 fn iterable_element_type_unwraps_aliases_and_collections() {
     let mut types = TypeTable::new();
-    let int_ty = types.intern(Type::Primitive(Primitive::Numerus));
+    let int_ty = types.intern(Type::Primitive(Primitive::Int));
     let arr_ty = types.intern(Type::Array(int_ty));
     let alias_ty = types.intern(Type::Alias(DefId(7), arr_ty));
 

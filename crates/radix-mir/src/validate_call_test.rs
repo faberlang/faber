@@ -8,9 +8,9 @@ use super::*;
 #[test]
 fn value_callee_not_callable_rejected() {
     let types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let number_mty = MirType::semantic(number);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let program = MirProgram {
         functions: vec![MirFunction {
@@ -65,10 +65,10 @@ fn value_callee_not_callable_rejected() {
 /// with no arguments as a `TryCall`. The cursor runtime carries the failable
 /// contract, so no signature exists for the callee.
 fn array_value_callee_fixture(types: &mut TypeTable, try_call: bool) -> MirProgram {
-    let element = types.primitive(Primitive::Numerus);
+    let element = types.primitive(Primitive::Int);
     let array = MirType::semantic(types.array(element));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let text = MirType::semantic(types.primitive(Primitive::Textus));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+    let text = MirType::semantic(types.primitive(Primitive::String));
     let cursor = || MirCallee::Value(MirOperand::Temp(crate::MirTempId(0)));
     let mut blocks = vec![MirBlock {
         id: MirBlockId(0),
@@ -190,7 +190,7 @@ fn applied_receiver_call_program(types: &mut TypeTable, base_def: DefId) -> MirP
     let base = types.intern(Type::Struct(base_def));
     let size = types.intern_index(IndexExpr::Literal(3));
     let applied = types.intern(Type::Applied(base, vec![AppliedArg::Size(size)]));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let block = |statements| MirBlock {
         id: MirBlockId(0),
         statements,
@@ -301,15 +301,15 @@ fn with_types_carries_struct_contracts() {
 #[test]
 fn matrix_receiver_coordinate_get_and_set_validate_through_mutable_alias() {
     let mut types = TypeTable::new();
-    let f32_element = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_element = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let rows = types.intern_index(IndexExpr::Literal(2));
     let columns = types.intern_index(IndexExpr::Literal(2));
     let shape = types.intern_index(IndexExpr::Tuple(vec![rows, columns]));
     let matrix = types.matrix_with_shape(f32_element, shape);
     let matrix_ref = MirType::semantic(types.reference(SemanticMutability::Mutable, matrix));
-    let index = MirType::semantic(types.array(types.primitive(Primitive::Numerus)));
+    let index = MirType::semantic(types.array(types.primitive(Primitive::Int)));
     let optional = MirType::semantic(types.option(f32_element));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let receiver = MirOperand::Place(MirPlace::local(MirLocalId(0)));
     let coordinates = MirOperand::Place(MirPlace::local(MirLocalId(1)));
@@ -450,7 +450,7 @@ fn option_chain_call_program(
                 },
                 span: Span::default(),
             }],
-            return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+            return_ty: MirType::semantic(types.primitive(Primitive::Void)),
             error_ty: None,
             is_async: false,
             is_generator: false,
@@ -466,7 +466,7 @@ fn option_chain_call_program(
 #[test]
 fn option_chain_call_value_callee_unwraps_option() {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let fn_ty = types.intern(Type::Func(FuncSig {
         type_params: Vec::new(),
         params: vec![ParamType {
@@ -504,8 +504,8 @@ fn option_chain_call_value_callee_unwraps_option() {
 #[test]
 fn option_chain_call_method_callee_counts_receiver_argument() {
     let mut types = TypeTable::new();
-    let string = types.primitive(Primitive::Textus);
-    let int = types.primitive(Primitive::Numerus);
+    let string = types.primitive(Primitive::String);
+    let int = types.primitive(Primitive::Int);
     let option_string = MirType::semantic(types.option(string));
     let option_int = MirType::semantic(types.option(int));
     let program = option_chain_call_program(
@@ -549,8 +549,8 @@ fn option_chain_call_method_callee_counts_receiver_argument() {
 #[test]
 fn option_chain_call_method_callee_arity_still_checked() {
     let mut types = TypeTable::new();
-    let string = types.primitive(Primitive::Textus);
-    let int = types.primitive(Primitive::Numerus);
+    let string = types.primitive(Primitive::String);
+    let int = types.primitive(Primitive::Int);
     let option_string = MirType::semantic(types.option(string));
     let option_int = MirType::semantic(types.option(int));
     let program = option_chain_call_program(
@@ -591,8 +591,8 @@ fn option_chain_call_method_callee_arity_still_checked() {
 #[test]
 fn definition_callee_accepts_immutable_ref_payload_arguments() {
     let mut types = TypeTable::new();
-    let string = types.primitive(Primitive::Textus);
-    let int = types.primitive(Primitive::Numerus);
+    let string = types.primitive(Primitive::String);
+    let int = types.primitive(Primitive::Int);
     let ref_string = types.reference(SemanticMutability::Immutable, string);
     let option_string = MirType::semantic(types.option(string));
     let option_int = MirType::semantic(types.option(int));
@@ -655,7 +655,7 @@ fn applied_class_call_program(
         MirType::semantic(types.intern(Type::Applied(nominal, vec![AppliedArg::Size(size)])))
     };
     let actual = actual_size;
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let caller = MirFunction {
         id: MirFunctionId(0),
         source: None,

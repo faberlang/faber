@@ -4,7 +4,7 @@ use radix_types::{IndexExpr, IntPolicy, NumericWidth, Primitive, Type};
 #[test]
 fn clif_admits_the_range_carrier_for_ranged_lists() {
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Numerus);
+    let element = types.primitive(Primitive::Int);
     types.intern(Type::RangedArray {
         element,
         min: 1,

@@ -191,30 +191,30 @@ fn loader_type_table_caches_rebuilt() {
 
     // intern_map: hash-cons map is populated (at minimum, all primitives).
     // Verify a primitive lookup works.
-    let nihil_id = unit.types.primitive(radix_types::Primitive::Nihil);
+    let nihil_id = unit.types.primitive(radix_types::Primitive::None);
     let found = unit.types.get(nihil_id);
-    assert_eq!(found, &radix_types::Type::Primitive(radix_types::Primitive::Nihil));
+    assert_eq!(found, &radix_types::Type::Primitive(radix_types::Primitive::None));
 
     // equals_memo: verify equals works (memo is populated lazily).
     assert!(unit.types.equals(nihil_id, nihil_id));
 
     // primitives map: verify all required primitives are present.
     for prim in [
-        radix_types::Primitive::Textus,
-        radix_types::Primitive::Numerus,
-        radix_types::Primitive::Fractus,
-        radix_types::Primitive::Bivalens,
-        radix_types::Primitive::Nihil,
-        radix_types::Primitive::Vacuum,
-        radix_types::Primitive::Numquam,
-        radix_types::Primitive::Ignotum,
-        radix_types::Primitive::Octeti,
+        radix_types::Primitive::String,
+        radix_types::Primitive::Int,
+        radix_types::Primitive::Float,
+        radix_types::Primitive::Bool,
+        radix_types::Primitive::None,
+        radix_types::Primitive::Void,
+        radix_types::Primitive::Never,
+        radix_types::Primitive::Unknown,
+        radix_types::Primitive::Bytes,
         radix_types::Primitive::Regex,
         radix_types::Primitive::Match,
         radix_types::Primitive::Json,
-        radix_types::Primitive::Valor,
+        radix_types::Primitive::Value,
         radix_types::Primitive::Ascii,
-        radix_types::Primitive::Instans,
+        radix_types::Primitive::Instant,
     ] {
         let id = unit.types.primitive(prim);
         let ty = unit.types.get(id);
@@ -2340,7 +2340,7 @@ fn tensor_edge_policy_facts_survive_fhir_round_trip() {
         }],
     );
     let policy_type = unit.types.intern(Type::Struct(function_def));
-    let element_type = unit.types.primitive(Primitive::Fractus);
+    let element_type = unit.types.primitive(Primitive::Float);
     let builtin_policy_type = unit.types.tensor_edge_policy(BuiltinTensorEdgePolicy::Wrap);
     let source_shape = unit.types.intern_index(IndexExpr::Literal(4));
     let context = TensorShiftContext { source_shape, shift_expression: function_hir };
@@ -2741,7 +2741,7 @@ incipit {
     let mut unit = crate::driver::analyze_source(&session, "gpd.fab", source, AnalyzeRequest::default())
         .expect("analyze generic-default source");
 
-    let textus = unit.types.primitive(radix_types::Primitive::Textus);
+    let textus = unit.types.primitive(radix_types::Primitive::String);
     let pick_name = unit.interner.intern("pick");
     let fallback_name = unit.interner.intern("fallback");
 
@@ -2759,14 +2759,14 @@ incipit {
     assert!(
         matches!(
             &pick.type_params[0].default,
-            Some(radix_types::SemanticGenericParamDefault::Typus(ty)) if *ty == textus
+            Some(radix_types::SemanticGenericParamDefault::Type(ty)) if *ty == textus
         ),
         "pick T must carry the textus default"
     );
     assert!(
         matches!(
             &pick.type_params[1].default,
-            Some(radix_types::SemanticGenericParamDefault::Magnitudo(64))
+            Some(radix_types::SemanticGenericParamDefault::Size(64))
         ),
         "pick D must carry the 64 default"
     );
@@ -2812,7 +2812,7 @@ incipit {
         .expect("T binding");
     assert_eq!(t.source, radix_types::GenericBindingSource::Inferred);
     assert!(
-        matches!(t.witness, radix_types::GenericWitness::Typus(ty) if ty != textus),
+        matches!(t.witness, radix_types::GenericWitness::Type(ty) if ty != textus),
         "inferred T must witness the argument type, not the default"
     );
     let d = pick_row
@@ -2823,7 +2823,7 @@ incipit {
     assert_eq!(d.source, radix_types::GenericBindingSource::Defaulted);
     assert!(matches!(
         d.witness,
-        radix_types::GenericWitness::Magnitudo(id)
+        radix_types::GenericWitness::Size(id)
             if matches!(unit.types.get_index(id), radix_types::IndexExpr::Literal(64))
     ));
 
@@ -2837,7 +2837,7 @@ incipit {
     assert!(
         matches!(
             fallback_row.bindings[0].witness,
-            radix_types::GenericWitness::Typus(ty) if ty == textus
+            radix_types::GenericWitness::Type(ty) if ty == textus
         ),
         "fallback T must witness textus"
     );
@@ -2997,7 +2997,7 @@ functio copy_four(tensor<f32, [4]> input, varia tensor<u32, [4]> output) → vac
     host_report.target = crate::codegen::Target::HirRust;
     kernel.target_reports.push(host_report);
     let mut text_width = width;
-    text_width.primitive = crate::semantic::Primitive::Textus;
+    text_width.primitive = crate::semantic::Primitive::String;
     kernel.target_reports[0].widths.push(text_width);
 
     let wire = crate::hir::serialize::from_analyzed(&unit, "kernel-wire", "kernel-wire.fab").kernel_requirements;

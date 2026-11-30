@@ -662,7 +662,7 @@ impl Emitter<'_> {
             || iter.ty.is_some_and(|ty| {
                 matches!(
                     self.type_view().get(ty),
-                    radix_types::Type::Intervallum(bound, _)
+                    radix_types::Type::Range(bound, _)
                         if matches!(classify(self.type_view(), *bound), Ok(Ty::Inf))
                 )
             });

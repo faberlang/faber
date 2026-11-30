@@ -10,7 +10,7 @@ fn runtime_shape_conflicts_reach_tensors_inside_lists() {
     let four = types.intern_index(IndexExpr::Literal(4));
     let shape = types.intern_index(IndexExpr::Tuple(vec![size_parameter, four]));
     let first_shape = types.intern_index(IndexExpr::Tuple(vec![first_origin, four]));
-    let scalar = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let scalar = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let expected_tensor = types.tensor_with_shape(scalar, shape);
     let actual_tensor = types.tensor_with_shape(scalar, first_shape);
     let expected = types.array(expected_tensor);
@@ -198,7 +198,7 @@ fn monomorphization_runaway_local() {
         let name = interner.intern("T");
         let param = types.intern(Type::Param(name));
         let child = if growing { types.array(param) } else { param };
-        let initial = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+        let initial = types.sized_numeric(Primitive::Int, NumericWidth::I32);
         let mut concrete = initial;
         if growing {
             for _ in 0..=MAX_MONOMORPHIZATIONS {
@@ -227,7 +227,7 @@ fn monomorphization_runaway_local() {
                 }],
                 terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span },
             }],
-            return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+            return_ty: MirType::semantic(types.primitive(Primitive::Void)),
             error_ty: None,
             is_async: false,
             is_generator: false,

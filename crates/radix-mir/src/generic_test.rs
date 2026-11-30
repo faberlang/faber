@@ -26,7 +26,7 @@ fn alias_cycle_self_terminates() {
     // Param so try_bind walks the Alias arm and hits the seen-set guard.
     let param = types.intern(Type::Param(Symbol(99)));
     let expected = types.map(cyclic, param);
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let actual = types.map(number, number);
     let mut bindings = MirGenericBindings::default();
 
@@ -46,7 +46,7 @@ fn alias_cycle_mutual_terminates() {
     let (a, _b) = mutual_cyclic_aliases(&mut types);
     let param = types.intern(Type::Param(Symbol(98)));
     let expected = types.map(a, param);
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let actual = types.map(number, number);
     let mut bindings = MirGenericBindings::default();
 
@@ -64,7 +64,7 @@ fn acyclic_alias_binds_param() {
     let mut types = TypeTable::new();
     let param = types.intern(Type::Param(Symbol(42)));
     let alias = types.intern(Type::Alias(DefId(7), param));
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let mut bindings = MirGenericBindings::default();
 
     assert!(bind_generic_type_witness(
@@ -86,7 +86,7 @@ fn shared_param_in_map_still_binds() {
     let mut types = TypeTable::new();
     let param = types.intern(Type::Param(Symbol(1)));
     let map_expected = types.map(param, param);
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let map_actual = types.map(number, number);
     let mut bindings = MirGenericBindings::default();
 
@@ -108,7 +108,7 @@ fn shared_alias_in_map_still_binds() {
     let param = types.intern(Type::Param(Symbol(3)));
     let alias = types.intern(Type::Alias(DefId(9), param));
     let map_expected = types.map(alias, alias);
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let map_actual = types.map(text, text);
     let mut bindings = MirGenericBindings::default();
 
@@ -181,7 +181,7 @@ fn generic_bounded_byte_list_instantiation_uses_byte_buffer_carrier() {
         Span::default(),
     )
     .expect("bounded byte-list generic should instantiate");
-    let Type::BoundedOcteti {
+    let Type::BoundedBytes {
         capacity: actual_capacity,
     } = types.get(instantiated.semantic_id())
     else {
@@ -211,7 +211,7 @@ fn aliased_bounded_list_instantiation_selects_byte_carrier_only_for_b8() {
         )
         .expect("aliased bounded list should instantiate");
         match (width, types.get(result.semantic_id())) {
-            (BitsWidth::B8, Type::BoundedOcteti { capacity: actual }) => {
+            (BitsWidth::B8, Type::BoundedBytes { capacity: actual }) => {
                 assert!(types.index_equals(*actual, capacity))
             }
             (
@@ -237,9 +237,9 @@ fn union_backtracking_binds_without_clone() {
     let v = types.intern(Type::Param(Symbol(12)));
     let expected = types.intern(Type::Union(vec![t, u, v]));
 
-    let number = types.primitive(Primitive::Numerus);
-    let text = types.primitive(Primitive::Textus);
-    let bivalens = types.primitive(Primitive::Bivalens);
+    let number = types.primitive(Primitive::Int);
+    let text = types.primitive(Primitive::String);
+    let bivalens = types.primitive(Primitive::Bool);
     // Permuted actual order forces backtracking past first candidates.
     let actual = types.intern(Type::Union(vec![bivalens, text, number]));
 
@@ -269,11 +269,11 @@ fn union_backtracking_binds_without_clone() {
 fn union_mismatch_undoes_partial_bindings() {
     let mut types = TypeTable::new();
     let t = types.intern(Type::Param(Symbol(20)));
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let expected = types.intern(Type::Union(vec![t, number]));
 
-    let text = types.primitive(Primitive::Textus);
-    let float = types.primitive(Primitive::Fractus);
+    let text = types.primitive(Primitive::String);
+    let float = types.primitive(Primitive::Float);
     let actual = types.intern(Type::Union(vec![text, float]));
 
     let mut bindings = MirGenericBindings::default();
@@ -298,13 +298,13 @@ fn union_backtracking_bounded_n8() {
     let expected = types.intern(Type::Union(params.clone()));
 
     let primitives = [
-        Primitive::Numerus,
-        Primitive::Textus,
-        Primitive::Bivalens,
-        Primitive::Fractus,
-        Primitive::Octeti,
+        Primitive::Int,
+        Primitive::String,
+        Primitive::Bool,
+        Primitive::Float,
+        Primitive::Bytes,
         Primitive::Ascii,
-        Primitive::Instans,
+        Primitive::Instant,
         Primitive::Json,
     ];
     // Reverse order so the first expected member matches last actual.
@@ -333,16 +333,16 @@ fn promissum_failable_instantiation_finds_interned() {
     // find falls through and reports "instantiated generic type is missing
     // semantic metadata" even though the concrete type is interned.
     let mut types = TypeTable::new();
-    let success = types.primitive(Primitive::Numerus);
-    let alternate = types.primitive(Primitive::Textus);
+    let success = types.primitive(Primitive::Int);
+    let alternate = types.primitive(Primitive::String);
 
     // Concrete promissum-failable already interned in the module.
-    let interned = types.intern(Type::PromissumFailable(success, alternate));
+    let interned = types.intern(Type::PromiseFailable(success, alternate));
 
     // Generic shape `promissum-failable<T, U>`.
     let success_param = types.intern(Type::Param(Symbol(50)));
     let alternate_param = types.intern(Type::Param(Symbol(51)));
-    let generic = types.intern(Type::PromissumFailable(success_param, alternate_param));
+    let generic = types.intern(Type::PromiseFailable(success_param, alternate_param));
 
     let mut bindings = MirGenericBindings::default();
     bindings.insert(Symbol(50), MirType::semantic(success));
@@ -365,8 +365,8 @@ fn generic_failable_function_type_instantiates_with_error_half() {
     // `err` would silently erase the call's failure channel.
     let mut types = TypeTable::new();
     let t = types.intern(Type::Param(Symbol(60)));
-    let string = types.primitive(Primitive::Textus);
-    let err = types.primitive(Primitive::Numerus);
+    let string = types.primitive(Primitive::String);
+    let err = types.primitive(Primitive::Int);
 
     let generic = types.intern(Type::Func(FuncSig {
         type_params: Vec::new(),
@@ -420,8 +420,8 @@ fn generic_failable_function_type_instantiates_with_error_half() {
     // Interning path: the concrete signature is not pre-interned.
     let mut fresh = TypeTable::new();
     let fresh_t = fresh.intern(Type::Param(Symbol(60)));
-    let fresh_string = fresh.primitive(Primitive::Textus);
-    let fresh_err = fresh.primitive(Primitive::Numerus);
+    let fresh_string = fresh.primitive(Primitive::String);
+    let fresh_err = fresh.primitive(Primitive::Int);
     let fresh_generic = fresh.intern(Type::Func(FuncSig {
         type_params: Vec::new(),
         params: vec![ParamType {
@@ -476,7 +476,7 @@ fn bounded_ascii_instantiation_finds_interned() {
 #[test]
 fn queue_stack_instantiation_finds_interned() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let param = types.intern(Type::Param(Symbol(62)));
     let mut bindings = MirGenericBindings::default();
     bindings.insert(Symbol(62), MirType::semantic(number));
@@ -521,7 +521,7 @@ fn queue_stack_instantiation_finds_interned() {
 #[test]
 fn matrix_instantiation_finds_interned() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let shape = types.rank0_shape();
     let interned = types.intern(Type::Matrix(number, shape));
 
@@ -544,7 +544,7 @@ fn matrix_instantiation_finds_interned() {
 #[test]
 fn atomic_instantiation_finds_interned() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let interned = types.intern(Type::Atomic(number));
 
     let param = types.intern(Type::Param(Symbol(61)));
@@ -580,7 +580,7 @@ fn shape_bd(types: &mut TypeTable) -> IndexId {
 }
 
 fn f32_ty(types: &mut TypeTable) -> TypeId {
-    types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32)
+    types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32)
 }
 
 #[test]
@@ -676,13 +676,13 @@ fn union_mismatch_undoes_partial_shape_bindings() {
     let parameter = Symbol(230);
     let param_dim = types.intern_index(IndexExpr::Param(parameter));
     let expected_tensor = types.intern(Type::Tensor(element, param_dim));
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let expected_member = types.tuple(vec![expected_tensor, number]);
     let expected = types.intern(Type::Union(vec![expected_member]));
 
     let actual_shape = shape_2x8(&mut types);
     let actual_tensor = types.intern(Type::Tensor(element, actual_shape));
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let actual_member = types.tuple(vec![actual_tensor, text]);
     let actual = types.intern(Type::Union(vec![actual_member]));
 
@@ -939,7 +939,7 @@ fn instantiate_existing_generic_type_recurses_through_tuple_elements() {
     let mut types = TypeTable::new();
     let param = types.intern(Type::Param(Symbol(220)));
     let generic = types.tuple(vec![param]);
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let concrete = types.tuple(vec![number]);
 
     let mut bindings = MirGenericBindings::default();
@@ -963,7 +963,7 @@ fn bind_witness_nullable_expected_accepts_non_nullable_payload_and_nihil() {
     let formal_shape = types.intern_index(IndexExpr::Tuple(vec![n]));
     let formal_tensor = types.intern(Type::Tensor(element, formal_shape));
     let expected_option = types.intern(Type::Option(formal_tensor));
-    let nihil = types.primitive(Primitive::Nihil);
+    let nihil = types.primitive(Primitive::None);
     let expected_union = types.intern(Type::Union(vec![formal_tensor, nihil]));
 
     let lit_four = types.intern_index(IndexExpr::Literal(4));
@@ -1283,7 +1283,7 @@ fn substitute_shape_size_rewrites_every_operand_position() {
 fn tensor_from_flat_shape_size_uses_finalized_result_shape() {
     let mut types = TypeTable::new();
     let element = f32_ty(&mut types);
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let four = types.intern_index(IndexExpr::Literal(4));
     let eight = types.intern_index(IndexExpr::Literal(8));
     let target_shape = types.intern_index(IndexExpr::Tuple(vec![four, eight]));
@@ -1321,7 +1321,7 @@ fn tensor_from_flat_shape_size_uses_finalized_result_shape() {
                         intrinsic: MirIntrinsic::Convert(MirConversion {
                             store: None,
                             flavor: MirConversionFlavor::Runtime,
-                            source_ty: MirType::semantic(types.primitive(Primitive::Fractus)),
+                            source_ty: MirType::semantic(types.primitive(Primitive::Float)),
                             target_ty: number_ty,
                             params: Vec::new(),
                             recovery: None,
@@ -1344,7 +1344,7 @@ fn tensor_from_flat_shape_size_uses_finalized_result_shape() {
                         intrinsic: MirIntrinsic::Convert(MirConversion {
                             store: None,
                             flavor: MirConversionFlavor::Runtime,
-                            source_ty: MirType::semantic(types.primitive(Primitive::Fractus)),
+                            source_ty: MirType::semantic(types.primitive(Primitive::Float)),
                             target_ty: number_ty,
                             params: Vec::new(),
                             recovery: None,
@@ -1659,7 +1659,7 @@ fn func_sig(param: TypeId, ret: TypeId, is_async: bool, is_generator: bool) -> F
 #[test]
 fn function_sig_binder_rejects_async_mismatch() {
     let types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let expected = func_sig(number, number, true, false);
     let actual = func_sig(number, number, false, false);
     let mut generic_bindings = MirGenericBindings::default();
@@ -1679,7 +1679,7 @@ fn function_sig_binder_rejects_async_mismatch() {
 #[test]
 fn function_sig_binder_rejects_generator_mismatch() {
     let types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let expected = func_sig(number, number, false, true);
     let actual = func_sig(number, number, false, false);
     let mut generic_bindings = MirGenericBindings::default();
@@ -1701,7 +1701,7 @@ fn function_sig_binder_binds_matching_modifiers() {
     // With modifiers equal on both sides, generic binding still proceeds.
     let mut types = TypeTable::new();
     let param = types.intern(Type::Param(Symbol(77)));
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let expected = func_sig(number, param, true, true);
     let actual = func_sig(number, number, true, true);
     let mut generic_bindings = MirGenericBindings::default();
@@ -1732,8 +1732,8 @@ fn ledger_instantiation_finds_interned() {
     // type_matches_candidate the read-only walk reports the concrete type as
     // missing.
     let mut types = TypeTable::new();
-    let key = types.primitive(Primitive::Textus);
-    let value = types.primitive(Primitive::Numerus);
+    let key = types.primitive(Primitive::String);
+    let value = types.primitive(Primitive::Int);
     let interned = types.intern(Type::Ledger(key, value));
 
     let value_param = types.intern(Type::Param(Symbol(60)));
@@ -1764,7 +1764,7 @@ fn existing_type_index_does_not_match_sponte_twin() {
     // `sponte` is a different type (TypeTable::equals compares it); the
     // full-scan fallback must not return the interned twin.
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let sponte_twin = types.intern(Type::Func(sponte_func_sig(number, number, true)));
     let index = ExistingTypeIndex::build(&types);
 
@@ -1780,7 +1780,7 @@ fn function_sig_binder_rejects_sponte_mismatch() {
     // so a sponte slot would bind against a plain one.
     let mut types = TypeTable::new();
     let param = types.intern(Type::Param(Symbol(61)));
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let expected = sponte_func_sig(param, number, true);
     let actual = sponte_func_sig(number, number, false);
     let mut generic_bindings = MirGenericBindings::default();
@@ -1804,7 +1804,7 @@ fn held_type_index_answers_like_a_fresh_one_after_the_table_grows() {
     // the indexed path, a fresh index answers with the exact entry (its bucket comes first). A held
     // index must catch up with the growth instead of replaying its earlier scan answer.
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let alias = types.intern(Type::Alias(DefId(7), number));
     let aliased_array = types.intern(Type::Array(alias));
     let held = ExistingTypeIndex::build(&types);
@@ -1819,7 +1819,7 @@ fn held_type_index_answers_like_a_fresh_one_after_the_table_grows() {
     assert_eq!(held.find(&types, &candidate), Some(exact_array));
 
     // A miss is not sticky either: a candidate absent now is found once it is appended.
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let absent = Type::Option(text);
     assert_eq!(held.find(&types, &absent), None);
     let option = types.intern(absent.clone());
@@ -1829,7 +1829,7 @@ fn held_type_index_answers_like_a_fresh_one_after_the_table_grows() {
 #[test]
 fn an_empty_type_index_indexes_the_table_on_first_use() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let array = types.intern(Type::Array(number));
     let lazy = ExistingTypeIndex::default();
 
@@ -1843,9 +1843,9 @@ fn one_held_index_serves_a_batch_exactly_like_an_index_per_call() {
     // results and the resulting arenas must match: reuse changes cost, not the types produced.
     let mut held_types = TypeTable::new();
     let t = held_types.intern(Type::Param(Symbol(41)));
-    let number = held_types.primitive(Primitive::Numerus);
-    let text = held_types.primitive(Primitive::Textus);
-    let float = held_types.primitive(Primitive::Fractus);
+    let number = held_types.primitive(Primitive::Int);
+    let text = held_types.primitive(Primitive::String);
+    let float = held_types.primitive(Primitive::Float);
     let array_t = held_types.intern(Type::Array(t));
     let map_t = held_types.intern(Type::Map(t, number));
     let option_array_t = held_types.intern(Type::Option(array_t));
@@ -1909,9 +1909,9 @@ fn one_held_index_serves_a_batch_exactly_like_an_index_per_call() {
 #[test]
 fn concrete_intersection_witness_uses_assignability_fallback() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
-    let text = types.primitive(Primitive::Textus);
-    let marker = types.primitive(Primitive::Bivalens);
+    let number = types.primitive(Primitive::Int);
+    let text = types.primitive(Primitive::String);
+    let marker = types.primitive(Primitive::Bool);
     let expected_intersection = types.intern(Type::Intersection(vec![number, marker]));
     let actual_intersection = expected_intersection;
     let param = types.intern(Type::Param(Symbol(301)));
@@ -1937,9 +1937,9 @@ fn concrete_intersection_witness_uses_assignability_fallback() {
 #[test]
 fn concrete_intersection_fallback_rejects_an_unassignable_type() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
-    let text = types.primitive(Primitive::Textus);
-    let marker = types.primitive(Primitive::Bivalens);
+    let number = types.primitive(Primitive::Int);
+    let text = types.primitive(Primitive::String);
+    let marker = types.primitive(Primitive::Bool);
     let expected_intersection = types.intern(Type::Intersection(vec![number, marker]));
     let actual_intersection = types.intern(Type::Intersection(vec![text, marker]));
     let param = types.intern(Type::Param(Symbol(302)));
@@ -1963,8 +1963,8 @@ fn concrete_intersection_fallback_rejects_an_unassignable_type() {
 #[test]
 fn parameter_intersection_witness_binds_the_leftover_member_either_side() {
     let mut types = TypeTable::new();
-    let nomen = types.primitive(Primitive::Textus);
-    let salutans = types.primitive(Primitive::Bivalens);
+    let nomen = types.primitive(Primitive::String);
+    let salutans = types.primitive(Primitive::Bool);
     let param = Symbol(310);
     let param_ty = types.intern(Type::Param(param));
     let mut bindings = MirGenericBindings::default();
@@ -2003,8 +2003,8 @@ fn parameter_intersection_witness_binds_the_leftover_member_either_side() {
 #[test]
 fn parameter_intersection_witness_binds_a_nominal_operand_to_itself() {
     let mut types = TypeTable::new();
-    let nomen = types.primitive(Primitive::Textus);
-    let civis = types.primitive(Primitive::Bivalens);
+    let nomen = types.primitive(Primitive::String);
+    let civis = types.primitive(Primitive::Bool);
     let param = Symbol(311);
     let param_ty = types.intern(Type::Param(param));
     let expected = types.intern(Type::Intersection(vec![param_ty, nomen]));
@@ -2028,8 +2028,8 @@ fn parameter_intersection_witness_binds_a_nominal_operand_to_itself() {
 #[test]
 fn parameter_intersection_witness_refuses_without_a_single_parameter() {
     let mut types = TypeTable::new();
-    let nomen = types.primitive(Primitive::Textus);
-    let civis = types.primitive(Primitive::Bivalens);
+    let nomen = types.primitive(Primitive::String);
+    let civis = types.primitive(Primitive::Bool);
     let first = Symbol(312);
     let second = Symbol(313);
     let first_ty = types.intern(Type::Param(first));
@@ -2059,9 +2059,9 @@ fn parameter_intersection_witness_refuses_without_a_single_parameter() {
 #[test]
 fn intersection_witness_refuses_invalid_member_sets() {
     let mut types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
-    let boolean = types.primitive(Primitive::Bivalens);
-    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::String);
+    let boolean = types.primitive(Primitive::Bool);
+    let number = types.primitive(Primitive::Int);
     let param = types.intern(Type::Param(Symbol(314)));
     let other_param = types.intern(Type::Param(Symbol(315)));
     let actual = types.intern(Type::Intersection(vec![text, boolean, number]));

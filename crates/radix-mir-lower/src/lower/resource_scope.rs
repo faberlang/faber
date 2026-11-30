@@ -69,7 +69,7 @@ impl FunctionBuilder<'_> {
         if !self.current_is_open() {
             return;
         }
-        let vacuum = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+        let vacuum = MirType::semantic(self.types.primitive(Primitive::Void));
         for temp in scope.temps.iter().rev() {
             self.runtime_call_to_place(
                 None,
@@ -94,7 +94,7 @@ impl FunctionBuilder<'_> {
     /// without a second release.
     pub(super) fn release_handler_resources(&mut self, handler: &HandlerContext, resource_depth: usize, span: Span) {
         if self.current_is_open() {
-            let vacuum = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+            let vacuum = MirType::semantic(self.types.primitive(Primitive::Void));
             for temp in handler.resource_temps.iter().rev() {
                 self.runtime_call_to_place(
                     None,
@@ -212,7 +212,7 @@ impl FunctionBuilder<'_> {
                 nominal
                     || args.iter().any(|arg| match arg {
                         radix_types::AppliedArg::Type(arg) => self.type_id_bears_resource(*arg, visiting),
-                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => false,
+                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => false,
                     })
             }
             Type::Array(element)
@@ -225,15 +225,15 @@ impl FunctionBuilder<'_> {
             | Type::Set(element)
             | Type::Option(element)
             | Type::Cursor(element)
-            | Type::Promissum(element)
+            | Type::Promise(element)
             | Type::Tensor(element, _)
             | Type::Vector(element, _)
             | Type::Matrix(element, _)
-            | Type::Sparsa(element, _) => self.type_id_bears_resource(element, visiting),
+            | Type::Sparse(element, _) => self.type_id_bears_resource(element, visiting),
             Type::Map(key, value) | Type::Ledger(key, value) => {
                 self.type_id_bears_resource(key, visiting) || self.type_id_bears_resource(value, visiting)
             }
-            Type::PromissumFailable(value, alternate) | Type::AsyncCursor(value, alternate) => {
+            Type::PromiseFailable(value, alternate) | Type::AsyncCursor(value, alternate) => {
                 self.type_id_bears_resource(value, visiting) || self.type_id_bears_resource(alternate, visiting)
             }
             Type::Tuple(members) | Type::Union(members) | Type::Intersection(members) => members

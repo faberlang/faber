@@ -11,11 +11,11 @@ fn shared_gate_defers_register_policy_to_owned_emitters() {
     assert!(!emitter_owns_shaped_lift_policy(Target::MirWasm));
 
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Numerus);
+    let element = types.primitive(Primitive::Int);
     let dimension = types.intern_index(radix_types::IndexExpr::Literal(2));
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![dimension, dimension]));
     let matrix = types.matrix_with_shape(element, shape);
-    let scalar = types.primitive(Primitive::Numerus);
+    let scalar = types.primitive(Primitive::Int);
     let def = DefId(1);
     let span = Span::new(0, 1);
     let lhs = HirExpression {

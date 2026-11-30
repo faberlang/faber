@@ -104,7 +104,7 @@ fn fhir_core_renders_localized_surfaces_and_reparses_idempotently() {
     let th_pack = pack_for("th-TH");
     let th = render(&loaded, &th_pack);
     let th_numerus = th_pack.type_surface(radix_module::locale::TypeBindingKind::Primitive(
-        radix_module::semantic::Primitive::Numerus,
+        radix_module::semantic::Primitive::Int,
     ));
 
     // Latin surface: the semantic core keeps its authored spellings.

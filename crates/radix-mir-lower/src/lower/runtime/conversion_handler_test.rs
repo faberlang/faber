@@ -1,7 +1,7 @@
 use super::*;
 
 fn lower_with_handler(types: &TypeTable, error_ty: TypeId) -> (FunctionBuilder<'_>, Option<MirOperand>) {
-    lower_with_handler_result(types, error_ty, types.primitive(Primitive::Numerus))
+    lower_with_handler_result(types, error_ty, types.primitive(Primitive::Int))
 }
 
 fn lower_with_handler_result(
@@ -16,8 +16,8 @@ fn lower_with_handler_result(
     let error_block = builder.fresh_block(span);
     let error_ty = MirType::semantic(error_ty);
     let error_place = MirPlace::temp(builder.push_temp(error_ty, span));
-    let text = types.primitive(Primitive::Textus);
-    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::String);
+    let number = types.primitive(Primitive::Int);
     let source = MirOperand::Temp(builder.push_temp(MirType::semantic(text), span));
     let result = builder.lower_handled_conversio(HandledConversio {
         source,
@@ -43,8 +43,8 @@ fn lower_with_handler_result(
 #[test]
 fn handled_conversion_refuses_union_helper_channel() {
     let mut types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
-    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::String);
+    let number = types.primitive(Primitive::Int);
     let union = types.intern(Type::Union(vec![text, number]));
     let (builder, result) = lower_with_handler(&types, union);
     assert!(result.is_none());
@@ -59,8 +59,8 @@ fn handled_conversion_refuses_union_helper_channel() {
 #[test]
 fn handled_conversion_refuses_aliased_union_helper_channel() {
     let mut types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
-    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::String);
+    let number = types.primitive(Primitive::Int);
     let union = types.intern(Type::Union(vec![text, number]));
     let alias = types.intern(Type::Alias(DefId(42), union));
     let (builder, result) = lower_with_handler(&types, alias);
@@ -72,7 +72,7 @@ fn handled_conversion_refuses_aliased_union_helper_channel() {
 #[test]
 fn handled_conversion_keeps_text_helper_channel() {
     let types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let (builder, result) = lower_with_handler(&types, text);
     assert!(result.is_some());
     assert!(builder.errors.is_empty(), "{:?}", builder.errors);
@@ -82,8 +82,8 @@ fn handled_conversion_keeps_text_helper_channel() {
 #[test]
 fn handled_conversion_routes_error_through_typed_temporary() {
     let types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
-    for result_ty in [types.primitive(Primitive::Numerus), types.primitive(Primitive::Vacuum)] {
+    let text = types.primitive(Primitive::String);
+    for result_ty in [types.primitive(Primitive::Int), types.primitive(Primitive::Void)] {
         let (builder, result) = lower_with_handler_result(&types, text, result_ty);
         assert!(result.is_some());
         assert!(builder.errors.is_empty(), "{:?}", builder.errors);
@@ -93,7 +93,7 @@ fn handled_conversion_routes_error_through_typed_temporary() {
         else {
             panic!("expected conversion TryCall")
         };
-        assert_eq!(destination.is_none(), result_ty == types.primitive(Primitive::Vacuum));
+        assert_eq!(destination.is_none(), result_ty == types.primitive(Primitive::Void));
         let block = builder.block(*error_block);
         let [statement] = block.statements.as_slice() else {
             panic!("expected one transfer")

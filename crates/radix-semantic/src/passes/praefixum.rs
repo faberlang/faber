@@ -551,11 +551,11 @@ fn type_param_in(
         Type::Array(inner)
         | Type::Option(inner)
         | Type::Ref(_, inner)
-        | Type::Promissum(inner)
+        | Type::Promise(inner)
         | Type::Cursor(inner)
         | Type::Atomic(inner)
         | Type::Complex(inner)
-        | Type::Intervallum(inner, _)
+        | Type::Range(inner, _)
         | Type::Set(inner)
         | Type::Queue(inner)
         | Type::Stack(inner)
@@ -563,13 +563,13 @@ fn type_param_in(
         | Type::Tensor(inner, _)
         | Type::Vector(inner, _)
         | Type::Matrix(inner, _)
-        | Type::Sparsa(inner, _) => vec![*inner],
+        | Type::Sparse(inner, _) => vec![*inner],
         Type::BoundedArray { element, .. }
         | Type::RangedArray { element, .. }
         | Type::BoundedQueue { element, .. }
         | Type::BoundedStack { element, .. } => vec![*element],
         Type::Map(key, value)
-        | Type::PromissumFailable(key, value)
+        | Type::PromiseFailable(key, value)
         | Type::AsyncCursor(key, value) => vec![*key, *value],
         Type::Func(sig) => {
             let mut kids: Vec<TypeId> = sig.params.iter().map(|param| param.ty).collect();
@@ -586,7 +586,7 @@ fn type_param_in(
             let mut kids = vec![*base];
             kids.extend(args.iter().filter_map(|arg| match arg {
                 AppliedArg::Type(id) => Some(*id),
-                AppliedArg::Size(_) | AppliedArg::Via(_) => None,
+                AppliedArg::Size(_) | AppliedArg::Policy(_) => None,
             }));
             kids
         }

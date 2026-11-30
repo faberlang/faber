@@ -188,15 +188,15 @@ fn record_tensor_field_store_writes_back_owned_rows() {
         use radix_types::{DefId, IndexExpr, NumericWidth, Primitive, Type, TypeTable};
 
         let mut types = TypeTable::new();
-        let integer16 = types.sized_numeric(Primitive::Numerus, NumericWidth::I16);
-        let integer8 = types.sized_numeric(Primitive::Numerus, NumericWidth::I8);
+        let integer16 = types.sized_numeric(Primitive::Int, NumericWidth::I16);
+        let integer8 = types.sized_numeric(Primitive::Int, NumericWidth::I8);
         let four = types.intern_index(IndexExpr::Literal(4));
         let array = types.bounded_array(integer8, four);
         let def = DefId(9812);
         let record_ty = types.intern(Type::Struct(def));
         let two = types.intern_index(IndexExpr::Literal(2));
         let tensor_type = types.intern(Type::Tensor(record_ty, two));
-        let void = types.primitive(Primitive::Vacuum);
+        let void = types.primitive(Primitive::Void);
         let mut interner = Interner::new();
         let n = interner.intern("n");
         let values = interner.intern("values");
@@ -335,13 +335,13 @@ fn record_tensor_with_f16_field_roundtrips_binary32_cell() {
         use radix_types::{DefId, IndexExpr, NumericWidth, Primitive, Type, TypeTable};
 
         let mut types = TypeTable::new();
-        let fractus16 = types.sized_numeric(Primitive::Fractus, NumericWidth::F16);
-        let integer16 = types.sized_numeric(Primitive::Numerus, NumericWidth::I16);
+        let fractus16 = types.sized_numeric(Primitive::Float, NumericWidth::F16);
+        let integer16 = types.sized_numeric(Primitive::Int, NumericWidth::I16);
         let def = DefId(9813);
         let record_ty = types.intern(Type::Struct(def));
         let two = types.intern_index(IndexExpr::Literal(2));
         let tensor_type = types.intern(Type::Tensor(record_ty, two));
-        let void = types.primitive(Primitive::Vacuum);
+        let void = types.primitive(Primitive::Void);
         let mut interner = Interner::new();
         let scale = interner.intern("scale");
         let n = interner.intern("n");

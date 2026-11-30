@@ -1062,7 +1062,7 @@ impl<'a> Lowerer<'a> {
             );
         }
 
-        let text = self.types.primitive(Primitive::Textus);
+        let text = self.types.primitive(Primitive::String);
         self.types.array(text)
     }
 
@@ -1083,7 +1083,7 @@ impl<'a> Lowerer<'a> {
             );
         }
 
-        self.types.primitive(Primitive::Ignotum)
+        self.types.primitive(Primitive::Unknown)
     }
 
     /// Build the interned record type of one CLI surface's bindings.
@@ -1118,17 +1118,17 @@ impl<'a> Lowerer<'a> {
     /// this metadata describes parsed command-line values, not general inference.
     fn cli_value_type(&mut self, ty: &CliType, optional: bool, rest: bool) -> TypeId {
         let base = match ty {
-            CliType::Textus | CliType::Ignotum => self.types.primitive(Primitive::Textus),
-            CliType::Numerus => self.types.primitive(Primitive::Numerus),
-            CliType::Fractus => self.types.primitive(Primitive::Fractus),
-            CliType::Bivalens => self.types.primitive(Primitive::Bivalens),
+            CliType::Textus | CliType::Ignotum => self.types.primitive(Primitive::String),
+            CliType::Numerus => self.types.primitive(Primitive::Int),
+            CliType::Fractus => self.types.primitive(Primitive::Float),
+            CliType::Bivalens => self.types.primitive(Primitive::Bool),
             CliType::Octeti => self.types.octeti_list(),
             CliType::ListaTextus => {
-                let text = self.types.primitive(Primitive::Textus);
+                let text = self.types.primitive(Primitive::String);
                 self.types.array(text)
             }
             CliType::ListaNumerus => {
-                let number = self.types.primitive(Primitive::Numerus);
+                let number = self.types.primitive(Primitive::Int);
                 self.types.array(number)
             }
         };
@@ -1348,7 +1348,7 @@ impl<'a> Lowerer<'a> {
                 type_params: Vec::new(),
                 params: Vec::new(),
                 cli_args: None,
-                ret_ty: Some(self.types.primitive(crate::Primitive::Vacuum)),
+                ret_ty: Some(self.types.primitive(crate::Primitive::Void)),
                 err_ty: None,
                 body: Some(body),
                 posture: radix_syntax::CallablePosture::SyncFinite,

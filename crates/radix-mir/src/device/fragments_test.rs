@@ -23,7 +23,7 @@ fn span() -> Span {
 }
 
 fn f32_ty(types: &mut TypeTable) -> MirType {
-    MirType::semantic(types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32))
+    MirType::semantic(types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32))
 }
 
 fn param(local: u32, ty: MirType) -> MirParam {

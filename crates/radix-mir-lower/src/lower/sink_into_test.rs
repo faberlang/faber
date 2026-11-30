@@ -39,8 +39,8 @@ impl Fixture {
         let sinker = types.intern(Type::Struct(SINKER));
         let view = types.intern(Type::Struct(MEUS));
         let oops = types.intern(Type::Struct(OOPS));
-        let textus = types.primitive(Primitive::Textus);
-        let vacuum = types.primitive(Primitive::Vacuum);
+        let textus = types.primitive(Primitive::String);
+        let vacuum = types.primitive(Primitive::Void);
         let mut interner = Interner::new();
         let sink = interner.intern(SINKING_METHOD);
         Self { types, interner, sinker, view, oops, textus, vacuum, sink }

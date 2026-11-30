@@ -5,8 +5,8 @@ use super::*;
 #[test]
 fn a_narrower_extremum_operand_lifts_to_the_call_width() {
     let mut types = TypeTable::new();
-    let u8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
-    let u16_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U16);
+    let u8_ty = types.sized_numeric(Primitive::Int, NumericWidth::U8);
+    let u16_ty = types.sized_numeric(Primitive::Int, NumericWidth::U16);
     let mut builder = FunctionBuilder::new(&types);
     let block = builder.fresh_block(Span::default());
     builder.switch_to(block);
@@ -39,7 +39,7 @@ fn a_narrower_extremum_operand_lifts_to_the_call_width() {
 #[test]
 fn an_extremum_operand_at_the_call_width_passes_through() {
     let mut types = TypeTable::new();
-    let u16_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U16);
+    let u16_ty = types.sized_numeric(Primitive::Int, NumericWidth::U16);
     let mut builder = FunctionBuilder::new(&types);
     let argument = HirExpression {
         id: HirId(1),

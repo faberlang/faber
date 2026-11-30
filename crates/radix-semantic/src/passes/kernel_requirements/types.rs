@@ -97,8 +97,8 @@ pub(super) fn witness_index_range_expr(
 pub(super) fn type_range(ty: TypeId, types: &TypeTable) -> Option<KernelValueRange> {
     let ty = numeric_scalar_type(ty, types);
     let width = match types.get(ty) {
-        Type::Primitive(Primitive::Numerus) => NumericWidth::I64,
-        Type::SizedNumeric(Primitive::Numerus, width)
+        Type::Primitive(Primitive::Int) => NumericWidth::I64,
+        Type::SizedNumeric(Primitive::Int, width)
         | Type::ModularWord(width)
         | Type::SaturatingWord(width) => *width,
         Type::WitnessRangedInt { width, lo, hi, .. } => {
@@ -136,8 +136,8 @@ pub(super) fn integer_slot(
 ) -> Option<(NumericWidth, KernelValueRange, bool, bool)> {
     let ty = numeric_scalar_type(ty, types);
     let (width, wrapping, saturating) = match types.get(ty) {
-        Type::Primitive(Primitive::Numerus) => (NumericWidth::I64, false, false),
-        Type::SizedNumeric(Primitive::Numerus, width) => (*width, false, false),
+        Type::Primitive(Primitive::Int) => (NumericWidth::I64, false, false),
+        Type::SizedNumeric(Primitive::Int, width) => (*width, false, false),
         Type::ModularWord(width) => (*width, true, false),
         Type::SaturatingWord(width) => (*width, false, true),
         Type::RangedInt {
@@ -194,7 +194,7 @@ pub(super) fn is_numeric_container(ty: TypeId, types: &TypeTable) -> bool {
         Type::Tensor(..)
         | Type::Vector(..)
         | Type::Matrix(..)
-        | Type::Sparsa(..)
+        | Type::Sparse(..)
         | Type::Array(..)
         | Type::BoundedArray { .. } => true,
         Type::Alias(_, target) | Type::Ref(_, target) => is_numeric_container(*target, types),
@@ -207,11 +207,11 @@ pub(super) fn is_numeric_container(ty: TypeId, types: &TypeTable) -> bool {
 /// range-only value stored into such a slot stays range-only.
 pub(super) fn is_range_narrowable_type(ty: TypeId, types: &TypeTable) -> bool {
     match types.get(ty) {
-        Type::Primitive(Primitive::Numerus) => true,
+        Type::Primitive(Primitive::Int) => true,
         Type::Tensor(element, _)
         | Type::Vector(element, _)
         | Type::Matrix(element, _)
-        | Type::Sparsa(element, _)
+        | Type::Sparse(element, _)
         | Type::Array(element)
         | Type::BoundedArray { element, .. }
         | Type::Ref(_, element)
@@ -307,7 +307,7 @@ pub(super) fn numeric_scalar_type(ty: TypeId, types: &TypeTable) -> TypeId {
         Type::Tensor(element, _)
         | Type::Vector(element, _)
         | Type::Matrix(element, _)
-        | Type::Sparsa(element, _)
+        | Type::Sparse(element, _)
         | Type::Ref(_, element) => numeric_scalar_type(*element, types),
         _ => ty,
     }
@@ -395,11 +395,11 @@ pub(super) fn is_prelaunch_scalar_param_ty(types: &TypeTable, mut ty: TypeId) ->
         match types.get(ty) {
             Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
             Type::Primitive(
-                Primitive::Numerus
-                | Primitive::Fractus
-                | Primitive::Bivalens
-                | Primitive::Textus
-                | Primitive::Vacuum,
+                Primitive::Int
+                | Primitive::Float
+                | Primitive::Bool
+                | Primitive::String
+                | Primitive::Void,
             )
             | Type::SizedNumeric(..)
             | Type::RangedInt { .. }
@@ -428,7 +428,7 @@ pub(super) fn shape_dimensions(ty: TypeId, types: &TypeTable) -> Vec<IndexId> {
         Type::Tensor(_, shape)
         | Type::Vector(_, shape)
         | Type::Matrix(_, shape)
-        | Type::Sparsa(_, shape) => *shape,
+        | Type::Sparse(_, shape) => *shape,
         Type::Alias(_, target) | Type::Ref(_, target) => {
             return shape_dimensions(*target, types);
         }
@@ -467,7 +467,7 @@ pub(super) fn tensor_element(ty: TypeId, types: &TypeTable) -> Option<TypeId> {
         Type::Tensor(element, _)
         | Type::Vector(element, _)
         | Type::Matrix(element, _)
-        | Type::Sparsa(element, _)
+        | Type::Sparse(element, _)
         | Type::Array(element)
         | Type::BoundedArray { element, .. } => Some(*element),
         Type::Ref(_, target) | Type::Alias(_, target) => tensor_element(*target, types),

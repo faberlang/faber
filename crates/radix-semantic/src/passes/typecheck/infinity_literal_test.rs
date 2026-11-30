@@ -23,23 +23,23 @@ fn infinity_and_nan_literals_follow_contextual_float_width() {
     assert_eq!(tys.len(), 5);
     assert!(matches!(
         unit.types.get(tys[0]),
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
     ));
     assert!(matches!(
         unit.types.get(tys[1]),
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64)
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F64)
     ));
     assert!(matches!(
         unit.types.get(tys[2]),
-        Type::Primitive(Primitive::Fractus)
+        Type::Primitive(Primitive::Float)
     ));
     assert!(matches!(
         unit.types.get(tys[3]),
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
     ));
     assert!(matches!(
         unit.types.get(tys[4]),
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
     ));
 
     // Verify HIR preserves widthless Infinity and NaN literals rather than f64 payloads.

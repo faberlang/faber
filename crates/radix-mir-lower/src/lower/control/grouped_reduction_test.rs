@@ -6,10 +6,10 @@ use radix_types::NumericWidth;
 #[test]
 fn a_grid_result_form_accepts_the_optional_spellings_lane_selection_accepts() {
     let mut types = TypeTable::new();
-    let index = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let value = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let flag = types.primitive(Primitive::Bivalens);
-    let none = types.primitive(Primitive::Nihil);
+    let index = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let value = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let flag = types.primitive(Primitive::Bool);
+    let none = types.primitive(Primitive::None);
     let optional_index = types.option(index);
     let optional_value = types.intern(Type::Union(vec![value, none]));
     let optional_flag = types.intern(Type::Union(vec![flag, none]));
@@ -68,8 +68,8 @@ fn static_size_param_rank_accepts_size_params_and_rejects_runtime_and_literals()
 #[test]
 fn finalize_filum_group_dimensions_populates_concrete_extents_and_rejects_runtime() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let lit_2 = types.intern_index(IndexExpr::Literal(2));
     let lit_3 = types.intern_index(IndexExpr::Literal(3));
     let concrete_shape = types.intern_index(IndexExpr::Tuple(vec![lit_2, lit_3]));

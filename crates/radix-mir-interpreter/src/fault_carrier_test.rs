@@ -53,7 +53,7 @@ fn fault_carrier_schema_requires_exact_text_fields_and_family() {
     context
         .display_names
         .insert(variant, "ConversioFault.Failed".into());
-    let text = MirType::semantic(types.primitive(Primitive::Textus));
+    let text = MirType::semantic(types.primitive(Primitive::String));
     context
         .variant_fields
         .insert(variant, [(from, text), (to, text)].into_iter().collect());
@@ -104,7 +104,7 @@ fn fault_carrier_schema_requires_exact_text_fields_and_family() {
         .variant_fields
         .get_mut(&variant)
         .unwrap()
-        .insert(to, MirType::semantic(types.primitive(Primitive::Numerus)));
+        .insert(to, MirType::semantic(types.primitive(Primitive::Int)));
     assert!(builtin_fault_value(&context, &interner, channel, &error).is_none());
     context
         .variant_fields
@@ -158,20 +158,20 @@ fn fault_carrier_unit_window_and_missing_conversion_facts() {
 #[test]
 fn fault_carrier_primitive_channels_keep_existing_payloads() {
     let text = failure_channel_value(
-        Primitive::Textus,
+        Primitive::String,
         Some(("NotFound".into(), "x".into())),
         None,
         "message".into(),
     );
     assert!(matches!(text, Value::Str(value) if value.to_string() == "message"));
     let dynamic = failure_channel_value(
-        Primitive::Ignotum,
+        Primitive::Unknown,
         Some(("NotFound".into(), "x".into())),
         None,
         "message".into(),
     );
     assert!(matches!(dynamic, Value::Map(_)));
-    let plain = failure_channel_value(Primitive::Ignotum, None, None, "message".into());
+    let plain = failure_channel_value(Primitive::Unknown, None, None, "message".into());
     assert!(matches!(plain, Value::Str(value) if value.to_string() == "message"));
 }
 

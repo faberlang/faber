@@ -569,7 +569,7 @@ impl RowHarness {
         FuncSig {
             type_params: Vec::new(),
             params: Vec::new(),
-            ret: self.types.primitive(Primitive::Vacuum),
+            ret: self.types.primitive(Primitive::Void),
             err: None,
             is_async: false,
             is_generator: false,
@@ -582,12 +582,12 @@ impl RowHarness {
         FuncSig {
             type_params: Vec::new(),
             params: vec![ParamType {
-                ty: self.types.primitive(Primitive::Vacuum),
+                ty: self.types.primitive(Primitive::Void),
                 mode: SemanticParamMode::Owned,
                 optional: false,
                 sponte: false,
             }],
-            ret: self.types.primitive(Primitive::Vacuum),
+            ret: self.types.primitive(Primitive::Void),
             err,
             is_async: false,
             is_generator: false,
@@ -638,8 +638,8 @@ fn failable_call_propagation_composes_declared_row_channel() {
     // declares `⇥ numerus` — the declared channel is assignable to the
     // use-site channel, and the row `DefId` is recorded as the conversion.
     let mut h = RowHarness::new();
-    let text = h.types.primitive(Primitive::Textus);
-    let number = h.types.primitive(Primitive::Numerus);
+    let text = h.types.primitive(Primitive::String);
+    let number = h.types.primitive(Primitive::Int);
     let row_fn = DefId(2100);
     h.enroll_user(text, number, row_fn);
     let row_sig = h.conversion_fn_sig(Some(number));
@@ -670,9 +670,9 @@ fn failable_call_propagation_rejects_declared_channel_mismatch() {
     // `failable_call_conversion_absent` diagnostic with the declared channel
     // as `source` and the use-site channel as `destination`.
     let mut h = RowHarness::new();
-    let text = h.types.primitive(Primitive::Textus);
-    let number = h.types.primitive(Primitive::Numerus);
-    let bivalens = h.types.primitive(Primitive::Bivalens);
+    let text = h.types.primitive(Primitive::String);
+    let number = h.types.primitive(Primitive::Int);
+    let bivalens = h.types.primitive(Primitive::Bool);
     let row_fn = DefId(2101);
     h.enroll_user(text, number, row_fn);
     let row_sig = h.conversion_fn_sig(Some(bivalens));
@@ -712,9 +712,9 @@ fn failable_call_propagation_requires_direct_row_only() {
     // throws `textus` into a `⇥ fractus` channel: direct-only lookup means
     // `textus → fractus` is a miss and the SEM010-shaped diagnostic fires.
     let mut h = RowHarness::new();
-    let text = h.types.primitive(Primitive::Textus);
-    let number = h.types.primitive(Primitive::Numerus);
-    let float = h.types.primitive(Primitive::Fractus);
+    let text = h.types.primitive(Primitive::String);
+    let number = h.types.primitive(Primitive::Int);
+    let float = h.types.primitive(Primitive::Float);
     h.enroll_user(text, number, DefId(2102));
     h.enroll_user(number, float, DefId(2103));
     let mut call_sig = h.total_sig();
@@ -749,9 +749,9 @@ fn local_handler_keeps_original_error_with_registered_row_present() {
     // directly; the registered row for `textus → numerus` with a declared
     // channel is never consulted.
     let mut h = RowHarness::new();
-    let text = h.types.primitive(Primitive::Textus);
-    let number = h.types.primitive(Primitive::Numerus);
-    let bivalens = h.types.primitive(Primitive::Bivalens);
+    let text = h.types.primitive(Primitive::String);
+    let number = h.types.primitive(Primitive::Int);
+    let bivalens = h.types.primitive(Primitive::Bool);
     let row_fn = DefId(2104);
     h.enroll_user(text, number, row_fn);
     let row_sig = h.conversion_fn_sig(Some(bivalens));
@@ -781,9 +781,9 @@ fn local_handler_mismatch_keeps_handler_issue_not_registry_seam() {
     // row for `textus → numerus` does not turn the mismatch into a
     // failable-call conversion lookup.
     let mut h = RowHarness::new();
-    let text = h.types.primitive(Primitive::Textus);
-    let number = h.types.primitive(Primitive::Numerus);
-    let bivalens = h.types.primitive(Primitive::Bivalens);
+    let text = h.types.primitive(Primitive::String);
+    let number = h.types.primitive(Primitive::Int);
+    let bivalens = h.types.primitive(Primitive::Bool);
     let row_fn = DefId(2105);
     h.enroll_user(text, number, row_fn);
     let row_sig = h.conversion_fn_sig(Some(bivalens));
@@ -815,9 +815,9 @@ fn raise_throw_never_consults_registry_seam() {
     // `⇥ numerus` channel still reports `iace_value_type_mismatch`, never
     // `failable_call_conversion_absent`.
     let mut h = RowHarness::new();
-    let text = h.types.primitive(Primitive::Textus);
-    let number = h.types.primitive(Primitive::Numerus);
-    let bivalens = h.types.primitive(Primitive::Bivalens);
+    let text = h.types.primitive(Primitive::String);
+    let number = h.types.primitive(Primitive::Int);
+    let bivalens = h.types.primitive(Primitive::Bool);
     let row_fn = DefId(2106);
     h.enroll_user(text, number, row_fn);
     let row_sig = h.conversion_fn_sig(Some(bivalens));
@@ -849,9 +849,9 @@ fn bare_arrow_through_registered_row_composes_declared_channel() {
     // the row's declared `⇥ bivalens` against the use-site `⇥ numerus`
     // channel: the mismatch retains the SEM010 shape.
     let mut h = RowHarness::new();
-    let text = h.types.primitive(Primitive::Textus);
-    let number = h.types.primitive(Primitive::Numerus);
-    let bivalens = h.types.primitive(Primitive::Bivalens);
+    let text = h.types.primitive(Primitive::String);
+    let number = h.types.primitive(Primitive::Int);
+    let bivalens = h.types.primitive(Primitive::Bool);
     let row_fn = DefId(2107);
     h.enroll_user(text, number, row_fn);
     let row_sig = h.conversion_fn_sig(Some(bivalens));
@@ -893,8 +893,8 @@ fn bare_arrow_through_registered_row_accepts_assignable_declared_channel() {
     // The same bare conversion is admitted without diagnostics when the
     // declared channel (`⇥ numerus`) is assignable to the use-site channel.
     let mut h = RowHarness::new();
-    let text = h.types.primitive(Primitive::Textus);
-    let number = h.types.primitive(Primitive::Numerus);
+    let text = h.types.primitive(Primitive::String);
+    let number = h.types.primitive(Primitive::Int);
     let row_fn = DefId(2108);
     h.enroll_user(text, number, row_fn);
     let row_sig = h.conversion_fn_sig(Some(number));
@@ -928,9 +928,9 @@ fn inline_recovery_stays_target_typed() {
     // the row declares `⇥ bivalens`, and a `bivalens` recovery rejects with
     // `conversion_recovery_type_mismatch`.
     let mut h = RowHarness::new();
-    let text = h.types.primitive(Primitive::Textus);
-    let number = h.types.primitive(Primitive::Numerus);
-    let bivalens = h.types.primitive(Primitive::Bivalens);
+    let text = h.types.primitive(Primitive::String);
+    let number = h.types.primitive(Primitive::Int);
+    let bivalens = h.types.primitive(Primitive::Bool);
     let row_fn = DefId(2109);
     h.enroll_user(text, number, row_fn);
     let row_sig = h.conversion_fn_sig(Some(bivalens));
@@ -985,8 +985,8 @@ fn conversion_assign_composes_declared_channel_through_conversion_seam() {
     // `numerus` local receiving a `textus` value is admitted by the direct
     // row whose declared channel matches the use-site channel.
     let mut h = RowHarness::new();
-    let text = h.types.primitive(Primitive::Textus);
-    let number = h.types.primitive(Primitive::Numerus);
+    let text = h.types.primitive(Primitive::String);
+    let number = h.types.primitive(Primitive::Int);
     let row_fn = DefId(2110);
     h.enroll_user(text, number, row_fn);
     let row_sig = h.conversion_fn_sig(Some(number));
@@ -1025,9 +1025,9 @@ fn conversion_assign_channel_mismatch_keeps_sem010_shape() {
     // channel reports the SEM010-shaped mismatch — the conversion seam, not a
     // different failable-call diagnostic.
     let mut h = RowHarness::new();
-    let text = h.types.primitive(Primitive::Textus);
-    let number = h.types.primitive(Primitive::Numerus);
-    let bivalens = h.types.primitive(Primitive::Bivalens);
+    let text = h.types.primitive(Primitive::String);
+    let number = h.types.primitive(Primitive::Int);
+    let bivalens = h.types.primitive(Primitive::Bool);
     let row_fn = DefId(2111);
     h.enroll_user(text, number, row_fn);
     let row_sig = h.conversion_fn_sig(Some(bivalens));

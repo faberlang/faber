@@ -130,7 +130,7 @@ impl FunctionBuilder<'_> {
                         }],
                     }),
                     vec![value.clone()],
-                    MirType::semantic(self.types.primitive(Primitive::Vacuum)),
+                    MirType::semantic(self.types.primitive(Primitive::Void)),
                     span,
                 );
                 self.assign(MirPlace::local(id), value, mir_ty, span);

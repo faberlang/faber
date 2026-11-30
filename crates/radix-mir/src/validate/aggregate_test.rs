@@ -14,8 +14,8 @@ use radix_types::{AppliedArg, IndexExpr, NumericWidth, Primitive, Type, TypeTabl
 #[test]
 fn empty_only_aggregates_accept_empty_and_accumulate_item_and_type_errors() {
     let mut types = TypeTable::new();
-    let float = types.primitive(Primitive::Fractus);
-    let num = types.primitive(Primitive::Numerus);
+    let float = types.primitive(Primitive::Float);
+    let num = types.primitive(Primitive::Int);
     let extent = types.intern_index(IndexExpr::Literal(4));
     let tensor_ty = MirType::semantic(types.tensor_with_shape(float, extent));
     let sparse_ty = MirType::semantic(types.sparsa_with_shape(float, extent));
@@ -74,9 +74,9 @@ fn empty_only_aggregates_accept_empty_and_accumulate_item_and_type_errors() {
 #[test]
 fn complex_aggregate_validates_type_arity_spreads_and_components() {
     let mut types = TypeTable::new();
-    let float = types.primitive(Primitive::Fractus);
+    let float = types.primitive(Primitive::Float);
     let complex_ty = MirType::semantic(types.complex(float));
-    let num_ty = MirType::semantic(types.primitive(Primitive::Numerus));
+    let num_ty = MirType::semantic(types.primitive(Primitive::Int));
 
     let valid = construct_program(
         &types,
@@ -136,7 +136,7 @@ fn complex_aggregate_validates_type_arity_spreads_and_components() {
 #[test]
 fn tuple_aggregate_checks_type_and_validates_excess_items_on_arity_mismatch() {
     let mut types = TypeTable::new();
-    let num = types.primitive(Primitive::Numerus);
+    let num = types.primitive(Primitive::Int);
     let num_ty = MirType::semantic(num);
     let tuple_ty = MirType::semantic(types.tuple(vec![num]));
 
@@ -179,7 +179,7 @@ fn tuple_aggregate_checks_type_and_validates_excess_items_on_arity_mismatch() {
 #[test]
 fn interval_aggregate_rejects_non_interval_bad_arity_and_spread_bound() {
     let mut types = TypeTable::new();
-    let num = types.primitive(Primitive::Numerus);
+    let num = types.primitive(Primitive::Int);
     let num_ty = MirType::semantic(num);
     let interval_ty = MirType::semantic(types.intervallum(num));
 
@@ -217,12 +217,12 @@ fn interval_aggregate_rejects_non_interval_bad_arity_and_spread_bound() {
 #[test]
 fn vector_aggregate_validates_type_width_fitting_constants_and_spreads() {
     let mut types = TypeTable::new();
-    let u8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
+    let u8_ty = types.sized_numeric(Primitive::Int, NumericWidth::U8);
     let width = types.intern_index(IndexExpr::Literal(2));
     let sym_width = types.intern_index(IndexExpr::Param(Symbol(1)));
     let vec_ty = MirType::semantic(types.vector_with_width(u8_ty, width));
     let sym_vec_ty = MirType::semantic(types.vector_with_width(u8_ty, sym_width));
-    let num_ty = MirType::semantic(types.primitive(Primitive::Numerus));
+    let num_ty = MirType::semantic(types.primitive(Primitive::Int));
 
     let valid = construct_program(
         &types,
@@ -288,14 +288,14 @@ fn vector_aggregate_validates_type_width_fitting_constants_and_spreads() {
 #[test]
 fn matrix_aggregate_validates_type_shape_fitting_constants_and_spreads() {
     let mut types = TypeTable::new();
-    let u8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
+    let u8_ty = types.sized_numeric(Primitive::Int, NumericWidth::U8);
     let two = types.intern_index(IndexExpr::Literal(2));
     let sym = types.intern_index(IndexExpr::Param(Symbol(1)));
     let shape = types.intern_index(IndexExpr::Tuple(vec![two, two]));
     let sym_shape = types.intern_index(IndexExpr::Tuple(vec![sym, two]));
     let mat_ty = MirType::semantic(types.matrix_with_shape(u8_ty, shape));
     let sym_mat_ty = MirType::semantic(types.matrix_with_shape(u8_ty, sym_shape));
-    let num_ty = MirType::semantic(types.primitive(Primitive::Numerus));
+    let num_ty = MirType::semantic(types.primitive(Primitive::Int));
 
     let valid = construct_program(
         &types,
@@ -363,8 +363,8 @@ fn matrix_aggregate_validates_type_shape_fitting_constants_and_spreads() {
 #[test]
 fn ordered_collection_aggregates_distinguish_dynamic_value_arrays_from_sets() {
     let mut types = TypeTable::new();
-    let valor_ty = MirType::semantic(types.primitive(Primitive::Valor));
-    let num = types.primitive(Primitive::Numerus);
+    let valor_ty = MirType::semantic(types.primitive(Primitive::Value));
+    let num = types.primitive(Primitive::Int);
     let queue_ty = MirType::semantic(types.queue(num));
     let set_ty = MirType::semantic(types.set(num));
 
@@ -429,8 +429,8 @@ fn ordered_collection_aggregates_distinguish_dynamic_value_arrays_from_sets() {
 #[test]
 fn map_aggregate_validates_map_ledger_dynamic_and_key_value_types() {
     let mut types = TypeTable::new();
-    let num = types.primitive(Primitive::Numerus);
-    let bool_ty = types.primitive(Primitive::Bivalens);
+    let num = types.primitive(Primitive::Int);
+    let bool_ty = types.primitive(Primitive::Bool);
     let map_ty = MirType::semantic(types.map(num, bool_ty));
     let ledger_ty = MirType::semantic(types.ledger(num, bool_ty));
     let json_ty = MirType::semantic(types.primitive(Primitive::Json));
@@ -490,8 +490,8 @@ fn map_aggregate_validates_map_ledger_dynamic_and_key_value_types() {
 #[test]
 fn record_aggregate_validates_type_and_field_completeness() {
     let mut types = TypeTable::new();
-    let num = types.primitive(Primitive::Numerus);
-    let bool_ty = types.primitive(Primitive::Bivalens);
+    let num = types.primitive(Primitive::Int);
+    let bool_ty = types.primitive(Primitive::Bool);
     let rec_ty = MirType::semantic(types.record([(Symbol(1), num), (Symbol(2), bool_ty)]));
     let num_ty = MirType::semantic(num);
 
@@ -541,7 +541,7 @@ fn record_aggregate_validates_type_and_field_completeness() {
 #[test]
 fn closure_environment_aggregate_validates_metadata_and_captures() {
     let types = TypeTable::new();
-    let num_ty = MirType::semantic(types.primitive(Primitive::Numerus));
+    let num_ty = MirType::semantic(types.primitive(Primitive::Int));
     let env_id = MirClosureEnvironmentId(7);
 
     let missing_meta = construct_program(
@@ -618,8 +618,8 @@ fn closure_environment_aggregate_validates_metadata_and_captures() {
 #[test]
 fn struct_aggregate_validates_nominal_identity_optional_fields_and_applied_generics() {
     let mut types = TypeTable::new();
-    let num = types.primitive(Primitive::Numerus);
-    let bool_ty = types.primitive(Primitive::Bivalens);
+    let num = types.primitive(Primitive::Int);
+    let bool_ty = types.primitive(Primitive::Bool);
     let num_ty = MirType::semantic(num);
     let bool_mty = MirType::semantic(bool_ty);
     let struct_def = DefId(10);
@@ -764,8 +764,8 @@ fn struct_aggregate_validates_nominal_identity_optional_fields_and_applied_gener
 #[test]
 fn enum_variant_aggregates_validate_parentage_generics_and_missing_metadata() {
     let mut types = TypeTable::new();
-    let num = types.primitive(Primitive::Numerus);
-    let bool_ty = types.primitive(Primitive::Bivalens);
+    let num = types.primitive(Primitive::Int);
+    let bool_ty = types.primitive(Primitive::Bool);
     let num_ty = MirType::semantic(num);
     let enum_def = DefId(20);
     let other_enum_def = DefId(21);
@@ -882,8 +882,8 @@ fn enum_variant_aggregates_validate_parentage_generics_and_missing_metadata() {
 #[test]
 fn shared_cell_and_payload_shape_mismatches_are_validated() {
     let mut types = TypeTable::new();
-    let u8_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U8));
-    let num = types.primitive(Primitive::Numerus);
+    let u8_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U8));
+    let num = types.primitive(Primitive::Int);
     let num_ty = MirType::semantic(num);
 
     let valid = construct_program(
@@ -940,7 +940,7 @@ fn enum_variant_payload_instantiation_requires_recorded_type_params() {
     // argument type. This is the context fact a package link must preserve for
     // an imported generic union.
     let mut types = TypeTable::new();
-    let bool_ty = types.primitive(Primitive::Bivalens);
+    let bool_ty = types.primitive(Primitive::Bool);
     let enum_def = DefId(40);
     let variant_def = DefId(41);
     let enum_ty_id = types.intern(Type::Enum(enum_def));
@@ -1015,7 +1015,7 @@ fn construct_program(
     kind: MirAggregateKind,
     fields: MirAggregateFields,
 ) -> MirProgram {
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let mut locals = vec![local(0, aggregate_ty)];
     locals.extend(extra_locals);
     MirProgram {

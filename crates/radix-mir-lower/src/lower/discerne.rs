@@ -272,7 +272,7 @@ impl FunctionBuilder<'_> {
             Some(MirPlace::temp(self.push_temp(MirType::semantic(result_ty), expr.span)))
         };
         let join_id = self.fresh_block(expr.span);
-        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
         let mut reaches_join = false;
         let mut has_default = false;
 
@@ -754,7 +754,7 @@ impl FunctionBuilder<'_> {
                 .push(MirError::missing_type(span, "variant member type"));
             return None;
         };
-        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
         Some(self.runtime_call_value(
             MirIntrinsic::TypeCheck(MirTypeCheckOp { positive: true, ty: MirType::semantic(member_ty) }),
             vec![value.clone()],
@@ -894,7 +894,7 @@ impl FunctionBuilder<'_> {
             .iter()
             .map(|arg| match arg {
                 radix_types::AppliedArg::Type(id) => Some(*id),
-                radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
+                radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => None,
             })
             .collect::<Option<Vec<_>>>()?;
         let bindings = params

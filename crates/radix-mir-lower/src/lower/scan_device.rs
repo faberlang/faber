@@ -271,7 +271,7 @@ impl FunctionBuilder<'_> {
         }
         for (def_id, name) in coordinates {
             let ty = super::control::reduction_coordinate_type(Some(body), group, *def_id)
-                .unwrap_or_else(|| self.types.primitive(Primitive::Numerus));
+                .unwrap_or_else(|| self.types.primitive(Primitive::Int));
             nested.add_param(*def_id, *name, ty, HirParamMode::Owned, span);
         }
         nested.add_param(binding.0, binding.1, element_ty, HirParamMode::Owned, span);
@@ -350,7 +350,7 @@ impl FunctionBuilder<'_> {
         }
         for (def_id, name) in coordinates {
             let ty = super::control::reduction_coordinate_type(None, Some(group), *def_id)
-                .unwrap_or_else(|| self.types.primitive(Primitive::Numerus));
+                .unwrap_or_else(|| self.types.primitive(Primitive::Int));
             nested.add_param(*def_id, *name, ty, HirParamMode::Owned, span);
         }
         let entry = nested.fresh_block(key.span);

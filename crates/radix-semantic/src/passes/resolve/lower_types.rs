@@ -119,7 +119,7 @@ fn lower_generic_param_descriptor(
     let default = match &param.default {
         Some(radix_syntax::GenericParamDefault::Type(ty)) => {
             match lower_type_expr(ty, resolver, interner, types) {
-                Ok(default) => Some(SemanticGenericParamDefault::Typus(default)),
+                Ok(default) => Some(SemanticGenericParamDefault::Type(default)),
                 Err(error) => {
                     record_type_lowering_error(&error, ty.span, errors);
                     None
@@ -127,10 +127,10 @@ fn lower_generic_param_descriptor(
             }
         }
         Some(radix_syntax::GenericParamDefault::Size { value, .. }) => {
-            Some(SemanticGenericParamDefault::Magnitudo(*value))
+            Some(SemanticGenericParamDefault::Size(*value))
         }
         Some(radix_syntax::GenericParamDefault::Policy(member, _)) => {
-            Some(SemanticGenericParamDefault::Via(member.name))
+            Some(SemanticGenericParamDefault::PolicyName(member.name))
         }
         None => None,
     };
@@ -147,9 +147,9 @@ fn lower_generic_param_descriptor(
     GenericParamDescriptor {
         name: param.name.name,
         sort: match param.kind {
-            radix_syntax::GenericParamKind::Type => GenericParamSort::Typus,
-            radix_syntax::GenericParamKind::Size => GenericParamSort::Magnitudo,
-            radix_syntax::GenericParamKind::Policy => GenericParamSort::Via,
+            radix_syntax::GenericParamKind::Type => GenericParamSort::Type,
+            radix_syntax::GenericParamKind::Size => GenericParamSort::Size,
+            radix_syntax::GenericParamKind::Policy => GenericParamSort::Policy,
         },
         constraint: crate::TypeParamConstraint::Any,
         default,
@@ -267,7 +267,7 @@ fn try_lower_alias_entry(
             // dependent aliases do not keep deferring and produce a
             // false CircularDependency error in a later iteration.
             if let Some(symbol) = resolver.get_symbol_mut(alias.def_id) {
-                symbol.ty = Some(types.primitive(Primitive::Vacuum));
+                symbol.ty = Some(types.primitive(Primitive::Void));
             }
             true
         }
@@ -620,7 +620,7 @@ fn lower_union_type_expr(
 
     for member in members {
         let lowered = lower_type_expr(member, resolver, interner, types)?;
-        if let Type::Primitive(Primitive::Nihil) = types.get(lowered) {
+        if let Type::Primitive(Primitive::None) = types.get(lowered) {
             had_nihil = true;
             continue;
         }
@@ -780,7 +780,7 @@ pub(crate) fn validate_param_float_indices(
         };
         let width = radix_types::NumericWidth::float_bits(signed, exp_bits, mant_bits)
             .ok_or(WidthLowerIssue::PARAM_FLOAT_INVALID_FORMAT)?;
-        return Ok(types.sized_numeric(Primitive::Fractus, width));
+        return Ok(types.sized_numeric(Primitive::Float, width));
     }
     if let (Some(e), Some(m)) = (exp_lit, mant_lit)
         && m >= 1

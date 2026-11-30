@@ -26,7 +26,7 @@ fn prim(types: &TypeTable, primitive: Primitive) -> MirType {
 }
 
 fn vacuum(types: &TypeTable) -> MirType {
-    prim(types, Primitive::Vacuum)
+    prim(types, Primitive::Void)
 }
 
 fn local(id: u32, ty: MirType) -> MirLocal {
@@ -159,7 +159,7 @@ fn sites_with(program: MirProgram, context: MirValidationContext<'_>) -> Vec<Cos
 }
 
 fn tensor(types: &mut TypeTable, dims: Option<[u64; 2]>) -> MirType {
-    let element = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let element = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape = match dims {
         Some([rows, cols]) => {
             let row = types.intern_index(IndexExpr::Literal(rows));
@@ -172,7 +172,7 @@ fn tensor(types: &mut TypeTable, dims: Option<[u64; 2]>) -> MirType {
 }
 
 fn list_f32(types: &mut TypeTable) -> MirType {
-    let element = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let element = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     MirType::semantic(types.array(element))
 }
 
@@ -181,7 +181,7 @@ fn genus(types: &mut TypeTable) -> MirType {
 }
 
 fn i32_ty(types: &mut TypeTable) -> MirType {
-    MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I32))
+    MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I32))
 }
 
 fn by_span(sites: &[CostSite], start: u32) -> &CostSite {
@@ -193,11 +193,11 @@ fn by_span(sites: &[CostSite], start: u32) -> &CostSite {
 }
 
 fn family_fixture(types: &mut TypeTable, interner: &mut Interner) -> MirProgram {
-    let number = prim(types, Primitive::Numerus);
-    let float = prim(types, Primitive::Fractus);
-    let bytes = prim(types, Primitive::Octeti);
-    let text = prim(types, Primitive::Textus);
-    let value = prim(types, Primitive::Valor);
+    let number = prim(types, Primitive::Int);
+    let float = prim(types, Primitive::Float);
+    let bytes = prim(types, Primitive::Bytes);
+    let text = prim(types, Primitive::String);
+    let value = prim(types, Primitive::Value);
     let json = prim(types, Primitive::Json);
     let regex = prim(types, Primitive::Regex);
     let i32 = i32_ty(types);
@@ -336,9 +336,9 @@ fn walker_amplifies_static_tensor_and_leaves_dynamic_unamplified() {
 #[test]
 fn walker_tags_loop_members_hot_and_straightline_cold() {
     let types = TypeTable::new();
-    let number = prim(&types, Primitive::Numerus);
-    let text = prim(&types, Primitive::Textus);
-    let flag = prim(&types, Primitive::Bivalens);
+    let number = prim(&types, Primitive::Int);
+    let text = prim(&types, Primitive::String);
+    let flag = prim(&types, Primitive::Bool);
     let sites = sites_of(
         program(function(
             &types,
@@ -394,8 +394,8 @@ fn walker_tags_loop_members_hot_and_straightline_cold() {
 fn walker_folds_constant_operand_and_literal_fed_local() {
     let types = TypeTable::new();
     let mut interner = Interner::new();
-    let text = prim(&types, Primitive::Textus);
-    let number = prim(&types, Primitive::Numerus);
+    let text = prim(&types, Primitive::String);
+    let number = prim(&types, Primitive::Int);
     let literal = MirConstant::String(interner.intern("7"));
     let sites = sites_of(
         program(function(
@@ -503,8 +503,8 @@ fn walker_buckets_package_call_and_provider_as_u() {
 #[test]
 fn walker_records_function_source_and_statement_span() {
     let types = TypeTable::new();
-    let number = prim(&types, Primitive::Numerus);
-    let float = prim(&types, Primitive::Fractus);
+    let number = prim(&types, Primitive::Int);
+    let float = prim(&types, Primitive::Float);
     let source = DefId(7);
     let sites = sites_of(
         program(function_with(

@@ -181,7 +181,7 @@ pub(super) mod imported {
         interface.insert(FileExport {
             name: "BASE".to_owned(),
             kind: FileExportKind::Const(
-                InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                InterfaceTypeSnapshot::Primitive(Primitive::Int),
                 Some(InterfaceConstValue::Int(5)),
             ),
         });
@@ -190,7 +190,7 @@ pub(super) mod imported {
             kind: FileExportKind::Function(InterfaceCallable {
                 type_params: Vec::new(),
                 params: Vec::new(),
-                ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
+                ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
                 err: None,
                 is_async: false,
                 is_generator: false,

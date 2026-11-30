@@ -26,9 +26,9 @@ pub(super) fn tuple_tensor_payload(table: &TypeTable, ty: TypeId) -> bool {
         | Type::Vector(inner, _)
         | Type::Cursor(inner)
         | Type::Ref(_, inner)
-        | Type::Promissum(inner) => tuple_tensor_payload(table, *inner),
+        | Type::Promise(inner) => tuple_tensor_payload(table, *inner),
         // A closure's signature does not describe the cells in its captured environment.
-        Type::Tensor(..) | Type::Sparsa(..) | Type::Func(_) => true,
+        Type::Tensor(..) | Type::Sparse(..) | Type::Func(_) => true,
         _ => false,
     }
 }
@@ -215,7 +215,7 @@ impl FunctionLower<'_, '_> {
                 "sparse tensor construct with elements"
             ));
         }
-        let Type::Sparsa(element, shape) =
+        let Type::Sparse(element, shape) =
             resolve(self.state.input.types, aggregate.ty.semantic_id())
         else {
             return Err(crate::lower::decline_not_yet!(
@@ -227,12 +227,10 @@ impl FunctionLower<'_, '_> {
             crate::lower::decline_not_yet!("sparse_tensor_element", "sparse tensor element")
         })?;
         let zero_tag = match resolve(self.state.input.types, *element) {
-            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
+            Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => {
                 abi::TAG_FLOAT
             }
-            Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
-                abi::TAG_INT
-            }
+            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => abi::TAG_INT,
             _ => {
                 return Err(crate::lower::decline_not_yet!(
                     "sparse_element_type_is_not_numeric",

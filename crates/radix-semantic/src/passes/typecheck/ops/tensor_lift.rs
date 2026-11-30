@@ -1011,7 +1011,7 @@ impl TypeChecker<'_> {
                 );
                 self.types.option(inner)
             }
-            Type::Primitive(Primitive::Nihil) => self.types.option(inner),
+            Type::Primitive(Primitive::None) => self.types.option(inner),
             _ => {
                 self.unify_assign_issue(
                     fallback_elem,

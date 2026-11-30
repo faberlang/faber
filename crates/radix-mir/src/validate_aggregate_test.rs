@@ -7,7 +7,7 @@ use super::*;
 #[test]
 fn tuple_aggregate_valid() {
     let mut types = TypeTable::new();
-    let bivalens = types.primitive(Primitive::Bivalens);
+    let bivalens = types.primitive(Primitive::Bool);
     let tuple_tid = types.tuple(vec![bivalens, bivalens]);
     let tuple_mty = MirType::semantic(tuple_tid);
 
@@ -72,7 +72,7 @@ fn tuple_aggregate_valid() {
 #[test]
 fn return_accepts_runtime_dependent_tensor_shape_relation() {
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Fractus);
+    let element = types.primitive(Primitive::Float);
     let runtime = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarExpression {
         expression: 7,
     }));
@@ -125,7 +125,7 @@ fn return_accepts_runtime_dependent_tensor_shape_relation() {
 #[test]
 fn tuple_aggregate_element_count_mismatch() {
     let mut types = TypeTable::new();
-    let bivalens = types.primitive(Primitive::Bivalens);
+    let bivalens = types.primitive(Primitive::Bool);
     // Tuple arity 2 but we provide 1 element
     let tuple_tid = types.tuple(vec![bivalens, bivalens]);
     let tuple_mty = MirType::semantic(tuple_tid);
@@ -189,7 +189,7 @@ fn tuple_aggregate_element_count_mismatch() {
 #[test]
 fn tuple_aggregate_element_type_mismatch() {
     let mut types = TypeTable::new();
-    let bivalens = types.primitive(Primitive::Bivalens);
+    let bivalens = types.primitive(Primitive::Bool);
     let tuple_tid = types.tuple(vec![bivalens, bivalens]);
     let tuple_mty = MirType::semantic(tuple_tid);
 
@@ -258,7 +258,7 @@ fn tuple_aggregate_element_type_mismatch() {
 #[test]
 fn tuple_aggregate_spread_rejected() {
     let mut types = TypeTable::new();
-    let bivalens = types.primitive(Primitive::Bivalens);
+    let bivalens = types.primitive(Primitive::Bool);
     let tuple_tid = types.tuple(vec![bivalens, bivalens]);
     let tuple_mty = MirType::semantic(tuple_tid);
 
@@ -415,7 +415,7 @@ fn array_spread_program(array_ty: TypeId, source_ty: TypeId) -> MirProgram {
 #[test]
 fn array_aggregate_accepts_spread_of_bounded_array() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let array_tid = types.array(number);
     let cap = types.intern_index(IndexExpr::Literal(2));
     let bounded_tid = types.bounded_array(number, cap);
@@ -428,7 +428,7 @@ fn array_aggregate_accepts_spread_of_bounded_array() {
 #[test]
 fn set_aggregate_spread_is_rejected_by_validation() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let set_ty = types.set(number);
 
     let program = collection_spread_program(MirAggregateKind::Set, set_ty, set_ty);
@@ -444,8 +444,8 @@ fn set_aggregate_spread_is_rejected_by_validation() {
 #[test]
 fn array_aggregate_rejects_spread_of_mismatched_element() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
-    let bivalens = types.primitive(Primitive::Bivalens);
+    let number = types.primitive(Primitive::Int);
+    let bivalens = types.primitive(Primitive::Bool);
     let array_tid = types.array(number);
     let cap = types.intern_index(IndexExpr::Literal(2));
     let bounded_tid = types.bounded_array(bivalens, cap);
@@ -466,7 +466,7 @@ fn tuple_aggregate_empty() {
     // Empty tuple () is the unit type.
     let unit_tid = types.unit();
     let unit_mty = MirType::semantic(unit_tid);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let program = MirProgram {
         functions: vec![MirFunction {
@@ -526,7 +526,7 @@ fn tuple_aggregate_empty() {
 #[test]
 fn tuple_index_projection_valid() {
     let mut types = TypeTable::new();
-    let bivalens = types.primitive(Primitive::Bivalens);
+    let bivalens = types.primitive(Primitive::Bool);
     let tuple_tid = types.tuple(vec![bivalens]);
     let tuple_mty = MirType::semantic(tuple_tid);
     let bivalens_mty = MirType::semantic(bivalens);
@@ -582,7 +582,7 @@ fn tuple_index_projection_valid() {
                 },
                 span: Span::default(),
             }],
-            return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+            return_ty: MirType::semantic(types.primitive(Primitive::Void)),
             error_ty: None,
             is_async: false,
             is_generator: false,
@@ -597,7 +597,7 @@ fn tuple_index_projection_valid() {
 #[test]
 fn tuple_index_projection_out_of_bounds() {
     let mut types = TypeTable::new();
-    let bivalens = types.primitive(Primitive::Bivalens);
+    let bivalens = types.primitive(Primitive::Bool);
     let tuple_tid = types.tuple(vec![bivalens]);
     let tuple_mty = MirType::semantic(tuple_tid);
     let bivalens_mty = MirType::semantic(bivalens);
@@ -656,7 +656,7 @@ fn tuple_index_projection_out_of_bounds() {
                 },
                 span: Span::default(),
             }],
-            return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+            return_ty: MirType::semantic(types.primitive(Primitive::Void)),
             error_ty: None,
             is_async: false,
             is_generator: false,
@@ -674,8 +674,8 @@ fn tuple_index_projection_out_of_bounds() {
 #[test]
 fn tuple_index_projection_non_constant() {
     let mut types = TypeTable::new();
-    let bivalens = types.primitive(Primitive::Bivalens);
-    let number = types.primitive(Primitive::Numerus);
+    let bivalens = types.primitive(Primitive::Bool);
+    let number = types.primitive(Primitive::Int);
     let tuple_tid = types.tuple(vec![bivalens]);
     let tuple_mty = MirType::semantic(tuple_tid);
     let number_mty = MirType::semantic(number);
@@ -735,7 +735,7 @@ fn tuple_index_projection_non_constant() {
                 },
                 span: Span::default(),
             }],
-            return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+            return_ty: MirType::semantic(types.primitive(Primitive::Void)),
             error_ty: None,
             is_async: false,
             is_generator: false,
@@ -755,7 +755,7 @@ fn tuple_index_projection_non_constant() {
 #[test]
 fn tuple_index_projection_rejects_negative_index() {
     let mut types = TypeTable::new();
-    let bivalens = types.primitive(Primitive::Bivalens);
+    let bivalens = types.primitive(Primitive::Bool);
     let tuple_tid = types.tuple(vec![bivalens]);
     let tuple_mty = MirType::semantic(tuple_tid);
     let bivalens_mty = MirType::semantic(bivalens);
@@ -812,7 +812,7 @@ fn tuple_index_projection_rejects_negative_index() {
                 },
                 span: Span::default(),
             }],
-            return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+            return_ty: MirType::semantic(types.primitive(Primitive::Void)),
             error_ty: None,
             is_async: false,
             is_generator: false,
@@ -838,9 +838,9 @@ fn named_int_u32_field_program(
 ) -> (MirProgram, DefId, Symbol) {
     let def_id = DefId(1);
     let field = Symbol(0);
-    let _int_u32 = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let _int_u32 = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     let struct_ty = MirType::semantic(types.intern(Type::Struct(def_id)));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -897,7 +897,7 @@ fn named_int_u32_context(
     field: Symbol,
 ) -> MirValidationContext<'_> {
     let int_u32 = types
-        .find_sized_numeric(Primitive::Numerus, NumericWidth::U32)
+        .find_sized_numeric(Primitive::Int, NumericWidth::U32)
         .expect("u32 interned");
     let mut context = MirValidationContext::new(types);
     let mut fields = FxHashMap::default();
@@ -964,8 +964,8 @@ fn named_aggregate_rejects_non_integer_field_mismatch() {
 fn bounded_bytes_local_validates_as_leaf_carrier() {
     let mut types = TypeTable::new();
     let capacity = types.intern_index(IndexExpr::Literal(8));
-    let octeti8 = MirType::semantic(types.intern(Type::BoundedOcteti { capacity }));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let octeti8 = MirType::semantic(types.intern(Type::BoundedBytes { capacity }));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let program = MirProgram {
         functions: vec![MirFunction {
@@ -1012,7 +1012,7 @@ fn interval_program_with_ty(
     interval_ty: MirType,
     items: Vec<MirAggregateItem>,
 ) -> MirProgram {
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -1061,7 +1061,7 @@ fn interval_program_with_ty(
 
 /// One function constructing `intervallum<numerus>` from `items`.
 fn interval_program(types: &mut TypeTable, items: Vec<MirAggregateItem>) -> MirProgram {
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let interval_ty = MirType::semantic(types.intervallum(number));
     interval_program_with_ty(types, interval_ty, items)
 }
@@ -1113,7 +1113,7 @@ fn interval_aggregate_rejects_non_numeric_step() {
 #[test]
 fn interval_aggregate_accepts_stepped_type_and_third_field() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let step_index = types.intern_index(IndexExpr::Literal(2));
     let interval_ty = MirType::semantic(types.intervallum_with_step(number, step_index));
     let step = MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(2)));
@@ -1149,7 +1149,7 @@ fn ordered_variant_program(
     items: Vec<MirAggregateItem>,
 ) -> MirProgram {
     let enum_ty = MirType::semantic(types.intern(Type::Enum(enum_def)));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -1220,8 +1220,8 @@ fn ordered_variant_context(
 
 fn number_and_bivalens(types: &mut TypeTable) -> (MirType, MirType) {
     (
-        MirType::semantic(types.primitive(Primitive::Numerus)),
-        MirType::semantic(types.primitive(Primitive::Bivalens)),
+        MirType::semantic(types.primitive(Primitive::Int)),
+        MirType::semantic(types.primitive(Primitive::Bool)),
     )
 }
 

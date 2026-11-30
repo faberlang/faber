@@ -38,17 +38,17 @@ fn genus_field_tags_resolve_scalar_alias_chains() {
     let mut types = TypeTable::new();
     let mut carriers = vec![
         (
-            types.sized_numeric(Primitive::Fractus, NumericWidth::F32),
+            types.sized_numeric(Primitive::Float, NumericWidth::F32),
             abi::TAG_FLOAT32,
         ),
         (
-            types.sized_numeric(Primitive::Fractus, NumericWidth::F64),
+            types.sized_numeric(Primitive::Float, NumericWidth::F64),
             abi::TAG_FLOAT,
         ),
-        (types.primitive(Primitive::Fractus), abi::TAG_FLOAT),
-        (types.primitive(Primitive::Numerus), abi::TAG_INT),
-        (types.primitive(Primitive::Bivalens), abi::TAG_BOOL),
-        (types.primitive(Primitive::Textus), abi::TAG_TEXT),
+        (types.primitive(Primitive::Float), abi::TAG_FLOAT),
+        (types.primitive(Primitive::Int), abi::TAG_INT),
+        (types.primitive(Primitive::Bool), abi::TAG_BOOL),
+        (types.primitive(Primitive::String), abi::TAG_TEXT),
     ];
     for width in [
         NumericWidth::I8,
@@ -60,7 +60,7 @@ fn genus_field_tags_resolve_scalar_alias_chains() {
         NumericWidth::U32,
         NumericWidth::U64,
     ] {
-        carriers.push((types.sized_numeric(Primitive::Numerus, width), abi::TAG_INT));
+        carriers.push((types.sized_numeric(Primitive::Int, width), abi::TAG_INT));
     }
     for (carrier, tag) in carriers {
         let alias = types.intern(Type::Alias(DefId(90_001), carrier));
@@ -80,10 +80,10 @@ fn genus_field_tags_do_not_admit_aliased_unsupported_carriers() {
     use radix_types::{DefId, NumericWidth, Primitive, Type, TypeTable};
 
     let mut types = TypeTable::new();
-    let scalar = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let scalar = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let list = types.intern(Type::Array(scalar));
     let optional = types.intern(Type::Option(scalar));
-    let narrow = types.sized_numeric(Primitive::Fractus, NumericWidth::F16);
+    let narrow = types.sized_numeric(Primitive::Float, NumericWidth::F16);
     let record = types.intern(Type::Struct(DefId(90_003)));
     for carrier in [list, optional, narrow, record] {
         let alias = types.intern(Type::Alias(DefId(90_004), carrier));
@@ -107,14 +107,14 @@ fn genus_metadata_covers_alias_fields_accepted_by_shared_layout() {
     use radix_types::{DefId, NumericWidth, Primitive, Type, TypeTable};
 
     let mut types = TypeTable::new();
-    let f32_type = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let i32_type = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let f32_type = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let i32_type = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let alias = types.intern(Type::Alias(DefId(90_001), f32_type));
     let chain = types.intern(Type::Alias(DefId(90_002), alias));
     let integer_alias = types.intern(Type::Alias(DefId(90_003), i32_type));
     let def = DefId(90_004);
     let record = MirType::semantic(types.intern(Type::Struct(def)));
-    let void = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let void = MirType::semantic(types.primitive(Primitive::Void));
     let mut interner = Interner::new();
     // Intern in reverse declaration order to make accidental symbol sorting observable.
     let bias = interner.intern("bias");
@@ -1805,8 +1805,8 @@ fn record_tensor_specs_gives_narrow_float_cells_but_not_vector_fields() {
     use radix_types::{DefId, IndexExpr, NumericWidth, Primitive, Type, TypeTable};
 
     let mut types = TypeTable::new();
-    let f16_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F16);
-    let i8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I8);
+    let f16_ty = types.sized_numeric(Primitive::Float, NumericWidth::F16);
+    let i8_ty = types.sized_numeric(Primitive::Int, NumericWidth::I8);
     let four = types.intern_index(IndexExpr::Literal(4));
     let quants_ty = types.bounded_array(i8_ty, four);
     let def = DefId(90_010);
@@ -1817,7 +1817,7 @@ fn record_tensor_specs_gives_narrow_float_cells_but_not_vector_fields() {
     let vector_ty = types.intern(Type::Vector(f16_ty, two));
     let vector_block_ty = types.intern(Type::Struct(vector_def));
     let _vector_tensor_ty = types.intern(Type::Tensor(vector_block_ty, two));
-    let void = types.primitive(Primitive::Vacuum);
+    let void = types.primitive(Primitive::Void);
     let mut interner = Interner::new();
     let scale = interner.intern("scale");
     let quants = interner.intern("quants");

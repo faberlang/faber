@@ -487,26 +487,26 @@ impl UseVisitor<'_> {
             }
             Type::Array(inner)
             | Type::Set(inner)
-            | Type::Promissum(inner)
+            | Type::Promise(inner)
             | Type::Cursor(inner)
             | Type::Queue(inner)
             | Type::Stack(inner)
             | Type::Atomic(inner)
             | Type::Complex(inner)
-            | Type::Intervallum(inner, _)
+            | Type::Range(inner, _)
             | Type::Option(inner)
             | Type::Ref(_, inner) => vec![inner],
             Type::BoundedArray { element, .. }
             | Type::RangedArray { element, .. }
             | Type::BoundedQueue { element, .. }
             | Type::BoundedStack { element, .. } => vec![element],
-            Type::PromissumFailable(success, alternate) | Type::AsyncCursor(success, alternate) => {
+            Type::PromiseFailable(success, alternate) | Type::AsyncCursor(success, alternate) => {
                 vec![success, alternate]
             }
             Type::Tensor(inner, _)
             | Type::Vector(inner, _)
             | Type::Matrix(inner, _)
-            | Type::Sparsa(inner, _) => {
+            | Type::Sparse(inner, _) => {
                 vec![inner]
             }
             Type::Map(key, value) | Type::Ledger(key, value) => vec![key, value],
@@ -527,7 +527,7 @@ impl UseVisitor<'_> {
                 let mut children = vec![base];
                 children.extend(args.into_iter().filter_map(|arg| match arg {
                     radix_types::AppliedArg::Type(id) => Some(id),
-                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
+                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => None,
                 }));
                 children
             }
@@ -542,10 +542,10 @@ impl UseVisitor<'_> {
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. }
             | Type::SymbolicFloat { .. }
-            | Type::SizedInstans(_)
-            | Type::BoundedTextus { .. }
+            | Type::SizedInstant(_)
+            | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
-            | Type::BoundedOcteti { .. }
+            | Type::BoundedBytes { .. }
             | Type::Words { .. }
             | Type::Pages { .. }
             | Type::TensorEdgePolicy(_)

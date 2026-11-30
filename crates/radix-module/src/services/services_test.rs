@@ -1475,7 +1475,7 @@ fn shader_contract_vertex_layout_reflection_json_matches_pinned_shape() {
 fn emit_reflection_json_serializes_deferred_gpu_builtin_facts() {
     let mut types = crate::semantic::TypeTable::new();
     let u32_ty = crate::mir::MirType::semantic(
-        types.sized_numeric(crate::semantic::Primitive::Numerus, crate::semantic::NumericWidth::U32),
+        types.sized_numeric(crate::semantic::Primitive::Int, crate::semantic::NumericWidth::U32),
     );
     let reflection = crate::mir::MirGpuReflection {
         kernels: vec![crate::mir::MirKernelReflection {

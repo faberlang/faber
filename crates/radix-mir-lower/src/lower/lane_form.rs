@@ -115,7 +115,7 @@ pub(crate) enum LaneFormRole {
 /// Interning reuses an existing type when present. This mutates only the lowering-owned arena;
 /// it emits no MIR, assigns no layout, and must precede device body lowering.
 pub(crate) fn ensure_lane_word_type(types: &mut TypeTable) {
-    types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    types.sized_numeric(Primitive::Int, NumericWidth::U32);
 }
 
 /// Find the pre-interned lane/grid word without mutating the borrowed arena.
@@ -123,7 +123,7 @@ pub(crate) fn ensure_lane_word_type(types: &mut TypeTable) {
 /// `None` means arena preparation omitted `ensure_lane_word_type`, not that another carrier
 /// should be selected. Region preparation reports that missing-type condition explicitly.
 fn lane_word(types: &TypeTable) -> Option<TypeId> {
-    types.find_sized_numeric(Primitive::Numerus, NumericWidth::U32)
+    types.find_sized_numeric(Primitive::Int, NumericWidth::U32)
 }
 
 /// Builder-local selection and bookkeeping for the one recognized launch-grid region.
@@ -512,9 +512,9 @@ impl FunctionBuilder<'_> {
         }
         // The grid uses u32, while named binders retain the program's int
         // carrier. Checked i32 uses are materialized at the coordinate seam.
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
         let word = MirType::semantic(lane_word(self.types)?);
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
         let element_ty = MirType::semantic(element);
 
         let source = self.lower_expr_value(iter)?;
@@ -677,8 +677,8 @@ pub(in crate::lower) fn grid_result_form(types: &TypeTable, ty: TypeId) -> bool 
         loop {
             match types.get(ty) {
                 Type::Alias(_, inner) => ty = *inner,
-                Type::Primitive(Primitive::Fractus | Primitive::Numerus | Primitive::Bivalens)
-                | Type::SizedNumeric(Primitive::Fractus | Primitive::Numerus, _) => return true,
+                Type::Primitive(Primitive::Float | Primitive::Int | Primitive::Bool)
+                | Type::SizedNumeric(Primitive::Float | Primitive::Int, _) => return true,
                 _ => return false,
             }
         }
@@ -891,7 +891,7 @@ impl FunctionBuilder<'_> {
         let (right_element, right_inner, right_columns) = matrix(right_factor)?;
         let float = matches!(
             self.normalized_type(y_element),
-            radix_types::Type::Primitive(Primitive::Fractus) | radix_types::Type::SizedNumeric(Primitive::Fractus, _)
+            radix_types::Type::Primitive(Primitive::Float) | radix_types::Type::SizedNumeric(Primitive::Float, _)
         );
         if !float || left_element != y_element || right_element != y_element {
             return None;

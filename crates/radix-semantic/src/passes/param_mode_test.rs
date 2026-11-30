@@ -186,6 +186,6 @@ typus Handler = (varia numerus) → vacuum
     assert!(matches!(
         fixture.types.get(signature.params[0].ty),
         Type::Ref(SemanticMutability::Mutable, inner)
-            if matches!(fixture.types.get(*inner), Type::Primitive(crate::Primitive::Numerus))
+            if matches!(fixture.types.get(*inner), Type::Primitive(crate::Primitive::Int))
     ));
 }

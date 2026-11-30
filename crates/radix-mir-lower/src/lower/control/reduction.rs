@@ -177,8 +177,8 @@ impl FunctionBuilder<'_> {
             && (self.is_device_lowering() || (self.is_host_kernel_lowering() && conversion.is_none()))
             && matches!(
                 self.normalized_type(expr.ty?),
-                Type::Primitive(Primitive::Fractus)
-                    | Type::SizedNumeric(Primitive::Fractus, _)
+                Type::Primitive(Primitive::Float)
+                    | Type::SizedNumeric(Primitive::Float, _)
                     | Type::PolicyFloat(_, _)
                     | Type::RangedFloat { .. }
             )
@@ -310,10 +310,10 @@ impl FunctionBuilder<'_> {
                             .iter()
                             .find_map(|(id, _)| reduction_coordinate_type(body, group, *id))
                     })
-                    .unwrap_or_else(|| self.types.primitive(Primitive::Numerus)),
+                    .unwrap_or_else(|| self.types.primitive(Primitive::Int)),
             ),
         );
-        let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
         let accumulator_ty = match op {
             Op::Sum | Op::Product if group.is_some() => match self.normalized_type(expr.ty?) {
                 Type::Tensor(element, _) => MirType::semantic(*element),
@@ -353,8 +353,8 @@ impl FunctionBuilder<'_> {
         }
         let group_dims = literal_group_dims.unwrap_or_default();
         let zero = match self.types.get(accumulator_ty.semantic_id()) {
-            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => MirConstant::Float(0.0),
-            Type::Primitive(Primitive::Bivalens) => MirConstant::Bool(false),
+            Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => MirConstant::Float(0.0),
+            Type::Primitive(Primitive::Bool) => MirConstant::Bool(false),
             _ => MirConstant::Int(0),
         };
         let dynamic_output = if dynamic_group {
@@ -419,10 +419,8 @@ impl FunctionBuilder<'_> {
             );
             let score = self.push_temp(term_ty, expr.span);
             let score_zero = match self.types.get(term) {
-                Type::Primitive(Primitive::Bivalens) => MirConstant::Bool(false),
-                Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
-                    MirConstant::Float(0.0)
-                }
+                Type::Primitive(Primitive::Bool) => MirConstant::Bool(false),
+                Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => MirConstant::Float(0.0),
                 _ => MirConstant::Int(0),
             };
             self.assign(MirPlace::temp(score), MirOperand::Constant(score_zero), term_ty, expr.span);
@@ -650,7 +648,7 @@ impl FunctionBuilder<'_> {
         // the conversion converts from, like the sequential fold's element local.
         let name = conversion.map_or(name, |(_, raw)| Some(raw.1));
         let term = if matches!(op, Op::First | Op::Count) && body.is_none() {
-            self.types.primitive(Primitive::Bivalens)
+            self.types.primitive(Primitive::Bool)
         } else if let Some(body) = body {
             struct TermType(Option<TypeId>);
             impl HirVisitor for TermType {
@@ -666,13 +664,13 @@ impl FunctionBuilder<'_> {
             term.0?
         } else {
             let source_ty = source.ty?;
-            let Type::Intervallum(element, _) = self.normalized_type(source_ty) else {
+            let Type::Range(element, _) = self.normalized_type(source_ty) else {
                 return None;
             };
             *element
         };
         let term_ty = MirType::semantic(term);
-        let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
         let optional = matches!(self.types.get(result_ty.semantic_id()), Type::Option(_));
         let value_ty = match self.types.get(result_ty.semantic_id()) {
             Type::Option(inner) => MirType::semantic(*inner),
@@ -684,8 +682,8 @@ impl FunctionBuilder<'_> {
             _ => value_ty,
         };
         let zero = match self.types.get(accumulator_ty.semantic_id()) {
-            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => MirConstant::Float(0.0),
-            Type::Primitive(Primitive::Bivalens) => MirConstant::Bool(false),
+            Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => MirConstant::Float(0.0),
+            Type::Primitive(Primitive::Bool) => MirConstant::Bool(false),
             _ => MirConstant::Int(0),
         };
         let initial = match op {
@@ -705,8 +703,8 @@ impl FunctionBuilder<'_> {
         );
         let score = self.push_temp(term_ty, expr.span);
         let score_zero = match self.types.get(term) {
-            Type::Primitive(Primitive::Bivalens) => MirConstant::Bool(false),
-            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => MirConstant::Float(0.0),
+            Type::Primitive(Primitive::Bool) => MirConstant::Bool(false),
+            Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => MirConstant::Float(0.0),
             _ => MirConstant::Int(0),
         };
         self.assign(MirPlace::temp(score), MirOperand::Constant(score_zero), term_ty, expr.span);
@@ -809,7 +807,7 @@ impl FunctionBuilder<'_> {
             .collect::<Option<Vec<_>>>()?;
         let flat_ty =
             MirType::semantic(self.require_array(element_ty.semantic_id(), span, "reduction tensor element list")?);
-        let integer = self.types.primitive(Primitive::Numerus);
+        let integer = self.types.primitive(Primitive::Int);
         let dimensions_ty = MirType::semantic(self.require_array(integer, span, "reduction tensor dimension list")?);
         let flat = self.construct_temp(
             MirAggregateKind::Array,
@@ -949,7 +947,7 @@ impl FunctionBuilder<'_> {
             .iter()
             .find(|local| local.id == coordinate)?
             .ty;
-        let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
         self.assign(
             MirPlace::local(coordinate),
             MirOperand::Constant(MirConstant::Int(0)),
@@ -1175,7 +1173,7 @@ impl FunctionBuilder<'_> {
                 };
                 keys.push(key);
             }
-            let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+            let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
             if let Some(output) = &fold.dynamic_output {
                 let Some(key_ty) = radix_hir::reduction_group_keys(group)
                     .first()
@@ -1214,7 +1212,7 @@ impl FunctionBuilder<'_> {
                 self.runtime_call_value(
                     MirIntrinsic::Collection(MirCollectionOp::TensorSet),
                     vec![output.clone(), indices, next],
-                    MirType::semantic(self.types.primitive(Primitive::Vacuum)),
+                    MirType::semantic(self.types.primitive(Primitive::Void)),
                     span,
                 );
                 return;
@@ -1273,7 +1271,7 @@ impl FunctionBuilder<'_> {
                 self.runtime_call_value(
                     MirIntrinsic::Collection(MirCollectionOp::TensorSet),
                     vec![tensor, indices, MirOperand::Constant(MirConstant::Int(0))],
-                    MirType::semantic(self.types.primitive(Primitive::Vacuum)),
+                    MirType::semantic(self.types.primitive(Primitive::Void)),
                     span,
                 );
             }
@@ -1301,7 +1299,7 @@ impl FunctionBuilder<'_> {
         span: Span,
     ) {
         use radix_hir::HirReductionOp as Op;
-        let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
         if matches!(fold.op, Op::Max | Op::Min | Op::ArgMax | Op::ArgMin) {
             let absent = self.binary_temp(
                 MirBinOp::Eq,

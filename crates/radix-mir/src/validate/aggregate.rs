@@ -61,7 +61,7 @@ impl EmptyOnlyAggregate {
     fn matches_type(self, ty: &Type) -> bool {
         match self {
             Self::Tensor => matches!(ty, Type::Tensor(_, _)),
-            Self::SparseTensor => matches!(ty, Type::Sparsa(_, _)),
+            Self::SparseTensor => matches!(ty, Type::Sparse(_, _)),
             Self::Words => matches!(ty, Type::Words { .. }),
             Self::Pages => matches!(ty, Type::Pages { .. }),
         }
@@ -305,7 +305,7 @@ impl Validator<'_, '_> {
         items: &[MirAggregateItem],
         span: Span,
     ) {
-        let Type::Intervallum(element, _) = self.type_kind(aggregate_ty) else {
+        let Type::Range(element, _) = self.type_kind(aggregate_ty) else {
             self.error(span, "interval aggregate type is not intervallum");
             return;
         };
@@ -501,7 +501,7 @@ impl Validator<'_, '_> {
             | Type::Stack(inner)
             | Type::BoundedStack { element: inner, .. }
             | Type::Set(inner) => Some(MirType::semantic(*inner)),
-            Type::Primitive(Primitive::Valor) if matches!(kind, MirAggregateKind::Array) => {
+            Type::Primitive(Primitive::Value) if matches!(kind, MirAggregateKind::Array) => {
                 // Dynamic array elements have no single expected static type, but
                 // their operands must still be valid in the current function scope.
                 None
@@ -576,7 +576,7 @@ impl Validator<'_, '_> {
             ),
             // Dynamic map-like values have no static key/value contract here; their
             // operands still need valid IDs and projections, so keep the common walk.
-            Type::Primitive(Primitive::Valor | Primitive::Json) => (None, None),
+            Type::Primitive(Primitive::Value | Primitive::Json) => (None, None),
             _ => {
                 self.error(span, "map aggregate type is not map");
                 (None, None)
@@ -1134,7 +1134,7 @@ impl Validator<'_, '_> {
             .into_iter()
             .map(|arg| match arg {
                 radix_types::AppliedArg::Type(id) => Some(id),
-                radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
+                radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => None,
             })
             .collect::<Option<Vec<_>>>()?;
         let bindings = params

@@ -309,10 +309,10 @@ impl crate::FaberCodegen<'_> {
         }
         writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Est));
         writer.write(" ");
-        if matches!(self.types.get(spec.ty), Type::Primitive(Primitive::Nihil)) {
+        if matches!(self.types.get(spec.ty), Type::Primitive(Primitive::None)) {
             writer.write(
                 env.surface
-                    .type_surface(TypeBindingKind::Primitive(Primitive::Nihil)),
+                    .type_surface(TypeBindingKind::Primitive(Primitive::None)),
             );
             return;
         }
@@ -406,7 +406,7 @@ impl crate::FaberCodegen<'_> {
                 writer.write(rendered_target);
                 true
             }
-            Type::Primitive(Primitive::Valor) => {
+            Type::Primitive(Primitive::Value) => {
                 self.write_json_object_entries(entries, env, writer);
                 true
             }

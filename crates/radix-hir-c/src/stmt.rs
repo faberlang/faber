@@ -918,7 +918,7 @@ impl Emitter<'_> {
             while let Type::Alias(_, inner) = self.types.get(raw) {
                 raw = *inner;
             }
-            if matches!(self.types.get(raw), Type::Primitive(Primitive::Ignotum)) {
+            if matches!(self.types.get(raw), Type::Primitive(Primitive::Unknown)) {
                 return Ok(());
             }
         }
@@ -2435,7 +2435,7 @@ impl Emitter<'_> {
             radix_types::Type::Alias(_, inner) => self.argument_joins(*inner),
             radix_types::Type::Primitive(radix_types::Primitive::Ascii)
             | radix_types::Type::BoundedAscii { .. }
-            | radix_types::Type::BoundedTextus { .. } => false,
+            | radix_types::Type::BoundedString { .. } => false,
             _ => classify(self.type_view(), ty).is_ok_and(|class| {
                 !matches!(class, Ty::Genus(_) | Ty::Opt(crate::ty::Inner::Genus(_)))
             }),

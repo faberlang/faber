@@ -87,7 +87,7 @@ impl FunctionBuilder<'_> {
         let value = self.lower_expr_value(source)?;
         let result = MirPlace::temp(self.push_temp(result_ty, span));
         let join_id = self.fresh_block(span);
-        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
         let mut reaches_join = false;
 
         for member in members {
@@ -249,7 +249,7 @@ impl FunctionBuilder<'_> {
     /// An absent/sealed insertion block records builder construction errors; invalid operands
     /// remain for MIR validation. The supplied message is not localized or rendered here.
     pub(super) fn fail_with_textus(&mut self, message: MirOperand, span: Span) {
-        let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+        let textus = MirType::semantic(self.types.primitive(Primitive::String));
         if let Some(trap) = self.take_innermost_trap() {
             self.store_trapped_error(&trap, message, textus, span);
             self.terminate_current(MirTerminatorKind::Goto(trap.join_block), span);
@@ -267,7 +267,7 @@ impl FunctionBuilder<'_> {
             self.terminate_current(MirTerminatorKind::ReturnError(message), span);
             return;
         }
-        let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
+        let numquam = MirType::semantic(self.types.primitive(Primitive::Never));
         self.append_stmt(MirStatement {
             kind: MirStatementKind::RuntimeCall {
                 destination: None,

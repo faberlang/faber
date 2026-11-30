@@ -118,7 +118,7 @@ impl TypeChecker<'_> {
                         radix_types::AppliedArg::Size(witness) => {
                             shape_vars.insert(*param, *witness);
                         }
-                        radix_types::AppliedArg::Via(policy) => {
+                        radix_types::AppliedArg::Policy(policy) => {
                             policy_vars.insert(*param, *policy);
                         }
                     }

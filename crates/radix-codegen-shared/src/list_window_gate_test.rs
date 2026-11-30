@@ -58,7 +58,7 @@ fn issue_of(error: &CodegenError) -> Option<&str> {
 #[test]
 fn list_window_is_rejected_by_name_on_a_target_without_the_emission() {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let list = types.array(int);
     let range = types.intervallum(int);
     let module = index_module(list, range);
@@ -80,7 +80,7 @@ fn list_window_is_rejected_by_name_on_a_target_without_the_emission() {
 #[test]
 fn list_window_is_admitted_by_the_go_typescript_swift_and_python_emitters() {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let list = types.array(int);
     let range = types.intervallum(int);
     let module = index_module(list, range);
@@ -98,7 +98,7 @@ fn list_window_is_admitted_by_the_go_typescript_swift_and_python_emitters() {
 #[test]
 fn list_window_is_admitted_by_the_rust_emitter() {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let list = types.array(int);
     let range = types.intervallum(int);
     let module = index_module(list, range);
@@ -108,7 +108,7 @@ fn list_window_is_admitted_by_the_rust_emitter() {
 #[test]
 fn list_window_is_admitted_by_the_sexp_emitter() {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let list = types.array(int);
     let range = types.intervallum(int);
     let module = index_module(list, range);
@@ -119,7 +119,7 @@ fn list_window_is_admitted_by_the_sexp_emitter() {
 #[test]
 fn list_window_is_admitted_by_wasm() {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let list = types.array(int);
     let range = types.intervallum(int);
     let module = index_module(list, range);
@@ -130,7 +130,7 @@ fn list_window_is_admitted_by_wasm() {
 #[test]
 fn list_window_is_admitted_by_the_faber_emitter_the_runner_and_clif() {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let list = types.array(int);
     let range = types.intervallum(int);
     let module = index_module(list, range);
@@ -145,10 +145,10 @@ fn list_window_is_admitted_by_the_faber_emitter_the_runner_and_clif() {
 #[test]
 fn scalar_list_index_and_byte_window_are_untouched() {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let list = types.array(int);
     let range = types.intervallum(int);
-    let octeti = types.primitive(Primitive::Octeti);
+    let octeti = types.primitive(Primitive::Bytes);
     reject_list_window(&index_module(list, int), &types, Target::HirRust)
         .expect("a scalar list index is not a window");
     reject_list_window(&index_module(octeti, range), &types, Target::HirRust)
@@ -158,7 +158,7 @@ fn scalar_list_index_and_byte_window_are_untouched() {
 #[test]
 fn byte_list_window_is_admitted_where_the_emitter_carries_it() {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let range = types.intervallum(int);
     let bytes = types.octeti_list();
     let module = index_module(bytes, range);

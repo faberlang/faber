@@ -42,7 +42,7 @@ impl NumericShape {
     /// Other numeric and generic families keep their operator semantics.
     #[allow(dead_code)]
     pub(in crate::passes::typecheck) fn without_integer_policy(mut self) -> Self {
-        if self.prim == Primitive::Numerus
+        if self.prim == Primitive::Int
             && !self.is_decimal()
             && matches!(self.family, IntFamily::Modular | IntFamily::Saturating)
         {
@@ -460,8 +460,8 @@ impl TypeChecker<'_> {
         }
         // A kernel rounds floats at their written width, so joining
         // a narrower float into `f64` must be a written conversion.
-        if lhs_shape.prim == Primitive::Fractus
-            && rhs_shape.prim == Primitive::Fractus
+        if lhs_shape.prim == Primitive::Float
+            && rhs_shape.prim == Primitive::Float
             && joined_shape.width == Some(NumericWidth::F64)
         {
             self.invalid_operand_types(KERNEL_FLOAT_WIDENING_REQUIRES_CONVERSION, span);
@@ -482,17 +482,17 @@ impl TypeChecker<'_> {
     pub(in crate::passes::typecheck) fn numeric_shape(&self, ty: TypeId) -> Option<NumericShape> {
         let (_, ty) = self.types.peel_access_marker(ty);
         match self.types.get(ty) {
-            Type::Primitive(Primitive::Numerus) => Some(NumericShape {
-                prim: Primitive::Numerus,
+            Type::Primitive(Primitive::Int) => Some(NumericShape {
+                prim: Primitive::Int,
                 width: Some(NumericWidth::I64),
                 family: IntFamily::Plain,
             }),
-            Type::Primitive(Primitive::Fractus) => Some(NumericShape {
-                prim: Primitive::Fractus,
+            Type::Primitive(Primitive::Float) => Some(NumericShape {
+                prim: Primitive::Float,
                 width: Some(NumericWidth::F64),
                 family: IntFamily::Plain,
             }),
-            Type::SizedNumeric(prim @ (Primitive::Numerus | Primitive::Fractus), width) => {
+            Type::SizedNumeric(prim @ (Primitive::Int | Primitive::Float), width) => {
                 Some(NumericShape {
                     prim: *prim,
                     width: Some(*width),
@@ -500,12 +500,12 @@ impl TypeChecker<'_> {
                 })
             }
             Type::ModularWord(width) => Some(NumericShape {
-                prim: Primitive::Numerus,
+                prim: Primitive::Int,
                 width: Some(*width),
                 family: IntFamily::Modular,
             }),
             Type::SaturatingWord(width) => Some(NumericShape {
-                prim: Primitive::Numerus,
+                prim: Primitive::Int,
                 width: Some(*width),
                 family: IntFamily::Saturating,
             }),
@@ -513,7 +513,7 @@ impl TypeChecker<'_> {
             // reads compute as the width, and only a store applies the range.
             Type::RangedInt { policy, width, .. }
             | Type::WitnessRangedInt { policy, width, .. } => Some(NumericShape {
-                prim: Primitive::Numerus,
+                prim: Primitive::Int,
                 width: Some(*width),
                 family: match policy {
                     radix_types::IntPolicy::Trapping => IntFamily::Plain,
@@ -523,24 +523,24 @@ impl TypeChecker<'_> {
             }),
             Type::PolicyFloat(policy, width) | Type::RangedFloat { policy, width, .. } => {
                 Some(NumericShape {
-                    prim: Primitive::Fractus,
+                    prim: Primitive::Float,
                     width: Some(*width),
                     family: IntFamily::Policy(*policy),
                 })
             }
             Type::Param(sym) if self.is_float_param_symbol(*sym) => Some(NumericShape {
-                prim: Primitive::Fractus,
+                prim: Primitive::Float,
                 width: None,
                 family: IntFamily::FloatParam(*sym),
             }),
             Type::Param(sym) => match self.numeric_param_family(*sym)? {
                 radix_syntax::NumericParamKind::Signed => Some(NumericShape {
-                    prim: Primitive::Numerus,
+                    prim: Primitive::Int,
                     width: None,
                     family: IntFamily::IntegerParam(*sym, true),
                 }),
                 radix_syntax::NumericParamKind::Unsigned => Some(NumericShape {
-                    prim: Primitive::Numerus,
+                    prim: Primitive::Int,
                     width: None,
                     family: IntFamily::IntegerParam(*sym, false),
                 }),
@@ -601,8 +601,8 @@ impl TypeChecker<'_> {
             return self.types.peel_access_marker(lhs).1;
         }
         match shape.prim {
-            Primitive::Numerus => self.number_type(),
-            Primitive::Fractus => self.float_type(),
+            Primitive::Int => self.number_type(),
+            Primitive::Float => self.float_type(),
             _ => self.error_type,
         }
     }
@@ -734,7 +734,7 @@ impl TypeChecker<'_> {
     /// requires callers to resolve inference first and does not bind unknowns.
     pub(in crate::passes::typecheck) fn integer_shape(&self, ty: TypeId) -> Option<NumericShape> {
         let shape = self.numeric_shape(ty)?;
-        (shape.prim == Primitive::Numerus).then_some(shape)
+        (shape.prim == Primitive::Int).then_some(shape)
     }
 
     /// Choose a shared type for control-flow and aggregate joins, not a store.
@@ -834,7 +834,7 @@ pub(super) fn numeric_bin_shapes_conflict(
 pub(super) fn float_f64_shape(lhs: NumericShape, rhs: NumericShape) -> bool {
     [lhs, rhs]
         .iter()
-        .any(|shape| shape.prim == Primitive::Fractus && shape.width == Some(NumericWidth::F64))
+        .any(|shape| shape.prim == Primitive::Float && shape.width == Some(NumericWidth::F64))
 }
 
 /// Test whether one plain width is `u64` while the other is a signed integer.

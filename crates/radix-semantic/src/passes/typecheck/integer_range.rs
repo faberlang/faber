@@ -307,10 +307,8 @@ impl TypeChecker<'_> {
         }
         let within = |(lo, hi): IntRange| (lo..=hi).contains(&value).then_some(value);
         match self.types.get(ty) {
-            Type::Primitive(Primitive::Numerus) => {
-                within((i128::from(i64::MIN), i128::from(i64::MAX)))
-            }
-            Type::SizedNumeric(Primitive::Numerus, width) => within(width.integer_range()?),
+            Type::Primitive(Primitive::Int) => within((i128::from(i64::MIN), i128::from(i64::MAX))),
+            Type::SizedNumeric(Primitive::Int, width) => within(width.integer_range()?),
             Type::ModularWord(width) => {
                 // The word is the ring of 2^bits values starting at the
                 // range's floor, so signed words reinterpret the residue.
@@ -342,7 +340,7 @@ impl TypeChecker<'_> {
             let shape = self.numeric_shape(self.resolve_inferred_type(ty))?;
             shape.width.filter(|_| {
                 matches!(shape.family, IntFamily::Saturating | IntFamily::Modular)
-                    && shape.prim == Primitive::Numerus
+                    && shape.prim == Primitive::Int
             })
         })
     }
@@ -355,7 +353,7 @@ impl TypeChecker<'_> {
         if width == NumericWidth::I64 {
             self.number_type()
         } else {
-            self.types.sized_numeric(Primitive::Numerus, width)
+            self.types.sized_numeric(Primitive::Int, width)
         }
     }
 
@@ -378,7 +376,7 @@ impl TypeChecker<'_> {
         {
             return ConstSlot::Legacy;
         }
-        if shape.prim == Primitive::Fractus {
+        if shape.prim == Primitive::Float {
             return ConstSlot::Float(ty);
         }
         ConstSlot::Integer(ty)
@@ -405,9 +403,7 @@ impl TypeChecker<'_> {
             HirExpressionKind::Literal(HirLiteral::Int(value)) if i64::try_from(*value).is_err()
         );
         if wide {
-            let u64_ty = self
-                .types
-                .sized_numeric(Primitive::Numerus, NumericWidth::U64);
+            let u64_ty = self.types.sized_numeric(Primitive::Int, NumericWidth::U64);
             return self.check_expr_with_expected(expr, Some(u64_ty));
         }
         // A constant is untyped and exact, so one beyond every
@@ -615,7 +611,7 @@ impl TypeChecker<'_> {
             NumericWidth::F64,
         ];
         match self.types.get(self.resolve_inferred_type(float_ty)) {
-            Type::SizedNumeric(Primitive::Fractus, width)
+            Type::SizedNumeric(Primitive::Float, width)
             | Type::PolicyFloat(_, width)
             | Type::RangedFloat { width, .. } => match width {
                 NumericWidth::F16 => F16,
@@ -1220,7 +1216,7 @@ impl TypeChecker<'_> {
         let resolved = self.resolve_inferred_type(joined);
         let integer = self
             .numeric_shape(resolved)
-            .is_some_and(|shape| shape.prim == Primitive::Numerus && !shape.is_decimal());
+            .is_some_and(|shape| shape.prim == Primitive::Int && !shape.is_decimal());
         if !integer {
             return joined;
         }
@@ -1260,7 +1256,7 @@ impl TypeChecker<'_> {
         });
         if !typed.is_empty() && typed.iter().all(|width| narrow(*width)) && constants_fit {
             self.types
-                .sized_numeric(Primitive::Fractus, NumericWidth::F32)
+                .sized_numeric(Primitive::Float, NumericWidth::F32)
         } else {
             self.float_type()
         }
@@ -1675,7 +1671,7 @@ impl TypeChecker<'_> {
             || self
                 .numeric_shape(self.resolve_inferred_type(other))
                 .is_some_and(|shape| {
-                    shape.prim == Primitive::Numerus
+                    shape.prim == Primitive::Int
                         && !shape.is_decimal()
                         && matches!(shape.family, IntFamily::Modular | IntFamily::Saturating)
                 })

@@ -47,7 +47,7 @@ pub fn decimal_carrier_rust_type(width: NumericWidth) -> Option<&'static str> {
 /// not accidentally select nondecimal emission. The ID must belong to `types`.
 fn decimal_width_of_type(ty: TypeId, types: &TypeTable) -> Option<NumericWidth> {
     match types.get(types.peel_access_marker(ty).1) {
-        Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal() => Some(*width),
+        Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => Some(*width),
         _ => None,
     }
 }

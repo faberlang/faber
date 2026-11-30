@@ -61,7 +61,7 @@ fn incompatible_zero_and_overflow_shapes_fail_closed() {
 }
 
 fn tensor_ty(types: &mut TypeTable, dims: &[u64]) -> MirType {
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let dims = dims
         .iter()
         .map(|d| types.intern_index(IndexExpr::Literal(*d)))
@@ -73,7 +73,7 @@ fn tensor_ty(types: &mut TypeTable, dims: &[u64]) -> MirType {
 fn expansion_function(types: &mut TypeTable, shape_copy: bool) -> MirFunction {
     let scores = tensor_ty(types, &[5, 3, 1, 76]);
     let mask = tensor_ty(types, &[1, 76]);
-    let list = MirType::semantic(types.array(types.primitive(Primitive::Numerus)));
+    let list = MirType::semantic(types.array(types.primitive(Primitive::Int)));
     let span = radix_lexer::Span::default();
     let mut statements = vec![MirStatement {
         kind: MirStatementKind::RuntimeCall {

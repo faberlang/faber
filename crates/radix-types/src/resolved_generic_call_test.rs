@@ -25,17 +25,17 @@ fn resolved_generic_call_policy_argument_preserves_forwarding_and_other_sorts() 
         ResolvedGenericBinding {
             name: direction,
             source: GenericBindingSource::Explicit,
-            witness: GenericWitness::Via(GenericPolicyArg::Param(forwarded)),
+            witness: GenericWitness::Policy(GenericPolicyArg::Param(forwarded)),
         },
         ResolvedGenericBinding {
             name: layout,
             source: GenericBindingSource::Defaulted,
-            witness: GenericWitness::Via(GenericPolicyArg::Policy(descending)),
+            witness: GenericWitness::Policy(GenericPolicyArg::Policy(descending)),
         },
         ResolvedGenericBinding {
             name: payload,
             source: GenericBindingSource::Inferred,
-            witness: GenericWitness::Typus(TypeId(0)),
+            witness: GenericWitness::Type(TypeId(0)),
         },
     ];
     assert_eq!(

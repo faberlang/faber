@@ -102,7 +102,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             Type::BoundedArray { capacity, .. }
             | Type::BoundedQueue { capacity, .. }
             | Type::BoundedStack { capacity, .. }
-            | Type::BoundedOcteti { capacity } => *capacity,
+            | Type::BoundedBytes { capacity } => *capacity,
             Type::RangedArray {
                 max: Some(capacity),
                 ..
@@ -579,7 +579,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         };
         match value {
             Value::Ascii(byte)
-                if matches!(self.types.get(declared), Type::Primitive(Primitive::Textus)) =>
+                if matches!(self.types.get(declared), Type::Primitive(Primitive::String)) =>
             {
                 Value::Str(char::from(byte).to_string().into())
             }

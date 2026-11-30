@@ -22,7 +22,7 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("tensor extremum arity"));
         }
         let identity = if let Some(identity) = args.get(1) {
-            let float = MirType::semantic(self.state.input.types.primitive(Primitive::Fractus));
+            let float = MirType::semantic(self.state.input.types.primitive(Primitive::Float));
             let (value, rep) = self.element_operand(identity, float)?;
             self.wrap_some(value, rep)?
         } else {
@@ -126,7 +126,7 @@ impl FunctionLower<'_, '_> {
     pub(super) fn element_is_decimal(table: &TypeTable, element: TypeId) -> bool {
         matches!(
             table.get(element),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::D64)
+            Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
         )
     }
 
@@ -235,7 +235,7 @@ impl FunctionLower<'_, '_> {
     pub(in crate::lower) fn tensor_element_type(&self, operand: &MirOperand) -> Lowered<TypeId> {
         let ty = self.operand_type(operand)?;
         match self.state.input.types.get(ty.semantic_id()) {
-            Type::Tensor(element, _) | Type::Sparsa(element, _) => Ok(*element),
+            Type::Tensor(element, _) | Type::Sparse(element, _) => Ok(*element),
             _ => Err(Decline::new("tensor operand type")),
         }
     }

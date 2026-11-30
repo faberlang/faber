@@ -836,7 +836,7 @@ impl Emitter<'_> {
                 ..
             } if matches!(
                 self.types.get(*ty),
-                radix_types::Type::Primitive(radix_types::Primitive::Nihil)
+                radix_types::Type::Primitive(radix_types::Primitive::None)
             ) =>
             {
                 self.none_test(*positive, subject)

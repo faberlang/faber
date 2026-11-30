@@ -1091,17 +1091,14 @@ fn assert_no_itera_decline(result: &crate::SemanticResult, why: &str) {
 fn is_numerus_u8(types: &crate::TypeTable, ty: crate::TypeId) -> bool {
     matches!(
         types.get(ty),
-        crate::Type::SizedNumeric(
-            radix_types::Primitive::Numerus,
-            radix_types::NumericWidth::U8
-        )
+        crate::Type::SizedNumeric(radix_types::Primitive::Int, radix_types::NumericWidth::U8)
     )
 }
 
 fn is_littera(types: &crate::TypeTable, ty: crate::TypeId) -> bool {
     matches!(
         types.get(ty),
-        crate::Type::Primitive(radix_types::Primitive::Littera)
+        crate::Type::Primitive(radix_types::Primitive::Char)
     )
 }
 

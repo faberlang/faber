@@ -400,7 +400,7 @@ impl Lowerer<'_> {
                     radix_hir::HirTypeFormArg::Type(child)
                         if !matches!(
                             self.types.get(child.ty),
-                            Type::Primitive(Primitive::Nihil)
+                            Type::Primitive(Primitive::None)
                         ) =>
                     {
                         Some(arg.clone())
@@ -567,7 +567,7 @@ impl Lowerer<'_> {
             } else {
                 self.lower_nested_type(member)
             };
-            if let Type::Primitive(Primitive::Nihil) = self.types.get(lowered) {
+            if let Type::Primitive(Primitive::None) = self.types.get(lowered) {
                 had_nihil = true;
                 continue;
             }
@@ -785,7 +785,7 @@ impl Lowerer<'_> {
             GenericArgExpr::Name(_) => AppliedArg::Type(self.lower_generic_type_arg(arg)),
             GenericArgExpr::Type(ty) => AppliedArg::Type(self.lower_nested_type(ty)),
             GenericArgExpr::Policy { name, .. } => {
-                AppliedArg::Via(self.lower_generic_policy_arg(name))
+                AppliedArg::Policy(self.lower_generic_policy_arg(name))
             }
             GenericArgExpr::Range(_) => {
                 self.error(crate::numeric_width::WidthLowerIssue::RANGED_ARITY);
@@ -860,9 +860,9 @@ impl Lowerer<'_> {
         let kinds: Vec<GenericParamKind> = descriptors
             .iter()
             .map(|param| match param.sort {
-                crate::GenericParamSort::Typus => GenericParamKind::Type,
-                crate::GenericParamSort::Magnitudo => GenericParamKind::Size,
-                crate::GenericParamSort::Via => GenericParamKind::Policy,
+                crate::GenericParamSort::Type => GenericParamKind::Type,
+                crate::GenericParamSort::Size => GenericParamKind::Size,
+                crate::GenericParamSort::Policy => GenericParamKind::Policy,
             })
             .collect();
         let mut args = self.lower_applied_args_directed(Some(&kinds[..params.len()]), params);
@@ -874,14 +874,14 @@ impl Lowerer<'_> {
                 return None;
             };
             args.push(match default {
-                SemanticGenericParamDefault::Typus(ty) => AppliedArg::Type(*ty),
-                SemanticGenericParamDefault::Magnitudo(value) => {
+                SemanticGenericParamDefault::Type(ty) => AppliedArg::Type(*ty),
+                SemanticGenericParamDefault::Size(value) => {
                     AppliedArg::Size(self.types.intern_index(IndexExpr::Literal(*value)))
                 }
-                SemanticGenericParamDefault::Via(member) => {
-                    AppliedArg::Via(radix_types::GenericPolicyArg::Policy(*member))
+                SemanticGenericParamDefault::PolicyName(member) => {
+                    AppliedArg::Policy(radix_types::GenericPolicyArg::Policy(*member))
                 }
-                SemanticGenericParamDefault::Policy(policy) => AppliedArg::Via(*policy),
+                SemanticGenericParamDefault::Policy(policy) => AppliedArg::Policy(*policy),
             });
         }
         Some(args)
@@ -952,7 +952,7 @@ impl Lowerer<'_> {
                     },
                     GenericParamKind::Policy => match arg {
                         GenericArgExpr::Policy { name, .. } => {
-                            AppliedArg::Via(self.lower_generic_policy_arg(name))
+                            AppliedArg::Policy(self.lower_generic_policy_arg(name))
                         }
                         GenericArgExpr::Type(ty) if matches!(ty.kind, TypeExprKind::Infer) => {
                             self.push_error(
@@ -960,13 +960,13 @@ impl Lowerer<'_> {
                                 vec![DiagnosticArg::new("issue", "policy_hole_requires_via")],
                                 ty.span,
                             );
-                            AppliedArg::Via(radix_types::GenericPolicyArg::Policy(
+                            AppliedArg::Policy(radix_types::GenericPolicyArg::Policy(
                                 self.interner.intern(""),
                             ))
                         }
                         _ => {
                             self.error("generic_argument_kind_mismatch");
-                            AppliedArg::Via(radix_types::GenericPolicyArg::Policy(
+                            AppliedArg::Policy(radix_types::GenericPolicyArg::Policy(
                                 self.interner.intern(""),
                             ))
                         }
@@ -1162,19 +1162,19 @@ impl Lowerer<'_> {
                 let has_non_type_params = descriptors.iter().any(|descriptor| {
                     matches!(
                         descriptor.sort,
-                        crate::GenericParamSort::Magnitudo | crate::GenericParamSort::Via
+                        crate::GenericParamSort::Size | crate::GenericParamSort::Policy
                     )
                 });
                 let has_non_type_args = args
                     .iter()
-                    .any(|arg| matches!(arg, AppliedArg::Size(_) | AppliedArg::Via(_)));
+                    .any(|arg| matches!(arg, AppliedArg::Size(_) | AppliedArg::Policy(_)));
                 if !has_non_type_params && !has_non_type_args {
                     let vars: FxHashMap<_, _> = descriptors
                         .iter()
                         .zip(&args)
                         .filter_map(|(descriptor, arg)| match arg {
                             AppliedArg::Type(ty) => Some((descriptor.name, *ty)),
-                            AppliedArg::Size(_) | AppliedArg::Via(_) => None,
+                            AppliedArg::Size(_) | AppliedArg::Policy(_) => None,
                         })
                         .collect();
                     if let Type::Alias(alias, body) = self.types.get(base).clone() {
@@ -1343,12 +1343,12 @@ impl Lowerer<'_> {
                 self.error("series_params");
                 return Some(self.types.intern(Type::Error));
             }
-            let text = self.types.primitive(Primitive::Textus);
-            let value = self.types.primitive(Primitive::Valor);
+            let text = self.types.primitive(Primitive::String);
+            let value = self.types.primitive(Primitive::Value);
             return Some(self.types.map(text, value));
         }
 
-        if head == Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Intervallum)) {
+        if head == Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Range)) {
             if params.len() != 1 && params.len() != 2 {
                 self.error("intervallum_arity");
                 return Some(self.types.intern(Type::Error));
@@ -1418,7 +1418,7 @@ impl Lowerer<'_> {
                     return Some(self.types.intern(Type::Error));
                 };
                 let payload_ty = match params {
-                    [] => self.types.primitive(Primitive::Valor),
+                    [] => self.types.primitive(Primitive::Value),
                     [payload] => self.lower_generic_type_arg(payload),
                     _ => {
                         self.error("scrinium_arity");
@@ -1451,7 +1451,7 @@ impl Lowerer<'_> {
                 }
                 Some(self.types.intern(Type::Error))
             }
-            BuiltinTypeHead::TensorFamily(TensorFamilyKind::Sparsa) => {
+            BuiltinTypeHead::TensorFamily(TensorFamilyKind::Sparse) => {
                 if params.is_empty() {
                     self.error("sparsa_incomplete");
                 } else {
@@ -1631,7 +1631,7 @@ impl Lowerer<'_> {
     fn lower_primitive_type(&mut self, prim: Primitive, params: &[GenericArgExpr]) -> TypeId {
         // text/ascii capacities are index arguments, not types. Handle them before the
         // type-only adapter so literal and symbolic capacities enter the shared index arena.
-        if matches!(prim, Primitive::Ascii | Primitive::Textus) {
+        if matches!(prim, Primitive::Ascii | Primitive::String) {
             return self.lower_bounded_primitive(prim, params);
         }
         let Some(type_params) = generic_type_exprs(params) else {
@@ -1640,7 +1640,7 @@ impl Lowerer<'_> {
         };
         // WHY: `instans<ms|us|ns>` uses reserved precision markers, parallel to
         // sized `numerus`/`fractus` width markers — not generic type parameters.
-        if matches!(prim, Primitive::Instans) {
+        if matches!(prim, Primitive::Instant) {
             let mut messages = Vec::new();
             let ty = crate::instans_precision::lower_sized_instans(
                 &type_params,
@@ -1737,7 +1737,7 @@ impl Lowerer<'_> {
                 };
                 match prim {
                     Primitive::Ascii => self.types.bounded_ascii(capacity),
-                    Primitive::Textus => self.types.bounded_textus(capacity),
+                    Primitive::String => self.types.bounded_textus(capacity),
                     _ => {
                         self.error("primitive_params");
                         self.types.intern(Type::Error)
@@ -1962,7 +1962,7 @@ impl Lowerer<'_> {
         collection: CollectionKind,
         params: &[GenericArgExpr],
     ) -> TypeId {
-        if collection == CollectionKind::Lista {
+        if collection == CollectionKind::List {
             return self.lower_list_type(params);
         }
         if matches!(collection, CollectionKind::Queue | CollectionKind::Stack) {
@@ -2009,7 +2009,7 @@ impl Lowerer<'_> {
                 self.types.bounded_array(elem, capacity)
             }
             _ => {
-                self.error(CollectionKind::Lista.arity_issue());
+                self.error(CollectionKind::List.arity_issue());
                 self.types.intern(Type::Error)
             }
         }

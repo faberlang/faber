@@ -297,7 +297,7 @@ fn is_byte_view_ref(table: &TypeTable, id: TypeId) -> bool {
         return false;
     };
     match resolve(table, *inner) {
-        Type::BoundedOcteti { .. } => true,
+        Type::BoundedBytes { .. } => true,
         Type::BoundedArray { element, .. } => {
             matches!(resolve(table, *element), Type::Bits(BitsWidth::B8))
         }
@@ -311,7 +311,7 @@ fn byte_view_size(table: &TypeTable, id: TypeId) -> Option<u64> {
         return None;
     };
     let capacity = match resolve(table, *inner) {
-        Type::BoundedOcteti { capacity } => *capacity,
+        Type::BoundedBytes { capacity } => *capacity,
         Type::BoundedArray { element, capacity }
             if matches!(resolve(table, *element), Type::Bits(BitsWidth::B8)) =>
         {
@@ -374,14 +374,14 @@ fn non_native_scalar_carrier(width: NumericWidth) -> Option<ClType> {
 /// Choose a carrier, refusing unsupported nested types; IDs must belong to `table`.
 pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
     match resolve(table, ty.semantic_id()) {
-        Type::Primitive(Primitive::Numerus) => Ok(Rep::Int),
-        Type::Primitive(Primitive::Fractus) => Ok(Rep::Float),
-        Type::Primitive(Primitive::Littera) => Ok(Rep::Char),
+        Type::Primitive(Primitive::Int) => Ok(Rep::Int),
+        Type::Primitive(Primitive::Float) => Ok(Rep::Float),
+        Type::Primitive(Primitive::Char) => Ok(Rep::Char),
         Type::Primitive(Primitive::Regex) => Ok(Rep::Regex),
         Type::Primitive(Primitive::Match) => Ok(Rep::Match),
-        Type::Primitive(Primitive::Bivalens) => Ok(Rep::Bool),
-        Type::Primitive(Primitive::Textus | Primitive::Ascii)
-        | Type::BoundedTextus { .. }
+        Type::Primitive(Primitive::Bool) => Ok(Rep::Bool),
+        Type::Primitive(Primitive::String | Primitive::Ascii)
+        | Type::BoundedString { .. }
         | Type::BoundedAscii { .. } => Ok(Rep::Text),
         Type::Bits(width) => Ok(Rep::Bits(*width)),
         Type::Words { .. } => Ok(Rep::Words),
@@ -440,14 +440,14 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             rep_of(table, MirType::semantic(*element))?;
             Ok(Rep::List)
         }
-        Type::Intervallum(element, _) => match resolve(table, *element) {
-            Type::Primitive(Primitive::Numerus) => Ok(Rep::Tuple),
+        Type::Range(element, _) => match resolve(table, *element) {
+            Type::Primitive(Primitive::Int) => Ok(Rep::Tuple),
             _ => Err(crate::lower::decline_not_yet!(
                 "interval_of_non_integers",
                 "interval of non-integers"
             )),
         },
-        Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => {
+        Type::BoundedBytes { .. } | Type::Primitive(Primitive::Bytes) => {
             convert::byte_element(table).ok_or_else(|| Decline::new("byte buffer element"))?;
             Ok(Rep::List)
         }
@@ -462,7 +462,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             }
         }
         // Async calls complete eagerly; promises and read-only borrows carry their payload.
-        Type::Promissum(inner) => rep_of(table, MirType::semantic(*inner)),
+        Type::Promise(inner) => rep_of(table, MirType::semantic(*inner)),
         Type::Ref(SemanticMutability::Immutable, _)
             if is_byte_view_ref(table, ty.semantic_id()) =>
         {
@@ -470,10 +470,10 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         }
         Type::Ref(_, inner) => rep_of(table, MirType::semantic(*inner)),
         Type::Primitive(
-            Primitive::Nihil | Primitive::Ignotum | Primitive::Json | Primitive::Valor,
+            Primitive::None | Primitive::Unknown | Primitive::Json | Primitive::Value,
         ) => Ok(Rep::Opt),
-        Type::Primitive(Primitive::Instans) | Type::SizedInstans(_) => Ok(Rep::Ins),
-        Type::Primitive(Primitive::Vacuum | Primitive::Numquam) => Ok(Rep::Unit),
+        Type::Primitive(Primitive::Instant) | Type::SizedInstant(_) => Ok(Rep::Ins),
+        Type::Primitive(Primitive::Void | Primitive::Never) => Ok(Rep::Unit),
         // A witness-ended range stores its width; the run-time check is applied
         // at the store from the lo/hi operands the conversion carries.
         Type::WitnessRangedInt { width, .. } if width.integer_range().is_some() => Ok(Rep::Int),
@@ -493,7 +493,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         {
             Ok(Rep::Int)
         }
-        Type::SizedNumeric(Primitive::Numerus, width) => match width {
+        Type::SizedNumeric(Primitive::Int, width) => match width {
             NumericWidth::I8
             | NumericWidth::I16
             | NumericWidth::I32
@@ -529,11 +529,11 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         {
             Ok(Rep::Int)
         }
-        Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => Ok(Rep::Float),
+        Type::SizedNumeric(Primitive::Float, width) if width.is_float() => Ok(Rep::Float),
         Type::PolicyFloat(_, width) | Type::RangedFloat { width, .. } if width.is_float() => {
             Ok(Rep::Float)
         }
-        Type::SizedNumeric(Primitive::Fractus, _) => Err(crate::lower::decline_not_yet!(
+        Type::SizedNumeric(Primitive::Float, _) => Err(crate::lower::decline_not_yet!(
             "narrow_float_value",
             "narrow float value"
         )),
@@ -554,7 +554,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         {
             Ok(Rep::Tensor)
         }
-        Type::Sparsa(element, _) if tensor_kind_code(table, *element).is_some() => Ok(Rep::Tensor),
+        Type::Sparse(element, _) if tensor_kind_code(table, *element).is_some() => Ok(Rep::Tensor),
         _ => Err(crate::lower::decline_not_yet!(
             "non_scalar_value",
             "non-scalar value"
@@ -591,19 +591,17 @@ pub(crate) fn dense_vector_lanes(table: &TypeTable, element: TypeId) -> Option<(
 /// F16 or BF16 is F32 or F64 would silently consume the wrong number of bytes.
 pub(crate) fn tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
     match resolve(table, element) {
-        Type::Primitive(Primitive::Textus) => Some(abi::device::TENSOR_KIND_TEXT),
+        Type::Primitive(Primitive::String) => Some(abi::device::TENSOR_KIND_TEXT),
         // Signed narrow cells are range-checked at MIR stores; keep the sign-extended
         // integer carrier so reductions can widen every term before accumulating.
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::I16) => {
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I8 | NumericWidth::I16) => {
             Some(abi::device::DENSE_KIND_I64)
         }
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16) => {
-            Some(abi::device::TENSOR_KIND_U16)
-        }
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F16) => {
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U16) => Some(abi::device::TENSOR_KIND_U16),
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F16) => {
             Some(abi::device::TENSOR_KIND_F16)
         }
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::BF16) => {
+        Type::SizedNumeric(Primitive::Float, NumericWidth::BF16) => {
             Some(abi::device::TENSOR_KIND_BF16)
         }
         _ => dense_kind_code(table, element),
@@ -622,11 +620,11 @@ pub(crate) fn record_tensor_kind_code(table: &TypeTable, element: TypeId) -> Opt
 pub(crate) fn packed_tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
     match table.get(element) {
         Type::Alias(_, inner) => packed_tensor_kind_code(table, *inner),
-        Type::SizedNumeric(Primitive::Numerus, width) => {
+        Type::SizedNumeric(Primitive::Int, width) => {
             let (bits, signed) = radix_mir::non_native_int_width(*width)?;
             abi::device::packed_kind_code(bits, signed)
         }
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::FloatBits(format)) => {
+        Type::SizedNumeric(Primitive::Float, NumericWidth::FloatBits(format)) => {
             abi::device::packed_float_kind_code(
                 format.sign_bits(),
                 format.exp_bits(),
@@ -662,28 +660,22 @@ pub(crate) fn dense_kind_code(table: &TypeTable, element: TypeId) -> Option<i64>
     use crate::abi::device as device_abi;
     match table.get(element) {
         Type::Alias(_, inner) => dense_kind_code(table, *inner),
-        Type::Primitive(Primitive::Bivalens) => Some(device_abi::DENSE_KIND_BOOL),
-        Type::Primitive(Primitive::Fractus) => Some(device_abi::DENSE_KIND_F64),
-        Type::Primitive(Primitive::Numerus) => Some(device_abi::DENSE_KIND_I64),
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => {
-            Some(device_abi::DENSE_KIND_F32)
-        }
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => {
-            Some(device_abi::DENSE_KIND_F64)
-        }
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32) => {
-            Some(device_abi::DENSE_KIND_I32)
-        }
+        Type::Primitive(Primitive::Bool) => Some(device_abi::DENSE_KIND_BOOL),
+        Type::Primitive(Primitive::Float) => Some(device_abi::DENSE_KIND_F64),
+        Type::Primitive(Primitive::Int) => Some(device_abi::DENSE_KIND_I64),
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => Some(device_abi::DENSE_KIND_F32),
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => Some(device_abi::DENSE_KIND_F64),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I32) => Some(device_abi::DENSE_KIND_I32),
         // A stored `d64` cell is its `i64` mantissa: the same kind, with the
         // decimal store policy and handle rebuild living at the cell sites.
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64 | NumericWidth::D64) => {
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I64 | NumericWidth::D64) => {
             Some(device_abi::DENSE_KIND_I64)
         }
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U8)
         | Type::Bits(radix_types::BitsWidth::B8) => Some(device_abi::DENSE_KIND_U8),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U32)
         | Type::Bits(radix_types::BitsWidth::B32) => Some(device_abi::DENSE_KIND_U32),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
         | Type::Bits(radix_types::BitsWidth::B64) => Some(device_abi::DENSE_KIND_U64),
         // A wrapping cell carries its own bits: the host value rep is already
         // the signed/unsigned integer carrier, so no conversion wraps the cell.
@@ -706,7 +698,7 @@ pub(crate) fn dense_kind_code(table: &TypeTable, element: TypeId) -> Option<i64>
 fn rounds_f32(table: &TypeTable, ty: MirType) -> bool {
     matches!(
         resolve(table, ty.semantic_id()),
-        Type::SizedNumeric(Primitive::Fractus, width)
+        Type::SizedNumeric(Primitive::Float, width)
             | Type::PolicyFloat(_, width)
             | Type::RangedFloat { width, .. }
             if *width != NumericWidth::F64
@@ -720,7 +712,7 @@ fn union_rep(table: &TypeTable, members: &[TypeId]) -> Lowered<Rep> {
     let others: Vec<TypeId> = members
         .iter()
         .copied()
-        .filter(|member| !matches!(resolve(table, *member), Type::Primitive(Primitive::Nihil)))
+        .filter(|member| !matches!(resolve(table, *member), Type::Primitive(Primitive::None)))
         .collect();
     if others.len() == 1 && members.len() == 2 {
         let member = others[0];
@@ -737,7 +729,7 @@ fn union_rep(table: &TypeTable, members: &[TypeId]) -> Lowered<Rep> {
         if matches!(
             resolve(table, *member),
             Type::Primitive(
-                Primitive::Nihil | Primitive::Ignotum | Primitive::Json | Primitive::Valor
+                Primitive::None | Primitive::Unknown | Primitive::Json | Primitive::Value
             ) | Type::Option(_)
                 | Type::Bits(_)
                 | Type::Union(_)
@@ -982,7 +974,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             let rep = rep_of(state.input.types, error_ty)?;
             let channel = if matches!(
                 resolve(state.input.types, error_ty.semantic_id()),
-                Type::Primitive(Primitive::Ignotum)
+                Type::Primitive(Primitive::Unknown)
             ) {
                 ErrorChannel::OpenData
             } else {
@@ -1186,7 +1178,7 @@ impl FunctionLower<'_, '_> {
                     && self.is_wide(computed)
                     && matches!(
                         resolve(self.state.input.types, target_type.semantic_id()),
-                        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                        Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
                     );
                 let mutable_u64_parameter = unsigned_u64
                     && matches!(
@@ -1269,7 +1261,7 @@ impl FunctionLower<'_, '_> {
                     let signed = matches!(
                         resolve(self.state.input.types, target_ty.semantic_id()),
                         Type::SizedNumeric(
-                            Primitive::Numerus,
+                            Primitive::Int,
                             NumericWidth::I8
                                 | NumericWidth::I16
                                 | NumericWidth::I32

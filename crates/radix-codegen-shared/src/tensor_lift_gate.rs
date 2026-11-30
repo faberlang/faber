@@ -430,9 +430,9 @@ fn is_nullable_tensor(types: &TypeTable, ty: Option<TypeId>) -> bool {
 fn is_c_integer_word(types: &TypeTable, ty: TypeId) -> bool {
     matches!(
         types.get(peel_aliases(types, ty)),
-        Type::Primitive(Primitive::Numerus)
+        Type::Primitive(Primitive::Int)
             | Type::SizedNumeric(
-                Primitive::Numerus,
+                Primitive::Int,
                 NumericWidth::I8
                     | NumericWidth::I16
                     | NumericWidth::I32
@@ -459,8 +459,7 @@ fn is_c_integer_word(types: &TypeTable, ty: TypeId) -> bool {
 fn is_c_f64_word(types: &TypeTable, ty: TypeId) -> bool {
     matches!(
         types.get(peel_aliases(types, ty)),
-        Type::Primitive(Primitive::Fractus)
-            | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64)
+        Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, NumericWidth::F64)
     )
 }
 
@@ -468,7 +467,7 @@ fn is_c_f64_word(types: &TypeTable, ty: TypeId) -> bool {
 fn is_c_f32_word(types: &TypeTable, ty: TypeId) -> bool {
     matches!(
         types.get(peel_aliases(types, ty)),
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
     )
 }
 

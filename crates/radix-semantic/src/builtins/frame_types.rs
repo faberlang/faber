@@ -54,26 +54,26 @@ type FieldTypeFn = fn(&mut TypeTable, &Resolver) -> TypeId;
 /// separately supplies its `valor` view. Nullable envelope fields are unions with `nihil`
 /// here; omission is represented independently by each HIR field's `sponte` flag.
 const SCRINIUM_FIELDS: &[(&str, FieldTypeFn)] = &[
-    ("id", |types, _| types.primitive(Primitive::Textus)),
+    ("id", |types, _| types.primitive(Primitive::String)),
     ("parent_id", |types, _| {
-        let text = types.primitive(Primitive::Textus);
-        let nihil = types.primitive(Primitive::Nihil);
+        let text = types.primitive(Primitive::String);
+        let nihil = types.primitive(Primitive::None);
         types.intern(Type::Union(vec![text, nihil]))
     }),
     ("call", |types, _| types.primitive(Primitive::Ascii)),
     ("status", |types, resolver| {
-        status_type_id(types, resolver).unwrap_or_else(|| types.primitive(Primitive::Ignotum))
+        status_type_id(types, resolver).unwrap_or_else(|| types.primitive(Primitive::Unknown))
     }),
-    ("data", |types, _| types.primitive(Primitive::Valor)),
-    ("created_ms", |types, _| types.primitive(Primitive::Numerus)),
+    ("data", |types, _| types.primitive(Primitive::Value)),
+    ("created_ms", |types, _| types.primitive(Primitive::Int)),
     ("from", |types, _| {
-        let text = types.primitive(Primitive::Textus);
-        let nihil = types.primitive(Primitive::Nihil);
+        let text = types.primitive(Primitive::String);
+        let nihil = types.primitive(Primitive::None);
         types.intern(Type::Union(vec![text, nihil]))
     }),
     ("trace", |types, _| {
-        let value = types.primitive(Primitive::Valor);
-        let nihil = types.primitive(Primitive::Nihil);
+        let value = types.primitive(Primitive::Value);
+        let nihil = types.primitive(Primitive::None);
         types.intern(Type::Union(vec![value, nihil]))
     }),
 ];
@@ -372,7 +372,7 @@ pub fn sermo_typed_type_id(
     reply: TypeId,
 ) -> TypeId {
     let base = sermo_type_id(types, def_id);
-    let value = types.primitive(Primitive::Valor);
+    let value = types.primitive(Primitive::Value);
     if opener == value && reply == value {
         return base;
     }
@@ -445,7 +445,7 @@ pub fn sermo_shape(types: &TypeTable, sermo_def: DefId, ty: TypeId) -> Option<Se
 /// it does not validate whether a particular conversation is handler-backed.
 #[must_use]
 pub fn closed_meus_marker(types: &mut TypeTable) -> TypeId {
-    types.primitive(Primitive::Numquam)
+    types.primitive(Primitive::Never)
 }
 
 /// `meus<T>` whose outbound side is closed toward a Faber handler; see

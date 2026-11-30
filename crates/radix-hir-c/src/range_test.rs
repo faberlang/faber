@@ -308,7 +308,7 @@ fn direct_lockstep_error(
 
     let mut interner = Interner::new();
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let _list = types.array(numerus);
     let span = Span::default();
     let mut bindings = Vec::new();
@@ -560,7 +560,7 @@ fn lockstep_range_list_length_mismatch_traps_before_the_body() {
 #[test]
 fn lockstep_unsupported_source_keeps_its_own_refusal() {
     let types = radix_types::TypeTable::new();
-    let numerus = types.primitive(radix_types::Primitive::Numerus);
+    let numerus = types.primitive(radix_types::Primitive::Int);
     let span = radix_lexer::Span::default();
     let await_source = HirExpression {
         id: HirId(60),
@@ -583,7 +583,7 @@ fn lockstep_unsupported_source_keeps_its_own_refusal() {
 #[test]
 fn lockstep_refuses_heads_that_cannot_align() {
     let mut types = radix_types::TypeTable::new();
-    let numerus = types.primitive(radix_types::Primitive::Numerus);
+    let numerus = types.primitive(radix_types::Primitive::Int);
     let list = types.array(numerus);
     let shape = "lockstep iteration without at least two sources, one per binder";
     let (out, empty) = direct_lockstep_error(Vec::new(), 0, 0);
@@ -608,7 +608,7 @@ fn lockstep_refuses_heads_that_cannot_align() {
 #[test]
 fn lockstep_refuses_several_coordinates() {
     let mut types = radix_types::TypeTable::new();
-    let numerus = types.primitive(radix_types::Primitive::Numerus);
+    let numerus = types.primitive(radix_types::Primitive::Int);
     let list = types.array(numerus);
     let (out, error) = direct_lockstep_error(
         vec![

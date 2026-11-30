@@ -209,7 +209,7 @@ impl FunctionBuilder<'_> {
             None,
             MirIntrinsic::TensorShapeCheck(MirShapeCheck { relations: lowered, size_bindings: lowered_bindings }),
             check_arguments,
-            MirType::semantic(self.types.primitive(Primitive::Vacuum)),
+            MirType::semantic(self.types.primitive(Primitive::Void)),
             check_span,
         );
         Some(())

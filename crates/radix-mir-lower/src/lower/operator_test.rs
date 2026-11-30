@@ -66,8 +66,8 @@ fn path_expr(id: u32, def: DefId, ty: TypeId) -> HirExpression {
 #[test]
 fn device_kernel_u8_plus_i32_lowers_both_operands_as_i32() {
     let mut types = TypeTable::new();
-    let u8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let u8_ty = types.sized_numeric(Primitive::Int, NumericWidth::U8);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let mut builder = FunctionBuilder::new(&types);
     builder.device.role = Some(MirDeviceRole::Kernel);
     builder.context.kernel_lowering = KernelLowering::Device;
@@ -108,8 +108,8 @@ fn device_kernel_u8_plus_i32_lowers_both_operands_as_i32() {
 #[test]
 fn host_lowering_keeps_written_operand_types() {
     let mut types = TypeTable::new();
-    let u8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let u8_ty = types.sized_numeric(Primitive::Int, NumericWidth::U8);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let mut builder = FunctionBuilder::new(&types);
     builder.device.role = None;
     builder.add_test_binding(DefId(1), MirType::semantic(u8_ty), false);

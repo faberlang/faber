@@ -12,7 +12,7 @@ use crate::semantic::{NumericWidth, Primitive, Type, TypeTable};
 #[test]
 fn option_payload_ty_unwraps_option() {
     let mut types = TypeTable::new();
-    let inner = types.primitive(Primitive::Numerus);
+    let inner = types.primitive(Primitive::Int);
     let option_id = types.intern(Type::Option(inner));
     let payload = ty::option_payload_ty(MirType::semantic(option_id), &types).expect("option unwraps");
     assert_eq!(payload.semantic_id(), inner);
@@ -21,8 +21,8 @@ fn option_payload_ty_unwraps_option() {
 #[test]
 fn option_payload_ty_resolves_nullable_union() {
     let mut types = TypeTable::new();
-    let nihil = types.primitive(Primitive::Nihil);
-    let numerus = types.primitive(Primitive::Numerus);
+    let nihil = types.primitive(Primitive::None);
+    let numerus = types.primitive(Primitive::Int);
     let union_id = types.intern(Type::Union(vec![numerus, nihil]));
     let payload = ty::option_payload_ty(MirType::semantic(union_id), &types).expect("union unwraps");
     assert_eq!(payload.semantic_id(), numerus);
@@ -31,7 +31,7 @@ fn option_payload_ty_resolves_nullable_union() {
 #[test]
 fn option_payload_ty_passes_through_primitive() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let payload = ty::option_payload_ty(MirType::semantic(numerus), &types).expect("primitive passes through");
     assert_eq!(payload.semantic_id(), numerus);
 }
@@ -39,7 +39,7 @@ fn option_payload_ty_passes_through_primitive() {
 #[test]
 fn option_chain_base_ty_strips_option() {
     let mut types = TypeTable::new();
-    let inner = types.primitive(Primitive::Textus);
+    let inner = types.primitive(Primitive::String);
     let option_id = types.intern(Type::Option(inner));
     let base = ty::option_chain_base_ty(MirType::semantic(option_id), &types);
     assert_eq!(base.semantic_id(), inner);
@@ -48,7 +48,7 @@ fn option_chain_base_ty_strips_option() {
 #[test]
 fn option_chain_base_ty_passes_through_non_option() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let base = ty::option_chain_base_ty(MirType::semantic(numerus), &types);
     assert_eq!(base.semantic_id(), numerus);
 }
@@ -58,13 +58,13 @@ fn constant_ty_maps_primitives() {
     let types = TypeTable::new();
     let program = MirProgram::default();
     let int_ty = ty::constant_ty(&MirConstant::Int(42), &types, &program).expect("int constant");
-    assert_eq!(int_ty.semantic_id(), types.primitive(Primitive::Numerus));
+    assert_eq!(int_ty.semantic_id(), types.primitive(Primitive::Int));
 
     let float_ty = ty::constant_ty(&MirConstant::Float(1.5), &types, &program).expect("float constant");
-    assert_eq!(float_ty.semantic_id(), types.primitive(Primitive::Fractus));
+    assert_eq!(float_ty.semantic_id(), types.primitive(Primitive::Float));
 
     let nil_ty = ty::constant_ty(&MirConstant::Nil, &types, &program).expect("nil constant");
-    assert_eq!(nil_ty.semantic_id(), types.primitive(Primitive::Nihil));
+    assert_eq!(nil_ty.semantic_id(), types.primitive(Primitive::None));
 }
 
 #[test]
@@ -94,7 +94,7 @@ impl ty::MirTypeLookup for Lookup {
 #[test]
 fn place_base_ty_resolves_local() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let lookup = Lookup {
         locals: [(MirLocalId(1), MirType::semantic(numerus))]
             .into_iter()
@@ -109,8 +109,8 @@ fn place_base_ty_resolves_local() {
 #[test]
 fn index_projection_result_ty_supports_bytes_and_list_u8() {
     let mut types = TypeTable::new();
-    let u8 = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8));
-    let octeti = types.primitive(Primitive::Octeti);
+    let u8 = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U8));
+    let octeti = types.primitive(Primitive::Bytes);
     let lista_u8 = types.intern(Type::Array(u8));
 
     let octeti_index = ty::index_projection_result_ty(MirType::semantic(octeti), &types).expect("octeti indexes to u8");
@@ -123,7 +123,7 @@ fn index_projection_result_ty_supports_bytes_and_list_u8() {
 #[test]
 fn index_projection_result_ty_rejects_tuple() {
     let mut types = TypeTable::new();
-    let i64 = types.primitive(Primitive::Numerus);
+    let i64 = types.primitive(Primitive::Int);
     let tuple_id = types.tuple(vec![i64]);
     let tuple_ty = MirType::semantic(tuple_id);
     let err = ty::index_projection_result_ty(tuple_ty, &types).expect_err("tuple index projection returns error");

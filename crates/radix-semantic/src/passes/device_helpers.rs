@@ -8,7 +8,7 @@ use crate::{Type, TypeId, TypeTable};
 /// methods carry the approved intrinsic set.
 pub(crate) fn is_device_value_type(ty: TypeId, types: &TypeTable) -> bool {
     match types.get(ty) {
-        Type::Tensor(_, _) | Type::Vector(_, _) | Type::Matrix(_, _) | Type::Sparsa(_, _) => true,
+        Type::Tensor(_, _) | Type::Vector(_, _) | Type::Matrix(_, _) | Type::Sparse(_, _) => true,
         Type::Alias(_, inner) | Type::Ref(_, inner) | Type::Applied(inner, _) => {
             is_device_value_type(*inner, types)
         }

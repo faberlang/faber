@@ -605,7 +605,7 @@ fn single_tensor_param_mixed_primal_companion_forwards_all_params() {
     // Leading params are the primal's params in declaration order.
     let scalar_is_second = matches!(
         result.types.get(sig.params[1].ty),
-        Type::Primitive(Primitive::Numerus)
+        Type::Primitive(Primitive::Int)
     );
     assert!(
         scalar_is_second,

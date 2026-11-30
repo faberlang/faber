@@ -20,8 +20,8 @@ fn lane_coordinate_without_semantic_type_is_not_adapted() {
 #[test]
 fn call_argument_materializes_the_typed_view_of_an_admitted_lane_coordinate() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let numerus = types.primitive(Primitive::Int);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let coordinate_def = DefId(17);
     let mut builder = FunctionBuilder::new(&types);
     let coordinate_local = builder.add_test_binding(coordinate_def, MirType::semantic(numerus), false);
@@ -65,7 +65,7 @@ fn call_argument_materializes_the_typed_view_of_an_admitted_lane_coordinate() {
 #[test]
 fn lane_coordinate_adapter_preserves_ranged_and_witness_ranged_i32_views() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let ranged = types.ranged_int(radix_types::IntPolicy::Trapping, NumericWidth::I32, 0, 959);
     let zero = types.intern_index(radix_types::IndexExpr::Literal(0));
     let sym = types.intern_index(radix_types::IndexExpr::Runtime(
@@ -117,8 +117,8 @@ fn lane_coordinate_adapter_preserves_ranged_and_witness_ranged_i32_views() {
 #[test]
 fn host_coordinate_conversion_source_ty_unwraps_to_plain_integer_carrier() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let fractus = types.primitive(Primitive::Fractus);
+    let numerus = types.primitive(Primitive::Int);
+    let fractus = types.primitive(Primitive::Float);
     let ranged = types.ranged_int(radix_types::IntPolicy::Trapping, NumericWidth::I64, 0, 9);
     let zero = types.intern_index(radix_types::IndexExpr::Literal(0));
     let sym = types.intern_index(radix_types::IndexExpr::Runtime(

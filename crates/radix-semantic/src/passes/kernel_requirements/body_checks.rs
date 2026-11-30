@@ -582,7 +582,7 @@ impl BodyFacts<'_> {
             Type::Tensor(element, _)
             | Type::Vector(element, _)
             | Type::Matrix(element, _)
-            | Type::Sparsa(element, _)
+            | Type::Sparse(element, _)
             | Type::Array(element)
             | Type::BoundedArray { element, .. }
             | Type::Option(element)
@@ -639,12 +639,12 @@ impl BodyFacts<'_> {
             ) => {
                 matches!(
                     self.env.types.get(*element),
-                    Type::Primitive(Primitive::Fractus)
+                    Type::Primitive(Primitive::Float)
                 ) && elements
                     .iter()
                     .all(|element| matches!(element, HirArrayElement::Expr(_)))
             }
-            (_, Type::Primitive(Primitive::Fractus)) => self.untyped_float_expression(expr),
+            (_, Type::Primitive(Primitive::Float)) => self.untyped_float_expression(expr),
             _ => false,
         }
     }
@@ -655,7 +655,7 @@ impl BodyFacts<'_> {
     fn untyped_float_expression(&self, expr: &HirExpression) -> bool {
         let untyped = |operand: &HirExpression| {
             operand.ty.is_some_and(|ty| {
-                matches!(self.env.types.get(ty), Type::Primitive(Primitive::Fractus))
+                matches!(self.env.types.get(ty), Type::Primitive(Primitive::Float))
             }) && self.untyped_float_expression(operand)
         };
         match &expr.kind {
@@ -797,15 +797,15 @@ fn direct_width_requirement(ty: &Type, span: Span) -> Option<KernelWidthRequirem
         // Untyped source numeric cells still name their default carrier.
         // Float-only literal expressions are exempted by `evaluate`, not here;
         // recorded `f64` is a portable-target capability refusal.
-        Type::Primitive(Primitive::Numerus) => Some(KernelWidthRequirement {
+        Type::Primitive(Primitive::Int) => Some(KernelWidthRequirement {
             span,
-            primitive: Primitive::Numerus,
+            primitive: Primitive::Int,
             width: NumericWidth::I64,
             policy: KernelNumericPolicy::Exact,
         }),
-        Type::Primitive(Primitive::Fractus) => Some(KernelWidthRequirement {
+        Type::Primitive(Primitive::Float) => Some(KernelWidthRequirement {
             span,
-            primitive: Primitive::Fractus,
+            primitive: Primitive::Float,
             width: NumericWidth::F64,
             policy: KernelNumericPolicy::Exact,
         }),
@@ -817,20 +817,20 @@ fn direct_width_requirement(ty: &Type, span: Span) -> Option<KernelWidthRequirem
         }),
         Type::ModularWord(width) => Some(KernelWidthRequirement {
             span,
-            primitive: Primitive::Numerus,
+            primitive: Primitive::Int,
             width: *width,
             policy: KernelNumericPolicy::Wrapping,
         }),
         Type::SaturatingWord(width) => Some(KernelWidthRequirement {
             span,
-            primitive: Primitive::Numerus,
+            primitive: Primitive::Int,
             width: *width,
             policy: KernelNumericPolicy::Saturating,
         }),
         Type::RangedInt { policy, width, .. } | Type::WitnessRangedInt { policy, width, .. } => {
             Some(KernelWidthRequirement {
                 span,
-                primitive: Primitive::Numerus,
+                primitive: Primitive::Int,
                 width: *width,
                 policy: match policy {
                     radix_types::IntPolicy::Trapping => KernelNumericPolicy::Exact,
@@ -844,7 +844,7 @@ fn direct_width_requirement(ty: &Type, span: Span) -> Option<KernelWidthRequirem
         }
         Type::PolicyFloat(_, width) => Some(KernelWidthRequirement {
             span,
-            primitive: Primitive::Fractus,
+            primitive: Primitive::Float,
             width: *width,
             policy: KernelNumericPolicy::PolicyFloat,
         }),

@@ -28,7 +28,7 @@ fn count_refusal() {
 #[test]
 fn a_closed_gate_refuses_a_program_entry_and_an_opened_gate_runs_it() {
     let types = TypeTable::new();
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),

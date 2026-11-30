@@ -161,7 +161,7 @@ fn program_with_match(enum_def: DefId, match_expr: HirExpression) -> HirModule {
 #[test]
 fn empty_or_pattern_is_unchecked_for_coverage() {
     let mut types = TypeTable::new();
-    let bool_ty = types.intern(Type::Primitive(crate::Primitive::Bivalens));
+    let bool_ty = types.intern(Type::Primitive(crate::Primitive::Bool));
     let mut scrutinee = lit_expr(1);
     scrutinee.ty = Some(bool_ty);
     let arms = [HirCasuArm {
@@ -257,7 +257,7 @@ fn counts_all_alternative_patterns_in_single_scrutinee_arm() {
 #[test]
 fn reports_duplicate_literal_through_alias_patterns() {
     let mut types = TypeTable::new();
-    let number = types.primitive(crate::Primitive::Numerus);
+    let number = types.primitive(crate::Primitive::Int);
     let alias =
         |def_id, inner| HirPattern::Alias(def_id, radix_lexer::Symbol(def_id.0), Box::new(inner));
     let match_expr = match_expr(
@@ -342,8 +342,8 @@ fn program_with_bare_match(match_expr: HirExpression) -> HirModule {
 #[test]
 fn warns_when_wildcard_absorbs_nullable_constituent() {
     let mut types = TypeTable::new();
-    let number = types.primitive(crate::Primitive::Numerus);
-    let nihil = types.primitive(crate::Primitive::Nihil);
+    let number = types.primitive(crate::Primitive::Int);
+    let nihil = types.primitive(crate::Primitive::None);
     let nullable = types.intern(Type::Union(vec![number, nihil]));
     let match_expr = match_expr(nullable, vec![HirPattern::Wildcard]);
     let program = program_with_bare_match(match_expr);
@@ -370,7 +370,7 @@ fn warns_when_wildcard_absorbs_nullable_constituent() {
 #[test]
 fn warns_when_binding_absorbs_option_constituent() {
     let mut types = TypeTable::new();
-    let number = types.primitive(crate::Primitive::Numerus);
+    let number = types.primitive(crate::Primitive::Int);
     let optional = types.option(number);
     let match_expr = match_expr(
         optional,
@@ -396,8 +396,8 @@ fn warns_when_binding_absorbs_option_constituent() {
 #[test]
 fn suppresses_warning_when_explicit_null_arm_present() {
     let mut types = TypeTable::new();
-    let number = types.primitive(crate::Primitive::Numerus);
-    let nihil = types.primitive(crate::Primitive::Nihil);
+    let number = types.primitive(crate::Primitive::Int);
+    let nihil = types.primitive(crate::Primitive::None);
     let nullable = types.intern(Type::Union(vec![number, nihil]));
     let match_expr = match_expr_with_arms(
         nullable,
@@ -428,7 +428,7 @@ fn suppresses_warning_when_explicit_null_arm_present() {
 #[test]
 fn no_warning_when_scrutinee_is_not_nullable() {
     let types = TypeTable::new();
-    let number = types.primitive(crate::Primitive::Numerus);
+    let number = types.primitive(crate::Primitive::Int);
     let match_expr = match_expr(number, vec![HirPattern::Wildcard]);
     let program = program_with_bare_match(match_expr);
 
@@ -562,7 +562,7 @@ fn all_rejects_binding_catchall() {
 #[test]
 fn all_rejects_non_enum_scrutinee() {
     let types = TypeTable::new();
-    let number = types.primitive(crate::Primitive::Numerus);
+    let number = types.primitive(crate::Primitive::Int);
     let match_expr = all_match_expr(number, vec![HirPattern::Literal(HirLiteral::Int(1))]);
     // Non-enum scrutinee — use a bare match (no enum definition needed).
     let program = program_with_bare_match(match_expr);
@@ -585,7 +585,7 @@ fn all_rejects_non_enum_scrutinee() {
 #[test]
 fn all_rejects_multi_scrutinee() {
     let types = TypeTable::new();
-    let number = types.primitive(crate::Primitive::Numerus);
+    let number = types.primitive(crate::Primitive::Int);
     let match_expr = all_multi_scrutinee_match_expr(number);
     let program = program_with_bare_match(match_expr);
 
@@ -809,7 +809,7 @@ fn definitely_covered_enum_without_variant_list_needs_catchall() {
     let arm_body = HirExpression {
         id: radix_hir::HirId(91),
         kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
-        ty: Some(types.primitive(crate::Primitive::Numerus)),
+        ty: Some(types.primitive(crate::Primitive::Int)),
         span: test_span(),
     };
     let scrutinees = vec![HirExpression {

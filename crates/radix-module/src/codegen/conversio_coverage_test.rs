@@ -600,15 +600,15 @@ fn rust_never_reports_not_emitted() {
 fn from_type_maps_semantic_types_to_families() {
     use crate::semantic::{Primitive, Type, TypeTable};
     let mut types = TypeTable::default();
-    let numerus = types.primitive(Primitive::Numerus);
-    let fractus = types.primitive(Primitive::Fractus);
-    let textus = types.primitive(Primitive::Textus);
-    let valor = types.primitive(Primitive::Valor);
+    let numerus = types.primitive(Primitive::Int);
+    let fractus = types.primitive(Primitive::Float);
+    let textus = types.primitive(Primitive::String);
+    let valor = types.primitive(Primitive::Value);
     let lista = types.array(numerus);
     let shape3 = types.intern_index(crate::semantic::IndexExpr::Literal(3));
     let tensor = types.intern(Type::Tensor(numerus, shape3));
     let promissum = types.promissum(numerus);
-    let nihil = types.primitive(Primitive::Nihil);
+    let nihil = types.primitive(Primitive::None);
 
     let case = |ty, expected: Option<ConversioTypeFamily>| {
         assert_eq!(ConversioTypeFamily::from_type_id(&types, ty), expected, "type id {ty:?}");
@@ -628,13 +628,13 @@ fn from_type_maps_semantic_types_to_families() {
 fn from_type_maps_collection_and_ml_families() {
     use crate::semantic::{Primitive, Type, TypeTable};
     let mut types = TypeTable::default();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let ascii = types.primitive(Primitive::Ascii);
-    let octeti = types.primitive(Primitive::Octeti);
+    let octeti = types.primitive(Primitive::Bytes);
     let regex = types.primitive(Primitive::Regex);
     let json = types.primitive(Primitive::Json);
-    let instans = types.primitive(Primitive::Instans);
-    let bivalens = types.primitive(Primitive::Bivalens);
+    let instans = types.primitive(Primitive::Instant);
+    let bivalens = types.primitive(Primitive::Bool);
 
     assert_eq!(
         ConversioTypeFamily::from_type_id(&types, ascii),
@@ -660,7 +660,7 @@ fn from_type_maps_collection_and_ml_families() {
 
     // Sized numeric, modular words, and the remaining aggregates map to their
     // families.
-    let sized = types.sized_numeric(Primitive::Numerus, crate::semantic::NumericWidth::U32);
+    let sized = types.sized_numeric(Primitive::Int, crate::semantic::NumericWidth::U32);
     assert_eq!(
         ConversioTypeFamily::from_type_id(&types, sized),
         Some(ConversioTypeFamily::Numerus)
@@ -682,7 +682,7 @@ fn from_type_maps_collection_and_ml_families() {
         ConversioTypeFamily::from_type_id(&types, matrix),
         Some(ConversioTypeFamily::Matrix)
     );
-    let sparsa = types.intern(Type::Sparsa(numerus, shape2));
+    let sparsa = types.intern(Type::Sparse(numerus, shape2));
     assert_eq!(
         ConversioTypeFamily::from_type_id(&types, sparsa),
         Some(ConversioTypeFamily::Sparsa)

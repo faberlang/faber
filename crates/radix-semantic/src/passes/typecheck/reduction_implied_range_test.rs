@@ -587,7 +587,7 @@ fn lockstep_group_and_thread_are_refused_before_source_dispatch() {
 
     let resolver = crate::Resolver::new();
     let mut types = crate::TypeTable::new();
-    let elem = types.primitive(radix_types::Primitive::Numerus);
+    let elem = types.primitive(radix_types::Primitive::Int);
     let extent = types.intern_index(crate::IndexExpr::Literal(4));
     let shape = types.intern_index(crate::IndexExpr::Tuple(vec![extent]));
     let tensor = types.intern(Type::Tensor(elem, shape));

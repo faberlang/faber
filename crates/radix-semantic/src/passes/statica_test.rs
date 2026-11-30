@@ -304,7 +304,7 @@ fn consts_interface(
     interface.insert(FileExport {
         name: "BASE".to_owned(),
         kind: FileExportKind::Const(
-            InterfaceTypeSnapshot::Primitive(crate::Primitive::Numerus),
+            InterfaceTypeSnapshot::Primitive(crate::Primitive::Int),
             value,
         ),
     });
@@ -313,7 +313,7 @@ fn consts_interface(
         kind: FileExportKind::Function(InterfaceCallable {
             type_params: Vec::new(),
             params: Vec::new(),
-            ret: Box::new(InterfaceTypeSnapshot::Primitive(crate::Primitive::Numerus)),
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(crate::Primitive::Int)),
             err: None,
             is_async: false,
             is_generator: false,

@@ -22,7 +22,7 @@ fn complex_list_decode_index_mutate_encode() {
         ),
     ] {
         let mut types = TypeTable::new();
-        let component = types.sized_numeric(Primitive::Fractus, width);
+        let component = types.sized_numeric(Primitive::Float, width);
         let complex = types.complex(component);
         let list = types.array(complex);
         let bits = types.bits(BitsWidth::B8);
@@ -219,7 +219,7 @@ fn complex_list_construct_packs_supported_and_preserves_non_aligned() {
     use radix_mir::{MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind};
     use radix_types::IndexExpr;
     let mut types = TypeTable::new();
-    let component = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let component = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let complex = types.complex(component);
     let plain = types.array(complex);
     let alias = types.intern(Type::Alias(radix_types::DefId(42), plain));
@@ -227,7 +227,7 @@ fn complex_list_construct_packs_supported_and_preserves_non_aligned() {
     let bounded = types.bounded_array(complex, capacity);
     let ranged = types.ranged_array(complex, 1, Some(2));
     let narrow = types.sized_numeric(
-        Primitive::Fractus,
+        Primitive::Float,
         NumericWidth::float_bits(true, 4, 7).unwrap(),
     );
     let narrow_complex = types.complex(narrow);

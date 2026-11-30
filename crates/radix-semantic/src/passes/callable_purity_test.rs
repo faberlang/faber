@@ -304,7 +304,7 @@ fn pure_checks_imported_method_contracts() {
                 type_params: vec![],
                 tensor_edge_policy_requirements: vec![],
                 params: vec![],
-                ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
+                ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
                 err: None,
                 is_async: false,
                 is_generator: false,

@@ -216,7 +216,7 @@ use crate::test_support::test_span;
 /// Intern the sized `Fractus/F32` semantic type in `types`, without attaching a layout.
 #[must_use]
 pub fn f32_type(types: &mut TypeTable) -> MirType {
-    MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32))
+    MirType::semantic(types.sized_numeric(Primitive::Float, NumericWidth::F32))
 }
 
 /// Return the arena's unsized primitive `Fractus` type, not a sized `f32` cell.
@@ -225,13 +225,13 @@ pub fn f32_type(types: &mut TypeTable) -> MirType {
 /// belongs to that table and has no explicit layout.
 #[must_use]
 pub fn fractus_type(types: &TypeTable) -> MirType {
-    MirType::semantic(types.primitive(Primitive::Fractus))
+    MirType::semantic(types.primitive(Primitive::Float))
 }
 
 /// Intern the sized unsigned `Numerus/U32` semantic type, without attaching a layout.
 #[must_use]
 pub fn u32_type(types: &mut TypeTable) -> MirType {
-    MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32))
+    MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U32))
 }
 
 /// Intern an atomic cell whose element is sized `Numerus/I32` in the same arena.
@@ -239,7 +239,7 @@ pub fn u32_type(types: &mut TypeTable) -> MirType {
 /// The result is semantic-only; atomic storage layout and target admission are checked elsewhere.
 #[must_use]
 pub fn atomic_i32_type(types: &mut TypeTable) -> MirType {
-    let element = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let element = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     MirType::semantic(types.atomic(element))
 }
 
@@ -259,7 +259,7 @@ pub fn rank1_tensor_type(types: &mut TypeTable, primitive: Primitive, width: Num
 /// Both semantic IDs belong to `types`; neither carries an explicit device layout.
 #[must_use]
 pub fn rank1_tf32_type(types: &mut TypeTable) -> (MirType, MirType) {
-    let element = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let element = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape = types.intern_index(IndexExpr::Literal(4));
     let tensor = types.tensor_with_shape(element, shape);
     (MirType::semantic(tensor), MirType::semantic(element))

@@ -11,7 +11,7 @@ use radix_types::{Primitive, Type, TypeTable};
 #[test]
 fn declared_filum_reduction_accepts_exact_integer_scalar_results() {
     let mut types = TypeTable::new();
-    let i8_type = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I8);
+    let i8_type = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I8);
     let axis = types.intern_index(radix_types::IndexExpr::Literal(3));
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![axis]));
     let tensor_type = MirType::semantic(types.tensor_with_shape(i8_type, shape));
@@ -54,7 +54,7 @@ fn declared_filum_reduction_accepts_exact_integer_scalar_results() {
 #[test]
 fn tensor_fill_row_broadcast_destinationless_row_and_scalar_calls_validate() {
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Fractus);
+    let element = types.primitive(Primitive::Float);
     let rows = types.intern_index(radix_types::IndexExpr::Literal(2));
     let columns = types.intern_index(radix_types::IndexExpr::Literal(3));
     let receiver_shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![rows, columns]));
@@ -85,11 +85,11 @@ fn tensor_fill_row_broadcast_destinationless_row_and_scalar_calls_validate() {
 #[test]
 fn tensor_fill_row_broadcast_destinationless_malformed_calls_still_reject() {
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Fractus);
+    let element = types.primitive(Primitive::Float);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
     let tensor = MirType::semantic(types.tensor_with_shape(element, extent));
     let scalar = MirType::semantic(element);
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
     let mir = program(
         &types,
         vec![local(0, tensor), local(1, scalar), local(2, number)],
@@ -125,10 +125,10 @@ fn tensor_fill_row_broadcast_destinationless_malformed_calls_still_reject() {
 #[test]
 fn tensor_fill_row_broadcast_destinationless_unrelated_result_still_requires_destination() {
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Fractus);
+    let element = types.primitive(Primitive::Float);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
     let tensor = MirType::semantic(types.tensor_with_shape(element, extent));
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
     let mir = program(
         &types,
         vec![local(0, tensor)],
@@ -194,7 +194,7 @@ fn collection(op: crate::MirCollectionOp, result: MirType, destination: u32) -> 
 }
 
 fn program(types: &TypeTable, locals: Vec<MirLocal>, statements: Vec<MirStatement>) -> MirProgram {
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -252,7 +252,7 @@ fn sermo_operations_reject_a_receiver_with_the_wrong_handle_type() {
     let sermo_def = DefId(10);
     let wrong_def = DefId(11);
     let wrong_receiver = MirType::semantic(types.intern(Type::Struct(wrong_def)));
-    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
     let mir = program(
         &types,
         vec![local(0, wrong_receiver), local(1, boolean)],
@@ -278,7 +278,7 @@ fn sermo_operations_accept_an_alias_of_the_expected_handle_type() {
     let sermo_def = DefId(12);
     let sermo_type = types.intern(Type::Struct(sermo_def));
     let alias_type = MirType::semantic(types.intern(Type::Alias(DefId(13), sermo_type)));
-    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
     let mir = program(
         &types,
         vec![local(0, alias_type), local(1, boolean)],
@@ -300,7 +300,7 @@ fn sermo_resource_id_rejects_a_non_textus_kind_operand() {
     let mut types = TypeTable::new();
     let sermo_def = DefId(20);
     let sermo = MirType::semantic(types.intern(Type::Struct(sermo_def)));
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
     let mir = program(
         &types,
         vec![local(0, sermo), local(1, number), local(2, number)],
@@ -325,12 +325,12 @@ fn atomic_operations_validate_matching_types_and_reject_mismatches() {
     let mut types = TypeTable::new();
     // An atomic's element is a storage-class 32-bit integer; any other element has
     // no atomic layout.
-    let number_id = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32);
+    let number_id = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I32);
     let number = MirType::semantic(number_id);
     let atomic_ty = MirType::semantic(types.atomic(number_id));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let text = MirType::semantic(types.primitive(Primitive::Textus));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
+    let text = MirType::semantic(types.primitive(Primitive::String));
     let receiver = place(0);
     // Locals 1..=4 receive the non-vacuum results, typed as the calls return them; the
     // i32 locals also serve as the well-typed value operands (an `int` literal is not
@@ -386,8 +386,8 @@ fn atomic_operations_validate_matching_types_and_reject_mismatches() {
 #[test]
 fn map_key_and_value_snapshots_preserve_their_element_types() {
     let mut types = TypeTable::new();
-    let number_id = types.primitive(Primitive::Numerus);
-    let text_id = types.primitive(Primitive::Textus);
+    let number_id = types.primitive(Primitive::Int);
+    let text_id = types.primitive(Primitive::String);
     let map_ty = MirType::semantic(types.map(number_id, text_id));
     let number_list = MirType::semantic(types.array(number_id));
     let text_list = MirType::semantic(types.array(text_id));
@@ -417,8 +417,8 @@ fn map_key_and_value_snapshots_preserve_their_element_types() {
 #[test]
 fn shape_checks_validate_expression_trees_and_bad_witnesses() {
     let types = TypeTable::new();
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let wrong_result = MirType::semantic(types.primitive(Primitive::Numerus));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+    let wrong_result = MirType::semantic(types.primitive(Primitive::Int));
     let nested = crate::MirShapeExpr::Product(vec![
         crate::MirShapeExpr::Literal(3),
         crate::MirShapeExpr::Affine {
@@ -484,7 +484,7 @@ fn shape_checks_validate_expression_trees_and_bad_witnesses() {
 #[test]
 fn binary_tensor_arithmetic_admits_scalar_first_and_rejects_scalar_pairs() {
     let mut types = TypeTable::new();
-    let f32_id = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let f32_id = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let f32_ty = MirType::semantic(f32_id);
     let axis = types.intern_index(radix_types::IndexExpr::Literal(4));
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![axis]));
@@ -581,13 +581,13 @@ fn custom_edge_policy_with_short_remap_and_transform_reports_diagnostics_without
     let mut types = TypeTable::new();
     let policy_def = DefId(90);
     let policy_ty = MirType::semantic(types.intern(Type::Struct(policy_def)));
-    let f32_id = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let f32_id = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let f32_ty = MirType::semantic(f32_id);
-    let i64_ty = MirType::semantic(types.primitive(Primitive::Numerus));
+    let i64_ty = MirType::semantic(types.primitive(Primitive::Int));
     let axis = types.intern_index(radix_types::IndexExpr::Literal(4));
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![axis]));
     let tensor_ty = MirType::semantic(types.tensor_with_shape(f32_id, shape));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let remap_fn = MirFunction {
         id: MirFunctionId(1),
@@ -698,9 +698,9 @@ fn custom_edge_policy_with_short_remap_and_transform_reports_diagnostics_without
 #[test]
 fn collection_variable_arity_diagnostics_preserve_exact_issue_identities() {
     let mut types = TypeTable::new();
-    let f32_id = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let f32_id = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let f32_ty = MirType::semantic(f32_id);
-    let bool_ty = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
     let axis = types.intern_index(radix_types::IndexExpr::Literal(4));
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![axis]));
     let tensor_ty = MirType::semantic(types.tensor_with_shape(f32_id, shape));
@@ -780,9 +780,9 @@ fn collection_variable_arity_diagnostics_preserve_exact_issue_identities() {
 fn byte_view_accepts_only_a_byte_list_receiver_with_a_numerus_offset() {
     let mut types = TypeTable::new();
     let byte = types.bits(radix_types::BitsWidth::B8);
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let size = types.intern_index(radix_types::IndexExpr::Literal(4));
-    let packed = MirType::semantic(types.primitive(Primitive::Octeti));
+    let packed = MirType::semantic(types.primitive(Primitive::Bytes));
     let bounded_packed = MirType::semantic(types.bounded_octeti(size));
     let bytes = MirType::semantic(types.array(byte));
     let bounded_bytes = types.bounded_array(byte, size);
@@ -844,7 +844,7 @@ fn byte_view_accepts_only_a_byte_list_receiver_with_a_numerus_offset() {
         vec![
             local(0, bytes),
             local(1, view),
-            local(9, MirType::semantic(types.primitive(Primitive::Bivalens))),
+            local(9, MirType::semantic(types.primitive(Primitive::Bool))),
         ],
         vec![byte_view(0, view, 1)],
     );

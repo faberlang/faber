@@ -310,7 +310,7 @@ fn installed_batch_modifier_rows_are_contextual_in_all_six_locales() {
         assert_eq!(fac_stmt.modifier, DoModifier::All, "{locale}");
 
         let sit = pack.keyword_surface(TokenKind::Sit).expect("localized sit");
-        let numerus = pack.type_surface(TypeBindingKind::Primitive(Primitive::Numerus));
+        let numerus = pack.type_surface(TypeBindingKind::Primitive(Primitive::Int));
         let identifier = format!("{sit} {numerus} {spelling} ← 1");
         let parsed = parse(lex_with_locale_pack(&identifier, &pack));
         assert!(
@@ -495,11 +495,11 @@ exemplars = ["./exemplars/salve-munde.th-TH.fab"]
     assert_eq!(pack.types["textus"].aliases, vec!["สายอักขระ"]);
     assert_eq!(
         pack.type_binding_kind("ข้อความ"),
-        Some(TypeBindingKind::Primitive(Primitive::Textus))
+        Some(TypeBindingKind::Primitive(Primitive::String))
     );
     assert_eq!(
         pack.type_binding_kind("สายอักขระ"),
-        Some(TypeBindingKind::Primitive(Primitive::Textus))
+        Some(TypeBindingKind::Primitive(Primitive::String))
     );
     assert_eq!(pack.diagnostics["PARSE011"].message, "MSG:{functio}");
     assert_eq!(pack.llm.exemplars, vec!["./exemplars/salve-munde.th-TH.fab"]);
@@ -1581,10 +1581,10 @@ fn latin_pack_surfaces_resolve_to_latin_with_no_fallback() {
     assert_eq!(pack.contextual_keyword_surface("vacua"), "vacua");
 
     // Type identities resolve to their canonical Latin spelling.
-    assert_eq!(pack.type_surface(TypeBindingKind::Primitive(Primitive::Textus)), "textus");
-    assert_eq!(pack.type_surface(TypeBindingKind::Primitive(Primitive::Numerus)), "numerus");
-    assert_eq!(pack.type_surface(TypeBindingKind::Collection(CollectionKind::Lista)), "lista");
-    assert_eq!(pack.type_surface(TypeBindingKind::Collection(CollectionKind::Tabula)), "tabula");
+    assert_eq!(pack.type_surface(TypeBindingKind::Primitive(Primitive::String)), "textus");
+    assert_eq!(pack.type_surface(TypeBindingKind::Primitive(Primitive::Int)), "numerus");
+    assert_eq!(pack.type_surface(TypeBindingKind::Collection(CollectionKind::List)), "lista");
+    assert_eq!(pack.type_surface(TypeBindingKind::Collection(CollectionKind::Map)), "tabula");
 
     // The tensor family resolves to its identity spellings on the Latin pack.
     assert_eq!(
@@ -1600,7 +1600,7 @@ fn latin_pack_surfaces_resolve_to_latin_with_no_fallback() {
         "matrix"
     );
     assert_eq!(
-        pack.type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Sparsa)),
+        pack.type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Sparse)),
         "sparsa"
     );
     assert_eq!(
@@ -1608,7 +1608,7 @@ fn latin_pack_surfaces_resolve_to_latin_with_no_fallback() {
         "atomic"
     );
     assert_eq!(
-        pack.type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Intervallum)),
+        pack.type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Range)),
         "intervallum"
     );
 
@@ -1640,7 +1640,7 @@ fn localized_pack_keyword_surface_resolves_and_round_trips() {
 fn localized_pack_type_surface_resolves_and_round_trips() {
     let pack = installed_pack("th-TH");
 
-    let textus = TypeBindingKind::Primitive(Primitive::Textus);
+    let textus = TypeBindingKind::Primitive(Primitive::String);
     let surface = pack.type_surface(textus);
     assert_eq!(surface, "ข้อความ");
 
@@ -1675,17 +1675,17 @@ exemplars = ["./salve-munde.fab"]
     // Localized rows resolve to the Thai surface (`functio` is tokenless, so
     // its emit surface resolves by Latin key).
     assert_eq!(pack.contextual_keyword_surface("functio"), "ฟังก์ชัน");
-    assert_eq!(pack.type_surface(TypeBindingKind::Primitive(Primitive::Textus)), "ข้อความ");
+    assert_eq!(pack.type_surface(TypeBindingKind::Primitive(Primitive::String)), "ข้อความ");
 
     // A keyword with no localized row falls back to Latin visibly.
     assert_eq!(pack.keyword_surface(TokenKind::Incipit), Some("incipit"));
     assert!(pack.keyword_fallbacks().contains(&"incipit"));
 
     // A type with no localized row falls back to Latin visibly.
-    assert_eq!(pack.type_surface(TypeBindingKind::Primitive(Primitive::Numerus)), "numerus");
+    assert_eq!(pack.type_surface(TypeBindingKind::Primitive(Primitive::Int)), "numerus");
     assert!(
         pack.type_fallbacks()
-            .contains(&TypeBindingKind::Primitive(Primitive::Numerus))
+            .contains(&TypeBindingKind::Primitive(Primitive::Int))
     );
 
     // Coverage gap is reported, not silent.
@@ -1858,11 +1858,11 @@ fn llm_pack_resolves_morphology_keyword_latin_keys() {
 fn en_pack_spells_sparse_and_range_types() {
     let pack = installed_pack("en");
     assert_eq!(
-        pack.type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Sparsa)),
+        pack.type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Sparse)),
         "sparse"
     );
     assert_eq!(
-        pack.type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Intervallum)),
+        pack.type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Range)),
         "range"
     );
 }
@@ -4412,7 +4412,7 @@ fn extrema_glyph_expressions_parse_in_all_installed_reader_packs() {
     for locale in ["en", "la", "ar", "hi", "vi", "th-TH", "zh-Hans", "zh-Hant"] {
         let pack = installed_pack(locale);
         let sit = pack.keyword_surface(TokenKind::Sit).expect("localized sit");
-        let numerus = pack.type_surface(TypeBindingKind::Primitive(Primitive::Numerus));
+        let numerus = pack.type_surface(TypeBindingKind::Primitive(Primitive::Int));
         for (expression, outer_op, inner_op) in [
             ("1 ⊔ 2 ⊓ 3", BinOp::Minimum, BinOp::Maximum),
             ("1 ⊓ 2 ⊔ 3", BinOp::Maximum, BinOp::Minimum),

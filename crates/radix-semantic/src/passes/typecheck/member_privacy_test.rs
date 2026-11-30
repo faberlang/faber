@@ -116,7 +116,7 @@ fn imported_interface() -> crate::file_interface::FileInterface {
 
     let field = |name: &str, visibility| InterfaceStructField {
         name: name.to_owned(),
-        ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+        ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
         optional: false,
         required: true,
         default: None,
@@ -125,7 +125,7 @@ fn imported_interface() -> crate::file_interface::FileInterface {
     };
     let const_field = |name: &str, visibility| InterfaceStructField {
         name: name.to_owned(),
-        ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+        ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
         optional: false,
         required: false,
         default: None,
@@ -137,7 +137,7 @@ fn imported_interface() -> crate::file_interface::FileInterface {
         callable: InterfaceCallable {
             type_params: Vec::new(),
             params: Vec::new(),
-            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Vacuum)),
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
             err: None,
             is_async: false,
             is_generator: false,

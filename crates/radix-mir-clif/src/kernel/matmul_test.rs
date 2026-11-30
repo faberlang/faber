@@ -31,8 +31,8 @@ fn product_kernel_with_codec(
     bf16: bool,
 ) -> Result<super::LaneKernelJit, String> {
     let mut types = TypeTable::new();
-    let bf16_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::BF16);
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let bf16_ty = types.sized_numeric(Primitive::Float, NumericWidth::BF16);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let mut tensor = |dims: &[u64], element| {
         let axes = dims
             .iter()
@@ -44,7 +44,7 @@ fn product_kernel_with_codec(
     let a = tensor(&[2, 3], if bf16 { bf16_ty } else { f32_ty });
     let b = tensor(if vector { &[3] } else { &[3, 2] }, f32_ty);
     let out = tensor(if vector { &[2] } else { &[2, 2] }, f32_ty);
-    let void = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let void = MirType::semantic(types.primitive(Primitive::Void));
     let span = Span::default();
     let temp = MirPlace {
         base: MirPlaceBase::Temp(MirTempId(0)),

@@ -18,7 +18,7 @@ impl FunctionLower<'_, '_> {
         // typed `value` itself. Its items are already `value`; the built list is boxed as one.
         let open_literal = matches!(
             resolve(self.state.input.types, aggregate.ty.semantic_id()),
-            Type::Primitive(Primitive::Valor)
+            Type::Primitive(Primitive::Value)
         );
         let element = if open_literal {
             aggregate.ty
@@ -201,7 +201,7 @@ impl FunctionLower<'_, '_> {
         let is_set = aggregate.kind == MirAggregateKind::Set;
         let dynamic = matches!(
             resolve(self.state.input.types, aggregate.ty.semantic_id()),
-            Type::Primitive(Primitive::Json | Primitive::Valor)
+            Type::Primitive(Primitive::Json | Primitive::Value)
         );
         // Ledgers share the tagged map carrier, but retain ordered equality/display at runtime.
         let kind = map_runtime_kind(
@@ -250,7 +250,7 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<()> {
         let (key_ty, value_ty) = if dynamic {
             (
-                MirType::semantic(self.state.input.types.primitive(Primitive::Textus)),
+                MirType::semantic(self.state.input.types.primitive(Primitive::String)),
                 aggregate.ty,
             )
         } else {

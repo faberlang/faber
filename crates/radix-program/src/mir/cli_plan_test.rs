@@ -19,7 +19,7 @@ fn generic_applied_arg_preserves_index_kind() {
 #[test]
 fn import_semantic_type_preserves_nested_compound_shape() {
     let mut source = radix_types::TypeTable::new();
-    let number = source.primitive(radix_types::Primitive::Numerus);
+    let number = source.primitive(radix_types::Primitive::Int);
     let array = source.array(number);
     let tuple = source.tuple(vec![array, number]);
     let input = source.intervallum(tuple);
@@ -29,7 +29,7 @@ fn import_semantic_type_preserves_nested_compound_shape() {
     let output =
         super::import_semantic_type_with_nominal(&source, &mut target, input, &mut imported, None);
 
-    let number_target = target.primitive(radix_types::Primitive::Numerus);
+    let number_target = target.primitive(radix_types::Primitive::Int);
     let array_target = target.ensure_array(number_target);
     let tuple_target = target.tuple(vec![array_target, number_target]);
     let intervallum_target = target.intervallum(tuple_target);
@@ -787,7 +787,7 @@ fn greet() args args {}
 fn import_semantic_type_preserves_bounded_and_map_shapes() {
     use radix_types::{IndexExpr, Primitive, Type, TypeTable};
     let mut source = TypeTable::new();
-    let number = source.primitive(Primitive::Numerus);
+    let number = source.primitive(Primitive::Int);
     let cap = source.intern_index(IndexExpr::Literal(4));
     let inputs = [
         source.bounded_array(number, cap),
@@ -814,7 +814,7 @@ fn import_semantic_type_preserves_bounded_and_map_shapes() {
         })
         .collect();
 
-    let number = target.primitive(Primitive::Numerus);
+    let number = target.primitive(Primitive::Int);
     let literal_four = |target: &TypeTable, cap| target.get_index(cap) == &IndexExpr::Literal(4);
     let shapes: Vec<_> = outputs
         .iter()
@@ -824,9 +824,9 @@ fn import_semantic_type_preserves_bounded_and_map_shapes() {
             | Type::BoundedStack { element, capacity } => {
                 element == number && literal_four(&target, capacity)
             }
-            Type::BoundedTextus { capacity }
+            Type::BoundedString { capacity }
             | Type::BoundedAscii { capacity }
-            | Type::BoundedOcteti { capacity } => literal_four(&target, capacity),
+            | Type::BoundedBytes { capacity } => literal_four(&target, capacity),
             Type::Map(key, value) => key == number && value == number,
             other => panic!("unexpected imported shape {other:?}"),
         })

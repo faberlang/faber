@@ -731,7 +731,7 @@ fn is_i32(ty: MirType, validation: &MirValidationContext<'_>) -> bool {
         match validation.types.get(semantic) {
             radix_types::Type::Alias(_, target) => semantic = *target,
             radix_types::Type::SizedNumeric(
-                radix_types::Primitive::Numerus,
+                radix_types::Primitive::Int,
                 radix_types::NumericWidth::I32,
             ) => return true,
             _ => return false,

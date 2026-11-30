@@ -49,7 +49,7 @@ impl Respell<'_> {
         loop {
             match self.types.get(ty) {
                 Type::Alias(_, inner) => ty = *inner,
-                Type::SizedNumeric(Primitive::Numerus, width) => return width.is_decimal(),
+                Type::SizedNumeric(Primitive::Int, width) => return width.is_decimal(),
                 _ => return false,
             }
         }

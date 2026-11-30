@@ -24,7 +24,7 @@ fn registry_rows_are_unique_per_receiver_name_and_arity() {
 #[test]
 fn promoted_map_methods_share_mir_ops_with_registry() {
     let mut types = TypeTable::new();
-    let map_ty = types.map(types.primitive(Primitive::Textus), types.primitive(Primitive::Numerus));
+    let map_ty = types.map(types.primitive(Primitive::String), types.primitive(Primitive::Int));
     let receiver = types.get(map_ty);
 
     let accipe = lookup_method_for_type(receiver, "accipe", 1).expect("tabula accipe");
@@ -64,29 +64,24 @@ fn regex_find_and_match_accessors_resolve() {
 
     let split = lookup_method_for_type(regex, "divide", 1).expect("regex divide");
     assert_eq!(split.receiver, IntrinsicReceiver::Regex);
-    assert_eq!(split.return_kind, super::IntrinsicReturnKind::TextusArray);
+    assert_eq!(split.return_kind, super::IntrinsicReturnKind::StringArray);
     assert_eq!(mir_collection_op(split), Some(MirCollectionOp::RegexSplit));
 
     assert_eq!(receivers_for_type(found), &[IntrinsicReceiver::Match]);
     let accessors = [
-        ("inventum", 0, super::IntrinsicReturnKind::Textus, MirCollectionOp::MatchText),
-        (
-            "principium",
-            0,
-            super::IntrinsicReturnKind::Numerus,
-            MirCollectionOp::MatchStart,
-        ),
-        ("terminus", 0, super::IntrinsicReturnKind::Numerus, MirCollectionOp::MatchEnd),
+        ("inventum", 0, super::IntrinsicReturnKind::String, MirCollectionOp::MatchText),
+        ("principium", 0, super::IntrinsicReturnKind::Int, MirCollectionOp::MatchStart),
+        ("terminus", 0, super::IntrinsicReturnKind::Int, MirCollectionOp::MatchEnd),
         (
             "coetus",
             1,
-            super::IntrinsicReturnKind::OptionTextus,
+            super::IntrinsicReturnKind::OptionString,
             MirCollectionOp::MatchGroup,
         ),
         (
             "nominatus",
             1,
-            super::IntrinsicReturnKind::OptionTextus,
+            super::IntrinsicReturnKind::OptionString,
             MirCollectionOp::MatchNamed,
         ),
     ];
@@ -101,11 +96,11 @@ fn regex_find_and_match_accessors_resolve() {
 #[test]
 fn map_keys_is_registered_as_keys() {
     let mut types = TypeTable::new();
-    let map = types.map(types.primitive(Primitive::Textus), types.primitive(Primitive::Numerus));
+    let map = types.map(types.primitive(Primitive::String), types.primitive(Primitive::Int));
     let tabula = types.get(map);
 
     let claves = lookup_method_for_type(tabula, "claves", 0).expect("tabula claves");
-    assert_eq!(claves.receiver, IntrinsicReceiver::Tabula);
+    assert_eq!(claves.receiver, IntrinsicReceiver::Map);
     assert_eq!(mir_collection_op(claves), Some(MirCollectionOp::Keys));
 }
 
@@ -126,11 +121,11 @@ incipit {
 #[test]
 fn map_values_is_registered_as_values() {
     let mut types = TypeTable::new();
-    let map = types.map(types.primitive(Primitive::Textus), types.primitive(Primitive::Numerus));
+    let map = types.map(types.primitive(Primitive::String), types.primitive(Primitive::Int));
     let tabula = types.get(map);
 
     let valores = lookup_method_for_type(tabula, "valores", 0).expect("tabula valores");
-    assert_eq!(valores.receiver, IntrinsicReceiver::Tabula);
+    assert_eq!(valores.receiver, IntrinsicReceiver::Map);
     assert_eq!(mir_collection_op(valores), Some(MirCollectionOp::Values));
 }
 
@@ -151,11 +146,11 @@ incipit {
 #[test]
 fn range_clamp_is_registered_as_interval_clamp() {
     let mut types = TypeTable::new();
-    let interval = types.intervallum(types.primitive(Primitive::Numerus));
+    let interval = types.intervallum(types.primitive(Primitive::Int));
     let receiver = types.get(interval);
 
     let clamp = lookup_method_for_type(receiver, "clamp", 1).expect("intervallum clamp");
-    assert_eq!(clamp.receiver, IntrinsicReceiver::Intervallum);
+    assert_eq!(clamp.receiver, IntrinsicReceiver::Range);
     assert_eq!(mir_collection_op(clamp), Some(MirCollectionOp::IntervalClamp));
 }
 
@@ -176,10 +171,10 @@ incipit {
 #[test]
 fn float_receiver_prefers_float_only_rounding_rows() {
     let types = TypeTable::new();
-    let receiver = types.get(types.primitive(Primitive::Fractus));
+    let receiver = types.get(types.primitive(Primitive::Float));
 
     let round = lookup_method_for_type(receiver, "round", 0).expect("fractus round");
-    assert_eq!(round.receiver, IntrinsicReceiver::Fractus);
+    assert_eq!(round.receiver, IntrinsicReceiver::Float);
     assert_eq!(mir_collection_op(round), Some(MirCollectionOp::Round));
 
     let absolutum = lookup_method_for_type(receiver, "abs", 0).expect("shared numeric absolutum");
@@ -189,7 +184,7 @@ fn float_receiver_prefers_float_only_rounding_rows() {
 #[test]
 fn integer_receiver_uses_numeric_rows_only() {
     let types = TypeTable::new();
-    let receiver = types.get(types.primitive(Primitive::Numerus));
+    let receiver = types.get(types.primitive(Primitive::Int));
 
     assert!(lookup_method_for_type(receiver, "round", 0).is_none());
     assert!(lookup_method(IntrinsicReceiver::Numeric, "abs", 0).is_some());
@@ -198,46 +193,46 @@ fn integer_receiver_uses_numeric_rows_only() {
 
 #[test]
 fn list_higher_order_methods_are_classified_for_mir() {
-    let omnia = lookup_method(IntrinsicReceiver::Lista, "omnia", 1).expect("omnia");
+    let omnia = lookup_method(IntrinsicReceiver::List, "omnia", 1).expect("omnia");
     assert_eq!(omnia.params, &[crate::intrinsics::IntrinsicParamKind::Predicate]);
     assert_eq!(omnia.return_kind, crate::intrinsics::IntrinsicReturnKind::Bool);
     assert!(matches!(omnia.mir_kind, IntrinsicMirKind::HigherOrderAll));
     assert!(crate::intrinsics::mir_is_higher_order_lista(omnia));
 
-    let quilibet = lookup_method(IntrinsicReceiver::Lista, "quilibet", 1).expect("quilibet");
+    let quilibet = lookup_method(IntrinsicReceiver::List, "quilibet", 1).expect("quilibet");
     assert_eq!(quilibet.params, &[crate::intrinsics::IntrinsicParamKind::Predicate]);
     assert_eq!(quilibet.return_kind, crate::intrinsics::IntrinsicReturnKind::Bool);
     assert!(matches!(quilibet.mir_kind, IntrinsicMirKind::HigherOrderAny));
     assert!(crate::intrinsics::mir_is_higher_order_lista(quilibet));
 
-    let filtrata = lookup_method(IntrinsicReceiver::Lista, "filtrata", 1).expect("filtrata");
-    assert!(matches!(filtrata.mir_kind, IntrinsicMirKind::HigherOrderFiltrata));
+    let filtrata = lookup_method(IntrinsicReceiver::List, "filtrata", 1).expect("filtrata");
+    assert!(matches!(filtrata.mir_kind, IntrinsicMirKind::HigherOrderFilter));
 
-    assert!(lookup_method(IntrinsicReceiver::Lista, "map", 1).is_none());
+    assert!(lookup_method(IntrinsicReceiver::List, "map", 1).is_none());
 
-    let mappata = lookup_method(IntrinsicReceiver::Lista, "mappata", 1).expect("mappata");
+    let mappata = lookup_method(IntrinsicReceiver::List, "mappata", 1).expect("mappata");
     assert!(matches!(mappata.mir_kind, IntrinsicMirKind::HigherOrderMap));
 
-    let reducta = lookup_method(IntrinsicReceiver::Lista, "reducta", 2).expect("reducta");
+    let reducta = lookup_method(IntrinsicReceiver::List, "reducta", 2).expect("reducta");
     assert!(matches!(reducta.mir_kind, IntrinsicMirKind::HigherOrderReduce));
 }
 
 #[test]
 fn list_sum_is_promoted_to_mir_collection_sum() {
-    let summa = lookup_method(IntrinsicReceiver::Lista, "summa", 0).expect("summa");
+    let summa = lookup_method(IntrinsicReceiver::List, "summa", 0).expect("summa");
     assert_eq!(mir_collection_op(summa), Some(MirCollectionOp::Sum));
 }
 
 #[test]
 fn sparse_count_nonzero_is_promoted_to_distinct_mir_operation() {
-    let count_nonzero = lookup_method(IntrinsicReceiver::Sparsa, "count_nonzero", 0).expect("sparsa count_nonzero");
+    let count_nonzero = lookup_method(IntrinsicReceiver::Sparse, "count_nonzero", 0).expect("sparsa count_nonzero");
     assert_eq!(mir_collection_op(count_nonzero), Some(MirCollectionOp::SparseNonzeroCount));
 }
 
 #[test]
 fn tensor_activation_relu_is_registered_as_mir_tensor_relu() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape = types.unspecified_shape();
     let tensor_id = types.intern(Type::Tensor(f32_ty, shape));
     let tensor_ty = types.get(tensor_id);
@@ -259,13 +254,13 @@ fn tensor_activation_relu_is_registered_as_mir_tensor_relu() {
 
 #[test]
 fn sparse_representation_densify_is_promoted_to_distinct_mir_operation() {
-    let densata = lookup_method(IntrinsicReceiver::Sparsa, "densata", 0).expect("sparsa densata");
+    let densata = lookup_method(IntrinsicReceiver::Sparse, "densata", 0).expect("sparsa densata");
     assert_eq!(mir_collection_op(densata), Some(MirCollectionOp::SparseDensify));
 
-    let accipe = lookup_method(IntrinsicReceiver::Sparsa, "accipe", 1).expect("sparsa accipe");
+    let accipe = lookup_method(IntrinsicReceiver::Sparse, "accipe", 1).expect("sparsa accipe");
     assert_eq!(mir_collection_op(accipe), Some(MirCollectionOp::SparseGet));
 
-    let ponde = lookup_method(IntrinsicReceiver::Sparsa, "ponde", 2).expect("sparsa ponde");
+    let ponde = lookup_method(IntrinsicReceiver::Sparse, "ponde", 2).expect("sparsa ponde");
     assert_eq!(mir_collection_op(ponde), Some(MirCollectionOp::SparseSet));
 }
 
@@ -277,29 +272,29 @@ fn ascii_cursor_is_registered_as_cord_cursor() {
     assert_eq!(receivers_for_type(ascii), &[IntrinsicReceiver::Ascii]);
     let cursor = lookup_method_for_type(ascii, "cursor", 0).expect("ascii cursor");
     assert_eq!(cursor.receiver, IntrinsicReceiver::Ascii);
-    assert_eq!(cursor.return_kind, super::IntrinsicReturnKind::CursorLittera);
+    assert_eq!(cursor.return_kind, super::IntrinsicReturnKind::CursorChar);
     assert_eq!(mir_collection_op(cursor), Some(MirCollectionOp::CordCursor));
 }
 
 #[test]
 fn text_cursor_is_registered_as_cord_cursor() {
     let types = TypeTable::new();
-    let textus = types.get(types.primitive(Primitive::Textus));
+    let textus = types.get(types.primitive(Primitive::String));
 
-    assert_eq!(receivers_for_type(textus), &[IntrinsicReceiver::Textus]);
+    assert_eq!(receivers_for_type(textus), &[IntrinsicReceiver::String]);
     let cursor = lookup_method_for_type(textus, "cursor", 0).expect("textus cursor");
-    assert_eq!(cursor.receiver, IntrinsicReceiver::Textus);
-    assert_eq!(cursor.return_kind, super::IntrinsicReturnKind::CursorLittera);
+    assert_eq!(cursor.receiver, IntrinsicReceiver::String);
+    assert_eq!(cursor.return_kind, super::IntrinsicReturnKind::CursorChar);
     assert_eq!(mir_collection_op(cursor), Some(MirCollectionOp::CordCursor));
 }
 
 #[test]
 fn text_empty_is_registered_as_is_empty() {
     let types = TypeTable::new();
-    let textus = types.get(types.primitive(Primitive::Textus));
+    let textus = types.get(types.primitive(Primitive::String));
 
     let vacua = lookup_method_for_type(textus, "vacua", 0).expect("textus vacua");
-    assert_eq!(vacua.receiver, IntrinsicReceiver::Textus);
+    assert_eq!(vacua.receiver, IntrinsicReceiver::String);
     assert_eq!(mir_collection_op(vacua), Some(MirCollectionOp::IsEmpty));
 }
 
@@ -320,7 +315,7 @@ incipit {
 #[test]
 fn atomic_receiver_methods_are_registered_as_mir_atomic_ops() {
     let mut types = TypeTable::new();
-    let u32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let u32_ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     let atomic_ty = types.atomic(u32_ty);
     let receiver = types.get(atomic_ty);
 
@@ -345,7 +340,7 @@ fn atomic_receiver_methods_are_registered_as_mir_atomic_ops() {
 #[test]
 fn cci1_common_case_intrinsic_rows_resolve_on_the_tensor_receiver() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape = types.unspecified_shape();
     let tensor_id = types.intern(Type::Tensor(f32_ty, shape));
     let tensor_ty = types.get(tensor_id);
@@ -356,7 +351,7 @@ fn cci1_common_case_intrinsic_rows_resolve_on_the_tensor_receiver() {
     assert_eq!(
         rms_norm.params,
         &[
-            crate::intrinsics::IntrinsicParamKind::NumerusIndex,
+            crate::intrinsics::IntrinsicParamKind::IntIndex,
             crate::intrinsics::IntrinsicParamKind::Inner,
             crate::intrinsics::IntrinsicParamKind::TensorPeer,
         ]
@@ -370,13 +365,13 @@ fn cci1_common_case_intrinsic_rows_resolve_on_the_tensor_receiver() {
     assert_eq!(
         rope_norm.params,
         &[
-            crate::intrinsics::IntrinsicParamKind::NumerusIndex,
+            crate::intrinsics::IntrinsicParamKind::IntIndex,
             crate::intrinsics::IntrinsicParamKind::TensorPeer,
         ]
     );
     assert_eq!(rope_norm.generic.len(), 2);
-    assert_eq!(rope_norm.generic[0].sort, radix_types::GenericParamSort::Magnitudo);
-    assert_eq!(rope_norm.generic[1].sort, radix_types::GenericParamSort::Via);
+    assert_eq!(rope_norm.generic[0].sort, radix_types::GenericParamSort::Size);
+    assert_eq!(rope_norm.generic[1].sort, radix_types::GenericParamSort::Policy);
     assert_eq!(rope_norm.return_kind, crate::intrinsics::IntrinsicReturnKind::SameAsReceiver);
     assert_eq!(mir_collection_op(rope_norm), Some(MirCollectionOp::TensorRope));
 
@@ -398,7 +393,7 @@ fn cci1_common_case_intrinsic_rows_resolve_on_the_tensor_receiver() {
 #[test]
 fn cci1_additive_rows_preserve_existing_tensor_rows() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape = types.unspecified_shape();
     let tensor_id = types.intern(Type::Tensor(f32_ty, shape));
     let tensor_ty = types.get(tensor_id);
@@ -421,7 +416,7 @@ fn cci1_additive_rows_preserve_existing_tensor_rows() {
 #[test]
 fn softmax_causal_row_is_retired_and_softmax_admits_the_mask_word() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape = types.unspecified_shape();
     let tensor_id = types.intern(Type::Tensor(f32_ty, shape));
     let tensor_ty = types.get(tensor_id);
@@ -440,17 +435,17 @@ fn softmax_causal_row_is_retired_and_softmax_admits_the_mask_word() {
 fn regex_replace_and_text_escape_resolve_by_receiver() {
     let types = TypeTable::new();
     let regex = types.get(types.primitive(Primitive::Regex));
-    let text = types.get(types.primitive(Primitive::Textus));
+    let text = types.get(types.primitive(Primitive::String));
 
     // `muta` is one Latin name on two receivers: the regex row replaces
     // matches, the text row replaces a literal substring. Receiver type picks
     // the operation; the two never share a row.
     let regex_replace = lookup_method_for_type(regex, "muta", 2).expect("regex muta");
     assert_eq!(regex_replace.receiver, IntrinsicReceiver::Regex);
-    assert_eq!(regex_replace.return_kind, super::IntrinsicReturnKind::Textus);
+    assert_eq!(regex_replace.return_kind, super::IntrinsicReturnKind::String);
     assert_eq!(mir_collection_op(regex_replace), Some(MirCollectionOp::RegexReplace));
     let text_replace = lookup_method_for_type(text, "muta", 2).expect("textus muta");
-    assert_eq!(text_replace.receiver, IntrinsicReceiver::Textus);
+    assert_eq!(text_replace.receiver, IntrinsicReceiver::String);
     assert_eq!(mir_collection_op(text_replace), Some(MirCollectionOp::Replace));
 
     // RX-5 (RD-5): the closure form is the same row, not a second one: the
@@ -459,8 +454,8 @@ fn regex_replace_and_text_escape_resolve_by_receiver() {
     assert_eq!(
         regex_replace.params,
         &[
-            super::IntrinsicParamKind::Textus,
-            super::IntrinsicParamKind::TextusOrReplacer
+            super::IntrinsicParamKind::String,
+            super::IntrinsicParamKind::StringOrReplacer
         ]
     );
     let regex_muta_rows = INTRINSICS
@@ -470,8 +465,8 @@ fn regex_replace_and_text_escape_resolve_by_receiver() {
     assert_eq!(regex_muta_rows, 1);
 
     let escape = lookup_method_for_type(text, "munita", 0).expect("textus munita");
-    assert_eq!(escape.receiver, IntrinsicReceiver::Textus);
-    assert_eq!(escape.return_kind, super::IntrinsicReturnKind::Textus);
+    assert_eq!(escape.receiver, IntrinsicReceiver::String);
+    assert_eq!(escape.return_kind, super::IntrinsicReturnKind::String);
     assert_eq!(mir_collection_op(escape), Some(MirCollectionOp::TextEscape));
     assert!(lookup_method_for_type(regex, "munita", 0).is_none());
 }

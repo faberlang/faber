@@ -39,7 +39,7 @@ fn common_type_accumulates_into_union_hole() {
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let span = radix_lexer::Span::default();
     let number = checker.number_type();
-    let text = checker.types.primitive(Primitive::Textus);
+    let text = checker.types.primitive(Primitive::String);
     let var = InferVar(8101);
     let hole = fresh_union_hole(&mut checker, var.0);
 
@@ -71,7 +71,7 @@ fn common_type_union_hole_flattens_explicit_union_and_merges() {
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let span = radix_lexer::Span::default();
     let number = checker.number_type();
-    let text = checker.types.primitive(Primitive::Textus);
+    let text = checker.types.primitive(Primitive::String);
     let var = InferVar(8102);
     let hole = fresh_union_hole(&mut checker, var.0);
 
@@ -122,7 +122,7 @@ fn common_type_heterogeneous_monomorphic_still_mismatches() {
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let span = radix_lexer::Span::default();
     let number = checker.number_type();
-    let text = checker.types.primitive(Primitive::Textus);
+    let text = checker.types.primitive(Primitive::String);
 
     // No silent union widen: number vs text without a hole still errors.
     let result = checker.common_type(number, text, span);

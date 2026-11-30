@@ -563,11 +563,11 @@ fn field_spec(
         }
         Type::Map(_, _) | Type::Ledger(_, _) => return Err(StructLayoutRefusal::Map),
         Type::Set(_) => return Err(StructLayoutRefusal::Set),
-        Type::Tensor(_, _) | Type::Sparsa(_, _) => return Err(StructLayoutRefusal::Tensor),
+        Type::Tensor(_, _) | Type::Sparse(_, _) => return Err(StructLayoutRefusal::Tensor),
         Type::Option(_) => return Err(StructLayoutRefusal::Nullable),
-        Type::BoundedTextus { .. }
+        Type::BoundedString { .. }
         | Type::BoundedAscii { .. }
-        | Type::Primitive(Primitive::Textus | Primitive::Littera | Primitive::Ascii) => {
+        | Type::Primitive(Primitive::String | Primitive::Char | Primitive::Ascii) => {
             return Err(StructLayoutRefusal::Text);
         }
         _ => {}

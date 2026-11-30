@@ -671,17 +671,17 @@ impl FunctionBuilder<'_> {
         let neg_eps = MirOperand::Constant(MirConstant::Float(-0.000_001));
         let gt = self.assign_temp(
             MirValueKind::Binary { op: MirBinOp::Gt, lhs: det.clone(), rhs: eps },
-            MirType::semantic(self.types.primitive(radix_semantic::Primitive::Bivalens)),
+            MirType::semantic(self.types.primitive(radix_semantic::Primitive::Bool)),
             expr.span,
         );
         let lt = self.assign_temp(
             MirValueKind::Binary { op: MirBinOp::Lt, lhs: det.clone(), rhs: neg_eps },
-            MirType::semantic(self.types.primitive(radix_semantic::Primitive::Bivalens)),
+            MirType::semantic(self.types.primitive(radix_semantic::Primitive::Bool)),
             expr.span,
         );
         let invertible = self.assign_temp(
             MirValueKind::Binary { op: MirBinOp::Or, lhs: gt, rhs: lt },
-            MirType::semantic(self.types.primitive(radix_semantic::Primitive::Bivalens)),
+            MirType::semantic(self.types.primitive(radix_semantic::Primitive::Bool)),
             expr.span,
         );
 

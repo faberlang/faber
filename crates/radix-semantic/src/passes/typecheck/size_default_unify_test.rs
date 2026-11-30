@@ -84,7 +84,7 @@ fn exact_division_substitution_preserves_non_integral_failure() {
     );
     let f32_ty = checker
         .types
-        .sized_numeric(Primitive::Fractus, NumericWidth::F32);
+        .sized_numeric(Primitive::Float, NumericWidth::F32);
     let tensor = checker.types.tensor_with_shape(f32_ty, instantiated);
     assert_eq!(
         checker.first_index_arithmetic_error_in_type(tensor),
@@ -102,15 +102,15 @@ fn unbounded_wrappers() -> Vec<(&'static str, fn(&mut TypeTable, TypeId) -> Type
         ("stack", |types, inner| types.stack(inner)),
         ("atomic", |types, inner| types.atomic(inner)),
         ("ledger value", |types, inner| {
-            let key = types.primitive(Primitive::Textus);
+            let key = types.primitive(Primitive::String);
             types.ledger(key, inner)
         }),
         ("ledger key", |types, inner| {
-            let value = types.primitive(Primitive::Textus);
+            let value = types.primitive(Primitive::String);
             types.ledger(inner, value)
         }),
         ("intersection", |types, inner| {
-            let other = types.primitive(Primitive::Textus);
+            let other = types.primitive(Primitive::String);
             types.intern(Type::Intersection(vec![inner, other]))
         }),
         ("record", |types, inner| {
@@ -142,7 +142,7 @@ fn substitute_type_params_rebuilds_every_container_variant() {
         let t = interner.intern("T");
         let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
         let param = checker.types.intern(Type::Param(t));
-        let concrete = checker.types.primitive(Primitive::Numerus);
+        let concrete = checker.types.primitive(Primitive::Int);
         let declared = wrap(checker.types, param);
         let expected = wrap(checker.types, concrete);
         let mut vars = FxHashMap::default();
@@ -170,7 +170,7 @@ fn substitute_type_params_substitutes_bounded_capacity_and_element() {
         let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
         let param = checker.types.intern(Type::Param(t));
         let capacity_param = checker.types.intern_index(IndexExpr::Param(n));
-        let concrete = checker.types.primitive(Primitive::Numerus);
+        let concrete = checker.types.primitive(Primitive::Int);
         let four = checker.types.intern_index(IndexExpr::Literal(4));
         let declared = wrap(checker.types, param, capacity_param);
         let expected = wrap(checker.types, concrete, four);
@@ -198,7 +198,7 @@ fn freshen_anonymous_type_holes_reaches_every_container_variant() {
         let resolver = Resolver::new();
         let interner = Interner::new();
         let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-        let element = checker.types.primitive(Primitive::Fractus);
+        let element = checker.types.primitive(Primitive::Float);
         let hole = checker.fresh_index_hole();
         let figura = checker.types.tensor_with_shape(element, hole);
         let declared = wrap(checker.types, figura);
@@ -226,7 +226,7 @@ fn freshen_anonymous_type_holes_reaches_bounded_capacity_and_element() {
         let resolver = Resolver::new();
         let interner = Interner::new();
         let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-        let element = checker.types.primitive(Primitive::Fractus);
+        let element = checker.types.primitive(Primitive::Float);
         let capacity = checker.fresh_index_hole();
         let extent = checker.fresh_index_hole();
         let figura = checker.types.tensor_with_shape(element, extent);

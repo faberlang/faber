@@ -139,8 +139,8 @@ functio target() → vacuum ⇥ C { redde source() }
 fn conversion_name_suggestion_finds_an_out_of_scope_helper() {
     let mut resolver = Resolver::new();
     let types = TypeTable::new();
-    let source = types.primitive(Primitive::Textus);
-    let destination = types.primitive(Primitive::Numerus);
+    let source = types.primitive(Primitive::String);
+    let destination = types.primitive(Primitive::Int);
     let fn_id = DefId(900);
     let mut interner = radix_lexer::Interner::new();
     let helper_name = interner.intern("helper");
@@ -183,7 +183,7 @@ fn orphan_ownership_rejects_both_ends_foreign() {
     let orphan = crate::lower::decl::conversion_pair_is_orphan;
     assert!(orphan(&resolver, &types, a, b), "both ends foreign");
     assert!(!orphan(&resolver, &types, a, c), "one end owned");
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     assert!(
         !orphan(&resolver, &types, a, text),
         "compiler-shipped carrier is not foreign"
@@ -194,7 +194,7 @@ fn orphan_ownership_rejects_both_ends_foreign() {
 fn builtin_rows_are_seeded_at_analysis_setup() {
     let mut fixture = test_support::analyze_source_la("incipit { }");
     assert!(fixture.success(), "diagnostics: {:?}", fixture.diagnostics);
-    let text = fixture.types.primitive(Primitive::Textus);
+    let text = fixture.types.primitive(Primitive::String);
     let bytes = fixture.types.octeti_list();
     for (source, destination) in [(text, bytes), (bytes, text)] {
         let row = fixture

@@ -110,8 +110,8 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
     ) -> Result<Value, RunnerError> {
         let target = self.types.get(target_ty.semantic_id());
         match (value, target) {
-            (Value::Int(v), Type::Primitive(Primitive::Numerus)) => Ok(Value::Int(v)),
-            (Value::Int(v), Type::SizedNumeric(Primitive::Numerus, width)) => {
+            (Value::Int(v), Type::Primitive(Primitive::Int)) => Ok(Value::Int(v)),
+            (Value::Int(v), Type::SizedNumeric(Primitive::Int, width)) => {
                 crate::exact_int::exact_carrier(i128::from(v), *width).ok_or_else(|| {
                     RunnerError::internal(span, "proven narrowing does not fit its target")
                 })
@@ -134,11 +134,11 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         match (value, target) {
             (
                 Value::Int(v),
-                Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _),
+                Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _),
             ) => Ok(Value::Float(v as f64)),
             (
                 Value::Bool(v),
-                Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _),
+                Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _),
             ) => Ok(Value::Int(i64::from(v))),
             (other, target) => Err(RunnerError::internal(
                 span,
@@ -201,16 +201,15 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             || integer_tag_matches(value, target)
             || matches!(
                 (value, target),
-                (Value::Nil, Type::Primitive(Primitive::Nihil))
-                    | (Value::Bool(_), Type::Primitive(Primitive::Bivalens))
+                (Value::Nil, Type::Primitive(Primitive::None))
+                    | (Value::Bool(_), Type::Primitive(Primitive::Bool))
                     | (
                         Value::Float(_),
-                        Type::Primitive(Primitive::Fractus)
-                            | Type::SizedNumeric(Primitive::Fractus, _)
+                        Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _)
                     )
                     | (
                         Value::Str(_),
-                        Type::Primitive(Primitive::Textus | Primitive::Ascii)
+                        Type::Primitive(Primitive::String | Primitive::Ascii)
                     )
                     | (
                         Value::Ascii(_),
@@ -218,9 +217,9 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     )
                     | (
                         Value::Octeti(_),
-                        Type::Primitive(Primitive::Octeti)
+                        Type::Primitive(Primitive::Bytes)
                             | Type::Array(_)
-                            | Type::BoundedOcteti { .. }
+                            | Type::BoundedBytes { .. }
                     )
                     | (
                         Value::Array(_) | Value::ComplexList(_),
@@ -231,12 +230,12 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     | (Value::Set(_), Type::Set(_))
                     | (
                         Value::Instans(_),
-                        Type::Primitive(Primitive::Instans) | Type::SizedInstans(_)
+                        Type::Primitive(Primitive::Instant) | Type::SizedInstant(_)
                     )
                     | (Value::Regex(_), Type::Primitive(Primitive::Regex))
                     | (Value::Match(_), Type::Primitive(Primitive::Match))
-                    | (Value::Unit, Type::Primitive(Primitive::Vacuum))
-                    | (_, Type::Primitive(Primitive::Valor | Primitive::Ignotum))
+                    | (Value::Unit, Type::Primitive(Primitive::Void))
+                    | (_, Type::Primitive(Primitive::Value | Primitive::Unknown))
             )
     }
 

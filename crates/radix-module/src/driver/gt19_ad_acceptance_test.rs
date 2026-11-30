@@ -128,9 +128,9 @@ incipit { tacet }
     assert!(bundle.is_some(), "the annotated primal must prepare a backward bundle");
     let element = analysis
         .types
-        .find_sized_numeric(Primitive::Fractus, NumericWidth::F32)
+        .find_sized_numeric(Primitive::Float, NumericWidth::F32)
         .expect("the primal's f32 element type");
-    let shape_element = analysis.types.primitive(Primitive::Numerus);
+    let shape_element = analysis.types.primitive(Primitive::Int);
     assert!(
         analysis.types.find_array(element).is_some(),
         "the generated sign mask needs an interned flat-data list"
@@ -193,8 +193,8 @@ fn gt19_extent(value: u64) -> i64 {
 /// with the narrower id vector.
 fn gt19_gather_primal() -> (TypeTable, AirFunction, TypeId, TypeId) {
     let mut types = TypeTable::new();
-    let value_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let id_ty = types.primitive(Primitive::Numerus);
+    let value_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let id_ty = types.primitive(Primitive::Int);
     let ids_ty = types.array(id_ty);
     let gathered_rows = u64::try_from(GT19_GATHER_IDS.len()).expect("the pinned id vector is three ids");
     let dim_table = types.intern_index(IndexExpr::Literal(GT19_TABLE_ROWS));
@@ -246,7 +246,7 @@ fn gt19_gather_primal() -> (TypeTable, AirFunction, TypeId, TypeId) {
 /// Intern the `lista<u32>` and `tensor<u32, [n]>` id carriers the MIR bridge
 /// requires before it can materialize literal AIR ids (K7c).
 fn gt19_intern_u32_id_carriers(types: &mut TypeTable) {
-    let u32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let u32_ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     let gathered_rows = u64::try_from(GT19_GATHER_IDS.len()).expect("the pinned id vector is three ids");
     let dim_count = types.intern_index(IndexExpr::Literal(gathered_rows));
     let ids_shape = types.intern_index(IndexExpr::Tuple(vec![dim_count]));
@@ -350,7 +350,7 @@ fn gt19_gather_scatter_backward_chain() {
     // ids operand: a rank-1 `tensor<u32, [3]>` local, exactly the runner's
     // rank-1 id-tensor precondition.
     let ids_local = gt19_local_of(&scatter.args[0]);
-    let u32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let u32_ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     let Type::Tensor(ids_element_ty, ids_shape) = types.get(gt19_local_type(function, ids_local)) else {
         panic!("the ScatterAdd ids operand must be a tensor local");
     };
@@ -545,7 +545,7 @@ fn gt19_gather_backward_from_source() {
     };
     assert_eq!(
         types.get(*ids_element_ty),
-        &Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32),
+        &Type::SizedNumeric(Primitive::Int, NumericWidth::U32),
         "the ids parameter stays tensor<u32, [3]>"
     );
     assert_eq!(i64s_from_literal_index(*ids_shape, types), Some(vec![3]));
@@ -557,7 +557,7 @@ fn gt19_gather_backward_from_source() {
     assert_eq!(i64s_from_literal_index(*result_shape, types), Some(vec![4, 2]));
     assert_eq!(
         types.get(*result_element_ty),
-        &Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32),
+        &Type::SizedNumeric(Primitive::Float, NumericWidth::F32),
         "the table gradient is the f32 table type"
     );
 }

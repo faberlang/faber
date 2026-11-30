@@ -425,7 +425,7 @@ fn compile_internal(
     }
     if matches!(
         request.types.get(function.return_ty.semantic_id()),
-        SemanticType::Primitive(Primitive::Vacuum)
+        SemanticType::Primitive(Primitive::Void)
     ) {
         signature.returns = Vec::new();
     } else {
@@ -471,7 +471,7 @@ fn compile_internal(
 fn is_void_return(types: &TypeTable, function: &MirFunction) -> bool {
     matches!(
         types.get(function.return_ty.semantic_id()),
-        SemanticType::Primitive(Primitive::Vacuum)
+        SemanticType::Primitive(Primitive::Void)
     )
 }
 
@@ -745,7 +745,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             }
             if matches!(
                 request.types.get(ty.semantic_id()),
-                SemanticType::Tensor(..) | SemanticType::Matrix(..) | SemanticType::Sparsa(..)
+                SemanticType::Tensor(..) | SemanticType::Matrix(..) | SemanticType::Sparse(..)
             ) {
                 // Synthetic tensor-valued storage (lane iteration sources) has
                 // no scalar carrier; bodies never read it as a value.
@@ -2150,8 +2150,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         }
         matches!(
             self.types.get(id),
-            SemanticType::Primitive(Primitive::Numerus)
-                | SemanticType::SizedNumeric(Primitive::Numerus, NumericWidth::I64)
+            SemanticType::Primitive(Primitive::Int)
+                | SemanticType::SizedNumeric(Primitive::Int, NumericWidth::I64)
         )
     }
 
@@ -2752,8 +2752,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let source = self.types.get(conversion.source_ty.semantic_id()).clone();
         let target = self.types.get(conversion.target_ty.semantic_id()).clone();
         let (value, carrier) = self.eval_operand(operand)?;
-        let f32_type = SemanticType::SizedNumeric(Primitive::Fractus, NumericWidth::F32);
-        let u32_type = SemanticType::SizedNumeric(Primitive::Numerus, NumericWidth::U32);
+        let f32_type = SemanticType::SizedNumeric(Primitive::Float, NumericWidth::F32);
+        let u32_type = SemanticType::SizedNumeric(Primitive::Int, NumericWidth::U32);
         let b32_type = SemanticType::Bits(BitsWidth::B32);
         let (computed, computed_carrier) =
             if source == f32_type && target == b32_type && carrier == Carrier::F32 {
@@ -2828,7 +2828,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             return self.store_slot(destination, product, Carrier::Int);
         }
         let width = match self.types.get(conversion.target_ty.semantic_id()) {
-            SemanticType::SizedNumeric(Primitive::Numerus, width)
+            SemanticType::SizedNumeric(Primitive::Int, width)
             | SemanticType::SaturatingWord(width) => Some(*width),
             SemanticType::ModularWord(_) => None,
             _ => return Err("kernel d64 conversion to a non-integer".to_owned()),
@@ -3103,8 +3103,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             && matches!(op.op, MirReduceOp::Sum | MirReduceOp::Product)
             && matches!(
                 self.types.get(op.term_ty.semantic_id()),
-                SemanticType::Primitive(Primitive::Fractus)
-                    | SemanticType::SizedNumeric(Primitive::Fractus, _)
+                SemanticType::Primitive(Primitive::Float)
+                    | SemanticType::SizedNumeric(Primitive::Float, _)
             );
         // Function-term form only: the interpreter refuses flat inline bodies.
         let Some(MirOperand::Constant(MirConstant::Function(term_id))) = args.last() else {
@@ -4223,7 +4223,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let ty = self.place_type(place)?;
         let value = self.reduce_wrapping_store(value, ty);
         let value = match self.types.get(ty.semantic_id()) {
-            SemanticType::SizedNumeric(Primitive::Fractus, NumericWidth::BF16) => {
+            SemanticType::SizedNumeric(Primitive::Float, NumericWidth::BF16) => {
                 let bits = self.bf16_bits(value);
                 let bits = self.builder.ins().ishl_imm_u(bits, 16);
                 let narrow = self
@@ -4232,7 +4232,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                     .bitcast(types::F32, MemFlagsData::new(), bits);
                 self.builder.ins().fpromote(types::F64, narrow)
             }
-            SemanticType::SizedNumeric(Primitive::Fractus, NumericWidth::F16) => {
+            SemanticType::SizedNumeric(Primitive::Float, NumericWidth::F16) => {
                 let bits = self.f16_bits(value);
                 let call = self.builder.ins().call(self.libm.half_to_f32, &[bits]);
                 let narrow = self.builder.inst_results(call)[0];
@@ -4303,7 +4303,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             .is_some_and(|slot| {
                 matches!(
                     self.types.get(slot.ty.semantic_id()),
-                    SemanticType::Tensor(..) | SemanticType::Matrix(..) | SemanticType::Sparsa(..)
+                    SemanticType::Tensor(..) | SemanticType::Matrix(..) | SemanticType::Sparse(..)
                 )
             })
     }
@@ -4975,16 +4975,16 @@ fn owned_binding(binding: &TensorBinding) -> TensorBinding {
 /// Carrier of a scalar semantic type, or an error naming the unsupported slot.
 fn carrier_of(table: &TypeTable, ty: MirType) -> Result<Carrier, String> {
     match table.get(ty.semantic_id()) {
-        SemanticType::Primitive(Primitive::Numerus)
-        | SemanticType::SizedNumeric(Primitive::Numerus, _)
+        SemanticType::Primitive(Primitive::Int)
+        | SemanticType::SizedNumeric(Primitive::Int, _)
         | SemanticType::ModularWord(_)
         | SemanticType::SaturatingWord(_)
         | SemanticType::Bits(_) => Ok(Carrier::Int),
-        SemanticType::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Ok(Carrier::F32),
-        SemanticType::Primitive(Primitive::Fractus)
-        | SemanticType::SizedNumeric(Primitive::Fractus, _)
+        SemanticType::SizedNumeric(Primitive::Float, NumericWidth::F32) => Ok(Carrier::F32),
+        SemanticType::Primitive(Primitive::Float)
+        | SemanticType::SizedNumeric(Primitive::Float, _)
         | SemanticType::PolicyFloat(_, _) => Ok(Carrier::Float),
-        SemanticType::Primitive(Primitive::Bivalens) => Ok(Carrier::Bool),
+        SemanticType::Primitive(Primitive::Bool) => Ok(Carrier::Bool),
         _ => Err(format!(
             "kernel body slot carrier: {:?}",
             table.get(ty.semantic_id())
@@ -4998,7 +4998,7 @@ fn type_is_unsigned(table: &TypeTable, ty: MirType) -> bool {
         id = *inner;
     }
     match table.get(id) {
-        SemanticType::SizedNumeric(Primitive::Numerus, width)
+        SemanticType::SizedNumeric(Primitive::Int, width)
         | SemanticType::ModularWord(width)
         | SemanticType::SaturatingWord(width) => width.is_unsigned_int(),
         _ => false,
@@ -5026,7 +5026,7 @@ fn scaled_d64_literal(operand: &MirOperand) -> Option<i64> {
 fn is_d64(table: &TypeTable, ty: MirType) -> bool {
     matches!(
         table.get(ty.semantic_id()),
-        SemanticType::SizedNumeric(Primitive::Numerus, NumericWidth::D64)
+        SemanticType::SizedNumeric(Primitive::Int, NumericWidth::D64)
     )
 }
 
@@ -5035,7 +5035,7 @@ fn rounds_f32(table: &TypeTable, ty: MirType) -> bool {
     matches!(
         table.get(ty.semantic_id()),
         SemanticType::SizedNumeric(
-            Primitive::Fractus,
+            Primitive::Float,
             NumericWidth::F32 | NumericWidth::F16 | NumericWidth::BF16
         )
     )
@@ -5062,9 +5062,9 @@ enum Family {
 
 fn semantic_family(table: &TypeTable, ty: MirType) -> Family {
     match table.get(ty.semantic_id()) {
-        SemanticType::SizedNumeric(Primitive::Fractus, width) => Family::Float(*width),
-        SemanticType::Primitive(Primitive::Fractus) => Family::Float(NumericWidth::F64),
-        SemanticType::SizedNumeric(Primitive::Numerus, width) => Family::Int(*width),
+        SemanticType::SizedNumeric(Primitive::Float, width) => Family::Float(*width),
+        SemanticType::Primitive(Primitive::Float) => Family::Float(NumericWidth::F64),
+        SemanticType::SizedNumeric(Primitive::Int, width) => Family::Int(*width),
         _ => Family::Int(NumericWidth::I64),
     }
 }

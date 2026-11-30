@@ -1,6 +1,6 @@
 //! Semantic API forwarding for timestamp precision, owned by `radix-types`.
 //!
-//! `radix_types::instans_precision` defines marker parsing, lowering, effective
+//! `radix_types::instant_precision` defines marker parsing, lowering, effective
 //! precision, and assignability; this module adds no alternate representation
 //! or policy. Assignability accepts equality or coarse-to-fine widening, treats
 //! aliases transparently, and returns false for non-timestamp carriers, including
@@ -14,9 +14,9 @@
 //! remain responsible for value conversion and representation limits.
 
 /// Forward the precision ranks, errors, lowering, and query API from its owner.
-/// See `radix_types::instans_precision` for individual callback, error, and panic
+/// See `radix_types::instant_precision` for individual callback, error, and panic
 /// contracts; these are the same items, not semantic-layer wrappers.
-pub use radix_types::instans_precision::*;
+pub use radix_types::instant_precision::*;
 /// Forward the explicit precision marker and arena-based assignability predicate.
 /// The predicate compares settled precision only, not general type compatibility
 /// or whether a runtime timestamp can be widened without overflow.

@@ -104,7 +104,7 @@ fn assert_literal_is_f32(source: &str) {
     assert!(ints.is_empty(), "only the written float is a literal");
     assert_eq!(
         floats,
-        [Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)][..],
+        [Type::SizedNumeric(Primitive::Float, NumericWidth::F32)][..],
         "the written constant takes the aggregate's f32 element"
     );
 }
@@ -441,7 +441,7 @@ fn a_literal_that_does_not_fit_the_register_element_keeps_its_own_typing() {
     assert!(floats.is_empty());
     assert_eq!(
         ints,
-        [Type::Primitive(Primitive::Numerus)][..],
+        [Type::Primitive(Primitive::Int)][..],
         "1000 stays an unbounded integer literal; it does not adopt the i8 lane"
     );
 }
@@ -458,7 +458,7 @@ fn an_out_of_range_negative_or_big_literal_beside_an_integer_element_keeps_its_o
     assert!(floats.is_empty());
     assert_eq!(
         ints,
-        [Type::Primitive(Primitive::Numerus)][..],
+        [Type::Primitive(Primitive::Int)][..],
         "-3000000000 stays an unbounded integer literal; it does not adopt the i32 element"
     );
     let big = function(
@@ -471,7 +471,7 @@ fn an_out_of_range_negative_or_big_literal_beside_an_integer_element_keeps_its_o
     assert!(floats.is_empty());
     assert_eq!(
         ints,
-        [Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf)][..],
+        [Type::SizedNumeric(Primitive::Int, NumericWidth::Inf)][..],
         "the big literal keeps its own inf constant typing; it does not adopt the i32 element"
     );
 }

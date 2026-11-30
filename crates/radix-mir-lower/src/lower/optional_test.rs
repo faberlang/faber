@@ -9,7 +9,7 @@ fn coalesce_short_circuit_records_missing_type_for_projected_lhs() {
     // `missing_type` when the short-circuit coalesce captures the place into a
     // temp, instead of silently bailing before any diagnostic.
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);

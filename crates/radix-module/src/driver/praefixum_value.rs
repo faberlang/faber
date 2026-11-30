@@ -83,18 +83,18 @@ impl Reader<'_, '_> {
             return self.cell(inner, i64::from(inner_tag), inner_bits);
         }
         match (self.table.get(ty), tag) {
-            (Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _), abi::TAG_INT) => {
+            (Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _), abi::TAG_INT) => {
                 Ok(Value::Int(bits))
             }
-            (Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _), abi::TAG_U64) => {
+            (Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _), abi::TAG_U64) => {
                 Ok(Value::UInt(u64::from_ne_bytes(bits.to_ne_bytes())))
             }
             (
-                Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _),
+                Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _),
                 abi::TAG_FLOAT | abi::TAG_FLOAT32,
             ) => Ok(Value::Float(f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes())))),
-            (Type::Primitive(Primitive::Bivalens), abi::TAG_BOOL) => Ok(Value::Bool(bits != 0)),
-            (Type::Primitive(Primitive::Textus), abi::TAG_TEXT) => {
+            (Type::Primitive(Primitive::Bool), abi::TAG_BOOL) => Ok(Value::Bool(bits != 0)),
+            (Type::Primitive(Primitive::String), abi::TAG_TEXT) => {
                 // SAFETY: a text cell's payload is a live text handle.
                 Ok(Value::Str(Text::new(unsafe {
                     (self.host.text_string)(bits as *const std::ffi::c_void)

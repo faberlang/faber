@@ -106,20 +106,20 @@ impl TypeChecker<'_> {
             | Type::BoundedStack { element: inner, .. }
             | Type::Option(inner)
             | Type::Ref(_, inner)
-            | Type::Promissum(inner)
+            | Type::Promise(inner)
             | Type::Cursor(inner)
             | Type::Atomic(inner)
             | Type::Complex(inner)
-            | Type::Intervallum(inner, _)
+            | Type::Range(inner, _)
             | Type::Set(inner)
             | Type::Alias(_, inner)
             | Type::Tensor(inner, _)
             | Type::Vector(inner, _)
             | Type::Matrix(inner, _)
-            | Type::Sparsa(inner, _) => vec![*inner],
+            | Type::Sparse(inner, _) => vec![*inner],
             Type::Map(key, value)
             | Type::Ledger(key, value)
-            | Type::PromissumFailable(key, value)
+            | Type::PromiseFailable(key, value)
             | Type::AsyncCursor(key, value) => {
                 vec![*key, *value]
             }
@@ -140,7 +140,7 @@ impl TypeChecker<'_> {
                 let mut kids = vec![*base];
                 kids.extend(args.iter().filter_map(|arg| match arg {
                     radix_types::AppliedArg::Type(id) => Some(*id),
-                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
+                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => None,
                 }));
                 kids
             }
@@ -226,24 +226,24 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         let witness = self.resolve_inferred_type(witness);
         match (family, self.types.get(witness).clone()) {
-            (MarkerFamily::Modulus, Type::ModularWord(width)) => {
+            (MarkerFamily::Wrapping, Type::ModularWord(width)) => {
                 Some(self.types.intern(Type::ModularWord(width)))
             }
-            (MarkerFamily::Saturatus, Type::SaturatingWord(width)) => {
+            (MarkerFamily::Saturating, Type::SaturatingWord(width)) => {
                 Some(self.types.intern(Type::SaturatingWord(width)))
             }
             (
-                MarkerFamily::Saturatus,
+                MarkerFamily::Saturating,
                 Type::PolicyFloat(radix_types::FloatPolicy::Saturating, width),
             ) => Some(self.types.intern(Type::PolicyFloat(
                 radix_types::FloatPolicy::Saturating,
                 width,
             ))),
-            (MarkerFamily::Instans, Type::SizedInstans(precision)) => {
+            (MarkerFamily::Instant, Type::SizedInstant(precision)) => {
                 Some(self.types.sized_instans(precision))
             }
-            (MarkerFamily::Instans, Type::Primitive(Primitive::Instans)) => {
-                Some(self.types.primitive(Primitive::Instans))
+            (MarkerFamily::Instant, Type::Primitive(Primitive::Instant)) => {
+                Some(self.types.primitive(Primitive::Instant))
             }
             (expected, Type::MarkerHole { family: other, .. }) if expected == other => {
                 Some(witness)
@@ -375,8 +375,8 @@ impl TypeChecker<'_> {
         matches!(
             (self.types.get(from), self.types.get(to)),
             (
-                Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _),
-                Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _)
+                Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _),
+                Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _)
             )
         ) && !matches!(self.types.get(from), Type::SizedNumeric(_, w) if w.is_decimal())
     }
@@ -556,8 +556,8 @@ impl TypeChecker<'_> {
         }
 
         match (left_ty, right_ty) {
-            (Type::Primitive(Primitive::Numerus), Type::Primitive(Primitive::Fractus))
-            | (Type::Primitive(Primitive::Fractus), Type::Primitive(Primitive::Numerus))
+            (Type::Primitive(Primitive::Int), Type::Primitive(Primitive::Float))
+            | (Type::Primitive(Primitive::Float), Type::Primitive(Primitive::Int))
                 if matches!(policy, UnifyPolicy::Join) =>
             {
                 return self.float_type();
@@ -593,11 +593,11 @@ impl TypeChecker<'_> {
                 let inner = self.unify_with_policy(a, b, span, issue, UnifyPolicy::Invariant);
                 return self.types.set(inner);
             }
-            (Type::Promissum(a), Type::Promissum(b)) => {
+            (Type::Promise(a), Type::Promise(b)) => {
                 let inner = self.unify_with_policy(a, b, span, issue, UnifyPolicy::Invariant);
                 return self.types.promissum(inner);
             }
-            (Type::PromissumFailable(asuccess, aerr), Type::PromissumFailable(bsuccess, berr)) => {
+            (Type::PromiseFailable(asuccess, aerr), Type::PromiseFailable(bsuccess, berr)) => {
                 let success =
                     self.unify_with_policy(asuccess, bsuccess, span, issue, UnifyPolicy::Invariant);
                 let alternate =
@@ -717,7 +717,7 @@ impl TypeChecker<'_> {
                 };
                 return self.types.matrix_with_shape(elem, shape);
             }
-            (Type::Sparsa(ea, sa), Type::Sparsa(eb, sb)) => {
+            (Type::Sparse(ea, sa), Type::Sparse(eb, sb)) => {
                 let elem = self.unify_with_policy(ea, eb, span, issue, UnifyPolicy::Invariant);
                 let Ok(shape) = super::tensor_index::unify_tensor_shape_indices(self, sa, sb, span)
                 else {
@@ -749,7 +749,7 @@ impl TypeChecker<'_> {
                 };
                 return self.types.bounded_ascii(capacity);
             }
-            (Type::BoundedTextus { capacity: ca }, Type::BoundedTextus { capacity: cb }) => {
+            (Type::BoundedString { capacity: ca }, Type::BoundedString { capacity: cb }) => {
                 let Ok(capacity) =
                     super::tensor_index::unify_tensor_shape_indices(self, ca, cb, span)
                 else {
@@ -757,7 +757,7 @@ impl TypeChecker<'_> {
                 };
                 return self.types.bounded_textus(capacity);
             }
-            (Type::BoundedOcteti { capacity: ca }, Type::BoundedOcteti { capacity: cb }) => {
+            (Type::BoundedBytes { capacity: ca }, Type::BoundedBytes { capacity: cb }) => {
                 let Ok(capacity) =
                     super::tensor_index::unify_tensor_shape_indices(self, ca, cb, span)
                 else {
@@ -806,10 +806,10 @@ impl TypeChecker<'_> {
                     exp: ea,
                     mant: ma,
                 },
-                Type::SizedNumeric(Primitive::Fractus, width),
+                Type::SizedNumeric(Primitive::Float, width),
             )
             | (
-                Type::SizedNumeric(Primitive::Fractus, width),
+                Type::SizedNumeric(Primitive::Float, width),
                 Type::SymbolicFloat {
                     sign: sa,
                     exp: ea,
@@ -848,10 +848,10 @@ impl TypeChecker<'_> {
                     exp: ea,
                     mant: ma,
                 },
-                Type::Primitive(Primitive::Fractus),
+                Type::Primitive(Primitive::Float),
             )
             | (
-                Type::Primitive(Primitive::Fractus),
+                Type::Primitive(Primitive::Float),
                 Type::SymbolicFloat {
                     sign: sa,
                     exp: ea,
@@ -934,7 +934,7 @@ impl TypeChecker<'_> {
                     self.unify_with_policy(inner_a, inner_b, span, issue, UnifyPolicy::Invariant);
                 return self.types.complex(inner);
             }
-            (Type::Intervallum(inner_a, a_step), Type::Intervallum(inner_b, b_step)) => {
+            (Type::Range(inner_a, a_step), Type::Range(inner_b, b_step)) => {
                 let inner = self.unify_with_policy(inner_a, inner_b, span, issue, policy);
                 // Steps are part of the type identity (`TypeTable::is_assignable`),
                 // so an assignment across steps is a type error, never a silent
@@ -964,7 +964,7 @@ impl TypeChecker<'_> {
                     if self.types.nullable_inner(left).is_none()
                         && !matches!(
                             self.types.get(self.peel_nominal_aliases(left)),
-                            Type::Primitive(Primitive::Nihil) | Type::Union(_) | Type::Option(_)
+                            Type::Primitive(Primitive::None) | Type::Union(_) | Type::Option(_)
                         )
                         && let Some(right_inner) = self.types.nullable_inner(right)
                     {
@@ -972,7 +972,7 @@ impl TypeChecker<'_> {
                         return if matches!(self.types.get(right), Type::Option(_)) {
                             self.types.option(inner)
                         } else {
-                            let nihil = self.types.primitive(Primitive::Nihil);
+                            let nihil = self.types.primitive(Primitive::None);
                             self.types.intern(Type::Union(vec![inner, nihil]))
                         };
                     }
@@ -1427,7 +1427,7 @@ impl TypeChecker<'_> {
         // applied size args onto the base's free params.
         if matches!(
             self.types.get(base_resolved),
-            Type::Vector(_, _) | Type::Matrix(_, _) | Type::Tensor(_, _) | Type::Sparsa(_, _)
+            Type::Vector(_, _) | Type::Matrix(_, _) | Type::Tensor(_, _) | Type::Sparse(_, _)
         ) {
             return self
                 .rebuild_carrier_with_size_args(base_resolved, &args)
@@ -1452,7 +1452,7 @@ impl TypeChecker<'_> {
                 radix_types::AppliedArg::Size(id) => {
                     shape_vars.insert(*param, *id);
                 }
-                radix_types::AppliedArg::Via(_) => {}
+                radix_types::AppliedArg::Policy(_) => {}
             }
         }
         let substituted = self.substitute_type_params(
@@ -1503,14 +1503,14 @@ impl TypeChecker<'_> {
             .iter()
             .map(|arg| match arg {
                 radix_types::AppliedArg::Size(index) => Some(*index),
-                radix_types::AppliedArg::Type(_) | radix_types::AppliedArg::Via(_) => None,
+                radix_types::AppliedArg::Type(_) | radix_types::AppliedArg::Policy(_) => None,
             })
             .collect::<Option<Vec<_>>>()?;
         match self.types.get(base).clone() {
             Type::Vector(element, _) if size_args.len() == 1 => {
                 Some(self.types.vector_with_width(element, size_args[0]))
             }
-            Type::Sparsa(element, _) if size_args.len() == 1 => {
+            Type::Sparse(element, _) if size_args.len() == 1 => {
                 let shape = self
                     .types
                     .intern_index(radix_types::IndexExpr::Tuple(size_args));

@@ -92,8 +92,8 @@ impl TypeChecker<'_> {
         let Some(interner) = self.interner else {
             return;
         };
-        let nihil = self.types.primitive(Primitive::Nihil);
-        let vacuum = self.types.primitive(Primitive::Vacuum);
+        let nihil = self.types.primitive(Primitive::None);
+        let vacuum = self.types.primitive(Primitive::Void);
         for item in &hir.items {
             let HirItemKind::Function(func) = &item.kind else {
                 continue;
@@ -137,11 +137,11 @@ impl TypeChecker<'_> {
                 self.check_expr(opener);
             }
             self.missing_type_annotation("sermo_type_not_registered", span);
-            return self.types.primitive(Primitive::Ignotum);
+            return self.types.primitive(Primitive::Unknown);
         };
         let Some(route_types) = self.ad_routes.get(&route).copied() else {
             if let Some(opener) = opener {
-                let value = self.types.primitive(Primitive::Valor);
+                let value = self.types.primitive(Primitive::Value);
                 let opener_ty = self.check_expr_with_expected(opener, Some(value));
                 self.unify_assign_issue(
                     opener_ty,
@@ -154,7 +154,7 @@ impl TypeChecker<'_> {
         };
         let takes_opener = !matches!(
             self.types.get(route_types.opener),
-            Type::Primitive(Primitive::Nihil)
+            Type::Primitive(Primitive::None)
         );
         match (opener, takes_opener) {
             (Some(opener), true) => {

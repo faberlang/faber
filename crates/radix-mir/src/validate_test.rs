@@ -72,7 +72,7 @@ fn unary_op_program(
     operand_ty: MirType,
     result_ty: MirType,
 ) -> MirProgram {
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -136,7 +136,7 @@ fn unary_op_program(
 }
 
 fn tensor_mty(types: &mut TypeTable, dims: &[u64]) -> MirType {
-    let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let dim_ids: Vec<_> = dims
         .iter()
         .map(|&d| types.intern_index(IndexExpr::Literal(d)))
@@ -193,8 +193,8 @@ mod message_union_tests {
         let field = interner.intern("nuntius");
         let other = interner.intern("other");
         let mut types = TypeTable::new();
-        let text = types.primitive(Primitive::Textus);
-        let number = types.primitive(Primitive::Numerus);
+        let text = types.primitive(Primitive::String);
+        let number = types.primitive(Primitive::Int);
         let good = types.intern(Type::Record([(field, text)].into_iter().collect()));
         let bad = types.intern(Type::Record([(field, number)].into_iter().collect()));
         let missing = types.intern(Type::Record([(other, text)].into_iter().collect()));

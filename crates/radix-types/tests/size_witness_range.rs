@@ -132,10 +132,7 @@ fn size_witness_range_full_width_canonicalizes_after_affine_resolution() {
         &mut |issue| panic!("{issue:?}"),
     )
     .expect("ranged syntax");
-    assert_eq!(
-        ty,
-        types.sized_numeric(Primitive::Numerus, NumericWidth::U8)
-    );
+    assert_eq!(ty, types.sized_numeric(Primitive::Int, NumericWidth::U8));
 }
 
 #[test]

@@ -30,7 +30,7 @@ fn raw_bits_are_admitted_on_the_c_target() {
 fn width_changing_list_decode_is_refused_by_name() {
     let mut types = TypeTable::new();
     let b8 = types.bits(BitsWidth::B8);
-    let u16_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U16);
+    let u16_ty = types.sized_numeric(Primitive::Int, NumericWidth::U16);
     let (source, target) = (list_of(&mut types, b8), list_of(&mut types, u16_ty));
     let error = reject_list_width_decode(&types, Some(source), target, true, "HirRust")
         .expect_err("a width-changing list decode is refused");
@@ -55,7 +55,7 @@ fn width_changing_list_decode_is_refused_by_name() {
 fn same_width_list_conversion_is_not_matched() {
     let mut types = TypeTable::new();
     let b8 = types.bits(BitsWidth::B8);
-    let u8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
+    let u8_ty = types.sized_numeric(Primitive::Int, NumericWidth::U8);
     let (source, target) = (list_of(&mut types, b8), list_of(&mut types, u8_ty));
     assert!(list_width_change(&types, source, target).is_none());
     assert!(reject_list_width_decode(&types, Some(source), target, false, "HirRust").is_ok());
@@ -64,7 +64,7 @@ fn same_width_list_conversion_is_not_matched() {
 #[test]
 fn list_text_conversion_matches_both_directions_of_bits_and_text() {
     let mut types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let b8 = types.bits(BitsWidth::B8);
     let b32 = types.bits(BitsWidth::B32);
     let (bytes, words) = (list_of(&mut types, b8), list_of(&mut types, b32));
@@ -98,9 +98,9 @@ fn list_text_conversion_matches_both_directions_of_bits_and_text() {
 #[test]
 fn list_text_conversion_leaves_other_pairs_alone() {
     let mut types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let b8 = types.bits(BitsWidth::B8);
-    let u8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
+    let u8_ty = types.sized_numeric(Primitive::Int, NumericWidth::U8);
     let (bits, bytes) = (list_of(&mut types, b8), list_of(&mut types, u8_ty));
     assert!(list_text_conversion(&types, bytes, text).is_none());
     assert!(list_text_conversion(&types, text, bytes).is_none());
@@ -113,7 +113,7 @@ fn list_text_conversion_leaves_other_pairs_alone() {
 #[test]
 fn byte_text_conversion_is_the_eight_bit_pair_in_both_directions() {
     let mut types = TypeTable::new();
-    let text = types.primitive(Primitive::Textus);
+    let text = types.primitive(Primitive::String);
     let (b8, b16) = (types.bits(BitsWidth::B8), types.bits(BitsWidth::B16));
     let (bytes, units) = (list_of(&mut types, b8), list_of(&mut types, b16));
     assert!(is_byte_text_conversion(&types, bytes, text));

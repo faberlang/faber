@@ -377,7 +377,7 @@ impl FunctionLower<'_, '_> {
             | Type::Vector(element, _)
             | Type::Matrix(element, _)
             | Type::Tensor(element, _) => Ok(MirType::semantic(*element)),
-            Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => {
+            Type::BoundedBytes { .. } | Type::Primitive(Primitive::Bytes) => {
                 convert::byte_element(self.state.input.types)
                     .map(MirType::semantic)
                     .ok_or_else(|| Decline::new("byte buffer element"))
@@ -467,7 +467,7 @@ impl FunctionLower<'_, '_> {
                         radix_types::AppliedArg::Size(index) => {
                             shapes.insert(*param, *index);
                         }
-                        radix_types::AppliedArg::Via(_) => {}
+                        radix_types::AppliedArg::Policy(_) => {}
                     }
                 }
                 radix_mir::generic::instantiate_existing_generic_type_with_shapes(
@@ -602,7 +602,7 @@ impl FunctionLower<'_, '_> {
                 radix_types::AppliedArg::Size(index) => {
                     shapes.insert(*param, *index);
                 }
-                radix_types::AppliedArg::Via(_) => {}
+                radix_types::AppliedArg::Policy(_) => {}
             }
         }
         let field_ty = radix_mir::generic::instantiate_existing_generic_type_with_shapes(
@@ -724,7 +724,7 @@ impl FunctionLower<'_, '_> {
         if rep == Rep::Int
             && matches!(
                 resolve(table, ty.semantic_id()),
-                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
                     | Type::ModularWord(NumericWidth::U64)
                     | Type::SaturatingWord(NumericWidth::U64)
             )

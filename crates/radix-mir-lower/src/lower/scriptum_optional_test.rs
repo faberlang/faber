@@ -21,8 +21,8 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let mut types = TypeTable::new();
-        let textus = types.primitive(Primitive::Textus);
-        let numerus = types.primitive(Primitive::Numerus);
+        let textus = types.primitive(Primitive::String);
+        let numerus = types.primitive(Primitive::Int);
         let optional_textus = types.option(textus);
         let mut interner = Interner::new();
         let template = interner.intern("§");
@@ -209,7 +209,7 @@ fn optional_template_local_destination_validates() {
             vec![local],
             Vec::new(),
             None,
-            fixture.types.primitive(Primitive::Vacuum),
+            fixture.types.primitive(Primitive::Void),
         )],
     };
     fixture
@@ -246,7 +246,7 @@ fn optional_template_call_argument_validates_against_parameter() {
         Vec::new(),
         vec![call],
         None,
-        fixture.types.primitive(Primitive::Vacuum),
+        fixture.types.primitive(Primitive::Void),
     );
     let optional_ty = MirType::semantic(fixture.optional_textus);
     let callee = MirFunction {
@@ -274,7 +274,7 @@ fn optional_template_call_argument_validates_against_parameter() {
             terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span: Span::default() },
             span: Span::default(),
         }],
-        return_ty: MirType::semantic(fixture.types.primitive(Primitive::Vacuum)),
+        return_ty: MirType::semantic(fixture.types.primitive(Primitive::Void)),
         error_ty: None,
         is_async: false,
         is_generator: false,

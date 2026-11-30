@@ -22,7 +22,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let mut types = TypeTable::new();
-        let scalar = types.primitive(Primitive::Numerus);
+        let scalar = types.primitive(Primitive::Int);
         let list = types.intern(Type::Array(scalar));
         Self {
             types,

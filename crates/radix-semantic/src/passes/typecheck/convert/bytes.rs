@@ -22,7 +22,7 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         if !(matches!(
             self.types.get(self.resolve_inferred_type(source_ty)),
-            Type::Primitive(Primitive::Octeti)
+            Type::Primitive(Primitive::Bytes)
         ) || self.is_bytes_list(source_ty))
         {
             return None;
@@ -82,7 +82,7 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         let target_is_bytes = matches!(
             self.types.get(self.resolve_inferred_type(target_resolved)),
-            Type::Primitive(Primitive::Octeti)
+            Type::Primitive(Primitive::Bytes)
         ) || self.is_bytes_list(target_resolved);
         if !target_is_bytes {
             return None;
@@ -142,7 +142,7 @@ impl TypeChecker<'_> {
         params: &[Symbol],
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
-        let Type::BoundedOcteti { capacity } = self
+        let Type::BoundedBytes { capacity } = self
             .types
             .get(self.resolve_inferred_type(target_resolved))
             .clone()
@@ -192,7 +192,7 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         if !(matches!(
             self.types.get(self.resolve_inferred_type(target_resolved)),
-            Type::Primitive(Primitive::Octeti)
+            Type::Primitive(Primitive::Bytes)
         ) || self.is_bytes_list(target_resolved))
         {
             return None;
@@ -209,7 +209,7 @@ impl TypeChecker<'_> {
         // element still requires one.
         let one_byte = matches!(
             self.types.get(self.resolve_inferred_type(elem)),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::U8)
+            Type::SizedNumeric(Primitive::Int, NumericWidth::I8 | NumericWidth::U8)
         );
         if one_byte {
             if !params.is_empty() && !self.conversion_is_byte_order_only(params) {
@@ -284,7 +284,7 @@ impl TypeChecker<'_> {
         let elem_ty = self.types.get(self.resolve_inferred_type(elem));
         let one_byte = matches!(
             elem_ty,
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::U8)
+            Type::SizedNumeric(Primitive::Int, NumericWidth::I8 | NumericWidth::U8)
         );
         if one_byte {
             if !params.is_empty() && !self.conversion_is_byte_order_only(params) {
@@ -417,7 +417,7 @@ impl TypeChecker<'_> {
     /// decode, endian windows, register targets, the tensor inverse).
     fn is_bytes_tensor_source(&self, source_ty: TypeId) -> bool {
         match self.types.get(self.resolve_inferred_type(source_ty)) {
-            Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => true,
+            Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => true,
             _ => self.is_bytes_list(source_ty),
         }
     }
@@ -467,7 +467,7 @@ impl TypeChecker<'_> {
             (source_kind, Type::Vector(elem, width))
                 if matches!(
                     source_kind,
-                    Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti)
+                    Type::BoundedBytes { .. } | Type::Primitive(Primitive::Bytes)
                 ) || self.is_bytes_list(source_resolved) =>
             {
                 if !self.conversion_has_endian_hint(params) {
@@ -507,7 +507,7 @@ impl TypeChecker<'_> {
                             Some(self.error_type)
                         }
                     }
-                    Type::BoundedOcteti { capacity } => {
+                    Type::BoundedBytes { capacity } => {
                         if !self.conversion_has_endian_hint(params) {
                             self.invalid_conversion(ISSUE_VECTOR_TO_BYTES_UNSPECIFIED, span);
                             return Some(self.error_type);
@@ -554,8 +554,8 @@ impl TypeChecker<'_> {
     /// integer only.
     fn register_element_width_bytes(&self, elem: TypeId) -> Option<u8> {
         match self.types.get(self.resolve_inferred_type(elem)) {
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16) => Some(2),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32) => Some(4),
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U16) => Some(2),
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U32) => Some(4),
             _ => None,
         }
     }
@@ -567,7 +567,7 @@ impl TypeChecker<'_> {
             return Some(len as u64);
         }
         match self.types.get(source_resolved) {
-            Type::BoundedOcteti { capacity } => match self.types.get_index(*capacity) {
+            Type::BoundedBytes { capacity } => match self.types.get_index(*capacity) {
                 IndexExpr::Literal(capacity) => Some(*capacity),
                 _ => None,
             },
@@ -580,8 +580,8 @@ impl TypeChecker<'_> {
         let numeric = |ty: TypeId| {
             matches!(
                 self.types.get(self.resolve_inferred_type(ty)),
-                Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-                    | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+                Type::Primitive(Primitive::Int | Primitive::Float)
+                    | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
             )
         };
         numeric(elem) && numeric(target_elem)
@@ -602,7 +602,7 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         if !matches!(
             self.types.get(target_carrier),
-            Type::Primitive(Primitive::Textus) | Type::BoundedTextus { .. }
+            Type::Primitive(Primitive::String) | Type::BoundedString { .. }
         ) {
             return None;
         }
@@ -617,7 +617,7 @@ impl TypeChecker<'_> {
         if matches!(
             self.types.get(element),
             Type::Bits(_)
-                | Type::Primitive(Primitive::Octeti | Primitive::Valor | Primitive::Ignotum)
+                | Type::Primitive(Primitive::Bytes | Primitive::Value | Primitive::Unknown)
                 | Type::Param(_)
                 | Type::Infer(_)
         ) {
@@ -655,7 +655,7 @@ impl TypeChecker<'_> {
         let source = self.resolve_inferred_type(source_ty);
         if !matches!(
             self.types.get(source),
-            Type::Primitive(Primitive::Textus) | Type::BoundedTextus { .. }
+            Type::Primitive(Primitive::String) | Type::BoundedString { .. }
         ) {
             return None;
         }
@@ -674,7 +674,7 @@ impl TypeChecker<'_> {
 /// Bit width of a non-native packed integer element (`u1`..`u63`, `i2`..`i63` excluding `{8, 16, 32}`).
 fn packed_tensor_element_bits(ty: &Type) -> Option<u8> {
     match ty {
-        Type::SizedNumeric(Primitive::Numerus, width) if width.is_non_native_int() => {
+        Type::SizedNumeric(Primitive::Int, width) if width.is_non_native_int() => {
             width.int_bit_width()
         }
         _ => None,

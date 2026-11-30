@@ -915,7 +915,7 @@ pub struct FunctionProvenanceTableWire {
 /// generic parameters, parameterized sort directions and reduction operators, and
 /// English names for the syntax enums embedded in HIR declarations and imports,
 /// including numeric JSON literal variants.
-pub const SCHEMA_VERSION: u32 = 107;
+pub const SCHEMA_VERSION: u32 = 108;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -32,8 +32,7 @@ impl TypeChecker<'_> {
     /// This is distinct from text scalars and bounded-buffer bit-vector elements;
     /// bounds and diagnostics are handled by the caller.
     pub fn byte_element_type(&mut self) -> TypeId {
-        self.types
-            .sized_numeric(Primitive::Numerus, NumericWidth::U8)
+        self.types.sized_numeric(Primitive::Int, NumericWidth::U8)
     }
 
     /// Select a loop binding type from a normalized source type and mode.
@@ -88,7 +87,7 @@ impl TypeChecker<'_> {
             | Type::Tensor(inner, _)
             | Type::Matrix(inner, _)
             | Type::Vector(inner, _)
-            | Type::Sparsa(inner, _)
+            | Type::Sparse(inner, _)
                 if ex =>
             {
                 inner
@@ -99,11 +98,11 @@ impl TypeChecker<'_> {
                 self.types.array(inner);
                 inner
             }
-            Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } if ex => {
+            Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } if ex => {
                 self.byte_element_type()
             }
-            Type::Primitive(Primitive::Textus | Primitive::Ascii)
-            | Type::BoundedTextus { .. }
+            Type::Primitive(Primitive::String | Primitive::Ascii)
+            | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
                 if ex =>
             {
@@ -153,10 +152,10 @@ fn is_iterable_kind(kind: &Type) -> bool {
             | Type::Tensor(_, _)
             | Type::Matrix(_, _)
             | Type::Vector(_, _)
-            | Type::Sparsa(_, _)
-            | Type::Primitive(Primitive::Textus | Primitive::Ascii | Primitive::Octeti)
-            | Type::BoundedTextus { .. }
+            | Type::Sparse(_, _)
+            | Type::Primitive(Primitive::String | Primitive::Ascii | Primitive::Bytes)
+            | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
-            | Type::BoundedOcteti { .. }
+            | Type::BoundedBytes { .. }
     )
 }

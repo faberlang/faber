@@ -423,7 +423,7 @@ impl BodyFacts<'_> {
                     .insert(param.def_id, coordinates.to_vec());
                 self.output.widths.push(KernelWidthRequirement {
                     span: param.span,
-                    primitive: Primitive::Numerus,
+                    primitive: Primitive::Int,
                     width: NumericWidth::I32,
                     policy: KernelNumericPolicy::Exact,
                 });

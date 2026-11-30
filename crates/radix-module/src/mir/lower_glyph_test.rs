@@ -30,7 +30,7 @@ fn dump_source(source: &str) -> String {
 // ===========================================================================
 
 fn glyph_f32_tensor_ty(types: &mut TypeTable) -> TypeId {
-    let elem = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let elem = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let row = types.intern_index(IndexExpr::Literal(2));
     let column = types.intern_index(IndexExpr::Literal(2));
     let shape = types.intern_index(IndexExpr::Tuple(vec![row, column]));
@@ -38,7 +38,7 @@ fn glyph_f32_tensor_ty(types: &mut TypeTable) -> TypeId {
 }
 
 fn glyph_f32_matrix_ty(types: &mut TypeTable) -> TypeId {
-    let elem = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let elem = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let row = types.intern_index(IndexExpr::Literal(2));
     let column = types.intern_index(IndexExpr::Literal(2));
     let shape = types.intern_index(IndexExpr::Tuple(vec![row, column]));
@@ -438,7 +438,7 @@ functio vecmat(vector<f32, magnitudo 4> v, matrix<f32, [3, 2]> m) → vector<f32
 #[test]
 fn rejects_glyph_vector_matrix_dot_width_mismatch_at_lowering() {
     let mut types = TypeTable::new();
-    let elem = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let elem = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let width = types.intern_index(IndexExpr::Literal(3));
     let vector_ty = types.intern(Type::Vector(elem, width));
     let matrix_ty = glyph_f32_matrix_ty(&mut types);

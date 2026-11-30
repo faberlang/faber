@@ -527,12 +527,12 @@ const TWIN_TRANSLATED_SOURCES: &[(&str, &str, &str, &str)] = &[
 fn en_twin_surfaces_resolve_to_canonical_all_and_any() {
     let pack = en_pack();
     assert_eq!(
-        pack.intrinsic_canonical(IntrinsicReceiver::Lista, "all"),
+        pack.intrinsic_canonical(IntrinsicReceiver::List, "all"),
         Some("omnia"),
         "the en reverse cache must map `all` → `omnia` for Lista"
     );
     assert_eq!(
-        pack.intrinsic_canonical(IntrinsicReceiver::Lista, "any"),
+        pack.intrinsic_canonical(IntrinsicReceiver::List, "any"),
         Some("quilibet"),
         "the en reverse cache must map `any` → `quilibet` for Lista"
     );
@@ -553,17 +553,17 @@ fn translated_pack_rows_resolve_both_twins_on_list() {
     for (locale, all_surface, any_surface, source) in TWIN_TRANSLATED_SOURCES {
         let pack = pack(locale);
         assert_eq!(
-            pack.intrinsic_canonical(IntrinsicReceiver::Lista, all_surface),
+            pack.intrinsic_canonical(IntrinsicReceiver::List, all_surface),
             Some("omnia"),
             "{locale}: `{all_surface}` must be the pack's own row for `omnia`"
         );
         assert_eq!(
-            pack.intrinsic_canonical(IntrinsicReceiver::Lista, any_surface),
+            pack.intrinsic_canonical(IntrinsicReceiver::List, any_surface),
             Some("quilibet"),
             "{locale}: `{any_surface}` must be the pack's own row for `quilibet`"
         );
         assert_eq!(
-            pack.intrinsic_canonical(IntrinsicReceiver::Lista, "omnia"),
+            pack.intrinsic_canonical(IntrinsicReceiver::List, "omnia"),
             None,
             "{locale}: the Latin spelling must not be a declared surface"
         );
@@ -594,7 +594,7 @@ fn list_find_and_regex_find_share_a_surface_and_resolve_by_receiver_family() {
     ] {
         let pack = pack(locale);
         assert_eq!(
-            pack.intrinsic_canonical(IntrinsicReceiver::Lista, find_surface),
+            pack.intrinsic_canonical(IntrinsicReceiver::List, find_surface),
             Some("reperta"),
             "{locale}: `{find_surface}` must be the list search row"
         );
@@ -628,12 +628,12 @@ fn list_join_surface_resolves_to_extend_in_every_pack() {
     ] {
         let pack = pack(locale);
         assert_eq!(
-            pack.intrinsic_canonical(IntrinsicReceiver::Lista, extend_surface),
+            pack.intrinsic_canonical(IntrinsicReceiver::List, extend_surface),
             Some("extende"),
             "{locale}: `{extend_surface}` must be the list join row"
         );
         assert_eq!(
-            pack.intrinsic_canonical(IntrinsicReceiver::Lista, append_surface),
+            pack.intrinsic_canonical(IntrinsicReceiver::List, append_surface),
             Some("appende"),
             "{locale}: `{append_surface}` must stay the one-element append row"
         );
@@ -667,12 +667,12 @@ fn twin_canonical_latin_spelling_is_miss_under_en() {
 fn la_pack_resolves_twins_registry_direct_without_rows() {
     let la = la_pack();
     assert_eq!(
-        la.intrinsic_canonical(IntrinsicReceiver::Lista, "omnia"),
+        la.intrinsic_canonical(IntrinsicReceiver::List, "omnia"),
         None,
         "la must have no reverse-cache row for `omnia` (identity-by-absence)"
     );
     assert_eq!(
-        la.intrinsic_canonical(IntrinsicReceiver::Lista, "quilibet"),
+        la.intrinsic_canonical(IntrinsicReceiver::List, "quilibet"),
         None,
         "la must have no reverse-cache row for `quilibet` (identity-by-absence)"
     );

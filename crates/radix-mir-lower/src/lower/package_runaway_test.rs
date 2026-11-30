@@ -12,7 +12,7 @@ fn monomorphization_runaway_package() {
         let name = interner.intern("T");
         let param = types.intern(Type::Param(name));
         let child = if growing { types.array(param) } else { param };
-        let initial = types.sized_numeric(Primitive::Numerus, radix_types::NumericWidth::I32);
+        let initial = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I32);
         // Read-only substitution needs the nested concrete types already in the arena.
         let mut concrete = initial;
         if growing {
@@ -20,7 +20,7 @@ fn monomorphization_runaway_package() {
                 concrete = types.array(concrete);
             }
         }
-        let unit_ty = types.primitive(Primitive::Vacuum);
+        let unit_ty = types.primitive(Primitive::Void);
         let span = Span::default();
         let source = DefId(42);
         let make_function = |id, source, arg| MirFunction {

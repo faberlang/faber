@@ -18,14 +18,14 @@ impl Validator<'_, '_> {
     ) {
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Bivalens),
+            self.primitive(Primitive::Bool),
             span,
             "text predicate result is not bivalens",
         );
         if let Some(receiver_ty) = first_arg_ty {
             self.require_exact(
                 receiver_ty,
-                self.primitive(Primitive::Textus),
+                self.primitive(Primitive::String),
                 span,
                 "text predicate receiver is not textus",
             );
@@ -35,7 +35,7 @@ impl Validator<'_, '_> {
         {
             self.require_exact(
                 arg_ty,
-                self.primitive(Primitive::Textus),
+                self.primitive(Primitive::String),
                 span,
                 "text predicate argument is not textus",
             );
@@ -51,7 +51,7 @@ impl Validator<'_, '_> {
     ) {
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Bivalens),
+            self.primitive(Primitive::Bool),
             span,
             "regex consentit result is not bivalens",
         );
@@ -68,7 +68,7 @@ impl Validator<'_, '_> {
         {
             self.require_exact(
                 arg_ty,
-                self.primitive(Primitive::Textus),
+                self.primitive(Primitive::String),
                 span,
                 "regex consentit argument is not textus",
             );
@@ -83,14 +83,14 @@ impl Validator<'_, '_> {
     ) {
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Textus),
+            self.primitive(Primitive::String),
             span,
             "text transform result is not textus",
         );
         if let Some(receiver_ty) = first_arg_ty {
             self.require_exact(
                 receiver_ty,
-                self.primitive(Primitive::Textus),
+                self.primitive(Primitive::String),
                 span,
                 "text transform receiver is not textus",
             );
@@ -107,7 +107,7 @@ impl Validator<'_, '_> {
         if let Some(receiver_ty) = first_arg_ty {
             self.require_exact(
                 receiver_ty,
-                self.primitive(Primitive::Textus),
+                self.primitive(Primitive::String),
                 span,
                 "text split receiver is not textus",
             );
@@ -117,13 +117,13 @@ impl Validator<'_, '_> {
         {
             self.require_exact(
                 separator_ty,
-                self.primitive(Primitive::Textus),
+                self.primitive(Primitive::String),
                 span,
                 "text split separator is not textus",
             );
         }
         match self.type_kind(call.return_ty) {
-            Type::Array(inner) if *inner == self.primitive(Primitive::Textus).semantic_id() => {}
+            Type::Array(inner) if *inner == self.primitive(Primitive::String).semantic_id() => {}
             _ => self.error(span, "text split result is not lista<textus>"),
         }
     }
@@ -137,14 +137,14 @@ impl Validator<'_, '_> {
     ) {
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Textus),
+            self.primitive(Primitive::String),
             span,
             "text replace result is not textus",
         );
         if let Some(receiver_ty) = first_arg_ty {
             self.require_exact(
                 receiver_ty,
-                self.primitive(Primitive::Textus),
+                self.primitive(Primitive::String),
                 span,
                 "text replace receiver is not textus",
             );
@@ -153,7 +153,7 @@ impl Validator<'_, '_> {
             if let Some(arg_ty) = self.validate_operand(scope, arg, span) {
                 self.require_exact(
                     arg_ty,
-                    self.primitive(Primitive::Textus),
+                    self.primitive(Primitive::String),
                     span,
                     "text replace argument is not textus",
                 );
@@ -170,9 +170,9 @@ impl Validator<'_, '_> {
         if let Some(receiver_ty) = first_arg_ty
             && !matches!(
                 self.type_kind(receiver_ty),
-                Type::Primitive(Primitive::Ascii | Primitive::Textus)
+                Type::Primitive(Primitive::Ascii | Primitive::String)
                     | Type::BoundedAscii { .. }
-                    | Type::BoundedTextus { .. }
+                    | Type::BoundedString { .. }
             )
         {
             self.error(span, "cord cursor receiver is not ascii or textus");
@@ -232,7 +232,7 @@ impl Validator<'_, '_> {
         let element = if matches!(op, MirCollectionOp::RegexFindAll) {
             Primitive::Match
         } else {
-            Primitive::Textus
+            Primitive::String
         };
         let expected = self.primitive(element).semantic_id();
         let ok = matches!(
@@ -255,9 +255,9 @@ impl Validator<'_, '_> {
     ) {
         let (result_inner, optional) = match op {
             MirCollectionOp::RegexFind => (Primitive::Match, true),
-            MirCollectionOp::MatchText => (Primitive::Textus, false),
-            MirCollectionOp::MatchStart | MirCollectionOp::MatchEnd => (Primitive::Numerus, false),
-            _ => (Primitive::Textus, true),
+            MirCollectionOp::MatchText => (Primitive::String, false),
+            MirCollectionOp::MatchStart | MirCollectionOp::MatchEnd => (Primitive::Int, false),
+            _ => (Primitive::String, true),
         };
         let expected = self.primitive(result_inner);
         if !optional {
@@ -301,7 +301,7 @@ impl Validator<'_, '_> {
         } else {
             self.require_exact(
                 arg_ty,
-                self.primitive(Primitive::Textus),
+                self.primitive(Primitive::String),
                 span,
                 "regex/match operation argument is not textus",
             );
@@ -324,7 +324,7 @@ impl Validator<'_, '_> {
         let receiver = if matches!(op, MirCollectionOp::RegexReplace) {
             Primitive::Regex
         } else {
-            Primitive::Textus
+            Primitive::String
         };
         if let Some(receiver_ty) = first_arg_ty {
             self.require_exact(
@@ -336,7 +336,7 @@ impl Validator<'_, '_> {
         }
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Textus),
+            self.primitive(Primitive::String),
             span,
             "regex text operation result is not textus",
         );
@@ -344,7 +344,7 @@ impl Validator<'_, '_> {
             if let Some(arg_ty) = self.validate_operand(scope, arg, span) {
                 self.require_exact(
                     arg_ty,
-                    self.primitive(Primitive::Textus),
+                    self.primitive(Primitive::String),
                     span,
                     "regex text operation argument is not textus",
                 );
@@ -374,7 +374,7 @@ impl Validator<'_, '_> {
         }
         self.require_exact(
             call.return_ty,
-            self.primitive(Primitive::Textus),
+            self.primitive(Primitive::String),
             span,
             "regex replace-each result is not textus",
         );
@@ -383,7 +383,7 @@ impl Validator<'_, '_> {
         {
             self.require_exact(
                 text_ty,
-                self.primitive(Primitive::Textus),
+                self.primitive(Primitive::String),
                 span,
                 "regex replace-each text is not textus",
             );
@@ -391,7 +391,7 @@ impl Validator<'_, '_> {
         if let Some(replacements) = call.args.get(2)
             && let Some(replacements_ty) = self.validate_operand(scope, replacements, span)
         {
-            let text = self.primitive(Primitive::Textus);
+            let text = self.primitive(Primitive::String);
             let ok = matches!(
                 self.type_kind(replacements_ty),
                 Type::Array(inner) if self.context.types.equals(*inner, text.semantic_id())

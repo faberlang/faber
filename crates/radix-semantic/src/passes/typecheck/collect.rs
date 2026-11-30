@@ -65,7 +65,7 @@ impl TypeChecker<'_> {
         is_generator: bool,
     ) -> (TypeId, Option<TypeId>) {
         if is_async && is_generator {
-            let alternate = err.unwrap_or_else(|| self.types.primitive(Primitive::Numquam));
+            let alternate = err.unwrap_or_else(|| self.types.primitive(Primitive::Never));
             return (self.types.async_cursor(ret, alternate), None);
         }
 
@@ -396,13 +396,13 @@ impl TypeChecker<'_> {
             return;
         };
         let span = radix_lexer::Span::default();
-        let text = self.types.primitive(Primitive::Textus);
+        let text = self.types.primitive(Primitive::String);
         let ascii = self.types.primitive(Primitive::Ascii);
-        let value = self.types.primitive(Primitive::Valor);
-        let number = self.types.primitive(Primitive::Numerus);
+        let value = self.types.primitive(Primitive::Value);
+        let number = self.types.primitive(Primitive::Int);
         let status_ty = crate::builtins::frame_types::status_type_id(self.types, self.resolver)
             .unwrap_or_else(|| self.vacuum_type());
-        let nihil = self.types.primitive(Primitive::Nihil);
+        let nihil = self.types.primitive(Primitive::None);
         let text_nihil = self.types.intern(Type::Union(vec![text, nihil]));
         let value_nihil = self.types.intern(Type::Union(vec![value, nihil]));
 
@@ -510,8 +510,8 @@ impl TypeChecker<'_> {
             return;
         };
 
-        let text = self.types.primitive(Primitive::Textus);
-        let value = self.types.primitive(Primitive::Valor);
+        let text = self.types.primitive(Primitive::String);
+        let value = self.types.primitive(Primitive::Value);
         let params_ty = self.types.array(value);
         let span = radix_lexer::Span::default();
 

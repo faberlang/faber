@@ -84,7 +84,7 @@ impl BackwardCompanionAbi {
     /// allocate nothing.
     #[must_use]
     pub fn residual_and_upstream(ret: TypeId, types: &TypeTable) -> (TypeId, TypeId) {
-        (types.primitive(Primitive::Vacuum), ret)
+        (types.primitive(Primitive::Void), ret)
     }
 }
 

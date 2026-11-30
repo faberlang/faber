@@ -26,7 +26,7 @@ impl FunctionBuilder<'_> {
                 || self.range_index_ty(&[Some(range.start), Some(range.end), range.step]),
                 MirType::semantic,
             );
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
 
         let index = self.next_local_id();
         self.storage.locals.push(MirLocalDecl {
@@ -260,7 +260,7 @@ impl FunctionBuilder<'_> {
             .binding
             .and_then(|binding| coordinate_type(body, binding))
             .map_or_else(|| self.range_index_ty(&[Some(range.start), range.step]), MirType::semantic);
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
 
         let index = self.next_local_id();
         self.storage.locals.push(MirLocalDecl {
@@ -322,7 +322,7 @@ impl FunctionBuilder<'_> {
                     self.switch_to(trap_id);
                     let message =
                         MirOperand::Constant(MirConstant::String(self.context.diagnostics.range_step_not_positive));
-                    let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
+                    let numquam = MirType::semantic(self.types.primitive(Primitive::Never));
                     self.append_stmt(MirStatement {
                         kind: MirStatementKind::RuntimeCall {
                             destination: None,
@@ -439,7 +439,7 @@ impl FunctionBuilder<'_> {
             ));
             return None;
         }
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
         let span = expr.span;
 
         let mut members = Vec::with_capacity(ranges.len());
@@ -592,7 +592,7 @@ impl FunctionBuilder<'_> {
         let range_axis = &axes[level];
         let innermost = level + 1 == axes.len();
         let numerus = range_axis.index_ty;
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
 
         let cond_id = self.fresh_block(span);
         let then_target = if innermost {
@@ -673,10 +673,7 @@ impl FunctionBuilder<'_> {
             .filter_map(|bound| bound.ty)
             .map(|ty| self.types.peel_access_marker(ty).1)
             .find(|&ty| radix_types::numeric_width::is_unbounded_integer_type(self.types, ty))
-            .map_or_else(
-                || MirType::semantic(self.types.primitive(Primitive::Numerus)),
-                MirType::semantic,
-            )
+            .map_or_else(|| MirType::semantic(self.types.primitive(Primitive::Int)), MirType::semantic)
     }
 
     /// Reuse an immutable counter binder, or allocate a separate mutable body local.
@@ -990,7 +987,7 @@ impl FunctionBuilder<'_> {
         let (_, carrier) = self.types.peel_access_marker(ty);
         matches!(
             self.types.get(carrier),
-            Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _)
+            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
         )
     }
 
@@ -1039,7 +1036,7 @@ impl FunctionBuilder<'_> {
     fn integer_floor(&self, ty: radix_types::TypeId) -> Option<i128> {
         let (_, carrier) = self.types.peel_access_marker(ty);
         match self.types.get(carrier) {
-            Type::SizedNumeric(Primitive::Numerus, width) => width.integer_range().map(|(min, _)| min),
+            Type::SizedNumeric(Primitive::Int, width) => width.integer_range().map(|(min, _)| min),
             _ => None,
         }
     }
@@ -1080,7 +1077,7 @@ impl FunctionBuilder<'_> {
 
             self.switch_to(trap_id);
             let message = MirOperand::Constant(MirConstant::String(self.context.diagnostics.range_step_not_positive));
-            let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
+            let numquam = MirType::semantic(self.types.primitive(Primitive::Never));
             self.append_stmt(MirStatement {
                 kind: MirStatementKind::RuntimeCall {
                     destination: None,
@@ -1183,7 +1180,7 @@ impl FunctionBuilder<'_> {
     pub(super) fn range_carrier_edges(&self, ty: MirType) -> Option<(MirConstant, MirConstant)> {
         let (_, carrier) = self.types.peel_access_marker(ty.semantic_id());
         match self.types.get(carrier) {
-            Type::SizedNumeric(Primitive::Numerus, width) => {
+            Type::SizedNumeric(Primitive::Int, width) => {
                 let (min, max) = width.integer_range()?;
                 if width.is_unsigned_int() {
                     Some((
@@ -1197,7 +1194,7 @@ impl FunctionBuilder<'_> {
                     ))
                 }
             }
-            Type::Primitive(Primitive::Numerus) if self.context.uses_range_guard_i64_edges() => {
+            Type::Primitive(Primitive::Int) if self.context.uses_range_guard_i64_edges() => {
                 Some((MirConstant::Int(i64::MIN), MirConstant::Int(i64::MAX)))
             }
             _ => None,

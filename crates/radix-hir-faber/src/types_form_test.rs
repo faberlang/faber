@@ -28,22 +28,22 @@ impl KeywordSurface for LaSurface {
 
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
-            TypeBindingKind::Primitive(Primitive::Numerus) => "numerus",
-            TypeBindingKind::Primitive(Primitive::Fractus) => "fractus",
-            TypeBindingKind::Primitive(Primitive::Textus) => "textus",
-            TypeBindingKind::Primitive(Primitive::Octeti) => "octeti",
+            TypeBindingKind::Primitive(Primitive::Int) => "numerus",
+            TypeBindingKind::Primitive(Primitive::Float) => "fractus",
+            TypeBindingKind::Primitive(Primitive::String) => "textus",
+            TypeBindingKind::Primitive(Primitive::Bytes) => "octeti",
             TypeBindingKind::Ratio => "ratio",
             TypeBindingKind::Words => "verba",
             TypeBindingKind::Pages => "paginae",
             TypeBindingKind::TrappingWord => "exactus",
             TypeBindingKind::SaturatingWord => "saturatus",
-            TypeBindingKind::Collection(CollectionKind::Lista) => "lista",
-            TypeBindingKind::Collection(CollectionKind::Tabula) => "tabula",
+            TypeBindingKind::Collection(CollectionKind::List) => "lista",
+            TypeBindingKind::Collection(CollectionKind::Map) => "tabula",
             TypeBindingKind::TensorFamily(TensorFamilyKind::Tensor) => "tensor",
             TypeBindingKind::TensorFamily(TensorFamilyKind::Vector) => "vector",
             TypeBindingKind::TensorFamily(TensorFamilyKind::Matrix) => "matrix",
-            TypeBindingKind::TensorFamily(TensorFamilyKind::Sparsa) => "sparsa",
-            TypeBindingKind::TensorFamily(TensorFamilyKind::Intervallum) => "intervallum",
+            TypeBindingKind::TensorFamily(TensorFamilyKind::Sparse) => "sparsa",
+            TypeBindingKind::TensorFamily(TensorFamilyKind::Range) => "intervallum",
             _ => "ignotum",
         }
     }
@@ -59,8 +59,8 @@ struct Fixture {
 
 fn fixture() -> Fixture {
     let mut types = TypeTable::new();
-    let u32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let u32_ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let list_u32 = types.array(u32_ty);
     Fixture {
         interner: Interner::new(),
@@ -252,7 +252,7 @@ fn generic_size_arguments_keep_extent_aware_marker_spelling() {
 #[test]
 fn intervallum_form_keeps_step_argument() {
     let mut fx = fixture();
-    let number = fx.types.primitive(Primitive::Numerus);
+    let number = fx.types.primitive(Primitive::Int);
     let lit2 = fx.types.intern_index(IndexExpr::Literal(2));
     let stepped = fx.types.intervallum_with_step(number, lit2);
     let bare = fx.types.intervallum(number);
@@ -489,7 +489,7 @@ fn witness_mismatch_fails_closed() {
 #[test]
 fn illegal_levels_and_arity_fail_closed() {
     let mut fx = fixture();
-    let number = fx.types.primitive(Primitive::Numerus);
+    let number = fx.types.primitive(Primitive::Int);
     let lit2 = fx.types.intern_index(IndexExpr::Literal(2));
     let square = fx.types.intern_index(IndexExpr::Tuple(vec![lit2, lit2]));
     let tensor = fx.types.tensor_with_shape(fx.f32_ty, square);

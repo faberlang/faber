@@ -335,8 +335,8 @@ impl TypeChecker<'_> {
             .peel_access_marker(self.resolve_inferred_type(ty));
         matches!(
             self.types.get(payload),
-            Type::Primitive(Primitive::Numerus)
-                | Type::SizedNumeric(Primitive::Numerus, _)
+            Type::Primitive(Primitive::Int)
+                | Type::SizedNumeric(Primitive::Int, _)
                 | Type::ModularWord(_)
                 | Type::SaturatingWord(_)
                 | Type::RangedInt { .. }
@@ -437,8 +437,8 @@ impl TypeChecker<'_> {
             .peel_access_marker(self.resolve_inferred_type(ty));
         matches!(
             self.types.get(payload),
-            Type::Primitive(Primitive::Fractus)
-                | Type::SizedNumeric(Primitive::Fractus, _)
+            Type::Primitive(Primitive::Float)
+                | Type::SizedNumeric(Primitive::Float, _)
                 | Type::PolicyFloat(_, _)
                 | Type::RangedFloat { .. }
         ) || self.is_float_param_type(payload)
@@ -451,7 +451,7 @@ impl TypeChecker<'_> {
         let (_, payload) = self
             .types
             .peel_access_marker(self.resolve_inferred_type(ty));
-        matches!(self.types.get(payload), Type::Primitive(Primitive::Textus))
+        matches!(self.types.get(payload), Type::Primitive(Primitive::String))
     }
 
     /// Recognize bounded or unbounded text/ASCII carriers through aliases and access markers.
@@ -466,7 +466,7 @@ impl TypeChecker<'_> {
             .peel_access_marker(self.resolve_inferred_type(ty));
         matches!(
             self.types.get(payload),
-            Type::Primitive(Primitive::Textus | Primitive::Ascii)
+            Type::Primitive(Primitive::String | Primitive::Ascii)
         )
     }
 
@@ -479,7 +479,7 @@ impl TypeChecker<'_> {
             .peel_access_marker(self.resolve_inferred_type(ty));
         matches!(
             self.types.get(payload),
-            Type::BoundedTextus { .. } | Type::BoundedAscii { .. }
+            Type::BoundedString { .. } | Type::BoundedAscii { .. }
         )
     }
 
@@ -488,7 +488,7 @@ impl TypeChecker<'_> {
         let (_, payload) = self
             .types
             .peel_access_marker(self.resolve_inferred_type(ty));
-        matches!(self.types.get(payload), Type::BoundedTextus { .. })
+        matches!(self.types.get(payload), Type::BoundedString { .. })
     }
 
     /// Recognize bounded ASCII through aliases, inference, and access markers.
@@ -504,10 +504,7 @@ impl TypeChecker<'_> {
         let (_, payload) = self
             .types
             .peel_access_marker(self.resolve_inferred_type(ty));
-        matches!(
-            self.types.get(payload),
-            Type::Primitive(Primitive::Bivalens)
-        )
+        matches!(self.types.get(payload), Type::Primitive(Primitive::Bool))
     }
 
     /// Recognize bare or precision-sized instants after alias/inference resolution.
@@ -516,23 +513,23 @@ impl TypeChecker<'_> {
     pub fn is_instans(&self, ty: TypeId) -> bool {
         matches!(
             self.types.get(self.resolve_inferred_type(ty)),
-            Type::Primitive(Primitive::Instans) | Type::SizedInstans(_)
+            Type::Primitive(Primitive::Instant) | Type::SizedInstant(_)
         )
     }
 
     /// Return this arena's existing `numerus` identity for the default integer family.
     pub fn number_type(&mut self) -> TypeId {
-        self.types.primitive(Primitive::Numerus)
+        self.types.primitive(Primitive::Int)
     }
 
     /// Return this arena's existing `fractus` identity for the default floating family.
     pub fn float_type(&mut self) -> TypeId {
-        self.types.primitive(Primitive::Fractus)
+        self.types.primitive(Primitive::Float)
     }
 
     /// Return this arena's existing `textus` identity for unbounded Unicode text.
     pub fn text_type(&mut self) -> TypeId {
-        self.types.primitive(Primitive::Textus)
+        self.types.primitive(Primitive::String)
     }
 
     /// Return this arena's existing `ascii` identity for unbounded ASCII text.
@@ -564,7 +561,7 @@ impl TypeChecker<'_> {
 
     /// Return this arena's `littera` primitive identity for one Unicode scalar.
     pub fn littera_type(&mut self) -> TypeId {
-        self.types.primitive(Primitive::Littera)
+        self.types.primitive(Primitive::Char)
     }
 
     /// Recognize the Unicode scalar primitive after alias/inference resolution.
@@ -573,7 +570,7 @@ impl TypeChecker<'_> {
     pub fn is_littera(&self, ty: TypeId) -> bool {
         matches!(
             self.types.get(self.resolve_inferred_type(ty)),
-            Type::Primitive(Primitive::Littera)
+            Type::Primitive(Primitive::Char)
         )
     }
 
@@ -587,7 +584,7 @@ impl TypeChecker<'_> {
 
     /// Return this arena's existing `bivalens` identity for Boolean values.
     pub fn bool_type(&mut self) -> TypeId {
-        self.types.primitive(Primitive::Bivalens)
+        self.types.primitive(Primitive::Bool)
     }
 
     /// Return this arena's existing `regex` identity for a regular-expression value.
@@ -597,14 +594,14 @@ impl TypeChecker<'_> {
 
     /// Return this arena's existing `nihil` identity for the null literal, not statement unit.
     pub fn nil_type(&mut self) -> TypeId {
-        self.types.primitive(Primitive::Nihil)
+        self.types.primitive(Primitive::None)
     }
 
     /// Return this arena's existing `vacuum` identity for statement/unit results.
     ///
     /// Unlike `nihil`, this denotes no value rather than a null value.
     pub fn vacuum_type(&mut self) -> TypeId {
-        self.types.primitive(Primitive::Vacuum)
+        self.types.primitive(Primitive::Void)
     }
 
     /// Look up a method contract for a struct or interface receiver.
@@ -674,7 +671,7 @@ impl TypeChecker<'_> {
                         Some(members) => members,
                         None => vec![inner],
                     };
-                    members.push(self.types.primitive(Primitive::Nihil));
+                    members.push(self.types.primitive(Primitive::None));
                     return Some(members);
                 }
                 Type::Enum(enum_def) => {
@@ -848,9 +845,9 @@ impl TypeChecker<'_> {
                 }
                 let literal_ty = match self.expected_number_literal_type(expected) {
                     Some(slot) => slot,
-                    None if self.body.posture.is_device_function() => self
-                        .types
-                        .sized_numeric(Primitive::Numerus, NumericWidth::I32),
+                    None if self.body.posture.is_device_function() => {
+                        self.types.sized_numeric(Primitive::Int, NumericWidth::I32)
+                    }
                     None => self.number_type(),
                 };
                 // A literal takes a ranged cell's type only when it lies in the
@@ -988,8 +985,8 @@ impl TypeChecker<'_> {
     pub(super) fn expected_float_slot_type(&self, expected: Option<TypeId>) -> Option<TypeId> {
         let expected = self.resolve_inferred_type(expected?);
         match self.types.get(expected) {
-            Type::Primitive(Primitive::Fractus)
-            | Type::SizedNumeric(Primitive::Fractus, _)
+            Type::Primitive(Primitive::Float)
+            | Type::SizedNumeric(Primitive::Float, _)
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. } => Some(expected),
             Type::Param(sym) if self.is_float_param_symbol(*sym) => Some(expected),
@@ -1022,7 +1019,7 @@ impl TypeChecker<'_> {
     pub(super) fn expected_decimal_slot_type(&self, expected: Option<TypeId>) -> Option<TypeId> {
         let expected = self.resolve_inferred_type(expected?);
         match self.types.get(expected) {
-            Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal() => Some(expected),
+            Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => Some(expected),
             _ => None,
         }
     }
@@ -1062,12 +1059,12 @@ impl TypeChecker<'_> {
     fn expected_number_literal_type(&self, expected: Option<TypeId>) -> Option<TypeId> {
         let expected = self.resolve_inferred_type(expected?);
         match self.types.get(expected) {
-            Type::Primitive(Primitive::Numerus)
+            Type::Primitive(Primitive::Int)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
             | Type::WitnessRangedInt { .. } => Some(expected),
-            Type::SizedNumeric(Primitive::Numerus, width) if !width.is_decimal() => Some(expected),
+            Type::SizedNumeric(Primitive::Int, width) if !width.is_decimal() => Some(expected),
             // WHY: an integer constant beside or stored into `signed I` / `unsigned U`
             // takes the parameter's type; whether it fits is judged per instantiation.
             Type::Param(sym) if self.is_integer_param_symbol(*sym) => Some(expected),
@@ -1089,7 +1086,7 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
         let expected = self.resolve_inferred_type(expected?);
-        let Type::SizedNumeric(Primitive::Numerus, width) = self.types.get(expected) else {
+        let Type::SizedNumeric(Primitive::Int, width) = self.types.get(expected) else {
             return None;
         };
         if !width.is_decimal() {
@@ -1149,11 +1146,11 @@ impl TypeChecker<'_> {
     fn literal_exceeds_signed_number_domain(&self, literal_ty: TypeId, value: u64) -> bool {
         let resolved = self.resolve_inferred_type(literal_ty);
         match self.types.get(resolved) {
-            Type::Primitive(Primitive::Numerus) => value > i64::MAX as u64,
+            Type::Primitive(Primitive::Int) => value > i64::MAX as u64,
             // `u64` and the unbounded `inf` hold every magnitude the u64 lexer
             // carrier can spell; larger `BigInt` literals use separate exact
             // integer/float admission rather than this magnitude cap.
-            Type::SizedNumeric(Primitive::Numerus, width) => {
+            Type::SizedNumeric(Primitive::Int, width) => {
                 !matches!(width, NumericWidth::U64 | NumericWidth::Inf) && value > i64::MAX as u64
             }
             _ => false,
@@ -1328,7 +1325,7 @@ impl TypeChecker<'_> {
         // Only value admits composites; do not infer a recursive map value type.
         let accepts_nested = matches!(
             self.types.get(self.resolve_inferred_type(value_ty)),
-            Type::Primitive(Primitive::Valor)
+            Type::Primitive(Primitive::Value)
         );
         let mut ok = true;
         for member in members {
@@ -1365,12 +1362,12 @@ impl TypeChecker<'_> {
         use radix_syntax::JsonValue;
 
         match value {
-            JsonValue::Int(_) => self.types.primitive(Primitive::Numerus),
-            JsonValue::Float(_) => self.types.primitive(Primitive::Fractus),
-            JsonValue::String(_) => self.types.primitive(Primitive::Textus),
-            JsonValue::Bool(_) => self.types.primitive(Primitive::Bivalens),
-            JsonValue::Null => self.types.primitive(Primitive::Nihil),
-            JsonValue::Object(_) | JsonValue::Array(_) => self.types.primitive(Primitive::Valor),
+            JsonValue::Int(_) => self.types.primitive(Primitive::Int),
+            JsonValue::Float(_) => self.types.primitive(Primitive::Float),
+            JsonValue::String(_) => self.types.primitive(Primitive::String),
+            JsonValue::Bool(_) => self.types.primitive(Primitive::Bool),
+            JsonValue::Null => self.types.primitive(Primitive::None),
+            JsonValue::Object(_) | JsonValue::Array(_) => self.types.primitive(Primitive::Value),
         }
     }
 

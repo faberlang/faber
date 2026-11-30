@@ -71,8 +71,8 @@ impl FunctionBuilder<'_> {
         if let Some(&id) = self.synthetics.helpers.get(&key) {
             return id;
         }
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
         #[expect(
             clippy::cast_possible_truncation,
             reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
@@ -222,8 +222,8 @@ impl FunctionBuilder<'_> {
         let fail = nested.fresh_block(span);
         nested.switch_to(entry);
         if let Some(capacity) = bounded_capacity {
-            let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
-            let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+            let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
+            let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
             let length = nested.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::Length),
                 vec![operands[0].clone()],
@@ -432,7 +432,7 @@ impl FunctionBuilder<'_> {
         ty: MirType,
         span: Span,
     ) -> Option<MirOperand> {
-        let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+        let textus = MirType::semantic(self.types.primitive(Primitive::String));
         let helper = self.push_checked_tensor_helper(op, param_tys, ty, textus, span)?;
         Some(self.lower_failable_call(MirCallee::Function(helper), lowered_args, ty, textus, None, span))
     }
@@ -454,8 +454,8 @@ impl FunctionBuilder<'_> {
         if let Some(&id) = self.synthetics.helpers.get(&key) {
             return id;
         }
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
         #[expect(
             clippy::cast_possible_truncation,
             reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
@@ -571,7 +571,7 @@ impl FunctionBuilder<'_> {
         receiver.ty.is_some_and(|ty| {
             matches!(
                 self.types.get(self.method_receiver_payload_id(ty)),
-                Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. }
+                Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. }
             )
         })
     }
@@ -588,7 +588,7 @@ impl FunctionBuilder<'_> {
         return_ty: MirType,
         span: Span,
     ) -> Option<MirOperand> {
-        let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+        let textus = MirType::semantic(self.types.primitive(Primitive::String));
         let helper = self.push_checked_tensor_slice_helper(param_tys, return_ty, textus, span)?;
         Some(self.lower_failable_call(MirCallee::Function(helper), lowered_args, return_ty, textus, None, span))
     }
@@ -610,8 +610,8 @@ impl FunctionBuilder<'_> {
         if let Some(&id) = self.synthetics.helpers.get(&key) {
             return Some(id);
         }
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
         #[expect(
             clippy::cast_possible_truncation,
             reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
@@ -790,8 +790,8 @@ impl FunctionBuilder<'_> {
         if let Some(&id) = self.synthetics.helpers.get(&key) {
             return id;
         }
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
         #[expect(
             clippy::cast_possible_truncation,
             reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
@@ -925,8 +925,8 @@ impl FunctionBuilder<'_> {
         if let Some(&id) = self.synthetics.helpers.get(&key) {
             return Some(id);
         }
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
         let Some(array) = self.types.find_array(numerus.semantic_id()) else {
             self.errors
                 .push(MirError::missing_type(span, "tensor bounds check shape list"));

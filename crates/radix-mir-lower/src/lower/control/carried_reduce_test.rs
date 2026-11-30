@@ -19,9 +19,9 @@ fn int_lit(id: u32, value: u64, ty: TypeId) -> HirExpression {
 #[test]
 fn carried_reduce_lowers_inline_fold_without_closure_and_releases_on_stop() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
-    let bivalens = types.primitive(Primitive::Bivalens);
+    let numerus = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
+    let bivalens = types.primitive(Primitive::Bool);
     let resource_def = DefId(700);
     let resource_ty = types.intern(Type::Struct(resource_def));
 
@@ -225,9 +225,9 @@ fn carried_reduce_lowers_inline_fold_without_closure_and_releases_on_stop() {
 #[test]
 fn carried_reduce_joined_range_lockstep_head_refuses_before_bounds_evaluate() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let interval = types.intervallum(numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
 
     let carry_def = DefId(801);
     let first_def = DefId(802);
@@ -308,7 +308,7 @@ fn carried_reduce_joined_range_lockstep_head_refuses_before_bounds_evaluate() {
 #[test]
 fn carried_reduce_is_refused_by_name_in_device_lowering() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let carry_def = DefId(711);
 
     // The refusal precedes nest inspection; a plain literal keeps this test about the device
@@ -357,8 +357,8 @@ fn carried_reduce_is_refused_by_name_in_device_lowering() {
 fn carried_reduce_device_fold_builder_handles_range_and_stop() {
     for leg in 0..3 {
         let types = TypeTable::new();
-        let numerus = types.primitive(Primitive::Numerus);
-        let vacuum = types.primitive(Primitive::Vacuum);
+        let numerus = types.primitive(Primitive::Int);
+        let vacuum = types.primitive(Primitive::Void);
         let carry = DefId(801);
         let range = HirExpression {
             id: HirId(801),
@@ -463,8 +463,8 @@ fn carried_reduce_device_fold_builder_handles_range_and_stop() {
 #[test]
 fn carried_reduce_device_fold_builder_handles_lockstep() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let numerus = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
     let array = types.intern(Type::Array(numerus));
     let mut builder = FunctionBuilder::new(&types);
     builder.device.role = Some(MirDeviceRole::Kernel);
@@ -585,7 +585,7 @@ fn carried_reduce_device_fold_builder_handles_lockstep() {
 #[test]
 fn carried_reduce_device_fold_builder_rejects_missing_nest() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let carried = HirExpression {
         id: HirId(950),
         kind: HirExpressionKind::CarriedReduce {
@@ -623,8 +623,8 @@ fn carried_reduce_device_fold_builder_rejects_missing_nest() {
 #[test]
 fn carried_reduce_device_fold_builder_rejects_nonfinal_nested_loop() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let numerus = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
     let range = || HirExpression {
         id: HirId(960),
         kind: HirExpressionKind::Intervallum {
@@ -694,7 +694,7 @@ fn carried_reduce_device_fold_builder_rejects_nonfinal_nested_loop() {
 #[test]
 fn carried_reduce_nested_loop_lookup_accepts_final_expression_after_prelude() {
     let types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let block = HirBlock::simple(
         vec![
             HirStatement { id: HirId(970), kind: HirStatementKind::Tacet, span: Span::default() },

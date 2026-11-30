@@ -196,7 +196,7 @@ fn align_named_form_args(form: &mut radix_hir::HirTypeForm, applied: &[radix_typ
                     rebuilt.push(radix_hir::HirTypeFormArg::Size(*index));
                 }
             }
-            radix_types::AppliedArg::Via(_) => {}
+            radix_types::AppliedArg::Policy(_) => {}
         }
     }
     rebuilt.extend(authored);
@@ -411,8 +411,8 @@ fn kernel_target_wire(target: crate::codegen::Target) -> Option<KernelTargetWire
 /// Encode the numeric primitives supported by width reports; `None` omits any other primitive.
 fn kernel_primitive_wire(primitive: crate::semantic::Primitive) -> Option<KernelPrimitiveWire> {
     match primitive {
-        crate::semantic::Primitive::Numerus => Some(KernelPrimitiveWire::Numerus),
-        crate::semantic::Primitive::Fractus => Some(KernelPrimitiveWire::Fractus),
+        crate::semantic::Primitive::Int => Some(KernelPrimitiveWire::Numerus),
+        crate::semantic::Primitive::Float => Some(KernelPrimitiveWire::Fractus),
         _ => None,
     }
 }

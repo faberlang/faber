@@ -167,7 +167,7 @@ fn malformed_table() {
 fn validate_table() {
     use FormatSpecError::{PartNotAllowed, PresetNotAllowed, PresetRequired};
     use FormatSpecPart::{Kind, Precision, Sign, Zero};
-    use FormatSubject::{Decimal, Float, Instans, Signed, Text, Unsigned};
+    use FormatSubject::{Decimal, Float, Instant, Signed, Text, Unsigned};
     let cases: &[(&str, FormatSubject, Result<(), FormatSpecError>)] = &[
         (".2", Signed, Ok(())),
         ("08x", Unsigned, Ok(())),
@@ -193,9 +193,9 @@ fn validate_table() {
         ("+", Text, Err(PartNotAllowed(Sign))),
         ("05", Text, Err(PartNotAllowed(Zero))),
         ("x", Text, Err(PartNotAllowed(Kind))),
-        ("iso", Instans, Ok(())),
-        ("date", Instans, Ok(())),
-        (".2", Instans, Err(PresetRequired)),
+        ("iso", Instant, Ok(())),
+        ("date", Instant, Ok(())),
+        (".2", Instant, Err(PresetRequired)),
         ("iso", Signed, Err(PresetNotAllowed)),
         ("time", Text, Err(PresetNotAllowed)),
     ];
@@ -339,9 +339,9 @@ fn instant_preset_table() {
 #[test]
 fn inf_is_a_signed_format_subject() {
     let mut types = TypeTable::new();
-    let inf = types.sized_numeric(Primitive::Numerus, NumericWidth::Inf);
+    let inf = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
     assert_eq!(format_subject(&types, inf), FormatSubject::Signed);
-    let u64_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U64);
+    let u64_ty = types.sized_numeric(Primitive::Int, NumericWidth::U64);
     assert_eq!(format_subject(&types, u64_ty), FormatSubject::Unsigned);
 }
 
@@ -358,7 +358,7 @@ fn subject_follows_the_numeric_width() {
         format_subject(&types, unsigned_modulus),
         FormatSubject::Unsigned
     );
-    let d64 = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
+    let d64 = types.sized_numeric(Primitive::Int, NumericWidth::D64);
     assert_eq!(format_subject(&types, d64), FormatSubject::Decimal);
 }
 

@@ -17,19 +17,19 @@ fn layernorm_program(
     override_return_ty: Option<MirType>,
 ) -> MirProgram {
     let input_mty = override_input_ty.unwrap_or_else(|| {
-        let tid = tensor_type(types, Primitive::Fractus, input_dims);
+        let tid = tensor_type(types, Primitive::Float, input_dims);
         MirType::semantic(tid)
     });
     let gamma_mty = override_gamma_ty.unwrap_or_else(|| {
-        let tid = tensor_type(types, Primitive::Fractus, input_dims);
+        let tid = tensor_type(types, Primitive::Float, input_dims);
         MirType::semantic(tid)
     });
     let beta_mty = override_beta_ty.unwrap_or_else(|| {
-        let tid = tensor_type(types, Primitive::Fractus, input_dims);
+        let tid = tensor_type(types, Primitive::Float, input_dims);
         MirType::semantic(tid)
     });
     let return_mty = override_return_ty.unwrap_or_else(|| {
-        let tid = tensor_type(types, Primitive::Fractus, input_dims);
+        let tid = tensor_type(types, Primitive::Float, input_dims);
         MirType::semantic(tid)
     });
 
@@ -94,7 +94,7 @@ fn layernorm_program(
         }));
     }
 
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     MirProgram {
         functions: vec![MirFunction {
@@ -240,7 +240,7 @@ fn layernorm_valid_rank2_axis0() {
 #[test]
 fn layernorm_invalid_not_tensor() {
     let mut types = TypeTable::new();
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
     let program = layernorm_program(
         &mut types,
         &[4],
@@ -264,7 +264,7 @@ fn layernorm_invalid_not_tensor() {
 fn layernorm_invalid_rank3() {
     let mut types = TypeTable::new();
     // Rank-3 tensor — validation limits layernorm to rank 1 or 2.
-    let tid = tensor_type(&mut types, Primitive::Fractus, &[2, 4, 8]);
+    let tid = tensor_type(&mut types, Primitive::Float, &[2, 4, 8]);
     let ty = MirType::semantic(tid);
     let program = layernorm_program(
         &mut types,
@@ -334,10 +334,10 @@ fn layernorm_invalid_axis_not_int() {
     let mut types = TypeTable::new();
     // Only override axis: use float constant instead of int by constructing
     // the program manually — we need to replace the axis operand.
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let tid = tensor_type(&mut types, Primitive::Fractus, &[4]);
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+    let tid = tensor_type(&mut types, Primitive::Float, &[4]);
     let input_mty = MirType::semantic(tid);
-    let out_tid = tensor_type(&mut types, Primitive::Fractus, &[4]);
+    let out_tid = tensor_type(&mut types, Primitive::Float, &[4]);
     let out_mty = MirType::semantic(out_tid);
 
     let program = MirProgram {
@@ -403,10 +403,10 @@ fn layernorm_invalid_axis_not_int() {
 #[test]
 fn layernorm_invalid_epsilon_not_float() {
     let mut types = TypeTable::new();
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let tid = tensor_type(&mut types, Primitive::Fractus, &[4]);
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+    let tid = tensor_type(&mut types, Primitive::Float, &[4]);
     let input_mty = MirType::semantic(tid);
-    let out_tid = tensor_type(&mut types, Primitive::Fractus, &[4]);
+    let out_tid = tensor_type(&mut types, Primitive::Float, &[4]);
     let out_mty = MirType::semantic(out_tid);
 
     let program = MirProgram {
@@ -496,7 +496,7 @@ fn layernorm_invalid_epsilon_non_positive() {
 #[test]
 fn layernorm_invalid_gamma_not_tensor() {
     let mut types = TypeTable::new();
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
     let program = layernorm_program(
         &mut types,
         &[4],
@@ -519,7 +519,7 @@ fn layernorm_invalid_gamma_not_tensor() {
 #[test]
 fn layernorm_invalid_beta_not_tensor() {
     let mut types = TypeTable::new();
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
     let program = layernorm_program(
         &mut types,
         &[4],
@@ -542,7 +542,7 @@ fn layernorm_invalid_beta_not_tensor() {
 #[test]
 fn layernorm_invalid_result_not_tensor() {
     let mut types = TypeTable::new();
-    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let number = MirType::semantic(types.primitive(Primitive::Int));
     let program = layernorm_program(
         &mut types,
         &[4],
@@ -566,8 +566,8 @@ fn layernorm_invalid_result_not_tensor() {
 fn layernorm_invalid_arity_too_few() {
     // Only one arg — should not panic from axis_idx underflow.
     let mut types = TypeTable::new();
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let f32_id = types.primitive(Primitive::Fractus);
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+    let f32_id = types.primitive(Primitive::Float);
     let shape1 = types.intern_index(IndexExpr::Literal(4));
     let input_tid = types.tensor_with_shape(f32_id, shape1);
     let input_mty = MirType::semantic(input_tid);

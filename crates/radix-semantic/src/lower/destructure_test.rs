@@ -288,7 +288,7 @@ fn applied_generic_class_rest_uses_substituted_field_types() {
         .expect("remaining generic field");
     assert!(matches!(
         unit.result.types.get(value),
-        radix_types::Type::Primitive(radix_types::Primitive::Textus)
+        radix_types::Type::Primitive(radix_types::Primitive::String)
     ));
 }
 

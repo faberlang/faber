@@ -121,7 +121,7 @@ impl Emitter<'_> {
         let Ty::Range = ty else {
             return None;
         };
-        let radix_types::Type::Intervallum(_, step) = self.types.get(expr_ty?) else {
+        let radix_types::Type::Range(_, step) = self.types.get(expr_ty?) else {
             return None;
         };
         match self.types.get_index(*step) {

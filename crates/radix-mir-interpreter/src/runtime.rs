@@ -627,7 +627,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 // misses.
                 let item = if matches!(
                     self.types.get(return_ty.semantic_id()),
-                    Type::Option(_) | Type::Primitive(Primitive::Valor | Primitive::Ignotum)
+                    Type::Option(_) | Type::Primitive(Primitive::Value | Primitive::Unknown)
                 ) {
                     Self::optional_collection_index(receiver, &index, span)?
                 } else {
@@ -1432,12 +1432,12 @@ fn require_rank1_extent(
 pub(crate) fn integer_tag_matches(value: &Value, target: &Type) -> bool {
     let unbounded = matches!(
         target,
-        Type::SizedNumeric(Primitive::Numerus, width) if width.is_unbounded()
+        Type::SizedNumeric(Primitive::Int, width) if width.is_unbounded()
     );
     let family = unbounded
         || matches!(
             target,
-            Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _)
+            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
         );
     family
         && match value {
@@ -1895,10 +1895,10 @@ fn sparse_zero_value(
     loop {
         match types.get(element) {
             Type::Alias(_, inner) => element = *inner,
-            Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
+            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => {
                 return Ok(Value::Int(0));
             }
-            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
+            Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => {
                 return Ok(Value::Float(0.0));
             }
             _ => {

@@ -45,7 +45,7 @@ fn struct_type_lookup_peels_alias_reference_and_application_wrappers() {
     let alias = types.intern(Type::Alias(DefId(18), strukt));
     let reference = types.intern(Type::Ref(SemanticMutability::Immutable, alias));
     let applied = types.intern(Type::Applied(reference, Vec::new()));
-    let scalar = types.primitive(Primitive::Numerus);
+    let scalar = types.primitive(Primitive::Int);
     let optional = types.intern(Type::Option(strukt));
 
     assert_eq!(struct_def_from_type(optional, &types), None);
@@ -57,13 +57,13 @@ fn struct_type_lookup_peels_alias_reference_and_application_wrappers() {
 #[test]
 fn device_value_lookup_accepts_tensor_families_and_their_wrappers() {
     let mut types = TypeTable::new();
-    let elem = types.primitive(Primitive::Numerus);
+    let elem = types.primitive(Primitive::Int);
     let dim = types.intern_index(IndexExpr::Literal(4));
     let shape = types.intern_index(IndexExpr::Tuple(vec![dim]));
     let tensor = types.intern(Type::Tensor(elem, shape));
     let vector = types.intern(Type::Vector(elem, shape));
     let matrix = types.intern(Type::Matrix(elem, shape));
-    let sparsa = types.intern(Type::Sparsa(elem, shape));
+    let sparsa = types.intern(Type::Sparse(elem, shape));
     let alias = types.intern(Type::Alias(DefId(20), tensor));
     let reference = types.intern(Type::Ref(SemanticMutability::Immutable, alias));
     let applied = types.intern(Type::Applied(reference, Vec::new()));

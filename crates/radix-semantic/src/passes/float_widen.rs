@@ -64,7 +64,7 @@ pub fn widen(
 ) {
     let mut high_water = HighWater(0);
     walk_program(&mut high_water, hir);
-    let wide = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let wide = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     let mut pass = Widen {
         types,
         interner,
@@ -143,7 +143,7 @@ impl Widen<'_> {
     fn narrow_width(&self, ty: Option<TypeId>) -> Option<NumericWidth> {
         let (_, peeled) = self.types.peel_access_marker(ty?);
         match self.types.get(peeled) {
-            Type::SizedNumeric(Primitive::Fractus, width)
+            Type::SizedNumeric(Primitive::Float, width)
                 if matches!(
                     width,
                     NumericWidth::F16

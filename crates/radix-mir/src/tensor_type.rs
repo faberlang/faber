@@ -206,7 +206,7 @@ pub fn is_default_float_type(ty: MirType, validation: &MirValidationContext<'_>)
     loop {
         match validation.types.get(semantic) {
             Type::Alias(_, target) => semantic = *target,
-            Type::Primitive(radix_types::Primitive::Fractus) => return true,
+            Type::Primitive(radix_types::Primitive::Float) => return true,
             _ => return false,
         }
     }

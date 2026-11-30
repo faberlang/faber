@@ -505,7 +505,7 @@ impl HirVisitor for TaintProbe<'_, '_> {
 
 /// Test the direct vacuum primitive; aliases and references are not normalized here.
 fn is_void(ty: TypeId, types: &TypeTable) -> bool {
-    matches!(types.get(ty), Type::Primitive(Primitive::Vacuum))
+    matches!(types.get(ty), Type::Primitive(Primitive::Void))
 }
 
 /// Forward, may-be-device taint over statement order and all visited branches.
@@ -969,10 +969,10 @@ fn describe_type(
         _ => "_".to_owned(),
     };
     match types.get(ty) {
-        Type::Primitive(Primitive::Numerus) => "int".to_owned(),
-        Type::Primitive(Primitive::Fractus) => "float".to_owned(),
-        Type::Primitive(Primitive::Bivalens) => "bool".to_owned(),
-        Type::Primitive(Primitive::Textus) => "string".to_owned(),
+        Type::Primitive(Primitive::Int) => "int".to_owned(),
+        Type::Primitive(Primitive::Float) => "float".to_owned(),
+        Type::Primitive(Primitive::Bool) => "bool".to_owned(),
+        Type::Primitive(Primitive::String) => "string".to_owned(),
         Type::Alias(_, target) | Type::Ref(_, target) => {
             describe_type(*target, types, interner, outer, resolver)
         }

@@ -134,7 +134,7 @@ impl FunctionBuilder<'_> {
         let Some(ty) = local.ty else {
             return;
         };
-        if !matches!(self.types.get(ty), Type::Array(element) if *element == self.types.primitive(Primitive::Textus)) {
+        if !matches!(self.types.get(ty), Type::Array(element) if *element == self.types.primitive(Primitive::String)) {
             return;
         }
         if self.lower_local(local, statement.span).is_none() {

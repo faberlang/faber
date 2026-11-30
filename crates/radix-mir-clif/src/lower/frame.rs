@@ -71,7 +71,7 @@ impl FunctionLower<'_, '_> {
             if param.mode == MirParamMode::MutRef
                 && matches!(
                     resolve(table, param.ty.semantic_id()),
-                    Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                    Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
                 )
             {
                 self.int_carriers.mark_mutable_u64_param(param.local);
@@ -197,7 +197,7 @@ impl FunctionLower<'_, '_> {
         ty.is_some_and(|ty| {
             matches!(
                 resolve(table, ty.semantic_id()),
-                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
             )
         })
     }

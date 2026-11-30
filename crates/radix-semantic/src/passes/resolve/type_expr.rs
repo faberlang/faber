@@ -178,7 +178,7 @@ fn resolve_named_type_expr(
             resolve_generic_args(resolver, interner, params, errors);
             return;
         }
-        Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Intervallum)) => {
+        Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Range)) => {
             // The first argument is the bound type; the optional second is
             // the compile-time step, which the type-lowering sites validate
             // by shape. A bare name there is not an unknown type — it is
@@ -224,13 +224,13 @@ fn resolve_primitive_type_params(
     errors: &mut Vec<SemanticError>,
 ) -> bool {
     match prim {
-        Primitive::Instans => {
+        Primitive::Instant => {
             for param in params {
                 validate_instans_precision_param(interner, param, errors);
             }
             true
         }
-        Primitive::Ascii | Primitive::Textus => {
+        Primitive::Ascii | Primitive::String => {
             match params {
                 [] => {}
                 [capacity]
@@ -303,7 +303,7 @@ fn resolve_collection_type_params(
 ) {
     if !matches!(
         collection,
-        CollectionKind::Lista | CollectionKind::Queue | CollectionKind::Stack
+        CollectionKind::List | CollectionKind::Queue | CollectionKind::Stack
     ) {
         resolve_generic_args(resolver, interner, params, errors);
         return;
@@ -313,7 +313,7 @@ fn resolve_collection_type_params(
         // A count range, `lista<T, magnitudo lo‥hi>`, is not a
         // capacity: its ends fold when the type lowers. A bare
         // range bounds a value, so a list refuses it by name.
-        [elem, GenericArgExpr::Range(range)] if collection == CollectionKind::Lista => {
+        [elem, GenericArgExpr::Range(range)] if collection == CollectionKind::List => {
             resolve_generic_arg(resolver, interner, elem, errors);
             if !range.sized {
                 errors.push(lowering_error(
@@ -324,7 +324,7 @@ fn resolve_collection_type_params(
         }
         [elem, capacity] => {
             resolve_generic_arg(resolver, interner, elem, errors);
-            let needs_size = if collection == CollectionKind::Lista {
+            let needs_size = if collection == CollectionKind::List {
                 crate::numeric_width::WidthLowerIssue::LIST_COUNT_NEEDS_SIZE
             } else {
                 crate::numeric_width::WidthLowerIssue::CAPACITY_NEEDS_SIZE
@@ -339,11 +339,11 @@ fn resolve_collection_type_params(
 fn tensor_family_head_issues(family: TensorFamilyKind) -> Option<(&'static str, &'static str)> {
     match family {
         TensorFamilyKind::Tensor => Some((ISSUE_TENSOR_INCOMPLETE, ISSUE_TENSOR_MISSING_FIGURA)),
-        TensorFamilyKind::Sparsa => Some((ISSUE_SPARSA_INCOMPLETE, ISSUE_SPARSA_MISSING_FIGURA)),
+        TensorFamilyKind::Sparse => Some((ISSUE_SPARSA_INCOMPLETE, ISSUE_SPARSA_MISSING_FIGURA)),
         TensorFamilyKind::Atomic => Some((ISSUE_ATOMIC_INCOMPLETE, ISSUE_ATOMIC_ARITY)),
         TensorFamilyKind::Vector => Some((ISSUE_VECTOR_INCOMPLETE, ISSUE_VECTOR_MISSING_WIDTH)),
         TensorFamilyKind::Matrix => Some((ISSUE_MATRIX_INCOMPLETE, ISSUE_MATRIX_MISSING_FIGURA)),
-        TensorFamilyKind::Intervallum => None,
+        TensorFamilyKind::Range => None,
     }
 }
 
@@ -763,7 +763,7 @@ pub(super) fn resolve_conversion_target_type(
             // Keep the ordinary walk for numeric heads; their arguments must
             // not bypass declaration-type checks. Other parameterized primitive
             // heads stop at this boundary, leaving their arguments to lowering.
-            if !params.is_empty() && !matches!(prim, Primitive::Numerus | Primitive::Fractus) {
+            if !params.is_empty() && !matches!(prim, Primitive::Int | Primitive::Float) {
                 return;
             }
         }

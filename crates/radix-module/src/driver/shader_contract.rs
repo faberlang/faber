@@ -803,8 +803,8 @@ impl ContractCollector<'_> {
 /// Width/signedness remain in the layout fact; both integer layouts use `Numerus` here.
 fn primitive_for_layout(layout: MirScalarLayout) -> Primitive {
     match layout {
-        MirScalarLayout::F32 | MirScalarLayout::F64 => Primitive::Fractus,
-        _ => Primitive::Numerus,
+        MirScalarLayout::F32 | MirScalarLayout::F64 => Primitive::Float,
+        _ => Primitive::Int,
     }
 }
 

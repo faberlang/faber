@@ -120,7 +120,7 @@ impl Emitter<'_> {
         let (_, ty) = self.types.peel_access_marker(ty);
         match self.types.get(ty) {
             Type::Alias(_, inner) => self.bounded_byte_capacity(*inner),
-            Type::BoundedOcteti { capacity } => {
+            Type::BoundedBytes { capacity } => {
                 let radix_types::IndexExpr::Literal(capacity) = self.types.get_index(*capacity)
                 else {
                     return Err(not_yet("bounded byte list with a capacity not known here"));
@@ -970,10 +970,10 @@ impl Emitter<'_> {
             IntrinsicMirKind::HigherOrderAll
             | IntrinsicMirKind::HigherOrderAny
             | IntrinsicMirKind::HigherOrderFind
-            | IntrinsicMirKind::HigherOrderFiltrata
+            | IntrinsicMirKind::HigherOrderFilter
             | IntrinsicMirKind::HigherOrderMap
             | IntrinsicMirKind::HigherOrderReduce
-            | IntrinsicMirKind::HigherOrderCumulata => {
+            | IntrinsicMirKind::HigherOrderScan => {
                 self.list_higher_order(list, elem, entry.mir_kind, result_ty, args)
             }
             IntrinsicMirKind::Collection(MirCollectionOp::Length) => {
@@ -1258,7 +1258,7 @@ impl Emitter<'_> {
                 );
                 (result_class, text)
             }
-            IntrinsicMirKind::HigherOrderFiltrata => {
+            IntrinsicMirKind::HigherOrderFilter => {
                 if params != 1 {
                     return Err(unsupported("predicate that does not take one argument"));
                 }
@@ -1298,11 +1298,11 @@ impl Emitter<'_> {
                 );
                 (Ty::List(mapped), text)
             }
-            IntrinsicMirKind::HigherOrderReduce | IntrinsicMirKind::HigherOrderCumulata => {
+            IntrinsicMirKind::HigherOrderReduce | IntrinsicMirKind::HigherOrderScan => {
                 if params != 2 || args.len() != 2 {
                     return Err(unsupported("reducer that does not take two arguments"));
                 }
-                let cumulate = op == IntrinsicMirKind::HigherOrderCumulata;
+                let cumulate = op == IntrinsicMirKind::HigherOrderScan;
                 // `reduce` yields the accumulator itself; `cumulate` yields a
                 // new list of the running accumulator, so its result type is
                 // `list<A>` and its accumulator element class is `A`.

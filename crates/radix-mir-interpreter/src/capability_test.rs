@@ -39,7 +39,7 @@ fn empty_validation(types: &TypeTable) -> MirValidationContext<'_> {
 #[test]
 fn classifies_unreachable_terminator_gap() {
     let types = TypeTable::new();
-    let vacuum = ty(&types, Primitive::Vacuum);
+    let vacuum = ty(&types, Primitive::Void);
     let program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -78,7 +78,7 @@ fn classifies_vector_lane_read_projection_as_capable() {
     // CPU matrix subset (d44fc01): vector construct/lane projection execute in
     // the runner so matrix.applica can product into register vectors.
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Numerus);
+    let element = types.primitive(Primitive::Int);
     let width = types.intern_index(IndexExpr::Literal(3));
     let vector = MirType::semantic(types.intern(Type::Vector(element, width)));
     let program = MirProgram {
@@ -122,7 +122,7 @@ fn classifies_vector_lane_read_projection_as_capable() {
                 },
                 span: test_span(),
             }],
-            return_ty: ty(&types, Primitive::Vacuum),
+            return_ty: ty(&types, Primitive::Void),
             error_ty: None,
             is_async: false,
             is_generator: false,
@@ -205,8 +205,8 @@ fn every_runtime_family_has_a_runner_ledger_status() {
 #[test]
 fn thread_reduce_is_a_target_policy_rejection() {
     let types = TypeTable::new();
-    let numerus = ty(&types, Primitive::Numerus);
-    let fractus = ty(&types, Primitive::Fractus);
+    let numerus = ty(&types, Primitive::Int);
+    let fractus = ty(&types, Primitive::Float);
     let filum = MirFilumReduceOp {
         op: MirReduceOp::Sum,
         form: MirFilumForm::Declared,
@@ -263,7 +263,7 @@ fn thread_reduce_is_a_target_policy_rejection() {
                 },
                 span: test_span(),
             }],
-            return_ty: ty(&types, Primitive::Vacuum),
+            return_ty: ty(&types, Primitive::Void),
             error_ty: None,
             is_async: false,
             is_generator: false,

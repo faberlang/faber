@@ -45,20 +45,20 @@ pub(crate) fn code_point_conversion_row(
 ) -> Option<LitteraRow> {
     let source = types.get(source);
     let target = types.get(target);
-    if matches!(source, Type::Primitive(Primitive::Littera))
+    if matches!(source, Type::Primitive(Primitive::Char))
         && matches!(
             target,
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32)
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U32)
         )
     {
         return Some(LitteraRow::Infallible);
     }
     let integer_source = match source {
-        Type::Primitive(Primitive::Numerus) => true,
-        Type::SizedNumeric(Primitive::Numerus, width) => !width.is_decimal(),
+        Type::Primitive(Primitive::Int) => true,
+        Type::SizedNumeric(Primitive::Int, width) => !width.is_decimal(),
         _ => false,
     };
-    if integer_source && matches!(target, Type::Primitive(Primitive::Littera)) {
+    if integer_source && matches!(target, Type::Primitive(Primitive::Char)) {
         return Some(LitteraRow::Failable);
     }
     None
@@ -127,7 +127,7 @@ impl TypeChecker<'_> {
             return Some(LitteraRow::Failable);
         }
         if self.is_littera(target)
-            && matches!(self.types.get(source), Type::Primitive(Primitive::Textus))
+            && matches!(self.types.get(source), Type::Primitive(Primitive::String))
         {
             return Some(LitteraRow::Failable);
         }
@@ -140,8 +140,8 @@ impl TypeChecker<'_> {
     /// policy words, ranged integers, and access wrappers are not matched here.
     fn is_integer_number(&self, ty: TypeId) -> bool {
         match self.types.get(self.resolve_inferred_type(ty)) {
-            Type::Primitive(Primitive::Numerus) => true,
-            Type::SizedNumeric(Primitive::Numerus, width) => !width.is_decimal(),
+            Type::Primitive(Primitive::Int) => true,
+            Type::SizedNumeric(Primitive::Int, width) => !width.is_decimal(),
             _ => false,
         }
     }

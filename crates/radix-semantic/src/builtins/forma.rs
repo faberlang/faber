@@ -240,8 +240,8 @@ pub fn inject_hir_item(
         return;
     };
 
-    let text = types.primitive(Primitive::Textus);
-    let value = types.primitive(Primitive::Valor);
+    let text = types.primitive(Primitive::String);
+    let value = types.primitive(Primitive::Value);
     let params_ty = types.array(value);
 
     let strukt = HirStruct {

@@ -260,11 +260,11 @@ fn list_to_tensor_issue(error: ListaToTensorError) -> Option<&'static str> {
 /// exact row).
 fn endian_read_width_bytes(ty: &Type) -> Option<usize> {
     match ty {
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I16 | NumericWidth::U16) => Some(2),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32 | NumericWidth::U32)
-        | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Some(4),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64 | NumericWidth::U64)
-        | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => Some(8),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I16 | NumericWidth::U16) => Some(2),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I32 | NumericWidth::U32)
+        | Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => Some(4),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I64 | NumericWidth::U64)
+        | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => Some(8),
         _ => None,
     }
 }
@@ -311,7 +311,7 @@ pub(super) fn endian_scalar_read_issue(
 /// reinterpretation: the scalar endian row's widths plus the one-byte kinds.
 fn bytes_tensor_element_width_bytes(ty: &Type) -> Option<usize> {
     match ty {
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::U8) => Some(1),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I8 | NumericWidth::U8) => Some(1),
         other => endian_read_width_bytes(other),
     }
 }
@@ -321,7 +321,7 @@ fn bytes_tensor_element_width_bytes(ty: &Type) -> Option<usize> {
 /// representation has no byte-order choice.
 fn bytes_list_element_width_bytes(ty: &Type) -> Option<usize> {
     match ty {
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::U8) => Some(1),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I8 | NumericWidth::U8) => Some(1),
         other => bytes_tensor_element_width_bytes(other),
     }
 }
@@ -520,12 +520,8 @@ fn numeric_fact(ty: &Type) -> Option<NumericFact> {
         width: None,
     };
     match ty {
-        Type::Primitive(Primitive::Numerus) => {
-            Some(fact(NumericFactFamily::SignedInt { rank: 64 }))
-        }
-        Type::Primitive(Primitive::Fractus) => {
-            Some(fact(NumericFactFamily::Float { rank: Some(2) }))
-        }
+        Type::Primitive(Primitive::Int) => Some(fact(NumericFactFamily::SignedInt { rank: 64 })),
+        Type::Primitive(Primitive::Float) => Some(fact(NumericFactFamily::Float { rank: Some(2) })),
         Type::SizedNumeric(_, width) => {
             let family = if width.is_unbounded() {
                 NumericFactFamily::Unbounded
@@ -1607,18 +1603,18 @@ impl TypeChecker<'_> {
             self.types.get(ty),
             Type::Param(_)
                 | Type::Primitive(
-                    Primitive::Vacuum
-                        | Primitive::Valor
-                        | Primitive::Numerus
-                        | Primitive::Fractus
-                        | Primitive::Bivalens
-                        | Primitive::Textus
+                    Primitive::Void
+                        | Primitive::Value
+                        | Primitive::Int
+                        | Primitive::Float
+                        | Primitive::Bool
+                        | Primitive::String
                         | Primitive::Ascii
-                        | Primitive::Octeti
-                        | Primitive::Instans
+                        | Primitive::Bytes
+                        | Primitive::Instant
                 )
-                | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
-                | Type::SizedInstans(_)
+                | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
+                | Type::SizedInstant(_)
                 | Type::Array(_)
                 | Type::BoundedArray { .. }
         )
@@ -1697,11 +1693,11 @@ impl TypeChecker<'_> {
         let source_resolved = self.resolve_inferred_type(source_ty);
         let source_is_value = matches!(
             self.types.get(source_resolved),
-            Type::Primitive(Primitive::Valor)
+            Type::Primitive(Primitive::Value)
         );
         let target_is_value = matches!(
             self.types.get(target_resolved),
-            Type::Primitive(Primitive::Valor)
+            Type::Primitive(Primitive::Value)
         );
 
         let issue = if source_is_value {
@@ -1711,7 +1707,7 @@ impl TypeChecker<'_> {
                     Some(ISSUE_VALUE_TO_SIZED_NUMERIC_UNSUPPORTED)
                 }
                 Type::Cursor(_) | Type::AsyncCursor(_, _) => Some(ISSUE_VALUE_TO_CURSOR_BOUNDARY),
-                Type::Promissum(_) | Type::PromissumFailable(_, _) => {
+                Type::Promise(_) | Type::PromiseFailable(_, _) => {
                     Some(ISSUE_VALUE_TO_PROMISSUM_BOUNDARY)
                 }
                 _ if self.value_extraction_contains_non_text_map_key(target_resolved) => {
@@ -1721,7 +1717,7 @@ impl TypeChecker<'_> {
             }
         } else if target_is_value {
             match self.types.get(source_resolved) {
-                Type::Promissum(_) | Type::PromissumFailable(_, _) => {
+                Type::Promise(_) | Type::PromiseFailable(_, _) => {
                     Some(ISSUE_PROMISSUM_TO_VALUE_BOUNDARY)
                 }
                 Type::Cursor(_) | Type::AsyncCursor(_, _) => Some(ISSUE_CURSOR_TO_VALUE_BOUNDARY),
@@ -1808,13 +1804,13 @@ impl TypeChecker<'_> {
             Type::Array(inner)
             | Type::Set(inner)
             | Type::Tensor(inner, _)
-            | Type::Sparsa(inner, _)
+            | Type::Sparse(inner, _)
             | Type::Matrix(inner, _)
             | Type::Vector(inner, _)
             | Type::Option(inner)
             | Type::Ref(_, inner)
             | Type::Alias(_, inner)
-            | Type::Intervallum(inner, _)
+            | Type::Range(inner, _)
             | Type::Atomic(inner) => self.value_extraction_type_has_non_text_map_key(*inner, seen),
             Type::Struct(def_id) => self.structs.get(def_id).is_some_and(|fields| {
                 fields
@@ -1831,7 +1827,9 @@ impl TypeChecker<'_> {
                         radix_types::AppliedArg::Type(id) => {
                             self.value_extraction_type_has_non_text_map_key(*id, seen)
                         }
-                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => false,
+                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => {
+                            false
+                        }
                     })
             }
             _ => false,
@@ -1858,18 +1856,18 @@ impl TypeChecker<'_> {
         }
 
         match self.types.get(resolved) {
-            Type::SizedNumeric(Primitive::Fractus, _) => true,
-            Type::SizedNumeric(Primitive::Numerus, _) => inside_from_value_runtime,
+            Type::SizedNumeric(Primitive::Float, _) => true,
+            Type::SizedNumeric(Primitive::Int, _) => inside_from_value_runtime,
             Type::Array(inner)
             | Type::Set(inner)
             | Type::Tensor(inner, _)
-            | Type::Sparsa(inner, _)
+            | Type::Sparse(inner, _)
             | Type::Matrix(inner, _)
             | Type::Vector(inner, _)
             | Type::Option(inner)
             | Type::Ref(_, inner)
             | Type::Alias(_, inner)
-            | Type::Intervallum(inner, _)
+            | Type::Range(inner, _)
             | Type::Atomic(inner) => {
                 self.value_extraction_type_needs_missing_width_runtime(*inner, true, seen)
             }
@@ -1901,7 +1899,7 @@ impl TypeChecker<'_> {
                             inside_from_value_runtime,
                             seen,
                         ),
-                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => false,
+                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => false,
                 })
             }
             _ => false,
@@ -2006,7 +2004,7 @@ impl TypeChecker<'_> {
     /// length may equal `need`, checked at run time).
     fn bounded_bytes_literal_capacity(&self, source_ty: TypeId) -> Option<usize> {
         match self.types.get(self.resolve_inferred_type(source_ty)) {
-            Type::BoundedOcteti { capacity } => match self.types.get_index(*capacity) {
+            Type::BoundedBytes { capacity } => match self.types.get_index(*capacity) {
                 IndexExpr::Literal(capacity) => usize::try_from(*capacity).ok(),
                 _ => None,
             },
@@ -2110,7 +2108,7 @@ impl TypeChecker<'_> {
     ) -> Option<&'static str> {
         let is_decimal_target = matches!(
             self.types.get(target_resolved),
-            Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal()
+            Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
         );
         let interner = self.interner?;
         decimal_target_policy_issue(
@@ -2154,7 +2152,7 @@ impl TypeChecker<'_> {
                 // decimal has no radix digits.
                 if matches!(
                     self.types.get(self.resolve_inferred_type(source_ty)),
-                    Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal()
+                    Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
                 ) {
                     self.invalid_conversion(ISSUE_DECIMAL_RADIX_HINT_REJECTED, span);
                     return Some(self.error_type);
@@ -2250,8 +2248,8 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
         let source_resolved = self.resolve_inferred_type(source_ty);
-        let source_promissum = matches!(self.types.get(source_resolved), Type::Promissum(_));
-        let target_promissum = matches!(self.types.get(target_resolved), Type::Promissum(_));
+        let source_promissum = matches!(self.types.get(source_resolved), Type::Promise(_));
+        let target_promissum = matches!(self.types.get(target_resolved), Type::Promise(_));
 
         let issue = match (source_promissum, target_promissum) {
             (false, true) => Some(ISSUE_PROMISSUM_TARGET_BOUNDARY),
@@ -2280,7 +2278,7 @@ impl TypeChecker<'_> {
             (Type::BoundedAscii { .. }, Type::BoundedAscii { .. })
                 | (
                     Type::BoundedAscii { .. },
-                    Type::Primitive(Primitive::Ascii | Primitive::Textus)
+                    Type::Primitive(Primitive::Ascii | Primitive::String)
                 )
                 | (Type::Primitive(Primitive::Ascii), Type::BoundedAscii { .. })
         )
@@ -2311,7 +2309,7 @@ impl TypeChecker<'_> {
         let target = self.types.get(self.resolve_inferred_type(target_resolved));
         let capacity = match target {
             Type::BoundedAscii { capacity } if ascii => *capacity,
-            Type::BoundedTextus { capacity } if !ascii => *capacity,
+            Type::BoundedString { capacity } if !ascii => *capacity,
             _ => return None,
         };
         let resolved_capacity = self.resolve_index(capacity);
@@ -2353,13 +2351,8 @@ impl TypeChecker<'_> {
                 self.types.get(self.resolve_inferred_type(source_ty)),
                 self.types.get(self.resolve_inferred_type(target_ty)),
             ),
-            (
-                Type::BoundedOcteti { .. },
-                Type::Primitive(Primitive::Octeti)
-            ) | (
-                Type::Primitive(Primitive::Octeti),
-                Type::BoundedOcteti { .. }
-            )
+            (Type::BoundedBytes { .. }, Type::Primitive(Primitive::Bytes))
+                | (Type::Primitive(Primitive::Bytes), Type::BoundedBytes { .. })
         )
     }
 
@@ -2373,11 +2366,11 @@ impl TypeChecker<'_> {
                 self.types.get(self.resolve_inferred_type(target_ty)),
             ),
             (
-                Type::BoundedTextus { .. },
-                Type::Primitive(Primitive::Textus)
+                Type::BoundedString { .. },
+                Type::Primitive(Primitive::String)
             ) | (
-                Type::Primitive(Primitive::Textus),
-                Type::BoundedTextus { .. }
+                Type::Primitive(Primitive::String),
+                Type::BoundedString { .. }
             )
         )
     }
@@ -2458,7 +2451,7 @@ impl TypeChecker<'_> {
                 self.types.get(self.resolve_inferred_type(*element)),
                 Type::Bits(radix_types::BitsWidth::B8)
             ),
-            Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => true,
+            Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => true,
             _ => false,
         }
     }
@@ -2468,19 +2461,19 @@ impl TypeChecker<'_> {
     /// and everything off the scalar map is `Other`.
     fn primitive_conversion_family(&self, ty: TypeId) -> PrimitiveConversionFamily {
         match self.types.get(self.resolve_inferred_type(ty)) {
-            Type::Primitive(Primitive::Numerus)
-            | Type::SizedNumeric(Primitive::Numerus, _)
+            Type::Primitive(Primitive::Int)
+            | Type::SizedNumeric(Primitive::Int, _)
             | Type::RangedInt { .. } => PrimitiveConversionFamily::Number,
-            Type::Primitive(Primitive::Fractus)
-            | Type::SizedNumeric(Primitive::Fractus, _)
+            Type::Primitive(Primitive::Float)
+            | Type::SizedNumeric(Primitive::Float, _)
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. }
             | Type::SymbolicFloat { .. } => PrimitiveConversionFamily::Float,
             Type::Param(sym) if self.is_float_param_symbol(*sym) => {
                 PrimitiveConversionFamily::Float
             }
-            Type::Primitive(Primitive::Bivalens) => PrimitiveConversionFamily::Bivalens,
-            Type::Primitive(Primitive::Textus) => PrimitiveConversionFamily::Text,
+            Type::Primitive(Primitive::Bool) => PrimitiveConversionFamily::Bivalens,
+            Type::Primitive(Primitive::String) => PrimitiveConversionFamily::Text,
             Type::Primitive(Primitive::Ascii) => PrimitiveConversionFamily::Ascii,
             // `'x'` is `ascii<1>`: the same conversion family as bare ascii,
             // so `'a' ↦ textus` / `s[i] ↦ numerus` stay explicit widens.
@@ -2491,7 +2484,7 @@ impl TypeChecker<'_> {
             {
                 PrimitiveConversionFamily::Ascii
             }
-            Type::Primitive(Primitive::Octeti) => PrimitiveConversionFamily::Bytes,
+            Type::Primitive(Primitive::Bytes) => PrimitiveConversionFamily::Bytes,
             // `octeti` (en `bytes`) is `lista<b8>`: the byte-string family.
             Type::Array(element)
                 if self.bits_width_of(*element) == Some(radix_types::BitsWidth::B8) =>
@@ -2509,7 +2502,7 @@ impl TypeChecker<'_> {
         match self.types.get(self.resolve_inferred_type(ty)) {
             Type::Array(element) | Type::BoundedArray { element, .. } => matches!(
                 self.types.get(self.resolve_inferred_type(*element)),
-                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8)
+                Type::SizedNumeric(Primitive::Int, NumericWidth::U8)
             ),
             _ => false,
         }
@@ -2527,7 +2520,7 @@ impl TypeChecker<'_> {
         if matches!(
             target_family,
             PrimitiveConversionFamily::Number | PrimitiveConversionFamily::Float
-        ) && (matches!(self.types.get(resolved), Type::BoundedOcteti { .. })
+        ) && (matches!(self.types.get(resolved), Type::BoundedBytes { .. })
             || self.is_u8_byte_list(source_ty))
         {
             PrimitiveConversionFamily::Bytes
@@ -2565,9 +2558,9 @@ impl TypeChecker<'_> {
         }
         let source_is_text = matches!(
             self.types.get(self.peel_alias_chain(source_resolved)),
-            Type::Primitive(Primitive::Textus | Primitive::Ascii | Primitive::Littera)
+            Type::Primitive(Primitive::String | Primitive::Ascii | Primitive::Char)
                 | Type::BoundedAscii { .. }
-                | Type::BoundedTextus { .. }
+                | Type::BoundedString { .. }
         );
         source_is_text
             && self.is_integer_conversion_operand(target_resolved)
@@ -2609,7 +2602,7 @@ impl TypeChecker<'_> {
 
         for ty in [source, target] {
             match self.types.get(ty) {
-                Type::Primitive(Primitive::Valor | Primitive::Ignotum)
+                Type::Primitive(Primitive::Value | Primitive::Unknown)
                 | Type::Param(_)
                 | Type::Infer(_) => return true,
                 _ => {}
@@ -2627,7 +2620,7 @@ impl TypeChecker<'_> {
         // Bounded `octeti<N>` → numeric scalar is the endian-decode read row
         // vetted by `check_rejected_primitive_conversion` above; the fallback
         // need not re-judge the family.
-        if matches!(self.types.get(source), Type::BoundedOcteti { .. })
+        if matches!(self.types.get(source), Type::BoundedBytes { .. })
             && matches!(
                 self.primitive_conversion_family(target),
                 PrimitiveConversionFamily::Number | PrimitiveConversionFamily::Float
@@ -2642,7 +2635,7 @@ impl TypeChecker<'_> {
             !matches!(family, PrimitiveConversionFamily::Other)
                 || matches!(
                     self.types.get(ty),
-                    Type::Primitive(Primitive::Instans) | Type::SizedInstans(_)
+                    Type::Primitive(Primitive::Instant) | Type::SizedInstant(_)
                 )
         };
         if is_scalar(source_family, source) && is_scalar(target_family, target) {
@@ -2664,15 +2657,15 @@ impl TypeChecker<'_> {
                 | Type::Tensor(_, _)
                 | Type::Cursor(_)
                 | Type::AsyncCursor(_, _)
-                | Type::Promissum(_)
-                | Type::PromissumFailable(_, _)
+                | Type::Promise(_)
+                | Type::PromiseFailable(_, _)
                 | Type::Vector(_, _)
                 | Type::Matrix(_, _)
-                | Type::Sparsa(_, _)
+                | Type::Sparse(_, _)
                 | Type::Option(_)
                 | Type::Ref(_, _)
                 | Type::Atomic(_)
-                | Type::Intervallum(..)
+                | Type::Range(..)
                 | Type::Alias(_, _)
                 | Type::Union(_)
                 | Type::Tuple(_)
@@ -2722,7 +2715,7 @@ impl TypeChecker<'_> {
         let source_ty = self.peel_alias_chain(self.resolve_inferred_type(source_ty));
         (matches!(
             self.types.get(source_ty),
-            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _)
+            Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _)
         ) || self.is_float_param_type(source_ty))
             && static_float_magnitude(source).is_none_or(|value| !value.is_finite())
     }
@@ -2734,7 +2727,7 @@ impl TypeChecker<'_> {
         self.is_integer_conversion_operand(ty)
             || matches!(
                 self.types.get(self.peel_alias_chain(ty)),
-                Type::SizedNumeric(Primitive::Numerus, width) if *width == NumericWidth::D64
+                Type::SizedNumeric(Primitive::Int, width) if *width == NumericWidth::D64
             )
     }
 
@@ -2759,12 +2752,12 @@ impl TypeChecker<'_> {
     /// decimal width), `modulus<W>`, or `saturatus<W>`.
     fn is_integer_conversion_operand(&self, ty: TypeId) -> bool {
         match self.types.get(self.peel_alias_chain(ty)) {
-            Type::Primitive(Primitive::Numerus)
+            Type::Primitive(Primitive::Int)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
             | Type::WitnessRangedInt { .. } => true,
-            Type::SizedNumeric(Primitive::Numerus, width) => !width.is_decimal(),
+            Type::SizedNumeric(Primitive::Int, width) => !width.is_decimal(),
             Type::Param(sym) => self.is_integer_param_symbol(*sym),
             _ => false,
         }
@@ -3036,8 +3029,8 @@ fn sparse_tensor_pair(
     target: &Type,
 ) -> Option<(TypeId, crate::IndexId, TypeId, crate::IndexId)> {
     match (source, target) {
-        (Type::Tensor(from_elem, from_shape), Type::Sparsa(to_elem, to_shape))
-        | (Type::Sparsa(from_elem, from_shape), Type::Tensor(to_elem, to_shape)) => {
+        (Type::Tensor(from_elem, from_shape), Type::Sparse(to_elem, to_shape))
+        | (Type::Sparse(from_elem, from_shape), Type::Tensor(to_elem, to_shape)) => {
             Some((*from_elem, *from_shape, *to_elem, *to_shape))
         }
         _ => None,

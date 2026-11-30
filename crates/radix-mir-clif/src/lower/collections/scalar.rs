@@ -396,7 +396,7 @@ pub(super) fn is_unsigned_int_type(
     ty: radix_types::TypeId,
 ) -> bool {
     match resolve(table, ty) {
-        Type::SizedNumeric(Primitive::Numerus, width)
+        Type::SizedNumeric(Primitive::Int, width)
         | Type::ModularWord(width)
         | Type::SaturatingWord(width)
         | Type::RangedInt { width, .. }
@@ -411,7 +411,7 @@ pub(super) fn float_format_of_type(
     ty: radix_types::TypeId,
 ) -> radix_types::FloatFormat {
     match resolve(table, ty) {
-        Type::SizedNumeric(Primitive::Fractus, width)
+        Type::SizedNumeric(Primitive::Float, width)
         | Type::PolicyFloat(_, width)
         | Type::RangedFloat { width, .. } => width
             .float_format()

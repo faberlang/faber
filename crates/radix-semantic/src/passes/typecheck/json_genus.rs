@@ -145,16 +145,16 @@ impl TypeChecker<'_> {
         let resolved = self.resolve_inferred_type(ty);
         match self.types.get(resolved).clone() {
             Type::Primitive(
-                Primitive::Nihil
-                | Primitive::Bivalens
-                | Primitive::Numerus
-                | Primitive::Fractus
-                | Primitive::Textus
+                Primitive::None
+                | Primitive::Bool
+                | Primitive::Int
+                | Primitive::Float
+                | Primitive::String
                 | Primitive::Ascii
-                | Primitive::Instans,
+                | Primitive::Instant,
             )
-            | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
-            | Type::SizedInstans(_)
+            | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
+            | Type::SizedInstant(_)
             | Type::Error
             | Type::Infer(_) => {}
             Type::Array(inner) | Type::Option(inner) => {
@@ -163,7 +163,7 @@ impl TypeChecker<'_> {
             Type::Map(key, value) => {
                 if !matches!(
                     self.types.get(self.resolve_inferred_type(key)),
-                    Type::Primitive(Primitive::Textus)
+                    Type::Primitive(Primitive::String)
                 ) {
                     self.error_issue(
                         SemanticErrorKind::AnnotationInvalid,
@@ -199,7 +199,7 @@ impl TypeChecker<'_> {
     /// flattened; the survivor must independently satisfy the JSON field rules.
     /// Arbitrary tagged alternatives have no representation admitted here.
     fn check_json_union(&mut self, members: Vec<TypeId>, span: radix_lexer::Span) {
-        let nihil = self.types.primitive(Primitive::Nihil);
+        let nihil = self.types.primitive(Primitive::None);
         let mut non_nil = Vec::new();
         for member in members {
             let resolved = self.resolve_inferred_type(member);

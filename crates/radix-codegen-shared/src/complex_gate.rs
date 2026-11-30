@@ -40,12 +40,12 @@ fn complex_spelling(types: &TypeTable, elem: radix_types::TypeId) -> String {
         }
     }
     match types.get(current) {
-        Type::Primitive(Primitive::Fractus)
-        | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => "cf64".to_owned(),
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => "cf32".to_owned(),
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F16) => "complex<f16>".to_owned(),
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::BF16) => "complex<bf16>".to_owned(),
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::FloatBits(format)) => {
+        Type::Primitive(Primitive::Float)
+        | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => "cf64".to_owned(),
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => "cf32".to_owned(),
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F16) => "complex<f16>".to_owned(),
+        Type::SizedNumeric(Primitive::Float, NumericWidth::BF16) => "complex<bf16>".to_owned(),
+        Type::SizedNumeric(Primitive::Float, NumericWidth::FloatBits(format)) => {
             format!("complex<{}>", format.format_spelling("float"))
         }
         Type::SymbolicFloat { .. } => "complex<float[S, E, M]>".to_owned(),

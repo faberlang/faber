@@ -900,7 +900,7 @@ fn crea(
 #[must_use]
 pub fn numeric_zero_constant(element: TypeId, types: &TypeTable) -> MirConstant {
     match unalias(types, element) {
-        Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
+        Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => {
             MirConstant::Float(0.0)
         }
         _ => MirConstant::Int(0),
@@ -1142,7 +1142,7 @@ fn normalized(
             lhs: length.clone(),
             rhs: epsilon,
         },
-        MirType::semantic(types.primitive(Primitive::Bivalens)),
+        MirType::semantic(types.primitive(Primitive::Bool)),
     );
     // Both arms write one place: the destination when no lane read can see
     // it, otherwise a fresh temp that the join copies to the destination.

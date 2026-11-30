@@ -12,7 +12,7 @@ fn evaluate_function_accepts_completion_on_the_last_budgeted_block() {
     use radix_types::{Primitive, TypeTable};
 
     let types = TypeTable::new();
-    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
+    let numerus = MirType::semantic(types.primitive(Primitive::Int));
     let interner = Interner::new();
     let mut context = MirValidationContext::new(&types);
     context.interner = MirInterner::Borrowed(&interner);

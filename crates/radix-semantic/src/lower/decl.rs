@@ -123,7 +123,7 @@ impl Lowerer<'_> {
             return None;
         }
         let def_id = self.def_id_for(decl.name.name);
-        let ty = self.types.primitive(Primitive::Numerus);
+        let ty = self.types.primitive(Primitive::Int);
         let value = self.lower_compile_time_initializer(&decl.init);
         Some(HirItem {
             annotations: Vec::new(),
@@ -258,15 +258,15 @@ impl Lowerer<'_> {
                     // re-checking the pairing.
                     default: param.default.as_ref().map(|default| match default {
                         radix_syntax::GenericParamDefault::Type(ty) => {
-                            radix_types::SemanticGenericParamDefault::Typus(
+                            radix_types::SemanticGenericParamDefault::Type(
                                 self.lower_parameter_type(ty),
                             )
                         }
                         radix_syntax::GenericParamDefault::Size { value, .. } => {
-                            radix_types::SemanticGenericParamDefault::Magnitudo(*value)
+                            radix_types::SemanticGenericParamDefault::Size(*value)
                         }
                         radix_syntax::GenericParamDefault::Policy(member, _) => {
-                            radix_types::SemanticGenericParamDefault::Via(member.name)
+                            radix_types::SemanticGenericParamDefault::PolicyName(member.name)
                         }
                     }),
                     domain,
@@ -477,7 +477,7 @@ impl Lowerer<'_> {
                     kind: HirStatementKind::Local(HirLocal {
                         def_id,
                         name,
-                        ty: Some(self.types.primitive(Primitive::Ignotum)),
+                        ty: Some(self.types.primitive(Primitive::Unknown)),
                         init: None,
                         mutable: true,
                         is_await: false,

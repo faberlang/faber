@@ -229,7 +229,7 @@ impl KernelWalk<'_, '_> {
         // The one admitted error channel is `⇥ text`: failure reporting on a
         // device is a text message, not a typed value.
         if let Some(err) = function.err_ty
-            && !matches!(self.env.types.get(err), Type::Primitive(Primitive::Textus))
+            && !matches!(self.env.types.get(err), Type::Primitive(Primitive::String))
         {
             let kernel = self.env.interner.resolve(function.name);
             self.sink.report(
@@ -266,9 +266,9 @@ impl KernelWalk<'_, '_> {
         // `(inputs…, output, index)`: a value-returning kernel has no output
         // parameter, and fewer than three parameters cannot spell the shape,
         // so in both cases a trailing `u32` is an ordinary input.
-        let returns_value = function.ret_ty.is_some_and(|ty| {
-            !matches!(self.env.types.get(ty), Type::Primitive(Primitive::Vacuum))
-        });
+        let returns_value = function
+            .ret_ty
+            .is_some_and(|ty| !matches!(self.env.types.get(ty), Type::Primitive(Primitive::Void)));
         if returns_value || function.params.len() < 3 {
             return;
         }
@@ -278,7 +278,7 @@ impl KernelWalk<'_, '_> {
         let name = self.env.interner.resolve(last.name);
         let is_u32 = matches!(
             self.env.types.get(last.ty),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32)
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U32)
         );
         if is_u32 && MirKernelBuiltin::from_spelling(name).is_none() {
             let kernel = self.env.interner.resolve(function.name);
@@ -675,7 +675,7 @@ pub(super) fn packed_tensor_element_width(
     let elem = tensor_elem_peeling(ty, types)?;
     let elem = peel_access_and_aliases(elem, types);
     match types.get(elem) {
-        Type::SizedNumeric(Primitive::Numerus, width) if width.is_non_native_int() => Some(*width),
+        Type::SizedNumeric(Primitive::Int, width) if width.is_non_native_int() => Some(*width),
         _ => None,
     }
 }
@@ -695,12 +695,12 @@ pub(super) fn packed_tensor_width_under_bindings(
         return None;
     };
     let witness = bindings.iter().find_map(|b| match b.witness {
-        radix_types::GenericWitness::Typus(witness) if b.name == *sym => Some(witness),
+        radix_types::GenericWitness::Type(witness) if b.name == *sym => Some(witness),
         _ => None,
     })?;
     let witness = peel_access_and_aliases(witness, types);
     match types.get(witness) {
-        Type::SizedNumeric(Primitive::Numerus, width) if width.is_non_native_int() => Some(*width),
+        Type::SizedNumeric(Primitive::Int, width) if width.is_non_native_int() => Some(*width),
         _ => None,
     }
 }

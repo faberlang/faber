@@ -28,12 +28,12 @@ impl KeywordSurface for LaSurface {
 
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
-            TypeBindingKind::Primitive(Primitive::Numerus) => "numerus",
-            TypeBindingKind::Primitive(Primitive::Fractus) => "fractus",
+            TypeBindingKind::Primitive(Primitive::Int) => "numerus",
+            TypeBindingKind::Primitive(Primitive::Float) => "fractus",
             TypeBindingKind::TrappingWord => "exactus",
             TypeBindingKind::SaturatingWord => "saturatus",
             TypeBindingKind::ModularWord => "modulus",
-            TypeBindingKind::Collection(CollectionKind::Lista) => "lista",
+            TypeBindingKind::Collection(CollectionKind::List) => "lista",
             other => panic!("unexpected type binding: {other:?}"),
         }
     }
@@ -61,12 +61,12 @@ impl KeywordSurface for EnSurface {
 
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
-            TypeBindingKind::Primitive(Primitive::Numerus) => "int",
-            TypeBindingKind::Primitive(Primitive::Fractus) => "float",
+            TypeBindingKind::Primitive(Primitive::Int) => "int",
+            TypeBindingKind::Primitive(Primitive::Float) => "float",
             TypeBindingKind::TrappingWord => "trapping",
             TypeBindingKind::SaturatingWord => "saturating",
             TypeBindingKind::ModularWord => "wrapping",
-            TypeBindingKind::Collection(CollectionKind::Lista) => "list",
+            TypeBindingKind::Collection(CollectionKind::List) => "list",
             other => panic!("unexpected type binding: {other:?}"),
         }
     }
@@ -103,7 +103,7 @@ impl Fixture {
         );
         let ranged_float_cell =
             types.ranged_float(FloatPolicy::Trapping, NumericWidth::F32, 0.0, 1.0, false);
-        let plain_int = types.primitive(Primitive::Numerus);
+        let plain_int = types.primitive(Primitive::Int);
         let ranged_list = types.ranged_array(plain_int, 1, Some(8));
         let open_list = types.ranged_array(plain_int, 1, None);
         Self {

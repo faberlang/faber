@@ -50,12 +50,12 @@ impl KeywordSurface for ExprTestSurface {
 
     fn type_surface(&self, kind: TypeBindingKind) -> &'static str {
         match kind {
-            TypeBindingKind::Primitive(Primitive::Nihil) => "nihil",
-            TypeBindingKind::Primitive(Primitive::Numerus) => "numerus",
-            TypeBindingKind::Primitive(Primitive::Fractus) => "fractus",
-            TypeBindingKind::Primitive(Primitive::Textus) => "textus",
-            TypeBindingKind::Primitive(Primitive::Bivalens) => "bivalens",
-            TypeBindingKind::Primitive(Primitive::Valor) => "valor",
+            TypeBindingKind::Primitive(Primitive::None) => "nihil",
+            TypeBindingKind::Primitive(Primitive::Int) => "numerus",
+            TypeBindingKind::Primitive(Primitive::Float) => "fractus",
+            TypeBindingKind::Primitive(Primitive::String) => "textus",
+            TypeBindingKind::Primitive(Primitive::Bool) => "bivalens",
+            TypeBindingKind::Primitive(Primitive::Value) => "valor",
             _ => "ty",
         }
     }
@@ -96,7 +96,7 @@ fn render(
 fn transparent_implicit_conversio_and_widen_unwrap_without_extra_syntax() {
     let types = TypeTable::new();
     let interner = Interner::new();
-    let num_ty = types.primitive(Primitive::Numerus);
+    let num_ty = types.primitive(Primitive::Int);
     let codegen = FaberCodegen::new(&types, &interner);
 
     let implicit_conv = expr(
@@ -132,7 +132,7 @@ fn transparent_implicit_conversio_and_widen_unwrap_without_extra_syntax() {
 fn inferred_constructor_and_empty_dense_witnesses_restore_authored_forms() {
     let types = TypeTable::new();
     let interner = Interner::new();
-    let num_ty = types.primitive(Primitive::Numerus);
+    let num_ty = types.primitive(Primitive::Int);
     let mut codegen = FaberCodegen::new(&types, &interner);
 
     // Inferred empty tensor constructor (`_ {}`)
@@ -315,7 +315,7 @@ fn glyph_method_calls_reemit_extrema_rounding_radicals_and_transpose() {
 fn verte_constructors_emit_struct_spread_template_and_ascription() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
-    let num_ty = types.primitive(Primitive::Numerus);
+    let num_ty = types.primitive(Primitive::Int);
     let point_def = DefId(10);
     let point_ty = types.intern(radix_types::Type::Struct(point_def));
     let forma_def = DefId(11);
@@ -408,7 +408,7 @@ fn verte_constructors_emit_struct_spread_template_and_ascription() {
 fn explicit_conversio_and_postfix_chains_preserve_hints_defaults_and_delimiters() {
     let types = TypeTable::new();
     let mut interner = Interner::new();
-    let num_ty = types.primitive(Primitive::Numerus);
+    let num_ty = types.primitive(Primitive::Int);
     let sym_x = interner.intern("x");
     let sym_field = interner.intern("len");
     let sym_hint = interner.intern("trunca");

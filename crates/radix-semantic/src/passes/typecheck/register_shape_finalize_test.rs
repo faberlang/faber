@@ -21,7 +21,7 @@ fn canonicalize_replaces_solved_hole_in_register_families() {
     let resolver = Resolver::new();
     let interner = Interner::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
-    let f32_ty = checker.types.primitive(Primitive::Fractus);
+    let f32_ty = checker.types.primitive(Primitive::Float);
     let hole = solved_hole(&mut checker, 3);
     let literal = checker.types.intern_index(IndexExpr::Literal(3));
     let carriers = [

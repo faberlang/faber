@@ -21,14 +21,14 @@ use std::collections::BTreeMap;
 fn primitive_snapshot_imports_to_target_primitive_id() {
     let source_types = TypeTable::new();
     let source_interner = Interner::new();
-    let snapshot = snapshot_interface_type(source_types.primitive(Primitive::Textus), &source_types, &source_interner)
+    let snapshot = snapshot_interface_type(source_types.primitive(Primitive::String), &source_types, &source_interner)
         .expect("snapshot");
 
     let mut target_types = TypeTable::new();
     let mut target_interner = Interner::new();
     let imported = import_interface_type(&snapshot, &mut target_types, &mut target_interner).expect("import");
 
-    assert_eq!(imported, target_types.primitive(Primitive::Textus));
+    assert_eq!(imported, target_types.primitive(Primitive::String));
 }
 
 #[test]
@@ -38,8 +38,8 @@ fn tuple_snapshot_imports_to_target_tuple_type() {
     // cross-unit boundary (SEM004).
     let mut source_types = TypeTable::new();
     let source_interner = Interner::new();
-    let textus = source_types.primitive(Primitive::Textus);
-    let numerus = source_types.primitive(Primitive::Numerus);
+    let textus = source_types.primitive(Primitive::String);
+    let numerus = source_types.primitive(Primitive::Int);
     let tuple_ty = source_types.tuple(vec![textus, numerus]);
 
     let snapshot = snapshot_interface_type(tuple_ty, &source_types, &source_interner).expect("snapshot");
@@ -63,17 +63,17 @@ fn failable_generic_callable_round_trips() {
     let mut source_types = TypeTable::new();
     let mut source_interner = Interner::new();
     let param_t = source_interner.intern("T");
-    let textus = source_types.primitive(Primitive::Textus);
-    let numerus = source_types.primitive(Primitive::Numerus);
+    let textus = source_types.primitive(Primitive::String);
+    let numerus = source_types.primitive(Primitive::Int);
     let param_ty = source_types.intern(Type::Param(param_t));
     let lista_t = source_types.array(param_ty);
     let sig = crate::semantic::FuncSig {
         type_params: vec![GenericParamDescriptor {
             domain: None,
             name: param_t,
-            sort: GenericParamSort::Typus,
+            sort: GenericParamSort::Type,
             constraint: TypeParamConstraint::OneOf(vec![textus, numerus]),
-            default: Some(SemanticGenericParamDefault::Typus(numerus)),
+            default: Some(SemanticGenericParamDefault::Type(numerus)),
         }],
         params: vec![ParamType { ty: lista_t, mode: SemanticParamMode::Owned, optional: true, sponte: true }],
         ret: param_ty,
@@ -96,16 +96,16 @@ fn failable_generic_callable_round_trips() {
     };
     assert_eq!(imported_sig.type_params.len(), 1);
     assert_eq!(target_interner.resolve(imported_sig.type_params[0].name), "T");
-    assert_eq!(imported_sig.type_params[0].sort, GenericParamSort::Typus);
+    assert_eq!(imported_sig.type_params[0].sort, GenericParamSort::Type);
     assert_eq!(imported_sig.params.len(), 1);
     assert!(imported_sig.params[0].optional);
     assert_eq!(imported_sig.params[0].mode, SemanticParamMode::Owned);
     assert_eq!(imported_sig.err, None);
-    let Type::PromissumFailable(success, alternate) = target_types.get(imported_sig.ret) else {
+    let Type::PromiseFailable(success, alternate) = target_types.get(imported_sig.ret) else {
         panic!("expected imported async failable return carrier");
     };
     assert!(matches!(target_types.get(*success), Type::Param(sym) if target_interner.resolve(*sym) == "T"));
-    assert_eq!(*alternate, target_types.primitive(Primitive::Textus));
+    assert_eq!(*alternate, target_types.primitive(Primitive::String));
     assert!(imported_sig.is_async);
     assert!(!imported_sig.is_generator);
 
@@ -115,14 +115,14 @@ fn failable_generic_callable_round_trips() {
     assert_eq!(
         options,
         &vec![
-            target_types.primitive(Primitive::Textus),
-            target_types.primitive(Primitive::Numerus)
+            target_types.primitive(Primitive::String),
+            target_types.primitive(Primitive::Int)
         ]
     );
-    let Some(SemanticGenericParamDefault::Typus(default_ty)) = imported_sig.type_params[0].default else {
+    let Some(SemanticGenericParamDefault::Type(default_ty)) = imported_sig.type_params[0].default else {
         panic!("expected typus default to survive the snapshot round trip");
     };
-    assert_eq!(default_ty, target_types.primitive(Primitive::Numerus));
+    assert_eq!(default_ty, target_types.primitive(Primitive::Int));
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn structural_collection_and_index_shapes_round_trip() {
     let mut source_types = TypeTable::new();
     let mut source_interner = Interner::new();
     let n = source_interner.intern("N");
-    let textus = source_types.primitive(Primitive::Textus);
+    let textus = source_types.primitive(Primitive::String);
     let dim2 = source_types.intern_index(IndexExpr::Literal(2));
     let dim_n = source_types.intern_index(IndexExpr::Param(n));
     let shape = source_types.intern_index(IndexExpr::Tuple(vec![dim2, dim_n]));
@@ -153,7 +153,7 @@ fn structural_collection_and_index_shapes_round_trip() {
     let Type::Tensor(element, shape_id) = target_types.get(*tensor_id) else {
         panic!("expected tensor type");
     };
-    assert_eq!(*element, target_types.primitive(Primitive::Textus));
+    assert_eq!(*element, target_types.primitive(Primitive::String));
 
     let IndexExpr::Tuple(dims) = target_types.get_index(*shape_id) else {
         panic!("expected tuple shape");
@@ -168,7 +168,7 @@ fn manual_snapshot_imports_records_unions_and_sized_types() {
     fields.insert(
         "value".to_owned(),
         InterfaceTypeSnapshot::Union(vec![
-            InterfaceTypeSnapshot::SizedNumeric(Primitive::Fractus, NumericWidth::F32),
+            InterfaceTypeSnapshot::SizedNumeric(Primitive::Float, NumericWidth::F32),
             InterfaceTypeSnapshot::SizedInstans(InstansPrecision::Millis),
         ]),
     );
@@ -188,9 +188,9 @@ fn manual_snapshot_imports_records_unions_and_sized_types() {
     };
     assert!(matches!(
         types.get(members[0]),
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
     ));
-    assert!(matches!(types.get(members[1]), Type::SizedInstans(InstansPrecision::Millis)));
+    assert!(matches!(types.get(members[1]), Type::SizedInstant(InstansPrecision::Millis)));
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn callable_snapshot_can_be_constructed_without_source_type_table() {
             axis: false,
         }],
         ret: Box::new(InterfaceTypeSnapshot::Param("T".to_owned())),
-        err: Some(Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Textus))),
+        err: Some(Box::new(InterfaceTypeSnapshot::Primitive(Primitive::String))),
         is_async: false,
         is_generator: true,
         tensor_edge_policy_requirements: Vec::new(),
@@ -230,7 +230,7 @@ fn callable_snapshot_can_be_constructed_without_source_type_table() {
         panic!("expected callable");
     };
     assert!(sig.is_generator);
-    assert_eq!(sig.err, Some(types.primitive(Primitive::Textus)));
+    assert_eq!(sig.err, Some(types.primitive(Primitive::String)));
 }
 
 #[test]
@@ -238,7 +238,7 @@ fn async_callable_import_wraps_declared_return_in_promise() {
     let callable = InterfaceCallable {
         type_params: Vec::new(),
         params: Vec::new(),
-        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Vacuum)),
+        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
         err: None,
         is_async: true,
         is_generator: false,
@@ -257,10 +257,10 @@ fn async_callable_import_wraps_declared_return_in_promise() {
     let Type::Func(sig) = types.get(imported) else {
         panic!("expected callable");
     };
-    let Type::Promissum(inner) = types.get(sig.ret) else {
+    let Type::Promise(inner) = types.get(sig.ret) else {
         panic!("expected async callable return to be promissum");
     };
-    assert_eq!(*inner, types.primitive(Primitive::Vacuum));
+    assert_eq!(*inner, types.primitive(Primitive::Void));
 }
 
 #[test]
@@ -268,8 +268,8 @@ fn async_generator_callable_import_wraps_declared_return_in_async_cursor() {
     let callable = InterfaceCallable {
         type_params: Vec::new(),
         params: Vec::new(),
-        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
-        err: Some(Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Textus))),
+        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
+        err: Some(Box::new(InterfaceTypeSnapshot::Primitive(Primitive::String))),
         is_async: true,
         is_generator: true,
         tensor_edge_policy_requirements: Vec::new(),
@@ -290,8 +290,8 @@ fn async_generator_callable_import_wraps_declared_return_in_async_cursor() {
     let Type::AsyncCursor(item, alternate) = types.get(sig.ret) else {
         panic!("expected async generator callable return to be async cursor");
     };
-    assert_eq!(*item, types.primitive(Primitive::Numerus));
-    assert_eq!(*alternate, types.primitive(Primitive::Textus));
+    assert_eq!(*item, types.primitive(Primitive::Int));
+    assert_eq!(*alternate, types.primitive(Primitive::String));
     assert_eq!(sig.err, None);
     assert!(sig.is_async);
     assert!(sig.is_generator);
@@ -321,7 +321,7 @@ fn index_inference_snapshot_fails_closed() {
     let mut types = TypeTable::new();
     let interner = Interner::new();
     let shape = types.intern_index(IndexExpr::Infer(crate::semantic::IndexVar(0)));
-    let textus = types.primitive(Primitive::Textus);
+    let textus = types.primitive(Primitive::String);
     let tensor = types.tensor_with_shape(textus, shape);
 
     let err = snapshot_interface_type(tensor, &types, &interner).expect_err("index inference unsupported");
@@ -332,7 +332,7 @@ fn index_inference_snapshot_fails_closed() {
 #[test]
 fn index_snapshot_imports_unspecified_shape() {
     let snapshot = InterfaceTypeSnapshot::Tensor(
-        Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Textus)),
+        Box::new(InterfaceTypeSnapshot::Primitive(Primitive::String)),
         InterfaceIndexSnapshot::Unspecified,
     );
     let mut types = TypeTable::new();
@@ -369,7 +369,7 @@ fn conflicting_kind_snapshot_fails_closed_through_canonical_key() {
             name: "Terminus".to_owned(),
             fields: vec![InterfaceStructField {
                 name: "gradus".to_owned(),
-                ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
                 optional: false,
                 required: true,
                 default: None,
@@ -526,7 +526,7 @@ fn reexported_same_module_nominal_callable_remaps_through_parent_interface() {
                 sponte: false,
                 axis: false,
             }],
-            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Bivalens)),
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Bool)),
             err: None,
             is_async: false,
             is_generator: false,
@@ -594,7 +594,7 @@ fn strict_locale_pack_keeps_supported_struct_fields_without_field_rows() {
             fields: vec![
                 InterfaceStructField {
                     name: "name".to_owned(),
-                    ty: InterfaceTypeSnapshot::Primitive(Primitive::Textus),
+                    ty: InterfaceTypeSnapshot::Primitive(Primitive::String),
                     optional: false,
                     required: true,
                     default: None,
@@ -684,7 +684,7 @@ fn file_interface_preserves_generic_size_decl_kinds_on_import() {
             name: "Vector".to_owned(),
             params: vec![InterfaceGenericParam { name: "N".to_owned(), kind: GenericParamKind::Size }],
             body: InterfaceTypeSnapshot::Vector(
-                Box::new(InterfaceTypeSnapshot::SizedNumeric(Primitive::Fractus, NumericWidth::F32)),
+                Box::new(InterfaceTypeSnapshot::SizedNumeric(Primitive::Float, NumericWidth::F32)),
                 InterfaceIndexSnapshot::Param("N".to_owned()),
             ),
         }),
@@ -733,7 +733,7 @@ fn file_interface_preserves_generic_size_decl_kinds_on_import() {
 fn file_interface_preserves_generic_size_applied_round_trip() {
     let mut types = TypeTable::new();
     let interner = Interner::new();
-    let elem = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let elem = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let width = types.intern_index(IndexExpr::Literal(3));
     let base = types.vector_with_width(elem, width);
     let applied = types.intern(Type::Applied(base, vec![radix_types::AppliedArg::Size(width)]));
@@ -743,7 +743,7 @@ fn file_interface_preserves_generic_size_applied_round_trip() {
         snapshot,
         InterfaceTypeSnapshot::Applied(
             Box::new(InterfaceTypeSnapshot::Vector(
-                Box::new(InterfaceTypeSnapshot::SizedNumeric(Primitive::Fractus, NumericWidth::F32)),
+                Box::new(InterfaceTypeSnapshot::SizedNumeric(Primitive::Float, NumericWidth::F32)),
                 InterfaceIndexSnapshot::Literal(3),
             )),
             vec![InterfaceAppliedArg::Size(InterfaceIndexSnapshot::Literal(3))],

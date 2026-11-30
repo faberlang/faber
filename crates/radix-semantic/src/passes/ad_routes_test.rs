@@ -42,7 +42,7 @@ fn route_exports_record_handler_shape() {
     assert_eq!(now.opener, None);
     assert!(matches!(
         now.reply,
-        Some(InterfaceTypeSnapshot::Primitive(Primitive::Numerus { .. }))
+        Some(InterfaceTypeSnapshot::Primitive(Primitive::Int { .. }))
     ));
     assert_eq!(now.kind, RouteHandlerKind::Sync);
     assert!(!now.failable);
@@ -50,7 +50,7 @@ fn route_exports_record_handler_shape() {
     let list = &routes["orders:list"];
     assert!(matches!(
         list.opener,
-        Some(InterfaceTypeSnapshot::Primitive(Primitive::Textus))
+        Some(InterfaceTypeSnapshot::Primitive(Primitive::String))
     ));
     assert_eq!(list.kind, RouteHandlerKind::Cursor);
 

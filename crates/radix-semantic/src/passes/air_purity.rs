@@ -832,8 +832,8 @@ impl AirPurityChecker<'_> {
     ) -> bool {
         let radix_hir::HirConversioTarget::Type(ty) = target;
         let float = match self.types.get(*ty) {
-            Type::Primitive(Primitive::Fractus) => true,
-            Type::SizedNumeric(Primitive::Fractus, width) => !width.is_unbounded(),
+            Type::Primitive(Primitive::Float) => true,
+            Type::SizedNumeric(Primitive::Float, width) => !width.is_unbounded(),
             _ => false,
         };
         float && const_int_value(source).is_some()
@@ -876,9 +876,9 @@ impl AirPurityChecker<'_> {
             ty = *inner;
         }
         match self.types.get(ty) {
-            Type::Primitive(Primitive::Numerus) => NumericWidth::I64.integer_range(),
+            Type::Primitive(Primitive::Int) => NumericWidth::I64.integer_range(),
             // `inf` has no range; AIR rejects it by type (`air_unbounded_integer`).
-            Type::SizedNumeric(Primitive::Numerus, width) | Type::SaturatingWord(width) => {
+            Type::SizedNumeric(Primitive::Int, width) | Type::SaturatingWord(width) => {
                 width.integer_range()
             }
             _ => None,
@@ -935,7 +935,7 @@ impl AirPurityChecker<'_> {
             Type::Alias(_, inner) | Type::Option(inner) | Type::Array(inner) => {
                 self.mentions_unbounded(*inner)
             }
-            Type::SizedNumeric(Primitive::Numerus, width) => width.is_unbounded(),
+            Type::SizedNumeric(Primitive::Int, width) => width.is_unbounded(),
             _ => false,
         }
     }

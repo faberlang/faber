@@ -442,20 +442,20 @@ impl Evaluator<'_> {
         loop {
             match self.types.get(ty) {
                 Type::Alias(_, inner) => ty = *inner,
-                Type::Primitive(Primitive::Numerus) => {
+                Type::Primitive(Primitive::Int) => {
                     return Some(Class::Int(i128::from(i64::MIN), i128::from(i64::MAX)));
                 }
-                Type::SizedNumeric(Primitive::Numerus, width) => {
+                Type::SizedNumeric(Primitive::Int, width) => {
                     // Deliberate: `inf` has no range and no constant class yet.
                     let (lo, hi) = width.integer_range()?;
                     return Some(Class::Int(lo, hi));
                 }
-                Type::Primitive(Primitive::Fractus) => return Some(Class::Float),
-                Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => {
+                Type::Primitive(Primitive::Float) => return Some(Class::Float),
+                Type::SizedNumeric(Primitive::Float, width) if width.is_float() => {
                     return Some(Class::Float);
                 }
-                Type::Primitive(Primitive::Bivalens) => return Some(Class::Bool),
-                Type::Primitive(Primitive::Textus) => return Some(Class::Text),
+                Type::Primitive(Primitive::Bool) => return Some(Class::Bool),
+                Type::Primitive(Primitive::String) => return Some(Class::Text),
                 _ => return None,
             }
         }

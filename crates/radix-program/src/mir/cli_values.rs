@@ -871,20 +871,20 @@ pub(super) fn cli_record_type(
     rest: bool,
 ) -> TypeId {
     let base = match ty {
-        CliType::Textus | CliType::Ignotum => Primitive::Textus,
-        CliType::Numerus => Primitive::Numerus,
-        CliType::Fractus => Primitive::Fractus,
-        CliType::Bivalens => Primitive::Bivalens,
+        CliType::Textus | CliType::Ignotum => Primitive::String,
+        CliType::Numerus => Primitive::Int,
+        CliType::Fractus => Primitive::Float,
+        CliType::Bivalens => Primitive::Bool,
         CliType::Octeti => {
             let bytes = types.octeti_list();
             return if rest { types.array(bytes) } else { bytes };
         }
         CliType::ListaTextus => {
-            let text = types.primitive(Primitive::Textus);
+            let text = types.primitive(Primitive::String);
             return types.array(text);
         }
         CliType::ListaNumerus => {
-            let number = types.primitive(Primitive::Numerus);
+            let number = types.primitive(Primitive::Int);
             return types.array(number);
         }
     };

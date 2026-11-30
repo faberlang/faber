@@ -44,9 +44,9 @@ fn word_param_constraint_round_trips_through_fhir() {
         type_params: vec![GenericParamDescriptor {
             domain: None,
             name: sym,
-            sort: GenericParamSort::Typus,
+            sort: GenericParamSort::Type,
             constraint: TypeParamConstraint::Word,
-            default: Some(radix_types::SemanticGenericParamDefault::Typus(w8)),
+            default: Some(radix_types::SemanticGenericParamDefault::Type(w8)),
         }],
         params: vec![],
         ret: param_ty,
@@ -67,7 +67,7 @@ fn word_param_constraint_round_trips_through_fhir() {
             name: sym,
             span: Span::default(),
             constraint: HirTypeParamConstraint::Word,
-            default: Some(radix_types::SemanticGenericParamDefault::Typus(w8)),
+            default: Some(radix_types::SemanticGenericParamDefault::Type(w8)),
         });
     } else {
         panic!("expected stub item 0 to be a function");

@@ -95,20 +95,20 @@ impl Walk<'_> {
             Type::Primitive(primitive) => primitive_family(*primitive),
             // Unbounded containers grow through the host allocator, so the
             // whole value is host-only whatever its element type is.
-            Type::Array(_) => Some(CollectionKind::Lista.canonical_name()),
+            Type::Array(_) => Some(CollectionKind::List.canonical_name()),
             Type::Queue(_) => Some(CollectionKind::Queue.canonical_name()),
             Type::Stack(_) => Some(CollectionKind::Stack.canonical_name()),
-            Type::Map(..) => Some(CollectionKind::Tabula.canonical_name()),
-            Type::Ledger(..) => Some(CollectionKind::Tabulae.canonical_name()),
-            Type::Set(_) => Some(CollectionKind::Copia.canonical_name()),
-            Type::Promissum(_) | Type::PromissumFailable(..) => {
-                Some(CollectionKind::Promissum.canonical_name())
+            Type::Map(..) => Some(CollectionKind::Map.canonical_name()),
+            Type::Ledger(..) => Some(CollectionKind::Ledger.canonical_name()),
+            Type::Set(_) => Some(CollectionKind::Set.canonical_name()),
+            Type::Promise(_) | Type::PromiseFailable(..) => {
+                Some(CollectionKind::Promise.canonical_name())
             }
             Type::Cursor(_) | Type::AsyncCursor(..) => {
                 Some(CollectionKind::Cursor.canonical_name())
             }
             Type::Atomic(_) => Some(FAMILY_ATOMIC),
-            Type::SizedInstans(_) => Some(Primitive::Instans.canonical_name()),
+            Type::SizedInstant(_) => Some(Primitive::Instant.canonical_name()),
             Type::Interface(_) => Some("pactum"),
             // A size range with no upper end cannot be unrolled; a finite one
             // is as legal here as a bounded list (the device gate owns carriers).
@@ -120,8 +120,8 @@ impl Walk<'_> {
             | Type::Tensor(element, _)
             | Type::Vector(element, _)
             | Type::Matrix(element, _)
-            | Type::Sparsa(element, _)
-            | Type::Intervallum(element, _)
+            | Type::Sparse(element, _)
+            | Type::Range(element, _)
             | Type::Option(element)
             | Type::Ref(_, element)
             | Type::Alias(_, element) => self.family(*element),
@@ -140,7 +140,7 @@ impl Walk<'_> {
                 // arguments in order; size arguments carry no value.
                 args.iter().find_map(|arg| match arg {
                     radix_types::AppliedArg::Type(inner) => self.family(*inner),
-                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
+                    radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => None,
                 })
             }),
             // The unbounded integer is a heap value with no device layout, so
@@ -155,9 +155,9 @@ impl Walk<'_> {
             // Function values need separate closure/composition checks, while placeholders,
             // parameters, and poison carry no concrete host family to report here. Returning
             // no label for these is not a proof that inference or earlier diagnostics succeeded.
-            Type::BoundedTextus { .. }
+            Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
-            | Type::BoundedOcteti { .. }
+            | Type::BoundedBytes { .. }
             | Type::Words { .. }
             | Type::Pages { .. }
             | Type::SizedNumeric(..)
@@ -205,20 +205,20 @@ impl Walk<'_> {
 fn primitive_family(primitive: Primitive) -> Option<&'static str> {
     match primitive {
         Primitive::Ascii
-        | Primitive::Textus
-        | Primitive::Octeti
+        | Primitive::String
+        | Primitive::Bytes
         | Primitive::Regex
         | Primitive::Match
         | Primitive::Json
-        | Primitive::Valor
-        | Primitive::Ignotum
-        | Primitive::Instans
-        | Primitive::Littera => Some(primitive.canonical_name()),
-        Primitive::Numerus => Some(FAMILY_INT),
-        Primitive::Fractus
-        | Primitive::Bivalens
-        | Primitive::Nihil
-        | Primitive::Vacuum
-        | Primitive::Numquam => None,
+        | Primitive::Value
+        | Primitive::Unknown
+        | Primitive::Instant
+        | Primitive::Char => Some(primitive.canonical_name()),
+        Primitive::Int => Some(FAMILY_INT),
+        Primitive::Float
+        | Primitive::Bool
+        | Primitive::None
+        | Primitive::Void
+        | Primitive::Never => None,
     }
 }

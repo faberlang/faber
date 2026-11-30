@@ -45,7 +45,7 @@ fn prelaunch_single_divergence_requires_one_statement_no_tail() {
 #[test]
 fn prelaunch_scalar_types_exclude_ranges_and_include_wrapped_scalars() {
     let mut types = TypeTable::new();
-    let scalar = types.primitive(Primitive::Numerus);
+    let scalar = types.primitive(Primitive::Int);
     let range = types.intervallum(scalar);
     let scalar_ref = types.reference(crate::SemanticMutability::Immutable, scalar);
     let range_ref = types.reference(crate::SemanticMutability::Immutable, range);

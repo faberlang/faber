@@ -4,8 +4,8 @@ use radix_hir::{HirId, HirLiteral};
 #[test]
 fn sort_key_probe_ignores_nested_collection_bodies() {
     let types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
-    let boolean = types.primitive(Primitive::Bivalens);
+    let integer = types.primitive(Primitive::Int);
+    let boolean = types.primitive(Primitive::Bool);
     let span = Span::default();
     let literal = |id, ty| HirExpression {
         id: HirId(id),
@@ -110,8 +110,8 @@ fn sort_key_probe_ignores_nested_collection_bodies() {
 #[test]
 fn sort_key_probe_keeps_first_selector_return_type() {
     let types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
-    let boolean = types.primitive(Primitive::Bivalens);
+    let integer = types.primitive(Primitive::Int);
+    let boolean = types.primitive(Primitive::Bool);
     let span = Span::default();
     let return_value = |id, ty| HirStatement {
         id: HirId(id),
@@ -136,8 +136,8 @@ fn sort_key_probe_keeps_first_selector_return_type() {
 #[test]
 fn sort_key_probe_visits_return_value_before_enclosing_return() {
     let types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
-    let boolean = types.primitive(Primitive::Bivalens);
+    let integer = types.primitive(Primitive::Int);
+    let boolean = types.primitive(Primitive::Bool);
     let span = Span::default();
     let inner = HirExpression {
         id: HirId(1),

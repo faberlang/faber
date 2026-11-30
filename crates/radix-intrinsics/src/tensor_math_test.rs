@@ -63,7 +63,7 @@ fn every_scalar_function_has_one_fractus_row_and_no_integer_row() {
     // Scalar `absolutum` is the numeric `Absolute` row; the other seven are
     // float-only rows, so an integer receiver has no such method.
     for function in MirMathFunction::SCALAR {
-        let entry = lookup_method(IntrinsicReceiver::Fractus, function.latin_name(), 0)
+        let entry = lookup_method(IntrinsicReceiver::Float, function.latin_name(), 0)
             .unwrap_or_else(|| panic!("no fractus row for {}", function.latin_name()));
         assert_eq!(entry.return_kind, IntrinsicReturnKind::SameAsReceiver);
         assert!(entry.params.is_empty() && entry.generic.is_empty());

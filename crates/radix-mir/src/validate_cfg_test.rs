@@ -7,7 +7,7 @@ use super::*;
 #[test]
 fn rejects_function_with_no_blocks() {
     let types = TypeTable::new();
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let program = MirProgram {
         functions: vec![MirFunction {
@@ -36,7 +36,7 @@ fn rejects_function_with_no_blocks() {
 #[test]
 fn rejects_orphan_block_not_reachable_from_entry() {
     let types = TypeTable::new();
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let program = MirProgram {
         functions: vec![MirFunction {
@@ -100,7 +100,7 @@ fn rejects_orphan_block_not_reachable_from_entry() {
 #[test]
 fn accepts_explicit_conversion_recovery_cfg_edge() {
     let types = TypeTable::new();
-    let int_ty = MirType::semantic(types.primitive(Primitive::Numerus));
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
     let program = MirProgram {
         functions: vec![MirFunction {
             id: MirFunctionId(0),
@@ -226,10 +226,10 @@ fn accepts_explicit_conversion_recovery_cfg_edge() {
 /// `tensor<f64, [2, 8]>`, with an optional `⊥` recovery operand.
 fn list_to_tensor_convert_program(recovery: Option<MirOperand>) -> (TypeTable, MirProgram) {
     let mut types = TypeTable::new();
-    let f64_id = types.primitive(Primitive::Fractus);
+    let f64_id = types.primitive(Primitive::Float);
     let list_ty = MirType::semantic(types.array(f64_id));
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let tensor_ty = MirType::semantic(tensor_type(&mut types, Primitive::Fractus, &[2, 8]));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let tensor_ty = MirType::semantic(tensor_type(&mut types, Primitive::Float, &[2, 8]));
 
     let mut temps = vec![
         crate::MirTemp {
@@ -325,7 +325,7 @@ fn unrecovered_list_to_tensor_conversion_rejected() {
 #[test]
 fn rejects_function_with_only_goto_cycle() {
     let types = TypeTable::new();
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let program = MirProgram {
         functions: vec![MirFunction {
@@ -380,8 +380,8 @@ fn rejects_function_with_only_goto_cycle() {
 #[test]
 fn switch_empty_cases_rejected() {
     let types = TypeTable::new();
-    let bivalens_mty = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let bivalens_mty = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let program = MirProgram {
         functions: vec![MirFunction {
@@ -445,8 +445,8 @@ fn switch_empty_cases_rejected() {
 #[test]
 fn switch_duplicate_cases_rejected() {
     let types = TypeTable::new();
-    let number_mty = MirType::semantic(types.primitive(Primitive::Numerus));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let number_mty = MirType::semantic(types.primitive(Primitive::Int));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let program = MirProgram {
         functions: vec![MirFunction {
@@ -541,8 +541,8 @@ fn switch_duplicate_cases_rejected() {
 #[test]
 fn cede_non_promissum_rejected() {
     let types = TypeTable::new();
-    let number_mty = MirType::semantic(types.primitive(Primitive::Numerus));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let number_mty = MirType::semantic(types.primitive(Primitive::Int));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let program = MirProgram {
         functions: vec![MirFunction {

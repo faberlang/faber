@@ -20,7 +20,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let types = TypeTable::new();
-        let numerus = types.primitive(Primitive::Numerus);
+        let numerus = types.primitive(Primitive::Int);
         let interner = Interner::new();
         Self { types, interner, numerus }
     }
@@ -71,7 +71,7 @@ fn omitted_optional_argument_keeps_the_parameter_type() {
 #[test]
 fn omitted_generic_optional_tensor_argument_instantiates_to_call_site_shape() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let interner = Interner::new();
     let size_sym = Symbol(2);
     let param_n = types.intern_index(radix_types::IndexExpr::Param(size_sym));
@@ -135,7 +135,7 @@ fn omitted_generic_optional_tensor_argument_instantiates_to_call_site_shape() {
 #[test]
 fn omitted_generic_nullable_optional_tensor_falls_back_to_nil_when_concrete_option_uninterned() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let interner = Interner::new();
     let size_sym = Symbol(2);
     let param_n = types.intern_index(radix_types::IndexExpr::Param(size_sym));

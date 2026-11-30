@@ -303,7 +303,7 @@ fn imported_shapes() → matrix<f32, [3, 3]> {
         vec![
             InterfaceParam {
                 ty: InterfaceTypeSnapshot::Vector(
-                    Box::new(InterfaceTypeSnapshot::SizedNumeric(Primitive::Fractus, NumericWidth::F32,)),
+                    Box::new(InterfaceTypeSnapshot::SizedNumeric(Primitive::Float, NumericWidth::F32,)),
                     InterfaceIndexSnapshot::Param("N".to_owned()),
                 ),
                 mode: SemanticParamMode::Owned,
@@ -313,7 +313,7 @@ fn imported_shapes() → matrix<f32, [3, 3]> {
             },
             InterfaceParam {
                 ty: InterfaceTypeSnapshot::Vector(
-                    Box::new(InterfaceTypeSnapshot::SizedNumeric(Primitive::Fractus, NumericWidth::F32,)),
+                    Box::new(InterfaceTypeSnapshot::SizedNumeric(Primitive::Float, NumericWidth::F32,)),
                     InterfaceIndexSnapshot::Param("N".to_owned()),
                 ),
                 mode: SemanticParamMode::Owned,
@@ -326,7 +326,7 @@ fn imported_shapes() → matrix<f32, [3, 3]> {
     assert_eq!(
         add.ret.as_ref(),
         &InterfaceTypeSnapshot::Vector(
-            Box::new(InterfaceTypeSnapshot::SizedNumeric(Primitive::Fractus, NumericWidth::F32,)),
+            Box::new(InterfaceTypeSnapshot::SizedNumeric(Primitive::Float, NumericWidth::F32,)),
             InterfaceIndexSnapshot::Param("N".to_owned()),
         )
     );
@@ -339,7 +339,7 @@ fn imported_shapes() → matrix<f32, [3, 3]> {
     assert_eq!(
         strukt.fields[0].ty,
         InterfaceTypeSnapshot::Vector(
-            Box::new(InterfaceTypeSnapshot::SizedNumeric(Primitive::Fractus, NumericWidth::F32,)),
+            Box::new(InterfaceTypeSnapshot::SizedNumeric(Primitive::Float, NumericWidth::F32,)),
             InterfaceIndexSnapshot::Param("N".to_owned()),
         )
     );
@@ -3602,7 +3602,7 @@ ordo Gradus {
     assert_eq!(nominal.variants[0].fields[0].name, "vis");
     assert_eq!(
         nominal.variants[0].fields[0].ty,
-        crate::file_interface::InterfaceTypeSnapshot::Primitive(crate::semantic::Primitive::Numerus)
+        crate::file_interface::InterfaceTypeSnapshot::Primitive(crate::semantic::Primitive::Int)
     );
     assert_eq!(nominal.variants[1].name, "Sonitus");
     assert!(nominal.variants[1].fields.is_empty(), "unit variant carries no fields");
@@ -3661,7 +3661,7 @@ functio limes() → iuncta<numerus, numerus> {
     };
     assert_eq!(
         *snapshot,
-        crate::file_interface::InterfaceTypeSnapshot::Primitive(crate::semantic::Primitive::Textus)
+        crate::file_interface::InterfaceTypeSnapshot::Primitive(crate::semantic::Primitive::String)
     );
 
     let limes = interface.exports.get("limes").expect("function export");
@@ -3671,8 +3671,8 @@ functio limes() → iuncta<numerus, numerus> {
     assert_eq!(
         *callable.ret,
         crate::file_interface::InterfaceTypeSnapshot::Tuple(vec![
-            crate::file_interface::InterfaceTypeSnapshot::Primitive(crate::semantic::Primitive::Numerus),
-            crate::file_interface::InterfaceTypeSnapshot::Primitive(crate::semantic::Primitive::Numerus),
+            crate::file_interface::InterfaceTypeSnapshot::Primitive(crate::semantic::Primitive::Int),
+            crate::file_interface::InterfaceTypeSnapshot::Primitive(crate::semantic::Primitive::Int),
         ])
     );
 }
@@ -3711,11 +3711,11 @@ functio cells(atomic<numerus> cell, sparsa<fractus, [2, 3]> values) → fractus 
     assert_eq!(handler.params.len(), 1);
     assert_eq!(
         handler.params[0].ty,
-        crate::file_interface::InterfaceTypeSnapshot::Primitive(crate::semantic::Primitive::Numerus)
+        crate::file_interface::InterfaceTypeSnapshot::Primitive(crate::semantic::Primitive::Int)
     );
     assert_eq!(
         *handler.ret,
-        crate::file_interface::InterfaceTypeSnapshot::Primitive(crate::semantic::Primitive::Fractus)
+        crate::file_interface::InterfaceTypeSnapshot::Primitive(crate::semantic::Primitive::Float)
     );
 
     let pending = interface.exports.get("pending").expect("pending export");
@@ -3724,10 +3724,10 @@ functio cells(atomic<numerus> cell, sparsa<fractus, [2, 3]> values) → fractus 
     };
     let promise = crate::file_interface::InterfaceTypeSnapshot::PromissumFailable(
         Box::new(crate::file_interface::InterfaceTypeSnapshot::Primitive(
-            crate::semantic::Primitive::Numerus,
+            crate::semantic::Primitive::Int,
         )),
         Box::new(crate::file_interface::InterfaceTypeSnapshot::Primitive(
-            crate::semantic::Primitive::Textus,
+            crate::semantic::Primitive::String,
         )),
     );
     assert_eq!(pending.params[0].ty, promise);
@@ -3740,14 +3740,14 @@ functio cells(atomic<numerus> cell, sparsa<fractus, [2, 3]> values) → fractus 
     assert_eq!(
         cells.params[0].ty,
         crate::file_interface::InterfaceTypeSnapshot::Atomic(Box::new(
-            crate::file_interface::InterfaceTypeSnapshot::Primitive(crate::semantic::Primitive::Numerus),
+            crate::file_interface::InterfaceTypeSnapshot::Primitive(crate::semantic::Primitive::Int),
         ))
     );
     assert_eq!(
         cells.params[1].ty,
         crate::file_interface::InterfaceTypeSnapshot::Sparsa(
             Box::new(crate::file_interface::InterfaceTypeSnapshot::Primitive(
-                crate::semantic::Primitive::Fractus,
+                crate::semantic::Primitive::Float,
             )),
             crate::file_interface::InterfaceIndexSnapshot::Tuple(vec![
                 crate::file_interface::InterfaceIndexSnapshot::Literal(2),

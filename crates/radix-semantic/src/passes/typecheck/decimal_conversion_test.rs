@@ -42,8 +42,8 @@ fn decimal_builtin_row_carries_no_declared_channel() {
     let mut types = TypeTable::new();
     let mut resolver = Resolver::new();
     let interner = Interner::new();
-    let text = types.primitive(Primitive::Textus);
-    let d64 = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
+    let text = types.primitive(Primitive::String);
+    let d64 = types.sized_numeric(Primitive::Int, NumericWidth::D64);
     resolver
         .register_builtin_conversion(ConversionPair::new(text, d64), Span::new(1, 2))
         .expect("builtin row enrollment");

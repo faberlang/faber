@@ -26,17 +26,17 @@ const BOUNDED_INTEGERS: [NumericWidth; 8] = [
 #[test]
 fn inf_parses_as_integer_marker_and_rejects_on_float() {
     assert_eq!(
-        NumericWidth::from_marker("inf", Primitive::Numerus),
+        NumericWidth::from_marker("inf", Primitive::Int),
         Ok(NumericWidth::Inf)
     );
     assert_eq!(
-        NumericWidth::from_marker("inf", Primitive::Fractus),
-        Err(WidthError::IntOnFractus)
+        NumericWidth::from_marker("inf", Primitive::Float),
+        Err(WidthError::IntOnFloat)
     );
     // The marker is locale-invariant ASCII: no other spelling parses.
     for other in ["∞", "infinity", "Inf", "INF", "unbounded", "linf"] {
         assert_eq!(
-            NumericWidth::from_marker(other, Primitive::Numerus),
+            NumericWidth::from_marker(other, Primitive::Int),
             Err(WidthError::UnrecognizedMarker),
             "{other}"
         );
@@ -109,7 +109,7 @@ fn every_bounded_integer_widens_into_inf_and_inf_widens_into_nothing() {
 fn inf_is_a_standalone_marker_but_never_prefixed_sugar() {
     assert_eq!(
         standalone_width_type("inf"),
-        Some((Primitive::Numerus, NumericWidth::Inf))
+        Some((Primitive::Int, NumericWidth::Inf))
     );
     assert!(is_standalone_width_name("inf"));
     for name in ["linf", "tinf", "vinf", "minf", "sinf"] {
@@ -128,15 +128,15 @@ fn inf_is_a_standalone_marker_but_never_prefixed_sugar() {
 #[test]
 fn inf_is_an_integer_width_that_is_never_a_tensor_element_or_index() {
     let mut types = TypeTable::new();
-    let inf = types.sized_numeric(Primitive::Numerus, NumericWidth::Inf);
+    let inf = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
     assert_eq!(numerus_integer_width(&types, inf), Some(NumericWidth::Inf));
     assert!(is_unbounded_integer_type(&types, inf));
     assert!(!is_tensor_numeric_element(&types, inf));
     assert!(!is_integer_index_scalar(&types, inf));
 
-    let u64_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U64);
+    let u64_ty = types.sized_numeric(Primitive::Int, NumericWidth::U64);
     assert!(!is_unbounded_integer_type(&types, u64_ty));
-    let bare = types.primitive(Primitive::Numerus);
+    let bare = types.primitive(Primitive::Int);
     assert!(!is_unbounded_integer_type(&types, bare));
     assert!(is_tensor_numeric_element(&types, bare));
 

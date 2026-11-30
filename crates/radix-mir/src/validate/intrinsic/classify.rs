@@ -163,8 +163,8 @@ impl Validator<'_, '_> {
             return false;
         };
         let result_width = match self.type_kind(result) {
-            Type::Primitive(Primitive::Numerus) => NumericWidth::I64,
-            Type::SizedNumeric(Primitive::Numerus, width) => *width,
+            Type::Primitive(Primitive::Int) => NumericWidth::I64,
+            Type::SizedNumeric(Primitive::Int, width) => *width,
             _ => return false,
         };
         match (word.integer_range(), result_width.integer_range()) {
@@ -180,8 +180,8 @@ impl Validator<'_, '_> {
     pub(crate) fn is_numeric_type(&self, ty: MirType) -> bool {
         matches!(
             self.type_kind(ty),
-            Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-                | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+            Type::Primitive(Primitive::Int | Primitive::Float)
+                | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
                 | Type::ModularWord(_)
                 | Type::SaturatingWord(_)
                 | Type::RangedInt { .. }
@@ -201,12 +201,12 @@ impl Validator<'_, '_> {
             && *policy == radix_types::FloatPolicy::Trapping
         {
             if *width == NumericWidth::F64 {
-                return self.primitive(Primitive::Fractus);
+                return self.primitive(Primitive::Float);
             }
             if let Some(bare) = self
                 .context
                 .types
-                .find_sized_numeric(Primitive::Fractus, *width)
+                .find_sized_numeric(Primitive::Float, *width)
             {
                 return MirType::semantic(bare);
             }
@@ -220,8 +220,8 @@ impl Validator<'_, '_> {
     pub(crate) fn is_numeric_integral_type(&self, ty: MirType) -> bool {
         matches!(
             self.type_kind(ty),
-            Type::Primitive(Primitive::Numerus)
-                | Type::SizedNumeric(Primitive::Numerus, _)
+            Type::Primitive(Primitive::Int)
+                | Type::SizedNumeric(Primitive::Int, _)
                 | Type::ModularWord(_)
                 | Type::SaturatingWord(_)
                 | Type::RangedInt { .. }
@@ -252,8 +252,8 @@ impl Validator<'_, '_> {
     pub(crate) fn is_float_type(&self, ty: MirType) -> bool {
         matches!(
             self.type_kind(ty),
-            Type::Primitive(Primitive::Fractus)
-                | Type::SizedNumeric(Primitive::Fractus, _)
+            Type::Primitive(Primitive::Float)
+                | Type::SizedNumeric(Primitive::Float, _)
                 | Type::PolicyFloat(_, _)
                 | Type::RangedFloat { .. }
         )
@@ -265,8 +265,8 @@ impl Validator<'_, '_> {
     /// qualify. It does not establish shape or width agreement between multiple operands.
     pub(crate) fn is_float_operand_type(&self, ty: MirType) -> bool {
         match self.type_kind(ty) {
-            Type::Primitive(Primitive::Fractus)
-            | Type::SizedNumeric(Primitive::Fractus, _)
+            Type::Primitive(Primitive::Float)
+            | Type::SizedNumeric(Primitive::Float, _)
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. } => true,
             Type::Tensor(inner, _) => self.is_float_type(MirType::semantic(*inner)),
@@ -284,6 +284,6 @@ impl Validator<'_, '_> {
 
     /// Recognize only the plain `text` primitive, not bounded text, ASCII, or aliases.
     pub(crate) fn is_text_type(&self, ty: MirType) -> bool {
-        matches!(self.type_kind(ty), Type::Primitive(Primitive::Textus))
+        matches!(self.type_kind(ty), Type::Primitive(Primitive::String))
     }
 }

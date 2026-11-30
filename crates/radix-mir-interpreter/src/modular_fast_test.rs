@@ -138,7 +138,7 @@ fn modular_carrier_narrowing_does_not_suppress_cast_lints() {
 #[test]
 fn exact_u32_bitwise_statement_uses_the_prepared_fast_operation() {
     let mut types = TypeTable::new();
-    let exact = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32));
+    let exact = types.intern(Type::SizedNumeric(Primitive::Int, NumericWidth::U32));
     let program = MirProgram {
         functions: vec![function(
             exact,

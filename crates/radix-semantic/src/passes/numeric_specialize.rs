@@ -269,8 +269,8 @@ impl InstanceConstantStoreChecker<'_> {
                     );
                 }
             }
-            (Type::Array(element), Type::Primitive(radix_types::Primitive::Textus))
-            | (Type::Primitive(radix_types::Primitive::Textus), Type::Array(element))
+            (Type::Array(element), Type::Primitive(radix_types::Primitive::String))
+            | (Type::Primitive(radix_types::Primitive::String), Type::Array(element))
                 if matches!(
                     self.types.get(*element),
                     Type::Bits(radix_types::BitsWidth::B64)
@@ -384,7 +384,7 @@ impl InstanceConstantStoreChecker<'_> {
                     );
                 }
             }
-            Type::BoundedOcteti { capacity } => {
+            Type::BoundedBytes { capacity } => {
                 let cap_lit = match self.types.get_index(*capacity) {
                     radix_types::IndexExpr::Literal(m) => Some(*m),
                     _ => None,
@@ -489,7 +489,7 @@ impl InstanceConstantStoreChecker<'_> {
             _ => None,
         };
         let (capacity, scale) = match self.types.get(peer) {
-            Type::BoundedOcteti { capacity } => (*capacity, 4096u64),
+            Type::BoundedBytes { capacity } => (*capacity, 4096u64),
             Type::BoundedArray { element, capacity } => {
                 let scale = match self.types.get(self.types.peel_access_marker(*element).1) {
                     Type::Words { count: w_count }
@@ -571,19 +571,19 @@ impl InstanceConstantStoreChecker<'_> {
             | Type::Stack(inner)
             | Type::BoundedStack { element: inner, .. }
             | Type::Atomic(inner)
-            | Type::Intervallum(inner, _)
+            | Type::Range(inner, _)
             | Type::Set(inner)
-            | Type::Promissum(inner)
+            | Type::Promise(inner)
             | Type::Cursor(inner)
             | Type::Option(inner)
             | Type::Ref(_, inner)
             | Type::Tensor(inner, _)
             | Type::Vector(inner, _)
             | Type::Matrix(inner, _)
-            | Type::Sparsa(inner, _) => self.check_complex_type_inner(*inner, span, seen),
+            | Type::Sparse(inner, _) => self.check_complex_type_inner(*inner, span, seen),
             Type::Map(a, b)
             | Type::Ledger(a, b)
-            | Type::PromissumFailable(a, b)
+            | Type::PromiseFailable(a, b)
             | Type::AsyncCursor(a, b) => {
                 self.check_complex_type_inner(*a, span, seen);
                 self.check_complex_type_inner(*b, span, seen);
@@ -633,8 +633,7 @@ impl HirVisitor for InstanceConstantStoreChecker<'_> {
             implicit: Some(_),
             ..
         } = &expr.kind
-            && let Type::SizedNumeric(radix_types::Primitive::Numerus, width) =
-                self.types.get(*target)
+            && let Type::SizedNumeric(radix_types::Primitive::Int, width) = self.types.get(*target)
             && let Some((lo, hi)) = width.integer_range()
             && let Some(value) = crate::passes::typecheck::integer_range::const_int_value(source)
             && !(lo..=hi).contains(&value)
@@ -739,7 +738,7 @@ impl CrossModuleNumericCallChecker<'_> {
 
 fn has_numeric_param(params: &[crate::GenericParamDescriptor]) -> bool {
     params.iter().any(|param| {
-        param.sort == crate::GenericParamSort::Via
+        param.sort == crate::GenericParamSort::Policy
             || matches!(
                 param.constraint,
                 TypeParamConstraint::Float

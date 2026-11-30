@@ -43,9 +43,7 @@ impl TypeChecker<'_> {
             return joined;
         }
         if decimal_lhs || decimal_rhs {
-            return self
-                .types
-                .sized_numeric(Primitive::Numerus, NumericWidth::D64);
+            return self.types.sized_numeric(Primitive::Int, NumericWidth::D64);
         }
         joined
     }
@@ -63,7 +61,7 @@ impl TypeChecker<'_> {
             return self.error_type;
         }
         if self.is_infer(lhs_resolved) || self.is_infer(rhs_resolved) {
-            let bare = self.types.primitive(Primitive::Instans);
+            let bare = self.types.primitive(Primitive::Instant);
             if self.is_infer(lhs_resolved) {
                 self.unify_assign_issue(lhs, bare, span, INSTANS_ORDERING_OPERANDS_REQUIRED);
             }
@@ -111,7 +109,7 @@ impl TypeChecker<'_> {
         ty: TypeId,
     ) -> Option<(IntFamily, bool)> {
         let shape = self.numeric_shape(self.resolve_inferred_type(ty))?;
-        if shape.prim != Primitive::Numerus || shape.is_decimal() {
+        if shape.prim != Primitive::Int || shape.is_decimal() {
             return None;
         }
         Some((shape.family, integer_range::is_const_int(expr)))
@@ -396,8 +394,8 @@ impl TypeChecker<'_> {
         }
         // Equal unit types still have no values to compare. In particular, two
         // failable in-place word methods must not pass the exact-type gate.
-        if (self.is_primitive_carrier(lhs_ty, Primitive::Vacuum)
-            || self.is_primitive_carrier(rhs_ty, Primitive::Vacuum))
+        if (self.is_primitive_carrier(lhs_ty, Primitive::Void)
+            || self.is_primitive_carrier(rhs_ty, Primitive::Void))
             && lhs_ty != self.error_type
             && rhs_ty != self.error_type
         {
@@ -408,8 +406,8 @@ impl TypeChecker<'_> {
             );
             return self.bool_type();
         }
-        let either_nil = self.is_primitive_carrier(lhs_ty, Primitive::Nihil)
-            || self.is_primitive_carrier(rhs_ty, Primitive::Nihil);
+        let either_nil = self.is_primitive_carrier(lhs_ty, Primitive::None)
+            || self.is_primitive_carrier(rhs_ty, Primitive::None);
         if !(either_nil
             || self.equality_constant_exempt(lhs, lhs_ty, rhs, rhs_ty)
             || self.policy_float_constant_comparison(lhs, lhs_ty, rhs, rhs_ty)
@@ -442,7 +440,7 @@ impl TypeChecker<'_> {
     ) -> TypeId {
         let (lhs_ty, rhs_ty) = self.check_littera_operands(lhs, rhs, true);
         if self.is_ignotum_ordering_carrier(lhs_ty) || self.is_ignotum_ordering_carrier(rhs_ty) {
-            return self.types.primitive(Primitive::Ignotum);
+            return self.types.primitive(Primitive::Unknown);
         }
         if let Some(result) = self.check_specialized_ordering(op, lhs, rhs, lhs_ty, rhs_ty) {
             return result;
@@ -455,7 +453,7 @@ impl TypeChecker<'_> {
         let carrier = self.peel_nominal_aliases(ty);
         let carrier = self.types.peel_access_marker(carrier).1;
         let carrier = self.peel_nominal_aliases(carrier);
-        matches!(self.types.get(carrier), Type::Primitive(Primitive::Ignotum))
+        matches!(self.types.get(carrier), Type::Primitive(Primitive::Unknown))
     }
 
     fn check_specialized_ordering(

@@ -1271,10 +1271,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         if let Value::Sermo(sermo) = value {
             return self.sermo_first_item(&sermo, span);
         }
-        if matches!(
-            self.types.get(source_ty),
-            Type::Primitive(Primitive::Octeti)
-        ) {
+        if matches!(self.types.get(source_ty), Type::Primitive(Primitive::Bytes)) {
             let Value::Octeti(bytes) = value else {
                 return Err(RunnerError::internal(
                     span,

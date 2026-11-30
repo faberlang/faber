@@ -28,7 +28,7 @@ fn builder(types: &TypeTable, tensor_ty: TypeId, kernel: bool) -> FunctionBuilde
 #[test]
 fn ordinary_integer_operand_does_not_gain_a_saturating_conversion() {
     let types = TypeTable::new();
-    let integer = types.primitive(Primitive::Numerus);
+    let integer = types.primitive(Primitive::Int);
     let input = receiver(integer);
     let mut builder = builder(&types, integer, false);
     let operand = builder.lower_expr_value(&input).expect("receiver lowers");
@@ -50,7 +50,7 @@ fn ordinary_integer_operand_does_not_gain_a_saturating_conversion() {
 fn saturating_word_receiver_reads_in_its_exact_carrier_before_method_math() {
     let mut types = TypeTable::new();
     let sat_i8 = types.intern(Type::SaturatingWord(NumericWidth::I8));
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let input = receiver(sat_i8);
     let mut builder = builder(&types, sat_i8, false);
 
@@ -85,8 +85,8 @@ fn saturating_word_receiver_reads_in_its_exact_carrier_before_method_math() {
 #[test]
 fn host_silu_uses_one_f64_composition_and_kernel_silu_keeps_f32_operations() {
     let mut types = TypeTable::new();
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let f64 = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let f64 = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     let shape = types.intern_index(IndexExpr::Literal(4));
     let tensor_f32 = types.intern(Type::Tensor(f32, shape));
     let tensor_f64 = types.intern(Type::Tensor(f64, shape));

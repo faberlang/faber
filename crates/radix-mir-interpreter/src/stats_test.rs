@@ -51,7 +51,7 @@ fn empty_block() -> MirBlock {
 #[test]
 fn exact_samples_and_intrinsic_leaf_rows_are_snapshot_sorted() {
     let types = TypeTable::new();
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let mut interner = Interner::new();
     let alpha = interner.intern("alpha");
     let zeta = interner.intern("zeta");
@@ -121,7 +121,7 @@ fn exact_samples_and_intrinsic_leaf_rows_are_snapshot_sorted() {
 #[test]
 fn reservoir_retains_small_runs_and_is_bounded_deterministic_after_capacity() {
     let types = TypeTable::new();
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let interner = Interner::new();
     let context = MirValidationContext::new(&types);
     let mut program = MirProgram::new();
@@ -164,7 +164,7 @@ fn reservoir_retains_small_runs_and_is_bounded_deterministic_after_capacity() {
 #[test]
 fn active_call_stack_subtracts_inclusive_child_duration() {
     let types = TypeTable::new();
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let mut interner = Interner::new();
     let context = MirValidationContext::new(&types);
     let mut program = MirProgram::new();
@@ -209,9 +209,9 @@ fn active_call_stack_subtracts_inclusive_child_duration() {
 #[test]
 fn direct_conversion_runtime_call_counts_success_and_recovery() {
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let textus = types.primitive(Primitive::String);
+    let numerus = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
     let mut interner = Interner::new();
     let bad = interner.intern("not-a-number");
     let fallback = interner.intern("9");
@@ -284,8 +284,8 @@ fn direct_conversion_runtime_call_counts_success_and_recovery() {
 #[test]
 fn direct_cursor_stream_path_records_generator_frame_and_attribution() {
     let types = TypeTable::new();
-    let vacuum = types.primitive(Primitive::Vacuum);
-    let numerus = types.primitive(Primitive::Numerus);
+    let vacuum = types.primitive(Primitive::Void);
+    let numerus = types.primitive(Primitive::Int);
     let mut interner = Interner::new();
     let generator_name = interner.intern("numbers");
     let context = MirValidationContext::new(&types);
@@ -361,7 +361,7 @@ fn direct_cursor_stream_path_records_generator_frame_and_attribution() {
 #[test]
 fn unmetered_runner_keeps_stats_state_absent() {
     let types = TypeTable::new();
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let interner = Interner::new();
     let context = MirValidationContext::new(&types);
     let mut program = MirProgram::new();
@@ -384,7 +384,7 @@ fn unmetered_runner_keeps_stats_state_absent() {
 #[test]
 fn a_function_absent_from_the_name_table_falls_back_to_its_root_slot() {
     let types = TypeTable::new();
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let interner = Interner::new();
     let context = MirValidationContext::new(&types);
     let mut program = MirProgram::new();

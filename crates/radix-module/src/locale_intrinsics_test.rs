@@ -64,26 +64,23 @@ accipe = "get"
 
     // Surface → canonical, scoped by receiver family. `continet` is owned by
     // List/Text/Intervallum; a family that does not own it has no mapping.
-    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::Lista, "contains"), Some("continet"));
+    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::List, "contains"), Some("continet"));
     assert_eq!(
-        pack.intrinsic_canonical(IntrinsicReceiver::Textus, "contains"),
+        pack.intrinsic_canonical(IntrinsicReceiver::String, "contains"),
         Some("continet")
     );
-    assert_eq!(
-        pack.intrinsic_canonical(IntrinsicReceiver::Intervallum, "contains"),
-        Some("continet")
-    );
-    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::Tabula, "contains"), None);
-    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::Copia, "contains"), None);
+    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::Range, "contains"), Some("continet"));
+    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::Map, "contains"), None);
+    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::Set, "contains"), None);
 
     // `accipe` is owned by five families; Copia still has no mapping.
-    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::Sparsa, "get"), Some("accipe"));
+    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::Sparse, "get"), Some("accipe"));
     assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::Tensor, "get"), Some("accipe"));
-    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::Copia, "get"), None);
+    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::Set, "get"), None);
 
     // A canonical with no row keeps its own surface (identity by absence).
     assert_eq!(pack.intrinsic_surface("longitudo"), "longitudo");
-    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::Lista, "length"), None);
+    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::List, "length"), None);
 }
 
 #[test]
@@ -102,7 +99,7 @@ summa = "contains"
     assert_validation_issue(err, |issue| {
         matches!(
             issue,
-            LocalePackIssue::DuplicateIntrinsicSurface { receiver: IntrinsicReceiver::Lista, surface }
+            LocalePackIssue::DuplicateIntrinsicSurface { receiver: IntrinsicReceiver::List, surface }
                 if surface == "contains"
         )
     });
@@ -122,8 +119,8 @@ habet = "contains"
     ))
     .expect("disjoint-family surfaces should validate");
     assert!(validate_locale_pack(&pack).is_empty());
-    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::Lista, "contains"), Some("continet"));
-    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::Tabula, "contains"), Some("habet"));
+    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::List, "contains"), Some("continet"));
+    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::Map, "contains"), Some("habet"));
 }
 
 #[test]
@@ -156,7 +153,7 @@ sectio = {{ canonical = "slice", aliases = ["sliced"] }}
 
     assert_eq!(pack.intrinsics["sectio"].aliases, vec!["sliced"]);
     assert_eq!(pack.intrinsic_surface("sectio"), "slice");
-    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::Lista, "sliced"), Some("sectio"));
+    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::List, "sliced"), Some("sectio"));
 
     // An alias colliding with another canonical's surface in a shared family
     // is rejected the same way a plain surface collision is.
@@ -172,7 +169,7 @@ recide = "cut"
     assert_validation_issue(err, |issue| {
         matches!(
             issue,
-            LocalePackIssue::DuplicateIntrinsicSurface { receiver: IntrinsicReceiver::Textus, surface }
+            LocalePackIssue::DuplicateIntrinsicSurface { receiver: IntrinsicReceiver::String, surface }
                 if surface == "cut"
         )
     });
@@ -190,13 +187,13 @@ fn packs_without_intrinsics_section_load_unchanged() {
     assert!(la.intrinsics.is_empty(), "installed la pack should own no [intrinsics] rows");
     assert!(validate_locale_pack(&la).is_empty(), "installed la pack should validate");
     assert_eq!(la.intrinsic_surface("continet"), "continet");
-    assert_eq!(la.intrinsic_canonical(IntrinsicReceiver::Lista, "contains"), None);
+    assert_eq!(la.intrinsic_canonical(IntrinsicReceiver::List, "contains"), None);
 
     // The generated Latin pack is identity-by-absence for every canonical.
     let latin = latin_locale_pack();
     assert!(latin.intrinsics.is_empty());
     assert_eq!(latin.intrinsic_surface("longitudo"), "longitudo");
-    assert_eq!(latin.intrinsic_canonical(IntrinsicReceiver::Lista, "length"), None);
+    assert_eq!(latin.intrinsic_canonical(IntrinsicReceiver::List, "length"), None);
 }
 
 #[test]
@@ -259,5 +256,5 @@ exemplars = ["./salve.fab"]
     assert_eq!(pack.intrinsics["continet"].canonical, "contains");
     assert_eq!(pack.intrinsics["sectio"].canonical, "slice");
     assert_eq!(pack.intrinsic_surface("continet"), "contains");
-    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::Lista, "slice"), Some("sectio"));
+    assert_eq!(pack.intrinsic_canonical(IntrinsicReceiver::List, "slice"), Some("sectio"));
 }

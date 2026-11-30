@@ -74,7 +74,7 @@ fn term_body(value: HirExpression) -> HirBlock {
 }
 
 fn tensor(checker: &mut TypeChecker<'_>) -> TypeId {
-    let elem = checker.types.primitive(Primitive::Numerus);
+    let elem = checker.types.primitive(Primitive::Int);
     let one = checker.types.intern_index(IndexExpr::Literal(4));
     let shape = checker.types.intern_index(IndexExpr::Tuple(vec![one]));
     checker.types.tensor_with_shape(elem, shape)
@@ -255,7 +255,7 @@ fn shaped_final_local_type_feeds_the_reduction_body() {
     assert!(!has_error(&checker), "{:?}", checker.errors);
     assert_eq!(
         checker.resolve_inferred_type(ty),
-        checker.types.primitive(Primitive::Bivalens)
+        checker.types.primitive(Primitive::Bool)
     );
 }
 
@@ -353,7 +353,7 @@ fn shaped_prelude_rejects_forward_and_self_references() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
-    let cached = checker.types.primitive(Primitive::Numerus);
+    let cached = checker.types.primitive(Primitive::Int);
     checker.consts.insert(BINDER, cached);
     let mut prelude = vec![
         prelude_local(20, MID, path(21, BINDER)),
@@ -372,7 +372,7 @@ fn shaped_prelude_rejects_forward_and_self_references() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
-    let cached = checker.types.primitive(Primitive::Numerus);
+    let cached = checker.types.primitive(Primitive::Int);
     checker.consts.insert(BINDER, cached);
     let mut prelude = vec![prelude_local(20, BINDER, path(21, BINDER))];
     run_shaped(
@@ -652,7 +652,7 @@ fn reduction_prelude_range_rejects_cached_forward_and_self_references() {
         let mut types = TypeTable::new();
         let resolver = Resolver::new();
         let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
-        let cached = checker.types.primitive(Primitive::Numerus);
+        let cached = checker.types.primitive(Primitive::Int);
         checker.consts.insert(BINDER, cached);
         let mut prelude = if is_self {
             vec![prelude_local(20, BINDER, path(21, BINDER))]

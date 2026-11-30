@@ -18,9 +18,9 @@ fn setup_types() -> (
     radix_semantic::TypeId,
 ) {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let numerus_ty = types.primitive(Primitive::Numerus);
-    let textus_ty = types.primitive(Primitive::Textus);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let numerus_ty = types.primitive(Primitive::Int);
+    let textus_ty = types.primitive(Primitive::String);
     let _lista_numerus = types.intern(Type::Array(numerus_ty));
     let flat_ty = types.intern(Type::Array(f32_ty));
     let d2 = types.intern_index(IndexExpr::Literal(2));
@@ -129,7 +129,7 @@ struct TensorFamilyConversionFixture {
 
 fn tensor_family_conversion_fixture() -> TensorFamilyConversionFixture {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let d3 = types.intern_index(IndexExpr::Literal(3));
     let d2 = types.intern_index(IndexExpr::Literal(2));
     let vector_ty = types.vector_with_width(f32_ty, d3);

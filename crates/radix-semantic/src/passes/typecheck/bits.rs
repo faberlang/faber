@@ -377,7 +377,7 @@ impl TypeChecker<'_> {
             Type::SizedNumeric(_, W::U16 | W::I16 | W::F16 | W::BF16) => Some(same(16)),
             Type::SizedNumeric(_, W::U32 | W::I32 | W::F32) => Some(same(32)),
             Type::SizedNumeric(_, W::U64 | W::I64 | W::F64) => Some(same(64)),
-            Type::SizedNumeric(Primitive::Fractus, W::FloatBits(format)) => {
+            Type::SizedNumeric(Primitive::Float, W::FloatBits(format)) => {
                 let total = u32::from(format.total_bits());
                 if matches!(total, 8 | 16 | 32 | 64) {
                     Some(same(total))
@@ -396,9 +396,9 @@ impl TypeChecker<'_> {
                     Some(BitsConversionPeer::OtherWidth)
                 }
             }
-            Type::Primitive(Primitive::Fractus) if lists => Some(same(64)),
+            Type::Primitive(Primitive::Float) if lists => Some(same(64)),
             Type::SizedNumeric(_, W::D64 | W::Inf)
-            | Type::Primitive(Primitive::Numerus | Primitive::Fractus) => {
+            | Type::Primitive(Primitive::Int | Primitive::Float) => {
                 Some(BitsConversionPeer::Unsized)
             }
             Type::ModularWord(_)
@@ -446,7 +446,7 @@ impl TypeChecker<'_> {
         let is_text = |this: &Self, ty: TypeId| {
             matches!(
                 this.types.get(this.resolve_inferred_type(ty)),
-                Type::Primitive(Primitive::Textus)
+                Type::Primitive(Primitive::String)
             )
         };
         let list_width =
@@ -513,7 +513,7 @@ impl TypeChecker<'_> {
         }
         let result = self.resolve_inferred_type(target);
         let is_unsized_peer = |this: &Self, resolved: TypeId| match this.types.get(resolved) {
-            Type::Primitive(Primitive::Numerus | Primitive::Fractus) => true,
+            Type::Primitive(Primitive::Int | Primitive::Float) => true,
             Type::SizedNumeric(_, width) => width.is_decimal() || width.is_unbounded(),
             _ => false,
         };
@@ -569,7 +569,7 @@ impl TypeChecker<'_> {
         }
         if matches!(
             self.types.get(other_resolved),
-            Type::Primitive(Primitive::Textus)
+            Type::Primitive(Primitive::String)
         ) {
             if !params.is_empty() {
                 self.invalid_conversion(BITS_VIA_CLAUSE_NOT_ALLOWED, span);
@@ -671,8 +671,7 @@ impl TypeChecker<'_> {
                 && let Type::Array(elem) = self.types.get(self.resolve_inferred_type(target))
                 && matches!(
                     self.types.get(self.numeric_expected_type(*elem)),
-                    Type::SizedNumeric(..)
-                        | Type::Primitive(Primitive::Numerus | Primitive::Fractus)
+                    Type::SizedNumeric(..) | Type::Primitive(Primitive::Int | Primitive::Float)
                 )
             {
                 self.invalid_conversion(CONVERSION_VIA_TARGET_TAKES_NO_HINT, span);

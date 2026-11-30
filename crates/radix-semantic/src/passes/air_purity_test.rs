@@ -310,7 +310,7 @@ fn base_lane_cumulata_is_registered_on_lista_only() {
     // ARC-2: the base lane now owns the list scan row, while tensor
     // admission remains reserved for ARC-3+.
     assert!(
-        radix_intrinsics::lookup_method(radix_intrinsics::IntrinsicReceiver::Lista, "cumulata", 2,)
+        radix_intrinsics::lookup_method(radix_intrinsics::IntrinsicReceiver::List, "cumulata", 2,)
             .is_some(),
         "lista cumulata must be registered on the base lane"
     );
@@ -1181,7 +1181,7 @@ fn first_source_bound_classifier_declines_a_non_literal_extent() {
     use radix_types::{IndexExpr, Primitive, TypeTable};
 
     let mut types = TypeTable::new();
-    let element = types.primitive(Primitive::Fractus);
+    let element = types.primitive(Primitive::Float);
     let literal = types.intern_index(IndexExpr::Literal(4));
     let bounded = types.tensor_with_shape(element, literal);
     let parameter = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(0)));
@@ -1227,7 +1227,7 @@ fn imported_air_test_interface(mark_air: bool) -> crate::file_interface::FileInt
     };
     use radix_types::Primitive;
 
-    let f32_snap = InterfaceTypeSnapshot::Primitive(Primitive::Fractus);
+    let f32_snap = InterfaceTypeSnapshot::Primitive(Primitive::Float);
     let mut interface = FileInterface::new();
     interface.insert(FileExport {
         name: "act".to_owned(),

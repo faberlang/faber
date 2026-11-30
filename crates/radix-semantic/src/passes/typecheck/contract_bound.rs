@@ -379,7 +379,7 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) {
         for param in &sig.type_params {
-            let TypeParamConstraint::Implet(bounds) = &param.constraint else {
+            let TypeParamConstraint::Implements(bounds) = &param.constraint else {
                 continue;
             };
             let Some(witness) = param_vars.get(&param.name).copied() else {

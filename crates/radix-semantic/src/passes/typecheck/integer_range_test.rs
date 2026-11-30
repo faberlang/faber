@@ -76,7 +76,7 @@ fn untyped_constants_default_to_int() {
     let ty = entry_local_tys(&result)[0];
     assert!(matches!(
         result.types.get(ty),
-        Type::Primitive(Primitive::Numerus)
+        Type::Primitive(Primitive::Int)
     ));
     assert_eq!(width_of("", "7 / 2"), Some(I64));
     assert_eq!(width_of("", "1 ⇐ 4"), Some(I64));
@@ -99,7 +99,7 @@ fn collection_literal_of_constants_is_list_of_int() {
     };
     assert!(matches!(
         result.types.get(*elem),
-        Type::Primitive(Primitive::Numerus)
+        Type::Primitive(Primitive::Int)
     ));
 }
 

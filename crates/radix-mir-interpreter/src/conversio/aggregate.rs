@@ -74,7 +74,7 @@ fn applied_field_type(
     let mut bindings = radix_mir::MirGenericBindings::default();
     let type_args = args.iter().filter_map(|arg| match arg {
         radix_types::AppliedArg::Type(ty) => Some(*ty),
-        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => None,
+        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => None,
     });
     for (param, argument) in params.iter().copied().zip(type_args) {
         bindings.insert(param, radix_mir::MirType::semantic(argument));
@@ -118,11 +118,11 @@ fn restore_key_carrier(
 ) -> Value {
     let ty = resolved_key_type(declared, types);
     match (types.get(ty), value) {
-        (Type::Primitive(Primitive::Numerus), Value::UInt(value)) => i64::try_from(value)
+        (Type::Primitive(Primitive::Int), Value::UInt(value)) => i64::try_from(value)
             .map(Value::Int)
             .unwrap_or(Value::UInt(value)),
         (
-            Type::SizedNumeric(Primitive::Numerus, width) | Type::RangedInt { width, .. },
+            Type::SizedNumeric(Primitive::Int, width) | Type::RangedInt { width, .. },
             Value::UInt(value),
         ) if width.is_signed_int() => i64::try_from(value)
             .map(Value::Int)
@@ -132,19 +132,19 @@ fn restore_key_carrier(
                 .map(Value::Int)
                 .unwrap_or(Value::UInt(value))
         }
-        (Type::Primitive(Primitive::Littera), Value::Str(text)) => {
+        (Type::Primitive(Primitive::Char), Value::Str(text)) => {
             let mut chars = text.as_str().chars();
             match (chars.next(), chars.next()) {
                 (Some(ch), None) => Value::Char(ch),
                 _ => Value::Str(text),
             }
         }
-        (Type::Primitive(Primitive::Vacuum), Value::Nil) => Value::Unit,
-        (Type::Primitive(Primitive::Nihil) | Type::Option(_), Value::Nil) => Value::Nil,
+        (Type::Primitive(Primitive::Void), Value::Nil) => Value::Unit,
+        (Type::Primitive(Primitive::None) | Type::Option(_), Value::Nil) => Value::Nil,
         (Type::Union(members), Value::Nil)
             if members
                 .iter()
-                .any(|member| matches!(types.get(*member), Type::Primitive(Primitive::Nihil))) =>
+                .any(|member| matches!(types.get(*member), Type::Primitive(Primitive::None))) =>
         {
             Value::Nil
         }
@@ -533,7 +533,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ) -> Result<Value, RunnerError> {
         if !matches!(
             self.types.get(element),
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8)
+            Type::SizedNumeric(Primitive::Int, NumericWidth::U8)
         ) {
             return self.recover_or_fail(recovery, span, trap_text::BYTES_TO_LISTA_REQUIRES_U8);
         }
@@ -671,7 +671,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
 
     /// Require a direct text key type; aliases are not resolved here. Failure is internal.
     fn require_textus_map_key(&self, key: TypeId, span: Span) -> Result<(), RunnerError> {
-        if matches!(self.types.get(key), Type::Primitive(Primitive::Textus)) {
+        if matches!(self.types.get(key), Type::Primitive(Primitive::String)) {
             return Ok(());
         }
         Err(RunnerError::internal(
@@ -883,7 +883,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         match self.types.get(target_ty) {
             // Sparse and dense operations distinguish representation through the declared
             // type. They can share one tensor cell rather than allocating a sparse carrier.
-            Type::Tensor(element, _) | Type::Sparsa(element, _) => match value {
+            Type::Tensor(element, _) | Type::Sparse(element, _) => match value {
                 // A representation-only conversion must preserve the existing shared cell.
                 Value::Tensor(cell) => Ok(Value::Tensor(cell)),
                 Value::Array(cell) => {
@@ -1447,14 +1447,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         // the static `↦` path applies before it reads its target row.
         let target = self.resolve_conversion_target(target);
         match self.types.get(target) {
-            Type::Primitive(Primitive::Nihil) => match value {
+            Type::Primitive(Primitive::None) => match value {
                 Value::Nil => Ok(Value::Nil),
                 _ => Err(RunnerError::conversion(
                     span,
                     trap_text::conversion_failed("valor", "nihil"),
                 )),
             },
-            Type::Primitive(Primitive::Bivalens) => match value {
+            Type::Primitive(Primitive::Bool) => match value {
                 Value::Bool(value) => Ok(Value::Bool(value)),
                 _ => Err(RunnerError::conversion(
                     span,
@@ -1462,14 +1462,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 )),
             },
             // An unbounded target must accept every integer carrier without truncating it.
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf) => match value {
+            Type::SizedNumeric(Primitive::Int, NumericWidth::Inf) => match value {
                 Value::Int(_) | Value::UInt(_) | Value::Magnus(_) => Ok(value),
                 _ => Err(RunnerError::conversion(
                     span,
                     trap_text::conversion_failed("valor", "numerus"),
                 )),
             },
-            Type::Primitive(Primitive::Numerus) => match value {
+            Type::Primitive(Primitive::Int) => match value {
                 Value::Int(value) => Ok(Value::Int(value)),
                 _ => Err(RunnerError::conversion(
                     span,
@@ -1478,7 +1478,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             },
             // Dynamic extraction still checks bounded magnitude. Carrying an i64 does not
             // prove that it fits a narrow or unsigned destination.
-            Type::SizedNumeric(Primitive::Numerus, width) => match value {
+            Type::SizedNumeric(Primitive::Int, width) => match value {
                 Value::Int(value) if super::scalar::numerus_fits_width(value, *width) => {
                     Ok(Value::Int(value))
                 }
@@ -1490,7 +1490,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             // The unsized float rides the f64 carrier; a sized float
             // rounds at the slot exactly as the static `↦ fractus<W>` rows
             // do, so a decoded f32 field holds a binary32 value.
-            Type::Primitive(Primitive::Fractus) => match value {
+            Type::Primitive(Primitive::Float) => match value {
                 Value::Float(value) => Ok(Value::Float(value)),
                 Value::Int(value) => Ok(Value::Float(value as f64)),
                 _ => Err(RunnerError::conversion(
@@ -1498,10 +1498,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     trap_text::conversion_failed("valor", "fractus"),
                 )),
             },
-            Type::SizedNumeric(Primitive::Fractus, width) => {
+            Type::SizedNumeric(Primitive::Float, width) => {
                 super::scalar::extract_float_at_width(value, *width, span)
             }
-            Type::Primitive(Primitive::Textus) => match value {
+            Type::Primitive(Primitive::String) => match value {
                 Value::Str(value) => Ok(Value::Str(value)),
                 Value::Instans(value) => Ok(Value::Str(value.to_rfc3339().into())),
                 _ => Err(RunnerError::conversion(
@@ -1511,7 +1511,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             },
             // Authored bytes box as a numeric list; native hosts may supply
             // opaque bytes. Both carriers must extract without text coercion.
-            Type::Primitive(Primitive::Octeti) => match value {
+            Type::Primitive(Primitive::Bytes) => match value {
                 Value::Octeti(_) | Value::Array(_) => self.convert_to_octeti(value, span),
                 _ => Err(RunnerError::conversion(
                     span,
@@ -1526,12 +1526,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     trap_text::conversion_failed("valor", "ascii"),
                 )),
             },
-            Type::Primitive(Primitive::Valor) => Ok(value),
+            Type::Primitive(Primitive::Value) => Ok(value),
             Type::Primitive(Primitive::Json) => {
                 self.require_json_value(&value, span)?;
                 Ok(value)
             }
-            Type::Primitive(Primitive::Instans) | Type::SizedInstans(_) => {
+            Type::Primitive(Primitive::Instant) | Type::SizedInstant(_) => {
                 let precision = instans_precision(self.types.get(target));
                 let instans = match &value {
                     Value::Instans(v) => Some(v.ad_praecisionem(precision)),
@@ -1741,12 +1741,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 self.types.nullable_inner(target).is_some()
                     || matches!(
                         self.types.get(self.resolve_conversion_target(target)),
-                        Type::Primitive(Primitive::Nihil)
+                        Type::Primitive(Primitive::None)
                     )
             }
             MissingFieldPolicy::Valor => matches!(
                 self.types.get(target),
-                Type::Primitive(Primitive::Nihil) | Type::Option(_)
+                Type::Primitive(Primitive::None) | Type::Option(_)
             ),
         };
         if nullable {
@@ -1756,17 +1756,17 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             return None;
         }
         match self.types.get(target) {
-            Type::Primitive(Primitive::Bivalens) => Some(Value::Bool(false)),
-            Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
+            Type::Primitive(Primitive::Bool) => Some(Value::Bool(false)),
+            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => {
                 Some(Value::Int(0))
             }
-            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
+            Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => {
                 Some(Value::Float(0.0))
             }
-            Type::Primitive(Primitive::Textus | Primitive::Ascii) => {
+            Type::Primitive(Primitive::String | Primitive::Ascii) => {
                 Some(Value::Str(String::new().into()))
             }
-            Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => {
+            Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => {
                 Some(Value::Octeti(Vec::new()))
             }
             Type::Array(_) => Some(Value::Array(Rc::new(RefCell::new(Vec::new())))),

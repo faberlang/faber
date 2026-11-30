@@ -306,7 +306,7 @@ fn qualified_generic_union_interface() -> crate::file_interface::FileInterface {
                 name: "Plena".to_owned(),
                 fields: vec![InterfaceStructField {
                     name: "res".to_owned(),
-                    ty: InterfaceTypeSnapshot::Primitive(crate::Primitive::Numerus),
+                    ty: InterfaceTypeSnapshot::Primitive(crate::Primitive::Int),
                     optional: false,
                     required: true,
                     default: None,

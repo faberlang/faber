@@ -95,11 +95,11 @@ pub(crate) fn bindings_are_concrete(
     require_concrete_sizes: bool,
 ) -> bool {
     bindings.iter().all(|binding| match binding.witness {
-        GenericWitness::Typus(ty) => !type_contains_symbolic(ty, types, require_concrete_sizes),
-        GenericWitness::Magnitudo(index) => {
+        GenericWitness::Type(ty) => !type_contains_symbolic(ty, types, require_concrete_sizes),
+        GenericWitness::Size(index) => {
             !require_concrete_sizes || !index_contains_symbolic(index, types)
         }
-        GenericWitness::Via(policy) => matches!(policy, GenericPolicyArg::Policy(_)),
+        GenericWitness::Policy(policy) => matches!(policy, GenericPolicyArg::Policy(_)),
     })
 }
 
@@ -168,7 +168,7 @@ pub(crate) fn infer_concrete_call(
                                         });
                                     bound[idx] = Some((
                                         GenericBindingSource::Explicit,
-                                        GenericWitness::Magnitudo(resolved_index),
+                                        GenericWitness::Size(resolved_index),
                                     ));
                                 }
                                 ExplicitSize::Shape(dims) => {
@@ -186,7 +186,7 @@ pub(crate) fn infer_concrete_call(
                                         caller_types.intern_index(IndexExpr::Tuple(elem_indices));
                                     bound[idx] = Some((
                                         GenericBindingSource::Explicit,
-                                        GenericWitness::Magnitudo(resolved_index),
+                                        GenericWitness::Size(resolved_index),
                                     ));
                                 }
                                 ExplicitSize::Name(name) if !require_concrete_sizes => {
@@ -195,7 +195,7 @@ pub(crate) fn infer_concrete_call(
                                         caller_types.intern_index(IndexExpr::Param(name_sym));
                                     bound[idx] = Some((
                                         GenericBindingSource::Explicit,
-                                        GenericWitness::Magnitudo(resolved_index),
+                                        GenericWitness::Size(resolved_index),
                                     ));
                                 }
                                 ExplicitSize::Name(_) => {}
@@ -208,7 +208,7 @@ pub(crate) fn infer_concrete_call(
                         && !type_contains_symbolic(ty, caller_types, require_concrete_sizes)
                     {
                         bound[idx] =
-                            Some((GenericBindingSource::Explicit, GenericWitness::Typus(ty)));
+                            Some((GenericBindingSource::Explicit, GenericWitness::Type(ty)));
                     }
                 }
                 GenericParamKind::Policy => {
@@ -220,7 +220,7 @@ pub(crate) fn infer_concrete_call(
                             let sym = caller_interner.intern(name);
                             bound[idx] = Some((
                                 GenericBindingSource::Explicit,
-                                GenericWitness::Via(GenericPolicyArg::Policy(sym)),
+                                GenericWitness::Policy(GenericPolicyArg::Policy(sym)),
                             ));
                         }
                     }
@@ -255,7 +255,7 @@ pub(crate) fn infer_concrete_call(
                 let sym = caller_interner.intern(target_interner.resolve(param.name));
                 (
                     GenericBindingSource::Inferred,
-                    GenericWitness::Magnitudo(caller_types.intern_index(IndexExpr::Param(sym))),
+                    GenericWitness::Size(caller_types.intern_index(IndexExpr::Param(sym))),
                 )
             }
             None => return None,
@@ -306,11 +306,11 @@ pub(crate) fn rehome_bindings_for_target(
             .zip(target_params)
             .map(|(binding, param)| {
                 let witness = match binding.witness {
-                    GenericWitness::Magnitudo(index)
+                    GenericWitness::Size(index)
                         if !require_concrete_sizes
                             && index_contains_symbolic(index, &source_types) =>
                     {
-                        GenericWitness::Magnitudo(intern_index_canonical(
+                        GenericWitness::Size(intern_index_canonical(
                             target_types,
                             IndexExpr::Param(param.name),
                         ))
@@ -366,21 +366,18 @@ pub(crate) fn rehome_bindings_for_target(
                         return None;
                     };
                     match parse_explicit_size(caller_interner.resolve(*symbol))? {
-                        ExplicitSize::Natural(value) => GenericWitness::Magnitudo(
+                        ExplicitSize::Natural(value) => GenericWitness::Size(
                             intern_index_canonical(target_types, IndexExpr::Literal(value)),
                         ),
-                        ExplicitSize::Name(_) if !require_concrete_sizes => {
-                            GenericWitness::Magnitudo(intern_index_canonical(
-                                target_types,
-                                IndexExpr::Param(param.name),
-                            ))
-                        }
+                        ExplicitSize::Name(_) if !require_concrete_sizes => GenericWitness::Size(
+                            intern_index_canonical(target_types, IndexExpr::Param(param.name)),
+                        ),
                         ExplicitSize::Shape(_) | ExplicitSize::Name(_) => return None,
                     }
                 }
                 GenericParamKind::Type => {
                     let ty = type_args.next()?;
-                    GenericWitness::Typus(import_semantic_type_basic(
+                    GenericWitness::Type(import_semantic_type_basic(
                         &source_types,
                         target_types,
                         ty,
@@ -394,7 +391,7 @@ pub(crate) fn rehome_bindings_for_target(
                     };
                     let policy_name = parse_explicit_policy(caller_interner.resolve(*symbol))?;
                     let rehomed = target_interner.intern(policy_name);
-                    GenericWitness::Via(GenericPolicyArg::Policy(rehomed))
+                    GenericWitness::Policy(GenericPolicyArg::Policy(rehomed))
                 }
             };
             Some(ResolvedGenericBinding {
@@ -531,16 +528,16 @@ pub(crate) fn rehome_witness(
     imported: &mut HashMap<TypeId, TypeId>,
 ) -> GenericWitness {
     match witness {
-        GenericWitness::Typus(ty) => {
-            GenericWitness::Typus(import_semantic_type_basic(source, target, ty, imported))
+        GenericWitness::Type(ty) => {
+            GenericWitness::Type(import_semantic_type_basic(source, target, ty, imported))
         }
-        GenericWitness::Magnitudo(index) => {
-            GenericWitness::Magnitudo(import_index_canonical(source, target, index))
+        GenericWitness::Size(index) => {
+            GenericWitness::Size(import_index_canonical(source, target, index))
         }
-        GenericWitness::Via(GenericPolicyArg::Policy(sym)) => GenericWitness::Via(
+        GenericWitness::Policy(GenericPolicyArg::Policy(sym)) => GenericWitness::Policy(
             GenericPolicyArg::Policy(target_interner.intern(source_interner.resolve(sym))),
         ),
-        GenericWitness::Via(GenericPolicyArg::Param(sym)) => GenericWitness::Via(
+        GenericWitness::Policy(GenericPolicyArg::Param(sym)) => GenericWitness::Policy(
             GenericPolicyArg::Param(target_interner.intern(source_interner.resolve(sym))),
         ),
     }
@@ -632,7 +629,7 @@ pub(crate) fn import_semantic_type_basic(
             let capacity = import_index_expr_basic(source, target, capacity);
             target.bounded_stack(element, capacity)
         }
-        Type::BoundedTextus { capacity } => {
+        Type::BoundedString { capacity } => {
             let capacity = import_index_expr_basic(source, target, capacity);
             target.bounded_textus(capacity)
         }
@@ -640,7 +637,7 @@ pub(crate) fn import_semantic_type_basic(
             let capacity = import_index_expr_basic(source, target, capacity);
             target.bounded_ascii(capacity)
         }
-        Type::BoundedOcteti { capacity } => {
+        Type::BoundedBytes { capacity } => {
             let capacity = import_index_expr_basic(source, target, capacity);
             target.bounded_octeti(capacity)
         }
@@ -676,11 +673,11 @@ pub(crate) fn import_semantic_type_basic(
             let inner = import_semantic_type_basic(source, target, inner, imported);
             target.set(inner)
         }
-        Type::Promissum(inner) => {
+        Type::Promise(inner) => {
             let inner = import_semantic_type_basic(source, target, inner, imported);
             target.promissum(inner)
         }
-        Type::PromissumFailable(success, alternate) => {
+        Type::PromiseFailable(success, alternate) => {
             let success = import_semantic_type_basic(source, target, success, imported);
             let alternate = import_semantic_type_basic(source, target, alternate, imported);
             target.promissum_failable(success, alternate)
@@ -717,7 +714,7 @@ pub(crate) fn import_semantic_type_basic(
             let shape = import_index_expr_basic(source, target, shape);
             target.matrix_with_shape(inner, shape)
         }
-        Type::Sparsa(inner, shape) => {
+        Type::Sparse(inner, shape) => {
             let inner = import_semantic_type_basic(source, target, inner, imported);
             let shape = import_index_expr_basic(source, target, shape);
             target.sparsa_with_shape(inner, shape)
@@ -726,7 +723,7 @@ pub(crate) fn import_semantic_type_basic(
             let inner = import_semantic_type_basic(source, target, inner, imported);
             target.atomic(inner)
         }
-        Type::Intervallum(inner, _) => {
+        Type::Range(inner, _) => {
             let inner = import_semantic_type_basic(source, target, inner, imported);
             target.intervallum(inner)
         }
@@ -772,7 +769,7 @@ pub(crate) fn import_semantic_type_basic(
             hi,
             hi_inclusive,
         }),
-        Type::SizedInstans(precision) => target.sized_instans(precision),
+        Type::SizedInstant(precision) => target.sized_instans(precision),
         Type::Option(inner) => {
             let inner = import_semantic_type_basic(source, target, inner, imported);
             target.option(inner)
@@ -808,7 +805,7 @@ pub(crate) fn import_semantic_type_basic(
                     AppliedArg::Size(id) => {
                         AppliedArg::Size(import_index_expr_basic(source, target, id))
                     }
-                    AppliedArg::Via(policy) => AppliedArg::Via(policy),
+                    AppliedArg::Policy(policy) => AppliedArg::Policy(policy),
                 })
                 .collect();
             target.intern(Type::Applied(base, args))
@@ -849,9 +846,9 @@ pub(crate) fn import_semantic_type_basic(
 
 fn witness_sort(witness: GenericWitness) -> GenericParamKind {
     match witness {
-        GenericWitness::Typus(_) => GenericParamKind::Type,
-        GenericWitness::Magnitudo(_) => GenericParamKind::Size,
-        GenericWitness::Via(_) => GenericParamKind::Policy,
+        GenericWitness::Type(_) => GenericParamKind::Type,
+        GenericWitness::Size(_) => GenericParamKind::Size,
+        GenericWitness::Policy(_) => GenericParamKind::Policy,
     }
 }
 
@@ -886,15 +883,15 @@ impl CallTypeUnifier<'_> {
                 {
                     self.bound[idx].get_or_insert((
                         GenericBindingSource::Inferred,
-                        GenericWitness::Typus(actual),
+                        GenericWitness::Type(actual),
                     ));
                 }
             }
             (Type::Tensor(fe, fs), Type::Tensor(ae, as_))
             | (Type::Vector(fe, fs), Type::Vector(ae, as_))
             | (Type::Matrix(fe, fs), Type::Matrix(ae, as_))
-            | (Type::Sparsa(fe, fs), Type::Sparsa(ae, as_))
-            | (Type::Intervallum(fe, fs), Type::Intervallum(ae, as_)) => {
+            | (Type::Sparse(fe, fs), Type::Sparse(ae, as_))
+            | (Type::Range(fe, fs), Type::Range(ae, as_)) => {
                 self.unify_type(*fe, *ae);
                 self.unify_index(*fs, *as_);
             }
@@ -903,7 +900,7 @@ impl CallTypeUnifier<'_> {
             | (Type::Stack(fe), Type::Stack(ae))
             | (Type::Set(fe), Type::Set(ae))
             | (Type::Option(fe), Type::Option(ae))
-            | (Type::Promissum(fe), Type::Promissum(ae))
+            | (Type::Promise(fe), Type::Promise(ae))
             | (Type::Cursor(fe), Type::Cursor(ae))
             | (Type::Atomic(fe), Type::Atomic(ae)) => self.unify_type(*fe, *ae),
             (
@@ -939,9 +936,9 @@ impl CallTypeUnifier<'_> {
                 self.unify_type(*fe, *ae);
                 self.unify_index(*fc, *ac);
             }
-            (Type::BoundedTextus { capacity: fc }, Type::BoundedTextus { capacity: ac })
+            (Type::BoundedString { capacity: fc }, Type::BoundedString { capacity: ac })
             | (Type::BoundedAscii { capacity: fc }, Type::BoundedAscii { capacity: ac })
-            | (Type::BoundedOcteti { capacity: fc }, Type::BoundedOcteti { capacity: ac })
+            | (Type::BoundedBytes { capacity: fc }, Type::BoundedBytes { capacity: ac })
             | (Type::Words { count: fc }, Type::Words { count: ac })
             | (Type::Pages { count: fc }, Type::Pages { count: ac }) => {
                 self.unify_index(*fc, *ac);
@@ -982,7 +979,7 @@ impl CallTypeUnifier<'_> {
                 {
                     self.bound[idx].get_or_insert((
                         GenericBindingSource::Inferred,
-                        GenericWitness::Magnitudo(actual),
+                        GenericWitness::Size(actual),
                     ));
                 }
             }
@@ -1003,7 +1000,7 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable, require_concrete_sizes:
         | Type::Queue(inner)
         | Type::Stack(inner)
         | Type::Set(inner)
-        | Type::Promissum(inner)
+        | Type::Promise(inner)
         | Type::Cursor(inner)
         | Type::Atomic(inner)
         | Type::Complex(inner)
@@ -1016,9 +1013,9 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable, require_concrete_sizes:
             type_contains_symbolic(*element, types, require_concrete_sizes)
                 || (require_concrete_sizes && index_contains_symbolic(*capacity, types))
         }
-        Type::BoundedTextus { capacity }
+        Type::BoundedString { capacity }
         | Type::BoundedAscii { capacity }
-        | Type::BoundedOcteti { capacity } => {
+        | Type::BoundedBytes { capacity } => {
             require_concrete_sizes && index_contains_symbolic(*capacity, types)
         }
         Type::Words { count: capacity } | Type::Pages { count: capacity } => {
@@ -1038,7 +1035,7 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable, require_concrete_sizes:
         }
         Type::Map(k, v)
         | Type::Ledger(k, v)
-        | Type::PromissumFailable(k, v)
+        | Type::PromiseFailable(k, v)
         | Type::AsyncCursor(k, v) => {
             type_contains_symbolic(*k, types, require_concrete_sizes)
                 || type_contains_symbolic(*v, types, require_concrete_sizes)
@@ -1046,8 +1043,8 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable, require_concrete_sizes:
         Type::Tensor(elem, shape)
         | Type::Vector(elem, shape)
         | Type::Matrix(elem, shape)
-        | Type::Sparsa(elem, shape)
-        | Type::Intervallum(elem, shape) => {
+        | Type::Sparse(elem, shape)
+        | Type::Range(elem, shape) => {
             type_contains_symbolic(*elem, types, require_concrete_sizes)
                 || (require_concrete_sizes && index_contains_symbolic(*shape, types))
         }
@@ -1066,7 +1063,7 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable, require_concrete_sizes:
                     AppliedArg::Size(i) => {
                         require_concrete_sizes && index_contains_symbolic(*i, types)
                     }
-                    AppliedArg::Via(policy) => matches!(policy, GenericPolicyArg::Param(_)),
+                    AppliedArg::Policy(policy) => matches!(policy, GenericPolicyArg::Param(_)),
                 })
         }
         Type::Func(sig) => {
@@ -1087,7 +1084,7 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable, require_concrete_sizes:
         | Type::RangedInt { .. }
         | Type::PolicyFloat(_, _)
         | Type::RangedFloat { .. }
-        | Type::SizedInstans(_)
+        | Type::SizedInstant(_)
         | Type::Struct(_)
         | Type::Enum(_)
         | Type::Interface(_)

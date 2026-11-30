@@ -114,7 +114,7 @@ impl FunctionBuilder<'_> {
             Type::RangedArray { max: Some(max), .. } => {
                 let receiver_ty = MirType::semantic(self.method_receiver_payload_id(sink_ty));
                 let item_ty = self.expr_ty(item)?;
-                let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+                let textus = MirType::semantic(self.types.primitive(Primitive::String));
                 let helper = self.push_ranged_list_helper(
                     MirCollectionOp::Append,
                     receiver_ty,
@@ -137,7 +137,7 @@ impl FunctionBuilder<'_> {
             Type::BoundedArray { .. } => {
                 let receiver_ty = MirType::semantic(self.method_receiver_payload_id(sink_ty));
                 let item_ty = self.expr_ty(item)?;
-                let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+                let textus = MirType::semantic(self.types.primitive(Primitive::String));
                 let helper = self.push_bounded_append_helper(receiver_ty, item_ty, vacuum, textus, span);
                 let receiver = self.lower_expr_value(sink)?;
                 let item = self.lower_expr_value(item)?;
@@ -235,7 +235,7 @@ impl FunctionBuilder<'_> {
 
     /// End this path with a panic carrying the failure operand, followed by `Unreachable`.
     pub(super) fn die_on_failure(&mut self, error: MirOperand, span: Span) {
-        let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
+        let numquam = MirType::semantic(self.types.primitive(Primitive::Never));
         self.append_stmt(MirStatement {
             kind: MirStatementKind::RuntimeCall {
                 destination: None,
@@ -254,8 +254,8 @@ impl FunctionBuilder<'_> {
     pub(super) fn lower_sermo_close(&mut self, receiver: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
         let span = expr.span;
         let sermo = self.lower_expr_value(receiver)?;
-        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
-        let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let textus = MirType::semantic(self.types.primitive(Primitive::String));
         let sermo_op = |op| MirIntrinsic::Sermo(op);
         let closed =
             self.runtime_call_value(sermo_op(radix_mir::MirSermoOp::Close), vec![sermo.clone()], bool_ty, span);
@@ -289,8 +289,8 @@ impl FunctionBuilder<'_> {
         let mut args = vec![sermo.clone()];
         args.extend(self.lower_hir_call_args(std::slice::from_ref(kind))?);
         let id_ty = self.expr_ty(expr)?;
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
-        let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let textus = MirType::semantic(self.types.primitive(Primitive::String));
         let sermo_op = |op| MirIntrinsic::Sermo(op);
         let id = self.runtime_call_value(sermo_op(radix_mir::MirSermoOp::ResourceId), args, id_ty, span);
         let failed = self.runtime_call_value(
@@ -333,7 +333,7 @@ impl FunctionBuilder<'_> {
 
         let opener_operand = self.lower_expr_value(opener)?;
         let opener_ty = self.expr_ty(opener)?;
-        let valor_ty = self.types.primitive(Primitive::Valor);
+        let valor_ty = self.types.primitive(Primitive::Value);
         let opener_valor = self.runtime_call_value(
             MirIntrinsic::Convert(MirConversion {
                 store: None,
@@ -353,7 +353,7 @@ impl FunctionBuilder<'_> {
             None,
             MirIntrinsic::SermoSetOpener,
             vec![sermo.clone(), opener_valor],
-            MirType::semantic(self.types.primitive(Primitive::Vacuum)),
+            MirType::semantic(self.types.primitive(Primitive::Void)),
             expr.span,
         );
         Some(sermo)

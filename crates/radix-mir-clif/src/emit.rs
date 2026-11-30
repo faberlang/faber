@@ -525,7 +525,7 @@ fn admits_none(table: &TypeTable, ty: radix_types::TypeId) -> bool {
     match table.get(ty) {
         Type::Alias(_, inner) => admits_none(table, *inner),
         Type::Option(_)
-        | Type::Primitive(radix_types::Primitive::Nihil | radix_types::Primitive::Ignotum) => true,
+        | Type::Primitive(radix_types::Primitive::None | radix_types::Primitive::Unknown) => true,
         Type::Union(members) => members.iter().any(|member| admits_none(table, *member)),
         _ => false,
     }
@@ -802,7 +802,7 @@ mod tests {
     #[test]
     fn a_plain_type_becomes_optional_and_an_optional_stays_itself() {
         let mut table = TypeTable::new();
-        let text = table.primitive(Primitive::Textus);
+        let text = table.primitive(Primitive::String);
         let plain = MirType::semantic(text);
         let optional = optional_of(&mut table, plain);
         assert_ne!(optional, plain);
@@ -815,8 +815,8 @@ mod tests {
     #[test]
     fn none_and_unions_with_none_admit_none() {
         let mut table = TypeTable::new();
-        let nihil = table.primitive(Primitive::Nihil);
-        let number = table.primitive(Primitive::Numerus);
+        let nihil = table.primitive(Primitive::None);
+        let number = table.primitive(Primitive::Int);
         assert!(admits_none(&table, nihil));
         assert!(!admits_none(&table, number));
         let union = table.intern(Type::Union(vec![number, nihil]));

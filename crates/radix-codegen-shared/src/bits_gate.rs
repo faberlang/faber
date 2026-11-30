@@ -200,7 +200,7 @@ pub fn list_text_conversion(
         Type::Array(element) => element_bits(types, *element)
             .0
             .then(|| (true, format!("list<{}>", element_label(types, *element)))),
-        Type::Primitive(Primitive::Textus) => Some((false, "string".to_owned())),
+        Type::Primitive(Primitive::String) => Some((false, "string".to_owned())),
         _ => None,
     };
     let ((from_list, from), (to_list, to)) = (side(source)?, side(target)?);
@@ -224,7 +224,7 @@ pub fn is_byte_text_conversion(types: &TypeTable, source: TypeId, target: TypeId
     let text = |ty: TypeId| {
         matches!(
             types.get(types.peel_access_marker(ty).1),
-            Type::Primitive(Primitive::Textus)
+            Type::Primitive(Primitive::String)
         )
     };
     (bytes(source) && text(target)) || (text(source) && bytes(target))

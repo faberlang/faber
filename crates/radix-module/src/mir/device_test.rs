@@ -15,12 +15,12 @@ use crate::test_support::test_span;
 use handroll::FxHashMap;
 
 fn atomic_u32_type(types: &mut TypeTable) -> MirType {
-    let element = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let element = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     MirType::semantic(types.atomic(element))
 }
 
 fn text_type(types: &TypeTable) -> MirType {
-    MirType::semantic(types.primitive(Primitive::Textus))
+    MirType::semantic(types.primitive(Primitive::String))
 }
 
 fn kernel_context(program: &MirProgram) -> MirDeviceContext {
@@ -255,7 +255,7 @@ fn device_safe_rejects_atomic_runtime_calls_explicitly() {
     let mut types = TypeTable::new();
     let f32_ty = f32_type(&mut types);
     let atomic_ty = atomic_i32_type(&mut types);
-    let i32_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I32));
+    let i32_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I32));
     let program = kernel_program_with_locals(
         &mut types,
         f32_ty,
@@ -291,7 +291,7 @@ fn device_safe_rejects_atomic_runtime_calls_explicitly() {
 fn device_safe_rejects_runtime_calls_with_policy_gap() {
     let mut types = TypeTable::new();
     let f32_ty = f32_type(&mut types);
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let program = kernel_program(
         &mut types,
         f32_ty,
@@ -346,7 +346,7 @@ fn device_safe_accepts_tensor_relu_runtime_call() {
     // now stages past device IR staging. (The source-path equivalent lives in
     // wgsl_text_test.rs `wgsl_text_tensor_relu_chain_stages_through_emit_chain_descriptor`.)
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let len = types.intern_index(IndexExpr::Literal(4));
     let tensor_ty = MirType::semantic(types.intern(Type::Tensor(f32_ty, len)));
     let program = MirProgram {
@@ -405,7 +405,7 @@ fn device_safe_accepts_tensor_transpose_runtime_call() {
     // runtime call" and rejected every transpose-bearing kernel at the
     // target-entry probe.
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let dim = types.intern_index(IndexExpr::Literal(4));
     let shape = types.intern_index(IndexExpr::Tuple(vec![dim, dim]));
     let tensor_ty = MirType::semantic(types.intern(Type::Tensor(f32_ty, shape)));
@@ -511,7 +511,7 @@ fn device_safe_rejects_failable_control_with_abi_gap() {
     let mut types = TypeTable::new();
     let f32_ty = f32_type(&mut types);
     let text_ty = text_type(&types);
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let program = MirProgram {
         functions: vec![
             MirFunction {
@@ -1107,7 +1107,7 @@ fn device_safe_admits_ranged_and_witness_ranged_integers() {
 #[test]
 fn device_safe_rejects_array_aggregate_construct() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let array = types.array(numerus);
     let array_ty = MirType::semantic(array);
     let program = kernel_program_with_locals(
@@ -1141,7 +1141,7 @@ fn device_safe_rejects_array_aggregate_construct() {
 #[test]
 fn device_safe_rejects_array_return_type() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let array = types.array(numerus);
     let array_ty = MirType::semantic(array);
     let program = kernel_program_with_locals(
@@ -1232,7 +1232,7 @@ fn tensor_view_return_program(tensor_ty: MirType) -> MirProgram {
 #[test]
 fn device_safe_accepts_rank1_f32_tensor_view_kernel() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let len = types.intern_index(IndexExpr::Literal(4));
     let tensor_ty = MirType::semantic(types.intern(Type::Tensor(f32_ty, len)));
     let program = MirProgram {
@@ -1273,7 +1273,7 @@ fn device_safe_accepts_rank1_f32_tensor_view_kernel() {
 #[test]
 fn device_safe_rejects_host_owned_tensor_without_device_handle_layout() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let len = types.intern_index(IndexExpr::Literal(4));
     let tensor_ty = MirType::semantic(types.intern(Type::Tensor(f32_ty, len)));
     let program = tensor_view_return_program(tensor_ty);
@@ -1289,7 +1289,7 @@ fn device_safe_rejects_host_owned_tensor_without_device_handle_layout() {
 #[test]
 fn device_safe_rejects_i16_device_view_element() {
     let mut types = TypeTable::new();
-    let tensor_ty = rank1_tensor_type(&mut types, Primitive::Numerus, NumericWidth::I16);
+    let tensor_ty = rank1_tensor_type(&mut types, Primitive::Int, NumericWidth::I16);
     let program = tensor_view_return_program(tensor_ty);
     let radix_types::Lowerability::Rejected(gaps) = classify(&program, &types) else {
         panic!("i16 device view element must reject");
@@ -1305,7 +1305,7 @@ fn device_safe_rejects_i16_device_view_element() {
 fn device_safe_admits_i64_device_view_element() {
     // Kernel-wide types ruling 2026-10-28: 64-bit integers are kernel values.
     let mut types = TypeTable::new();
-    let tensor_ty = rank1_tensor_type(&mut types, Primitive::Numerus, NumericWidth::I64);
+    let tensor_ty = rank1_tensor_type(&mut types, Primitive::Int, NumericWidth::I64);
     let program = tensor_view_return_program(tensor_ty);
     if let radix_types::Lowerability::Rejected(gaps) = classify(&program, &types) {
         assert!(
@@ -1321,7 +1321,7 @@ fn device_safe_admits_i64_device_view_element() {
 fn device_safe_admits_u64_device_view_element() {
     // Kernel-wide types ruling 2026-10-28: 64-bit integers are kernel values.
     let mut types = TypeTable::new();
-    let tensor_ty = rank1_tensor_type(&mut types, Primitive::Numerus, NumericWidth::U64);
+    let tensor_ty = rank1_tensor_type(&mut types, Primitive::Int, NumericWidth::U64);
     let program = tensor_view_return_program(tensor_ty);
     if let radix_types::Lowerability::Rejected(gaps) = classify(&program, &types) {
         assert!(
@@ -1336,7 +1336,7 @@ fn device_safe_admits_u64_device_view_element() {
 #[test]
 fn device_safe_accepts_f64_device_view_element() {
     let mut types = TypeTable::new();
-    let tensor_ty = rank1_tensor_type(&mut types, Primitive::Fractus, NumericWidth::F64);
+    let tensor_ty = rank1_tensor_type(&mut types, Primitive::Float, NumericWidth::F64);
     let alias = MirType::semantic(types.intern(Type::Alias(DefId(100), tensor_ty.semantic_id())));
     let alias_chain = MirType::semantic(types.intern(Type::Alias(DefId(101), alias.semantic_id())));
     for tensor_ty in [tensor_ty, alias, alias_chain] {
@@ -1362,7 +1362,7 @@ fn device_safe_accepts_f64_device_view_element() {
 #[test]
 fn device_safe_rejects_host_owned_f64_tensor_without_device_handle_layout() {
     let mut types = TypeTable::new();
-    let tensor_ty = rank1_tensor_type(&mut types, Primitive::Fractus, NumericWidth::F64);
+    let tensor_ty = rank1_tensor_type(&mut types, Primitive::Float, NumericWidth::F64);
     let alias = MirType::semantic(types.intern(Type::Alias(DefId(100), tensor_ty.semantic_id())));
     let alias_chain = MirType::semantic(types.intern(Type::Alias(DefId(101), alias.semantic_id())));
     for tensor_ty in [tensor_ty, alias, alias_chain] {
@@ -1380,7 +1380,7 @@ fn device_safe_rejects_host_owned_f64_tensor_without_device_handle_layout() {
 #[test]
 fn device_safe_reports_rank2_tensor_device_view_layout_gap() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let rows = types.intern_index(IndexExpr::Literal(2));
     let cols = types.intern_index(IndexExpr::Literal(2));
     let shape = types.intern_index(IndexExpr::Tuple(vec![rows, cols]));

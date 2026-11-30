@@ -13,7 +13,7 @@ use radix_types::{Primitive, TypeTable};
 
 fn format(value: MirConstant, spec: &str) -> Result<Value, RunnerError> {
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
+    let textus = types.primitive(Primitive::String);
     let mut interner = Interner::new();
     let spec = interner.intern(spec);
     let value = match value {

@@ -221,7 +221,7 @@ impl FunctionBuilder<'_> {
             return Some(value);
         };
         let sized = match self.normalized_type(self.types.peel_access_marker(ty).1) {
-            Type::SizedNumeric(Primitive::Numerus, width) => width.integer_range().is_some() || width.is_decimal(),
+            Type::SizedNumeric(Primitive::Int, width) => width.integer_range().is_some() || width.is_decimal(),
             Type::ModularWord(_) | Type::SaturatingWord(_) | Type::RangedInt { .. } | Type::WitnessRangedInt { .. } => {
                 true
             }
@@ -344,7 +344,7 @@ impl FunctionBuilder<'_> {
             _ => return None,
         }
         let destination = self.signature.error_ty?;
-        let value_ty = self.types.primitive(Primitive::Valor);
+        let value_ty = self.types.primitive(Primitive::Value);
         self.context
             .frozen
             .dispatch
@@ -449,7 +449,7 @@ impl FunctionBuilder<'_> {
             // An explicit `null` passed to a nullable `ref` parameter has HIR type `nihil`, while
             // the temporary slot must carry the concrete `T ∪ none` carrier expected by the callee.
             if matches!(operand, MirOperand::Constant(MirConstant::Nil))
-                && matches!(self.normalized_type(payload), Type::Primitive(Primitive::Nihil))
+                && matches!(self.normalized_type(payload), Type::Primitive(Primitive::None))
                 && let Some(expected) = concrete_expected
             {
                 return Some(MirType::semantic(expected));
@@ -654,7 +654,7 @@ impl FunctionBuilder<'_> {
         fn async_error(types: &TypeTable, ty: TypeId) -> Option<MirType> {
             match types.get(ty) {
                 Type::Func(signature) if signature.is_async => match types.get(signature.ret) {
-                    Type::PromissumFailable(_, err) => Some(MirType::semantic(*err)),
+                    Type::PromiseFailable(_, err) => Some(MirType::semantic(*err)),
                     _ => None,
                 },
                 Type::Alias(_, inner) => async_error(types, *inner),
@@ -691,7 +691,7 @@ impl FunctionBuilder<'_> {
     /// Unwrap a promise success payload after alias normalization; preserve other result types.
     pub(super) fn async_payload_ty(&self, ty: MirType) -> MirType {
         match self.normalized_type(ty.semantic_id()) {
-            Type::Promissum(inner) | Type::PromissumFailable(inner, _) => MirType::semantic(*inner),
+            Type::Promise(inner) | Type::PromiseFailable(inner, _) => MirType::semantic(*inner),
             _ => ty,
         }
     }
@@ -905,7 +905,7 @@ impl FunctionBuilder<'_> {
             span,
         );
         self.switch_to(error_block);
-        let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
+        let numquam = MirType::semantic(self.types.primitive(Primitive::Never));
         self.append_stmt(MirStatement {
             kind: MirStatementKind::RuntimeCall {
                 destination: None,

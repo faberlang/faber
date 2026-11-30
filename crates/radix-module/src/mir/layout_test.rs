@@ -17,10 +17,10 @@ use handroll::FxHashMap;
 #[test]
 fn layout_table_maps_default_and_sized_scalars() {
     let mut types = TypeTable::new();
-    let f16_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F16);
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let numerus = types.primitive(Primitive::Numerus);
-    let fractus = types.primitive(Primitive::Fractus);
+    let f16_ty = types.sized_numeric(Primitive::Float, NumericWidth::F16);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let numerus = types.primitive(Primitive::Int);
+    let fractus = types.primitive(Primitive::Float);
     let table = MirLayoutTable::from_types(&types);
 
     assert_eq!(
@@ -97,7 +97,7 @@ fn scalar_layout_represents_integer_value_domains() {
 #[test]
 fn layout_table_resolves_aliases_and_explicit_layout_ids() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let alias_ty = types.intern(Type::Alias(crate::hir::DefId(7), f32_ty));
     let table = MirLayoutTable::from_types(&types);
     let alias_layout = table
@@ -119,7 +119,7 @@ fn layout_table_fails_closed_for_unknown_layout_rows() {
     let types = TypeTable::new();
     let table = MirLayoutTable::from_types(&types);
     let error = table
-        .layout_for_type(MirType::with_layout(types.primitive(Primitive::Numerus), MirLayoutId(999)))
+        .layout_for_type(MirType::with_layout(types.primitive(Primitive::Int), MirLayoutId(999)))
         .expect_err("unknown layout row should reject");
 
     assert_eq!(error.issue, "mir_layout_missing_row");
@@ -129,7 +129,7 @@ fn layout_table_fails_closed_for_unknown_layout_rows() {
 #[test]
 fn layout_table_classifies_aggregate_carriers_explicitly() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let array_ty = types.intern(Type::Array(numerus));
     let record_ty = types.intern(Type::Record(FxHashMap::default()));
     let struct_ty = types.intern(Type::Struct(DefId(7)));
@@ -202,7 +202,7 @@ fn layout_table_classifies_aggregate_carriers_explicitly() {
 #[test]
 fn layout_table_classifies_numeric_tensors_as_device_views() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let dim = types.intern_index(IndexExpr::Literal(4));
     let tensor_ty = types.intern(Type::Tensor(f32_ty, dim));
     let table = MirLayoutTable::from_types(&types);
@@ -219,7 +219,7 @@ fn layout_table_classifies_numeric_tensors_as_device_views() {
 #[test]
 fn dense_tensor_layout_records_materialized_row_major_facts() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let rows = types.intern_index(IndexExpr::Literal(2));
     let cols = types.intern_index(IndexExpr::Literal(3));
     let shape = types.intern_index(IndexExpr::Tuple(vec![rows, cols]));
@@ -288,7 +288,7 @@ fn dense_tensor_layout_can_represent_device_handle_locus() {
 #[test]
 fn layout_table_classifies_vectors_as_device_vectors() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let width = types.intern_index(IndexExpr::Literal(4));
     let vector_ty = types.intern(Type::Vector(f32_ty, width));
     let table = MirLayoutTable::from_types(&types);
@@ -305,7 +305,7 @@ fn layout_table_classifies_vectors_as_device_vectors() {
 #[test]
 fn layout_table_classifies_matrices_as_device_matrices() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let rows = types.intern_index(IndexExpr::Literal(4));
     let columns = types.intern_index(IndexExpr::Literal(4));
     let shape = types.intern_index(IndexExpr::Tuple(vec![rows, columns]));
@@ -329,7 +329,7 @@ fn layout_table_classifies_matrices_as_device_matrices() {
 #[test]
 fn layout_table_classifies_i32_atomic_as_atomic_layout() {
     let mut types = TypeTable::new();
-    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let atomic_ty = types.atomic(i32_ty);
     let table = MirLayoutTable::from_types(&types);
     let layout = table
@@ -347,7 +347,7 @@ fn layout_table_classifies_i32_atomic_as_atomic_layout() {
 #[test]
 fn layout_table_classifies_u32_vec3_with_register_alignment() {
     let mut types = TypeTable::new();
-    let u32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let u32_ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     let width = types.intern_index(IndexExpr::Literal(3));
     let vector_ty = types.intern(Type::Vector(u32_ty, width));
     let table = MirLayoutTable::from_types(&types);
@@ -364,7 +364,7 @@ fn layout_table_classifies_u32_vec3_with_register_alignment() {
 #[test]
 fn layout_table_classifies_unknown_rank_tensors_as_runtime_aggregates() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let shape = types.unspecified_shape();
     let tensor_ty = types.intern(Type::Tensor(f32_ty, shape));
     let table = MirLayoutTable::from_types(&types);
@@ -417,7 +417,7 @@ fn packed_numeric_layout_records_toy_u4_descriptor_and_reject_issue() {
 #[test]
 fn layout_table_resolves_multi_hop_alias_chains_through_the_memo() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let alias_7 = types.intern(Type::Alias(DefId(7), f32_ty));
     let alias_8 = types.intern(Type::Alias(DefId(8), alias_7));
     let table = MirLayoutTable::from_types(&types);
@@ -432,7 +432,7 @@ fn layout_table_resolves_multi_hop_alias_chains_through_the_memo() {
 #[test]
 fn layout_table_resolves_shared_alias_element_across_sibling_vectors() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let alias_ty = types.intern(Type::Alias(DefId(7), f32_ty));
     let width_2 = types.intern_index(IndexExpr::Literal(2));
     let width_4 = types.intern_index(IndexExpr::Literal(4));

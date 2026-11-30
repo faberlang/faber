@@ -21,7 +21,7 @@ pub(super) enum ComplexPlan {
 
 fn is_b8_buffer(types: &TypeTable, ty: TypeId) -> bool {
     match resolve(types, ty) {
-        Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => true,
+        Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => true,
         Type::Array(elem)
         | Type::BoundedArray { element: elem, .. }
         | Type::RangedArray { element: elem, .. } => {
@@ -96,7 +96,7 @@ pub(super) fn complex_conversion_plan(
 
 fn target_collection_bound_supported(table: &TypeTable, target: TypeId) -> bool {
     match resolve(table, target) {
-        Type::BoundedArray { capacity, .. } | Type::BoundedOcteti { capacity } => {
+        Type::BoundedArray { capacity, .. } | Type::BoundedBytes { capacity } => {
             matches!(table.get_index(*capacity), IndexExpr::Literal(_))
         }
         _ => true,
@@ -123,7 +123,7 @@ impl FunctionLower<'_, '_> {
     fn has_collection_bound(&self, target: TypeId) -> bool {
         matches!(
             resolve(self.state.input.types, target),
-            Type::BoundedOcteti { .. } | Type::BoundedArray { .. } | Type::RangedArray { .. }
+            Type::BoundedBytes { .. } | Type::BoundedArray { .. } | Type::RangedArray { .. }
         )
     }
 
@@ -133,7 +133,7 @@ impl FunctionLower<'_, '_> {
         target: TypeId,
     ) -> Lowered<Option<(Value, Failure)>> {
         match resolve(self.state.input.types, target).clone() {
-            Type::BoundedOcteti { capacity } => {
+            Type::BoundedBytes { capacity } => {
                 let IndexExpr::Literal(bound) = self.state.input.types.get_index(capacity) else {
                     return Err(Decline::new("non-literal complex bounded octeti capacity"));
                 };

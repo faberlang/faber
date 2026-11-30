@@ -66,8 +66,8 @@ fn function(
 /// top-of-kernel `require ... throw` became an alternate return; `f2` is a kernel cursor stream;
 /// `f3` is the caller frame. Neither dispatched body has a block, so reaching `dispatch` panics.
 fn prelaunch_program(types: &mut TypeTable, interner: &mut Interner) -> MirProgram {
-    let text = MirType::semantic(types.primitive(Primitive::Textus));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let text = MirType::semantic(types.primitive(Primitive::String));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let span = Span::default();
     let done = |id: u32| MirBlock {
         id: MirBlockId(id),
@@ -165,7 +165,7 @@ fn sermo_kernel_prelaunch_preserves_nontext_error() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let mut program = prelaunch_program(&mut types, &mut interner);
-    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let integer = MirType::semantic(types.primitive(Primitive::Int));
     program.functions[0].error_ty = Some(integer);
     program.functions[1].error_ty = Some(integer);
     program.functions[1].blocks[0].terminator.kind =
@@ -265,7 +265,7 @@ fn cursor_kernel_nontext_prelaunch_throw_uses_generic_trap() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let mut program = prelaunch_program(&mut types, &mut interner);
-    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let integer = MirType::semantic(types.primitive(Primitive::Int));
     program.functions[1].error_ty = Some(integer);
     program.functions[2].error_ty = Some(integer);
     program.functions[1].blocks[0].terminator.kind =

@@ -91,20 +91,20 @@ fn run_fixture<R>(
 fn float_move_records_declared_width_and_decimal_carrier_before_value_reads() {
     for (source_type, source, expected) in [
         (
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32),
+            Type::SizedNumeric(Primitive::Float, NumericWidth::F32),
             MirConstant::Float(0.1),
             Value::Float(f64::from(0.1_f64 as f32)),
         ),
         (
-            Type::SizedNumeric(Primitive::Numerus, NumericWidth::D64),
+            Type::SizedNumeric(Primitive::Int, NumericWidth::D64),
             MirConstant::Float(1.25),
             Value::Int(125_000_000),
         ),
     ] {
         let mut types = TypeTable::new();
         let source_ty = types.intern(source_type);
-        let f64_ty = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64));
-        let vacuum = types.primitive(Primitive::Vacuum);
+        let f64_ty = types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F64));
+        let vacuum = types.primitive(Primitive::Void);
         let program = MirProgram {
             functions: vec![function(
                 vec![temp(0, source_ty), temp(1, f64_ty)],
@@ -148,10 +148,10 @@ fn float_move_records_declared_width_and_decimal_carrier_before_value_reads() {
 #[test]
 fn runtime_conversion_to_trapping_f64_checks_non_finite_values_in_the_statement_loop() {
     let mut types = TypeTable::new();
-    let f64_ty = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64));
+    let f64_ty = types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F64));
     let trapping_f64 = types.intern(Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F64));
-    let numerus = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let numerus = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
     let call = MirRuntimeCall {
         intrinsic: MirIntrinsic::Convert(MirConversion {
             store: None,
@@ -212,12 +212,12 @@ fn runtime_conversion_to_trapping_f64_checks_non_finite_values_in_the_statement_
 #[test]
 fn fused_tensor_reads_validate_optional_index_cells_like_generic_tensor_get() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let lista = types.array(numerus);
     let optional = types.option(numerus);
     let tensor_shape = types.unspecified_shape();
     let tensor = types.tensor_with_shape(numerus, tensor_shape);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let vacuum = types.primitive(Primitive::Void);
     let construct = MirStatement {
         kind: MirStatementKind::Construct {
             destination: MirPlace::temp(MirTempId(1)),
@@ -279,7 +279,7 @@ fn fused_tensor_reads_validate_optional_index_cells_like_generic_tensor_get() {
 #[test]
 fn fused_index_list_write_is_retained_when_the_loop_reads_its_previous_value() {
     let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
+    let numerus = types.primitive(Primitive::Int);
     let lista = types.array(numerus);
     let tensor_shape = types.unspecified_shape();
     let tensor_ty = types.tensor_with_shape(numerus, tensor_shape);

@@ -13,7 +13,7 @@ fn common_type_preserves_optionality_on_join() {
 
     let number = checker.number_type();
     let opt_number = checker.types.option(number);
-    let nihil = checker.types.primitive(Primitive::Nihil);
+    let nihil = checker.types.primitive(Primitive::None);
     let vacuous_span = radix_lexer::Span::default();
 
     // Option<T> + T → Option<T> (not T)
@@ -60,7 +60,7 @@ fn unify_with_policy_handles_vector_matrix_sparse_atomic_interval() {
     let resolver = Resolver::new();
 
     // Create all type constructors before the checker borrows types.
-    let f32_id = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32));
+    let f32_id = types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32));
     let width_4 = types.intern_index(IndexExpr::Literal(4));
     let shape_2x2 = {
         let lit2 = types.intern_index(IndexExpr::Literal(2));
@@ -105,7 +105,7 @@ fn unify_with_policy_handles_vector_matrix_sparse_atomic_interval() {
     let joined = checker.unify_join(sp_a, sp_b, vacuous_span, "test");
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
-        matches!(checker.types.get(resolved), Type::Sparsa(_, _)),
+        matches!(checker.types.get(resolved), Type::Sparse(_, _)),
         "F-010: unify_join(Sparsa<f32,[2,2]>, Sparsa<numerus,[2,2]>) must produce a Sparsa, got {:?}",
         checker.types.get(resolved),
     );
@@ -123,7 +123,7 @@ fn unify_with_policy_handles_vector_matrix_sparse_atomic_interval() {
     let joined = checker.unify_join(int_a, int_b, vacuous_span, "test");
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
-        matches!(checker.types.get(resolved), Type::Intervallum(..)),
+        matches!(checker.types.get(resolved), Type::Range(..)),
         "F-010: unify_join(Intervallum<f32>, Intervallum<numerus>) must produce an Intervallum, got {:?}",
         checker.types.get(resolved),
     );
@@ -135,9 +135,9 @@ fn function_type_join_uses_contravariant_params() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
 
-    let f32_id = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32));
-    let float = types.primitive(Primitive::Fractus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let f32_id = types.intern(Type::SizedNumeric(Primitive::Float, NumericWidth::F32));
+    let float = types.primitive(Primitive::Float);
+    let vacuum = types.primitive(Primitive::Void);
 
     // f1: (f32) → void  (narrower param)
     let sig_a = FuncSig {
@@ -236,7 +236,7 @@ fn function_type_join_uses_contravariant_params() {
 fn function_qualifier_join_keeps_only_shared_guarantees() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let mut sig = |is_free, is_pure| {
         types.function(FuncSig {
             type_params: vec![],
@@ -296,8 +296,8 @@ fn function_unify_rejects_params_differing_only_in_sponte() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
 
-    let number = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let number = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
     let mut sig_of = |sponte: bool| {
         types.function(FuncSig {
             type_params: vec![],
@@ -354,7 +354,7 @@ fn occurs_in_detects_var_in_type_param_constraints() {
         type_params: vec![GenericParamDescriptor {
             domain: None,
             name: Symbol(0),
-            sort: GenericParamSort::Typus,
+            sort: GenericParamSort::Type,
             constraint: TypeParamConstraint::OneOf(vec![infer, number]),
             default: None,
         }],
@@ -387,7 +387,7 @@ fn occurs_in_ignores_any_constraint() {
         type_params: vec![GenericParamDescriptor {
             domain: None,
             name: Symbol(0),
-            sort: GenericParamSort::Typus,
+            sort: GenericParamSort::Type,
             constraint: TypeParamConstraint::Any,
             default: None,
         }],

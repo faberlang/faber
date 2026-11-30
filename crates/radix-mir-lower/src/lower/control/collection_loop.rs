@@ -130,8 +130,8 @@ impl FunctionBuilder<'_> {
         let option = self.types.find_equal(&Type::Option(element))?;
         let option_ty = MirType::semantic(option);
         let frame_ty = MirType::semantic(element);
-        let integer = MirType::semantic(self.types.primitive(Primitive::Numerus));
-        let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let integer = MirType::semantic(self.types.primitive(Primitive::Int));
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
         let index = if iter.coordinates.is_empty() {
             None
         } else {
@@ -276,7 +276,7 @@ impl FunctionBuilder<'_> {
                     None => CollectionIteraKind::Unsupported,
                 }
             }
-            Type::BoundedOcteti { capacity } | Type::BoundedAscii { capacity } | Type::BoundedTextus { capacity } => {
+            Type::BoundedBytes { capacity } | Type::BoundedAscii { capacity } | Type::BoundedString { capacity } => {
                 let literal_n = if matches!(mode, HirIteraMode::Ex) {
                     i64s_from_literal_index(*capacity, self.types)
                         .and_then(|dims| dims.first().copied())
@@ -294,14 +294,14 @@ impl FunctionBuilder<'_> {
             }
             Type::Array(item) | Type::RangedArray { element: item, .. } => CollectionIteraKind::Array(*item),
             // Keep bytes opaque rather than inventing a list carrier.
-            Type::Primitive(Primitive::Octeti) if matches!(mode, HirIteraMode::Ex) => {
+            Type::Primitive(Primitive::Bytes) if matches!(mode, HirIteraMode::Ex) => {
                 match self.scalar_buffer_element(normalized) {
                     Some(element) => CollectionIteraKind::Bytes(element),
                     None => CollectionIteraKind::Unsupported,
                 }
             }
-            Type::Primitive(Primitive::Textus | Primitive::Ascii) if matches!(mode, HirIteraMode::Ex) => {
-                CollectionIteraKind::Text(self.types.primitive(Primitive::Littera))
+            Type::Primitive(Primitive::String | Primitive::Ascii) if matches!(mode, HirIteraMode::Ex) => {
+                CollectionIteraKind::Text(self.types.primitive(Primitive::Char))
             }
             // Queue/stack walks expose values only; no index iteration is invented here.
             Type::Queue(item) | Type::BoundedQueue { element: item, .. } if matches!(mode, HirIteraMode::Ex) => {
@@ -367,7 +367,7 @@ impl FunctionBuilder<'_> {
         if self.is_device_lowering() {
             return self.tensor_axis_extents(tensor, None, rank, span);
         }
-        let integer = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let integer = MirType::semantic(self.types.primitive(Primitive::Int));
         let Some(array) = self.types.find_array(integer.semantic_id()) else {
             self.errors
                 .push(MirError::missing_type(span, "tensor shape extent list"));
@@ -484,8 +484,8 @@ impl FunctionBuilder<'_> {
             return None;
         }
 
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
         // Materialized sources use list storage; borrowed sources use their payload type.
         let collection_semantic = match &enum_member_array {
             Some((_, array_ty)) => *array_ty,
@@ -632,7 +632,7 @@ impl FunctionBuilder<'_> {
         if let CollectionIteraKind::BoundedArray(_, capacity) = &collection_kind {
             let text = matches!(
                 self.normalized_type(collection_semantic),
-                Type::BoundedAscii { .. } | Type::BoundedTextus { .. }
+                Type::BoundedAscii { .. } | Type::BoundedString { .. }
             );
             if self.is_device_lowering() {
                 return self.lower_bounded_array_itera_kernel_reduction(
@@ -715,7 +715,7 @@ impl FunctionBuilder<'_> {
             );
             self.switch_to(trap_id);
             let message = MirOperand::Constant(MirConstant::String(self.context.diagnostics.map_changed_size));
-            let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
+            let numquam = MirType::semantic(self.types.primitive(Primitive::Never));
             self.append_stmt(MirStatement {
                 kind: MirStatementKind::RuntimeCall {
                     destination: None,
@@ -816,7 +816,7 @@ impl FunctionBuilder<'_> {
 
         self.switch_to(after_id);
         if let Some((operand, err_ty)) = settle {
-            let unit = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+            let unit = MirType::semantic(self.types.primitive(Primitive::Void));
             self.lower_failable_call(MirCallee::Value(operand), Vec::new(), unit, err_ty, None, iter.span);
         }
         Some(())
@@ -879,7 +879,7 @@ impl FunctionBuilder<'_> {
                             Type::Ref(_, inner) => *inner,
                             _ => ty,
                         };
-                        matches!(self.normalized_type(ty), Type::Intervallum(..))
+                        matches!(self.normalized_type(ty), Type::Range(..))
                     }) =>
                 {
                     self.errors
@@ -921,8 +921,8 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         }
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
 
         let mut collections = Vec::with_capacity(sources.len());
         for source in sources {
@@ -1001,7 +1001,7 @@ impl FunctionBuilder<'_> {
                 expr.span,
             );
             self.switch_to(mismatch_id);
-            let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
+            let numquam = MirType::semantic(self.types.primitive(Primitive::Never));
             self.append_stmt(MirStatement {
                 kind: MirStatementKind::RuntimeCall {
                     destination: None,
@@ -1144,7 +1144,7 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(span, "iteration source and binder arity before MIR lowering"));
             return None;
         }
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
         let mut axes = Vec::with_capacity(sources.len());
         for source in sources {
             let HirExpressionKind::Intervallum { start, end, step, kind, implied_start } = &source.kind else {
@@ -1205,7 +1205,7 @@ impl FunctionBuilder<'_> {
         // is empty: the trap precedes the loop so no member is ever produced.
         if axes.iter().any(|axis| axis.authored && axis.stride <= 0) {
             let message = MirOperand::Constant(MirConstant::String(self.context.diagnostics.range_step_not_positive));
-            let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
+            let numquam = MirType::semantic(self.types.primitive(Primitive::Never));
             self.append_stmt(MirStatement {
                 kind: MirStatementKind::RuntimeCall {
                     destination: None,
@@ -1273,7 +1273,7 @@ impl FunctionBuilder<'_> {
         let after_id = self.fresh_block(span);
         self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
 
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
         self.switch_to(cond_id);
         let condition = self.binary_temp(
             MirBinOp::Lt,
@@ -1398,7 +1398,7 @@ impl FunctionBuilder<'_> {
         }
         let value = self.lower_expr_value(source)?;
         let subject = self.materialize_operand_place(value, MirType::semantic(semantic), source.span);
-        let text = MirType::semantic(self.types.primitive(Primitive::Textus));
+        let text = MirType::semantic(self.types.primitive(Primitive::String));
 
         let after = self.fresh_block(expr.span);
         let entries: Vec<_> = steps.iter().map(|_| self.fresh_block(expr.span)).collect();
@@ -1491,8 +1491,8 @@ impl FunctionBuilder<'_> {
             return None;
         }
 
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
-        let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
         let length = self.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::Length),
             vec![MirOperand::Place(collection.clone())],
@@ -1583,7 +1583,7 @@ impl FunctionBuilder<'_> {
         capacity: i64,
         text: bool,
     ) -> Option<()> {
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
         let length = self.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::Length),
             vec![MirOperand::Place(collection.clone())],

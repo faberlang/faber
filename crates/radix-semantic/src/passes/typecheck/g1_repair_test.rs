@@ -196,7 +196,7 @@ fn constant_argument_carries_the_parameter_type() {
     assert_eq!(value, 200);
     assert!(matches!(
         result.types.get(ty),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U8)
     ));
 }
 

@@ -106,8 +106,8 @@ fn run_with_context(
 }
 
 fn program(types: &TypeTable, entry: Vec<MirStatement>) -> MirProgram {
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let int = MirType::semantic(types.primitive(Primitive::Numerus));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
+    let int = MirType::semantic(types.primitive(Primitive::Int));
     let mut candidate = function(3, vec![], unit);
     candidate.params.push(radix_mir::MirParam {
         local: MirLocalId(0),
@@ -131,7 +131,7 @@ fn program(types: &TypeTable, entry: Vec<MirStatement>) -> MirProgram {
 #[test]
 fn markers_work_without_catch_or_failable_kernel_and_restore_nested_scopes() {
     let types = TypeTable::new();
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
     let program = program(
         &types,
         vec![
@@ -154,7 +154,7 @@ fn markers_work_without_catch_or_failable_kernel_and_restore_nested_scopes() {
 #[test]
 fn synchronous_callee_inherits_active_permission_and_return_restores_caller() {
     let types = TypeTable::new();
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
     let mut program = program(
         &types,
         vec![
@@ -182,7 +182,7 @@ fn synchronous_callee_inherits_active_permission_and_return_restores_caller() {
 #[test]
 fn guard_receives_evaluated_values_and_decline_runs_host_body() {
     let types = TypeTable::new();
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
     let mut program = program(
         &types,
         vec![
@@ -207,7 +207,7 @@ fn guard_receives_evaluated_values_and_decline_runs_host_body() {
 #[test]
 fn asynchronous_callee_does_not_inherit_permission() {
     let types = TypeTable::new();
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
     let mut program = program(
         &types,
         vec![
@@ -228,8 +228,8 @@ fn asynchronous_callee_does_not_inherit_permission() {
 fn closure_created_inside_scope_captures_no_permission_but_inherits_at_invocation() {
     use radix_mir::{MirClosureEnvironment, MirClosureEnvironmentId, MirClosureValue};
     let types = TypeTable::new();
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let int = MirType::semantic(types.primitive(Primitive::Numerus));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
+    let int = MirType::semantic(types.primitive(Primitive::Int));
     let environment_id = MirClosureEnvironmentId(0);
     let closure_local = MirPlace::local(MirLocalId(0));
     let invoke = MirStatement {
@@ -295,8 +295,8 @@ fn closure_created_inside_scope_captures_no_permission_but_inherits_at_invocatio
 #[test]
 fn error_return_discards_callee_scope_before_caller_handler() {
     let types = TypeTable::new();
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let int = MirType::semantic(types.primitive(Primitive::Numerus));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
+    let int = MirType::semantic(types.primitive(Primitive::Int));
     let mut program = program(&types, vec![]);
     let mut failing = function(
         2,
@@ -333,8 +333,8 @@ fn error_return_discards_callee_scope_before_caller_handler() {
 #[test]
 fn generator_retains_only_its_authored_scope_across_yield() {
     let types = TypeTable::new();
-    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
-    let int = MirType::semantic(types.primitive(Primitive::Numerus));
+    let unit = MirType::semantic(types.primitive(Primitive::Void));
+    let int = MirType::semantic(types.primitive(Primitive::Int));
     let mut program = program(&types, vec![]);
     let mut generator = function(
         2,

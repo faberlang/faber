@@ -32,8 +32,8 @@ fn fixture(element: Primitive, width: NumericWidth) -> Fixture {
     let mut types = TypeTable::new();
     let index = types.intern_index(IndexExpr::Literal(WIDTH));
     let element = types.sized_numeric(element, width);
-    let wide_element = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let float = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let wide_element = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let float = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     let vector = types.vector_with_width(element, index);
     let wide_vector = types.vector_with_width(wide_element, index);
     let float_vector = types.vector_with_width(float, index);
@@ -174,7 +174,7 @@ fn elementwise(op: MirLaneOp, checked: bool) -> MirVectorOp {
 
 #[test]
 fn integer_true_division_converts_each_lane_and_traps_a_zero_divisor() {
-    let fixture = fixture(Primitive::Numerus, NumericWidth::I32);
+    let fixture = fixture(Primitive::Int, NumericWidth::I32);
     let source = function(
         elementwise(MirLaneOp::TrueDiv, false),
         (fixture.vector, fixture.vector),
@@ -192,7 +192,7 @@ fn integer_true_division_converts_each_lane_and_traps_a_zero_divisor() {
 
 #[test]
 fn float_true_division_is_the_plain_lane_division() {
-    let fixture = fixture(Primitive::Fractus, NumericWidth::F32);
+    let fixture = fixture(Primitive::Float, NumericWidth::F32);
     let source = function(
         elementwise(MirLaneOp::TrueDiv, false),
         (fixture.vector, fixture.vector),
@@ -206,7 +206,7 @@ fn float_true_division_is_the_plain_lane_division() {
 
 #[test]
 fn a_scalar_divisor_traps_once_per_lane_and_keeps_the_written_order() {
-    let fixture = fixture(Primitive::Numerus, NumericWidth::I32);
+    let fixture = fixture(Primitive::Int, NumericWidth::I32);
     for scalar_first in [false, true] {
         let source = function(
             MirVectorOp::ElementwiseScalar {
@@ -226,7 +226,7 @@ fn a_scalar_divisor_traps_once_per_lane_and_keeps_the_written_order() {
 #[test]
 fn the_extrema_widen_both_lanes_then_pick_one() {
     // `i32` lanes against `i32` lanes: no widening needed.
-    let same = fixture(Primitive::Numerus, NumericWidth::I32);
+    let same = fixture(Primitive::Int, NumericWidth::I32);
     for (op, collection) in [
         (MirLaneOp::Max, MirCollectionOp::Maximum),
         (MirLaneOp::Min, MirCollectionOp::Minimum),
@@ -242,7 +242,7 @@ fn the_extrema_widen_both_lanes_then_pick_one() {
         validates(&same, function);
     }
     // `i8` lanes against `i32` lanes: the narrow lane widens to the result.
-    let mixed = fixture(Primitive::Numerus, NumericWidth::I8);
+    let mixed = fixture(Primitive::Int, NumericWidth::I8);
     let source = function(
         elementwise(MirLaneOp::Max, false),
         (mixed.vector, mixed.wide_vector),
@@ -259,7 +259,7 @@ fn the_extrema_widen_both_lanes_then_pick_one() {
 
 #[test]
 fn a_checked_pair_stores_every_lane_under_the_element_type() {
-    let fixture = fixture(Primitive::Numerus, NumericWidth::U8);
+    let fixture = fixture(Primitive::Int, NumericWidth::U8);
     for op in [
         MirLaneOp::Add,
         MirLaneOp::Sub,
@@ -279,7 +279,7 @@ fn a_checked_pair_stores_every_lane_under_the_element_type() {
 
 #[test]
 fn an_unchecked_pair_carries_no_store_node() {
-    let fixture = fixture(Primitive::Numerus, NumericWidth::U8);
+    let fixture = fixture(Primitive::Int, NumericWidth::U8);
     let source = function(
         elementwise(MirLaneOp::Add, false),
         (fixture.vector, fixture.vector),

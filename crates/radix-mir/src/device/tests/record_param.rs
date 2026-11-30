@@ -51,9 +51,9 @@ fn run(
 ) -> Lowerability {
     let mut types = TypeTable::new();
     let f32_id = f32_ty(&mut types).semantic_id();
-    let wide = types.primitive(Primitive::Numerus);
-    let u32t = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
-    let vacuum = MirType::semantic(types.intern(Type::Primitive(Primitive::Vacuum)));
+    let wide = types.primitive(Primitive::Int);
+    let u32t = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U32));
+    let vacuum = MirType::semantic(types.intern(Type::Primitive(Primitive::Void)));
     let mut interner = Interner::new();
     let inner_sym = interner.intern("inner");
     let x_sym = interner.intern("x");
@@ -64,7 +64,7 @@ fn run(
     let flat = types.record([(x_sym, f32_id), (y_sym, wide)]);
     let bool_leaf = types.record([
         (x_sym, f32_id),
-        (flag_sym, types.primitive(Primitive::Bivalens)),
+        (flag_sym, types.primitive(Primitive::Bool)),
     ]);
     let param_ty = MirType::semantic(match shape {
         Shape::Nested => outer,

@@ -20,7 +20,7 @@ use radix_types::{IndexExpr, Primitive, Type, TypeTable};
 
 fn bounded_bytes(types: &mut TypeTable, capacity: IndexExpr) -> radix_types::TypeId {
     let capacity = types.intern_index(capacity);
-    types.intern(Type::BoundedOcteti { capacity })
+    types.intern(Type::BoundedBytes { capacity })
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn bounded_bytes_with_non_literal_capacity_stays_opaque() {
 #[test]
 fn unbounded_bytes_primitive_stays_opaque() {
     let types = TypeTable::new();
-    let bytes = types.primitive(Primitive::Octeti);
+    let bytes = types.primitive(Primitive::Bytes);
     let table = MirLayoutTable::from_types(&types);
 
     let layout = table
@@ -77,7 +77,7 @@ fn unbounded_bytes_primitive_stays_opaque() {
 #[test]
 fn applied_generic_struct_uses_physical_aggregate_carrier() {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let base = types.intern(Type::Struct(radix_types::DefId(500)));
     let applied = types.intern(Type::Applied(
         base,
@@ -132,24 +132,24 @@ enum Bucket {
 fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
     match ty {
         Type::Primitive(
-            Primitive::Bivalens
-            | Primitive::Numerus
-            | Primitive::Fractus
-            | Primitive::Vacuum
-            | Primitive::Numquam,
+            Primitive::Bool
+            | Primitive::Int
+            | Primitive::Float
+            | Primitive::Void
+            | Primitive::Never,
         ) => Bucket::Physical,
         Type::Primitive(
             Primitive::Ascii
-            | Primitive::Littera
-            | Primitive::Textus
-            | Primitive::Nihil
-            | Primitive::Ignotum
-            | Primitive::Octeti
+            | Primitive::Char
+            | Primitive::String
+            | Primitive::None
+            | Primitive::Unknown
+            | Primitive::Bytes
             | Primitive::Regex
             | Primitive::Match
             | Primitive::Json
-            | Primitive::Valor
-            | Primitive::Instans,
+            | Primitive::Value
+            | Primitive::Instant,
         ) => Bucket::OpaqueHandle,
         Type::SizedNumeric(_, _)
         | Type::ModularWord(_)
@@ -161,7 +161,7 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
         // MLC-4: `sparsa` with a scalar element and resolvable figura rank
         // resolves a sparse-marker `DeviceView` row.
         Type::Tensor(_, _)
-        | Type::Sparsa(_, _)
+        | Type::Sparse(_, _)
         | Type::Vector(_, _)
         | Type::Matrix(_, _)
         | Type::Atomic(_) => Bucket::Physical,
@@ -172,7 +172,7 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
         },
         // MLC-3: the bounded families with literal capacities are physical
         // aggregates (row-of-T / byte-storage + length member).
-        Type::BoundedArray { .. } | Type::BoundedTextus { .. } | Type::BoundedAscii { .. } => {
+        Type::BoundedArray { .. } | Type::BoundedString { .. } | Type::BoundedAscii { .. } => {
             Bucket::Physical
         }
         Type::Array(_)
@@ -197,11 +197,11 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
         Type::PolicyFloat(_, _) | Type::RangedFloat { .. } => {
             panic!("float policy cells are pinned separately, not census rows")
         }
-        Type::BoundedOcteti { .. }
-        | Type::Intervallum(..)
-        | Type::SizedInstans(_)
-        | Type::Promissum(_)
-        | Type::PromissumFailable(_, _)
+        Type::BoundedBytes { .. }
+        | Type::Range(..)
+        | Type::SizedInstant(_)
+        | Type::Promise(_)
+        | Type::PromiseFailable(_, _)
         | Type::Cursor(_)
         | Type::AsyncCursor(_, _)
         | Type::Queue(_)
@@ -219,9 +219,9 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
 /// variants + 38 other variants; `Alias` excluded). Nested ids are interned
 /// into `types` so the rows are resolvable.
 fn census_rows(types: &mut TypeTable) -> Vec<Type> {
-    let int64_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
-    let int32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let float64_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let int64_ty = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+    let int32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let float64_ty = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     let cap = types.intern_index(IndexExpr::Literal(8));
     let dynamic_cap = types.intern_index(IndexExpr::Unspecified);
     let interval_step = types.intern_index(IndexExpr::Literal(1));
@@ -234,15 +234,15 @@ fn census_rows(types: &mut TypeTable) -> Vec<Type> {
     // Physical (14): the five physical primitives, the sized/word numerics,
     // the device-class rows, and the physical aggregates.
     for prim in [
-        Primitive::Bivalens,
-        Primitive::Numerus,
-        Primitive::Fractus,
-        Primitive::Vacuum,
-        Primitive::Numquam,
+        Primitive::Bool,
+        Primitive::Int,
+        Primitive::Float,
+        Primitive::Void,
+        Primitive::Never,
     ] {
         rows.push(Type::Primitive(prim));
     }
-    rows.push(Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64));
+    rows.push(Type::SizedNumeric(Primitive::Int, NumericWidth::I64));
     rows.push(Type::ModularWord(NumericWidth::U32));
     rows.push(Type::SaturatingWord(NumericWidth::I16));
     // Need: a ranged cell lays out as its width.
@@ -274,11 +274,11 @@ fn census_rows(types: &mut TypeTable) -> Vec<Type> {
         element: float64_ty,
         capacity: cap,
     });
-    rows.push(Type::BoundedTextus { capacity: cap });
+    rows.push(Type::BoundedString { capacity: cap });
     rows.push(Type::BoundedAscii { capacity: cap });
     // MLC-4: the sparse seat is the scalar+literal-figura state; the
     // non-scalar / unresolvable-figura states stay opaque (MLC-6).
-    rows.push(Type::Sparsa(float64_ty, tensor_shape));
+    rows.push(Type::Sparse(float64_ty, tensor_shape));
     // Opaque aggregate (6).
     rows.push(Type::Array(float64_ty));
     rows.push(Type::Map(int64_ty, float64_ty));
@@ -294,25 +294,25 @@ fn census_rows(types: &mut TypeTable) -> Vec<Type> {
     // by design (MLC-6).
     for prim in [
         Primitive::Ascii,
-        Primitive::Textus,
-        Primitive::Nihil,
-        Primitive::Ignotum,
-        Primitive::Octeti,
+        Primitive::String,
+        Primitive::None,
+        Primitive::Unknown,
+        Primitive::Bytes,
         Primitive::Regex,
         Primitive::Match,
         Primitive::Json,
-        Primitive::Valor,
-        Primitive::Instans,
+        Primitive::Value,
+        Primitive::Instant,
     ] {
         rows.push(Type::Primitive(prim));
     }
-    rows.push(Type::BoundedOcteti {
+    rows.push(Type::BoundedBytes {
         capacity: dynamic_cap,
     });
-    rows.push(Type::Intervallum(float64_ty, interval_step));
-    rows.push(Type::SizedInstans(InstansPrecision::Millis));
-    rows.push(Type::Promissum(float64_ty));
-    rows.push(Type::PromissumFailable(float64_ty, int64_ty));
+    rows.push(Type::Range(float64_ty, interval_step));
+    rows.push(Type::SizedInstant(InstansPrecision::Millis));
+    rows.push(Type::Promise(float64_ty));
+    rows.push(Type::PromiseFailable(float64_ty, int64_ty));
     rows.push(Type::Cursor(float64_ty));
     rows.push(Type::AsyncCursor(float64_ty, int64_ty));
     rows.push(Type::Ref(SemanticMutability::Immutable, float64_ty));
@@ -336,7 +336,7 @@ fn census_rows(types: &mut TypeTable) -> Vec<Type> {
     rows.push(Type::Infer(InferVar(0)));
     rows.push(Type::InferUnion(InferVar(1)));
     rows.push(Type::MarkerHole {
-        family: MarkerFamily::Modulus,
+        family: MarkerFamily::Wrapping,
         var: InferVar(2),
     });
     rows.push(Type::Error);
@@ -440,7 +440,7 @@ fn pin_table_buckets_agree_with_the_resolver_on_nominal_rows() {
 #[test]
 fn alias_is_transparent_and_not_a_census_row() {
     let mut types = TypeTable::new();
-    let float64_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let float64_ty = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     let alias = Type::Alias(DefId(20), float64_ty);
 
     let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -462,7 +462,7 @@ fn alias_is_transparent_and_not_a_census_row() {
 #[test]
 fn layout_rows_carry_size_and_align_for_scalars_and_none_for_unsized() {
     let mut types = TypeTable::new();
-    let int64_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let int64_ty = types.sized_numeric(Primitive::Int, NumericWidth::I64);
     let octeti8 = bounded_bytes(&mut types, IndexExpr::Literal(8));
     let table = MirLayoutTable::from_types(&types);
 
@@ -588,8 +588,8 @@ fn resolve_outcome(table: &MirLayoutTable, ty: radix_types::TypeId) -> SizedNume
 fn every_sized_numeric_width_matches_its_sub_table_row() {
     for width in all_numeric_widths() {
         let mut types = TypeTable::new();
-        let number = types.sized_numeric(Primitive::Numerus, width);
-        let float = types.sized_numeric(Primitive::Fractus, width);
+        let number = types.sized_numeric(Primitive::Int, width);
+        let float = types.sized_numeric(Primitive::Float, width);
         let table = MirLayoutTable::from_types(&types);
         let (number_outcome, float_outcome) = width_sub_table(width);
         let number_marker = width.faber_marker();
@@ -620,8 +620,8 @@ fn every_sized_numeric_width_matches_its_sub_table_row() {
 #[test]
 fn unmapped_sized_numerics_error_loudly_with_the_width_named() {
     for (prim, width) in [
-        (Primitive::Numerus, NumericWidth::F32),
-        (Primitive::Fractus, NumericWidth::U32),
+        (Primitive::Int, NumericWidth::F32),
+        (Primitive::Float, NumericWidth::U32),
     ] {
         let mut types = TypeTable::new();
         let ty = types.sized_numeric(prim, width);
@@ -648,7 +648,7 @@ fn unmapped_sized_numerics_error_loudly_with_the_width_named() {
 #[test]
 fn bounded_array_resolves_physical_row_of_t_with_element_fact() {
     let mut types = TypeTable::new();
-    let number = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let number = types.sized_numeric(Primitive::Int, NumericWidth::I64);
     let cap = types.intern_index(IndexExpr::Literal(4));
     let array_ty = types.intern(Type::BoundedArray {
         element: number,
@@ -673,7 +673,7 @@ fn bounded_array_resolves_physical_row_of_t_with_element_fact() {
 #[test]
 fn bounded_array_with_non_scalar_element_keeps_physical_row_without_element_fact() {
     let mut types = TypeTable::new();
-    let number = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let number = types.sized_numeric(Primitive::Int, NumericWidth::I64);
     let cap = types.intern_index(IndexExpr::Literal(2));
     let row = types.intern(Type::Tuple(vec![number]));
     let array_ty = types.intern(Type::BoundedArray {
@@ -700,7 +700,7 @@ fn bounded_array_with_non_scalar_element_keeps_physical_row_without_element_fact
 fn bounded_ascii_and_text_resolve_physical_byte_aggregates_with_length_member() {
     let mut types = TypeTable::new();
     let cap = types.intern_index(IndexExpr::Literal(16));
-    let text_ty = types.intern(Type::BoundedTextus { capacity: cap });
+    let text_ty = types.intern(Type::BoundedString { capacity: cap });
     let ascii_ty = types.intern(Type::BoundedAscii { capacity: cap });
     let table = MirLayoutTable::from_types(&types);
 
@@ -779,11 +779,11 @@ fn pages_resolves_opaque_runtime_handle_aggregate() {
 #[test]
 fn sparsa_resolves_sparse_storage_device_view_row() {
     let mut types = TypeTable::new();
-    let float64_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let float64_ty = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     let dim3 = types.intern_index(IndexExpr::Literal(3));
     let dim4 = types.intern_index(IndexExpr::Literal(4));
     let figura = types.intern_index(IndexExpr::Tuple(vec![dim3, dim4]));
-    let sparsa_ty = types.intern(Type::Sparsa(float64_ty, figura));
+    let sparsa_ty = types.intern(Type::Sparse(float64_ty, figura));
     let table = MirLayoutTable::from_types(&types);
 
     let layout = table
@@ -809,13 +809,13 @@ fn sparsa_resolves_sparse_storage_device_view_row() {
 #[test]
 fn sparsa_with_non_scalar_element_or_unresolvable_figura_stays_opaque() {
     let mut types = TypeTable::new();
-    let float64_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let float64_ty = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     let tuple_ty = types.intern(Type::Tuple(vec![float64_ty]));
     let figura = types.intern_index(IndexExpr::Literal(1));
     let unresolved_figura = types.intern_index(IndexExpr::Unspecified);
     let rows = [
-        types.intern(Type::Sparsa(tuple_ty, figura)),
-        types.intern(Type::Sparsa(float64_ty, unresolved_figura)),
+        types.intern(Type::Sparse(tuple_ty, figura)),
+        types.intern(Type::Sparse(float64_ty, unresolved_figura)),
     ];
     let table = MirLayoutTable::from_types(&types);
 
@@ -834,14 +834,14 @@ fn sparsa_with_non_scalar_element_or_unresolvable_figura_stays_opaque() {
 #[test]
 fn bounded_families_with_non_literal_capacity_stay_opaque() {
     let mut types = TypeTable::new();
-    let number = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let number = types.sized_numeric(Primitive::Int, NumericWidth::I64);
     let dynamic_cap = types.intern_index(IndexExpr::Unspecified);
     let bounded = [
         types.intern(Type::BoundedArray {
             element: number,
             capacity: dynamic_cap,
         }),
-        types.intern(Type::BoundedTextus {
+        types.intern(Type::BoundedString {
             capacity: dynamic_cap,
         }),
         types.intern(Type::BoundedAscii {
@@ -868,7 +868,7 @@ fn bounded_families_with_non_literal_capacity_stay_opaque() {
 fn float_bf16_resolves_to_named_bf16_scalar_layout() {
     let mut types = TypeTable::new();
     let bf16 = types.intern(Type::SizedNumeric(
-        Primitive::Fractus,
+        Primitive::Float,
         radix_types::NumericWidth::BF16,
     ));
     let table = MirLayoutTable::from_types(&types);
@@ -925,7 +925,7 @@ fn policy_float_cells_share_the_bare_float_scalar_layout() {
 // alignment; unsupported width-3 lane types fail closed by name.
 
 fn vector_element_tensor(types: &mut TypeTable, width: u64) -> radix_types::TypeId {
-    let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let width_index = types.intern_index(IndexExpr::Literal(width));
     let vector_ty = types.intern(Type::Vector(f32_ty, width_index));
     let dim = types.intern_index(IndexExpr::Literal(8));
@@ -997,7 +997,7 @@ fn vector_element_tensor_width3_is_packed_and_admitted() {
 #[test]
 fn vector_element_tensor_width3_refuses_non_four_byte_lane_by_name() {
     let mut types = TypeTable::new();
-    let f64_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F64);
+    let f64_ty = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F64);
     let width = types.intern_index(IndexExpr::Literal(3));
     let vector_ty = types.intern(Type::Vector(f64_ty, width));
     let dim = types.intern_index(IndexExpr::Literal(8));
@@ -1019,7 +1019,7 @@ fn vector_element_tensor_width3_refuses_non_four_byte_lane_by_name() {
 #[test]
 fn scalar_element_tensor_layout_is_unchanged() {
     let mut types = TypeTable::new();
-    let f32_ty = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let f32_ty = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let dim = types.intern_index(IndexExpr::Literal(8));
     let shape = types.intern_index(IndexExpr::Tuple(vec![dim, dim]));
     let tensor = types.tensor_with_shape(f32_ty, shape);

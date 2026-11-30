@@ -159,7 +159,7 @@ impl TypeChecker<'_> {
                 let element = self.canonicalize_type(element);
                 self.types.complex(element)
             }
-            Type::Intervallum(element, step) => {
+            Type::Range(element, step) => {
                 let element = self.canonicalize_type(element);
                 let step = self.canonicalize_index(step);
                 self.types.intervallum_with_step(element, step)
@@ -178,11 +178,11 @@ impl TypeChecker<'_> {
                 let inner = self.canonicalize_type(inner);
                 self.types.set(inner)
             }
-            Type::Promissum(inner) => {
+            Type::Promise(inner) => {
                 let inner = self.canonicalize_type(inner);
                 self.types.promissum(inner)
             }
-            Type::PromissumFailable(success, alternate) => {
+            Type::PromiseFailable(success, alternate) => {
                 let success = self.canonicalize_type(success);
                 let alternate = self.canonicalize_type(alternate);
                 self.types.promissum_failable(success, alternate)
@@ -262,7 +262,7 @@ impl TypeChecker<'_> {
                 let shape = self.canonicalize_index(shape);
                 self.types.matrix_with_shape(elem, shape)
             }
-            Type::Sparsa(elem, shape) => {
+            Type::Sparse(elem, shape) => {
                 let elem = self.canonicalize_type(elem);
                 let shape = self.canonicalize_index(shape);
                 self.types.sparsa_with_shape(elem, shape)
@@ -271,11 +271,11 @@ impl TypeChecker<'_> {
                 let capacity = self.canonicalize_index(capacity);
                 self.types.bounded_ascii(capacity)
             }
-            Type::BoundedTextus { capacity } => {
+            Type::BoundedString { capacity } => {
                 let capacity = self.canonicalize_index(capacity);
                 self.types.bounded_textus(capacity)
             }
-            Type::BoundedOcteti { capacity } => {
+            Type::BoundedBytes { capacity } => {
                 let capacity = self.canonicalize_index(capacity);
                 self.types.bounded_octeti(capacity)
             }
@@ -312,8 +312,8 @@ impl TypeChecker<'_> {
                         radix_types::AppliedArg::Size(size) => {
                             radix_types::AppliedArg::Size(self.canonicalize_index(size))
                         }
-                        radix_types::AppliedArg::Via(policy) => {
-                            radix_types::AppliedArg::Via(policy)
+                        radix_types::AppliedArg::Policy(policy) => {
+                            radix_types::AppliedArg::Policy(policy)
                         }
                     })
                     .collect::<Vec<_>>();
@@ -487,8 +487,8 @@ impl TypeChecker<'_> {
             let peeled = self.resolve_inferred_type(ty);
             let issue = match self.types.get(peeled) {
                 Type::BoundedAscii { .. }
-                | Type::BoundedTextus { .. }
-                | Type::BoundedOcteti { .. }
+                | Type::BoundedString { .. }
+                | Type::BoundedBytes { .. }
                 | Type::Words { .. }
                 | Type::Pages { .. }
                 | Type::BoundedArray { .. } => "bounded_capacity_unsolved",
@@ -515,16 +515,16 @@ impl TypeChecker<'_> {
             | Type::BoundedStack { element: inner, .. }
             | Type::Atomic(inner)
             | Type::Complex(inner)
-            | Type::Intervallum(inner, _)
+            | Type::Range(inner, _)
             | Type::Set(inner)
-            | Type::Promissum(inner)
+            | Type::Promise(inner)
             | Type::Cursor(inner)
             | Type::Option(inner)
             | Type::Ref(_, inner) => self.type_has_unsolved_union_hole(*inner),
             Type::Map(key, value) | Type::Ledger(key, value) => {
                 self.type_has_unsolved_union_hole(*key) || self.type_has_unsolved_union_hole(*value)
             }
-            Type::PromissumFailable(success, alternate) => {
+            Type::PromiseFailable(success, alternate) => {
                 self.type_has_unsolved_union_hole(*success)
                     || self.type_has_unsolved_union_hole(*alternate)
             }
@@ -553,12 +553,14 @@ impl TypeChecker<'_> {
             Type::Tensor(elem, _)
             | Type::Vector(elem, _)
             | Type::Matrix(elem, _)
-            | Type::Sparsa(elem, _) => self.type_has_unsolved_union_hole(*elem),
+            | Type::Sparse(elem, _) => self.type_has_unsolved_union_hole(*elem),
             Type::Applied(base, args) => {
                 self.type_has_unsolved_union_hole(*base)
                     || args.iter().any(|arg| match arg {
                         radix_types::AppliedArg::Type(id) => self.type_has_unsolved_union_hole(*id),
-                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Via(_) => false,
+                        radix_types::AppliedArg::Size(_) | radix_types::AppliedArg::Policy(_) => {
+                            false
+                        }
                     })
             }
             _ => false,
@@ -576,7 +578,7 @@ impl TypeChecker<'_> {
                 members
                     .iter()
                     .filter(|member| {
-                        !matches!(self.types.get(**member), Type::Primitive(Primitive::Nihil))
+                        !matches!(self.types.get(**member), Type::Primitive(Primitive::None))
                     })
                     .count()
                     >= 2
@@ -699,9 +701,9 @@ impl TypeChecker<'_> {
             | Type::BoundedStack { element: inner, .. }
             | Type::Atomic(inner)
             | Type::Complex(inner)
-            | Type::Intervallum(inner, _)
+            | Type::Range(inner, _)
             | Type::Set(inner)
-            | Type::Promissum(inner)
+            | Type::Promise(inner)
             | Type::Cursor(inner)
             | Type::Option(inner)
             | Type::Ref(_, inner) => self.collect_hole_shape_warnings(inner, span),
@@ -709,7 +711,7 @@ impl TypeChecker<'_> {
                 self.collect_hole_shape_warnings(key, span);
                 self.collect_hole_shape_warnings(value, span);
             }
-            Type::PromissumFailable(success, alternate) => {
+            Type::PromiseFailable(success, alternate) => {
                 self.collect_hole_shape_warnings(success, span);
                 self.collect_hole_shape_warnings(alternate, span);
             }
@@ -744,7 +746,7 @@ impl TypeChecker<'_> {
             Type::Tensor(elem, _)
             | Type::Vector(elem, _)
             | Type::Matrix(elem, _)
-            | Type::Sparsa(elem, _) => self.collect_hole_shape_warnings(elem, span),
+            | Type::Sparse(elem, _) => self.collect_hole_shape_warnings(elem, span),
             Type::Applied(base, args) => {
                 self.collect_hole_shape_warnings(base, span);
                 for arg in args {

@@ -284,7 +284,7 @@ impl BinaryFloatLiteralSpelling<'_> {
         loop {
             match self.types.get(ty) {
                 Type::Alias(_, inner) => ty = *inner,
-                Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => return true,
+                Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => return true,
                 _ => return false,
             }
         }

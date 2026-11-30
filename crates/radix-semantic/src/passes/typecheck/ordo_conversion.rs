@@ -118,7 +118,7 @@ impl TypeChecker<'_> {
     fn is_plain_number(&self, ty: TypeId) -> bool {
         matches!(
             self.types.get(self.resolve_inferred_type(ty)),
-            Type::Primitive(Primitive::Numerus)
+            Type::Primitive(Primitive::Int)
         )
     }
 
@@ -127,7 +127,7 @@ impl TypeChecker<'_> {
     fn is_plain_text(&self, ty: TypeId) -> bool {
         matches!(
             self.types.get(self.resolve_inferred_type(ty)),
-            Type::Primitive(Primitive::Textus)
+            Type::Primitive(Primitive::String)
         )
     }
 

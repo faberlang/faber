@@ -18,7 +18,7 @@ use radix_types::{IndexExpr, Primitive, Type, TypeTable};
 /// parameter slot is resource-visible).
 fn i64_param_const_copy_function(types: &mut TypeTable) -> MirFunction {
     let i64 = i64_ty(types);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let span = test_span();
     MirFunction {
         id: MirFunctionId(0),
@@ -109,7 +109,7 @@ fn i64_output_projection_const_store_function(types: &mut TypeTable) -> MirFunct
     // emitters write through `output[i] = <result>`.
     let len = types.intern_index(IndexExpr::Literal(4));
     let out_ty = MirType::semantic(types.intern(Type::Tensor(i64.semantic_id(), len)));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let span = test_span();
     MirFunction {
         id: MirFunctionId(0),
@@ -224,7 +224,7 @@ fn dead_i64_const_copy_output_projection_fails_target_entry_gate() {
 fn i64_projected_store_into_dead_array_function(types: &mut TypeTable) -> MirFunction {
     let list = shape_lista_ty(types);
     let i64 = i64_ty(types);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let span = test_span();
     MirFunction {
         id: MirFunctionId(0),
@@ -444,7 +444,7 @@ fn dead_i64_place_copy_not_admitted_target_entry_gate() {
 /// declaration keeps the layout diagnostic.
 fn dead_i64_const_copy_read_by_switch_terminator_function(types: &mut TypeTable) -> MirFunction {
     let i64 = i64_ty(types);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let span = test_span();
     MirFunction {
         id: MirFunctionId(0),

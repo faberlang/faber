@@ -443,7 +443,7 @@ fn simple_launch_plan_has_no_builtin_references() {
 #[test]
 fn scalar_kernel_launch_plan_carries_runtime_extent() {
     let mut types = TypeTable::new();
-    let _extent_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let _extent_ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     let ty = f32_type(&mut types);
     let validation = validation_with_device_tensor_layouts(&types);
     let function = kernel_function(ty);
@@ -1207,7 +1207,7 @@ fn tensor_placement_rejects_implicit_host_to_device_movement() {
     let mut types = TypeTable::new();
     let (tensor_ty, _) = rank1_tf32_type(&mut types);
     let index_ty = u32_type(&mut types);
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let function = indexed_kernel_function(tensor_ty, index_ty, vacuum_ty);
     let validation = MirValidationContext::new(&types);
 
@@ -1222,7 +1222,7 @@ fn gpu_builtin_indexed_tensor_view_kernel_abi_records_global_invocation_input() 
     let mut types = TypeTable::new();
     let (tensor_ty, element_ty) = rank1_tf32_type(&mut types);
     let index_ty = u32_type(&mut types);
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let function = indexed_kernel_function(tensor_ty, index_ty, vacuum_ty);
     let validation = validation_with_device_tensor_layouts(&types);
     let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation).expect("kernel signature");
@@ -1255,7 +1255,7 @@ fn gpu_builtin_kernel_reflection_records_global_invocation_input() {
     let mut types = TypeTable::new();
     let (tensor_ty, _) = rank1_tf32_type(&mut types);
     let index_ty = u32_type(&mut types);
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let function = indexed_kernel_function(tensor_ty, index_ty, vacuum_ty);
     let validation = validation_with_device_tensor_layouts(&types);
     let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation).expect("kernel signature");
@@ -1324,7 +1324,7 @@ fn gpu_builtin_indexed_kernel_parameter_spelling_is_reflection_only() {
     let mut types = TypeTable::new();
     let (tensor_ty, _) = rank1_tf32_type(&mut types);
     let index_ty = u32_type(&mut types);
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let mut function = indexed_kernel_function(tensor_ty, index_ty, vacuum_ty);
     let mut interner = Interner::new();
     function.params[2].name = Some(interner.intern("workgroup_id_y"));
@@ -1347,7 +1347,7 @@ fn gpu_builtin_signature_records_called_and_header_builtins() {
     let mut types = TypeTable::new();
     let (tensor_ty, _) = rank1_tf32_type(&mut types);
     let index_ty = u32_type(&mut types);
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let mut function = indexed_kernel_function(tensor_ty, index_ty, vacuum_ty);
     function.blocks[0].statements = vec![
         gpu_builtin_statement(MirKernelBuiltin::WorkgroupIdY, index_ty),
@@ -1374,7 +1374,7 @@ fn gpu_builtin_launch_plan_projects_called_builtins_from_signature() {
     let mut types = TypeTable::new();
     let (tensor_ty, _) = rank1_tf32_type(&mut types);
     let index_ty = u32_type(&mut types);
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let mut function = indexed_kernel_function(tensor_ty, index_ty, vacuum_ty);
     function.blocks[0].statements = vec![
         gpu_builtin_statement(MirKernelBuiltin::WorkgroupIdY, index_ty),
@@ -1409,7 +1409,7 @@ fn gpu_builtin_signature_preserves_source_names() {
     let mut types = TypeTable::new();
     let (tensor_ty, _) = rank1_tf32_type(&mut types);
     let index_ty = u32_type(&mut types);
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let mut function = indexed_kernel_function(tensor_ty, index_ty, vacuum_ty);
     function.params[1].mode = MirParamMode::MutRef;
     function.params[2].mode = MirParamMode::Lane;
@@ -1435,7 +1435,7 @@ fn gpu_builtin_reflection_and_launch_preserves_source_names() {
     let mut types = TypeTable::new();
     let (tensor_ty, _) = rank1_tf32_type(&mut types);
     let index_ty = u32_type(&mut types);
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let mut function = indexed_kernel_function(tensor_ty, index_ty, vacuum_ty);
     function.params[1].mode = MirParamMode::MutRef;
     function.params[2].mode = MirParamMode::Lane;
@@ -1468,7 +1468,7 @@ fn gpu_builtin_indexed_kernel_rejects_duplicate_lane_parameters() {
     let mut types = TypeTable::new();
     let (tensor_ty, _) = rank1_tf32_type(&mut types);
     let index_ty = u32_type(&mut types);
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let mut function = indexed_kernel_function(tensor_ty, index_ty, vacuum_ty);
     function.params[2].mode = MirParamMode::Lane;
     function.params.push(MirParam {
@@ -1492,7 +1492,7 @@ fn gpu_builtin_indexed_kernel_keeps_global_invocation_x_for_ordinary_index_names
     let mut types = TypeTable::new();
     let (tensor_ty, _) = rank1_tf32_type(&mut types);
     let index_ty = u32_type(&mut types);
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let mut function = indexed_kernel_function(tensor_ty, index_ty, vacuum_ty);
     let mut interner = Interner::new();
     function.params[2].name = Some(interner.intern("id"));
@@ -1635,7 +1635,7 @@ fn multi_input_signature_records_extra_input_facts() {
     let mut types = TypeTable::new();
     let (tensor_ty, element_ty) = rank1_tf32_type(&mut types);
     let index_ty = u32_type(&mut types);
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let function = multi_input_indexed_kernel_function(tensor_ty, index_ty, vacuum_ty);
     let validation = validation_with_device_tensor_layouts(&types);
     let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation).expect("kernel signature");
@@ -1674,7 +1674,7 @@ fn multi_input_reflection_records_three_resources() {
     let mut types = TypeTable::new();
     let (tensor_ty, _element_ty) = rank1_tf32_type(&mut types);
     let index_ty = u32_type(&mut types);
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let function = multi_input_indexed_kernel_function(tensor_ty, index_ty, vacuum_ty);
     let validation = validation_with_device_tensor_layouts(&types);
     let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation).expect("kernel signature");
@@ -1736,7 +1736,7 @@ fn indexed_tensor_view_kernel_abi_binds_and_reflects_scalar_resources() {
     let alias = MirType::semantic(types.intern(Type::Alias(DefId(100), default_fractus.semantic_id())));
     let alias_chain = MirType::semantic(types.intern(Type::Alias(DefId(101), alias.semantic_id())));
     let index_ty = u32_type(&mut types);
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let mut function = multi_input_indexed_kernel_function(tensor_ty, index_ty, vacuum_ty);
     let mut interner = Interner::new();
     // Runtime-varying epsilon remains a parameter, rather than a literal or
@@ -1790,7 +1790,7 @@ fn multi_input_return_buffer_kernel_binds_scalar_resources_without_tensor_count_
     let (tensor_ty, _) = rank1_tf32_type(&mut types);
     let scalar_ty = f32_type(&mut types);
     let index_ty = u32_type(&mut types);
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let mut function = multi_input_indexed_kernel_function(tensor_ty, index_ty, vacuum_ty);
     function.params.pop();
     function.params[1].ty = scalar_ty;
@@ -1835,7 +1835,7 @@ fn kernel_abi_rejects_default_float_layout() {
 #[test]
 fn kernel_abi_reflects_explicit_f64_scalar_cells() {
     let mut types = TypeTable::new();
-    let scalar = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let scalar = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     let alias = types.intern(Type::Alias(DefId(100), scalar));
     let alias_chain = types.intern(Type::Alias(DefId(101), alias));
     let validation = validation_with_device_tensor_layouts(&types);
@@ -1920,9 +1920,9 @@ fn kernel_abi_admits_64_bit_integer_device_view_elements() {
     // Kernel-wide types ruling 2026-10-28: i64 and u64 are kernel values.
     for width in [NumericWidth::I64, NumericWidth::U64] {
         let mut types = TypeTable::new();
-        let tensor_ty = rank1_tensor_type(&mut types, Primitive::Numerus, width);
+        let tensor_ty = rank1_tensor_type(&mut types, Primitive::Int, width);
         let index_ty = u32_type(&mut types);
-        let return_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+        let return_ty = MirType::semantic(types.primitive(Primitive::Void));
         let validation = validation_with_device_tensor_layouts(&types);
         let function = indexed_kernel_function(tensor_ty, index_ty, return_ty);
         MirKernelSignature::storage_buffer_kernel(&function, &validation)
@@ -1933,9 +1933,9 @@ fn kernel_abi_admits_64_bit_integer_device_view_elements() {
 #[test]
 fn kernel_abi_admits_signed_byte_device_view_elements() {
     let mut types = TypeTable::new();
-    let tensor_ty = rank1_tensor_type(&mut types, Primitive::Numerus, NumericWidth::I8);
+    let tensor_ty = rank1_tensor_type(&mut types, Primitive::Int, NumericWidth::I8);
     let index_ty = u32_type(&mut types);
-    let return_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let return_ty = MirType::semantic(types.primitive(Primitive::Void));
     let validation = validation_with_device_tensor_layouts(&types);
     let function = indexed_kernel_function(tensor_ty, index_ty, return_ty);
     let signature = MirKernelSignature::storage_buffer_kernel(&function, &validation)
@@ -1959,13 +1959,13 @@ fn kernel_abi_admits_signed_byte_device_view_elements() {
 #[test]
 fn kernel_abi_rejects_unsupported_scalar_device_view_elements() {
     // f16 is admitted kernel-wide (03147db70e); i16 stays outside the ABI.
-    let (primitive, width, element, expected) = (Primitive::Numerus, NumericWidth::I16, MirScalarLayout::I16, "i16");
+    let (primitive, width, element, expected) = (Primitive::Int, NumericWidth::I16, MirScalarLayout::I16, "i16");
     let mut types = TypeTable::new();
     let tensor_ty = rank1_tensor_type(&mut types, primitive, width);
     let alias = MirType::semantic(types.intern(Type::Alias(DefId(100), tensor_ty.semantic_id())));
     let alias_chain = MirType::semantic(types.intern(Type::Alias(DefId(101), alias.semantic_id())));
     let index_ty = u32_type(&mut types);
-    let return_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let return_ty = MirType::semantic(types.primitive(Primitive::Void));
     let validation = validation_with_device_tensor_layouts(&types);
     for tensor_ty in [tensor_ty, alias, alias_chain] {
         assert_eq!(
@@ -1990,11 +1990,11 @@ fn kernel_abi_reflects_f64_device_view_elements() {
     // Shared transport admission is not backend capability: native f64 cells
     // retain eight bytes, and unsupported targets must refuse them separately.
     let mut types = TypeTable::new();
-    let tensor_ty = rank1_tensor_type(&mut types, Primitive::Fractus, NumericWidth::F64);
+    let tensor_ty = rank1_tensor_type(&mut types, Primitive::Float, NumericWidth::F64);
     let alias = MirType::semantic(types.intern(Type::Alias(DefId(100), tensor_ty.semantic_id())));
     let alias_chain = MirType::semantic(types.intern(Type::Alias(DefId(101), alias.semantic_id())));
     let index_ty = u32_type(&mut types);
-    let return_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let return_ty = MirType::semantic(types.primitive(Primitive::Void));
     let validation = validation_with_device_tensor_layouts(&types);
     for tensor_ty in [tensor_ty, alias, alias_chain] {
         let function = indexed_kernel_function(tensor_ty, index_ty, return_ty);
@@ -2020,8 +2020,8 @@ fn kernel_abi_reflects_f64_device_view_elements() {
 #[test]
 fn kernel_abi_runtime_classifies_selected_helper_families() {
     let types = TypeTable::new();
-    let text_ty = MirType::semantic(types.primitive(Primitive::Textus));
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let text_ty = MirType::semantic(types.primitive(Primitive::String));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     let diagnostic = MirRuntimeCall {
         intrinsic: MirIntrinsic::Diagnostic(crate::mir::MirDiagnosticKind::Nota),
         args: vec![MirOperand::Constant(crate::mir::MirConstant::String(

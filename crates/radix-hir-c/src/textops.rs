@@ -196,7 +196,7 @@ impl Emitter<'_> {
             MirCollectionOp::Index
                 if count == 2 && texts(0, &operands[..1]) && index(&operands[1]) =>
             {
-                if entry.return_kind == IntrinsicReturnKind::OptionTextus {
+                if entry.return_kind == IntrinsicReturnKind::OptionString {
                     let effect = operands.iter().any(|operand| operand.effect);
                     let mut operands = operands;
                     let prelude = self.sequence(&mut operands)?;

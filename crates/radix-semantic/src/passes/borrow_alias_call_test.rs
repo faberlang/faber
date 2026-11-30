@@ -511,11 +511,8 @@ fn imported_mutator_interface() -> crate::file_interface::FileInterface {
 
     // Locally, `mut list<int> a` lowers the marker into the parameter type
     // (`Type::Ref(Mut, …)`); an imported snapshot carries the same shape.
-    let list_int = || {
-        InterfaceTypeSnapshot::Array(Box::new(InterfaceTypeSnapshot::Primitive(
-            Primitive::Numerus,
-        )))
-    };
+    let list_int =
+        || InterfaceTypeSnapshot::Array(Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)));
     let mut_list_int =
         || InterfaceTypeSnapshot::Ref(SemanticMutability::Mutable, Box::new(list_int()));
     let read = InterfaceMethodExport {
@@ -539,7 +536,7 @@ fn imported_mutator_interface() -> crate::file_interface::FileInterface {
                     axis: false,
                 },
             ],
-            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Vacuum)),
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
             err: None,
             is_async: false,
             is_generator: false,

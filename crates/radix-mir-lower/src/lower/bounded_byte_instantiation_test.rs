@@ -60,7 +60,7 @@ fn specialized_byte_index_keeps_generic_result_and_validates() {
     assert_eq!(conversion.flavor, MirConversionFlavor::Runtime);
     assert!(matches!(
         types.get(conversion.source_ty.semantic_id()),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8)
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U8)
     ));
     assert!(
         matches!(&call.args[0], MirOperand::Place(place) if matches!(place.projections[0], MirProjection::ProvenIndex(_)))
@@ -83,7 +83,7 @@ fn non_byte_specialization_leaves_mir_identical() {
     let mut types = TypeTable::new();
     let (mut function, name) = fixture(&mut types);
     let original = function.clone();
-    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let integer = MirType::semantic(types.primitive(Primitive::Int));
     preserve_index_results(&types, &mut function, &MirGenericBindings::from_iter([(name, integer)]))
         .expect("integer instantiation needs no repair");
     assert_eq!(function, original, "no extra operation on non-byte generic paths");
@@ -97,7 +97,7 @@ fn concrete_byte_index_still_yields_unsigned_byte() {
     ensure_byte_index_type(&mut types);
     let capacity = types.intern_index(IndexExpr::Literal(3));
     function.params[0].ty = MirType::semantic(types.bounded_octeti(capacity));
-    function.return_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U8));
+    function.return_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U8));
     let original = function.clone();
     preserve_index_results(&types, &mut function, &MirGenericBindings::from_iter([(name, byte)]))
         .expect("concrete index needs no repair even inside a generic function");

@@ -157,7 +157,7 @@ fn extract_file_interface_round_trips_public_commune_fields() {
         export.shared_fields,
         vec![InterfaceStructField {
             name: "message".to_owned(),
-            ty: InterfaceTypeSnapshot::Primitive(Primitive::Textus),
+            ty: InterfaceTypeSnapshot::Primitive(Primitive::String),
             optional: false,
             required: true,
             default: None,
@@ -349,7 +349,7 @@ fn typed_kernel_twin_export_materializes_as_interface_callable() {
     assert_eq!(param_names, vec!["M", "K"]);
     let expected = InterfaceTypeSnapshot::Tensor(
         Box::new(InterfaceTypeSnapshot::SizedNumeric(
-            Primitive::Fractus,
+            Primitive::Float,
             radix_module::semantic::NumericWidth::F32,
         )),
         radix_module::file_interface::InterfaceIndexSnapshot::Tuple(vec![

@@ -18,7 +18,7 @@ fn view_methods_exclude_materialization_and_detect_byte_lists() {
     let b16 = types.intern(Type::Bits(BitsWidth::B16));
     let byte_array = types.intern(Type::Array(b8));
     let u16_array = types.intern(Type::Array(b16));
-    let octeti = types.intern(Type::Primitive(Primitive::Octeti));
+    let octeti = types.intern(Type::Primitive(Primitive::Bytes));
 
     assert!(is_byte_list(&types, byte_array));
     assert!(is_byte_list(&types, octeti));

@@ -531,7 +531,7 @@ fn is_tensor_typed(types: &TypeTable, ty: TypeId) -> bool {
 /// Whether the receiver's type is a foreign value (`ignotum`): a method called
 /// on it is a host effect with no Faber body to look through.
 fn is_foreign_callee(ty: Option<TypeId>, types: &TypeTable) -> bool {
-    ty.is_some_and(|ty| matches!(types.get(ty), Type::Primitive(Primitive::Ignotum)))
+    ty.is_some_and(|ty| matches!(types.get(ty), Type::Primitive(Primitive::Unknown)))
 }
 
 /// A receiver typed by a contract or a type parameter: which body a call

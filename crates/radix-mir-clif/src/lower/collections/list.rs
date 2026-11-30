@@ -191,7 +191,7 @@ impl FunctionLower<'_, '_> {
         if let Type::BoundedArray { capacity, .. }
         | Type::BoundedQueue { capacity, .. }
         | Type::BoundedStack { capacity, .. }
-        | Type::BoundedOcteti { capacity } = resolve(
+        | Type::BoundedBytes { capacity } = resolve(
             self.state.input.types,
             self.operand_type(receiver)?.semantic_id(),
         ) {
@@ -269,7 +269,7 @@ impl FunctionLower<'_, '_> {
             Rep::Int
                 if matches!(
                     resolve(self.state.input.types, element.semantic_id()),
-                    Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                    Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
                 ) =>
             {
                 let total = self.call_runtime(&abi::LIST_SUM_U64, &[handle])?;
@@ -285,7 +285,7 @@ impl FunctionLower<'_, '_> {
             Rep::Int if wide_destination => {
                 let unsigned = matches!(
                     resolve(self.state.input.types, element.semantic_id()),
-                    Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                    Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
                         | Type::ModularWord(NumericWidth::U64)
                         | Type::SaturatingWord(NumericWidth::U64)
                 );

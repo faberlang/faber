@@ -377,21 +377,21 @@ fn type_kind(types: &TypeTable, ty: MirType) -> &Type {
 fn is_text(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::Primitive(Primitive::Textus) | Type::BoundedTextus { .. }
+        Type::Primitive(Primitive::String) | Type::BoundedString { .. }
     )
 }
 
 fn is_number(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _)
+        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
     )
 }
 
 fn is_bytes(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. }
+        Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. }
     )
 }
 
@@ -400,7 +400,7 @@ fn is_regex(ty: &Type) -> bool {
 }
 
 fn is_value(ty: &Type) -> bool {
-    matches!(ty, Type::Primitive(Primitive::Valor))
+    matches!(ty, Type::Primitive(Primitive::Value))
 }
 
 fn is_json(ty: &Type) -> bool {
@@ -429,8 +429,8 @@ fn is_vector(ty: &Type) -> bool {
 fn is_numeric_scalar(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-            | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+        Type::Primitive(Primitive::Int | Primitive::Float)
+            | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
     )
 }
 

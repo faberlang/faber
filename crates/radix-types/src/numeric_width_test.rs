@@ -23,7 +23,7 @@ fn standalone_width_type_maps_integer_markers() {
     ] {
         assert_eq!(
             standalone_width_type(marker),
-            Some((Primitive::Numerus, width)),
+            Some((Primitive::Int, width)),
             "marker {marker:?} should map to numerus<{width:?}>"
         );
     }
@@ -39,7 +39,7 @@ fn standalone_width_type_maps_float_markers() {
     ] {
         assert_eq!(
             standalone_width_type(marker),
-            Some((Primitive::Fractus, width)),
+            Some((Primitive::Float, width)),
             "marker {marker:?} should map to fractus<{width:?}>"
         );
     }
@@ -127,7 +127,7 @@ fn parses_signed_and_unsigned_integer_widths() {
         ("u64", NumericWidth::U64),
     ] {
         assert_eq!(
-            NumericWidth::from_marker(marker, Primitive::Numerus).ok(),
+            NumericWidth::from_marker(marker, Primitive::Int).ok(),
             Some(expected),
             "marker {marker:?} should parse to {expected:?}"
         );
@@ -137,19 +137,19 @@ fn parses_signed_and_unsigned_integer_widths() {
 #[test]
 fn rejects_float_markers_on_integer() {
     assert_eq!(
-        NumericWidth::from_marker("f32", Primitive::Numerus),
-        Err(WidthError::FloatOnNumerus)
+        NumericWidth::from_marker("f32", Primitive::Int),
+        Err(WidthError::FloatOnInt)
     );
     assert_eq!(
-        NumericWidth::from_marker("bf16", Primitive::Numerus),
-        Err(WidthError::FloatOnNumerus)
+        NumericWidth::from_marker("bf16", Primitive::Int),
+        Err(WidthError::FloatOnInt)
     );
 }
 
 #[test]
 fn from_marker_admits_bf16_on_float() {
     assert_eq!(
-        NumericWidth::from_marker("bf16", Primitive::Fractus),
+        NumericWidth::from_marker("bf16", Primitive::Float),
         Ok(NumericWidth::BF16)
     );
     assert!(NumericWidth::BF16.is_float());
@@ -189,7 +189,7 @@ fn prefix_closure_law_bf16_never_decomposes() {
     // `bf16` is a whole width marker, admitted by name in `from_marker`.
     assert_eq!(
         standalone_width_type("bf16"),
-        Some((Primitive::Fractus, NumericWidth::BF16))
+        Some((Primitive::Float, NumericWidth::BF16))
     );
     // The sugar grammar strips a prefix char, so `b` + `f16` would shadow the
     // whole marker if `b` ever joined the prefix set. It must never do so:
@@ -228,27 +228,27 @@ fn widening_lattice_allows_i32_to_i64() {
 #[test]
 fn bare_integer_equals_i64_sized_form() {
     let mut types = TypeTable::new();
-    let bare = types.primitive(Primitive::Numerus);
-    let sized = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let bare = types.primitive(Primitive::Int);
+    let sized = types.sized_numeric(Primitive::Int, NumericWidth::I64);
     assert!(types.equals(bare, sized));
 }
 
 #[test]
 fn tensor_element_rejects_text() {
     let mut types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
+    let textus = types.primitive(Primitive::String);
     assert!(!super::is_tensor_element_type(&types, textus));
-    let fractus = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let fractus = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     assert!(super::is_tensor_element_type(&types, fractus));
 }
 
 #[test]
 fn tensor_element_conversion_allows_sized_widen_and_narrow() {
     let mut types = TypeTable::new();
-    let i32 = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let f64 = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let i32 = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let i64 = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let f64 = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     assert!(super::tensor_element_conversio_allowed(&types, i32, i64));
     assert!(super::tensor_element_conversio_allowed(&types, i64, i32));
     assert!(super::tensor_element_conversio_allowed(&types, f32, f64));
@@ -259,10 +259,10 @@ fn tensor_element_conversion_allows_sized_widen_and_narrow() {
 #[test]
 fn tensor_element_conversion_rejects_cross_family_sized_pair() {
     let mut types = TypeTable::new();
-    let i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
-    let u8 = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
-    let i32 = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let i64 = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+    let u8 = types.sized_numeric(Primitive::Int, NumericWidth::U8);
+    let i32 = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let f32 = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     assert!(!super::tensor_element_conversio_allowed(&types, i64, u8));
     assert!(!super::tensor_element_conversio_allowed(&types, i32, f32));
 }
@@ -490,7 +490,7 @@ fn implicit_widening_never_crosses_integer_into_float() {
 #[test]
 fn policy_words_never_implicitly_assign_across_their_family() {
     let mut types = TypeTable::new();
-    let plain = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
+    let plain = types.sized_numeric(Primitive::Int, NumericWidth::U32);
     let modular = types.intern(crate::Type::ModularWord(NumericWidth::U32));
     let saturating = types.intern(crate::Type::SaturatingWord(NumericWidth::U32));
     assert!(types.is_assignable(modular, modular));
@@ -512,10 +512,10 @@ fn conversion_widening_keeps_signed_into_f64_but_not_u64() {
 #[test]
 fn i64_to_f64_is_not_assignable_but_tensor_element_conversion_allows_it() {
     let mut types = TypeTable::new();
-    let i64 = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
-    let f64 = types.sized_numeric(Primitive::Fractus, NumericWidth::F64);
-    let bare_int = types.primitive(Primitive::Numerus);
-    let bare_float = types.primitive(Primitive::Fractus);
+    let i64 = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+    let f64 = types.sized_numeric(Primitive::Float, NumericWidth::F64);
+    let bare_int = types.primitive(Primitive::Int);
+    let bare_float = types.primitive(Primitive::Float);
     assert!(!types.is_assignable(i64, f64));
     assert!(!types.is_assignable(bare_int, bare_float));
     assert!(!types.is_assignable(bare_int, f64));
@@ -761,7 +761,7 @@ mod ranged_int {
         let trapping = types.ranged_int(IntPolicy::Trapping, NumericWidth::U8, lo, hi);
         assert_eq!(
             trapping,
-            types.sized_numeric(Primitive::Numerus, NumericWidth::U8)
+            types.sized_numeric(Primitive::Int, NumericWidth::U8)
         );
         let saturating = types.ranged_int(IntPolicy::Saturating, NumericWidth::U8, lo, hi);
         assert_eq!(
@@ -873,7 +873,7 @@ mod ranged_list {
     #[test]
     fn the_sugar_forms_keep_one_identity() {
         let mut types = TypeTable::new();
-        let int = types.primitive(Primitive::Numerus);
+        let int = types.primitive(Primitive::Int);
         // `list<T>` is `0…∞`; `list<T, size N>` is `0…N`.
         assert_eq!(types.ranged_array(int, 0, None), types.array(int));
         let capacity = types.intern_index(crate::IndexExpr::Literal(6));
@@ -887,7 +887,7 @@ mod ranged_list {
     #[test]
     fn a_range_with_a_floor_is_its_own_interned_type() {
         let mut types = TypeTable::new();
-        let int = types.primitive(Primitive::Numerus);
+        let int = types.primitive(Primitive::Int);
         let a = types.ranged_array(int, 1, None);
         let b = types.ranged_array(int, 1, None);
         let c = types.ranged_array(int, 2, None);
@@ -945,10 +945,7 @@ fn every_bounded_integer_width_reports_its_marker_bounds_and_signedness() {
     ];
 
     for (marker, width, min, max, unsigned_max) in cases {
-        assert_eq!(
-            NumericWidth::from_marker(marker, Primitive::Numerus),
-            Ok(width)
-        );
+        assert_eq!(NumericWidth::from_marker(marker, Primitive::Int), Ok(width));
         assert_eq!(width.faber_marker(), marker);
         assert_eq!(width.rust_type(), marker);
         assert_eq!(width.integer_range(), Some((min, max)), "{marker}");
@@ -1033,12 +1030,12 @@ fn float_and_decimal_width_metadata_is_not_an_integer_range() {
 
     for (marker, width) in [("f16", F16), ("bf16", BF16), ("f32", F32), ("f64", F64)] {
         assert_eq!(
-            NumericWidth::from_marker(marker, Primitive::Fractus),
+            NumericWidth::from_marker(marker, Primitive::Float),
             Ok(width)
         );
         assert_eq!(
-            NumericWidth::from_marker(marker, Primitive::Numerus),
-            Err(WidthError::FloatOnNumerus)
+            NumericWidth::from_marker(marker, Primitive::Int),
+            Err(WidthError::FloatOnInt)
         );
         assert_eq!(width.faber_marker(), marker);
         assert_eq!(width.rust_type(), marker);
@@ -1051,12 +1048,9 @@ fn float_and_decimal_width_metadata_is_not_an_integer_range() {
         assert_eq!(width.decimal_scale(), None, "{marker}");
     }
 
+    assert_eq!(NumericWidth::from_marker("d64", Primitive::Int), Ok(D64));
     assert_eq!(
-        NumericWidth::from_marker("d64", Primitive::Numerus),
-        Ok(D64)
-    );
-    assert_eq!(
-        NumericWidth::from_marker("d64", Primitive::Fractus),
+        NumericWidth::from_marker("d64", Primitive::Float),
         Err(WidthError::UnrecognizedMarker)
     );
     assert_eq!(D64.faber_marker(), "d64");
@@ -1084,11 +1078,11 @@ fn raw_bits_markers_have_container_widths_but_no_numeric_width_entry() {
         assert_eq!(bits.faber_marker(), marker);
         assert_eq!(bits.bits(), marker[1..].parse::<u32>().unwrap());
         assert_eq!(
-            NumericWidth::from_marker(marker, Primitive::Numerus),
+            NumericWidth::from_marker(marker, Primitive::Int),
             Err(WidthError::UnrecognizedMarker)
         );
         assert_eq!(
-            NumericWidth::from_marker(marker, Primitive::Fractus),
+            NumericWidth::from_marker(marker, Primitive::Float),
             Err(WidthError::UnrecognizedMarker)
         );
     }
@@ -1590,43 +1584,43 @@ fn non_native_int_widths_roundtrip_range_widening_and_packed_words() {
 
     // Admitted widths: u1..u63 and i2..i63 (excluding {8, 16, 32} which keep canonical variants).
     assert_eq!(
-        NumericWidth::from_marker("u1", Primitive::Numerus),
+        NumericWidth::from_marker("u1", Primitive::Int),
         Ok(NumericWidth::UnsignedBits(1))
     );
     assert_eq!(
-        NumericWidth::from_marker("u6", Primitive::Numerus),
+        NumericWidth::from_marker("u6", Primitive::Int),
         Ok(NumericWidth::UnsignedBits(6))
     );
     assert_eq!(
-        NumericWidth::from_marker("u63", Primitive::Numerus),
+        NumericWidth::from_marker("u63", Primitive::Int),
         Ok(NumericWidth::UnsignedBits(63))
     );
     assert_eq!(
-        NumericWidth::from_marker("u8", Primitive::Numerus),
+        NumericWidth::from_marker("u8", Primitive::Int),
         Ok(NumericWidth::U8)
     );
     assert_eq!(
-        NumericWidth::from_marker("i2", Primitive::Numerus),
+        NumericWidth::from_marker("i2", Primitive::Int),
         Ok(NumericWidth::SignedBits(2))
     );
     assert_eq!(
-        NumericWidth::from_marker("i24", Primitive::Numerus),
+        NumericWidth::from_marker("i24", Primitive::Int),
         Ok(NumericWidth::SignedBits(24))
     );
     assert_eq!(
-        NumericWidth::from_marker("i63", Primitive::Numerus),
+        NumericWidth::from_marker("i63", Primitive::Int),
         Ok(NumericWidth::SignedBits(63))
     );
     assert_eq!(
-        NumericWidth::from_marker("i16", Primitive::Numerus),
+        NumericWidth::from_marker("i16", Primitive::Int),
         Ok(NumericWidth::I16)
     );
     assert_eq!(
-        NumericWidth::from_marker("u6", Primitive::Fractus),
-        Err(WidthError::IntOnFractus)
+        NumericWidth::from_marker("u6", Primitive::Float),
+        Err(WidthError::IntOnFloat)
     );
     assert_eq!(
-        NumericWidth::from_marker("i1", Primitive::Numerus),
+        NumericWidth::from_marker("i1", Primitive::Int),
         Err(WidthError::UnrecognizedMarker)
     );
 
@@ -1672,9 +1666,9 @@ fn non_native_int_widths_roundtrip_range_widening_and_packed_words() {
     // TypeTable tracking & snapshot restore.
     let mut types = TypeTable::new();
     assert_eq!(types.first_authored_non_native_int(), None);
-    let _ = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let _ = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     assert_eq!(types.first_authored_non_native_int(), None);
-    let _ = types.sized_numeric(Primitive::Numerus, u6);
+    let _ = types.sized_numeric(Primitive::Int, u6);
     assert_eq!(types.first_authored_non_native_int(), Some(u6));
     let snapshot = types.snapshot();
     let restored = TypeTable::from_snapshot(snapshot).expect("snapshot restores");

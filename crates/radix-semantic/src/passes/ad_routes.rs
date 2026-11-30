@@ -290,7 +290,7 @@ pub fn route_exports(
         // directly stored vacuum is elided here; alias handling belongs to the snapshot helper.
         let reply = func
             .ret_ty
-            .filter(|ty| !matches!(types.get(*ty), Type::Primitive(Primitive::Vacuum)))
+            .filter(|ty| !matches!(types.get(*ty), Type::Primitive(Primitive::Void)))
             .map(snapshot)
             .transpose()?;
         let kind = match (func.is_async, func.is_generator) {

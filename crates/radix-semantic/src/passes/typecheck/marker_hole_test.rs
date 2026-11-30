@@ -46,7 +46,7 @@ fn resolve_interns_marker_holes() {
         matches!(
             types.get(ty),
             Type::MarkerHole {
-                family: MarkerFamily::Modulus,
+                family: MarkerFamily::Wrapping,
                 ..
             }
         ),
@@ -58,7 +58,7 @@ fn resolve_interns_marker_holes() {
         matches!(
             types.get(ty),
             Type::MarkerHole {
-                family: MarkerFamily::Instans,
+                family: MarkerFamily::Instant,
                 ..
             }
         ),
@@ -113,7 +113,7 @@ fn decimal_hole_interns_millis() {
     assert!(
         matches!(
             unit.types.get(ty),
-            Type::SizedInstans(InstansPrecision::Millis)
+            Type::SizedInstant(InstansPrecision::Millis)
         ),
         "got {:?}",
         unit.types.get(ty)
@@ -137,7 +137,7 @@ fn decimal_hole_from_bare_stays_seconds() {
     };
     let ty = local.ty.expect("hole type");
     assert!(
-        matches!(unit.types.get(ty), Type::Primitive(Primitive::Instans)),
+        matches!(unit.types.get(ty), Type::Primitive(Primitive::Instant)),
         "bare instans witness keeps seconds, got {:?}",
         unit.types.get(ty)
     );
@@ -150,7 +150,7 @@ fn harness_exact_u32_does_not_join_u64() {
     let interner = Interner::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
     let hole = checker.types.intern(Type::MarkerHole {
-        family: MarkerFamily::Modulus,
+        family: MarkerFamily::Wrapping,
         var: InferVar(1),
     });
     let u32_ty = checker.types.intern(Type::ModularWord(NumericWidth::U32));
@@ -172,12 +172,12 @@ fn harness_family_mismatch_does_not_bind() {
     let interner = Interner::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
     let hole = checker.types.intern(Type::MarkerHole {
-        family: MarkerFamily::Modulus,
+        family: MarkerFamily::Wrapping,
         var: InferVar(2),
     });
     let f32_ty = checker
         .types
-        .sized_numeric(Primitive::Fractus, NumericWidth::F32);
+        .sized_numeric(Primitive::Float, NumericWidth::F32);
     let span = radix_lexer::Span::default();
     let unified = checker.unify_assign_issue(f32_ty, hole, span, "expression_type_mismatch");
     assert!(!checker.errors.is_empty());
@@ -191,7 +191,7 @@ fn harness_exact_marker_does_not_widen() {
     let interner = Interner::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
     let hole = checker.types.intern(Type::MarkerHole {
-        family: MarkerFamily::Modulus,
+        family: MarkerFamily::Wrapping,
         var: InferVar(1),
     });
     let u32_ty = checker.types.intern(Type::ModularWord(NumericWidth::U32));

@@ -122,10 +122,10 @@ impl ContractFieldType {
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Textus => Primitive::Textus.canonical_name(),
-            Self::Numerus => Primitive::Numerus.canonical_name(),
-            Self::Fractus => Primitive::Fractus.canonical_name(),
-            Self::Bivalens => Primitive::Bivalens.canonical_name(),
+            Self::Textus => Primitive::String.canonical_name(),
+            Self::Numerus => Primitive::Int.canonical_name(),
+            Self::Fractus => Primitive::Float.canonical_name(),
+            Self::Bivalens => Primitive::Bool.canonical_name(),
         }
     }
 
@@ -133,10 +133,10 @@ impl ContractFieldType {
     #[must_use]
     pub fn from_builtin_head(head: BuiltinTypeHead) -> Option<Self> {
         match head {
-            BuiltinTypeHead::Primitive(Primitive::Textus) => Some(Self::Textus),
-            BuiltinTypeHead::Primitive(Primitive::Numerus) => Some(Self::Numerus),
-            BuiltinTypeHead::Primitive(Primitive::Fractus) => Some(Self::Fractus),
-            BuiltinTypeHead::Primitive(Primitive::Bivalens) => Some(Self::Bivalens),
+            BuiltinTypeHead::Primitive(Primitive::String) => Some(Self::Textus),
+            BuiltinTypeHead::Primitive(Primitive::Int) => Some(Self::Numerus),
+            BuiltinTypeHead::Primitive(Primitive::Float) => Some(Self::Fractus),
+            BuiltinTypeHead::Primitive(Primitive::Bool) => Some(Self::Bivalens),
             _ => None,
         }
     }
@@ -761,7 +761,7 @@ fn parse_contract_field_type(
                 match &member.kind {
                     TypeExprKind::Named(_, params) if params.is_empty() => {
                         let head = member.builtin_head.map(BuiltinTypeHead::from_syntax);
-                        if head == Some(BuiltinTypeHead::Primitive(Primitive::Nihil)) {
+                        if head == Some(BuiltinTypeHead::Primitive(Primitive::None)) {
                             saw_nihil = true;
                         } else if let Some(parsed) =
                             head.and_then(ContractFieldType::from_builtin_head)
@@ -1207,7 +1207,7 @@ fn is_compiler_owned_family(name: &str) -> bool {
     // applications fail closed as unknown contracts — the safe direction.
     AnnotationFamily::from_canonical_name(name).is_some()
         || BuiltinTypeHead::from_canonical_name(name)
-            == Some(BuiltinTypeHead::Collection(CollectionKind::Tabulae))
+            == Some(BuiltinTypeHead::Collection(CollectionKind::Ledger))
         || matches!(
             name,
             // Formatting metadata families (non-keyword directives).

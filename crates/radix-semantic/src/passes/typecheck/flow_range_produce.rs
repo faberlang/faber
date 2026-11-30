@@ -254,9 +254,9 @@ impl TypeChecker<'_> {
         let entry = self.read_only_entry(receiver, IntrinsicName::Surface(*name), args.len())?;
         match entry.return_kind {
             IntrinsicReturnKind::SameAsReceiver => self.builtin_families(receiver),
-            IntrinsicReturnKind::ArrayInner => Some(vec![IntrinsicReceiver::Lista]),
-            IntrinsicReturnKind::Textus => Some(vec![IntrinsicReceiver::Textus]),
-            IntrinsicReturnKind::Numerus => Some(vec![IntrinsicReceiver::Numeric]),
+            IntrinsicReturnKind::ArrayInner => Some(vec![IntrinsicReceiver::List]),
+            IntrinsicReturnKind::String => Some(vec![IntrinsicReceiver::String]),
+            IntrinsicReturnKind::Int => Some(vec![IntrinsicReceiver::Numeric]),
             _ => None,
         }
     }
@@ -301,7 +301,7 @@ impl TypeChecker<'_> {
                             | Param::Mapper
                             | Param::Reducer
                             | Param::Accumulator
-                            | Param::TextusOrReplacer
+                            | Param::StringOrReplacer
                     )
                 });
                 (!radix_intrinsics::is_mutating_receiver(entry)
@@ -343,7 +343,7 @@ impl TypeChecker<'_> {
         let resolved = self.resolve_inferred_type(ty);
         matches!(
             self.types.get(resolved),
-            Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _)
+            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
         )
     }
 
@@ -356,8 +356,8 @@ impl TypeChecker<'_> {
             resolved = self.types.peel_access_marker(resolved).1;
             match self.types.get(resolved) {
                 Type::Alias(_, inner) => resolved = self.resolve_inferred_type(*inner),
-                Type::Primitive(Primitive::Numerus)
-                | Type::SizedNumeric(Primitive::Numerus, _)
+                Type::Primitive(Primitive::Int)
+                | Type::SizedNumeric(Primitive::Int, _)
                 | Type::RangedInt {
                     policy: radix_types::IntPolicy::Trapping,
                     ..

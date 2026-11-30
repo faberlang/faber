@@ -101,7 +101,7 @@ impl FunctionBuilder<'_> {
         closure: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
         let predicate = self.lower_closure_function(closure, bivalens)?;
         self.lower_collection_transform(receiver, predicate, TransformKind::Filter, expr)
     }
@@ -123,7 +123,7 @@ impl FunctionBuilder<'_> {
         closure: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
         let predicate = self.lower_closure_function(closure, bivalens)?;
         self.lower_collection_predicate(receiver, predicate, TransformKind::All, expr)
     }
@@ -145,7 +145,7 @@ impl FunctionBuilder<'_> {
         closure: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
         let predicate = self.lower_closure_function(closure, bivalens)?;
         self.lower_collection_predicate(receiver, predicate, TransformKind::Any, expr)
     }
@@ -169,7 +169,7 @@ impl FunctionBuilder<'_> {
         closure: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
         let predicate = self.lower_closure_function(closure, bivalens)?;
         self.lower_collection_predicate(receiver, predicate, TransformKind::Find, expr)
     }
@@ -342,8 +342,8 @@ impl FunctionBuilder<'_> {
                 Type::Array(_)
                     | Type::BoundedArray { .. }
                     | Type::RangedArray { .. }
-                    | Type::BoundedOcteti { .. }
-                    | Type::Primitive(Primitive::Octeti)
+                    | Type::BoundedBytes { .. }
+                    | Type::Primitive(Primitive::Bytes)
             )
         };
         if !is_array(self, receiver_ty) || !is_array(self, source_ty) {
@@ -352,13 +352,13 @@ impl FunctionBuilder<'_> {
             return None;
         }
         let result_ty = self.expr_ty(expr)?;
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
 
         let target = self.lower_expr_value(receiver)?;
         let mut source_value = self.lower_expr_value(source)?;
         let mut source_ty = self.types.peel_access_marker(source_ty).1;
-        if matches!(self.normalized_type(source_ty), Type::BoundedOcteti { .. }) {
+        if matches!(self.normalized_type(source_ty), Type::BoundedBytes { .. }) {
             // A bounded byte buffer carries no per-element MIR place, so it
             // widens to the receiver's `list<b8>` first, the copy `↦ list<b8>`
             // performs. The checker admits this source only beside a `b8`
@@ -495,8 +495,8 @@ impl FunctionBuilder<'_> {
         };
         let result_ty = self.expr_ty(expr)?;
         let collection_ty = MirType::semantic(receiver_ty);
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
 
         let collection = self.lower_expr_value(receiver)?;
         let collection = self.materialize_operand_place(collection, collection_ty, receiver.span);
@@ -708,9 +708,9 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
-        let vacuum = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let vacuum = MirType::semantic(self.types.primitive(Primitive::Void));
 
         let result = self.construct_temp(result_aggregate, MirAggregateFields::Ordered(Vec::new()), result_ty, span);
         let result = self.materialize_operand_place(result, result_ty, span);
@@ -838,7 +838,7 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         let found = self.types.primitive(Primitive::Match);
-        let textus = self.types.primitive(Primitive::Textus);
+        let textus = self.types.primitive(Primitive::String);
         // WHY: typecheck interns both carriers when it admits the closure form,
         // so they exist in the read-only type table here.
         let (Some(matches_ty), Some(texts_ty)) = (self.types.find_array(found), self.types.find_array(textus)) else {
@@ -1144,8 +1144,8 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         let collection_ty = MirType::semantic(receiver_ty);
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
 
         let collection = self.lower_expr_value(receiver)?;
         let collection = self.materialize_operand_place(collection, collection_ty, receiver.span);
@@ -1246,9 +1246,9 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         let collection_ty = MirType::semantic(receiver_ty);
-        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
-        let vacuum = MirType::semantic(self.types.primitive(Primitive::Vacuum));
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let vacuum = MirType::semantic(self.types.primitive(Primitive::Void));
 
         let collection = self.lower_expr_value(receiver)?;
         let collection = self.materialize_operand_place(collection, collection_ty, receiver.span);

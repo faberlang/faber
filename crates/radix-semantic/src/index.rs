@@ -99,11 +99,11 @@ pub(crate) fn substitute_alias_params(
             let inner = substitute_alias_params(types, inner, vars);
             types.set(inner)
         }
-        Type::Promissum(inner) => {
+        Type::Promise(inner) => {
             let inner = substitute_alias_params(types, inner, vars);
             types.promissum(inner)
         }
-        Type::PromissumFailable(success, alternate) => {
+        Type::PromiseFailable(success, alternate) => {
             let success = substitute_alias_params(types, success, vars);
             let alternate = substitute_alias_params(types, alternate, vars);
             types.promissum_failable(success, alternate)
@@ -129,7 +129,7 @@ pub(crate) fn substitute_alias_params(
             let element = substitute_alias_params(types, element, vars);
             types.matrix_with_shape(element, shape)
         }
-        Type::Sparsa(element, shape) => {
+        Type::Sparse(element, shape) => {
             let element = substitute_alias_params(types, element, vars);
             types.sparsa_with_shape(element, shape)
         }
@@ -141,7 +141,7 @@ pub(crate) fn substitute_alias_params(
             let inner = substitute_alias_params(types, inner, vars);
             types.complex(inner)
         }
-        Type::Intervallum(inner, step) => {
+        Type::Range(inner, step) => {
             let inner = substitute_alias_params(types, inner, vars);
             types.intervallum_with_step(inner, step)
         }
@@ -186,7 +186,9 @@ pub(crate) fn substitute_alias_params(
                         radix_types::AppliedArg::Type(substitute_alias_params(types, ty, vars))
                     }
                     radix_types::AppliedArg::Size(size) => radix_types::AppliedArg::Size(size),
-                    radix_types::AppliedArg::Via(policy) => radix_types::AppliedArg::Via(policy),
+                    radix_types::AppliedArg::Policy(policy) => {
+                        radix_types::AppliedArg::Policy(policy)
+                    }
                 })
                 .collect();
             types.intern(Type::Applied(base, args))
@@ -277,11 +279,11 @@ pub fn freshen_alias_index_holes(types: &mut TypeTable, ty: TypeId) -> TypeId {
             let capacity = freshen_index_holes(types, capacity);
             types.bounded_ascii(capacity)
         }
-        Type::BoundedTextus { capacity } => {
+        Type::BoundedString { capacity } => {
             let capacity = freshen_index_holes(types, capacity);
             types.bounded_textus(capacity)
         }
-        Type::BoundedOcteti { capacity } => {
+        Type::BoundedBytes { capacity } => {
             let capacity = freshen_index_holes(types, capacity);
             types.bounded_octeti(capacity)
         }
@@ -306,11 +308,11 @@ pub fn freshen_alias_index_holes(types: &mut TypeTable, ty: TypeId) -> TypeId {
             let inner = freshen_alias_index_holes(types, inner);
             types.set(inner)
         }
-        Type::Promissum(inner) => {
+        Type::Promise(inner) => {
             let inner = freshen_alias_index_holes(types, inner);
             types.promissum(inner)
         }
-        Type::PromissumFailable(success, alternate) => {
+        Type::PromiseFailable(success, alternate) => {
             let success = freshen_alias_index_holes(types, success);
             let alternate = freshen_alias_index_holes(types, alternate);
             types.promissum_failable(success, alternate)
@@ -339,7 +341,7 @@ pub fn freshen_alias_index_holes(types: &mut TypeTable, ty: TypeId) -> TypeId {
             let shape = freshen_index_holes(types, shape);
             types.matrix_with_shape(element, shape)
         }
-        Type::Sparsa(element, shape) => {
+        Type::Sparse(element, shape) => {
             let element = freshen_alias_index_holes(types, element);
             let shape = freshen_index_holes(types, shape);
             types.sparsa_with_shape(element, shape)
@@ -352,7 +354,7 @@ pub fn freshen_alias_index_holes(types: &mut TypeTable, ty: TypeId) -> TypeId {
             let inner = freshen_alias_index_holes(types, inner);
             types.complex(inner)
         }
-        Type::Intervallum(inner, step) => {
+        Type::Range(inner, step) => {
             let inner = freshen_alias_index_holes(types, inner);
             let step = freshen_index_holes(types, step);
             types.intervallum_with_step(inner, step)
@@ -398,7 +400,9 @@ pub fn freshen_alias_index_holes(types: &mut TypeTable, ty: TypeId) -> TypeId {
                     radix_types::AppliedArg::Size(size) => {
                         radix_types::AppliedArg::Size(freshen_index_holes(types, size))
                     }
-                    radix_types::AppliedArg::Via(policy) => radix_types::AppliedArg::Via(policy),
+                    radix_types::AppliedArg::Policy(policy) => {
+                        radix_types::AppliedArg::Policy(policy)
+                    }
                 })
                 .collect();
             types.intern(Type::Applied(base, args))

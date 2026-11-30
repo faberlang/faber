@@ -82,7 +82,7 @@ fn shared_gemv_target_row_tiles_are_checked_and_keep_buffer_boundaries() {
 /// `functio f(o0: mut &tf32[6], w0: &tf32[6,16], w1: &tf32[3,16], x: &tf32[16], o1: mut &tf32[3])`
 /// with body `t0 ← w0·x; o0 ← t0; t1 ← w1·x; o1 ← t1; redde`.
 fn host_owned_shared_gemv_function(types: &mut TypeTable) -> MirFunction {
-    let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let tensor = |types: &mut TypeTable, dims: &[u64]| {
         let dim_ids = dims
             .iter()
@@ -96,7 +96,7 @@ fn host_owned_shared_gemv_function(types: &mut TypeTable) -> MirFunction {
     let weight1 = tensor(types, &[3, 16]);
     let input = tensor(types, &[16]);
     let out1 = tensor(types, &[3]);
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let span = Span::default();
     let param = |local, ty, mode| MirParam {
         local,

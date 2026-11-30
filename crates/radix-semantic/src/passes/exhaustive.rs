@@ -233,24 +233,24 @@ fn is_value_subject(ty: TypeId, types: &TypeTable) -> bool {
         Type::Primitive(primitive) => matches!(
             primitive,
             Primitive::Ascii
-                | Primitive::Textus
-                | Primitive::Numerus
-                | Primitive::Fractus
-                | Primitive::Octeti
+                | Primitive::String
+                | Primitive::Int
+                | Primitive::Float
+                | Primitive::Bytes
                 | Primitive::Regex
                 | Primitive::Json
-                | Primitive::Valor
-                | Primitive::Instans
+                | Primitive::Value
+                | Primitive::Instant
         ),
         Type::SizedNumeric(..)
         | Type::ModularWord(_)
         | Type::SaturatingWord(_)
         | Type::RangedInt { .. }
         | Type::PolicyFloat(..)
-        | Type::SizedInstans(_)
-        | Type::BoundedTextus { .. }
+        | Type::SizedInstant(_)
+        | Type::BoundedString { .. }
         | Type::BoundedAscii { .. }
-        | Type::BoundedOcteti { .. }
+        | Type::BoundedBytes { .. }
         | Type::Array(_)
         | Type::BoundedArray { .. }
         | Type::RangedArray { .. }
@@ -442,7 +442,7 @@ pub(crate) fn union_members_from_type(ty: TypeId, types: &TypeTable) -> Option<V
         Type::Option(inner) => {
             let mut members =
                 union_members_from_type(*inner, types).unwrap_or_else(|| vec![*inner]);
-            members.push(types.primitive(Primitive::Nihil));
+            members.push(types.primitive(Primitive::None));
             Some(members)
         }
         Type::Alias(_, inner) | Type::Ref(_, inner) | Type::Applied(inner, _) => {
@@ -471,7 +471,7 @@ fn pattern_type_id(pattern: &HirPattern) -> Option<TypeId> {
 
 /// Recognize only the primitive null type; callers supply normalized member IDs where needed.
 fn type_is_nil(ty: TypeId, types: &TypeTable) -> bool {
-    matches!(types.get(ty), Type::Primitive(Primitive::Nihil))
+    matches!(types.get(ty), Type::Primitive(Primitive::None))
 }
 
 /// Find an enum definition through applied types, aliases, and references in `types`.
@@ -594,7 +594,7 @@ fn nil_type_surface(names: Option<&CoverageNames<'_>>) -> String {
     names.and_then(|names| names.locale_pack).map_or_else(
         || "nihil".to_owned(),
         |pack| {
-            pack.type_surface(TypeBindingKind::Primitive(Primitive::Nihil))
+            pack.type_surface(TypeBindingKind::Primitive(Primitive::None))
                 .to_owned()
         },
     )
@@ -691,7 +691,7 @@ fn scrutinee_has_null_constituent(ty: TypeId, types: &TypeTable) -> bool {
     match types.get(ty) {
         Type::Option(_) => true,
         Type::Union(members) => {
-            let nihil = types.primitive(Primitive::Nihil);
+            let nihil = types.primitive(Primitive::None);
             members.contains(&nihil)
         }
         Type::Alias(_, resolved) => scrutinee_has_null_constituent(*resolved, types),

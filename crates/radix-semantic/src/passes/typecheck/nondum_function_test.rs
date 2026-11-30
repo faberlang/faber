@@ -239,13 +239,13 @@ fn text_callable() -> InterfaceCallable {
     InterfaceCallable {
         type_params: Vec::new(),
         params: vec![InterfaceParam {
-            ty: InterfaceTypeSnapshot::Primitive(Primitive::Textus),
+            ty: InterfaceTypeSnapshot::Primitive(Primitive::String),
             mode: SemanticParamMode::Owned,
             optional: false,
             sponte: false,
             axis: false,
         }],
-        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Textus)),
+        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::String)),
         err: None,
         is_async: false,
         is_generator: false,
@@ -578,7 +578,7 @@ fn socket_interface(gates: Vec<InterfaceUnavailable>) -> FileInterface {
         callable: InterfaceCallable {
             type_params: Vec::new(),
             params: Vec::new(),
-            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Vacuum)),
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
             err: None,
             is_async: false,
             is_generator: false,
@@ -601,7 +601,7 @@ fn socket_interface(gates: Vec<InterfaceUnavailable>) -> FileInterface {
             name: "Nexus".to_owned(),
             fields: vec![InterfaceStructField {
                 name: "id".to_owned(),
-                ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
                 optional: true,
                 required: false,
                 default: None,

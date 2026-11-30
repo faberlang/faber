@@ -81,7 +81,7 @@ impl super::FunctionBuilder<'_> {
                 return;
             };
             let local = self.next_local_id();
-            let ty = MirType::semantic(self.types.primitive(Primitive::Numerus));
+            let ty = MirType::semantic(self.types.primitive(Primitive::Int));
             self.storage.params.push(MirParam {
                 local,
                 name: Some(parameter.name),

@@ -106,7 +106,7 @@ fn file_interface_preserves_generic_size_producer_declarations() {
             }],
             body: InterfaceTypeSnapshot::Vector(
                 Box::new(InterfaceTypeSnapshot::SizedNumeric(
-                    radix_module::semantic::Primitive::Fractus,
+                    radix_module::semantic::Primitive::Float,
                     radix_module::semantic::NumericWidth::F32,
                 )),
                 InterfaceIndexSnapshot::Param("N".to_owned()),
@@ -148,7 +148,7 @@ fn file_interface_preserves_generic_size_producer_applied_signature() {
         &InterfaceTypeSnapshot::Applied(
             Box::new(InterfaceTypeSnapshot::Vector(
                 Box::new(InterfaceTypeSnapshot::SizedNumeric(
-                    radix_module::semantic::Primitive::Fractus,
+                    radix_module::semantic::Primitive::Float,
                     radix_module::semantic::NumericWidth::F32,
                 )),
                 InterfaceIndexSnapshot::Param("N".to_owned()),
@@ -264,9 +264,9 @@ fn exported_signature_materializes_solved_union_param() {
         callable.params,
         vec![InterfaceParam {
             ty: InterfaceTypeSnapshot::Union(vec![
-                InterfaceTypeSnapshot::Primitive(radix_module::semantic::Primitive::Textus),
+                InterfaceTypeSnapshot::Primitive(radix_module::semantic::Primitive::String),
                 InterfaceTypeSnapshot::Array(Box::new(InterfaceTypeSnapshot::Primitive(
-                    radix_module::semantic::Primitive::Numerus
+                    radix_module::semantic::Primitive::Int
                 ))),
             ]),
             mode: SemanticParamMode::Owned,
@@ -345,9 +345,9 @@ fn export_probe_fixture_materializes_solved_union_param() {
         callable.params,
         vec![InterfaceParam {
             ty: InterfaceTypeSnapshot::Union(vec![
-                InterfaceTypeSnapshot::Primitive(radix_module::semantic::Primitive::Textus),
+                InterfaceTypeSnapshot::Primitive(radix_module::semantic::Primitive::String),
                 InterfaceTypeSnapshot::Array(Box::new(InterfaceTypeSnapshot::Primitive(
-                    radix_module::semantic::Primitive::Numerus
+                    radix_module::semantic::Primitive::Int
                 ))),
             ]),
             mode: SemanticParamMode::Owned,

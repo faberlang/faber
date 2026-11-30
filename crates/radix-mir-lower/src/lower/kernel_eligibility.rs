@@ -765,7 +765,7 @@ impl MirLowerer<'_> {
                         self.types,
                         variant
                             .ret_ty
-                            .unwrap_or_else(|| self.types.primitive(Primitive::Vacuum)),
+                            .unwrap_or_else(|| self.types.primitive(Primitive::Void)),
                     ),
                     parent_function_id: id,
                     device_role: Some(MirDeviceRole::Kernel),
@@ -962,7 +962,7 @@ fn scalar_type(types: &TypeTable, ty: MirType) -> bool {
     }
     match types.get(ty.semantic_id()) {
         Type::Alias(_, inner) => scalar_type(types, MirType::semantic(*inner)),
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => true,
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => true,
         _ => false,
     }
 }

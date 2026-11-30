@@ -817,11 +817,11 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
             | Ty::Tensor(_)) => Ok(shared),
             _ => Err(not_yet("ref or mut access to a scalar")),
         },
-        Type::Primitive(Primitive::Littera) => Ok(Ty::Char),
-        Type::Primitive(Primitive::Numerus | Primitive::Instans)
-        | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64)
-        | Type::SizedInstans(_) => Ok(Ty::Int),
-        Type::SizedNumeric(Primitive::Numerus, width) => match width {
+        Type::Primitive(Primitive::Char) => Ok(Ty::Char),
+        Type::Primitive(Primitive::Int | Primitive::Instant)
+        | Type::SizedNumeric(Primitive::Int, NumericWidth::I64)
+        | Type::SizedInstant(_) => Ok(Ty::Int),
+        Type::SizedNumeric(Primitive::Int, width) => match width {
             NumericWidth::Inf => Ok(Ty::Inf),
             NumericWidth::D64 => Ok(Ty::Decimal),
             NumericWidth::I8 => Ok(Ty::Sized(IntWidth::I8)),
@@ -845,26 +845,26 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
             None => Err(not_yet(describe(types.get(ty)))),
         },
         Type::Bits(width) => Ok(Ty::Bits(*width)),
-        Type::Primitive(Primitive::Json | Primitive::Valor) => Ok(Ty::Valor),
+        Type::Primitive(Primitive::Json | Primitive::Value) => Ok(Ty::Valor),
         Type::Primitive(Primitive::Regex) => Ok(Ty::Regex),
         Type::Primitive(Primitive::Match) => Ok(Ty::Match),
         // Capacity and ASCII restrictions do not select a different C cell;
         // conversion emission and the runtime own the checks on these texts.
-        Type::Primitive(Primitive::Textus | Primitive::Ascii)
+        Type::Primitive(Primitive::String | Primitive::Ascii)
         | Type::BoundedAscii { .. }
-        | Type::BoundedTextus { .. } => Ok(Ty::Text),
+        | Type::BoundedString { .. } => Ok(Ty::Text),
         // A bare `none` (`const none nothing ← null`): its only value is null.
-        Type::Primitive(Primitive::Nihil) => Ok(Ty::None),
-        Type::Primitive(Primitive::Bivalens) => Ok(Ty::Bool),
-        Type::Primitive(Primitive::Fractus)
-        | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => Ok(Ty::Float),
+        Type::Primitive(Primitive::None) => Ok(Ty::None),
+        Type::Primitive(Primitive::Bool) => Ok(Ty::Bool),
+        Type::Primitive(Primitive::Float)
+        | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => Ok(Ty::Float),
         // Keeping binary32 distinct lets arithmetic and display choose the
         // declared width rather than silently using the binary64 helpers.
-        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Ok(Ty::Float32),
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => Ok(Ty::Float32),
         // `list<b8, size N>` is the bounded byte buffer, with the same C
         // carrier as `list<b8>`. Its bound is retained by the semantic type
         // for conversions and append checks, not by a distinct list family.
-        Type::BoundedOcteti { .. } => Ok(Ty::List(Elem::Bits(BitsWidth::B8))),
+        Type::BoundedBytes { .. } => Ok(Ty::List(Elem::Bits(BitsWidth::B8))),
         Type::Array(inner) | Type::Queue(inner) | Type::BoundedArray { element: inner, .. }
             if radix_types::effective_instans_precision(types.table, *inner).is_some() =>
         {
@@ -1003,11 +1003,11 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
                 .ok_or_else(|| not_yet("matrix shape outside the fixed C carrier family"))?;
             Ok(Ty::Matrix(element, rows, columns))
         }
-        Type::Sparsa(..) => Err(not_yet("sparsa type")),
+        Type::Sparse(..) => Err(not_yet("sparsa type")),
         Type::TensorEdgePolicy(_) => Err(not_yet("tensor edge policy type")),
         // The stored interval is the by-value `faber_range` carrier, whose
         // cells are signed 64-bit, so only the plain integer element admits.
-        Type::Intervallum(element, _) => match classify(types, *element)? {
+        Type::Range(element, _) => match classify(types, *element)? {
             Ty::Int => Ok(Ty::Range),
             _ => Err(not_yet("range element outside the C integer carrier")),
         },
@@ -1023,7 +1023,7 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
             let none = members
                 .iter()
                 .copied()
-                .find(|member| matches!(types.get(*member), Type::Primitive(Primitive::Nihil)));
+                .find(|member| matches!(types.get(*member), Type::Primitive(Primitive::None)));
             if let Some(none) = none
                 && let Some(value) = members.iter().copied().find(|member| *member != none)
                 && let Some(inner) = Inner::from_ty(classify(types, value)?)
@@ -1210,7 +1210,7 @@ pub(crate) fn returns<'a>(
         // `→ none` names a function that returns nothing, and `→ never` one
         // that does not return at all (its body panics or traps); a use of
         // either result as a value is rejected where it is used.
-        Type::Primitive(Primitive::Vacuum | Primitive::Nihil | Primitive::Numquam) => Ok(None),
+        Type::Primitive(Primitive::Void | Primitive::None | Primitive::Never) => Ok(None),
         _ => classify(types, ty).map(Some),
     }
 }
@@ -1463,21 +1463,21 @@ pub(crate) fn instans_precision(types: &TypeTable, ty: TypeId) -> Option<u8> {
 /// explanation of which component of a compound type failed.
 fn describe(ty: &Type) -> &'static str {
     match ty {
-        Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
+        Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => {
             "float width other than f64"
         }
-        Type::Primitive(Primitive::Vacuum) => "value-less type",
+        Type::Primitive(Primitive::Void) => "value-less type",
         Type::Primitive(Primitive::Match) => "regex match type",
         Type::Primitive(Primitive::Ascii) => "ascii text type",
-        Type::Primitive(Primitive::Littera) => "character type",
-        Type::Primitive(Primitive::Octeti) => "byte buffer type",
-        Type::Primitive(Primitive::Json | Primitive::Valor) => "json or data value type",
-        Type::Primitive(Primitive::Instans) | Type::SizedInstans(_) => "time instant type",
-        Type::Primitive(Primitive::Ignotum) => "unknown (ignotum) type",
-        Type::Primitive(Primitive::Nihil | Primitive::Numquam) => "null or never type",
+        Type::Primitive(Primitive::Char) => "character type",
+        Type::Primitive(Primitive::Bytes) => "byte buffer type",
+        Type::Primitive(Primitive::Json | Primitive::Value) => "json or data value type",
+        Type::Primitive(Primitive::Instant) | Type::SizedInstant(_) => "time instant type",
+        Type::Primitive(Primitive::Unknown) => "unknown (ignotum) type",
+        Type::Primitive(Primitive::None | Primitive::Never) => "null or never type",
         // Unbounded integers need an arena-backed arbitrary-precision runtime
         // representation; the fixed-width exact carrier cannot stand in for one.
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf) => "unbounded integer type (inf)",
+        Type::SizedNumeric(Primitive::Int, NumericWidth::Inf) => "unbounded integer type (inf)",
         Type::SizedNumeric(..) => "sized integer type",
         Type::ModularWord(_) | Type::SaturatingWord(_) | Type::PolicyFloat(..) => {
             "wrapping, saturating, or policy numeric type"
@@ -1486,15 +1486,14 @@ fn describe(ty: &Type) -> &'static str {
         Type::Tensor(..) => "tensor type",
         Type::Vector(..) => "vector type",
         Type::Matrix(..) => "matrix type",
-        Type::Sparsa(..) => "sparsa type",
+        Type::Sparse(..) => "sparsa type",
         Type::TensorEdgePolicy(_) => "tensor edge policy type",
-        Type::BoundedTextus { .. } | Type::BoundedAscii { .. } => "bounded text type",
-        Type::BoundedOcteti { .. } => "bounded byte buffer type",
+        Type::BoundedString { .. } | Type::BoundedAscii { .. } => "bounded text type",
+        Type::BoundedBytes { .. } => "bounded byte buffer type",
         Type::Record(_) => "record type",
-        Type::Promissum(_)
-        | Type::PromissumFailable(..)
-        | Type::Cursor(_)
-        | Type::AsyncCursor(..) => "async or generator type",
+        Type::Promise(_) | Type::PromiseFailable(..) | Type::Cursor(_) | Type::AsyncCursor(..) => {
+            "async or generator type"
+        }
         Type::Atomic(_) => "atomic type",
         Type::Bits(_) => "raw-bits type",
         Type::Intersection(_) => "intersection type",

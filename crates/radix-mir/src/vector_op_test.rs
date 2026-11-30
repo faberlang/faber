@@ -36,11 +36,11 @@ fn program_with(
     types: &mut TypeTable,
     vector_result: bool,
 ) -> MirProgram {
-    let element = types.primitive(Primitive::Fractus);
+    let element = types.primitive(Primitive::Float);
     let width = types.intern_index(IndexExpr::Literal(3));
     let vector = types.vector_with_width(element, width);
     let return_ty = MirType::semantic(if vector_result { vector } else { element });
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let args = (0..arg_count)
         .map(|_| MirOperand::Constant(MirConstant::Float(1.0)))
         .collect();

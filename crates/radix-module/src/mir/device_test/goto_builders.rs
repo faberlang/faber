@@ -27,12 +27,12 @@ use super::*;
 /// Intern `(tensor<f32, 4>, f32, u32, vacuum)` in one arena, with semantic-only MIR types.
 /// The caller installs device layouts separately so classification tests can choose that policy.
 fn indexed_goto_types(types: &mut TypeTable) -> (MirType, MirType, MirType, MirType) {
-    let f32_type_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f32_type_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
     let len = types.intern_index(IndexExpr::Literal(4));
     let tensor_ty = MirType::semantic(types.intern(Type::Tensor(f32_type_id, len)));
     let f32_ty = MirType::semantic(f32_type_id);
-    let u32_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
-    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let u32_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U32));
+    let vacuum_ty = MirType::semantic(types.primitive(Primitive::Void));
     (tensor_ty, f32_ty, u32_ty, vacuum_ty)
 }
 

@@ -27,7 +27,7 @@ fn record(name: &str) -> FileExport {
             name: name.to_owned(),
             fields: vec![InterfaceStructField {
                 name: "nomen".to_owned(),
-                ty: InterfaceTypeSnapshot::Primitive(Primitive::Textus),
+                ty: InterfaceTypeSnapshot::Primitive(Primitive::String),
                 optional: false,
                 required: true,
                 default: None,
@@ -52,7 +52,7 @@ fn aux_interface() -> FileInterface {
     interface.insert(record("Canis"));
     interface.insert(FileExport {
         name: "NOMEN".to_owned(),
-        kind: FileExportKind::Const(InterfaceTypeSnapshot::Primitive(Primitive::Textus), None),
+        kind: FileExportKind::Const(InterfaceTypeSnapshot::Primitive(Primitive::String), None),
     });
     interface
 }

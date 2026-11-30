@@ -135,7 +135,7 @@ fn place(id: u32) -> MirPlace {
 }
 
 fn num() -> MirType {
-    MirType::semantic(TypeTable::new().primitive(Primitive::Numerus))
+    MirType::semantic(TypeTable::new().primitive(Primitive::Int))
 }
 
 fn assign_const(ty: MirType, dest: u32, n: i64) -> MirStatement {
@@ -163,7 +163,7 @@ fn binary(ty: MirType, dest: u32, op: MirBinOp, lhs: u32, rhs: i64) -> MirStatem
 }
 
 fn marker(op: MirDeviceBlockOp, error: Option<u32>) -> MirStatement {
-    let vacuum = MirType::semantic(TypeTable::new().primitive(Primitive::Vacuum));
+    let vacuum = MirType::semantic(TypeTable::new().primitive(Primitive::Void));
     stmt(MirStatementKind::RuntimeCall {
         destination: None,
         call: MirRuntimeCall {
@@ -250,10 +250,10 @@ fn try_call_fn(callee: u32, ok: u32, err_place: u32, err: u32) -> MirTerminatorK
 }
 
 fn program(types: &TypeTable, main_blocks: Vec<MirBlock>, extra: Vec<MirFunction>) -> MirProgram {
-    let n = MirType::semantic(types.primitive(Primitive::Numerus));
-    let text = MirType::semantic(types.primitive(Primitive::Textus));
-    let b = MirType::semantic(types.primitive(Primitive::Bivalens));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let n = MirType::semantic(types.primitive(Primitive::Int));
+    let text = MirType::semantic(types.primitive(Primitive::String));
+    let b = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let locals = vec![
         local(T, n),
         local(E, text),
@@ -490,7 +490,7 @@ fn plain_fac_waits_at_the_call() {
 #[test]
 fn omnia_dum_ends_the_loop_on_a_delivered_error() {
     let n = num();
-    let b = MirType::semantic(TypeTable::new().primitive(Primitive::Bivalens));
+    let b = MirType::semantic(TypeTable::new().primitive(Primitive::Bool));
     let blocks = |(): ()| {
         vec![
             block(
@@ -542,7 +542,7 @@ fn omnia_dum_ends_the_loop_on_a_delivered_error() {
 #[test]
 fn an_omnia_block_inside_a_loop_continues_past_a_delivered_error() {
     let n = num();
-    let b = MirType::semantic(TypeTable::new().primitive(Primitive::Bivalens));
+    let b = MirType::semantic(TypeTable::new().primitive(Primitive::Bool));
     let blocks = vec![
         block(
             0,
@@ -582,8 +582,8 @@ fn no_open_block_propagates_through_a_text_function_and_neither_is_fatal() {
     let n = num();
     // f2: `⇥ textus` caller of the kernel with no block of its own.
     let propagate = |types: &TypeTable| {
-        let text = MirType::semantic(types.primitive(Primitive::Textus));
-        let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+        let text = MirType::semantic(types.primitive(Primitive::String));
+        let vacuum = MirType::semantic(types.primitive(Primitive::Void));
         let locals = vec![local(T, n), local(E, text)];
         vec![MirFunction {
             id: MirFunctionId(2),

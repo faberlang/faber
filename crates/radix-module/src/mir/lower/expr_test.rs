@@ -64,7 +64,7 @@ fn static_field_read_through_an_imported_class_inlines_the_interface_initializer
             name: "Tab".to_owned(),
             fields: vec![InterfaceStructField {
                 name: "Z".to_owned(),
-                ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
                 optional: false,
                 required: false,
                 default: Some(
@@ -121,7 +121,7 @@ fn imported_module_constant_read_and_index_lower_to_the_interface_value() {
     interface.insert(FileExport {
         name: "BASE".to_owned(),
         kind: FileExportKind::Const(
-            InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+            InterfaceTypeSnapshot::Primitive(Primitive::Int),
             Some(InterfaceConstValue::Int(5)),
         ),
     });
@@ -162,7 +162,7 @@ fn imported_list_constant_index_lowers_to_the_interface_list() {
     interface.insert(FileExport {
         name: "TABLE".to_owned(),
         kind: FileExportKind::Const(
-            InterfaceTypeSnapshot::Array(Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Numerus))),
+            InterfaceTypeSnapshot::Array(Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int))),
             Some(InterfaceConstValue::List(vec![
                 InterfaceConstValue::Int(1111),
                 InterfaceConstValue::Int(2222),

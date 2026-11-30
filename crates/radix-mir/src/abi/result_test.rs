@@ -36,15 +36,12 @@ fn a_device_presence_cell_is_a_distinct_carrier() {
 #[test]
 fn an_optional_result_type_is_recognized_through_option_and_union() {
     let mut types = TypeTable::new();
-    let number = types.sized_numeric(
-        radix_types::Primitive::Numerus,
-        radix_types::NumericWidth::I32,
-    );
-    let none = types.primitive(radix_types::Primitive::Nihil);
+    let number = types.sized_numeric(radix_types::Primitive::Int, radix_types::NumericWidth::I32);
+    let none = types.primitive(radix_types::Primitive::None);
     let option = types.option(number);
     let union = types.intern(radix_types::Type::Union(vec![number, none]));
     let plain = types.sized_numeric(
-        radix_types::Primitive::Fractus,
+        radix_types::Primitive::Float,
         radix_types::NumericWidth::F32,
     );
     assert!(is_optional_result(&types, option));
@@ -56,11 +53,8 @@ fn an_optional_result_type_is_recognized_through_option_and_union() {
 #[test]
 fn an_optional_scalar_result_layout_derives_presence_from_the_source_extent() {
     let mut types = TypeTable::new();
-    let index = types.sized_numeric(
-        radix_types::Primitive::Numerus,
-        radix_types::NumericWidth::I32,
-    );
-    let none = types.primitive(radix_types::Primitive::Nihil);
+    let index = types.sized_numeric(radix_types::Primitive::Int, radix_types::NumericWidth::I32);
+    let none = types.primitive(radix_types::Primitive::None);
     let optional = types.intern(radix_types::Type::Union(vec![index, none]));
     let validation = MirValidationContext::new(&types);
     let layout = MirKernelResultLayout::for_result_type(
@@ -79,10 +73,10 @@ fn an_optional_scalar_result_layout_derives_presence_from_the_source_extent() {
 fn an_optional_float_result_layout_derives_presence_from_the_source_extent() {
     let mut types = TypeTable::new();
     let value = types.sized_numeric(
-        radix_types::Primitive::Fractus,
+        radix_types::Primitive::Float,
         radix_types::NumericWidth::F32,
     );
-    let none = types.primitive(radix_types::Primitive::Nihil);
+    let none = types.primitive(radix_types::Primitive::None);
     let optional = types.intern(radix_types::Type::Union(vec![value, none]));
     let validation = MirValidationContext::new(&types);
     let layout = MirKernelResultLayout::for_result_type(
@@ -101,7 +95,7 @@ fn an_optional_float_result_layout_derives_presence_from_the_source_extent() {
 fn a_plain_scalar_result_still_has_no_presence_carrier_when_derived() {
     let mut types = TypeTable::new();
     let value = types.sized_numeric(
-        radix_types::Primitive::Fractus,
+        radix_types::Primitive::Float,
         radix_types::NumericWidth::F32,
     );
     let validation = MirValidationContext::new(&types);
@@ -123,7 +117,7 @@ fn a_plain_scalar_result_still_has_no_presence_carrier_when_derived() {
 fn an_optional_result_payload_that_is_not_a_scalar_is_refused_by_name() {
     let mut types = TypeTable::new();
     let element = types.sized_numeric(
-        radix_types::Primitive::Fractus,
+        radix_types::Primitive::Float,
         radix_types::NumericWidth::F32,
     );
     let shape = types.intern_index(radix_types::IndexExpr::Literal(4));
@@ -145,7 +139,7 @@ fn an_optional_result_payload_that_is_not_a_scalar_is_refused_by_name() {
 fn a_non_scalar_result_has_no_kernel_result_layout() {
     let mut types = TypeTable::new();
     let element = types.sized_numeric(
-        radix_types::Primitive::Fractus,
+        radix_types::Primitive::Float,
         radix_types::NumericWidth::F32,
     );
     let shape = types.intern_index(radix_types::IndexExpr::Literal(4));
@@ -165,11 +159,11 @@ fn a_non_scalar_result_has_no_kernel_result_layout() {
 #[test]
 fn a_rank_r_arg_reduction_tuple_of_identical_integers_gets_a_tuple_shape() {
     let mut types = TypeTable::new();
-    let index = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let index = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let index_alias = types.intern(Type::Alias(DefId(1), index));
     let tuple = types.intern(Type::Tuple(vec![index_alias, index_alias, index_alias]));
     let tuple_alias = types.intern(Type::Alias(DefId(2), tuple));
-    let none = types.primitive(Primitive::Nihil);
+    let none = types.primitive(Primitive::None);
     let optional = types.intern(Type::Union(vec![tuple_alias, none]));
     let validation = MirValidationContext::new(&types);
     let layout = MirKernelResultLayout::for_result_type(
@@ -189,8 +183,8 @@ fn a_rank_r_arg_reduction_tuple_of_identical_integers_gets_a_tuple_shape() {
 #[test]
 fn a_tuple_of_the_wrong_arity_keeps_the_not_scalar_refusal() {
     let mut types = TypeTable::new();
-    let index = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let none = types.primitive(Primitive::Nihil);
+    let index = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let none = types.primitive(Primitive::None);
     let tuple = types.intern(Type::Tuple(vec![index, index]));
     let optional = types.intern(Type::Union(vec![tuple, none]));
     let validation = MirValidationContext::new(&types);
@@ -207,9 +201,9 @@ fn a_tuple_of_the_wrong_arity_keeps_the_not_scalar_refusal() {
 #[test]
 fn a_tuple_of_mixed_element_types_keeps_the_not_scalar_refusal() {
     let mut types = TypeTable::new();
-    let signed = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let unsigned = types.sized_numeric(Primitive::Numerus, NumericWidth::U32);
-    let none = types.primitive(Primitive::Nihil);
+    let signed = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let unsigned = types.sized_numeric(Primitive::Int, NumericWidth::U32);
+    let none = types.primitive(Primitive::None);
     let tuple = types.intern(Type::Tuple(vec![signed, unsigned]));
     let optional = types.intern(Type::Union(vec![tuple, none]));
     let validation = MirValidationContext::new(&types);
@@ -226,8 +220,8 @@ fn a_tuple_of_mixed_element_types_keeps_the_not_scalar_refusal() {
 #[test]
 fn a_non_arg_reduction_keeps_the_scalar_rule_for_a_tuple_payload() {
     let mut types = TypeTable::new();
-    let index = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
-    let none = types.primitive(Primitive::Nihil);
+    let index = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let none = types.primitive(Primitive::None);
     let tuple = types.intern(Type::Tuple(vec![index, index]));
     let optional = types.intern(Type::Union(vec![tuple, none]));
     let validation = MirValidationContext::new(&types);

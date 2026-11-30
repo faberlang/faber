@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 fn tensor() -> InterfaceTypeSnapshot {
     InterfaceTypeSnapshot::Tensor(
-        Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Fractus)),
+        Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Float)),
         InterfaceIndexSnapshot::Tuple(vec![InterfaceIndexSnapshot::Literal(2)]),
     )
 }
@@ -57,7 +57,7 @@ fn imported_calls_interface() -> FileInterface {
                     },
                     mode,
                 )],
-                ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Vacuum)),
+                ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
                 err: None,
                 is_async: false,
                 is_generator: false,

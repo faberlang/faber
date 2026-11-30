@@ -18,7 +18,7 @@ fn eval_missing_tabula_key_typed(
     read: impl FnOnce(&mut TypeTable, TypeId) -> TypeId,
 ) -> Result<Value, RunnerError> {
     let mut type_table = TypeTable::new();
-    let key = type_table.primitive(Primitive::Textus);
+    let key = type_table.primitive(Primitive::String);
     let element = type_table.primitive(element);
     let return_ty = read(&mut type_table, element);
     let _declared = type_table.map(key, element);
@@ -63,7 +63,7 @@ fn eval_missing_tabula_key_typed(
 }
 
 fn eval_missing_tabula_key(optional: bool) -> Result<Value, RunnerError> {
-    eval_missing_tabula_key_typed(Primitive::Numerus, |table, element| {
+    eval_missing_tabula_key_typed(Primitive::Int, |table, element| {
         if optional {
             table.option(element)
         } else {
@@ -92,7 +92,7 @@ fn optional_tabula_missing_key_returns_none() {
 
 #[test]
 fn value_tabula_missing_key_returns_nil() {
-    let value = eval_missing_tabula_key_typed(Primitive::Valor, |_, element| element)
+    let value = eval_missing_tabula_key_typed(Primitive::Value, |_, element| element)
         .expect("tabula<textus, value> missing key must yield nihil, not a hard runner error");
     assert_eq!(value, Value::Nil);
 }
@@ -100,8 +100,8 @@ fn value_tabula_missing_key_returns_nil() {
 /// Evaluate `value est lista<numerus, magnitudo 8>` (or `non est`) against one runner value.
 fn eval_bounded_list_type_check(value: Value, positive: bool) -> Value {
     let mut type_table = TypeTable::new();
-    let numerus = type_table.primitive(Primitive::Numerus);
-    let bool_ty = type_table.primitive(Primitive::Bivalens);
+    let numerus = type_table.primitive(Primitive::Int);
+    let bool_ty = type_table.primitive(Primitive::Bool);
     let capacity = type_table.intern_index(IndexExpr::Literal(8));
     let bounded = type_table.bounded_array(numerus, capacity);
     let interner = Interner::new();
@@ -203,7 +203,7 @@ fn tensor_store_out_of_range_carries_the_declared_trap_identity() {
     use crate::value::TensorValue;
 
     let type_table = TypeTable::new();
-    let vacuum = type_table.primitive(Primitive::Vacuum);
+    let vacuum = type_table.primitive(Primitive::Void);
     let interner = Interner::new();
     let context = MirValidationContext::new(&type_table);
     let mut program = MirProgram::new();
@@ -263,9 +263,9 @@ fn tensor_store_out_of_range_carries_the_declared_trap_identity() {
 #[test]
 fn list_store_out_of_range_carries_the_read_trap_identity() {
     let mut type_table = TypeTable::new();
-    let numerus = type_table.primitive(Primitive::Numerus);
+    let numerus = type_table.primitive(Primitive::Int);
     let list = type_table.array(numerus);
-    let vacuum = type_table.primitive(Primitive::Vacuum);
+    let vacuum = type_table.primitive(Primitive::Void);
     let interner = Interner::new();
     let context = MirValidationContext::new(&type_table);
     let mut program = MirProgram::new();
@@ -332,7 +332,7 @@ fn complex_list_matches_list_type_check() {
 fn complex_list_lift_refuses_even_with_empty_boxed_operand() {
     use radix_mir::MirLiftOp;
     let mut types = TypeTable::new();
-    let component = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let component = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let element = types.complex(component);
     let list = types.array(element);
     let context = MirValidationContext::new(&types);
@@ -413,7 +413,7 @@ fn complex_list_contains_refuses_by_name() {
 #[test]
 fn complex_list_tensor_input_refuses_by_name() {
     let mut types = TypeTable::new();
-    let component = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let component = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let element = types.complex(component);
     let list = types.array(element);
     let context = MirValidationContext::new(&types);
@@ -470,7 +470,7 @@ fn complex_list_tensor_input_refuses_by_name() {
 #[test]
 fn complex_list_collection_operations_refuse_by_name() {
     let mut types = TypeTable::new();
-    let component = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let component = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let element = types.complex(component);
     let list = types.array(element);
     let capacity = types.intern_index(IndexExpr::Literal(1));
@@ -837,10 +837,10 @@ fn complex_list_collection_operations_refuse_by_name() {
 #[test]
 fn complex_list_dynamic_extraction_refuses_by_name() {
     let mut types = TypeTable::new();
-    let component = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let component = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
     let element = types.complex(component);
     let list = types.array(element);
-    let dynamic = types.primitive(Primitive::Valor);
+    let dynamic = types.primitive(Primitive::Value);
     let dynamic_list = types.array(dynamic);
     let extent = types.intern_index(IndexExpr::Literal(0));
     let tensor = types.tensor_with_shape(element, extent);

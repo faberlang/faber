@@ -4,8 +4,8 @@ use crate::types::{Primitive, TypeTable};
 #[test]
 fn schema_def_carries_ordered_five_field_column_metadata() {
     let types = TypeTable::new();
-    let textus = types.primitive(Primitive::Textus);
-    let numerus = types.primitive(Primitive::Numerus);
+    let textus = types.primitive(Primitive::String);
+    let numerus = types.primitive(Primitive::Int);
 
     let nomen = SchemaColumnDef {
         name: LexSymbol(1),
@@ -49,7 +49,7 @@ fn column_nullability_and_order_are_independent_fields() {
     // facts: two columns may share a nullability state while holding
     // distinct canonical order indices.
     let types = TypeTable::new();
-    let ty = types.primitive(Primitive::Textus);
+    let ty = types.primitive(Primitive::String);
     let required = SchemaColumnDef {
         name: LexSymbol(1),
         source: LexSymbol(1),

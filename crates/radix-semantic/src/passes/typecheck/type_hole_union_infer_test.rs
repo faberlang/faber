@@ -40,7 +40,7 @@ fn union_hole_accumulates_direct_flows_and_dedups() {
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let span = radix_lexer::Span::default();
     let number = checker.number_type();
-    let text = checker.types.primitive(Primitive::Textus);
+    let text = checker.types.primitive(Primitive::String);
     let var = InferVar(7001);
     let hole = fresh_union_hole(&mut checker, var.0);
 
@@ -84,7 +84,7 @@ fn union_hole_merges_member_sets_without_moving() {
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let span = radix_lexer::Span::default();
     let number = checker.number_type();
-    let text = checker.types.primitive(Primitive::Textus);
+    let text = checker.types.primitive(Primitive::String);
     let var_a = InferVar(7101);
     let var_b = InferVar(7102);
     let hole_a = fresh_union_hole(&mut checker, var_a.0);
@@ -132,7 +132,7 @@ fn union_hole_flattens_explicit_union_members() {
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let span = radix_lexer::Span::default();
     let number = checker.number_type();
-    let text = checker.types.primitive(Primitive::Textus);
+    let text = checker.types.primitive(Primitive::String);
     let var = InferVar(7201);
     let hole = fresh_union_hole(&mut checker, var.0);
 
@@ -273,7 +273,7 @@ fn type_pattern_constraint_reuses_union_accumulation() {
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let span = radix_lexer::Span::default();
     let number = checker.number_type();
-    let text = checker.types.primitive(Primitive::Textus);
+    let text = checker.types.primitive(Primitive::String);
     let source_hole = checker.fresh_infer();
 
     assert!(checker.constrain_type_pattern(source_hole, number, span, "pattern_type_mismatch",));
@@ -323,11 +323,11 @@ functio probe(_ u) → vacuum {
     assert!(
         members
             .iter()
-            .any(|ty| matches!(result.types.get(*ty), Type::Primitive(Primitive::Numerus)))
+            .any(|ty| matches!(result.types.get(*ty), Type::Primitive(Primitive::Int)))
     );
     assert!(
         members
             .iter()
-            .any(|ty| matches!(result.types.get(*ty), Type::Primitive(Primitive::Textus)))
+            .any(|ty| matches!(result.types.get(*ty), Type::Primitive(Primitive::String)))
     );
 }

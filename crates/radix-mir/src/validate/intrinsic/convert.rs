@@ -110,7 +110,7 @@ impl Validator<'_, '_> {
         span: Span,
     ) {
         let octeti_source = match self.type_kind(conversion.source_ty) {
-            Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => true,
+            Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => true,
             Type::Array(element) => {
                 matches!(
                     self.context.types.get(*element),

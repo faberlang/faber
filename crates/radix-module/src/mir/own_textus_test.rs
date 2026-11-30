@@ -20,7 +20,7 @@ incipit {
 "#;
     let unit = crate::driver::analyze_source(&session, "own-textus.fab", source, AnalyzeRequest::default())
         .expect("analysis succeeds");
-    let textus = unit.types.primitive(crate::semantic::Primitive::Textus);
+    let textus = unit.types.primitive(crate::semantic::Primitive::String);
     let lowered =
         lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("MIR lowering succeeds");
     let function = &lowered.validated.program().functions[0];

@@ -226,15 +226,15 @@ functio mostra(Mixtura p) → vacuum {
     assert_ne!(field_types[1], field_types[2]);
     assert!(matches!(
         result.result.types.get(field_types[0]),
-        radix_types::Type::Primitive(radix_types::Primitive::Textus)
+        radix_types::Type::Primitive(radix_types::Primitive::String)
     ));
     assert!(matches!(
         result.result.types.get(field_types[1]),
-        radix_types::Type::Primitive(radix_types::Primitive::Numerus)
+        radix_types::Type::Primitive(radix_types::Primitive::Int)
     ));
     assert!(matches!(
         result.result.types.get(field_types[2]),
-        radix_types::Type::Primitive(radix_types::Primitive::Bivalens)
+        radix_types::Type::Primitive(radix_types::Primitive::Bool)
     ));
     assert_ne!(local_defs[0], local_defs[1]);
     assert_ne!(local_defs[0], local_defs[2]);
@@ -339,7 +339,7 @@ fn private_genus_field_walk_is_read_checked() {
             fields: vec![
                 InterfaceStructField {
                     name: "secretum".to_owned(),
-                    ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                    ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
                     optional: false,
                     required: true,
                     default: None,
@@ -348,7 +348,7 @@ fn private_genus_field_walk_is_read_checked() {
                 },
                 InterfaceStructField {
                     name: "apertum".to_owned(),
-                    ty: InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                    ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),
                     optional: false,
                     required: true,
                     default: None,
@@ -980,7 +980,7 @@ functio count_fields<T>(T res) → numerus {
                 sponte: false,
                 axis: false,
             }],
-            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
             err: None,
             is_async: false,
             is_generator: false,
@@ -1090,7 +1090,7 @@ fn cross_package_template_call_without_body_reports_template_call_unresolved() {
                 sponte: false,
                 axis: false,
             }],
-            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Vacuum)),
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
             err: None,
             is_async: false,
             is_generator: false,
@@ -1163,9 +1163,9 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
     let sym_conversion_mid = producer_interner.intern("converted_element");
 
     let mut types = crate::TypeTable::new();
-    let num_ty = types.intern(crate::Type::Primitive(crate::Primitive::Numerus));
-    let txt_ty = types.intern(crate::Type::Primitive(crate::Primitive::Textus));
-    let vac_ty = types.intern(crate::Type::Primitive(crate::Primitive::Vacuum));
+    let num_ty = types.intern(crate::Type::Primitive(crate::Primitive::Int));
+    let txt_ty = types.intern(crate::Type::Primitive(crate::Primitive::String));
+    let vac_ty = types.intern(crate::Type::Primitive(crate::Primitive::Void));
     let span = Span::new(0, 0);
 
     let expr = |kind| HirExpression {
@@ -1600,7 +1600,7 @@ mod reduction_prelude_remap_test {
         let sym_binder = producer.intern("reducta_binder");
 
         let mut types = TypeTable::new();
-        let num_ty = types.intern(Type::Primitive(Primitive::Numerus));
+        let num_ty = types.intern(Type::Primitive(Primitive::Int));
         let span = Span::new(0, 0);
         let path = |def| HirExpression {
             id: HirId(0),

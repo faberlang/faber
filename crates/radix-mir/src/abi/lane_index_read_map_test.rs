@@ -24,7 +24,7 @@ struct Fixture {
 
 fn fixture(dynamic_offset: bool) -> Fixture {
     let mut types = TypeTable::new();
-    let scalar = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let scalar = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let shape = types.intern_index(IndexExpr::Literal(8));
     let tensor = types.tensor_with_shape(scalar, shape);
     let tensor_ty = MirType::semantic(tensor);
@@ -341,12 +341,12 @@ fn analyze(fixture: &Fixture) -> Option<Vec<LaneReadMap>> {
 
 fn in_place_lane_function() -> (TypeTable, MirFunction) {
     let mut types = TypeTable::new();
-    let scalar = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let scalar = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let shape = types.intern_index(IndexExpr::Literal(8));
     let tensor = MirType::semantic(types.tensor_with_shape(scalar, shape));
     let scalar_ty = MirType::semantic(scalar);
-    let lane_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
-    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let lane_ty = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U32));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
     let span = Span::default();
     let field = MirLocalId(0);
     let lane = MirLocalId(1);
@@ -440,7 +440,7 @@ fn identity_sum_fixture(
     extra_kernel_effect: bool,
 ) -> (TypeTable, MirProgram, MirKernelSignature) {
     let mut types = TypeTable::new();
-    let scalar = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let scalar = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let scalar_ty = MirType::semantic(scalar);
     let source_shape = types.intern_index(IndexExpr::Literal(8));
     let output_shape = types.intern_index(IndexExpr::Literal(1));
@@ -690,7 +690,7 @@ fn a_complete_transposed_lane_store_is_reported_as_not_a_lane_slice() {
         .intern_index(IndexExpr::Tuple(vec![three, two]));
     let scalar = fixture
         .types
-        .sized_numeric(Primitive::Numerus, NumericWidth::I32);
+        .sized_numeric(Primitive::Int, NumericWidth::I32);
     let source_ty = MirType::semantic(fixture.types.tensor_with_shape(scalar, source_shape));
     let output_ty = MirType::semantic(fixture.types.tensor_with_shape(scalar, output_shape));
     fixture.function.params[0].ty = source_ty;
@@ -1128,7 +1128,7 @@ fn a_non_lane_single_lane_kernel_keeps_distinct_input_and_output_bindings() {
     let (mut types, mut function) = in_place_lane_function();
     function.params[1].mode = MirParamMode::Owned;
     function.params[1].ty =
-        MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::I32));
+        MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I32));
     let validation = MirValidationContext::new(&types);
     assert!(MirKernelSignature::is_single_lane_form(
         &function,
@@ -1341,7 +1341,7 @@ fn rank_n_fixture(
     }
 
     let mut types = TypeTable::new();
-    let scalar = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let scalar = types.sized_numeric(Primitive::Int, NumericWidth::I32);
     let scalar_ty = MirType::semantic(scalar);
     let span = Span::default();
     let rank = dims.len();

@@ -40,7 +40,7 @@ fn expect_structured_error<'a>(
 #[test]
 fn reports_use_after_move() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let func_ty = types.function(FuncSig {
         type_params: Vec::new(),
         params: vec![ParamType {
@@ -156,7 +156,7 @@ fn reports_use_after_move() {
 #[test]
 fn reports_mutable_borrow_conflict() {
     let types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let shared = HirExpression {
         id: radix_hir::HirId(1),
         kind: HirExpressionKind::Ref(
@@ -256,7 +256,7 @@ fn reports_mutable_borrow_conflict() {
 #[test]
 fn allows_repoint_of_reference_parameter() {
     let types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let assign = HirExpression {
         id: radix_hir::HirId(1),
         kind: HirExpressionKind::Assign(
@@ -336,7 +336,7 @@ fn allows_repoint_of_reference_parameter() {
 #[test]
 fn reports_use_after_move_in_assignment_index() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let move_callee_ty = types.function(FuncSig {
         type_params: Vec::new(),
         params: vec![ParamType {
@@ -490,7 +490,7 @@ fn reports_use_after_move_in_assignment_index() {
 #[test]
 fn reports_reference_passed_to_in_position() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let callee_ty = types.function(FuncSig {
         type_params: Vec::new(),
         params: vec![ParamType {
@@ -597,7 +597,7 @@ fn reports_reference_passed_to_in_position() {
 #[test]
 fn warns_when_in_parameter_is_never_mutated() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let read = HirExpression {
         id: radix_hir::HirId(1),
         kind: HirExpressionKind::Path(DefId(1)),
@@ -668,7 +668,7 @@ fn warns_when_in_parameter_is_never_mutated() {
 #[test]
 fn warns_when_from_parameter_is_never_consumed() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let read = HirExpression {
         id: radix_hir::HirId(1),
         kind: HirExpressionKind::Path(DefId(1)),
@@ -740,7 +740,7 @@ fn warns_when_from_parameter_is_never_consumed() {
 fn analyze_modes_rejects_use_after_move_without_rust_lifetime() {
     use super::borrow::analyze_modes;
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let own_number = types.access_marker(AccessMarker::Own, number);
     let func_ty = types.function(FuncSig {
         type_params: Vec::new(),
@@ -864,8 +864,8 @@ fn analyze_modes_rejects_use_after_move_without_rust_lifetime() {
 #[test]
 fn reports_write_while_borrowed_via_mutating_method_call() {
     let types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let number = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
 
     // Shared borrow of local
     let shared = HirExpression {
@@ -985,8 +985,8 @@ fn reports_write_while_borrowed_via_mutating_method_call() {
 #[test]
 fn allows_consecutive_mutating_method_calls_on_same_receiver() {
     let types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let number = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
 
     let method_call = |expr_id, receiver_id, arg_id, value| HirExpression {
         id: radix_hir::HirId(expr_id),
@@ -1083,7 +1083,7 @@ fn allows_consecutive_mutating_method_calls_on_same_receiver() {
 #[test]
 fn allows_non_mutating_method_call_while_borrowed() {
     let types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
 
     // Shared borrow of local
     let shared = HirExpression {
@@ -1197,8 +1197,8 @@ fn allows_non_mutating_method_call_while_borrowed() {
 #[test]
 fn mutating_method_call_marks_param_as_mutated() {
     let types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
+    let number = types.primitive(Primitive::Int);
+    let vacuum = types.primitive(Primitive::Void);
 
     // Method call on 'in' param returning Vacuum (mutating)
     let method_call = HirExpression {
@@ -1292,7 +1292,7 @@ fn mutating_method_call_marks_param_as_mutated() {
 #[test]
 fn bodyless_function_with_in_param_has_no_warning() {
     let types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
 
     let program = HirModule {
         items: vec![HirItem {
@@ -1344,7 +1344,7 @@ fn bodyless_function_with_in_param_has_no_warning() {
 #[test]
 fn bodyless_function_with_from_param_has_no_warning() {
     let types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
 
     let program = HirModule {
         items: vec![HirItem {
@@ -1396,7 +1396,7 @@ fn bodyless_function_with_from_param_has_no_warning() {
 #[test]
 fn bodyless_function_with_owned_param_is_ok() {
     let types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
 
     let program = HirModule {
         items: vec![HirItem {
@@ -1448,7 +1448,7 @@ fn bodyless_function_with_owned_param_is_ok() {
 #[test]
 fn empty_function_body_has_no_borrow_errors() {
     let types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
 
     let program = HirModule {
         items: vec![HirItem {
@@ -1622,7 +1622,7 @@ fn dual_explicit_ref_program(param_ty: radix_types::TypeId) -> HirModule {
 #[test]
 fn analyze_modes_does_not_reject_unmarked_explicit_ref_conflict() {
     let types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let result = analyze_modes(
         &dual_explicit_ref_program(number),
         &Resolver::new(),
@@ -1639,7 +1639,7 @@ fn analyze_modes_does_not_reject_unmarked_explicit_ref_conflict() {
 #[test]
 fn analyze_modes_rejects_mut_root_explicit_ref_conflict() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let mut_ty = types.access_marker(AccessMarker::Mut, number);
     let result = analyze_modes(
         &dual_explicit_ref_program(mut_ty),
@@ -1663,7 +1663,7 @@ fn analyze_modes_rejects_mut_root_explicit_ref_conflict() {
 /// must release at call end, so rust-lifetime qualification accepts the
 /// program.
 fn const_into_mut_sequential_use_program(types: &mut TypeTable) -> HirModule {
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     // `poke(a)` with a named `poke` Path (callee.ty unset).
     let poke_call = HirExpression {
         id: radix_hir::HirId(4),

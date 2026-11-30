@@ -411,6 +411,6 @@ impl FunctionBuilder<'_> {
 
     /// Test the canonical vacuum semantic ID; this is not alias normalization.
     pub(super) fn is_vacuum(&self, ty: MirType) -> bool {
-        ty.semantic_id() == self.types.primitive(Primitive::Vacuum)
+        ty.semantic_id() == self.types.primitive(Primitive::Void)
     }
 }

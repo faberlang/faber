@@ -18,7 +18,7 @@ fn size_param(def_id: u32, name: u32) -> HirTypeParam {
 #[test]
 fn only_unwitnessed_size_parameters_get_hidden_scalar_formals() {
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let source_witness = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
         parameter: 0,
         axis: 0,

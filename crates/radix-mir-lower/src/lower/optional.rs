@@ -110,7 +110,7 @@ impl FunctionBuilder<'_> {
         } else {
             value
         };
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
         let is_nil = self.assign_temp(
             MirValueKind::Unary { op: MirUnOp::IsNil, operand: value.clone() },
             bivalens,
@@ -134,10 +134,7 @@ impl FunctionBuilder<'_> {
         // WHY: a nullable result (`T ∪ nihil vel T ∪ nihil`) keeps the option carrier; a
         // non-nullable result takes the proven-present payload.
         let result_nullable = expr.ty.is_some_and(|ty| {
-            self.types.nullable_inner(ty).is_some()
-                || self
-                    .types
-                    .equals(ty, self.types.primitive(Primitive::Nihil))
+            self.types.nullable_inner(ty).is_some() || self.types.equals(ty, self.types.primitive(Primitive::None))
         });
         let lhs_nullable = lhs
             .ty
@@ -197,7 +194,7 @@ impl FunctionBuilder<'_> {
         }
         let result = self.push_temp(ty, span);
         let result_place = MirPlace::temp(result);
-        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bool));
         let is_nil = self.assign_temp(
             MirValueKind::Unary { op: MirUnOp::IsNil, operand: base.clone() },
             bivalens,

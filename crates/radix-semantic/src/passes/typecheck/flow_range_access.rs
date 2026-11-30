@@ -87,7 +87,7 @@ impl TypeChecker<'_> {
     ) -> bool {
         if !matches!(
             entry.receiver,
-            IntrinsicReceiver::Lista | IntrinsicReceiver::Textus
+            IntrinsicReceiver::List | IntrinsicReceiver::String
         ) {
             return false;
         }

@@ -81,7 +81,7 @@ fn importing_module(interner: &mut radix_lexer::Interner) -> HirModule {
 /// [`CCodegen::generate_package_unit`] call classifies against.
 fn int_type_table() -> (TypeTable, TypeId) {
     let mut types = TypeTable::default();
-    let numerus = types.intern(radix_types::Type::Primitive(Primitive::Numerus));
+    let numerus = types.intern(radix_types::Type::Primitive(Primitive::Int));
     (types, numerus)
 }
 
@@ -261,9 +261,9 @@ fn a_private_function_sharing_an_imports_symbol_takes_a_distinct_name() {
     let member = member_symbol(&mut interner);
     let mut emitter = CCodegen::new(&analyzed.hir, &analyzed.interner);
     let mut facts = FxHashMap::default();
-    let numerus = analyzed.types.intern(radix_types::Type::Primitive(
-        radix_types::Primitive::Numerus,
-    ));
+    let numerus = analyzed
+        .types
+        .intern(radix_types::Type::Primitive(radix_types::Primitive::Int));
     facts.insert((BINDING, member), plain_function_fact(numerus));
     emitter.set_imported_functions(facts);
     let code = emitter

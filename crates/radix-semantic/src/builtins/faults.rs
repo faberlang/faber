@@ -229,7 +229,7 @@ fn read_variants(tokens: &[&'static str], mut cursor: usize) -> (Vec<VariantShap
 /// spell the English surface (`string`). Anything else reads as no payload.
 fn primitive_for(type_word: &str) -> Option<Primitive> {
     match type_word {
-        "string" => Some(Primitive::Textus),
+        "string" => Some(Primitive::String),
         other => Primitive::from_name(other),
     }
 }

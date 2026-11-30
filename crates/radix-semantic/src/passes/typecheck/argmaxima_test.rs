@@ -20,7 +20,7 @@ fn argmax_resolves_on_numeric_list_as_integer_option() {
     assert_eq!(tys.len(), 2, "one lista local and one winner local");
     assert!(
         matches!(unit.types.get(tys[1]), Type::Option(inner)
-            if matches!(unit.types.get(*inner), Type::Primitive(crate::Primitive::Numerus))),
+            if matches!(unit.types.get(*inner), Type::Primitive(crate::Primitive::Int))),
         "argmaxima must return numerus ∪ nihil, got {:?}",
         unit.types.get(tys[1])
     );
@@ -38,7 +38,7 @@ fn argmin_mirrors_argmax_on_numeric_list() {
     let tys = entry_local_tys(&unit);
     assert!(
         matches!(unit.types.get(tys[1]), Type::Option(inner)
-            if matches!(unit.types.get(*inner), Type::Primitive(crate::Primitive::Numerus))),
+            if matches!(unit.types.get(*inner), Type::Primitive(crate::Primitive::Int))),
         "argminima must mirror argmaxima's numerus ∪ nihil shape, got {:?}",
         unit.types.get(tys[1])
     );

@@ -58,23 +58,21 @@ impl KeywordSurface for TestSurface {
 
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
-            TypeBindingKind::Primitive(Primitive::Textus) => "textus",
-            TypeBindingKind::Primitive(Primitive::Numerus) => "numerus",
-            TypeBindingKind::Primitive(Primitive::Bivalens) => "bivalens",
-            TypeBindingKind::Primitive(Primitive::Vacuum) => "vacuum",
-            TypeBindingKind::Collection(radix_types::CollectionKind::Lista) => "lista",
-            TypeBindingKind::Collection(radix_types::CollectionKind::Tabula) => "tabula",
-            TypeBindingKind::Collection(radix_types::CollectionKind::Copia) => "copia",
-            TypeBindingKind::Collection(radix_types::CollectionKind::Promissum) => "promissum",
+            TypeBindingKind::Primitive(Primitive::String) => "textus",
+            TypeBindingKind::Primitive(Primitive::Int) => "numerus",
+            TypeBindingKind::Primitive(Primitive::Bool) => "bivalens",
+            TypeBindingKind::Primitive(Primitive::Void) => "vacuum",
+            TypeBindingKind::Collection(radix_types::CollectionKind::List) => "lista",
+            TypeBindingKind::Collection(radix_types::CollectionKind::Map) => "tabula",
+            TypeBindingKind::Collection(radix_types::CollectionKind::Set) => "copia",
+            TypeBindingKind::Collection(radix_types::CollectionKind::Promise) => "promissum",
             TypeBindingKind::Collection(radix_types::CollectionKind::Cursor) => "cursor",
             TypeBindingKind::TensorFamily(radix_types::TensorFamilyKind::Tensor) => "tensor",
             TypeBindingKind::TensorFamily(radix_types::TensorFamilyKind::Vector) => "vector",
             TypeBindingKind::TensorFamily(radix_types::TensorFamilyKind::Matrix) => "matrix",
-            TypeBindingKind::TensorFamily(radix_types::TensorFamilyKind::Sparsa) => "sparsa",
+            TypeBindingKind::TensorFamily(radix_types::TensorFamilyKind::Sparse) => "sparsa",
             TypeBindingKind::TensorFamily(radix_types::TensorFamilyKind::Atomic) => "atomic",
-            TypeBindingKind::TensorFamily(radix_types::TensorFamilyKind::Intervallum) => {
-                "intervallum"
-            }
+            TypeBindingKind::TensorFamily(radix_types::TensorFamilyKind::Range) => "intervallum",
             _ => "type",
         }
     }
@@ -355,8 +353,8 @@ fn expression_item_lists_emit_between_only() {
                 span: span(),
             }),
             vec![
-                types.primitive(Primitive::Numerus),
-                types.primitive(Primitive::Textus),
+                types.primitive(Primitive::Int),
+                types.primitive(Primitive::String),
             ],
             vec![call_arg(int(&interner, 1)), call_arg(int(&interner, 2))],
             None,
@@ -373,7 +371,7 @@ fn expression_item_lists_emit_between_only() {
         HirParam {
             def_id: DefId(50),
             name: interner.intern("a"),
-            ty: types.primitive(Primitive::Numerus),
+            ty: types.primitive(Primitive::Int),
             mode: HirParamMode::Owned,
             optional: false,
             sponte: false,
@@ -383,7 +381,7 @@ fn expression_item_lists_emit_between_only() {
         HirParam {
             def_id: DefId(51),
             name: interner.intern("b"),
-            ty: types.primitive(Primitive::Textus),
+            ty: types.primitive(Primitive::String),
             mode: HirParamMode::Owned,
             optional: false,
             sponte: false,
@@ -395,7 +393,7 @@ fn expression_item_lists_emit_between_only() {
         id: radix_hir::HirId(16),
         kind: HirExpressionKind::Clausura(
             closure_params,
-            Some(types.primitive(Primitive::Numerus)),
+            Some(types.primitive(Primitive::Int)),
             None,
             Box::new(int(&interner, 0)),
         ),
@@ -412,7 +410,7 @@ fn expression_item_lists_emit_between_only() {
             vec![HirParam {
                 def_id: DefId(52),
                 name: interner.intern("only"),
-                ty: types.primitive(Primitive::Numerus),
+                ty: types.primitive(Primitive::Int),
                 mode: HirParamMode::Owned,
                 optional: false,
                 sponte: false,
@@ -548,7 +546,7 @@ fn canonical_reemission_is_idempotent_for_the_cs1_fixture() {
     // source fixture must produce byte-identical output on every pass.
     let mut interner = Interner::new();
     let types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let type_name = interner.intern("T");
     let param_name = interner.intern("x");
     let function = empty_function(
@@ -604,7 +602,7 @@ fn canonical_reemission_is_idempotent_for_the_cs1_fixture() {
 fn tuple_without_type_args_derives_iuncta_prefix_from_expression_type() {
     let interner = Interner::new();
     let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     let one_tuple = types.intern(Type::Tuple(vec![number]));
 
     let rest_tuple = HirExpression {
@@ -699,8 +697,8 @@ fn multi_subject_alternatives_roundtrip_through_hir() {
         }
         fn type_surface(&self, kind: TypeBindingKind) -> &str {
             match kind {
-                TypeBindingKind::Primitive(Primitive::Bivalens) => "bivalens",
-                TypeBindingKind::Primitive(Primitive::Vacuum) => "vacuum",
+                TypeBindingKind::Primitive(Primitive::Bool) => "bivalens",
+                TypeBindingKind::Primitive(Primitive::Void) => "vacuum",
                 _ => "type",
             }
         }

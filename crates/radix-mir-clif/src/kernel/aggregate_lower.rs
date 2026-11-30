@@ -101,12 +101,12 @@ impl KernelLowerer<'_, '_> {
         let want = carrier_of(self.types, ty)?;
         let value = self.coerce(value, carrier, want)?;
         let value = match self.types.get(ty.semantic_id()) {
-            SemanticType::SizedNumeric(Primitive::Numerus, NumericWidth::D64)
+            SemanticType::SizedNumeric(Primitive::Int, NumericWidth::D64)
             | SemanticType::SaturatingWord(_)
             | SemanticType::PolicyFloat(_, _) => {
                 return Err("kernel aggregate element store policy".to_owned());
             }
-            SemanticType::SizedNumeric(Primitive::Numerus, width)
+            SemanticType::SizedNumeric(Primitive::Int, width)
                 if matches!(
                     width,
                     NumericWidth::I8

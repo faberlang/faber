@@ -134,7 +134,7 @@ impl FunctionBuilder<'_> {
                 let scalar = self.runtime_call_value(
                     MirIntrinsic::TensorShapeSize(expression),
                     arguments,
-                    MirType::semantic(self.types.primitive(Primitive::Fractus)),
+                    MirType::semantic(self.types.primitive(Primitive::Float)),
                     expr.span,
                 );
                 // The size name reads as an int, so convert the float shape-size operand
@@ -144,7 +144,7 @@ impl FunctionBuilder<'_> {
                     MirIntrinsic::Convert(MirConversion {
                         store: None,
                         flavor: MirConversionFlavor::Runtime,
-                        source_ty: MirType::semantic(self.types.primitive(Primitive::Fractus)),
+                        source_ty: MirType::semantic(self.types.primitive(Primitive::Float)),
                         target_ty: numerus,
                         params: Vec::new(),
                         recovery: None,

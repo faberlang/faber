@@ -294,8 +294,8 @@ fn validate_flat_source(
 pub fn is_numeric_element(ty: TypeId, types: &TypeTable) -> bool {
     matches!(
         normalized_type(ty, types),
-        Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-            | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+        Type::Primitive(Primitive::Int | Primitive::Float)
+            | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
     )
 }
 
@@ -526,7 +526,7 @@ fn dim_to_usize(dim: i64) -> Result<usize, RectangularListaLiteralError> {
 /// [`ensure_lista_numerus_type`] during mutable analysis to establish it.
 #[must_use]
 pub fn lista_numerus_type(types: &TypeTable) -> Option<TypeId> {
-    types.find_array(types.primitive(Primitive::Numerus))
+    types.find_array(types.primitive(Primitive::Int))
 }
 
 /// Ensure the unbounded `lista<numerus>` shape-buffer type exists in `types`.
@@ -535,7 +535,7 @@ pub fn lista_numerus_type(types: &TypeTable) -> Option<TypeId> {
 /// Typechecking calls this on admitted conversions so immutable downstream
 /// consumers can use [`lista_numerus_type`] without extending the arena.
 pub fn ensure_lista_numerus_type(types: &mut TypeTable) -> TypeId {
-    let number = types.primitive(Primitive::Numerus);
+    let number = types.primitive(Primitive::Int);
     types.ensure_array(number)
 }
 

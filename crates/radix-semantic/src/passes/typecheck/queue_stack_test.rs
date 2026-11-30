@@ -22,12 +22,12 @@ fn queue_and_stack_declarations_lower_to_distinct_kinds() {
     assert!(matches!(
         unit.types.get(function.params[0].ty),
         Type::Queue(element)
-            if unit.types.equals(*element, unit.types.primitive(crate::Primitive::Numerus))
+            if unit.types.equals(*element, unit.types.primitive(crate::Primitive::Int))
     ));
     assert!(matches!(
         unit.types.get(function.params[1].ty),
         Type::BoundedStack { element, capacity }
-            if unit.types.equals(*element, unit.types.primitive(crate::Primitive::Textus))
+            if unit.types.equals(*element, unit.types.primitive(crate::Primitive::String))
                 && matches!(unit.types.get_index(*capacity), IndexExpr::Literal(4))
     ));
 }

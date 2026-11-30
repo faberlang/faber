@@ -20,7 +20,7 @@ impl KeywordSurface for Surface {
 
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
-            TypeBindingKind::Primitive(Primitive::Numerus) => "int",
+            TypeBindingKind::Primitive(Primitive::Int) => "int",
             _ => panic!("unexpected type: {kind:?}"),
         }
     }
@@ -42,7 +42,7 @@ fn sig(ret: radix_types::TypeId) -> FuncSig {
 #[test]
 fn function_declarations_and_interface_methods_emit_both_purity_modifiers() {
     let types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let mut interner = Interner::new();
     let function_name = interner.intern("compute");
     let contract_name = interner.intern("Operations");
@@ -115,7 +115,7 @@ fn function_declarations_and_interface_methods_emit_both_purity_modifiers() {
 #[test]
 fn closure_emits_purity_from_its_function_signature() {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let signature = types.function(sig(int));
     let interner = Interner::new();
     let closure = HirExpression {
@@ -143,7 +143,7 @@ fn closure_emits_purity_from_its_function_signature() {
 #[test]
 fn function_types_emit_purity_before_the_return_arrow() {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let function = types.function(sig(int));
     let interner = Interner::new();
     let codegen = crate::FaberCodegen::new(&types, &interner);
@@ -156,7 +156,7 @@ fn function_types_emit_purity_before_the_return_arrow() {
 #[test]
 fn unqualified_function_types_remain_unqualified() {
     let mut types = TypeTable::new();
-    let int = types.primitive(Primitive::Numerus);
+    let int = types.primitive(Primitive::Int);
     let mut signature = sig(int);
     signature.is_free = false;
     signature.is_pure = false;

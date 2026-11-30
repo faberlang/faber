@@ -316,7 +316,7 @@ impl Parser {
             let (name, path, name_str, authored_word, head_kind) = self.parse_type_head()?;
             if let Some(width) = radix_types::numeric_width::lista_sugar_width_marker(&name_str) {
                 form = TypeFormLevel::SHORT;
-                head_out = Some(BuiltinTypeHead::Collection(CollectionKind::Lista));
+                head_out = Some(BuiltinTypeHead::Collection(CollectionKind::List));
                 self.parse_list_width_sugar(&name, width)?
             } else if let Some(width) =
                 radix_types::numeric_width::tensor_sugar_width_marker(&name_str)
@@ -354,7 +354,7 @@ impl Parser {
                 let signed = head_kind == Some(BuiltinTypeHead::Signed);
                 self.parse_param_int(name.span, signed)?
             } else if path.len() == 1
-                && head_kind == Some(BuiltinTypeHead::Primitive(Primitive::Fractus))
+                && head_kind == Some(BuiltinTypeHead::Primitive(Primitive::Float))
                 && self.check(&TokenKind::LBracket)
             {
                 self.parse_param_float(name.span)?
@@ -362,7 +362,7 @@ impl Parser {
                 && matches!(
                     head_kind,
                     Some(BuiltinTypeHead::Primitive(
-                        Primitive::Numerus | Primitive::Fractus
+                        Primitive::Int | Primitive::Float
                     ))
                 )
                 && self.check(&TokenKind::LtAscii)
@@ -508,7 +508,7 @@ impl Parser {
                 self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
                 Ok(TypeExprKind::Atomic(elem))
             }
-            Some(BuiltinTypeHead::Collection(CollectionKind::Promissum)) => {
+            Some(BuiltinTypeHead::Collection(CollectionKind::Promise)) => {
                 let success = Box::new(self.parse_type()?);
                 if self.eat(&TokenKind::ExitArrow) {
                     let alternate = Box::new(self.parse_type()?);
@@ -542,7 +542,7 @@ impl Parser {
                 self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
                 Ok(TypeExprKind::Tensor(elem, shape))
             }
-            Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Sparsa)) => {
+            Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Sparse)) => {
                 let elem = Box::new(self.parse_type()?);
                 if !self.eat(&TokenKind::Comma) {
                     return Err(ParseError::structured(
@@ -617,7 +617,7 @@ impl Parser {
         let mut labels = HashSet::new();
         loop {
             let param = if path.len() == 1
-                && head == Some(BuiltinTypeHead::Collection(CollectionKind::Lista))
+                && head == Some(BuiltinTypeHead::Collection(CollectionKind::List))
                 && self.looks_like_sized_range_arg()
             {
                 // A count range after the `size` marker: `list<T, magnitudo 1…8>`.
@@ -735,7 +735,7 @@ impl Parser {
             GenericArgExpr::Name(ident) => {
                 let text = self.interner.resolve(ident.name);
                 BuiltinTypeHead::from_canonical_name(text)
-                    == Some(BuiltinTypeHead::Primitive(Primitive::Numerus))
+                    == Some(BuiltinTypeHead::Primitive(Primitive::Int))
                     || text == "int"
             }
             _ => false,
@@ -889,7 +889,7 @@ impl Parser {
         name: &Ident,
         width: &str,
     ) -> Result<TypeExprKind, ParseError> {
-        let lista = BuiltinTypeHead::Collection(CollectionKind::Lista);
+        let lista = BuiltinTypeHead::Collection(CollectionKind::List);
         self.reject_type_sugar_angle_bracket(lista)?;
         if self.check(&TokenKind::LBracket) {
             return Err(self.invalid_type_error("lista_sugar_bracket_form"));
@@ -988,7 +988,7 @@ impl Parser {
         width: &str,
     ) -> Result<TypeExprKind, ParseError> {
         self.reject_type_sugar_angle_bracket(BuiltinTypeHead::TensorFamily(
-            TensorFamilyKind::Sparsa,
+            TensorFamilyKind::Sparse,
         ))?;
         let elem = self.width_element_type_expr(width, name.span);
         let shape = if self.check(&TokenKind::LBracket) {
@@ -1099,7 +1099,7 @@ impl Parser {
     ) -> Result<(), ParseError> {
         if self.check(&TokenKind::LtAscii) {
             let issue = match sugar {
-                BuiltinTypeHead::Collection(CollectionKind::Lista) => {
+                BuiltinTypeHead::Collection(CollectionKind::List) => {
                     "lista_sugar_angle_bracket_form"
                 }
                 BuiltinTypeHead::TensorFamily(TensorFamilyKind::Vector) => {

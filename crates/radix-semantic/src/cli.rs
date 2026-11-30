@@ -1059,11 +1059,11 @@ impl CliBuilder<'_> {
         span: Span,
     ) -> CliType {
         match builtin_head.map(BuiltinTypeHead::from_syntax) {
-            Some(BuiltinTypeHead::Primitive(Primitive::Textus)) => CliType::Textus,
-            Some(BuiltinTypeHead::Primitive(Primitive::Numerus)) => CliType::Numerus,
-            Some(BuiltinTypeHead::Primitive(Primitive::Fractus)) => CliType::Fractus,
-            Some(BuiltinTypeHead::Primitive(Primitive::Bivalens)) => CliType::Bivalens,
-            Some(BuiltinTypeHead::Primitive(Primitive::Ignotum)) => CliType::Ignotum,
+            Some(BuiltinTypeHead::Primitive(Primitive::String)) => CliType::Textus,
+            Some(BuiltinTypeHead::Primitive(Primitive::Int)) => CliType::Numerus,
+            Some(BuiltinTypeHead::Primitive(Primitive::Float)) => CliType::Fractus,
+            Some(BuiltinTypeHead::Primitive(Primitive::Bool)) => CliType::Bivalens,
+            Some(BuiltinTypeHead::Primitive(Primitive::Unknown)) => CliType::Ignotum,
             _ => {
                 let spelling = self.interner.resolve(name);
                 self.error_with(
@@ -1084,8 +1084,8 @@ impl CliBuilder<'_> {
             TypeExprKind::Named(inner, inner_params) if inner_params.is_empty() => {
                 let spelling = self.interner.resolve(inner.name);
                 match element.builtin_head.map(BuiltinTypeHead::from_syntax) {
-                    Some(BuiltinTypeHead::Primitive(Primitive::Textus)) => CliType::ListaTextus,
-                    Some(BuiltinTypeHead::Primitive(Primitive::Numerus)) => CliType::ListaNumerus,
+                    Some(BuiltinTypeHead::Primitive(Primitive::String)) => CliType::ListaTextus,
+                    Some(BuiltinTypeHead::Primitive(Primitive::Int)) => CliType::ListaNumerus,
                     // Keep raw-byte recognition on the element spelling so it shares list
                     // syntax while remaining a distinct CLI conversion family.
                     _ if radix_types::BitsWidth::from_marker(spelling)

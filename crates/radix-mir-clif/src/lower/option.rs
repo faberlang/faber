@@ -127,7 +127,7 @@ impl FunctionLower<'_, '_> {
         }
         if matches!(
             resolve(self.state.input.types, base_ty.semantic_id()),
-            Type::Primitive(Primitive::Nihil)
+            Type::Primitive(Primitive::None)
         ) {
             return Ok((self.builder.ins().iconst(types::I64, 0), Rep::Opt));
         }

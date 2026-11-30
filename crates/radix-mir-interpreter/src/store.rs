@@ -114,7 +114,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         // live element, so an out-of-range element traps here instead of surviving the authored
         // conversion (which passes a `Value::Tensor` through unchanged).
         let container = match self.types.get(target) {
-            Type::Tensor(element, _) | Type::Sparsa(element, _) => {
+            Type::Tensor(element, _) | Type::Sparse(element, _) => {
                 Some((ContainerCarrier::Sequence, *element))
             }
             Type::Vector(element, _) => Some((ContainerCarrier::Vector, *element)),
@@ -392,7 +392,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             target = *inner;
         }
         match self.types.get(target) {
-            Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal() => Some(*width),
+            Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => Some(*width),
             _ => None,
         }
     }
@@ -431,11 +431,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             target = *inner;
         }
         match self.types.get(target) {
-            Type::Primitive(Primitive::Numerus) => {
+            Type::Primitive(Primitive::Int) => {
                 Some((SlotPolicy::Trapping, NumericWidth::I64, None))
             }
             // Unbounded `inf` has no width boundary to check at an implicit store.
-            Type::SizedNumeric(Primitive::Numerus, width) if width.integer_range().is_some() => {
+            Type::SizedNumeric(Primitive::Int, width) if width.integer_range().is_some() => {
                 Some((SlotPolicy::Trapping, *width, None))
             }
             Type::ModularWord(width) => Some((SlotPolicy::Wrapping, *width, None)),
@@ -621,7 +621,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         self.operand_plain_type(operand).is_some_and(|ty| {
             matches!(
                 self.types.get(ty),
-                Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf)
+                Type::SizedNumeric(Primitive::Int, NumericWidth::Inf)
             )
         })
     }
@@ -633,7 +633,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         operand: &radix_mir::MirOperand,
     ) -> Option<NumericWidth> {
         match self.types.get(self.operand_plain_type(operand)?) {
-            Type::SizedNumeric(Primitive::Numerus, width) if width.is_decimal() => Some(*width),
+            Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => Some(*width),
             _ => None,
         }
     }

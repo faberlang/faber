@@ -352,7 +352,7 @@ functio apply() → vacuum {
             name: "Meta".to_owned(),
             fields: vec![InterfaceStructField {
                 name: "selector".to_owned(),
-                ty: InterfaceTypeSnapshot::Primitive(Primitive::Textus),
+                ty: InterfaceTypeSnapshot::Primitive(Primitive::String),
                 optional: false,
                 required: true,
                 default: None,
