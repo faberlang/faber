@@ -2725,6 +2725,31 @@ pub mod device {
         ret: Some(Ptr),
     };
 
+    /// Shared-backing packed reshape: (handle, shape list) -> handle.
+    pub const PACKED_TENSOR_RESHAPE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_packed_tensor_reshape",
+        params: &[I64, Ptr],
+        ret: Some(I64),
+    };
+    /// Packed axis-0 slice: (handle, start, end, step) -> handle.
+    pub const PACKED_TENSOR_SLICE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_packed_tensor_slice",
+        params: &[I64, I64, I64, I64],
+        ret: Some(I64),
+    };
+    /// Packed multi-axis slice: (handle, starts, ends, steps, keeps, inclusives) -> handle.
+    pub const PACKED_TENSOR_SLICE_ND: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_packed_tensor_slice_nd",
+        params: &[I64, Ptr, Ptr, Ptr, Ptr, Ptr],
+        ret: Some(I64),
+    };
+    /// Packed transpose: (handle) -> handle, trapping when the layout cannot be viewed.
+    pub const PACKED_TENSOR_TRANSPOSE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_packed_tensor_transpose",
+        params: &[I64],
+        ret: Some(I64),
+    };
+
     /// Decode fixed-layout little-endian record rows: (byte list, shape list, semantic element type id).
     pub const TENSOR_FROM_RECORD_BYTES: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_from_record_bytes",
@@ -3960,6 +3985,10 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::PACKED_TENSOR_TO_WORDS,
     device::PACKED_TENSOR_FROM_BYTES,
     device::PACKED_TENSOR_TO_BYTES,
+    device::PACKED_TENSOR_RESHAPE,
+    device::PACKED_TENSOR_SLICE,
+    device::PACKED_TENSOR_SLICE_ND,
+    device::PACKED_TENSOR_TRANSPOSE,
     device::FRAME_ENTER,
     device::FRAME_LEAVE,
     device::TENSOR_PIN,

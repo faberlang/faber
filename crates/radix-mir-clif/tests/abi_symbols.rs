@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use radix_mir_clif::abi::RUNTIME_SYMBOLS;
+use radix_mir_clif::abi::{AbiTy, RUNTIME_SYMBOLS};
 
 fn runtime_exports() -> BTreeSet<String> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/clif/src");
@@ -57,6 +57,30 @@ fn every_runtime_export_is_in_the_table() {
             table.contains(export.as_str()),
             "runtime/clif exports {export}, which the generator's table does not declare"
         );
+    }
+}
+
+#[test]
+fn packed_view_signatures_match_runtime() {
+    use AbiTy::{I64, Ptr};
+    for (name, params) in [
+        ("__faber_clif_v1_packed_tensor_reshape", &[I64, Ptr][..]),
+        (
+            "__faber_clif_v1_packed_tensor_slice",
+            &[I64, I64, I64, I64][..],
+        ),
+        (
+            "__faber_clif_v1_packed_tensor_slice_nd",
+            &[I64, Ptr, Ptr, Ptr, Ptr, Ptr][..],
+        ),
+        ("__faber_clif_v1_packed_tensor_transpose", &[I64][..]),
+    ] {
+        let symbol = RUNTIME_SYMBOLS
+            .iter()
+            .find(|symbol| symbol.name == name)
+            .expect(name);
+        assert_eq!(symbol.params, params, "{name}");
+        assert_eq!(symbol.ret, Some(I64), "{name}");
     }
 }
 
