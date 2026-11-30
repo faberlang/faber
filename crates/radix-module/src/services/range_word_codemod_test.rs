@@ -190,3 +190,29 @@ fn carried_reduction_english_head_rewrites() {
     let expected = "let int x ← reduce exclusive 4 carry 0 as acc let i { return acc + i }\n";
     assert_rewrite("en", source, expected, 1);
 }
+
+#[test]
+fn reduction_nonliteral_and_descending_bounds_are_unchanged() {
+    let source = "print reduce via sum from 0 ‥ -3\nprint reduce via sum from xs\nprint reduce via sum from 0 ‥ N\n";
+    assert_rewrite("en", source, source, 0);
+}
+
+#[test]
+fn carried_reduction_lockstep_obeys_first_source_gate() {
+    let source = "let int x ← reduce range 0 ‥ 4 with 0 … 5 carry 0 as acc let i with j { return acc + i + j }\n";
+    let expected =
+        "let int x ← reduce exclusive 4 with inclusive 5 carry 0 as acc let i with j { return acc + i + j }\n";
+    assert_rewrite("en", source, expected, 2);
+    let source = "let int x ← reduce range 1 ‥ 4 with 0 ‥ 5 carry 0 as acc let i with j { return acc + i + j }\n";
+    assert_rewrite("en", source, source, 0);
+    let source = "let int x ← reduce range 0 ‥ 4 with 1 ‥ 5 carry 0 as acc let i with j { return acc + i + j }\n";
+    let expected = "let int x ← reduce exclusive 4 with 1 ‥ 5 carry 0 as acc let i with j { return acc + i + j }\n";
+    assert_rewrite("en", source, expected, 1);
+}
+
+#[test]
+fn latin_plain_reduction_uses_range_word() {
+    let source = "nota reducta via summa ex 0 ‥ 0\n";
+    let expected = "nota reducta via summa ante 0\n";
+    assert_rewrite("la", source, expected, 1);
+}

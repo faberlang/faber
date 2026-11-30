@@ -94,7 +94,7 @@ different loop to hide a check; inspect generated output and report the site.
 main {
     let tf32[2, 2, 2] grid ← tf32[2, 2, 2] {}
     mut f32 total ← 0.0
-    for range 0 ‥ 2, range 0 ‥ 2, range 0 ‥ 2 let i, j, k {
+    for exclusive 2, exclusive 2, exclusive 2 let i, j, k {
         total ← total + grid[[i, j, k]]
     }
     print total
