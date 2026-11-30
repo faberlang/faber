@@ -1688,6 +1688,14 @@ help = "break the cycle between the constant initializers"
 message = "lowering error"
 help = "fix the AST construct for lowering"
 
+[diagnostics.SEM008.issues.param_int_extent_not_static]
+message = "latitudo integri parametrici statica esse debet"
+help = "literali integro aut parametro generico magnitudinis utere"
+
+[diagnostics.SEM008.issues.param_int_invalid_width]
+message = "latitudo integri parametrici invalida"
+help = "utere 2..=64 pro signatus aut 1..=64 pro insignatus"
+
 [diagnostics.SEM008.issues.array_destructuring_initializer]
 message = "array destructuring requires initializer"
 help = "fix the AST construct for lowering"

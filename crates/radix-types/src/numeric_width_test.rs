@@ -1681,3 +1681,20 @@ fn non_native_int_widths_roundtrip_range_widening_and_packed_words() {
 fn i24_width() -> NumericWidth {
     NumericWidth::SignedBits(24)
 }
+
+#[test]
+fn parameterized_integer_issue_identities() {
+    use crate::WidthLowerIssue;
+    assert_eq!(
+        WidthLowerIssue::ParamIntExtentNotStatic.issue(),
+        "param_int_extent_not_static"
+    );
+    assert_eq!(
+        WidthLowerIssue::ParamIntInvalidWidth.issue(),
+        "param_int_invalid_width"
+    );
+    assert_eq!(
+        WidthLowerIssue::ParamFloatInvalidFormat.issue(),
+        "param_float_invalid_format"
+    );
+}

@@ -1306,6 +1306,14 @@ help = "打破模块之间的循环"
 message = "lowering 错误"
 help = "修正用于 lowering 的 AST construct"
 
+[diagnostics.SEM008.issues.param_int_extent_not_static]
+message = "参数化整数宽度必须是静态值"
+help = "使用整数常量或作用域内的大小泛型参数"
+
+[diagnostics.SEM008.issues.param_int_invalid_width]
+message = "参数化整数宽度无效"
+help = "有符号使用 2..=64，无符号使用 1..=64"
+
 [diagnostics.SEM008.issues.annotation_extent_bare_value_name]
 message = "值名称 {name} 不能占据注解的 extent 位置"
 help = "在此存储位置写出 `size {name}` 以显式提升，例如 `tf32[2, size {name}]`"

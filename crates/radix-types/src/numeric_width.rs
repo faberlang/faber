@@ -321,6 +321,10 @@ pub enum WidthLowerIssue {
     /// Parameterized float `float[E, M]` / `float[S, E, M]` violates `S in 0..=1`,
     /// `E in 1..=11` (`E >= 2` when `M >= 1`), `M in 0..=52`, or `S + E + M <= 64`.
     ParamFloatInvalidFormat,
+    /// A parameterized integer extent is not static.
+    ParamIntExtentNotStatic,
+    /// A parameterized integer width is outside its allowed range.
+    ParamIntInvalidWidth,
 }
 
 impl WidthLowerIssue {
@@ -378,6 +382,10 @@ impl WidthLowerIssue {
     pub const PARAM_FLOAT_EXTENT_NOT_STATIC: &str = "param_float_extent_not_static";
     /// Diagnostic key for out-of-bounds `(S, E, M)` in `float[E, M]` / `float[S, E, M]`.
     pub const PARAM_FLOAT_INVALID_FORMAT: &str = "param_float_invalid_format";
+    /// Diagnostic key for a non-static parameterized integer extent.
+    pub const PARAM_INT_EXTENT_NOT_STATIC: &str = "param_int_extent_not_static";
+    /// Diagnostic key for an out-of-bounds parameterized integer width.
+    pub const PARAM_INT_INVALID_WIDTH: &str = "param_int_invalid_width";
     /// A list count written without the `size` marker: a bare number or name
     /// (`list<T, 4>`, retired) or a bare range (`list<T, 1…8>`, which would
     /// bound a value). The count is `list<T, size 4>` or `list<T, size 1…8>`.
@@ -423,6 +431,8 @@ impl WidthLowerIssue {
             Self::RangedListPolicyWord => Self::RANGED_LIST_POLICY_WORD,
             Self::ParamFloatExtentNotStatic => Self::PARAM_FLOAT_EXTENT_NOT_STATIC,
             Self::ParamFloatInvalidFormat => Self::PARAM_FLOAT_INVALID_FORMAT,
+            Self::ParamIntExtentNotStatic => Self::PARAM_INT_EXTENT_NOT_STATIC,
+            Self::ParamIntInvalidWidth => Self::PARAM_INT_INVALID_WIDTH,
         }
     }
 }

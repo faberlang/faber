@@ -2090,6 +2090,14 @@ help = "break the cycle between the constant initializers"
 message = "lowering error"
 help = "fix the AST construct for lowering"
 
+[diagnostics.SEM008.issues.param_int_extent_not_static]
+message = "parameterized integer width must be static"
+help = "use an integer literal or an in-scope size generic"
+
+[diagnostics.SEM008.issues.param_int_invalid_width]
+message = "invalid parameterized integer width"
+help = "use 2..=64 for signed or 1..=64 for unsigned"
+
 [diagnostics.SEM008.issues.array_destructuring_initializer]
 message = "array destructuring requires initializer"
 help = "Initialize the pattern with a value, e.g. `{sit} [a, b] ← values`"

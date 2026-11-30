@@ -1294,6 +1294,14 @@ help = "phá vỡ chu trình giữa các mô-đun"
 message = "lỗi hạ mức"
 help = "sửa cấu trúc AST để hạ mức"
 
+[diagnostics.SEM008.issues.param_int_extent_not_static]
+message = "độ rộng số nguyên có tham số phải là hằng số"
+help = "dùng số nguyên literal hoặc tham số kích thước trong phạm vi"
+
+[diagnostics.SEM008.issues.param_int_invalid_width]
+message = "độ rộng số nguyên có tham số không hợp lệ"
+help = "dùng 2..=64 cho có dấu hoặc 1..=64 cho không dấu"
+
 [diagnostics.SEM008.issues.annotation_extent_bare_value_name]
 message = "tên giá trị {name} không thể chiếm vị trí extent trong chú thích kiểu"
 help = "viết `size {name}` để tường minh phép nâng tại điểm lưu này, ví dụ `tf32[2, size {name}]`"

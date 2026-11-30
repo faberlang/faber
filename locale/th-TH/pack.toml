@@ -1273,6 +1273,14 @@ help = "ตัดวงจรระหว่างโมดูล"
 message = "ข้อผิดพลาดระหว่าง lowering"
 help = "แก้โครงสร้าง AST สำหรับ lowering"
 
+[diagnostics.SEM008.issues.param_int_extent_not_static]
+message = "ความกว้างจำนวนเต็มแบบพารามิเตอร์ต้องเป็นค่าคงที่"
+help = "ใช้จำนวนเต็ม literal หรือพารามิเตอร์ขนาดที่อยู่ในขอบเขต"
+
+[diagnostics.SEM008.issues.param_int_invalid_width]
+message = "ความกว้างจำนวนเต็มแบบพารามิเตอร์ไม่ถูกต้อง"
+help = "ใช้ 2..=64 สำหรับมีเครื่องหมาย หรือ 1..=64 สำหรับไม่มีเครื่องหมาย"
+
 [diagnostics.SEM008.issues.annotation_extent_bare_value_name]
 message = "ชื่อค่า {name} ใช้ตำแหน่ง extent ในคำประกาศไม่ได้"
 help = "เขียน `size {name}` เพื่อระบุการยกในตำแหน่งจัดเก็บนี้ เช่น `tf32[2, size {name}]`"
