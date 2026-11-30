@@ -473,23 +473,33 @@
 
 /* Whole-tensor extrema fold in binary64 like the runner's NaN-skipping max/min:
    a NaN cell never wins against a numeric cell and an all-NaN fold stays NaN.
-   An empty tensor violates the non-empty scalar result contract, so it traps. */
+   The opt form carries the runner's nil for an empty tensor as none; the plain
+   form upholds the non-empty scalar result contract and traps on empty. */
 #define FABER_TENSOR_EXTREMUM(NAME, DIRECTION, OP)                                    \
-    FABER_TENSOR_INLINE double faber_tensor_##NAME##_##DIRECTION(                     \
+    FABER_TENSOR_INLINE faber_opt_f64 faber_tensor_##NAME##_##DIRECTION##_opt(        \
         faber_tensor_##NAME tensor, unsigned release) {                               \
-        double result;                                                                \
+        faber_opt_f64 result = {0};                                                   \
         size_t at;                                                                    \
-        if (tensor.storage->length == 0) {                                            \
-            faber_trap("tensor " #DIRECTION " of an empty tensor");                  \
-        }                                                                             \
-        result = (double)tensor.storage->data[0];                                     \
-        for (at = 1; at < tensor.storage->length; at++) {                             \
-            result = OP(result, (double)tensor.storage->data[at]);                    \
+        if (tensor.storage->length != 0) {                                            \
+            result.has = true;                                                        \
+            result.value = (double)tensor.storage->data[0];                           \
+            for (at = 1; at < tensor.storage->length; at++) {                         \
+                result.value = OP(result.value, (double)tensor.storage->data[at]);    \
+            }                                                                         \
         }                                                                             \
         if ((release & 1u) != 0) {                                                    \
             faber_tensor_##NAME##_release(&tensor);                                   \
         }                                                                             \
         return result;                                                                \
+    }                                                                                 \
+    FABER_TENSOR_INLINE double faber_tensor_##NAME##_##DIRECTION(                     \
+        faber_tensor_##NAME tensor, unsigned release) {                               \
+        faber_opt_f64 result =                                                        \
+            faber_tensor_##NAME##_##DIRECTION##_opt(tensor, release);                 \
+        if (!result.has) {                                                            \
+            faber_trap("tensor " #DIRECTION " of an empty tensor");                 \
+        }                                                                             \
+        return result.value;                                                          \
     }
 
 /* The Euclidean norm: squares accumulate in binary64 over the logical cells and

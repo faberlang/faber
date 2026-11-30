@@ -1453,3 +1453,34 @@ fn vector_methods_outside_norm_and_length_keep_their_refusal() {
         "{issue}"
     );
 }
+
+#[test]
+fn whole_tensor_binderless_float_extrema() {
+    let body = "fn peak_or<size N>(tensor<f32, [N]> xs) → f32 {\n    return reduce via max from xs coalesce (-7.0)\n}\nfn low_or<size N>(tensor<f32, [N]> xs) → f32 {\n    return reduce via min from xs coalesce 9.0\n}\nmain {\n    let tensor<f32, [3]> values ← [1.0, 4.0, -2.0] ↦ tensor<f32, [3]>\n    let tensor<f32, [0]> none ← empty\n    print peak_or(values)\n    print low_or(values)\n    print peak_or(none)\n    print low_or(none)\n}";
+    assert_eq!(crate::test_support::run_c(body), "4.0\n-2.0\n-7.0\n9.0\n");
+}
+
+#[test]
+fn whole_tensor_binderless_f32_extrema_keep_scalar_format() {
+    let body = "main {\n    let tensor<f32, [2]> values ← [0.1, 0.2] ↦ tensor<f32, [2]>\n    print reduce via max from values\n    print reduce via min from values\n    let tensor<f64, [2]> doubles ← [0.1, 0.2] ↦ tensor<f64, [2]>\n    print reduce via max from doubles\n}";
+    assert_eq!(crate::test_support::run_c(body), "0.2\n0.1\n0.2\n");
+}
+
+#[test]
+fn whole_tensor_binderless_extrema_nan_and_receiver_effects() {
+    let body = "fn values() → tensor<f64, [3]> {\n    print 42\n    let f64 nan ← 0.0 / 0.0\n    return [nan, 3.0, -2.0] ↦ tensor<f64, [3]>\n}\nmain {\n    print reduce via max from values()\n    print reduce via min from values()\n}";
+    assert_eq!(crate::test_support::run_c(body), "42\n3.0\n42\n-2.0\n");
+}
+
+#[test]
+fn whole_tensor_binderless_extrema_with_coordinates() {
+    let body = "main {\n    let tensor<f32, [3]> values ← [1.0, 4.0, 2.0] ↦ tensor<f32, [3]>\n    print reduce via max from values at [i]\n    print reduce via min from values at [i]\n}";
+    assert_eq!(crate::test_support::run_c(body), "4.0\n1.0\n");
+}
+
+#[test]
+fn whole_tensor_binderless_extrema_refuse_filters() {
+    let body = "main {\n    let tensor<f32, [3]> values ← [1.0, 4.0, 2.0] ↦ tensor<f32, [3]>\n    print reduce via max from values at [i] let x if x ≻ 1.0 { return x } coalesce 0.0\n}";
+    let issue = rejected_construct("filtered_extrema.fab", body);
+    assert!(issue.contains("filtered reduction"), "{issue}");
+}

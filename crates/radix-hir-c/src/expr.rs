@@ -651,6 +651,25 @@ impl Emitter<'_> {
                 filum: false,
                 ..
             } => self.tensor_arg_extremum_reduction(expr),
+            HirExpressionKind::Reduction {
+                op: radix_hir::HirReductionOp::Max | radix_hir::HirReductionOp::Min,
+                filum: false,
+                group: None,
+                binding: None,
+                body: None,
+                identity: None,
+                lockstep,
+                walk_coordinates,
+                source,
+                ..
+            } if lockstep.is_empty()
+                && walk_coordinates.is_empty()
+                && source.ty.is_some_and(|ty| {
+                    classify(self.type_view(), ty).is_ok_and(|class| matches!(class, Ty::Tensor(_)))
+                }) =>
+            {
+                self.tensor_extremum_reduction(expr)
+            }
             HirExpressionKind::Reduction { filum: true, .. } => self.grid_float_reduction(expr),
             HirExpressionKind::Reduction {
                 group: Some(_),
@@ -4619,6 +4638,126 @@ impl Emitter<'_> {
             Value::Int
         };
         Ok(Operand::new(text, value).with_effect(true))
+    }
+
+    /// Emit a whole-tensor `max`/`min` reduction over a float-family tensor source.
+    ///
+    /// The fold runs in binary64 with the runner's NaN-skipping extrema. The
+    /// result follows the checker's class: a plain scalar when the source is
+    /// statically non-empty, and an optional carrier whose none is the runner's
+    /// nil for an empty source otherwise, so a following `coalesce` reads it
+    /// through the ordinary optional paths. Binderless `apud` coordinates are
+    /// inert and accepted. Integer elements keep a named refusal: the fold's
+    /// binary64 scalar cannot be reinterpreted as element bits, matching the
+    /// other whole-tensor extrema lowerings.
+    ///
+    /// # Errors
+    /// Rejects by name: non-float element families, result classes outside the
+    /// float scalars and their optionals, and receiver class mismatches.
+    pub(crate) fn tensor_extremum_reduction(
+        &mut self,
+        expression: &HirExpression,
+    ) -> Result<Operand, CodegenError> {
+        if let Some(error) =
+            crate::error::reduction_binder_conversion_refusal_if_carried(expression)
+        {
+            return Err(error);
+        }
+        let HirExpressionKind::Reduction {
+            op, source, filter, ..
+        } = &expression.kind
+        else {
+            return Err(not_yet("tensor extremum outside its reduction"));
+        };
+        if filter.is_some() {
+            return Err(not_yet("filtered tensor extremum reduction"));
+        }
+        let direction = if *op == radix_hir::HirReductionOp::Max {
+            "max"
+        } else {
+            "min"
+        };
+        let elem = match source
+            .ty
+            .map(|ty| classify(self.type_view(), ty))
+            .transpose()?
+        {
+            Some(Ty::Tensor(elem @ (TensorElem::Float | TensorElem::Float32))) => elem,
+            _ => {
+                return Err(not_yet(
+                    "whole-tensor extrema outside the float element families",
+                ));
+            }
+        };
+        let result = expression
+            .ty
+            .map(|ty| classify(self.type_view(), ty))
+            .transpose()?
+            .ok_or_else(|| unsupported("tensor extremum without a result type"))?;
+        let inner = match result {
+            Ty::Opt(inner @ (Inner::Float | Inner::Float32)) => Some(inner),
+            Ty::Float | Ty::Float32 => None,
+            _ => {
+                return Err(not_yet(
+                    "tensor extremum result outside the float scalar classes",
+                ));
+            }
+        };
+        self.support.need(Helper::Tensor(elem.family()));
+        self.support
+            .need(Helper::TensorExtremum(elem.family(), direction));
+        self.need_class(Ty::Tensor(elem));
+        if let Some(inner) = inner {
+            self.need_class(Ty::Opt(inner));
+        }
+        let tensor = self.expr(source)?;
+        if tensor.value != Value::Tensor(elem) {
+            return Err(unsupported("tensor receiver element family mismatch"));
+        }
+        let release = u8::from(crate::tensor::is_fresh_tensor(
+            source, self.names, self.types,
+        ));
+        let call = format!(
+            "faber_tensor_{}_{direction}_opt({}, {release}u)",
+            elem.marker(),
+            tensor.text
+        );
+        let (text, class) = match result {
+            Ty::Opt(Inner::Float) => (call, Value::Opt(Inner::Float)),
+            Ty::Opt(Inner::Float32) => {
+                // A binary32 payload shares the binary64 optional slot; the
+                // fold of binary32 cells is exactly a binary32 value, so the
+                // cast keeps the carrier honest without changing the fold.
+                let slot = format!("faber_o{}", self.temps);
+                self.temps += 1;
+                (
+                    format!(
+                        "(__extension__ ({{ faber_opt_f64 {slot} = {call}; \
+                         (faber_opt_f64){{{slot}.has, (double)(float){slot}.value}}; }}))"
+                    ),
+                    Value::Opt(Inner::Float32),
+                )
+            }
+            // A plain scalar result means the source is statically non-empty,
+            // so the non-empty scalar contract's trap cannot fire.
+            Ty::Float32 => (
+                format!(
+                    "(float)faber_tensor_{}_{direction}({}, {release}u)",
+                    elem.marker(),
+                    tensor.text
+                ),
+                Value::Float32,
+            ),
+            _ => (
+                format!(
+                    "faber_tensor_{}_{direction}({}, {release}u)",
+                    elem.marker(),
+                    tensor.text
+                ),
+                Value::Float,
+            ),
+        };
+        Ok(Operand::new(text, class).with_effect(tensor.effect))
     }
 
     /// Emit integer range folds, optional first matches, and boolean count/all/any.
