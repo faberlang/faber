@@ -1695,3 +1695,46 @@ fn parameterized_integer_issue_identities() {
         "param_float_invalid_format"
     );
 }
+
+#[test]
+fn parameterized_integer_width_bounds_and_aliases() {
+    use crate::WidthLowerIssue;
+    for bits in 0..=65 {
+        for signed in [false, true] {
+            let actual = NumericWidth::parameterized_integer(bits, signed);
+            let expected = if signed {
+                NumericWidth::signed_int(bits as u8)
+            } else {
+                NumericWidth::unsigned_int(bits as u8)
+            };
+            assert_eq!(
+                actual,
+                expected.ok_or(WidthLowerIssue::ParamIntInvalidWidth)
+            );
+        }
+    }
+    for bits in [256, 257, u64::MAX] {
+        for signed in [false, true] {
+            assert_eq!(
+                NumericWidth::parameterized_integer(bits, signed),
+                Err(WidthLowerIssue::ParamIntInvalidWidth)
+            );
+        }
+    }
+    assert_eq!(
+        NumericWidth::parameterized_integer(64, true),
+        Ok(NumericWidth::I64)
+    );
+    assert_eq!(
+        NumericWidth::parameterized_integer(64, false),
+        Ok(NumericWidth::U64)
+    );
+    assert_eq!(
+        NumericWidth::parameterized_integer(1, false),
+        Ok(NumericWidth::UnsignedBits(1))
+    );
+    assert_eq!(
+        NumericWidth::parameterized_integer(1, true),
+        Err(WidthLowerIssue::ParamIntInvalidWidth)
+    );
+}

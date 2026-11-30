@@ -438,6 +438,17 @@ impl WidthLowerIssue {
 }
 
 impl NumericWidth {
+    /// Validate a concrete parameterized integer extent without truncating it to a byte.
+    pub fn parameterized_integer(bits: u64, signed: bool) -> Result<Self, WidthLowerIssue> {
+        let bits = u8::try_from(bits).map_err(|_| WidthLowerIssue::ParamIntInvalidWidth)?;
+        let width = if signed {
+            Self::signed_int(bits)
+        } else {
+            Self::unsigned_int(bits)
+        };
+        width.ok_or(WidthLowerIssue::ParamIntInvalidWidth)
+    }
+
     /// Construct the canonical signed integer width for `bits` in `2..=64`, or `None`.
     #[must_use]
     pub const fn signed_int(bits: u8) -> Option<Self> {
