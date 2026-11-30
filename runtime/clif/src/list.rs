@@ -28,6 +28,18 @@ pub struct ByteView {
     start: usize,
 }
 
+impl ByteView {
+    /// The window's `len` bytes, read directly off the source list without
+    /// copying through an owned list. The generator passes the view type's
+    /// static `N`; construction guarantees `start + N` is inside the source.
+    pub(crate) fn window_items(&self, len: usize) -> &[(i32, i64)] {
+        // SAFETY: the view's source is a live list for the view's lifetime.
+        let source = unsafe { &*self.source };
+        let end = self.start + len;
+        &source.items[self.start..end]
+    }
+}
+
 /// Create a byte view, or return null when the requested window is out of bounds.
 ///
 /// # Safety
@@ -72,6 +84,50 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_view_get(
         .and_then(|i| source.items.get(i))
         .map(|(_, bits)| bits)
         .unwrap_or_else(|| index_out_of_bounds(index))
+}
+
+/// Decode a scalar from a checked view's window; see the generator's
+/// `LIST_READ_SCALAR` for the flag contract and the list twin for the decode.
+///
+/// The window holds the view type's statically known length, so the generated
+/// length check owns the mismatch failure and this read never materializes an
+/// intermediate list.
+///
+/// # Safety
+/// `view` must be live; `width` must be in 1..=8 and equal the view's
+/// static length on the success path the generator reaches this call on.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_view_read_scalar(
+    _arena: *const Arena,
+    view: *const ByteView,
+    width: i32,
+    flags: i32,
+) -> i64 {
+    let width = width as usize;
+    assert!((1..=8).contains(&width), "invalid byte view width");
+    let window = unsafe { &*view }.window_items(width);
+    let mut bytes = [0_u8; 8];
+    for (byte, &(_, bits)) in bytes.iter_mut().zip(window) {
+        *byte = bits as u8;
+    }
+    crate::numeric::decode_scalar_pattern(&bytes[..width], flags)
+}
+
+/// Copy the checked window into a fresh owned byte list; the view→owned
+/// `list<b8>` copy-out. The static length rides the call so the record itself
+/// stays independent of length.
+///
+/// # Safety
+/// `view` must be live and `size` must equal the view's static length.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_view_bytes(
+    arena: *const Arena,
+    view: *const ByteView,
+    size: i64,
+) -> *mut List {
+    let size = size as usize;
+    let window = unsafe { &*view }.window_items(size);
+    list_new_from(arena, window)
 }
 
 /// Two-word, non-owning representation reserved for immutable byte-list references.

@@ -75,3 +75,39 @@ fn byte_view_checks_bounds_and_reads_backing_without_copying() {
     }
     assert!(unsafe { __faber_clif_v1_byte_view(arena, std::ptr::null(), 0, 0) }.is_null());
 }
+
+#[test]
+fn byte_view_conversion_helpers_decode_and_copy_only_the_window() {
+    let arena = crate::test_arena_ptr();
+    let source = list_new_from(
+        arena,
+        &[
+            (TAG_BITS, 99),
+            (TAG_BITS, 1),
+            (TAG_BITS, 2),
+            (TAG_BITS, 3),
+            (TAG_BITS, 4),
+            (TAG_BITS, 88),
+        ],
+    );
+    let view = unsafe { __faber_clif_v1_byte_view(arena, source, 1, 4) };
+    let before = unsafe { &*arena }.allocations();
+    assert_eq!(
+        unsafe { __faber_clif_v1_byte_view_read_scalar(arena, view, 4, 0) },
+        0x0403_0201
+    );
+    assert_eq!(
+        unsafe { __faber_clif_v1_byte_view_read_scalar(arena, view, 4, 1) },
+        0x0102_0304
+    );
+    assert_eq!(unsafe { &*arena }.allocations(), before);
+    let copy = unsafe { __faber_clif_v1_byte_view_bytes(arena, view, 4) };
+    assert_ne!(copy, source);
+    assert_eq!(
+        unsafe { &*copy }.items.as_ref(),
+        &[(TAG_BITS, 1), (TAG_BITS, 2), (TAG_BITS, 3), (TAG_BITS, 4)]
+    );
+    let empty = unsafe { __faber_clif_v1_byte_view(arena, source, 6, 0) };
+    let empty_copy = unsafe { __faber_clif_v1_byte_view_bytes(arena, empty, 0) };
+    assert!(unsafe { &*empty_copy }.items.is_empty());
+}

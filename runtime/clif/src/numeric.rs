@@ -486,7 +486,14 @@ pub unsafe extern "C" fn __faber_clif_v1_list_read_scalar(
     for (slot, &(_, bits)) in bytes.iter_mut().zip(items.iter()).take(width) {
         *slot = bits.to_le_bytes()[0];
     }
-    let pattern = decode_order_pattern(&bytes[..width], flags & 1 != 0);
+    decode_scalar_pattern(&bytes[..width], flags)
+}
+
+/// Apply the shared read-scalar decode to collected bytes: endian order, the
+/// f32 carrier narrow, and the signed sign-extension.
+pub(crate) fn decode_scalar_pattern(bytes: &[u8], flags: i32) -> i64 {
+    let width = bytes.len();
+    let pattern = decode_order_pattern(bytes, flags & 1 != 0);
     if flags & 4 != 0 {
         let bits = if width == 4 {
             let low = u32::try_from(pattern & u64::from(u32::MAX)).unwrap_or_default();

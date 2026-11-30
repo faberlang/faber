@@ -559,6 +559,20 @@ pub const BYTE_VIEW_GET: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, I64],
     ret: Some(I64),
 };
+/// Decode a scalar off a checked view's window: (view, width, flags) -> bits.
+/// Flags match [`LIST_READ_SCALAR`]; the generated code owns the static-length
+/// mismatch failure, so the read never builds an intermediate list.
+pub const BYTE_VIEW_READ_SCALAR: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_view_read_scalar",
+    params: &[Ptr, I32, I32],
+    ret: Some(I64),
+};
+/// Copy a checked view's window into a fresh owned byte list: (view, size) -> list handle.
+pub const BYTE_VIEW_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_view_bytes",
+    params: &[Ptr, I64],
+    ret: Some(Ptr),
+};
 /// Length of a borrowed byte-list carrier: (kind, handle).
 pub const BYTE_LIST_LEN: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_byte_list_len",
@@ -3165,6 +3179,14 @@ pub mod device {
         params: &[Ptr, Ptr, I64, I32],
         ret: Some(I64),
     };
+    /// Decode a checked byte-view window into a dense tensor: (view, static size, shape list,
+    /// element kind code, flags) -> handle. The view-source twin of [`TENSOR_FROM_BYTES`]: same
+    /// zero-handle length failure, no owned byte list materialized.
+    pub const BYTE_VIEW_TENSOR: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_byte_view_tensor",
+        params: &[Ptr, I64, Ptr, I64, I32],
+        ret: Some(I64),
+    };
     /// The element count of a tensor, the product of its extents with rank zero counting one:
     /// (handle) -> count. A product that overflows ends the run as the interpreter's does.
     pub const TENSOR_LENGTH: RuntimeSymbol = RuntimeSymbol {
@@ -3695,6 +3717,8 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_EXTEND,
     BYTE_VIEW,
     BYTE_VIEW_GET,
+    BYTE_VIEW_READ_SCALAR,
+    BYTE_VIEW_BYTES,
     BYTE_LIST_LEN,
     BYTE_LIST_GET,
     BYTE_LIST_GET_OPT,
@@ -3995,6 +4019,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_NARROW_CHECKED,
     device::TENSOR_NARROW_FAILURE,
     device::TENSOR_FROM_BYTES,
+    device::BYTE_VIEW_TENSOR,
     device::TENSOR_FILL,
     device::TENSOR_FILL_ROW,
     device::TENSOR_DUPLICATE,

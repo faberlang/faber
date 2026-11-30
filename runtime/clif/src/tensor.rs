@@ -2735,6 +2735,57 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_bytes(
             Err(_) => exit_trap(trap_text::BYTES_ELEMENT_NOT_A_BYTE, TrapKind::ProgramLogic),
         }
     }
+    // SAFETY: live arena for the call.
+    unsafe { tensor_from_image(arena, image.len(), |index| image[index], shape, kind, flags) }
+}
+
+/// Decode a checked byte-view window into a dense tensor; the view-source twin
+/// of [`__faber_clif_v1_tensor_from_bytes`]. `size` is the view type's static
+/// length, so the decode reads the declared window and never an owned list.
+///
+/// # Safety
+///
+/// `view` must be live, `size` its static length, and `shape` a live runtime list handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_view_tensor(
+    arena: *const Arena,
+    view: *const crate::list::ByteView,
+    size: i64,
+    shape: *mut List,
+    kind: i64,
+    flags: i32,
+) -> i64 {
+    let kind = kind_from_code(kind);
+    // SAFETY: live list handle for the call.
+    let shape = unsafe { index_list(shape, ERR_ACCIPE_INVALID_INDEX) };
+    let image = unsafe { &*view }.window_items(size as usize);
+    // SAFETY: live arena for the call.
+    unsafe {
+        tensor_from_image(
+            arena,
+            image.len(),
+            |index| image[index].1 as u8,
+            shape,
+            kind,
+            flags,
+        )
+    }
+}
+
+/// Decode one byte image into a dense tensor of one shape; the shared core of
+/// the byte-list and byte-view entries.
+///
+/// # Safety
+///
+/// `arena` is a live arena for the call.
+unsafe fn tensor_from_image(
+    arena: *const Arena,
+    image_len: usize,
+    image_at: impl Fn(usize) -> u8,
+    shape: Vec<i64>,
+    kind: DenseKind,
+    flags: i32,
+) -> i64 {
     let Some(count) = tensor_shape_element_count(&shape) else {
         exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic)
     };
@@ -2743,7 +2794,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_bytes(
         DenseKind::F64 | DenseKind::I64 | DenseKind::U64 => 8,
         DenseKind::U8 | DenseKind::Bool => 1,
     };
-    if count > image.len() / width {
+    if count > image_len / width {
         return 0;
     }
     let big_endian = flags & 1 != 0;
@@ -2753,7 +2804,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_bytes(
         let mut word: u64 = 0;
         for byte in 0..width {
             let position = if big_endian { width - 1 - byte } else { byte };
-            word |= u64::from(image[start + position]) << (8 * byte);
+            word |= u64::from(image_at(start + position)) << (8 * byte);
         }
         if kind == DenseKind::Bool && word > 1 {
             exit_trap(

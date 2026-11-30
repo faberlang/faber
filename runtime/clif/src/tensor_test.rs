@@ -2718,3 +2718,38 @@ fn tensor_matmul_integer_tiles_cross_both_boundaries() {
         }
     }
 }
+
+#[test]
+fn byte_view_conversion_tensor_reads_window_and_rejects_short_input() {
+    let arena = arena();
+    let source = cell_list(
+        arena,
+        &[
+            (TAG_INT, 99),
+            (TAG_INT, 1),
+            (TAG_INT, 2),
+            (TAG_INT, 3),
+            (TAG_INT, 4),
+            (TAG_INT, 88),
+        ],
+    );
+    let view = unsafe { crate::list::__faber_clif_v1_byte_view(arena, source, 1, 4) };
+    for (flag, expected) in [(0, 0x0403_0201), (1, 0x0102_0304)] {
+        let tensor = unsafe {
+            super::__faber_clif_v1_byte_view_tensor(
+                arena,
+                view,
+                4,
+                shape_list(arena, &[1]),
+                5,
+                flag,
+            )
+        };
+        assert_ne!(tensor, 0);
+        assert_eq!(unsafe { host(arena) }.get(tensor).cells.raw(0), expected);
+    }
+    let short = unsafe {
+        super::__faber_clif_v1_byte_view_tensor(arena, view, 4, shape_list(arena, &[2]), 5, 0)
+    };
+    assert_eq!(short, 0);
+}
