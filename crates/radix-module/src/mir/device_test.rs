@@ -1559,6 +1559,31 @@ functio k(f32 x) → f32 {
             .all(|s| !matches!(&s.kind, MirStatementKind::Call { callee, .. } if calls_helper(callee)))
             && !matches!(&block.terminator.kind, MirTerminatorKind::TryCall { callee, .. } if calls_helper(callee))
     }));
+    let program = lowered.validated.program();
+    let mut device = MirDeviceContext::from_hir_roles_with_metadata(roles.clone(), &lowered.device_function_metadata);
+    device.attach_program(program);
+    let survivors = radix_mir::surviving_nucleum_fragments(program, &device);
+    if program
+        .functions
+        .iter()
+        .any(|function| function.id == *fragment)
+    {
+        assert!(
+            survivors
+                .iter()
+                .any(|survivor| survivor.function == *fragment
+                    && survivor.kind == radix_mir::FragmentSurvivorKind::Symbol),
+            "a retained synthetic helper must be visible to the survivor scan: {survivors:?}"
+        );
+        assert!(
+            radix_mir::reject_nucleum_fragment_survivors(program, &device)
+                .iter()
+                .any(|error| error.issue == "nucleum_fragment_survived"),
+            "role-aware validation must reject a retained synthetic helper"
+        );
+    } else {
+        assert!(survivors.is_empty(), "pruned composition must have no survivors: {survivors:?}");
+    }
     assert!(
         crate::mir::fragment_composition::surviving_fragment_calls_with_metadata(
             &lowered.validated.program().functions,
