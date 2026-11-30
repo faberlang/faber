@@ -134,6 +134,20 @@ fn folded_ranges_preserve_implied_and_explicit_zero_origins() {
     ranges.visit_expr(authored);
     assert_eq!(ranges.0, [true, false]);
     assert_fhir_loads(&unit);
+    #[cfg(feature = "hir-faber")]
+    {
+        let pack = crate::driver::default_code_pack(&Config::default().with_dev_locale_root())
+            .expect("default en reader pack loads");
+        let surface = crate::locale::KeywordSurface::new(&pack);
+        let crate::Output::Faber(output) =
+            crate::codegen::generate_from_analyzed(crate::codegen::Target::HirFaber, &unit, &surface)
+                .expect("folded unit re-emits as Faber source")
+        else {
+            panic!("expected Faber output");
+        };
+        assert!(output.code.contains("for exclusive -3"), "{}", output.code);
+        assert!(output.code.contains("for range 0 ‥ -3"), "{}", output.code);
+    }
 }
 
 #[test]
