@@ -95,6 +95,20 @@ fn decimal_fuzzy_operand_is_unscaled_on_every_backend() {
     assert!(go.contains("rt.DecF64(rt.DecOf("), "{go}");
 }
 
+#[cfg(feature = "hir-swift")]
+#[test]
+fn swift_list_element_decrement_checks_bounds_and_evaluates_index_once() {
+    let code = emit(Target::HirSwift, &INC_DEC.replace('↑', "↓"));
+    let main = code.split("static func main()").nth(1).expect("main");
+    assert_eq!(main.matches("idx()").count(), 1, "{main}");
+    assert!(
+        main.contains(
+            "let _fabidx = idx(); l_xs[faberChecked: _fabidx] = faberXStore(Int128(l_xs[faberChecked: _fabidx]) - 1"
+        ),
+        "{main}"
+    );
+}
+
 #[cfg(feature = "hir-rust")]
 #[test]
 fn rust_list_element_inc_dec_is_one_checked_store() {
