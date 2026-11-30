@@ -1,0 +1,33 @@
++++ toml
+term = "witness-ended call argument policies"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "type_annotation", "expression"]
+category = "arithmetic"
+canonical = false
+summary = "Wrapping and saturating arguments use the sibling tensor's size before narrowing to the carrier."
+syntax = "ring(260, table)"
+related = ["wrapping<W, lo ‥ hi>", "saturating<W, lo ‥ hi>"]
+locale = "en"
+
++++ faber
+fn ring<size A>(wrapping<u8, 0 ‥ A> value, tensor<f32, [A]> table) → u8 {
+    return value
+}
+
+fn cap<size A>(saturating<u8, 0 ‥ A> value, tensor<f32, [A]> table) → u8 {
+    return value
+}
+
+fn use_table<size N>(tensor<f32, [N]> table) {
+    print ring(260, table)
+    print cap(260, table)
+}
+
+main {
+    let tensor<f32, [3]> table ← [1.0, 2.0, 3.0] ↦ tensor<f32, [3]>
+    use_table(table)
+}
+
++++ text stdout
+2
+2
