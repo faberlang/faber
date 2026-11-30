@@ -30,6 +30,14 @@ main {
         return k
     }
 
+    print "composite"
+    print reduce via sum from mark("start", 0) + 1 ‥ mark("end", 3) + 1 let k {
+        return k
+    }
+
+    print "embedded"
+    print reduce via sum exclusive ((reduce via sum exclusive mark("inner", 3)) + 1)
+
     print "descending-default"
     print reduce via min from mark("start", 3) ‥ mark("end", 1) let k {
         return k
@@ -59,6 +67,13 @@ nonempty
 start
 end
 2
+composite
+start
+end
+6
+embedded
+inner
+6
 descending-default
 start
 end
