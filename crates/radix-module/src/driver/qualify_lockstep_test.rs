@@ -606,6 +606,41 @@ fn clif_range_lockstep_length_checks_precede_target_refusal() {
 }
 
 #[test]
+fn clif_three_range_lockstep_checks_every_source_before_refusal() {
+    let cfg = Config::default()
+        .with_dev_locale_root()
+        .with_target(Target::MirClif);
+    for (source, code, issue) in [
+        (
+            "main { print reduce via sum exclusive 3 and exclusive 3 and exclusive 3 let x and y and z { return x + y + z } }",
+            "SEM008",
+            "reducta_lockstep_unsupported",
+        ),
+        (
+            "main { print reduce via sum exclusive 3 and exclusive 2 and exclusive 3 let x and y and z { return x + y + z } }",
+            "SEM010",
+            "itera_lockstep_length_mismatch",
+        ),
+        (
+            "main { print reduce via sum exclusive 3 and exclusive 3 and exclusive 2 let x and y and z { return x + y + z } }",
+            "SEM010",
+            "itera_lockstep_length_mismatch",
+        ),
+    ] {
+        let errors = match analyze_source(&Session::new(cfg.clone()), "ranges.fab", source, AnalyzeRequest::default()) {
+            Ok(_) => panic!("expected {issue}: {source}"),
+            Err(errors) => errors,
+        };
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.code == Some(code) && error.issue() == Some(issue)),
+            "{source}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn authored_range_lockstep_length_diagnostics() {
     for (latin, source, issue, lengths) in [
         (
