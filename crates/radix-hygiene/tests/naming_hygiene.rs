@@ -156,6 +156,31 @@ fn workspace_identifiers_follow_naming_ratchets() {
     println!(
         "naming baselines: mixed_pair_identifiers={mixed_pairs}, rowless_latin_identifiers={rowless}"
     );
+    if std::env::var_os("SEAM2_INVENTORY").is_some() {
+        let mut files = Vec::new();
+        collect_rust_files(&root, &mut files);
+        files.sort();
+        for path in files {
+            let Ok(source) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let rel = relative_unix_path(&root, &path);
+            for name in declaration_identifiers(&radix_hygiene::scrub_rust_source(&source)) {
+                let identifier = words(&name);
+                if pair_words.iter().any(|(la, en)| {
+                    contains_sequence(&identifier, la) && contains_sequence(&identifier, en)
+                }) {
+                    println!("SEAM2\tidentifier-mixed\t{rel}\t{name}");
+                }
+                if rowless_words
+                    .iter()
+                    .any(|stem| contains_sequence(&identifier, stem))
+                {
+                    println!("SEAM2\tidentifier-rowless\t{rel}\t{name}");
+                }
+            }
+        }
+    }
     assert_ratchet("mixed_pair_identifiers", mixed_pairs, &root);
     assert_ratchet("rowless_latin_identifiers", rowless, &root);
 }
@@ -400,6 +425,40 @@ fn seam2_mixed_enum_detector_flags_mixed_and_ignores_uniform_enums() {
 }
 
 #[test]
+fn seam2_inventory_identifies_uniform_latin_enums_without_flagging_english() {
+    let latin = BTreeSet::from(["numerus".to_owned(), "fractus".to_owned()]);
+    assert!(enum_is_latin_only_candidate(
+        &["Numerus".into(), "Fractus".into()],
+        &latin
+    ));
+    assert!(!enum_is_latin_only_candidate(
+        &["Numerus".into(), "Float".into()],
+        &latin
+    ));
+    assert!(!enum_is_latin_only_candidate(
+        &["Int".into(), "Float".into()],
+        &latin
+    ));
+    assert!(!enum_is_latin_only_candidate(&[], &latin));
+}
+
+#[test]
+fn seam2_inventory_distinguishes_wire_tags_from_unclassified_literals() {
+    assert_eq!(
+        literal_inventory_category(false, "    #[serde(rename = \"octeti\")]"),
+        "literal-wire-tag"
+    );
+    assert_eq!(
+        literal_inventory_category(false, "    match key { \"octeti\" => {} }"),
+        "literal-candidate"
+    );
+    assert_eq!(
+        literal_inventory_category(true, "    #[serde(rename = \"octeti\")]"),
+        "literal-allowlisted-file"
+    );
+}
+
+#[test]
 fn seam2_ratchet_enforces_public_budget_as_ceiling_and_floor() {
     let public_root = Path::new("nonexistent-public-export-root");
     let public_budget = budget("mixed_language_enums_public");
@@ -445,16 +504,26 @@ fn english_zone_latin_string_literals_follow_seam2_ratchet() {
     let mut observed = 0_usize;
     for path in files {
         let rel = relative_unix_path(&root, &path);
-        if allowlist.contains(rel.as_str()) {
-            continue;
-        }
         let Ok(source) = fs::read_to_string(&path) else {
             continue;
         };
-        let count = rust_string_literals(&source)
+        let literals: Vec<_> = rust_string_literals(&source)
             .into_iter()
             .filter(|(_, literal)| la_only.contains(literal))
-            .count();
+            .collect();
+        if std::env::var_os("SEAM2_INVENTORY").is_some() {
+            let lines: Vec<_> = source.lines().collect();
+            for (line, literal) in &literals {
+                let source_line = lines.get(line.saturating_sub(1)).copied().unwrap_or("");
+                let category =
+                    literal_inventory_category(allowlist.contains(rel.as_str()), source_line);
+                println!("SEAM2\t{category}\t{rel}:{line}\t{literal}");
+            }
+        }
+        if allowlist.contains(rel.as_str()) {
+            continue;
+        }
+        let count = literals.len();
         if count > 0 {
             observed += count;
             per_file.insert(rel, count);
@@ -473,6 +542,17 @@ fn english_zone_latin_string_literals_follow_seam2_ratchet() {
             "replace raw Latin string literals with typed identities (KeywordId / BuiltinType / AnnotationKey / IntrinsicId) per skills/faberlang/references/naming.md. Top files: {preview:?}"
         ),
     );
+}
+
+/// Reporting classification only: wire tags are still included in the ratchet.
+fn literal_inventory_category(allowlisted: bool, source_line: &str) -> &'static str {
+    if allowlisted {
+        "literal-allowlisted-file"
+    } else if source_line.contains("#[serde(") && source_line.contains("rename") {
+        "literal-wire-tag"
+    } else {
+        "literal-candidate"
+    }
 }
 
 #[test]
@@ -496,6 +576,16 @@ fn english_zone_pub_enums_follow_mixed_language_ratchet() {
         for (name, variants) in pub_enum_declarations(&scrubbed) {
             if enum_mixes_latin_and_english(&variants, &la_stems, &en_only) {
                 mixed.push(format!("{rel}:{name}"));
+                if std::env::var_os("SEAM2_INVENTORY").is_some() {
+                    println!("SEAM2\tenum-mixed\t{rel}\t{name}::{}", variants.join(","));
+                }
+            } else if std::env::var_os("SEAM2_INVENTORY").is_some()
+                && enum_is_latin_only_candidate(&variants, &la_stems)
+            {
+                println!(
+                    "SEAM2\tenum-latin-only-candidate\t{rel}\t{name}::{}",
+                    variants.join(",")
+                );
             }
         }
     }
@@ -1420,6 +1510,13 @@ fn enum_mixes_latin_and_english(
         }
     }
     has_latin_variant && has_non_latin_variant
+}
+
+fn enum_is_latin_only_candidate(variants: &[String], la_stems: &BTreeSet<String>) -> bool {
+    !variants.is_empty()
+        && variants
+            .iter()
+            .all(|variant| variant_has_latin_stem(variant, la_stems))
 }
 
 fn variant_has_latin_stem(variant: &str, la_stems: &BTreeSet<String>) -> bool {

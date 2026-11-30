@@ -281,7 +281,7 @@ pub use index_infer::{
 pub use index_unify::{IndexUnifier, IndexUnifyError};
 /// Definite-assignment lattice owned by [`init_state`].
 pub use init_state::InitState;
-/// Precision identity exposed by [`instans_precision`] from `radix-types`.
+/// Precision identity exposed by [`instant_precision`] from `radix-types`.
 pub use instant_precision::InstansPrecision;
 /// Matrix shape diagnostics and queries owned by [`matrix_shape`].
 pub use matrix_shape::{

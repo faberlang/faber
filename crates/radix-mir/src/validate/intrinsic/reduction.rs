@@ -1,6 +1,6 @@
 //! Thread-reduction (`thread`, la `filum`) and scan runtime-call validation for MIR.
 //!
-//! Validates `MirIntrinsic::FilumReduce` (declared, grid, nested, and grouped
+//! Validates `MirIntrinsic::ThreadReduce` (declared, grid, nested, and grouped
 //! reductions) and `MirIntrinsic::Scan` (inclusive/exclusive scans and grouped
 //! key domains), checking packed helper operand layouts without executing helpers.
 
@@ -27,7 +27,7 @@ struct FilumGroupContext<'a> {
 }
 
 impl Validator<'_, '_> {
-    /// Validate a `MirIntrinsic::FilumReduce` runtime call.
+    /// Validate a `MirIntrinsic::ThreadReduce` runtime call.
     ///
     /// Numeric scalar reductions are valid in every `filum` form, including the
     /// declared host reduction used to preserve exact integer intermediates.

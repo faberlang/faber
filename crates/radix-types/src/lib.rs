@@ -114,7 +114,7 @@ pub use index::{
     i64s_from_literal_index, parse_explicit_policy, parse_explicit_size, parse_natural_capacity,
     parse_spelled_shape, spell_explicit_policy, spell_explicit_size, spell_natural_shape,
 };
-/// Timestamp precision helpers re-exported from [`instans_precision`].
+/// Timestamp precision helpers re-exported from [`instant_precision`].
 pub use instant_precision::{
     InstansPrecision, InstansPrecisionError, InstansPrecisionRank, effective_instans_precision,
     is_instans_assignable, lower_sized_instans,
@@ -170,10 +170,7 @@ mod schema_subset_tests;
 
 #[cfg(test)]
 #[path = "filter_test.rs"]
-mod filtrum_tests;
-
-#[cfg(test)]
-mod filtrum_test;
+mod filter_tests;
 
 #[cfg(test)]
 #[path = "smoke_test.rs"]

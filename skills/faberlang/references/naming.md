@@ -4,6 +4,11 @@ Status: in force.
 
 Goal: **one clean boundary between Faber's canonical Latin interlingua and the Rust compiler's English internal vocabulary**, so compiler maintainers and agents never translate mixed IR symbols, raw Latin strings never leak past the parser wall, and non-`la` user output never leaks raw canonical Latin.
 
+This is the target policy, not a claim that the migration is complete. The
+current ratchets in `naming_budgets.toml` retain substantial debt. An exact
+zero in one scanner would prove only that scanner's stated coverage, not the
+whole boundary. The migration remains open while its follow-up work is outstanding.
+
 ## Architectural rule: the Seam 2 wall
 
 ```text
@@ -16,7 +21,7 @@ locale/*/pack.toml ──► radix-lexer ──║ radix-parser ║──► rad
    - `locale/*/pack.toml` keys (`[keywords]`, `[types]`, `[intrinsics]`) and library canonical export keys (`lib/norma/locale/`) remain Latin, with documented exceptions for universal mathematical, ML, and industry terms (`sin`, `matmul`, `relu`, `tensor`, `matrix`, `scan`, `json`, `ascii`).
    - `radix-lexer` (`keywords.rs`, `TokenKind`, `KeywordId`) owns the canonical Latin keyword and token registry.
    - `radix-semantic::locale` (`LocalePack`) owns the bidirectional projection tables (`surface <-> canonical Latin key`).
-   - Static surface spec tables that map typed English compiler enums to canonical Latin keys (`radix-types/src/types.rs` `*_SPECS`, `radix-intrinsics/src/registry.rs`, `radix-semantic/src/builtins/faults.rs`) and diagnostic catalog arg/issue keys (`radix-semantic/src/catalog*.rs`) are the only non-lexer files that hold canonical Latin string keys.
+   - Static surface spec tables and projection methods (`radix-types/src/types.rs`, `radix-intrinsics/src/registry.rs`, `radix-semantic/src/builtins/faults.rs`) and diagnostic catalog arg/issue keys (`radix-semantic/src/catalog*.rs`) are intended boundary locations for canonical Latin string keys. The current scanner exempts these whole files, not just those declarations; its exemption is not proof that every literal in a file is a justified boundary.
 2. **Entry Translation Wall (`radix-parser`):**
    - `radix-parser` consumes Latin `radix-lexer` identities (`TokenKind` / `KeywordId`) and translates them once into strongly-typed, English-named `radix-syntax` AST nodes.
    - Built-in type heads and braced annotation families/fields become typed enums at or before the AST boundary rather than canonicalized Latin `Ident` strings.
@@ -91,7 +96,7 @@ locale/*/pack.toml ──► radix-lexer ──║ radix-parser ║──► rad
    - static surface spec tables (`crates/radix-types/src/types.rs`, `crates/radix-intrinsics/src/registry.rs`, `crates/radix-semantic/src/builtins/faults.rs`).
    Nothing past the parser wall sees a raw surface spelling or matches raw canonical Latin strings.
 2. Typed identity becomes surface spelling in the Exit Wall only: diagnostic rendering (`LocalePack` / `catalog*.rs`), user-facing type formatting (`format_faber_type`), `explain_locale`, and the Faber source emitter (`crates/radix-hir-faber` via typed `KeywordId` / `KeywordSurface`).
-3. A raw string literal equal to a canonical Latin keyword, type, or intrinsic spelling outside the allowlisted boundary files is a Seam 2 leak and is counted by `zone_latin_string_literals`.
+3. The current literal ratchet counts exact string literals equal to a distinct canonical Latin keyword, type, or intrinsic spelling outside whole-file exemptions. Each is a candidate for review: a literal can be a dispatch leak, a compatibility or diagnostic contract, or an incidental match. The count alone does not classify its meaning.
 
 ## R7. Corpus case paths
 
@@ -124,3 +129,67 @@ Check each symbol and literal against its zone:
 | `en_message_strings` | Hard-coded `la` spellings outside placeholders in `locale/en/pack.toml` (`0`) |
 | `rust_catalog_syntax_strings` | Hard-coded `la` spellings outside placeholders in `catalog_syntax.rs` (`0`) |
 | `en_explain_strings` | Bare `la` spellings rendered in `en` explain text (`0`) |
+
+The two Seam 2 production scans cover Rust under `crates/*/src`, excluding
+`radix-lexer` and test, example, and bench files. The literal scan excludes the
+whole files listed in `SEAM2_LATIN_LITERAL_ALLOWLIST`, compares complete literal
+values against vocabulary derived from selected locale rows, and does not
+inspect interpolated fragments or arbitrary Latin. The enum scan detects mixed
+public and `pub(...)` enums; it does not gate an entirely Latin enum, private
+enums, or names absent from its vocabulary. The identifier ratchets scan a
+broader workspace, including tests and runtime, and count declarations rather
+than unique names. They therefore cannot be compared directly with the two
+production scans. Public-export and private-tree budgets are distinct.
+
+To reproduce the detailed candidates on the current checkout:
+
+```bash
+SEAM2_INVENTORY=1 cargo test --locked -p radix-hygiene --test naming_hygiene -- --nocapture --test-threads=1 > seam2-inventory.log 2>&1
+```
+
+Records containing `SEAM2` have a tab-separated category, path (and line for a
+literal), and spelling or declaration. `literal-candidate` is counted by the
+ratchet and requires contextual classification; `literal-allowlisted-file`
+shows otherwise hidden candidates without treating the file-wide exemption as
+proof. `literal-wire-tag` highlights a same-line serde rename for review but
+does not exempt it from the budget. `enum-latin-only-candidate` exposes a blind
+spot for review; it is not a gate. `enum-mixed`, `identifier-mixed`, and
+`identifier-rowless` enumerate the existing ratchet findings. Run the same
+command in a public export to inventory its distinct tree. A report is a
+candidate list, not a proof that every match is a defect or that unreported
+code conforms.
+
+### Wave-three audit snapshot (2026-11-30)
+
+On the tree based on `e79fc12207`, the report recorded the following after
+removing stale duplicate type-module copies. These are counts of findings, not
+counts of proven defects. The public export was scanned separately with the
+same test in an isolated hygiene-only workspace.
+
+| Report category | Private | Public |
+| --- | ---: | ---: |
+| Counted exact Latin literal candidates | 1,897 | 720 |
+| Candidates in whole-file exemptions | 454 | 454 |
+| Mixed enum candidates | 56 | 32 |
+| Entirely Latin enum candidates (not gated) | 10 | 9 |
+| Mixed-pair declarations (whole workspace) | 126 | 84 |
+| Rowless declarations (whole workspace) | 220 | 143 |
+
+The five largest HIR emitter crates account for 1,088 counted private literal
+candidates: Go 303, TypeScript 289, Rust 199, Python 174, and Swift 123.
+For example, canonical method-string dispatch in `radix-hir-go/src/expr/call.rs`
+is an English-zone leak. By contrast, the canonical-to-English fault-type
+projection in `radix-runtime-contract/src/trap.rs` is a compatibility boundary
+whose behavior must be preserved, and `"proba"` used as a legacy filename
+extension in `crates/faber/src/package/mod.rs` is an incidental scanner match.
+`FrameTypeKind` in `radix-semantic/src/locale.rs` belongs to the locale
+boundary; the entirely Latin `ContractFieldType` and `VisibilityTier` enums
+outside it are remaining English-zone work. A short `Ad` stem can denote
+automatic differentiation, so an enum match alone is not a verdict.
+
+The full per-location inventory is reproducible with the command above. It is
+deliberately not presented as a completed classification: the remaining
+candidates and exemption contents need their owning phases reviewed. Follow-up
+work covers emitter dispatch, other literals and boundaries, enum/identifier
+findings, and detector coverage. Those findings must be resolved before the
+migration can be closed.

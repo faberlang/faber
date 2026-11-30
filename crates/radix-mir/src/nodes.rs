@@ -2035,7 +2035,7 @@ impl MirFilumForm {
     }
 }
 
-/// Thread reduction facts carried by [`MirIntrinsic::FilumReduce`]:
+/// Thread reduction facts carried by [`MirIntrinsic::ThreadReduce`]:
 /// the operator, lane binder and workgroup lane width,
 /// the per-element binders, and the captured term-body MIR the per-lane
 /// inliner replays. The axis count is `coordinates.len()`.
