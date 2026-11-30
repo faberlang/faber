@@ -217,7 +217,7 @@ const PUBLICA_FAMILY: &str = "publica";
 pub enum MirDeviceRole {
     /// Compute body, including private helpers; visibility determines launch admission.
     Kernel,
-    /// `@ nucleum fragment` composition helper, not the graphics fragment shader stage.
+    /// Compiler-synthesized composition helper, not the graphics fragment shader stage.
     Fragment,
 }
 

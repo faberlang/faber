@@ -4,7 +4,7 @@
 //! callee's original declaration checked. Package linking supplies synthetic targets and source
 //! identities, allowing this pass to consult local analyzed HIR or cached library analysis.
 //! A plain host callee produces `SEM008` with issue `nucleum_host_call`, independently of the
-//! later runner/device selection. Kernels and `nucleum_fragment` functions are not host callees.
+//! later runner/device selection. Kernels are not host callees.
 //!
 //! `driver.rs` invokes this after link discovery and before specialization or namespace rewriting,
 //! while original caller-local import identities still address `PackageMirLinks::calls`. Coverage
