@@ -244,3 +244,31 @@ functio _probe(lista<numerus> cura) → numerus {
         unit.diagnostics
     );
 }
+
+#[test]
+fn shadowed_binding_with_genuine_method_keeps_the_member_call() {
+    // The parameter `shape` shadows the imported namespace, and the imported
+    // `shape.numel` takes a list. The local genus declares its own `numel`
+    // taking one number and returning text; argument and result typing prove
+    // the call went to the receiver's method rather than the namespace export.
+    let unit = analyze_shape_consumer(
+        r#"importa ex "./shape" shape
+
+genus Holder {
+    varia numerus n
+
+    functio numel(numerus x) → textus {
+        redde "ok"
+    }
+}
+
+functio _use(Holder shape) → textus {
+    redde shape.numel(1)
+}"#,
+    );
+    let errors: Vec<_> = unit.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(
+        errors.is_empty(),
+        "a genuine method on a shadowing local must not be checked as the namespace export: {errors:?}"
+    );
+}

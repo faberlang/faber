@@ -447,6 +447,18 @@ fn an_imported_failable_method_builds_and_runs_on_ts() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
+fn nested_method_calls_across_modules_build_and_run_on_ts() {
+    // Method calls chain through three units: the entry holds a cache from one
+    // module, whose key method returns a tensor from another, whose shape and
+    // get methods reach a third. Each callee identity crosses a file boundary.
+    let stdout = build_and_run_corpus_product("nested-method-calls-across-modules");
+    let expected =
+        stdout_section(&corpus_product("nested-method-calls-across-modules").join("main.fab"));
+    assert_eq!(stdout, expected);
+}
+
+#[test]
 fn imported_symbolic_pin_emits_unbound_return_axis_size_param_across_modules() {
     let package_dir = corpus_product("imported-symbolic-pin-at-the-declared-shape");
     let config = Config::default().with_target(radix::module::codegen::Target::HirTypeScript);

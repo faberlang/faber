@@ -846,6 +846,19 @@ impl TypeChecker<'_> {
             return None;
         };
         let namespace = self.path_namespace_name(*module_def_id)?;
+        // A local that shadows an import binding still owns the Path DefId. The
+        // namespace spelling wins only when the receiver's own type has no
+        // member of that spelling; a genuine method stays a method call and is
+        // typed from the receiver, not from the imported signature.
+        if !self.is_namespace_binding(*module_def_id)
+            && let Some(ty) = receiver.ty.or_else(|| {
+                self.lookup_binding(*module_def_id)
+                    .map(|binding| binding.ty)
+            })
+            && self.type_has_genuine_member(ty, name, args.len())
+        {
+            return None;
+        }
         let sig = self
             .resolver
             .namespace_file_function_canonical(namespace, name)
@@ -916,6 +929,35 @@ impl TypeChecker<'_> {
 
     /// Recover the spelling used for namespace lookup from a path's definition ID.
     ///
+    /// Whether a path receiver's checked type declares a member with this spelling.
+    ///
+    /// Declared struct/interface methods, imported method identities, and compiler-owned
+    /// receiver intrinsics all count. A shadowing local whose type has one of these keeps the
+    /// member call; the namespace route is reserved for a receiver with no such member.
+    fn type_has_genuine_member(&self, ty: TypeId, name: Symbol, arg_count: usize) -> bool {
+        let Some(interner) = self.interner else {
+            return false;
+        };
+        if self.lookup_method_signature(ty, name).is_some()
+            || radix_intrinsics::lookup_method_for_type_id(
+                ty,
+                self.types,
+                interner.resolve(name),
+                arg_count,
+            )
+            .is_some()
+        {
+            return true;
+        }
+        self.struct_def_from_type(ty)
+            .or_else(|| self.interface_def_from_type(ty))
+            .is_some_and(|def| {
+                self.resolver
+                    .imported_method_canonical_name(def, name)
+                    .is_some()
+            })
+    }
+
     /// Resolver symbols take precedence; HIR-local shadowing bindings fall back to `binding_names`.
     /// `None` means neither table records a spelling. This does not itself prove that the name
     /// identifies an imported namespace.

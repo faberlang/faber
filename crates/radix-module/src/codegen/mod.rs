@@ -932,6 +932,10 @@ fn register_shadowed_namespace_calls(
     use crate::hir::{HirExpressionKind, HirItemKind};
     use std::collections::{HashMap, HashSet};
 
+    let names = radix_codegen_shared::names::NameCatalog::new(hir, interner);
+    let binding_names: HashMap<_, _> = radix_codegen_shared::names::collect_names(hir)
+        .into_iter()
+        .collect();
     let mut imports: HashMap<crate::lexer::Symbol, crate::hir::DefId> = HashMap::new();
     for item in &hir.items {
         let HirItemKind::Import(import) = &item.kind else {
@@ -968,6 +972,8 @@ fn register_shadowed_namespace_calls(
         types: &'a crate::semantic::TypeTable,
         interner: &'a crate::lexer::Interner,
         imports: &'a HashMap<crate::lexer::Symbol, crate::hir::DefId>,
+        binding_names: &'a HashMap<crate::hir::DefId, crate::lexer::Symbol>,
+        names: &'a radix_codegen_shared::names::NameCatalog<'a>,
         local_methods: &'a HashSet<(crate::hir::DefId, crate::lexer::Symbol)>,
         calls: &'a mut Vec<(crate::hir::DefId, crate::lexer::Symbol, crate::hir::DefId)>,
     }
@@ -975,13 +981,23 @@ fn register_shadowed_namespace_calls(
         fn visit_expr(&mut self, expr: &crate::hir::HirExpression) {
             if let HirExpressionKind::MethodCall(receiver, method, _, args, _) = &expr.kind
                 && let HirExpressionKind::Path(def) = &receiver.kind
-                && let Some(symbol) = self.resolver.get_symbol(*def)
-                && matches!(symbol.kind, crate::semantic::SymbolKind::Local)
-                && let Some(import_def) = self.imports.get(&symbol.name)
+                && (self.names.binding_kind(*def).is_some()
+                    || self.resolver.get_symbol(*def).is_some_and(|symbol| {
+                        matches!(
+                            symbol.kind,
+                            crate::semantic::SymbolKind::Local | crate::semantic::SymbolKind::Param
+                        )
+                    }))
+                && let Some(name) = self
+                    .resolver
+                    .get_symbol(*def)
+                    .map(|symbol| symbol.name)
+                    .or_else(|| self.binding_names.get(def).copied())
+                && let Some(import_def) = self.imports.get(&name)
                 && *import_def != *def
                 && self
                     .resolver
-                    .namespace_file_function_canonical(symbol.name, *method)
+                    .namespace_file_function_canonical(name, *method)
                     .is_some()
                 && !self.receiver_has_genuine_method(receiver, *method, args.len())
             {
@@ -1026,8 +1042,16 @@ fn register_shadowed_namespace_calls(
             })
         }
     }
-    let mut collector =
-        Calls { resolver, types, interner, imports: &imports, local_methods: &local_methods, calls: &mut calls };
+    let mut collector = Calls {
+        resolver,
+        types,
+        interner,
+        imports: &imports,
+        binding_names: &binding_names,
+        names: &names,
+        local_methods: &local_methods,
+        calls: &mut calls,
+    };
     walk_program(&mut collector, hir);
     for (binding, method, import_def) in calls {
         r#gen.register_shadowed_namespace_call(binding, method, import_def);
