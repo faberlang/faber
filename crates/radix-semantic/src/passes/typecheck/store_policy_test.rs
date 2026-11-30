@@ -204,3 +204,10 @@ fn inf_ranged_and_word_bare_and_arithmetic_stores_typecheck() {
         "incipit {\nvaria inf unbounded ← 300\nsit modulus<u8> wrapped ← unbounded\nsit modulus<u8> wrapped_sum ← unbounded + 0\nvaria saturatus<u8, 0 ‥ 100> ranged ← 80\nsit modulus<u8> ranged_wrapped ← ranged\nsit modulus<u8> ranged_sum ← ranged + 0\nvaria saturatus<u8> source ← 200\nsit numerus plain ← source\nsit numerus plain_sum ← source + 0\n}\n",
     );
 }
+
+#[test]
+fn plain_source_bare_and_arithmetic_stores_into_policy_destinations_typecheck() {
+    let _ = test_support::analyze_ok_la(
+        "incipit {\nvaria u16 source ← 300\nsit modulus<u8> wrapped ← source\nsit modulus<u8> wrapped_sum ← source + 0\nsit saturatus<u8> clamped ← source\nsit saturatus<u8> clamped_sum ← source + 0\nsit saturatus<u16, 0 ‥ 100> ranged ← source\nsit saturatus<u16, 0 ‥ 100> ranged_sum ← source + 0\nsit u16 checked ← source\nsit u16 checked_sum ← source + 0\nsit inf unbounded ← source\nsit inf unbounded_sum ← source + 0\n}\n",
+    );
+}
