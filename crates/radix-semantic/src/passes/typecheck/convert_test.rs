@@ -1409,3 +1409,15 @@ fn conversio_endian_scalar_read_verdict() {
         None
     );
 }
+
+#[test]
+fn conversio_ascii_format_policy_radix_selects_first_recognized_word() {
+    use super::convert::ascii_format_policy_radix;
+
+    assert_eq!(ascii_format_policy_radix(["hex"]), Some(16));
+    assert_eq!(ascii_format_policy_radix(["bin"]), Some(2));
+    assert_eq!(ascii_format_policy_radix(["oct"]), Some(8));
+    assert_eq!(ascii_format_policy_radix(["other", "oct", "hex"]), Some(8));
+    assert_eq!(ascii_format_policy_radix(["be", "unknown"]), None);
+    assert_eq!(ascii_format_policy_radix([]), None);
+}

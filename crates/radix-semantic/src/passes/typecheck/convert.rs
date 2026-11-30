@@ -704,11 +704,24 @@ pub(super) fn decimal_target_policy_issue<'a>(
     })
 }
 
+/// Select the first ASCII digit-packing radix from conversion policy words.
+/// Unrelated policy words do not select a radix.
+pub(super) fn ascii_format_policy_radix<'a>(
+    hints: impl IntoIterator<Item = &'a str>,
+) -> Option<u32> {
+    hints.into_iter().find_map(|hint| match hint {
+        "hex" => Some(16),
+        "bin" => Some(2),
+        "oct" => Some(8),
+        _ => None,
+    })
+}
+
 /// Check the literal-dependent part of a bounded ASCII radix pack. The
 /// caller handles recovery and resolves the capacity before calling this. A
 /// supplied radix must be at least two. A non-literal source or capacity has
 /// no static width verdict; a negative literal is refused regardless of capacity.
-fn ascii_format_pack_const_issue(
+pub(super) fn ascii_format_pack_const_issue(
     types: &TypeTable,
     source: &HirExpression,
     capacity: radix_types::IndexId,
@@ -2207,14 +2220,7 @@ impl TypeChecker<'_> {
     /// 16, 2, or 8. `None` with no clause or no interner.
     fn ascii_format_radix(&self, params: &[Symbol]) -> Option<u32> {
         let interner = self.interner?;
-        params
-            .iter()
-            .find_map(|param| match interner.resolve(*param) {
-                "hex" => Some(16),
-                "bin" => Some(2),
-                "oct" => Some(8),
-                _ => None,
-            })
+        ascii_format_policy_radix(params.iter().map(|param| interner.resolve(*param)))
     }
 
     /// Compile-time window length: a whole byte-list literal, or a constant
