@@ -148,15 +148,14 @@ fn explicit_value_family_and_options() {
     let cycle = types.intern(Type::Alias(DefId(500), TypeId(next)));
     assert!(!types.is_explicit_value(cycle));
     assert!(!types.is_explicit_value_through_option(cycle));
-    // Explicit values have handles but copy rather than share.
-    assert!(types.is_aliasing_container(family[0]));
+    // Explicit values do not alias; Pages retains its sharing classification.
+    assert!(!types.is_aliasing_container(family[0]));
     assert!(types.is_aliasing_container(pages));
 }
 
 #[test]
-fn bounded_explicit_values_have_handles_but_do_not_bind_by_sharing() {
-    // Bounded handles remain in the broad classification, but never share
-    // through unmarked binds; Pages and unbounded containers still share.
+fn bounded_explicit_values_neither_alias_nor_bind_by_sharing() {
+    // Bounded values do not alias or share; Pages and unbounded containers do.
     let mut types = TypeTable::new();
     let int = types.primitive(Primitive::Int);
     let n = types.intern_index(IndexExpr::Literal(4));
@@ -171,20 +170,33 @@ fn bounded_explicit_values_have_handles_but_do_not_bind_by_sharing() {
     ];
     for (i, ty) in bounded_family.into_iter().enumerate() {
         let alias = types.intern(crate::Type::Alias(crate::DefId(i as u32), ty));
-        let marked = types.access_marker(crate::AccessMarker::Ref, ty);
+        for marker in [
+            crate::AccessMarker::Ref,
+            crate::AccessMarker::Mut,
+            crate::AccessMarker::Own,
+            crate::AccessMarker::Copy,
+        ] {
+            let marked = types.access_marker(marker, alias);
+            let optional_marked = types.option(marked);
+            assert!(types.is_explicit_value(marked));
+            assert!(!types.is_aliasing_container(marked));
+            assert!(!types.binds_by_sharing(marked));
+            assert!(!types.is_aliasing_container_through_option(optional_marked));
+            assert!(!types.binds_by_sharing_through_option(optional_marked));
+        }
         let optional = types.option(ty);
         let optional_alias = types.option(alias);
         let alias_option = types.intern(crate::Type::Alias(crate::DefId(200 + i as u32), optional));
-        assert!(types.is_aliasing_container(alias));
+        assert!(!types.is_aliasing_container(alias));
         assert!(!types.binds_by_sharing(alias));
-        assert!(types.is_aliasing_container(ty));
-        assert!(types.is_aliasing_container_through_option(optional));
+        assert!(!types.is_aliasing_container(ty));
+        assert!(!types.is_aliasing_container_through_option(optional));
         assert!(!types.binds_by_sharing(ty));
         assert!(!types.binds_by_sharing_through_option(optional));
-        assert!(types.is_aliasing_container_through_option(optional_alias));
+        assert!(!types.is_aliasing_container_through_option(optional_alias));
         assert!(!types.binds_by_sharing_through_option(optional_alias));
+        assert!(!types.is_aliasing_container_through_option(alias_option));
         assert!(!types.binds_by_sharing_through_option(alias_option));
-        assert!(!types.binds_by_sharing(marked));
     }
     let shareable = [
         types.array(int),

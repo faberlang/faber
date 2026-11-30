@@ -173,6 +173,9 @@ mod schema_subset_tests;
 mod filtrum_tests;
 
 #[cfg(test)]
+mod filtrum_test;
+
+#[cfg(test)]
 #[path = "smoke_test.rs"]
 mod smoke_tests;
 

@@ -1096,10 +1096,9 @@ impl TypeTable {
         )
     }
 
-    /// Whether `ty` is a container or buffer with a storage handle.
+    /// Whether `ty` is an aliasing container.
     ///
-    /// This broad storage-handle classification includes bounded buffers even
-    /// though their bindings copy rather than share. Use
+    /// Bounded explicit-value buffers are excluded. Use
     /// [`Self::binds_by_sharing`] when deciding unmarked binding behavior.
     /// Aliases peel; access markers do not. Register-class vectors and
     /// matrices are values without container handles.
@@ -1108,13 +1107,7 @@ impl TypeTable {
         match self.get(ty) {
             Type::Alias(_, inner) => self.is_aliasing_container(*inner),
             Type::Array(_)
-            | Type::BoundedArray { .. }
-            | Type::RangedArray { .. }
-            | Type::BoundedBytes { .. }
-            | Type::BoundedString { .. }
-            | Type::BoundedAscii { .. }
-            | Type::BoundedQueue { .. }
-            | Type::BoundedStack { .. }
+            | Type::RangedArray { max: None, .. }
             | Type::Queue(_)
             | Type::Stack(_)
             | Type::Map(..)
