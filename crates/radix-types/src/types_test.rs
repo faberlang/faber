@@ -2611,6 +2611,39 @@ fn func_sig_free_and_pure_subtyping_lattice() {
     assert!(!types.is_assignable(pure_only, free_only));
 }
 
+#[test]
+fn func_subtyping_qualifiers_do_not_hide_signature_mismatches() {
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let mut sig = |param, ret, is_free| {
+        types.function(FuncSig {
+            type_params: Vec::new(),
+            params: vec![ParamType {
+                ty: param,
+                mode: SemanticParamMode::Owned,
+                optional: false,
+                sponte: false,
+            }],
+            ret,
+            err: None,
+            is_async: false,
+            is_generator: false,
+            is_free,
+            is_pure: false,
+        })
+    };
+    let free = sig(number, number, true);
+    let capturing = sig(number, number, false);
+    let different_param = sig(text, number, false);
+    let different_return = sig(number, text, false);
+
+    assert!(types.is_assignable(free, capturing));
+    assert!(!types.is_assignable(capturing, free));
+    assert!(!types.is_assignable(free, different_param));
+    assert!(!types.is_assignable(free, different_return));
+}
+
 // --- Direct behavior coverage for type-table helpers with boundary paths ---
 
 #[test]
