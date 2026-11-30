@@ -38,3 +38,20 @@ fn arg_extremum_handles_signed_unsigned_floats_nans_and_ties() {
     assert_eq!(fmax.bits, 1);
     assert_eq!(fmin.bits, 3);
 }
+
+#[test]
+fn byte_view_checks_bounds_and_reads_backing_without_copying() {
+    let arena = crate::test_arena_ptr();
+    let source = list_new_from(arena, &[(TAG_BITS, 10), (TAG_BITS, 20), (TAG_BITS, 30)]);
+    let before = unsafe { &*arena }.allocations();
+    let view = unsafe { __faber_clif_v1_byte_view(arena, source, 1, 2) };
+    assert!(!view.is_null());
+    assert_eq!(unsafe { &*arena }.allocations() - before, 1);
+    assert_eq!(unsafe { (*view).source }, source);
+    assert_eq!(unsafe { __faber_clif_v1_byte_view_get(arena, view, 1) }, 30);
+    assert!(!unsafe { __faber_clif_v1_byte_view(arena, source, 3, 0) }.is_null());
+    for (start, size) in [(-1, 1), (0, -1), (4, 0), (2, 2), (i64::MAX, i64::MAX)] {
+        assert!(unsafe { __faber_clif_v1_byte_view(arena, source, start, size) }.is_null());
+    }
+    assert!(unsafe { __faber_clif_v1_byte_view(arena, std::ptr::null(), 0, 0) }.is_null());
+}

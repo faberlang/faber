@@ -547,6 +547,18 @@ pub const LIST_EXTEND: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, Ptr],
     ret: None,
 };
+/// Create a checked non-owning view: (list, start, size) -> null or descriptor.
+pub const BYTE_VIEW: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_view",
+    params: &[Ptr, I64, I64],
+    ret: Some(Ptr),
+};
+/// Read from a view after checking the index against its static length.
+pub const BYTE_VIEW_GET: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_byte_view_get",
+    params: &[Ptr, I64],
+    ret: Some(I64),
+};
 /// Length of a borrowed byte-list carrier: (kind, handle).
 pub const BYTE_LIST_LEN: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_byte_list_len",
@@ -3681,6 +3693,8 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_WITH_CAPACITY,
     LIST_PUSH,
     LIST_EXTEND,
+    BYTE_VIEW,
+    BYTE_VIEW_GET,
     BYTE_LIST_LEN,
     BYTE_LIST_GET,
     BYTE_LIST_GET_OPT,

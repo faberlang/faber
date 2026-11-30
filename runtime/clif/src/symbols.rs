@@ -75,6 +75,8 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(interval, __faber_clif_v1_interval_materialize),
         sym!(interval, __faber_clif_v1_interval_query),
         sym!(map, __faber_clif_v1_ledger_eq),
+        sym!(list, __faber_clif_v1_byte_view),
+        sym!(list, __faber_clif_v1_byte_view_get),
         sym!(list, __faber_clif_v1_byte_list_get),
         sym!(list, __faber_clif_v1_byte_list_get_opt),
         sym!(list, __faber_clif_v1_byte_list_contains),

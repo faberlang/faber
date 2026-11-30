@@ -61,6 +61,22 @@ fn every_runtime_export_is_in_the_table() {
 }
 
 #[test]
+fn byte_view_signatures_match_runtime() {
+    use AbiTy::{I64, Ptr};
+    for (name, params, ret) in [
+        ("__faber_clif_v1_byte_view", &[Ptr, I64, I64][..], Ptr),
+        ("__faber_clif_v1_byte_view_get", &[Ptr, I64][..], I64),
+    ] {
+        let symbol = RUNTIME_SYMBOLS
+            .iter()
+            .find(|symbol| symbol.name == name)
+            .unwrap();
+        assert_eq!(symbol.params, params);
+        assert_eq!(symbol.ret, Some(ret));
+    }
+}
+
+#[test]
 fn packed_view_signatures_match_runtime() {
     use AbiTy::{I64, Ptr};
     for (name, params) in [

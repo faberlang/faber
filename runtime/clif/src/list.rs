@@ -21,6 +21,59 @@ pub struct List {
     pub(crate) items: ArenaBuf<(i32, i64)>,
 }
 
+/// Arena-owned descriptor for a checked, non-owning window into a byte list.
+/// The view's length is carried by its static type, not by this record.
+pub struct ByteView {
+    source: *const List,
+    start: usize,
+}
+
+/// Create a byte view, or return null when the requested window is out of bounds.
+///
+/// # Safety
+/// `arena` must be live. `source` must point to a live list that remains
+/// immutable while the view is used.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_view(
+    arena: *const Arena,
+    source: *const List,
+    start: i64,
+    size: i64,
+) -> *const ByteView {
+    let (Ok(start), Ok(size)) = (usize::try_from(start), usize::try_from(size)) else {
+        return std::ptr::null();
+    };
+    let Some(source_ref) = (unsafe { source.as_ref() }) else {
+        return std::ptr::null();
+    };
+    let len = source_ref.items.len();
+    if start > len || size > len - start {
+        return std::ptr::null();
+    }
+    arena.put(ByteView { source, start })
+}
+
+/// Read a byte from a checked view.
+///
+/// # Safety
+/// `view` must be live and `index` must be within its statically known length.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_byte_view_get(
+    _arena: *const Arena,
+    view: *const ByteView,
+    index: i64,
+) -> i64 {
+    let view = unsafe { &*view };
+    let source = unsafe { &*view.source };
+    let source_index = usize::try_from(index)
+        .ok()
+        .and_then(|i| view.start.checked_add(i));
+    source_index
+        .and_then(|i| source.items.get(i))
+        .map(|(_, bits)| bits)
+        .unwrap_or_else(|| index_out_of_bounds(index))
+}
+
 /// Two-word, non-owning representation reserved for immutable byte-list references.
 /// The handle retains its original list or text layout; copying this value never
 /// transfers ownership. It is not yet used by generated code.
