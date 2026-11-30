@@ -1,0 +1,35 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "An inclusive zero bound validates its dynamic step before entering the body."
+syntax = "for inclusive <end> step <step> let <item> { ... }"
+related = ["for", "inclusive"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+fn bound() → int {
+    print "bound"
+    return 0
+}
+
+fn stride() → int {
+    print "step"
+    return 0
+}
+
+main {
+    for inclusive bound() step stride() let i {
+        print i
+    }
+}
+
++++ text stdout
+bound
+step

@@ -48,6 +48,21 @@ main {
         return i + 1
     }
     print reduce via max exclusive negative()
+    print reduce via min inclusive negative()
+    print reduce via first exclusive negative()
+    print reduce via all inclusive negative() let i {
+        return i > 0
+    }
+    print reduce via any exclusive negative() let i {
+        return i == 0
+    }
+    print reduce via sum from 3 … 1 let i {
+        return i
+    }
+
+    for exclusive 5 step stride() let i {
+        print i
+    }
 
     for range 0 ‥ -3 let i {
         print i
@@ -72,6 +87,19 @@ bound
 1
 bound
 none
+bound
+none
+bound
+none
+bound
+true
+bound
+false
+6
+step
+0
+2
+4
 0
 -1
 -2
