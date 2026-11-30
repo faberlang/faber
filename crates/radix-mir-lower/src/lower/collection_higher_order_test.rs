@@ -106,3 +106,61 @@ fn sort_key_probe_ignores_nested_collection_bodies() {
     probe.visit_block(&outer);
     assert_eq!(probe.ty, Some(boolean));
 }
+
+#[test]
+fn sort_key_probe_keeps_first_selector_return_type() {
+    let types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let boolean = types.primitive(Primitive::Bivalens);
+    let span = Span::default();
+    let return_value = |id, ty| HirStatement {
+        id: HirId(id),
+        kind: HirStatementKind::Redde(Some(HirExpression {
+            id: HirId(id + 1),
+            kind: HirExpressionKind::Literal(if ty == boolean {
+                HirLiteral::Bool(true)
+            } else {
+                HirLiteral::Int(1)
+            }),
+            ty: Some(ty),
+            span,
+        })),
+        span,
+    };
+    let body = HirBlock::simple(vec![return_value(1, integer), return_value(3, boolean)], None, span);
+    let mut probe = SortKeyType { ty: None, nested_bodies: Vec::new() };
+    probe.visit_block(&body);
+    assert_eq!(probe.ty, Some(integer));
+}
+
+#[test]
+fn sort_key_probe_visits_return_value_before_enclosing_return() {
+    let types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let boolean = types.primitive(Primitive::Bivalens);
+    let span = Span::default();
+    let inner = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Literal(HirLiteral::Bool(true)),
+        ty: Some(boolean),
+        span,
+    };
+    let value = HirExpression {
+        id: HirId(2),
+        kind: HirExpressionKind::Block(HirBlock::simple(
+            vec![HirStatement { id: HirId(3), kind: HirStatementKind::Redde(Some(inner)), span }],
+            None,
+            span,
+        )),
+        ty: Some(integer),
+        span,
+    };
+    let body = HirBlock::simple(
+        vec![HirStatement { id: HirId(4), kind: HirStatementKind::Redde(Some(value)), span }],
+        None,
+        span,
+    );
+    let mut probe = SortKeyType { ty: None, nested_bodies: Vec::new() };
+    probe.visit_block(&body);
+    assert_eq!(probe.ty, Some(boolean));
+}

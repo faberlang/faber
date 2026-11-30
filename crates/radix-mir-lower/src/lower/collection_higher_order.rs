@@ -47,10 +47,16 @@ struct SortKeyType {
 
 impl HirVisitor for SortKeyType {
     fn visit_stmt(&mut self, stmt: &HirStatement) {
-        if let HirStatementKind::Redde(Some(value)) = &stmt.kind {
-            self.ty = value.ty;
-        }
+        // Return value expressions can themselves contain selector returns;
+        // the type checker visits those before recording the enclosing return.
         radix_hir::visit::walk_stmt(self, stmt);
+        if let HirStatementKind::Redde(Some(value)) = &stmt.kind {
+            // Inferred-return checking starts with the first selector return;
+            // later returns must not simply replace that type.
+            if self.ty.is_none() {
+                self.ty = value.ty;
+            }
+        }
     }
 
     fn visit_block(&mut self, block: &HirBlock) {
