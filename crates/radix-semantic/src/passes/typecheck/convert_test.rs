@@ -1195,6 +1195,11 @@ fn empty_list_conversion_to_value_requires_element_annotation() {
 fn matrix_conversion_firewall_distinguishes_shape_mismatch() {
     for (target, issue) in [
         (
+            "matrix<i32, [2, 2]>",
+            "matrix_conversion_requires_shaped_arrow",
+        ),
+        ("matrix<i32, [3, 2]>", "matrix_conversion_shape_mismatch"),
+        (
             "matrix<f32, [2, 2]>",
             "matrix_conversion_requires_shaped_arrow",
         ),
@@ -1208,6 +1213,45 @@ fn matrix_conversion_firewall_distinguishes_shape_mismatch() {
  x ↤ a }}"
         );
         test_support::assert_rejects_with_issue_la(&assignment, issue);
+    }
+}
+
+#[test]
+fn matrix_conversion_firewall_english_corpus_sources() {
+    let cases = [
+        (
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../corpus/behavior/matrix-conversio/matrix-same-shape-en-rejects/main.fab"
+            )),
+            "matrix_conversion_requires_shaped_arrow",
+        ),
+        (
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../corpus/behavior/matrix-conversio/matrix-shape-mismatch-en-rejects/main.fab"
+            )),
+            "matrix_conversion_shape_mismatch",
+        ),
+    ];
+    for (fixture, expected) in cases {
+        let source = fixture.split_once("+++ faber\n").unwrap().1;
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .expect("English locale pack"),
+        );
+        let result = test_support::analyze_source_with_config(source, config);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.is_error() && test_support::issue(d) == Some(expected)),
+            "expected {expected}: {:?}",
+            result.diagnostics
+        );
     }
 }
 
