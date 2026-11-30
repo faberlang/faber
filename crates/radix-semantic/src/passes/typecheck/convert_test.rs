@@ -1544,3 +1544,76 @@ fn conversio_code_point_pair_and_failure_channel() {
         "code_hint_pair_mismatch",
     );
 }
+
+#[test]
+fn matrix_conversion_firewall_applied_aliases_preserve_shape_guidance() {
+    for (target, issue) in [
+        ("Matrix<2, 2>", "matrix_conversion_requires_shaped_arrow"),
+        ("Matrix<2, 3>", "matrix_conversion_shape_mismatch"),
+    ] {
+        let source = format!(
+            "typus Matrix<magnitudo R, magnitudo C> = matrix<f32, [R, C]>\n\
+             functio convert(Matrix<2, 2> a) → {target} {{ redde a ↦ {target} }}"
+        );
+        let result = test_support::analyze_source_la(&source);
+        let issues: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .filter_map(test_support::issue)
+            .collect();
+        assert!(issues.contains(&issue), "{issues:?}");
+        if issue == "matrix_conversion_shape_mismatch" {
+            assert!(
+                !issues.contains(&"matrix_conversion_requires_shaped_arrow"),
+                "{issues:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn matrix_conversion_firewall_alias_corpus_sources() {
+    let cases = [
+        (
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../corpus/behavior/matrix-conversio/matrix-alias-equal-en-rejects/main.fab"
+            )),
+            "en",
+            "matrix_conversion_requires_shaped_arrow",
+        ),
+        (
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../corpus/behavior/matrix-conversio/matrix-alias-mismatch-la-rejects/main.fab"
+            )),
+            "la",
+            "matrix_conversion_shape_mismatch",
+        ),
+    ];
+    for (fixture, locale, expected) in cases {
+        let source = fixture.split_once("+++ faber\n").unwrap().1;
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                locale,
+            ))
+            .expect("locale pack"),
+        );
+        let result = test_support::analyze_source_with_config(source, config);
+        let issues: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .filter_map(test_support::issue)
+            .collect();
+        assert!(issues.contains(&expected), "{issues:?}");
+        if expected == "matrix_conversion_shape_mismatch" {
+            assert!(
+                !issues.contains(&"matrix_conversion_requires_shaped_arrow"),
+                "{issues:?}"
+            );
+        }
+    }
+}
