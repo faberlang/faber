@@ -147,14 +147,20 @@ fn specialized_generic_kernel_composes_ordinary_helper_in_default_mode() {
                         && row.origin == radix_mir::MirFunctionOrigin::InferredKernelHelper
                 })
                 .map(|(id, _)| *id);
+            let helper_source = helper.source.expect("ordinary helper has a source definition");
             let mut refused = vec![helper.id];
             refused.extend(fragment);
 
             // No surviving call to the host helper or its fragment from the
-            // specialized device body.
+            // specialized device body, including calls still using a source
+            // definition rather than a resolved function ID.
             let surviving = callees(instance)
                 .into_iter()
-                .filter(|callee| matches!(callee, MirCallee::Function(id) if refused.contains(id)))
+                .filter(|callee| match callee {
+                    MirCallee::Function(id) => refused.contains(id),
+                    MirCallee::Definition { source, .. } => *source == helper_source,
+                    MirCallee::Closure(_) | MirCallee::Value(_) => false,
+                })
                 .collect::<Vec<_>>();
             assert!(
                 surviving.is_empty(),
