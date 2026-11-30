@@ -143,8 +143,8 @@ pub use schema_subset::{
 };
 /// Semantic type carriers, arena storage, and type-family catalogs, defined in `types.rs`.
 pub use types::{
-    ATOMIC_ELEMENT_MSG, AccessMarker, AppliedArg, BuiltinTensorEdgePolicy, CollectionKind,
-    CollectionTypeSpec, ComplexComponentIssue, ContractRef, FloatPolicy, FuncSig,
+    ATOMIC_ELEMENT_MSG, AccessMarker, AppliedArg, BuiltinAttentionPolicy, BuiltinTensorEdgePolicy,
+    CollectionKind, CollectionTypeSpec, ComplexComponentIssue, ContractRef, FloatPolicy, FuncSig,
     GenericBindingSource, GenericParamDescriptor, GenericParamSort, GenericPolicyArg,
     GenericWitness, INTERVALLUM_BOUND_MSG, InferVar, IntPolicy, MarkerFamily, ParamType,
     PolicyDomain, Primitive, PrimitiveTypeSpec, ResolvedGenericBinding, ResolvedGenericCall,

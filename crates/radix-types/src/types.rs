@@ -3159,6 +3159,27 @@ impl Hash for Type {
     }
 }
 
+/// Builtin attention mask modes, shared by both source locales.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BuiltinAttentionPolicy {
+    /// Bidirectional attention (reserved until a kernel is available).
+    Full,
+    /// Attention restricted to the current and preceding positions.
+    Causal,
+}
+
+impl BuiltinAttentionPolicy {
+    /// Resolve a locale-independent policy word.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "full" => Some(Self::Full),
+            "causal" => Some(Self::Causal),
+            _ => None,
+        }
+    }
+}
+
 /// Builtin tensor-edge policy identities. These markers are accepted as the
 /// `limes` type argument and are never runtime values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

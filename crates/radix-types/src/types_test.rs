@@ -2868,6 +2868,23 @@ fn type_family_predicates_accept_only_the_documented_shapes() {
 }
 
 #[test]
+fn attention_policy_words_are_exact_and_locale_independent() {
+    use crate::BuiltinAttentionPolicy;
+
+    assert_eq!(
+        BuiltinAttentionPolicy::from_name("full"),
+        Some(BuiltinAttentionPolicy::Full)
+    );
+    assert_eq!(
+        BuiltinAttentionPolicy::from_name("causal"),
+        Some(BuiltinAttentionPolicy::Causal)
+    );
+    for unknown in ["", "Full", "CAUSAL", "causal ", "plena"] {
+        assert_eq!(BuiltinAttentionPolicy::from_name(unknown), None);
+    }
+}
+
+#[test]
 fn policy_spellings_keep_english_words_and_latin_identities_distinct() {
     assert_eq!(IntPolicy::Trapping.word(), "trapping");
     assert_eq!(IntPolicy::Wrapping.word(), "wrapping");
