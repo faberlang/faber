@@ -33,6 +33,19 @@ fn choose(bool fail) → int {
     return x + y
 }
 
+fn rethrow(bool fail) → int ⇥ string {
+    let int value
+
+    do {
+        value ← parse(fail)
+    }
+    catch err {
+        throw err
+    }
+
+    return value
+}
+
 fn exit_paths() → int ⇥ string {
     do {
         return 7
@@ -45,10 +58,14 @@ fn exit_paths() → int ⇥ string {
 main {
     print choose(false)
     print choose(true)
+    print rethrow(false) ⊥ 0
+    print rethrow(true) ⊥ 9
     print exit_paths() ⊥ 0
 }
 
 +++ text stdout
 7
 0
+5
+9
 7
