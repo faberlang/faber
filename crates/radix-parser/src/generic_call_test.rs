@@ -270,6 +270,29 @@ fn contextual_via_name_remains_a_generic_argument() {
 }
 
 #[test]
+fn contextual_via_type_arguments_preserve_lookahead_boundaries() {
+    for (args, expected_len) in [("via", 1), ("via, numerus", 2), ("via ∪ numerus", 1)] {
+        let result = parse_ok_la(&format!("incipit {{ sit _ x ← f<{args}>(value) }}"));
+        let call = first_call_expr(&result);
+        assert_eq!(call.type_args.len(), expected_len, "{args}");
+        let ty = generic_arg_type(&call.type_args[0]);
+        let first = if args.contains('∪') {
+            let TypeExprKind::Union(members) = &ty.kind else {
+                panic!("expected union type in {args}");
+            };
+            assert_eq!(members.len(), 2);
+            &members[0]
+        } else {
+            ty
+        };
+        let TypeExprKind::Named(name, _) = &first.kind else {
+            panic!("expected contextual via type in {args}");
+        };
+        assert_eq!(result.interner.resolve(name.name), "via");
+    }
+}
+
+#[test]
 fn generic_call_conversion_keeps_via_on_conversion() {
     let result = parse_ok_la("sit _ x ← f<numerus, magnitudo 2>(value) ↦ u32 via hex");
     let program = result.program.as_ref().expect("program");
