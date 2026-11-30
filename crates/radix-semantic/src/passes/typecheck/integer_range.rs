@@ -1586,7 +1586,9 @@ impl TypeChecker<'_> {
 
     /// Filter an outer type hint so a nonconstant operand keeps its own integer width.
     ///
-    /// Devices and constants receive `expected` unchanged. Other host operands discard
+    /// An optional slot contributes its member: the operator result is a bare
+    /// value that the slot widens at its own store boundary. Devices and constants
+    /// otherwise receive `expected` unchanged. Other host operands discard
     /// a monomorphic-hole or participating integer hint, preventing the operand from
     /// binding the result slot before negation/complement can widen the result. `None`
     /// means check the operand without that contextual hint, not an invalid operand.
@@ -1595,6 +1597,10 @@ impl TypeChecker<'_> {
         operand: &HirExpression,
         expected: Option<TypeId>,
     ) -> Option<TypeId> {
+        let expected = expected.map(|ty| match self.types.get(self.resolve_inferred_type(ty)) {
+            Type::Option(inner) => *inner,
+            _ => ty,
+        });
         if self.body.posture.is_device_function() || is_const_int(operand) {
             return expected;
         }

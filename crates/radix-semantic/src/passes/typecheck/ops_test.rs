@@ -39,6 +39,25 @@ fn unary_negation_accepts_i64_min_literal_and_rejects_non_numeric() {
 }
 
 #[test]
+fn unary_operators_into_an_optional_slot_use_the_bare_numeric_operand() {
+    assert_accepts_la("functio pick() → numerus ∪ nihil { redde -3 }");
+    assert_accepts_la(
+        "functio pick() → numerus ∪ nihil { redde -3 }\nincipit { nota pick()!.abs() }",
+    );
+    assert_accepts_la("functio pick(numerus x) → numerus ∪ nihil { redde -x }");
+    assert_accepts_la("functio pick() → fractus ∪ nihil { redde -1.5 }");
+    assert_accepts_la("functio pick(i32 x) → i32 ∪ nihil { redde ¬x }");
+    assert_rejects_with_issue_la(
+        "incipit { sit numerus ∪ nihil x ← nulla\n nota -x }",
+        "numeric_operand_required",
+    );
+    assert_rejects_with_issue_la(
+        "functio pick(numerus ∪ nihil x) → numerus ∪ nihil { redde -x }",
+        "numeric_operand_required",
+    );
+}
+
+#[test]
 fn unary_not_and_bit_not_enforce_operand_categories() {
     assert_accepts_la("incipit { sit bivalens b ← non verum }");
     assert_rejects_with_issue_la("incipit { sit _ b ← non 1 }", "boolean_operand_required");
