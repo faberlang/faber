@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+term = "store-policy"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "binding_decl", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "literal", "nota_stmt"]
+category = "binding"
+canonical = false
+summary = "A wrapping destination reduces a product of plain integer values."
+syntax = "let wrapping<u8> result ← a * b"
+related = ["wrapping", "store-policy"]
+
++++ faber
+main {
+    mut u32 a ← 200
+    mut u32 b ← 3
+    let wrapping<u8> product ← a * b
+    print product
+    # Division must see the exact product, not a prematurely reduced value.
+    let wrapping<u8> quotient ← a * b / 100
+    print quotient
+}
+
++++ text stdout
+88
+6
