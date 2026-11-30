@@ -108,3 +108,87 @@ fn empty_reduced_axis_retains_zero_sum_buckets() {
     let body = "main {\n    let list<f32> none ← []\n    let tensor<f32, [2, 0]> empty ← none ↦ tensor<f32, [2, 0]>\n    print empty.sum(axis 1)\n}";
     assert_eq!(run_c(body), "[0.0, 0.0]\n");
 }
+
+#[test]
+fn axis_residual_corpus_programs_execute_on_c() {
+    for (name, source) in [
+        (
+            "parenthesized",
+            include_str!(
+                "../../../corpus/behavior/axis-residual/a-parenthesized-axis-expression-is-a-constant-axis/main.fab"
+            ),
+        ),
+        (
+            "runtime",
+            include_str!(
+                "../../../corpus/behavior/axis-residual/a-runtime-shaped-sum-uses-each-callers-extents/main.fab"
+            ),
+        ),
+        (
+            "mean_columns",
+            include_str!(
+                "../../../corpus/behavior/axis-residual/integer-axis-mean-over-columns-prints-float-means/main.fab"
+            ),
+        ),
+        (
+            "mean_rows",
+            include_str!(
+                "../../../corpus/behavior/axis-residual/integer-axis-mean-over-rows-prints-float-means/main.fab"
+            ),
+        ),
+        (
+            "integer_extrema",
+            include_str!(
+                "../../../corpus/behavior/axis-residual/integer-max-and-min-reduce-over-an-axis/main.fab"
+            ),
+        ),
+        (
+            "whole_extrema",
+            include_str!(
+                "../../../corpus/behavior/axis-residual/max-and-min-reduce-over-an-axis-and-whole/main.fab"
+            ),
+        ),
+    ] {
+        let (program, expected) = source
+            .split_once("+++ text stdout\n")
+            .expect("stdout oracle");
+        let code = crate::test_support::program(name, program);
+        assert_eq!(crate::test_support::run_c_code(&code), expected, "{name}");
+    }
+}
+
+#[test]
+fn axis_residual_corpus_diagnostics_are_preserved_on_c() {
+    for (name, source, issue) in [
+        (
+            "negative",
+            include_str!(
+                "../../../corpus/behavior/axis-residual/a-negative-axis-is-out-of-range/main.fab"
+            ),
+            "axis_reduction_out_of_range",
+        ),
+        (
+            "named",
+            include_str!(
+                "../../../corpus/behavior/axis-residual/named-const-axis-out-of-range-is-refused/main.fab"
+            ),
+            "axis_reduction_out_of_range",
+        ),
+        (
+            "mutable",
+            include_str!(
+                "../../../corpus/behavior/axis-residual/mutable-named-axis-stays-not-constant/main.fab"
+            ),
+            "axis_reduction_not_constant",
+        ),
+    ] {
+        let result = crate::test_support::compile_c(name, source);
+        assert!(result.output.is_none(), "{name}");
+        assert!(
+            result.diagnostics.iter().any(|d| d.code == Some("SEM010")
+                && d.args.iter().any(|a| a.name == "issue" && a.value == issue)),
+            "{name}: {:?}",
+            result.diagnostics
+        );
+    }
+}
