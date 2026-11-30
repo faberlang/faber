@@ -574,6 +574,38 @@ fn authored_mixed_range_tensor_lockstep_reaches_qualification() {
 }
 
 #[test]
+fn clif_range_lockstep_length_checks_precede_target_refusal() {
+    let cfg = Config::default()
+        .with_dev_locale_root()
+        .with_target(Target::MirClif);
+    for (source, issue) in [
+        (
+            "main { print reduce via sum from 1 … 3 and 10 … 11 let x and y { return x + y } }",
+            "itera_lockstep_length_mismatch",
+        ),
+        (
+            "main { print reduce via sum exclusive 3 and exclusive 2 let x and y { return x + y } }",
+            "itera_lockstep_length_mismatch",
+        ),
+        (
+            "fn t(int n) → int { return reduce via sum exclusive n and exclusive 3 let x and y { return x + y } } main { }",
+            "itera_lockstep_length_unproven",
+        ),
+    ] {
+        let errors = match analyze_source(&Session::new(cfg.clone()), "ranges.fab", source, AnalyzeRequest::default()) {
+            Ok(_) => panic!("expected {issue}: {source}"),
+            Err(errors) => errors,
+        };
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.code == Some("SEM010") && error.issue() == Some(issue)),
+            "{source}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn authored_range_lockstep_length_diagnostics() {
     for (latin, source, issue, lengths) in [
         (
