@@ -1,0 +1,18 @@
++++ toml
+term = "reducta"
+kind = "reject"
+grammar = ["reducta_expr", "reducta_op", "reducta_source", "implied_range_tight", "reducta_body"]
+category = "reduction"
+summary = "Implied exclusive range lockstep reductions are refused at target qualification by name."
+syntax = "reduce via sum exclusive 3 and exclusive 3 let i and j { return i + j }"
+related = ["reducta", "et", "itera"]
+locale = "en"
+diagnostics = ["SEM008:reducta_lockstep_unsupported"]
+
+[build]
+target = "clif"
+
++++ faber
+main {
+    print reduce via sum exclusive 3 and exclusive 3 let i and j { return i + j }
+}
