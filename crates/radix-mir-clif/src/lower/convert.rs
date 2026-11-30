@@ -446,6 +446,12 @@ pub(crate) enum Seq {
     /// element kind (0 raw bits, 1 unsigned, 2 signed, 3 IEEE float). `from` and `to` are widths in bits.
     /// Equal widths reinterpret the same pattern, so they need no byte order.
     Rewidth { from: u32, to: u32, kind: i64 },
+    /// Same-width reinterpretation with an element-count bound.
+    BoundedReinterpret {
+        width: u32,
+        kind: i64,
+        capacity: u64,
+    },
     /// A list of bytes read as one scalar in the byte order of the
     /// conversion's `via` hint; the list must hold exactly `bytes` bytes.
     ReadScalar {
@@ -1194,11 +1200,23 @@ pub(crate) fn sequence_conversion(
             Type::Array(_) | Type::BoundedArray { .. } | Type::Queue(_) | Type::Stack(_),
         ) if rewidth(table, source, list_element(table, target)?).is_some() => {
             let plan = rewidth(table, source, list_element(table, target)?)?;
-            // Rewidth has no capacity check; decline every bounded target on this route.
-            if matches!(target_type, Type::BoundedArray { .. }) {
-                None
-            } else {
-                Some(plan)
+            match (plan, target_type) {
+                (Seq::Rewidth { from, to, kind }, Type::BoundedArray { capacity, .. })
+                    if from == to
+                        && matches!(resolve(table, source), Type::Array(_))
+                        && matches!(
+                            (source_cell(table, list_element(table, source)?)?.1, kind),
+                            (0, 2) | (2, 0)
+                        ) =>
+                {
+                    Some(Seq::BoundedReinterpret {
+                        width: from,
+                        kind,
+                        capacity: literal(capacity)?,
+                    })
+                }
+                (_, Type::BoundedArray { .. }) => None,
+                (plan, _) => Some(plan),
             }
         }
         (
@@ -1725,6 +1743,24 @@ impl FunctionLower<'_, '_> {
             }
             Seq::Rewidth { from, to, kind } => {
                 self.sequence_rewidth(conversion, value, from, to, kind)?
+            }
+            Seq::BoundedReinterpret {
+                width,
+                kind,
+                capacity,
+            } => {
+                let (result, failure, rep) =
+                    self.sequence_rewidth(conversion, value, width, width, kind)?;
+                let (over, _) = self
+                    .over_capacity(value, Some(capacity), trap_text::LIST_TO_BOUNDED_FAILED)?
+                    .ok_or_else(|| Decline::new("capacity"))?;
+                let (invalid, _) = failure.ok_or_else(|| Decline::new("regroup failure"))?;
+                let failed = self.builder.ins().bor(over, invalid);
+                (
+                    result,
+                    Some((failed, Failure::Static(trap_text::LIST_TO_BOUNDED_FAILED))),
+                    rep,
+                )
             }
             Seq::ReadScalar {
                 bytes,

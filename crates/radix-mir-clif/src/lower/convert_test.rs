@@ -819,10 +819,19 @@ fn same_width_bits_signed_and_float_lists_reinterpret_their_patterns() {
     assert_eq!(plan(&f, signed_halves, signed_bytes), None);
     let unsigned_bytes_element = f.types.array(u8_);
     assert_eq!(plan(&f, unsigned_bytes_element, signed_bytes), None);
-    // A bounded target has no capacity check on the regroup route, so it stays declined.
+    // Equal-width reinterpretation checks the target capacity.
     let capacity = f.types.intern_index(radix_types::IndexExpr::Literal(4));
     let bounded_signed = f.types.bounded_array(i8_, capacity);
-    assert_eq!(plan(&f, bytes, bounded_signed), None);
+    let bounded_float = f.types.bounded_array(f32_, capacity);
+    assert_eq!(plan(&f, words, bounded_float), None);
+    assert_eq!(
+        plan(&f, bytes, bounded_signed),
+        Some(Seq::BoundedReinterpret {
+            width: 8,
+            kind: 2,
+            capacity: 4
+        })
+    );
 }
 
 #[test]
