@@ -32,6 +32,35 @@ pub fn validate_link_metadata(
     validate_link_aggregate_metadata(context, std::iter::empty(), variants)
 }
 
+/// Check callable definitions named by linked calls against link metadata.
+///
+/// A callable resolves through either a context signature or a linked body source. A definition
+/// in neither table was not remapped into the merged namespace, so refuse it here rather than
+/// deferring its arity and result contracts to a per-construct validator. Compiler-owned builtins
+/// pass through without a companion table.
+///
+/// # Errors
+/// Returns the callable definition and the missing `functions` table.
+pub fn validate_link_function_metadata(
+    context: &MirValidationContext<'_>,
+    defs: impl IntoIterator<Item = DefId>,
+    body_sources: impl IntoIterator<Item = DefId>,
+) -> Result<(), MissingLinkMetadata> {
+    let body_sources: std::collections::HashSet<DefId> = body_sources.into_iter().collect();
+    for def in defs {
+        if def.is_builtin() {
+            continue;
+        }
+        if !context.functions.contains_key(&def) && !body_sources.contains(&def) {
+            return Err(MissingLinkMetadata {
+                def,
+                table: "functions",
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Check nominal definitions discovered in a linked type arena against link metadata.
 ///
 /// Struct schemas require both a field map and a declaration order. Enum schemas require a

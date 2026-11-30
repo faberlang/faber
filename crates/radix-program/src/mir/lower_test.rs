@@ -48,7 +48,8 @@ fn remapped_validation_keeps_colliding_struct_and_variant_consumers() {
         &source_types,
         &source_rewrites,
         Path::new("parameter.fab"),
-    );
+    )
+    .expect("all source definitions are remapped");
 
     // Struct consumers must keep the struct slot, while variant consumers
     // must keep the package-synthetic variant slot. A precedence-based
@@ -208,7 +209,8 @@ fn rewrite_lowered_type_ids_applies_remapped_validation_off_rewritten_keys() {
         &types,
         &SourceRewrites::new(),
         Path::new("dtype.fab"),
-    );
+    )
+    .expect("all source definitions are remapped");
 
     let rewritten = rewrite_lowered_type_ids(
         lowered,
@@ -443,9 +445,9 @@ fn function_id_shift_moves_option_chain_calls_switch_cases_and_closures() {
 fn linked_aggregate_metadata_rejects_missing_entries() {
     let types = TypeTable::new();
     let mut context = radix_mir::MirValidationContext::new(&types);
-    let def = DefId(801);
-    let variant = DefId(802);
-    let parent = DefId(803);
+    let def = DefId(4801);
+    let variant = DefId(4802);
+    let parent = DefId(4803);
     let ty = MirType::semantic(types.primitive(Primitive::Vacuum));
     let make_statement = |kind| MirStatement {
         kind: MirStatementKind::Construct {
@@ -487,14 +489,14 @@ fn linked_aggregate_metadata_rejects_missing_entries() {
         }],
     };
     let check = |context: &radix_mir::MirValidationContext<'_>| {
-        validate_linked_metadata(&program, context, Path::new("linked.fab"))
+        validate_linked_metadata(&program, &[], context, Path::new("linked.fab"))
     };
     let error = check(&context).unwrap_err();
     assert!(
         error[0]
             .args
             .iter()
-            .any(|arg| (arg.name, arg.value.as_str()) == ("def_id", "801"))
+            .any(|arg| (arg.name, arg.value.as_str()) == ("def_id", "4801"))
     );
     assert!(
         error[0]
@@ -509,7 +511,7 @@ fn linked_aggregate_metadata_rejects_missing_entries() {
         error[0]
             .args
             .iter()
-            .any(|arg| (arg.name, arg.value.as_str()) == ("def_id", "802"))
+            .any(|arg| (arg.name, arg.value.as_str()) == ("def_id", "4802"))
     );
     assert!(
         error[0]
@@ -751,5 +753,352 @@ fn rebuild_merged_validated_rejects_unreferenced_arena_nominal() {
             .args
             .iter()
             .any(|arg| (arg.name, arg.value.as_str()) == ("table", "enum_variants"))
+    );
+}
+
+#[test]
+fn collect_remapped_validation_rejects_unmapped_struct_def() {
+    let types = TypeTable::new();
+    let mut source = radix_mir::MirValidationContext::new(&types);
+    let def = DefId(4961);
+    source.struct_fields.insert(def, Default::default());
+
+    let mut entry_interner = Interner::new();
+    let error = match collect_remapped_validation(
+        &source,
+        &Interner::new(),
+        &mut entry_interner,
+        &[],
+        &HashMap::new(),
+        &HashMap::new(),
+        &HashMap::new(),
+        &types,
+        &SourceRewrites::new(),
+        Path::new("linked.fab"),
+    ) {
+        Ok(_) => panic!("link must reject an unmapped companion definition"),
+        Err(error) => error,
+    };
+    assert_eq!(error, (def, "struct_fields"));
+}
+
+fn vacuum_signature(types: &TypeTable) -> MirFunctionSignature {
+    MirFunctionSignature {
+        params: vec![],
+        return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),
+        error_ty: None,
+    }
+}
+
+#[test]
+fn collect_remapped_validation_rejects_unmapped_function_def() {
+    let types = TypeTable::new();
+    let mut source = radix_mir::MirValidationContext::new(&types);
+    let def = DefId(4971);
+    source.functions.insert(def, vacuum_signature(&types));
+
+    let mut entry_interner = Interner::new();
+    let error = match collect_remapped_validation(
+        &source,
+        &Interner::new(),
+        &mut entry_interner,
+        &[],
+        &HashMap::new(),
+        &HashMap::new(),
+        &HashMap::new(),
+        &types,
+        &SourceRewrites::new(),
+        Path::new("linked.fab"),
+    ) {
+        Ok(_) => panic!("link must reject a foreign function signature"),
+        Err(error) => error,
+    };
+    assert_eq!(error, (def, "functions"));
+}
+
+#[test]
+fn collect_remapped_validation_accepts_destination_function_def() {
+    let types = TypeTable::new();
+    let mut source = radix_mir::MirValidationContext::new(&types);
+    let source_def = DefId(4972);
+    let destination = DefId(2_000_072);
+    source
+        .functions
+        .insert(destination, vacuum_signature(&types));
+    let mut source_rewrites = SourceRewrites::new();
+    source_rewrites.insert(
+        (Path::new("linked.fab").to_path_buf(), source_def),
+        destination,
+    );
+
+    let mut entry_interner = Interner::new();
+    let remapped = collect_remapped_validation(
+        &source,
+        &Interner::new(),
+        &mut entry_interner,
+        &[],
+        &HashMap::new(),
+        &HashMap::new(),
+        &HashMap::new(),
+        &types,
+        &source_rewrites,
+        Path::new("linked.fab"),
+    )
+    .expect("a linker-allocated destination identity needs no further mapping");
+    assert!(remapped.functions.contains_key(&destination));
+}
+
+#[test]
+fn collect_remapped_validation_rejects_unmapped_companion_source() {
+    let types = TypeTable::new();
+    let mut source = radix_mir::MirValidationContext::new(&types);
+    let companion = DefId(0x8000_0001);
+    source.functions.insert(companion, vacuum_signature(&types));
+
+    let mut entry_interner = Interner::new();
+    let error = collect_remapped_validation(
+        &source,
+        &Interner::new(),
+        &mut entry_interner,
+        &[],
+        &HashMap::new(),
+        &HashMap::new(),
+        &HashMap::new(),
+        &types,
+        &SourceRewrites::new(),
+        Path::new("linked.fab"),
+    );
+    let error = match error {
+        Ok(_) => panic!("a companion-flagged source id still needs a mapping"),
+        Err(error) => error,
+    };
+    assert_eq!(error, (companion, "functions"));
+}
+
+#[test]
+fn collect_remapped_validation_rejects_unmapped_method_and_route_defs() {
+    let types = TypeTable::new();
+    let mut entry_interner = Interner::new();
+    let mut source = radix_mir::MirValidationContext::new(&types);
+    let method = DefId(4973);
+    source.method_defs.insert(method);
+    let error = collect_remapped_validation(
+        &source,
+        &Interner::new(),
+        &mut entry_interner,
+        &[],
+        &HashMap::new(),
+        &HashMap::new(),
+        &HashMap::new(),
+        &types,
+        &SourceRewrites::new(),
+        Path::new("linked.fab"),
+    );
+    let error = match error {
+        Ok(_) => panic!("link must reject a foreign method identity"),
+        Err(error) => error,
+    };
+    assert_eq!(error, (method, "method_defs"));
+
+    let mut entry_interner = Interner::new();
+    let mut source = radix_mir::MirValidationContext::new(&types);
+    let handler = DefId(4974);
+    source.ad_routes.insert("/linked".to_owned(), handler);
+    let error = collect_remapped_validation(
+        &source,
+        &Interner::new(),
+        &mut entry_interner,
+        &[],
+        &HashMap::new(),
+        &HashMap::new(),
+        &HashMap::new(),
+        &types,
+        &SourceRewrites::new(),
+        Path::new("linked.fab"),
+    );
+    let error = match error {
+        Ok(_) => panic!("link must reject a foreign route handler identity"),
+        Err(error) => error,
+    };
+    assert_eq!(error, (handler, "ad_routes"));
+}
+
+fn function_with_call(
+    id: u32,
+    source: Option<DefId>,
+    callee: MirCallee,
+    return_ty: MirType,
+) -> MirFunction {
+    MirFunction {
+        id: MirFunctionId(id),
+        source,
+        name: None,
+        params: vec![],
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: None,
+                    callee,
+                    args: vec![],
+                },
+                span: Default::default(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: Default::default(),
+            },
+            span: Default::default(),
+        }],
+        return_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Default::default(),
+    }
+}
+
+fn function_returning(id: u32, source: Option<DefId>, return_ty: MirType) -> MirFunction {
+    MirFunction {
+        id: MirFunctionId(id),
+        source,
+        name: None,
+        params: vec![],
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: Default::default(),
+            },
+            span: Default::default(),
+        }],
+        return_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Default::default(),
+    }
+}
+
+fn unit_with_program<'a>(
+    types: &'a TypeTable,
+    program: MirProgram,
+    templates: Vec<MirFunction>,
+) -> LoweredMirUnit<'a> {
+    let context = radix_mir::MirValidationContext::new(types);
+    let validated = radix_mir::ValidatedMir::new(program, context)
+        .expect("ordinary MIR validation does not check linked function metadata");
+    LoweredMirUnit {
+        interner: Interner::new(),
+        monomorphizations: Vec::new(),
+        closure_environments: Vec::new(),
+        device_function_metadata: MirDeviceFunctionMetadataMap::default(),
+        kernel_eligibility_rejections: Vec::new(),
+        generic_templates: templates,
+        generic_params: Vec::new(),
+        tensor_edge_policy_metadata: MirTensorEdgePolicyMetadata::default(),
+        validated,
+        companions: Default::default(),
+        imported_device_routes: Default::default(),
+        imported_device_registrations: Vec::new(),
+        display_tokens: radix_module::runtime_contract::display_tokens::DisplayTokens::latin(),
+    }
+}
+
+#[test]
+fn rebuild_merged_validated_accepts_definition_callee_resolved_by_body_source() {
+    let types = TypeTable::new();
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let caller = DefId(4921);
+    let callee = DefId(4922);
+    let program = MirProgram {
+        functions: vec![
+            function_with_call(0, Some(caller), MirCallee::definition(callee), vacuum),
+            function_returning(1, Some(callee), vacuum),
+        ],
+    };
+    rebuild_merged_validated(
+        unit_with_program(&types, program, vec![]),
+        Path::new("linked.fab"),
+        None,
+        &HashMap::new(),
+    )
+    .expect("a Definition callee resolved by a linked body source needs no context signature");
+}
+
+#[test]
+fn rebuild_merged_validated_rejects_unresolved_definition_callee() {
+    let types = TypeTable::new();
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let caller = DefId(4931);
+    let missing = DefId(4932);
+    let program = MirProgram {
+        functions: vec![function_with_call(
+            0,
+            Some(caller),
+            MirCallee::definition(missing),
+            vacuum,
+        )],
+    };
+    let errors = match rebuild_merged_validated(
+        unit_with_program(&types, program, vec![]),
+        Path::new("linked.fab"),
+        None,
+        &HashMap::new(),
+    ) {
+        Ok(_) => panic!("link must reject a callable in neither companion table"),
+        Err(errors) => errors,
+    };
+    assert!(
+        errors[0]
+            .args
+            .iter()
+            .any(|arg| (arg.name, arg.value.as_str()) == ("def_id", "4932"))
+    );
+    assert!(
+        errors[0]
+            .args
+            .iter()
+            .any(|arg| (arg.name, arg.value.as_str()) == ("table", "functions"))
+    );
+}
+
+#[test]
+fn rebuild_merged_validated_rejects_unresolved_template_callee() {
+    let types = TypeTable::new();
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let caller = DefId(4941);
+    let missing = DefId(4942);
+    let program = MirProgram {
+        functions: vec![function_returning(0, Some(caller), vacuum)],
+    };
+    let template = function_with_call(0, None, MirCallee::definition(missing), vacuum);
+    let errors = match rebuild_merged_validated(
+        unit_with_program(&types, program, vec![template]),
+        Path::new("linked.fab"),
+        None,
+        &HashMap::new(),
+    ) {
+        Ok(_) => panic!("link must reject a template callable outside both companion tables"),
+        Err(errors) => errors,
+    };
+    assert!(
+        errors[0]
+            .args
+            .iter()
+            .any(|arg| (arg.name, arg.value.as_str()) == ("def_id", "4942"))
+    );
+    assert!(
+        errors[0]
+            .args
+            .iter()
+            .any(|arg| (arg.name, arg.value.as_str()) == ("table", "functions"))
     );
 }

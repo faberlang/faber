@@ -434,6 +434,53 @@ fn lowered_aggregate_defs(lowered: &LoweredMirUnit<'_>) -> (Vec<DefId>, Vec<DefI
     (structs, variants)
 }
 
+/// Collect definition callables named directly by executable bodies.
+///
+/// This is an identity-discovery scan for link validation, not a complete MIR visitor: it reads
+/// statement `Call`, terminator `TryCall`, and optional-chain `Call` callees. Function-valued
+/// operands and closure bodies carry their own identities and are not definition callees here.
+fn program_call_defs(program: &MirProgram) -> Vec<DefId> {
+    let mut defs = Vec::new();
+    for function in &program.functions {
+        collect_function_call_defs(function, &mut defs);
+    }
+    defs
+}
+
+/// Accumulate direct definition callables in one function body.
+fn collect_function_call_defs(function: &MirFunction, defs: &mut Vec<DefId>) {
+    for block in &function.blocks {
+        for statement in &block.statements {
+            match &statement.kind {
+                MirStatementKind::Assign { value, .. } => collect_value_call_defs(value, defs),
+                MirStatementKind::Call { callee, .. } => collect_callee_def(callee, defs),
+                MirStatementKind::RuntimeCall { .. } | MirStatementKind::Construct { .. } => {}
+            }
+        }
+        if let MirTerminatorKind::TryCall { callee, .. } = &block.terminator.kind {
+            collect_callee_def(callee, defs);
+        }
+    }
+}
+
+/// Collect a definition callee from an optional-chain call value.
+fn collect_value_call_defs(value: &MirValue, defs: &mut Vec<DefId>) {
+    if let MirValueKind::Option(MirOptionOp::Chain {
+        link: MirOptionChainLink::Call { callee, .. },
+        ..
+    }) = &value.kind
+    {
+        collect_callee_def(callee, defs);
+    }
+}
+
+/// Record a definition callee when the call names one.
+fn collect_callee_def(callee: &MirCallee, defs: &mut Vec<DefId>) {
+    if let MirCallee::Definition { source, .. } = callee {
+        defs.push(*source);
+    }
+}
+
 /// Accumulate body-level constructor and variant references, including terminator operands.
 fn collect_function_aggregate_defs(
     function: &MirFunction,
@@ -653,8 +700,9 @@ enum MetadataDefKind {
 /// separate `(DefId, kind)` domains; preserve that distinction at each
 /// metadata consumer instead of collapsing them with precedence.
 ///
-/// Returns an unmapped definition unchanged. That fallback is useful for identities already in
-/// destination space; it is not evidence that a foreign definition is safe to retain.
+/// Returns an unmapped definition as an error unless it is a compiler-owned builtin. Every
+/// non-builtin companion entry must have a destination in the corresponding remap table, so a
+/// missed remap fails once at the collector instead of retaining a foreign identity.
 fn remap_metadata_def(
     def: DefId,
     kind: MetadataDefKind,
@@ -662,25 +710,25 @@ fn remap_metadata_def(
     variant_remap: &HashMap<DefId, DefId>,
     nominal_map: &HashMap<DefId, TypeId>,
     entry_types: &TypeTable,
-) -> DefId {
+) -> Result<DefId, DefId> {
     let remap = match kind {
         MetadataDefKind::Nominal => struct_remap,
         MetadataDefKind::Variant => variant_remap,
     };
     if let Some(mapped) = remap.get(&def) {
-        return *mapped;
+        return Ok(*mapped);
     }
     if matches!(kind, MetadataDefKind::Nominal)
         && let Some(ty) = nominal_map.get(&def)
     {
         match entry_types.get(*ty) {
             Type::Struct(mapped) | Type::Enum(mapped) | Type::Interface(mapped) => {
-                return *mapped;
+                return Ok(*mapped);
             }
             _ => {}
         }
     }
-    def
+    if def.is_builtin() { Ok(def) } else { Err(def) }
 }
 
 /// Intern a metadata name's source spelling in the destination table.
@@ -701,9 +749,16 @@ fn remap_metadata_type(ty: MirType, type_rewrites: &[(TypeId, TypeId)]) -> MirTy
 /// Copy linked-unit facts into the entry's namespaces without modifying the source context.
 ///
 /// Type, nominal, variant, and source maps must describe the same lowering as `source_interner`.
-/// Function identities prefer the path-qualified source rewrite; unmapped IDs fall back to the
-/// nominal mapping. Missing mappings otherwise retain source numbers, so completeness is the
-/// caller's responsibility rather than a guarantee made by this collector.
+/// Function identities prefer the path-qualified source rewrite, then the nominal mapping, then
+/// their own destination identity (a value the linker already allocated for another source key).
+/// Any other non-builtin function, method, or route identity is foreign and refused, so stale
+/// signatures cannot vouch for calls that retained the same unmapped definition. Calls resolved
+/// only by a linked body source keep that body as their identity; they need no collected
+/// signature. Every non-builtin struct and variant companion entry must likewise have a
+/// destination, so a missed remap is refused here instead of retaining a foreign identity.
+///
+/// # Errors
+/// Returns the first unmapped definition and its source table.
 fn collect_remapped_validation(
     source: &radix_mir::MirValidationContext<'_>,
     source_interner: &Interner,
@@ -715,7 +770,7 @@ fn collect_remapped_validation(
     entry_types: &TypeTable,
     source_rewrites: &SourceRewrites,
     unit_path: &Path,
-) -> RemappedValidation {
+) -> Result<RemappedValidation, (DefId, &'static str)> {
     let remap_nominal_def = |def: DefId| {
         remap_metadata_def(
             def,
@@ -736,11 +791,26 @@ fn collect_remapped_validation(
             entry_types,
         )
     };
-    let remap_function_def = |def: DefId| {
-        source_rewrites
-            .get(&(unit_path.to_path_buf(), def))
-            .copied()
-            .unwrap_or_else(|| remap_nominal_def(def))
+    // Destination identities are the synthetic definitions the linker already allocated for other
+    // source keys, plus provider externs minted in the package-MIR band. They are valid here by
+    // identity, while an unmapped source-local definition (including a companion-flagged source
+    // id) is foreign: keeping it would let its stale signature validate a call that never left
+    // the unit.
+    let destination_defs: HashSet<DefId> = source_rewrites.values().copied().collect();
+    let remap_function_def = |def: DefId| -> Result<DefId, DefId> {
+        if let Some(mapped) = source_rewrites.get(&(unit_path.to_path_buf(), def)) {
+            return Ok(*mapped);
+        }
+        if let Ok(mapped) = remap_nominal_def(def) {
+            return Ok(mapped);
+        }
+        let in_destination_space = destination_defs.contains(&def)
+            || (def.is_package_mir_synthetic() && !def.is_companion());
+        if in_destination_space {
+            Ok(def)
+        } else {
+            Err(def)
+        }
     };
     let mut out = RemappedValidation::default();
     remap_struct_and_variant_defs(
@@ -751,10 +821,22 @@ fn collect_remapped_validation(
         remap_nominal_def,
         remap_variant_def,
         &mut out,
-    );
-    out.sermo_def = source.sermo_def.map(remap_nominal_def);
-    out.meus_def = source.meus_def.map(remap_nominal_def);
-    out.tuus_def = source.tuus_def.map(remap_nominal_def);
+    )?;
+    out.sermo_def = source
+        .sermo_def
+        .map(remap_nominal_def)
+        .transpose()
+        .map_err(|def| (def, "sermo_def"))?;
+    out.meus_def = source
+        .meus_def
+        .map(remap_nominal_def)
+        .transpose()
+        .map_err(|def| (def, "meus_def"))?;
+    out.tuus_def = source
+        .tuus_def
+        .map(remap_nominal_def)
+        .transpose()
+        .map_err(|def| (def, "tuus_def"))?;
     for (def, sig) in &source.functions {
         let mut sig = sig.clone();
         rewrite_type_id(&mut sig.return_ty, type_rewrites);
@@ -764,34 +846,38 @@ fn collect_remapped_validation(
         for param in &mut sig.params {
             rewrite_type_id(&mut param.ty, type_rewrites);
         }
-        out.functions.entry(remap_function_def(*def)).or_insert(sig);
+        let dest = remap_function_def(*def).map_err(|def| (def, "functions"))?;
+        out.functions.entry(dest).or_insert(sig);
     }
     for def in &source.method_defs {
-        out.method_defs.insert(remap_function_def(*def));
+        let dest = remap_function_def(*def).map_err(|def| (def, "method_defs"))?;
+        out.method_defs.insert(dest);
     }
     for (route, def) in &source.ad_routes {
-        out.ad_routes
-            .entry(route.clone())
-            .or_insert_with(|| remap_function_def(*def));
+        let dest = remap_function_def(*def).map_err(|def| (def, "ad_routes"))?;
+        out.ad_routes.entry(route.clone()).or_insert(dest);
     }
-    out
+    Ok(out)
 }
 
 /// Copy aggregate metadata using distinct nominal-owner and variant-payload remappers.
 ///
 /// Field names and parameter names are re-interned; field types use the supplied type rewrites.
 /// Declaration order and omission/nullability flags travel with the owning definitions.
+///
+/// # Errors
+/// Returns the first unmapped definition and its source table.
 fn remap_struct_and_variant_defs(
     source: &radix_mir::MirValidationContext<'_>,
     source_interner: &Interner,
     entry_interner: &mut Interner,
     type_rewrites: &[(TypeId, TypeId)],
-    remap_nominal_def: impl Fn(DefId) -> DefId + Copy,
-    remap_variant_def: impl Fn(DefId) -> DefId + Copy,
+    remap_nominal_def: impl Fn(DefId) -> Result<DefId, DefId> + Copy,
+    remap_variant_def: impl Fn(DefId) -> Result<DefId, DefId> + Copy,
     out: &mut RemappedValidation,
-) {
+) -> Result<(), (DefId, &'static str)> {
     for (def, fields) in &source.struct_fields {
-        let dest = remap_nominal_def(*def);
+        let dest = remap_nominal_def(*def).map_err(|def| (def, "struct_fields"))?;
         let slot = out.struct_fields.entry(dest).or_default();
         for (name, ty) in fields {
             slot.insert(
@@ -801,8 +887,9 @@ fn remap_struct_and_variant_defs(
         }
     }
     for (def, order) in &source.struct_field_order {
+        let dest = remap_nominal_def(*def).map_err(|def| (def, "struct_field_order"))?;
         out.struct_field_order.insert(
-            remap_nominal_def(*def),
+            dest,
             order
                 .iter()
                 .map(|name| remap_metadata_symbol(*name, source_interner, entry_interner))
@@ -810,8 +897,9 @@ fn remap_struct_and_variant_defs(
         );
     }
     for (def, order) in &source.variant_field_order {
+        let dest = remap_variant_def(*def).map_err(|def| (def, "variant_field_order"))?;
         out.variant_field_order.insert(
-            remap_variant_def(*def),
+            dest,
             order
                 .iter()
                 .map(|name| remap_metadata_symbol(*name, source_interner, entry_interner))
@@ -823,48 +911,44 @@ fn remap_struct_and_variant_defs(
             remap_variant_def(*def)
         } else {
             remap_nominal_def(*def)
-        };
+        }
+        .map_err(|def| (def, "display_names"))?;
         out.display_names.insert(dest, name.clone());
     }
     // Generic struct params must ride the same remap: field projections
     // through an `Applied` sibling/library struct (namespace-forwarded
     // `ns.load<…>(…)` results) instantiate against these bindings.
     for (def, params) in &source.struct_type_params {
-        out.struct_type_params
-            .entry(remap_nominal_def(*def))
-            .or_insert_with(|| {
-                params
-                    .iter()
-                    .map(|param| remap_metadata_symbol(*param, source_interner, entry_interner))
-                    .collect()
-            });
+        let dest = remap_nominal_def(*def).map_err(|def| (def, "struct_type_params"))?;
+        out.struct_type_params.entry(dest).or_insert_with(|| {
+            params
+                .iter()
+                .map(|param| remap_metadata_symbol(*param, source_interner, entry_interner))
+                .collect()
+        });
     }
     // Generic union params drive variant payload instantiation in the
     // destination's validation context, exactly as struct params do.
     for (def, params) in &source.enum_type_params {
-        out.enum_type_params
-            .entry(remap_nominal_def(*def))
-            .or_insert_with(|| {
-                params
-                    .iter()
-                    .map(|param| remap_metadata_symbol(*param, source_interner, entry_interner))
-                    .collect()
-            });
+        let dest = remap_nominal_def(*def).map_err(|def| (def, "enum_type_params"))?;
+        out.enum_type_params.entry(dest).or_insert_with(|| {
+            params
+                .iter()
+                .map(|param| remap_metadata_symbol(*param, source_interner, entry_interner))
+                .collect()
+        });
     }
     // A contract is a nominal like the struct that names it: both sides ride
     // the nominal remap so the conformance survives into the entry's space.
     for (def, contracts) in &source.struct_contracts {
-        out.struct_contracts
-            .entry(remap_nominal_def(*def))
-            .or_default()
-            .extend(
-                contracts
-                    .iter()
-                    .map(|contract| remap_nominal_def(*contract)),
-            );
+        let dest = remap_nominal_def(*def).map_err(|def| (def, "struct_contracts"))?;
+        let slot = out.struct_contracts.entry(dest).or_default();
+        for contract in contracts {
+            slot.insert(remap_nominal_def(*contract).map_err(|def| (def, "struct_contracts"))?);
+        }
     }
     for (def, fields) in &source.optional_struct_fields {
-        let dest = remap_nominal_def(*def);
+        let dest = remap_nominal_def(*def).map_err(|def| (def, "optional_struct_fields"))?;
         out.optional_struct_fields.entry(dest).or_default().extend(
             fields
                 .iter()
@@ -872,7 +956,7 @@ fn remap_struct_and_variant_defs(
         );
     }
     for (def, fields) in &source.nullable_struct_fields {
-        let dest = remap_nominal_def(*def);
+        let dest = remap_nominal_def(*def).map_err(|def| (def, "nullable_struct_fields"))?;
         out.nullable_struct_fields.entry(dest).or_default().extend(
             fields
                 .iter()
@@ -880,7 +964,7 @@ fn remap_struct_and_variant_defs(
         );
     }
     for (def, fields) in &source.mutable_struct_fields {
-        let dest = remap_nominal_def(*def);
+        let dest = remap_nominal_def(*def).map_err(|def| (def, "mutable_struct_fields"))?;
         out.mutable_struct_fields.entry(dest).or_default().extend(
             fields
                 .iter()
@@ -888,17 +972,20 @@ fn remap_struct_and_variant_defs(
         );
     }
     for (variant, parent) in &source.variant_parents {
-        out.variant_parents
-            .entry(remap_variant_def(*variant))
-            .or_insert(remap_nominal_def(*parent));
+        let variant = remap_variant_def(*variant).map_err(|def| (def, "variant_parents"))?;
+        let parent = remap_nominal_def(*parent).map_err(|def| (def, "variant_parents"))?;
+        out.variant_parents.entry(variant).or_insert(parent);
     }
     for (enum_def, variants) in &source.enum_variants {
-        out.enum_variants
-            .entry(remap_nominal_def(*enum_def))
-            .or_insert_with(|| variants.iter().copied().map(remap_variant_def).collect());
+        let dest = remap_nominal_def(*enum_def).map_err(|def| (def, "enum_variants"))?;
+        let mut mapped = Vec::with_capacity(variants.len());
+        for variant in variants {
+            mapped.push(remap_variant_def(*variant).map_err(|def| (def, "enum_variants"))?);
+        }
+        out.enum_variants.entry(dest).or_insert(mapped);
     }
     for (def, fields) in &source.variant_fields {
-        let dest = remap_variant_def(*def);
+        let dest = remap_variant_def(*def).map_err(|def| (def, "variant_fields"))?;
         let slot = out.variant_fields.entry(dest).or_default();
         for (name, ty) in fields {
             slot.insert(
@@ -907,6 +994,7 @@ fn remap_struct_and_variant_defs(
             );
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2928,14 +3016,33 @@ pub(super) fn rebuild_merged_validated<'a>(
     if let Some(extra) = extra {
         extra.apply(&mut context);
     }
-    validate_linked_metadata(&program, &context, diagnostic_path)?;
+    validate_linked_metadata(
+        &program,
+        &merged.generic_templates,
+        &context,
+        diagnostic_path,
+    )?;
     merged.validated = radix_mir::ValidatedMir::new(program, context)
         .map_err(|errors| validation_diagnostics(diagnostic_path, errors))?;
     Ok(merged)
 }
 
+/// Report one linked definition whose companion metadata is missing or inconsistent.
+fn link_metadata_diag(path: &Path, def: DefId, table: &'static str) -> Diagnostic {
+    mir_lowering_diag(
+        path,
+        format!(
+            "package MIR link: def#{} missing or inconsistent {} metadata",
+            def.0, table
+        ),
+    )
+    .with_arg("def_id", def.0.to_string())
+    .with_arg("table", table)
+}
+
 fn validate_linked_metadata(
     program: &MirProgram,
+    templates: &[MirFunction],
     context: &radix_mir::MirValidationContext<'_>,
     path: &Path,
 ) -> Result<(), Vec<Diagnostic>> {
@@ -2950,19 +3057,18 @@ fn validate_linked_metadata(
         arena_enums,
         variants.iter().copied().filter(|def| !def.is_builtin()),
     )
-    .map_err(|error| {
-        vec![
-            mir_lowering_diag(
-                path,
-                format!(
-                    "package MIR link: def#{} missing or inconsistent {} metadata",
-                    error.def.0, error.table
-                ),
-            )
-            .with_arg("def_id", error.def.0.to_string())
-            .with_arg("table", error.table),
-        ]
-    })
+    .map_err(|error| vec![link_metadata_diag(path, error.def, error.table)])?;
+    let mut call_defs = program_call_defs(program);
+    for template in templates {
+        collect_function_call_defs(template, &mut call_defs);
+    }
+    let body_sources = program
+        .functions
+        .iter()
+        .filter_map(|function| function.source)
+        .chain(templates.iter().filter_map(|function| function.source));
+    radix_mir::validate::validate_link_function_metadata(context, call_defs, body_sources)
+        .map_err(|error| vec![link_metadata_diag(path, error.def, error.table)])
 }
 
 /// Classify nominal definitions interned in a linked type arena as structs or enums.

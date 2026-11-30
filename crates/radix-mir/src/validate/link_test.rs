@@ -126,3 +126,38 @@ fn link_metadata_rejects_misowned_variant() {
         }
     );
 }
+
+#[test]
+fn link_function_metadata_accepts_context_and_body_sources() {
+    let types = TypeTable::new();
+    let mut context = MirValidationContext::new(&types);
+    let context_def = DefId(41);
+    let body_def = DefId(42);
+    let builtin = DefId(1);
+    context.functions.insert(
+        context_def,
+        crate::MirFunctionSignature {
+            params: vec![],
+            return_ty: crate::MirType::semantic(types.primitive(radix_types::Primitive::Vacuum)),
+            error_ty: None,
+        },
+    );
+    assert_eq!(
+        validate_link_function_metadata(&context, [context_def, body_def, builtin], [body_def]),
+        Ok(())
+    );
+}
+
+#[test]
+fn link_function_metadata_rejects_unresolved_definition() {
+    let types = TypeTable::new();
+    let context = MirValidationContext::new(&types);
+    let missing = DefId(4951);
+    assert_eq!(
+        validate_link_function_metadata(&context, [missing], []).unwrap_err(),
+        MissingLinkMetadata {
+            def: missing,
+            table: "functions"
+        }
+    );
+}

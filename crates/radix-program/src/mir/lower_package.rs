@@ -447,7 +447,7 @@ pub(crate) fn lower_package_units<'a>(
         // Capture validation facts while their keys still mean source-local definitions and
         // symbols. The following passes change those domains separately; collecting afterward
         // would interpret already-rehomed handles through the source maps a second time.
-        let validation = collect_remapped_validation(
+        let validation = match collect_remapped_validation(
             lowered.validated.validation(),
             &source_interner,
             &mut entry.analysis.interner,
@@ -458,7 +458,12 @@ pub(crate) fn lower_package_units<'a>(
             &entry.analysis.types,
             &source_rewrites,
             &unit_path,
-        );
+        ) {
+            Ok(validation) => validation,
+            Err((def, table)) => {
+                return Err(vec![super::link_metadata_diag(&unit_path, def, table)]);
+            }
+        };
         lowered = remap_lowered_program_text_symbols(
             lowered,
             &source_interner,
@@ -767,7 +772,7 @@ pub(crate) fn lower_package_units<'a>(
                     &mut source_rewrites,
                     &mut next_synthetic,
                 );
-                let validation = collect_remapped_validation(
+                let validation = match collect_remapped_validation(
                     lowered.validated.validation(),
                     &source_interner,
                     &mut entry.analysis.interner,
@@ -778,7 +783,13 @@ pub(crate) fn lower_package_units<'a>(
                     &entry.analysis.types,
                     &source_rewrites,
                     &library.path,
-                );
+                ) {
+                    Ok(validation) => validation,
+                    Err((def, table)) => {
+                        diagnostics.push(super::link_metadata_diag(&library.path, def, table));
+                        return Ok(());
+                    }
+                };
                 lowered = match remap_lowered_program_text_symbols(
                     lowered,
                     &source_interner,
