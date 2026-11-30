@@ -282,8 +282,17 @@ fn interval_conversion_retirement_rejects_range_and_stored_targets() {
     for source in [
         r"incipit { sit _ clamped ← 15 ↦ 0‥10 }",
         r"incipit { sit _ clamped ← 15 ↦ 0…10 }",
+        r"incipit { sit _ clamped ← 15 ↦ -5…5 }",
     ] {
-        rejects_with_issue(&compile(source), "expected_type_name");
+        let result = compile(source);
+        assert!(!result.success(), "expected rejection for {source}");
+        assert!(
+            result.diagnostics.iter().any(|diag| diag.is_error()
+                && diag.code == Some("PARSE040")
+                && diag.issue() == Some("expected_type_name")),
+            "diagnostics for {source:?}: {:?}",
+            result.diagnostics
+        );
     }
     let stored = r"incipit {
   sit intervallum<numerus> fines ← 0‥10
