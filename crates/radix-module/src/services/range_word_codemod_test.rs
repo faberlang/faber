@@ -216,3 +216,25 @@ fn latin_plain_reduction_uses_range_word() {
     let expected = "nota reducta via summa ante 0\n";
     assert_rewrite("la", source, expected, 1);
 }
+
+#[test]
+fn english_loop_lockstep_rewrites_and_retired_join_is_refused() {
+    let source = "for range 0 ‥ 4 with 0 … 5 let i with j {\n    print i, j\n}\n";
+    let expected = "for exclusive 4 with inclusive 5 let i with j {\n    print i, j\n}\n";
+    assert_rewrite("en", source, expected, 2);
+    let retired = "for range 0 ‥ 4 and 0 … 5 let i and j {\n    print i, j\n}\n";
+    assert!(rewrite_zero_start_range_heads(&pack("en"), retired).is_err());
+}
+
+#[test]
+fn parenthesized_literal_lockstep_source_is_not_rewritten() {
+    let source = "itera ab 0 ‥ 4 cum (0 ‥ 5) sit i, j {\n    nota i, j\n}\n";
+    let expected = "itera ante 4 cum (0 ‥ 5) sit i, j {\n    nota i, j\n}\n";
+    assert_rewrite("la", source, expected, 1);
+}
+
+#[test]
+fn retired_latin_loop_lockstep_is_refused() {
+    let source = "itera ab 0 ‥ 4 et 0 ‥ 5 sit i et j {\n    nota i, j\n}\n";
+    assert!(rewrite_zero_start_range_heads(&pack("la"), source).is_err());
+}
