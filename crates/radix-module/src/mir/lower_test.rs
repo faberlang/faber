@@ -6859,3 +6859,63 @@ fn read() {
     let dump = dump_analyzed_unit(unit.application_view()).expect("MIR lowering succeeds");
     assert!(dump.contains("construct array"), "{dump}");
 }
+
+#[test]
+fn aliased_b8_generic_word_and_page_endian_conversions_keep_matching_return_types() {
+    for (case, source, expected_capacity) in [
+        (
+            "generic-page-aliased-b8-matching-accepts",
+            include_str!(
+                "../../../../corpus/behavior/conversio-matrix/generic-page-aliased-b8-matching-accepts/main.fab"
+            ),
+            8192_u64,
+        ),
+        (
+            "generic-word-aliased-b8-matching-accepts",
+            include_str!(
+                "../../../../corpus/behavior/conversio-matrix/generic-word-aliased-b8-matching-accepts/main.fab"
+            ),
+            8_u64,
+        ),
+    ] {
+        let session = Session::new(Config::default().with_target(Target::MirClif));
+        let unit = crate::driver::analyze_source(&session, "test.fab", source, AnalyzeRequest::default())
+            .unwrap_or_else(|errors| panic!("{case}: analysis fails: {errors:?}"));
+        let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+            .unwrap_or_else(|errors| panic!("{case}: MIR lowering fails: {errors:?}"));
+        let types = &lowered.validated.validation().types;
+        let mut checked = 0;
+        for call in lowered
+            .validated
+            .program()
+            .functions
+            .iter()
+            .chain(lowered.generic_templates.iter())
+            .flat_map(|function| &function.blocks)
+            .flat_map(|block| &block.statements)
+            .filter_map(|statement| match &statement.kind {
+                MirStatementKind::RuntimeCall { call, .. } => Some(call),
+                _ => None,
+            })
+        {
+            let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
+                continue;
+            };
+            let Type::BoundedOcteti { capacity } = types.get(conversion.target_ty.semantic_id()) else {
+                continue;
+            };
+            let IndexExpr::Literal(value) = types.get_index(*capacity) else {
+                panic!("{case}: bounded byte-list capacity is not a literal");
+            };
+            assert_eq!(*value, expected_capacity, "{case}: unexpected conversion capacity");
+            assert!(
+                types.equals(conversion.target_ty.semantic_id(), call.return_ty.semantic_id()),
+                "{case}: endian conversion target {:?} does not match its return type {:?}",
+                conversion.target_ty,
+                call.return_ty
+            );
+            checked += 1;
+        }
+        assert!(checked > 0, "{case}: no aliased b8 endian conversion reached MIR");
+    }
+}
