@@ -843,10 +843,15 @@ main {
 #[test]
 #[ignore = "toolchain test: runs the faber binary; the pipeline verifies the clif-jit cpu command"]
 fn clif_jit_stats_file_writes_all_cold_start_phases_for_a_bare_fab() {
-    let stats = temp_dir("clif-jit-cold-start").join("stats.json");
+    let dir = temp_dir("clif-jit-cold-start");
+    let stats = dir.join("stats.json");
     let stats_arg = stats.to_str().expect("UTF-8 stats path");
-    let entry =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/bench/integer-collatz/main.fab");
+    let entry = dir.join("collatz.fab");
+    std::fs::write(
+        &entry,
+        "+++\nlocale = \"en\"\n+++\nmain {\n    mut int sum ← 0\n    for exclusive 64 let i {\n        sum ← sum + i\n    }\n    print sum\n}\n",
+    )
+    .expect("write bare fab fixture");
     let output = Command::new(crate::commands::format_test::faber_binary())
         .arg("run")
         .arg("--target")

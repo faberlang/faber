@@ -241,7 +241,7 @@ main {
     }
 }
 
-/// Operator-run exact-chunk comparison for the `corpus/bench/thread-host-map` benchmark.
+/// Operator-run exact-chunk comparison for the `thread-host-map` benchmark shape.
 ///
 /// The benchmark's host lane reads `seeds` and writes `hashes`: distinct collection roots,
 /// which the alias-safety policy treats as possibly shared storage, so the emitter keeps the
@@ -250,15 +250,44 @@ main {
 /// byte-for-byte equal to the corpus oracle. Admitting the launcher would need an
 /// alias-disjointness proof for the two roots; until then the exact-chunk override is inert.
 #[test]
-#[ignore = "executes the corpus/bench/thread-host-map benchmark; operator-run only"]
+#[ignore = "executes the thread-host-map benchmark; operator-run only"]
 fn host_lane_thread_host_map_exact_chunks() {
-    let corpus = include_str!("../../../corpus/bench/thread-host-map/main.fab");
-    let (_, source_and_oracle) = corpus
-        .split_once("+++ faber\n")
-        .expect("thread-host-map has a Faber source section");
-    let (source, oracle) = source_and_oracle
-        .split_once("\n+++ text stdout\n")
-        .expect("thread-host-map has a stdout oracle");
+    let source = r#"main {
+    mut list<int> seeds ← []
+    mut list<int> hashes ← []
+    mut int seed ← 1
+
+    for exclusive 512 let i {
+        seed ← seed * 48271 % 2147483647
+        seeds.append(seed)
+        hashes.append(0)
+    }
+
+    for from seeds at [i] thread lane let start {
+        mut int h ← start
+
+        for exclusive 27000 let step {
+            h ← h * 48271 % 2147483647
+        }
+
+        hashes[i] ← h
+    }
+
+    mut int total ← 0
+    mut int top ← 0
+
+    for from hashes let h {
+        total ← total + h
+
+        if h ≻ top {
+            top ← h
+        }
+    }
+
+    print total
+    print top
+}"#;
+    let oracle = "563632894576\n2139388771\n";
     let code = program("thread-host-map.fab", &inline(source));
     assert!(
         !code.contains("faber_host_lane_launch("),

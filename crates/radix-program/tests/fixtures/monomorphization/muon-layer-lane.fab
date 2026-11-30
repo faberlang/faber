@@ -1,0 +1,638 @@
++++ toml
+locale = "en"
+category = "optimizer"
+summary = "Heterogeneous hybrid optimizer step over one scaled decoder layer: Muon (momentum + device-side Frobenius norm + 5-step Newton-Schulz quintic orthogonalization + aspect-scaled decoupled weight decay) for 7 2D projection matrices and fused class-parameterized lane AdamW for 2 1D norm vectors, checked against host f64 recompute."
+work = "N hybrid Muon+AdamW layer updates (fused lane kernels + matmul split, zero host round-trips); 58.33 MFLOP and 740.9 KB compulsory traffic per unit"
+
+[case]
+args = ["1"]
+
++++ faber
+# Training rung: hybrid Muon (2D projections) + AdamW (1D norms) optimizer step, lane-fused form.
+#
+#   faber run --device metal corpus/training/muon-layer-lane/main.fab -- <n>
+#
+# Twin of muon-layer-expr over the exact same scaled decoder layer:
+#   Muon 2D parameter group (7 matrices, 36,864 f32 weights):
+#     q, o      : [64, 64]   (square, R = C)
+#     k, v      : [32, 64]   (wide,   R < C)
+#     gate, up  : [128, 64]  (tall,   R > C -> fused normalize+transpose before NS5,
+#                             fused transpose-back+update after NS5)
+#     down      : [64, 128]  (wide,   R < C)
+#   AdamW 1D parameter group (2 norm vectors, 128 f32 weights):
+#     attn_norm, mlp_norm : [64]
+#
+# Where -lane improves on -expr:
+#   1. ZERO host round-trips: Frobenius norm is reduced on-device (`frob_row_sq` -> `frob_inv_norm`
+#      writing `1 / (sqrt(sumsq) + eps)` into a [1] device tensor) and consumed directly on-device
+#      by `norm_scale_wide` / `norm_transpose_tall`.
+#   2. Fused orientation + scaling: for tall matrices (`gate, up [128, 64]`), `norm_transpose_tall`
+#      fuses Frobenius scaling and transpose into one launch, and `muon_update_tall` fuses
+#      transpose-back + decoupled weight decay + scaled update into one launch (no `tmp_norm` or
+#      `tmp_orth` buffers).
+#   3. Fused Newton-Schulz elementwise kernels: `ns_poly_b_lane` fuses `b_ns * A + c_ns * A2` and
+#      `ns_step_x_lane` fuses `a_ns * X + B ⋅ X` as single-pass lane kernels alongside the fast `⋅`
+#      GEMM body for the 3 matmuls per iteration.
+#   4. Flattened `class` kernel ABI for 1D AdamW: `adamw_1d_lane(mut AdamW1D64 st, AdamWHypers hp)`
+#      passes the entire 1D parameter-group state (7 tensors) and hyperparameters (9 scalars) as
+#      nominal `class` parameters directly to the device kernel, fusing all 3 AdamW writes into
+#      1 launch per norm vector instead of 3.
+#
+# Compiler gaps exposed by this rung:
+#   1. KIR now admits read-shared self-products. The Gram product keeps the resident transpose
+#      view (`let _ xt ← x.transpose(); a ⇇ x ⋅ xt`), and the square is `a2 ⇇ a ⋅ a`; both bind
+#      the shared physical input once, with a separate output buffer.
+#   2. Size-generic `class` kernel parameters fail clif-jit ABI synthesis:
+#      `kernel adamw_1d_lane<size D>(mut AdamW1D<D> st, AdamWHypers hp)` fails CODEGEN001:clif-policy
+#      (`ABI synthesis failed: indexed kernel resource must be device view`). Using concrete
+#      `class AdamW1D64` compiles and runs on both clif-jit (CPU) and Metal.
+#
+# Work accounting per unit (identical to muon-layer-expr):
+#   Newton-Schulz matmul FLOPs: 58,327,040
+#   Compulsory parameter/state traffic: 740,864 bytes
+#
+# Out-of-place contract & oracle: identical to muon-layer-expr; stdout is identical for n = 1 and n = 2.
+
+class MuonParam<size R, size C> {
+    let tensor<f32, [R, C]> p
+    let tensor<f32, [R, C]> g
+    let tensor<f32, [R, C]> b
+    mut tensor<f32, [R, C]> pn
+    mut tensor<f32, [R, C]> bn
+}
+
+class MuonScratch<size M, size N> {
+    mut tensor<f32, [M, N]> x0
+    mut tensor<f32, [M, N]> x1
+    mut tensor<f32, [M, M]> a
+    mut tensor<f32, [M, M]> a2
+    mut tensor<f32, [M, M]> bmat
+    mut tensor<f32, [M, N]> bx
+    mut tensor<f32, [1]> inv_norm
+}
+
+@ public
+class AdamW1D64 {
+    let tensor<f32, [64]> p
+    let tensor<f32, [64]> g
+    let tensor<f32, [64]> m
+    let tensor<f32, [64]> v
+    mut tensor<f32, [64]> pn
+    mut tensor<f32, [64]> mn
+    mut tensor<f32, [64]> vn
+}
+
+class MuonHypers {
+    let f32 beta
+    let f32 eps
+    let f32 lr
+    let f32 decay
+    let f32 a_ns
+    let f32 b_ns
+    let f32 c_ns
+}
+
+@ public
+class AdamWHypers {
+    let f32 lr
+    let f32 decay
+    let f32 b1
+    let f32 omb1
+    let f32 b2
+    let f32 omb2
+    let f32 eps
+    let f32 bc1
+    let f32 bc2
+}
+
+@ public
+kernel fill_p<size R, size C>(mut tensor<f32, [R, C]> p, i32 layer) → void {
+    for from p at [r, c] thread lane {
+        p[[r, c]] ← ((r * 7 + c * 3 + layer) % 11 ↦ f32) * 0.25 - 1.25
+    }
+}
+
+@ public
+kernel fill_g<size R, size C>(mut tensor<f32, [R, C]> g, i32 layer) → void {
+    for from g at [r, c] thread lane {
+        mut f32 gv ← (((r * 13 + c * 7 + r * c % 19 + layer * 5) % 17 - 8) ↦ f32) * 0.125
+
+        if r ≡ c {
+            gv ← gv + 0.5
+        }
+
+        g[[r, c]] ← gv
+    }
+}
+
+@ public
+kernel fill_b<size R, size C>(mut tensor<f32, [R, C]> b, i32 layer) → void {
+    for from b at [r, c] thread lane {
+        mut f32 bv ← (((r * 5 + c * 11 + r * c % 13 + layer * 3) % 11 - 5) ↦ f32) * 0.0625
+
+        if r ≡ c {
+            bv ← bv + 0.25
+        }
+
+        b[[r, c]] ← bv
+    }
+}
+
+@ public
+kernel fill_1d(mut tensor<f32, [64]> p, mut tensor<f32, [64]> g, mut tensor<f32, [64]> m, mut tensor<f32, [64]> v, i32 layer) → void {
+    for from p at [i] thread lane {
+        p[[i]] ← 1.0 + (((i * 5 + layer * 3) % 7 - 3) ↦ f32) * 0.0625
+        g[[i]] ← (((i * 11 + layer * 7) % 13 - 6) ↦ f32) * 0.125
+        m[[i]] ← (((i * 3 + layer * 5) % 5 - 2) ↦ f32) * 0.0625
+        v[[i]] ← (((i * 7 + layer * 2) % 7 + 1) ↦ f32) * 0.015625
+    }
+}
+
+@ public
+kernel muon_momentum_lane<size R, size C>(tensor<f32, [R, C]> b, tensor<f32, [R, C]> g, mut tensor<f32, [R, C]> bn, f32 beta) → void {
+    for from bn at [r, c] thread lane {
+        bn[[r, c]] ← b[[r, c]] * beta + g[[r, c]]
+    }
+}
+
+@ public
+kernel frob_row_sq<size R, size C>(tensor<f32, [R, C]> m, mut tensor<f32, [R]> row_ss) → void {
+    for from row_ss at [r] thread lane {
+        mut f32 acc ← 0.0
+
+        for exclusive C let c {
+            let f32 v ← m[[r, c]]
+            acc ← acc + v * v
+        }
+
+        row_ss[[r]] ← acc
+    }
+}
+
+@ public
+kernel frob_inv_norm<size R>(tensor<f32, [R]> row_ss, mut tensor<f32, [1]> inv_norm, f32 eps) → void {
+    for from inv_norm at [z] thread lane {
+        mut f32 total ← 0.0
+
+        for exclusive R let r {
+            total ← total + row_ss[[r]]
+        }
+
+        inv_norm[[z]] ← 1.0 / (total.sqrt() + eps)
+    }
+}
+
+@ public
+kernel norm_scale_wide<size R, size C>(tensor<f32, [R, C]> bn, tensor<f32, [1]> inv_norm, mut tensor<f32, [R, C]> dst) → void {
+    for from dst at [r, c] thread lane {
+        dst[[r, c]] ← bn[[r, c]] * inv_norm[[0]]
+    }
+}
+
+@ public
+kernel norm_transpose_tall<size R, size C>(tensor<f32, [R, C]> bn, tensor<f32, [1]> inv_norm, mut tensor<f32, [C, R]> dst) → void {
+    for from dst at [r, c] thread lane {
+        dst[[r, c]] ← bn[[c, r]] * inv_norm[[0]]
+    }
+}
+
+@ public
+kernel matmul_into<size M, size K, size N>(tensor<f32, [M, K]> a, tensor<f32, [K, N]> b, mut tensor<f32, [M, N]> c) → void {
+    c ⇇ a ⋅ b
+}
+
+@ public
+kernel matmul_xxt<size M, size N>(tensor<f32, [M, N]> x, mut tensor<f32, [M, M]> a) → void {
+    let _ xt ← x.transpose()
+    a ⇇ x ⋅ xt
+}
+
+@ public
+kernel matmul_square<size M>(tensor<f32, [M, M]> a, mut tensor<f32, [M, M]> a2) → void {
+    a2 ⇇ a ⋅ a
+}
+
+@ public
+kernel ns_poly_b_lane<size M>(tensor<f32, [M, M]> a, tensor<f32, [M, M]> a2, mut tensor<f32, [M, M]> bmat, f32 b_ns, f32 c_ns) → void {
+    for from bmat at [r, c] thread lane {
+        bmat[[r, c]] ← a[[r, c]] * b_ns + a2[[r, c]] * c_ns
+    }
+}
+
+@ public
+kernel ns_step_x_lane<size M, size N>(tensor<f32, [M, N]> x, tensor<f32, [M, N]> bx, mut tensor<f32, [M, N]> x_next, f32 a_ns) → void {
+    for from x_next at [r, c] thread lane {
+        x_next[[r, c]] ← x[[r, c]] * a_ns + bx[[r, c]]
+    }
+}
+
+@ public
+kernel muon_update_wide<size R, size C>(tensor<f32, [R, C]> p, tensor<f32, [R, C]> x_orth, mut tensor<f32, [R, C]> pn, f32 decay, f32 step_scale) → void {
+    for from pn at [r, c] thread lane {
+        pn[[r, c]] ← p[[r, c]] * decay - x_orth[[r, c]] * step_scale
+    }
+}
+
+@ public
+kernel muon_update_tall<size R, size C>(tensor<f32, [R, C]> p, tensor<f32, [C, R]> x_orth_t, mut tensor<f32, [R, C]> pn, f32 decay, f32 step_scale) → void {
+    for from pn at [r, c] thread lane {
+        pn[[r, c]] ← p[[r, c]] * decay - x_orth_t[[c, r]] * step_scale
+    }
+}
+
+@ public
+kernel adamw_1d_lane(mut AdamW1D64 st, AdamWHypers hp) → void {
+    for from st.pn at [i] thread lane {
+        let f32 gi ← st.g[[i]]
+        let f32 mi ← st.m[[i]] * hp.b1 + gi * hp.omb1
+        let f32 vi ← st.v[[i]] * hp.b2 + gi * gi * hp.omb2
+        st.mn[[i]] ← mi
+        st.vn[[i]] ← vi
+        st.pn[[i]] ← st.p[[i]] * hp.decay - hp.lr * (mi / hp.bc1) / ((vi / hp.bc2).sqrt() + hp.eps)
+    }
+}
+
+fn ns5_lane<size M, size N>(mut MuonScratch<size M, size N> sc, MuonHypers hp) → void {
+    matmul_xxt(sc.x0, mut sc.a)
+    matmul_square(sc.a, mut sc.a2)
+    ns_poly_b_lane(sc.a, sc.a2, mut sc.bmat, hp.b_ns, hp.c_ns)
+    matmul_into(sc.bmat, sc.x0, mut sc.bx)
+    ns_step_x_lane(sc.x0, sc.bx, mut sc.x1, hp.a_ns)
+
+    matmul_xxt(sc.x1, mut sc.a)
+    matmul_square(sc.a, mut sc.a2)
+    ns_poly_b_lane(sc.a, sc.a2, mut sc.bmat, hp.b_ns, hp.c_ns)
+    matmul_into(sc.bmat, sc.x1, mut sc.bx)
+    ns_step_x_lane(sc.x1, sc.bx, mut sc.x0, hp.a_ns)
+
+    matmul_xxt(sc.x0, mut sc.a)
+    matmul_square(sc.a, mut sc.a2)
+    ns_poly_b_lane(sc.a, sc.a2, mut sc.bmat, hp.b_ns, hp.c_ns)
+    matmul_into(sc.bmat, sc.x0, mut sc.bx)
+    ns_step_x_lane(sc.x0, sc.bx, mut sc.x1, hp.a_ns)
+
+    matmul_xxt(sc.x1, mut sc.a)
+    matmul_square(sc.a, mut sc.a2)
+    ns_poly_b_lane(sc.a, sc.a2, mut sc.bmat, hp.b_ns, hp.c_ns)
+    matmul_into(sc.bmat, sc.x1, mut sc.bx)
+    ns_step_x_lane(sc.x1, sc.bx, mut sc.x0, hp.a_ns)
+
+    matmul_xxt(sc.x0, mut sc.a)
+    matmul_square(sc.a, mut sc.a2)
+    ns_poly_b_lane(sc.a, sc.a2, mut sc.bmat, hp.b_ns, hp.c_ns)
+    matmul_into(sc.bmat, sc.x0, mut sc.bx)
+    ns_step_x_lane(sc.x0, sc.bx, mut sc.x1, hp.a_ns)
+}
+
+fn muon_step_wide_lane<size R, size C>(mut MuonParam<size R, size C> st, mut MuonScratch<size R, size C> sc, mut tensor<f32, [R]> row_ss, MuonHypers hp, f32 scale) → void {
+    muon_momentum_lane(st.b, st.g, mut st.bn, hp.beta)
+    frob_row_sq(st.bn, mut row_ss)
+    frob_inv_norm(row_ss, mut sc.inv_norm, hp.eps)
+    norm_scale_wide(st.bn, sc.inv_norm, mut sc.x0)
+    ns5_lane(mut sc, hp)
+    let f32 step_scale ← hp.lr * scale
+    muon_update_wide(st.p, sc.x1, mut st.pn, hp.decay, step_scale)
+}
+
+fn muon_step_tall_lane<size R, size C>(mut MuonParam<size R, size C> st, mut MuonScratch<size C, size R> sc, mut tensor<f32, [R]> row_ss, MuonHypers hp, f32 scale) → void {
+    muon_momentum_lane(st.b, st.g, mut st.bn, hp.beta)
+    frob_row_sq(st.bn, mut row_ss)
+    frob_inv_norm(row_ss, mut sc.inv_norm, hp.eps)
+    norm_transpose_tall(st.bn, sc.inv_norm, mut sc.x0)
+    ns5_lane(mut sc, hp)
+    let f32 step_scale ← hp.lr * scale
+    muon_update_tall(st.p, sc.x1, mut st.pn, hp.decay, step_scale)
+}
+
+@ public
+fn outside(f64 got, f64 want, f64 atol, f64 rtol) → int {
+    let _ got_bits ← (got ↦ b64) ↦ u64
+    let _ got_exponent ← got_bits ⇒ 52 ∧ 2047 ∷ u64
+    let _ want_bits ← (want ↦ b64) ↦ u64
+    let _ want_exponent ← want_bits ⇒ 52 ∧ 2047 ∷ u64
+
+    if got_exponent ≡ 2047 ∷ u64 or want_exponent ≡ 2047 ∷ u64 then return 1
+
+    if (got - want).abs() ≻ atol + rtol * want.abs() then return 1
+
+    return 0
+}
+
+fn ortho_error(list<f64> x, int m, int n) → f64 {
+    mut f64 err_sq ← 0.0
+
+    for exclusive m let i {
+        for exclusive m let j {
+            mut f64 dot ← 0.0
+
+            for exclusive n let k {
+                dot ← dot + x[i * n + k] * x[j * n + k]
+            }
+
+            if i ≡ j {
+                dot ← dot - 1.0
+            }
+
+            err_sq ← err_sq + dot * dot
+        }
+    }
+
+    return err_sq.sqrt()
+}
+
+fn gram_xxt_f64(list<f64> x, int m, int n) → list<f64> {
+    mut list<f64> a ← []
+
+    for exclusive m let i {
+        for exclusive m let j {
+            mut f64 dot ← 0.0
+
+            for exclusive n let k {
+                dot ← dot + x[i * n + k] * x[j * n + k]
+            }
+
+            a.append(dot)
+        }
+    }
+
+    return a
+}
+
+fn poly_b_f64(list<f64> a, int m) → list<f64> {
+    mut list<f64> bmat ← []
+
+    for exclusive m let i {
+        for exclusive m let j {
+            mut f64 dot ← 0.0
+
+            for exclusive m let k {
+                dot ← dot + a[i * m + k] * a[k * m + j]
+            }
+
+            bmat.append(-4.775 * a[i * m + j] + 2.0315 * dot)
+        }
+    }
+
+    return bmat
+}
+
+fn ns_one_iter_f64(mut list<f64> x, int m, int n) → void {
+    let list<f64> a ← gram_xxt_f64(x, m, n)
+    let list<f64> bmat ← poly_b_f64(a, m)
+    mut list<f64> x_next ← []
+
+    for exclusive m let i {
+        for exclusive n let j {
+            mut f64 dot ← 0.0
+
+            for exclusive m let k {
+                dot ← dot + bmat[i * m + k] * x[k * n + j]
+            }
+
+            x_next.append(3.4445 * x[i * n + j] + dot)
+        }
+    }
+
+    for exclusive m * n let idx {
+        x[idx] ← x_next[idx]
+    }
+}
+
+fn orient_norm_f64(list<f64> bn_ref, int rows, int cols, f64 inv_norm) → list<f64> {
+    let bool tall ← rows ≻ cols
+    mut int m ← rows
+    mut int n ← cols
+
+    if tall {
+        m ← cols
+        n ← rows
+    }
+
+    mut list<f64> x ← []
+
+    for exclusive m let i {
+        for exclusive n let j {
+            if tall {
+                x.append(bn_ref[j * cols + i] * inv_norm)
+            }
+            else {
+                x.append(bn_ref[i * cols + j] * inv_norm)
+            }
+        }
+    }
+
+    return x
+}
+
+fn check_muon_2d<size R, size C>(tensor<f32, [R, C]> pn, tensor<f32, [R, C]> bn, int rows, int cols, int layer, f64 scale) → list<int> {
+    let list<f32> pn_flat ← pn.flatten()
+    let list<f32> bn_flat ← bn.flatten()
+    mut list<f64> p_ref ← []
+    mut list<f64> bn_ref ← []
+    mut f64 sumsq ← 0.0
+
+    for exclusive rows let r {
+        for exclusive cols let c {
+            let f64 pv ← ((r * 7 + c * 3 + layer) % 11 ↦ f64) * 0.25 - 1.25
+            mut f64 gv ← (((r * 13 + c * 7 + r * c % 19 + layer * 5) % 17 - 8) ↦ f64) * 0.125
+            mut f64 bv ← (((r * 5 + c * 11 + r * c % 13 + layer * 3) % 11 - 5) ↦ f64) * 0.0625
+
+            if r ≡ c {
+                gv ← gv + 0.5
+                bv ← bv + 0.25
+            }
+
+            let f64 bnv ← 0.95 * bv + gv
+            p_ref.append(pv)
+            bn_ref.append(bnv)
+            sumsq ← sumsq + bnv * bnv
+        }
+    }
+
+    let f64 inv_norm ← 1.0 / (sumsq.sqrt() + 1.0e-7)
+    let bool tall ← rows ≻ cols
+    mut int m ← rows
+    mut int n ← cols
+
+    if tall {
+        m ← cols
+        n ← rows
+    }
+
+    mut list<f64> x ← orient_norm_f64(bn_ref, rows, cols, inv_norm)
+    let f64 err0 ← ortho_error(x, m, n)
+
+    for exclusive 5 {
+        ns_one_iter_f64(mut x, m, n)
+    }
+
+    let f64 err5 ← ortho_error(x, m, n)
+    mut int improved ← 0
+
+    if err5 ≺ err0 {
+        improved ← 1
+    }
+
+    mut int bad_p ← 0
+    mut int bad_b ← 0
+
+    for exclusive rows let r {
+        for exclusive cols let c {
+            let int idx ← r * cols + c
+            mut f64 orth ← x[r * cols + c]
+
+            if tall {
+                orth ← x[c * rows + r]
+            }
+
+            let f64 want_p ← p_ref[idx] * (1.0 - 0.02 * 0.01) - 0.02 * scale * orth
+            bad_p ← bad_p + outside(pn_flat[idx] ↦ f64, want_p, 0.0001, 0.0001)
+            bad_b ← bad_b + outside(bn_flat[idx] ↦ f64, bn_ref[idx], 0.00001, 0.00001)
+        }
+    }
+
+    return [bad_p, bad_b, improved]
+}
+
+fn check_adamw_1d(tensor<f32, [64]> pn, tensor<f32, [64]> mn, tensor<f32, [64]> vn, int layer) → list<int> {
+    let list<f32> pn_flat ← pn.flatten()
+    let list<f32> mn_flat ← mn.flatten()
+    let list<f32> vn_flat ← vn.flatten()
+    mut int bad_p ← 0
+    mut int bad_m ← 0
+    mut int bad_v ← 0
+
+    for exclusive 64 let i {
+        let f64 p ← 1.0 + (((i * 5 + layer * 3) % 7 - 3) ↦ f64) * 0.0625
+        let f64 g ← (((i * 11 + layer * 7) % 13 - 6) ↦ f64) * 0.125
+        let f64 m ← (((i * 3 + layer * 5) % 5 - 2) ↦ f64) * 0.0625
+        let f64 v ← (((i * 7 + layer * 2) % 7 + 1) ↦ f64) * 0.015625
+        let f64 want_m ← 0.9 * m + 0.1 * g
+        let f64 want_v ← 0.999 * v + 0.001 * g * g
+        let f64 want_p ← p * (1.0 - 0.001 * 0.01) - 0.001 * (want_m / 0.6513215599) / ((want_v / 0.00995511979025179).sqrt() + 1.0e-8)
+        bad_p ← bad_p + outside(pn_flat[i] ↦ f64, want_p, 0.000001, 0.000001)
+        bad_m ← bad_m + outside(mn_flat[i] ↦ f64, want_m, 0.000001, 0.000001)
+        bad_v ← bad_v + outside(vn_flat[i] ↦ f64, want_v, 0.000001, 0.000001)
+    }
+
+    return [bad_p, bad_m, bad_v]
+}
+
+fn make_muon_param<size R, size C>(int layer) → MuonParam<size R, size C> {
+    mut tensor<f32, [R, C]> p ← tensor<f32, [R, C]> {}
+    mut tensor<f32, [R, C]> g ← tensor<f32, [R, C]> {}
+    mut tensor<f32, [R, C]> b ← tensor<f32, [R, C]> {}
+    let tensor<f32, [R, C]> pn ← tensor<f32, [R, C]> {}
+    let tensor<f32, [R, C]> bn ← tensor<f32, [R, C]> {}
+    fill_p(mut p, layer ↦ i32 ⊥ 0)
+    fill_g(mut g, layer ↦ i32 ⊥ 0)
+    fill_b(mut b, layer ↦ i32 ⊥ 0)
+    return MuonParam<size R, size C> { p = p, g = g, b = b, pn = pn, bn = bn }
+}
+
+fn make_muon_scratch<size M, size N>() → MuonScratch<size M, size N> {
+    let tensor<f32, [M, N]> x0 ← tensor<f32, [M, N]> {}
+    let tensor<f32, [M, N]> x1 ← tensor<f32, [M, N]> {}
+    let tensor<f32, [M, M]> a ← tensor<f32, [M, M]> {}
+    let tensor<f32, [M, M]> a2 ← tensor<f32, [M, M]> {}
+    let tensor<f32, [M, M]> bmat ← tensor<f32, [M, M]> {}
+    let tensor<f32, [M, N]> bx ← tensor<f32, [M, N]> {}
+    let tensor<f32, [1]> inv_norm ← tensor<f32, [1]> {}
+    return MuonScratch<size M, size N> { x0 = x0, x1 = x1, a = a, a2 = a2, bmat = bmat, bx = bx, inv_norm = inv_norm }
+}
+
+fn make_adamw_1d(int layer) → AdamW1D64 {
+    mut tensor<f32, [64]> p ← tf32[64] {}
+    mut tensor<f32, [64]> g ← tf32[64] {}
+    mut tensor<f32, [64]> m ← tf32[64] {}
+    mut tensor<f32, [64]> v ← tf32[64] {}
+    let tensor<f32, [64]> pn ← tf32[64] {}
+    let tensor<f32, [64]> mn ← tf32[64] {}
+    let tensor<f32, [64]> vn ← tf32[64] {}
+    fill_1d(mut p, mut g, mut m, mut v, layer ↦ i32 ⊥ 0)
+    return AdamW1D64 { p = p, g = g, m = m, v = v, pn = pn, mn = mn, vn = vn }
+}
+
+@ cli { name = "muon-layer-lane" }
+@ operand { type = int, binding = n }
+main args args {
+    let int n ← args.n
+    let MuonHypers mhp ← MuonHypers { beta = 0.95, eps = 1.0e-7, lr = 0.02, decay = 0.9998, a_ns = 3.4445, b_ns = -4.775, c_ns = 2.0315 }
+    let AdamWHypers ahp ← AdamWHypers { lr = 0.001, decay = 0.99999, b1 = 0.9, omb1 = 0.1, b2 = 0.999, omb2 = 0.001, eps = 1.0e-8, bc1 = 0.6513215599, bc2 = 0.00995511979025179 }
+    let f64 tall_scale_f64 ← 2.0.sqrt()
+    let f32 tall_scale ← tall_scale_f64 ↦ f32
+
+    # 2D Muon parameter group
+    mut MuonParam<size 64, size 64> q ← make_muon_param(0)
+    mut MuonParam<size 32, size 64> k ← make_muon_param(1)
+    mut MuonParam<size 32, size 64> v ← make_muon_param(2)
+    mut MuonParam<size 64, size 64> o ← make_muon_param(3)
+    mut MuonParam<size 128, size 64> gate ← make_muon_param(4)
+    mut MuonParam<size 128, size 64> up ← make_muon_param(5)
+    mut MuonParam<size 64, size 128> down ← make_muon_param(6)
+
+    # Shared shape-keyed scratch workspaces + row-sum buffers (no host round-trip)
+    mut MuonScratch<size 64, size 64> sc_sq ← make_muon_scratch()
+    mut MuonScratch<size 32, size 64> sc_kv ← make_muon_scratch()
+    mut MuonScratch<size 64, size 128> sc_ff ← make_muon_scratch()
+    mut tensor<f32, [64]> row_ss_64 ← tf32[64] {}
+    mut tensor<f32, [32]> row_ss_32 ← tf32[32] {}
+    mut tensor<f32, [128]> row_ss_128 ← tf32[128] {}
+
+    # 1D AdamW parameter group (concrete class passed directly to device kernel)
+    mut AdamW1D64 attn_norm ← make_adamw_1d(0)
+    mut AdamW1D64 mlp_norm ← make_adamw_1d(1)
+
+    for exclusive n {
+        muon_step_wide_lane(mut q, mut sc_sq, mut row_ss_64, mhp, 1.0)
+        muon_step_wide_lane(mut k, mut sc_kv, mut row_ss_32, mhp, 1.0)
+        muon_step_wide_lane(mut v, mut sc_kv, mut row_ss_32, mhp, 1.0)
+        muon_step_wide_lane(mut o, mut sc_sq, mut row_ss_64, mhp, 1.0)
+        muon_step_tall_lane(mut gate, mut sc_ff, mut row_ss_128, mhp, tall_scale)
+        muon_step_tall_lane(mut up, mut sc_ff, mut row_ss_128, mhp, tall_scale)
+        muon_step_wide_lane(mut down, mut sc_ff, mut row_ss_64, mhp, 1.0)
+        adamw_1d_lane(mut attn_norm, ahp)
+        adamw_1d_lane(mut mlp_norm, ahp)
+    }
+
+    let list<int> cq ← check_muon_2d(q.pn, q.bn, 64, 64, 0, 1.0)
+    let list<int> ck ← check_muon_2d(k.pn, k.bn, 32, 64, 1, 1.0)
+    let list<int> cv ← check_muon_2d(v.pn, v.bn, 32, 64, 2, 1.0)
+    let list<int> co ← check_muon_2d(o.pn, o.bn, 64, 64, 3, 1.0)
+    let list<int> cgate ← check_muon_2d(gate.pn, gate.bn, 128, 64, 4, tall_scale_f64)
+    let list<int> cup ← check_muon_2d(up.pn, up.bn, 128, 64, 5, tall_scale_f64)
+    let list<int> cdown ← check_muon_2d(down.pn, down.bn, 64, 128, 6, 1.0)
+    let list<int> can ← check_adamw_1d(attn_norm.pn, attn_norm.mn, attn_norm.vn, 0)
+    let list<int> cmn ← check_adamw_1d(mlp_norm.pn, mlp_norm.mn, mlp_norm.vn, 1)
+
+    print "unit muon-hybrid-layer"
+    print "bytes_per_unit 740864"
+    print "flops_per_unit 58327040"
+    print "muon_p_outside_tolerance §"(cq[0] + ck[0] + cv[0] + co[0] + cgate[0] + cup[0] + cdown[0])
+    print "muon_b_outside_tolerance §"(cq[1] + ck[1] + cv[1] + co[1] + cgate[1] + cup[1] + cdown[1])
+    print "muon_ortho_improved §"(cq[2] + ck[2] + cv[2] + co[2] + cgate[2] + cup[2] + cdown[2])
+    print "adamw_1d_p_outside_tolerance §"(can[0] + cmn[0])
+    print "adamw_1d_m_outside_tolerance §"(can[1] + cmn[1])
+    print "adamw_1d_v_outside_tolerance §"(can[2] + cmn[2])
+}
+
++++ faber test
+test "non-finite values fall outside tolerance" {
+    assert outside(nan, 0.0, 0.0001, 0.0001) ≡ 1
+    assert outside(∞, 1.0, 0.0001, 0.0001) ≡ 1
+    assert outside(-∞, 1.0, 0.0001, 0.0001) ≡ 1
+    assert outside(1.0, nan, 0.0001, 0.0001) ≡ 1
+    assert outside(1.0, 1.0, 0.0001, 0.0001) ≡ 0
+    assert outside(1.0, 0.0, 0.0001, 0.0001) ≡ 1
+}
+
++++ text stdout
+unit muon-hybrid-layer
+bytes_per_unit 740864
+flops_per_unit 58327040
+muon_p_outside_tolerance 0
+muon_b_outside_tolerance 0
+muon_ortho_improved 7
+adamw_1d_p_outside_tolerance 0
+adamw_1d_m_outside_tolerance 0
+adamw_1d_v_outside_tolerance 0

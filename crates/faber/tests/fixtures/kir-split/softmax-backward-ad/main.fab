@@ -1,0 +1,183 @@
++++ toml
+locale = "en"
+category = "attention"
+summary = "Causal attention softmax backward for one layer, 15 heads of 256 x 256 rows: dx = y * (dy - rowsum(dy * y)), from the compiler's generated backward companion of `softmax`."
+work = "N softmax backward companions over 15 heads of [256, 256] probabilities"
+
+[case]
+args = ["2"]
+
++++ faber
+# Training rung: attention softmax backward, from AD.
+#
+#   faber run --device metal corpus/training/softmax-backward-ad/main.fab -- <n>
+#
+# The twin of softmax-backward-hand: one decoder layer's attention probabilities,
+# 15 heads of T x T rows, T = 256, causal. The forward is `x.softmax()` over the
+# masked scores x (the causal mask is a large negative fill, -3.0e38 above the
+# diagonal, as corpus/inference/decode-token applies it, so the probability y
+# is exactly zero there), written once under `@ radix { lane = "air" }` with
+# `@ radix backward "softmax_backward"`. One unit calls the generated companion
+#
+#   softmax_backward(x, nil(), dy) -> dx
+#
+# with the upstream gradient dy as a tensor (the kernel returns the tensor y, so no
+# scalar loss is needed). The companion recomputes y from the scores and forms
+# dx = y * (dy - rowsum(dy * y)); the hand twin starts from y. A unit therefore reads
+# the scores and dy and writes dx, the same 3 x 4 x 15 x 256 x 256 = 11,796,480
+# bytes the hand twin counts, though the companion also runs the exponentials.
+# Floor: bandwidth.
+#
+# STATUS (2026-11-09, release build with the strict-JIT void-residual host fix): the
+# companion is correct and the case blocks one layer lower, in Metal device lowering:
+#   error[PKG001:E_DEVICE_UNSUPPORTED] ... message: device operation
+#   E_DEVICE_UNSUPPORTED failed: geometry_plan_not_covered: [("plan", "AxisReduction")]
+# The generated backward sums dy * y over each row (a `SumAxis`), the compiler
+# plans that as an `AxisReduction`, and the launch-geometry table
+# (crates/radix-mir/src/device_program/launch_geometry.rs) has no route for that
+# plan. The same refusal at a 16 x 8 shape, so it does not depend on size.
+# The clif-jit corpus lane (CPU device) reports this case as `fail` (exit 70), not
+# expected-fail: the CPU device gives the same E_DEVICE_UNSUPPORTED AxisReduction
+# refusal at run time, where the other -ad cases stop at CODEGEN001 first.
+# The stdout below is the case's self-check verdict (the program recomputes the
+# result on the host in f64; checked on 2026-11-09 at the real shape and at 16 x 8).
+# The MIR interpreter is not run to check it.
+#
+# The 15 heads are folded into rows: tensors are [R, T] with R = 15 * 256 = 3840,
+# row r being head r / 256, query position r % 256. Refusal found: the rank 3 form
+# [15, 256, 256] passes `faber check` and fails at run time with
+# "error[PKG001] tool ...: tensor sum_axis requires rank 1 or 2" (the companion's
+# row sum). The rank 2 form is what is accepted.
+#
+const size T = 256
+
+const size R = 3840
+
+@ radix { lane = "air" }
+@ radix backward "softmax_backward"
+@ public
+kernel attn_softmax(tensor<f32, [3840, 256]> x) → tensor<f32, [3840, 256]> {
+    return x.softmax()
+}
+
+fn nil() → void {
+    pass
+}
+
+@ public
+kernel fill_scores(mut tensor<f32, [3840, 256]> x) → void {
+    for from x at [r, c] thread lane let old {
+        let i32 t ← r % 256
+        let i32 h ← r / 256
+
+        if c ≼ t {
+            x[[r, c]] ← ((h * 7 + t * 3 + c * 5) % 13 ↦ f32) * 0.25 - 1.5
+        }
+        else {
+            x[[r, c]] ← -3.0e38
+        }
+    }
+}
+
+@ public
+kernel fill_dy(mut tensor<f32, [3840, 256]> g) → void {
+    for from g at [r, c] thread lane let old {
+        let i32 t ← r % 256
+        let i32 h ← r / 256
+        g[[r, c]] ← ((h * 5 + t * 11 + c * 3) % 7 ↦ f32) * 0.125 - 0.375
+    }
+}
+
+fn score(int h, int t, int c) → f64 {
+    return ((h * 7 + t * 3 + c * 5) % 13 ↦ f64) * 0.25 - 1.5
+}
+
+fn upstream(int h, int t, int c) → f64 {
+    return ((h * 5 + t * 11 + c * 3) % 7 ↦ f64) * 0.125 - 0.375
+}
+
+@ public
+fn outside(f64 got, f64 want, f64 floor) → int {
+    let _ got_bits ← (got ↦ b64) ↦ u64
+    let _ got_exponent ← got_bits ⇒ 52 ∧ 2047 ∷ u64
+    let _ want_bits ← (want ↦ b64) ↦ u64
+    let _ want_exponent ← want_bits ⇒ 52 ∧ 2047 ∷ u64
+
+    if got_exponent ≡ 2047 ∷ u64 or want_exponent ≡ 2047 ∷ u64 then return 1
+
+    if (got - want).abs() ≻ floor + 0.0001 * want.abs() then return 1
+
+    return 0
+}
+
+@ cli { name = "softmax-backward-ad" }
+@ operand { type = int, binding = n }
+main args args {
+    let int n ← args.n
+    mut tensor<f32, [3840, 256]> x ← empty
+    mut tensor<f32, [3840, 256]> dy ← empty
+    mut tensor<f32, [3840, 256]> dx ← empty
+    fill_scores(mut x)
+    fill_dy(mut dy)
+
+    for exclusive n let step {
+        let _ r ← softmax_backward(x, nil(), dy)
+        dx ← r[0]
+    }
+
+    let list<f32> grad ← dx.flatten()
+    mut int bad ← 0
+
+    for exclusive 3840 let r {
+        let int h ← r / 256
+        let int t ← r % 256
+        mut f64 m ← score(h, t, 0)
+
+        for exclusive t + 1 let c {
+            if score(h, t, c) ≻ m {
+                m ← score(h, t, c)
+            }
+        }
+
+        mut f64 total ← 0.0
+
+        for exclusive t + 1 let c {
+            total ← total + (score(h, t, c) - m).exp()
+        }
+
+        mut f64 dot ← 0.0
+
+        for exclusive t + 1 let c {
+            dot ← dot + upstream(h, t, c) * (score(h, t, c) - m).exp() / total
+        }
+
+        for exclusive 256 let c {
+            mut f64 want ← 0.0
+
+            if c ≼ t {
+                want ← (score(h, t, c) - m).exp() / total * (upstream(h, t, c) - dot)
+            }
+
+            bad ← bad + outside(grad[r * 256 + c] ↦ f64, want, 0.00000001)
+        }
+    }
+
+    print "unit softmax-backward"
+    print "bytes_per_unit 11796480"
+    print "dx_outside_tolerance §"(bad)
+}
+
++++ faber test
+test "non-finite values fall outside tolerance" {
+    assert outside(nan, 0.0, 0.00000001) ≡ 1
+    assert outside(∞, 1.0, 0.00000001) ≡ 1
+    assert outside(-∞, 1.0, 0.00000001) ≡ 1
+    assert outside(1.0, nan, 0.00000001) ≡ 1
+    assert outside(1.0, 1.0, 0.00000001) ≡ 0
+    assert outside(1.0, 0.0, 0.00000001) ≡ 1
+}
+
++++ text stdout
+unit softmax-backward
+bytes_per_unit 11796480
+dx_outside_tolerance 0

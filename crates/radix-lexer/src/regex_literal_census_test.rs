@@ -25,10 +25,7 @@ const ALLOWED_DIVISIONS: &[(&str, u32)] = &[];
 /// Existing sources whose regex literals are intentional grammar or feature examples.
 /// The behavior directory is a dedicated set of regex-literal regressions; the
 /// simulation source exercises the syntax in a real library implementation.
-const LITERAL_EXEMPLARS: &[&str] = &[
-    "corpus/reference/literal/literal/literal.fab",
-    "corpus/simulations/fusion-containment/src/aeqdsk.fab",
-];
+const LITERAL_EXEMPLARS: &[&str] = &["corpus/reference/literal/literal/literal.fab"];
 const LITERAL_EXEMPLAR_DIRECTORIES: &[&str] = &["corpus/behavior/regex-literal-check/"];
 
 /// Issue facts this census treats as a regex-literal regression.

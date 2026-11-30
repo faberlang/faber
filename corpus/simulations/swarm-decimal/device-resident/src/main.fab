@@ -1,9 +1,0 @@
-+++ toml
-locale = "en"
-
-+++ faber
-# Whole-tick device residency: authored against the lane independence and
-# store-proof checks; the source below is the scale-8 carry-through scaffold
-# kept beside the mainline device package. See REPORT-swarm-decimal.md.
-main {
-}

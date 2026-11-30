@@ -1,0 +1,172 @@
++++ toml
+locale = "en"
+category = "normalization"
+summary = "RMSNorm backward over 256 tokens of width 960: dx per row and dgamma summed over the 256 rows, from the compiler's generated backward companion of `rms_norm`."
+work = "N RMSNorm backward companions over [256, 960]"
+
+[case]
+args = ["2"]
+
++++ faber
+# Training rung: RMSNorm backward, from AD.
+#
+#   faber run --device metal corpus/training/rmsnorm-backward-ad/main.fab -- <n>
+#
+# The twin of rmsnorm-backward-hand: T = 256 tokens of D = 960, eps = 1e-5, the same
+# inputs and the same host check. The forward is `x.rms_norm(axis 1, 1e-5, gamma)`
+# (the en spelling of `rms_norm`) written once under `@ radix { lane = "air" }` with
+# `@ radix backward "rmsnorm_backward"`. One unit calls the generated companion
+#
+#   rmsnorm_backward(x, g, nil(), dy) -> (dx, dg)
+#
+# with the upstream gradient dy as a tensor. dx comes from the row reductions of
+# the forward's mean square and the dy * g * x dot product; dg is
+# `SumAxis(axis 0)` of dy * x * r, the column reduction over the 256 tokens. A unit
+# reads x and dy and writes dx and dg: the 2,956,800 bytes the hand twin counts
+# (the companion also recomputes r). Floor: bandwidth.
+#
+# STATUS (2026-11-09, release build with the strict-JIT void-residual host fix): the
+# companion is correct and the case blocks one layer lower, in Metal device lowering:
+#   error[PKG001:E_DEVICE_UNSUPPORTED] ... message: device operation
+#   E_DEVICE_UNSUPPORTED failed: kernel `k10__0`: no producer for buffer `input_0` in
+#   the unit sequence
+# (`k6__0` at a 4 x 8 shape; the same message class as gemm-layer-backward-ad's
+# `no producer for buffer input_1`). The stdout below is the case's self-check
+# verdict at the real shape (the program recomputes the result on the host in f64);
+# at 4 x 8 the companion's dx and dg agreed on 2026-11-09 with a Python recompute
+# of the formulas above to f32 printing. The MIR interpreter is not run to check it.
+#
+const size T = 256
+
+const size D = 960
+
+@ radix { lane = "air" }
+@ radix backward "rmsnorm_backward"
+@ public
+kernel rmsnorm(tensor<f32, [256, 960]> x, tensor<f32, [960]> gamma) → tensor<f32, [256, 960]> {
+    return x.rms_norm(axis 1, 1e-5, gamma)
+}
+
+fn nil() → void {
+    pass
+}
+
+@ public
+kernel fill_x(mut tensor<f32, [256, 960]> x) → void {
+    for from x at [t, j] thread lane let old {
+        x[[t, j]] ← ((t * 7 + j * 3 + 1) % 13 ↦ f32) * 0.25 - 1.5
+    }
+}
+
+@ public
+kernel fill_gamma(mut tensor<f32, [960]> g) → void {
+    for from g at [j] thread lane let old {
+        g[[j]] ← 1.0 + (((j * 5 + 2) % 7 ↦ f32) - 3.0) * 0.0625
+    }
+}
+
+@ public
+kernel fill_dy(mut tensor<f32, [256, 960]> g) → void {
+    for from g at [t, j] thread lane let old {
+        g[[t, j]] ← ((t * 5 + j * 11 + 3) % 9 ↦ f32) * 0.125 - 0.5
+    }
+}
+
+fn xval(int t, int j) → f64 {
+    return ((t * 7 + j * 3 + 1) % 13 ↦ f64) * 0.25 - 1.5
+}
+
+fn gval(int j) → f64 {
+    return 1.0 + (((j * 5 + 2) % 7 ↦ f64) - 3.0) * 0.0625
+}
+
+fn dyval(int t, int j) → f64 {
+    return ((t * 5 + j * 11 + 3) % 9 ↦ f64) * 0.125 - 0.5
+}
+
+@ public
+fn outside(f64 got, f64 want, f64 floor, f64 rel) → int {
+    let _ got_bits ← (got ↦ b64) ↦ u64
+    let _ got_exponent ← got_bits ⇒ 52 ∧ 2047 ∷ u64
+    let _ want_bits ← (want ↦ b64) ↦ u64
+    let _ want_exponent ← want_bits ⇒ 52 ∧ 2047 ∷ u64
+
+    if got_exponent ≡ 2047 ∷ u64 or want_exponent ≡ 2047 ∷ u64 then return 1
+
+    if (got - want).abs() ≻ floor + rel * want.abs() then return 1
+
+    return 0
+}
+
+@ cli { name = "rmsnorm-backward-ad" }
+@ operand { type = int, binding = n }
+main args args {
+    let int n ← args.n
+    mut tensor<f32, [256, 960]> x ← empty
+    mut tensor<f32, [960]> g ← empty
+    mut tensor<f32, [256, 960]> dy ← empty
+    fill_x(mut x)
+    fill_gamma(mut g)
+    fill_dy(mut dy)
+    mut tensor<f32, [256, 960]> dx ← empty
+    mut tensor<f32, [960]> dg ← empty
+
+    for exclusive n let step {
+        let _ r ← rmsnorm_backward(x, g, nil(), dy)
+        dx ← r[0]
+        dg ← r[1]
+    }
+
+    let list<f32> grad ← dx.flatten()
+    let list<f32> ggrad ← dg.flatten()
+    mut int bad_x ← 0
+    mut int bad_g ← 0
+    mut list<f64> want_g ← []
+
+    for exclusive 960 let j {
+        want_g.append(0.0)
+    }
+
+    for exclusive 256 let t {
+        mut f64 ss ← 0.0
+        mut f64 dot ← 0.0
+
+        for exclusive 960 let j {
+            ss ← ss + xval(t, j) * xval(t, j)
+            dot ← dot + dyval(t, j) * gval(j) * xval(t, j)
+        }
+
+        let f64 r ← 1.0 / (ss / 960.0 + 0.00001).sqrt()
+
+        for exclusive 960 let j {
+            let f64 want ← dyval(t, j) * gval(j) * r - xval(t, j) * r * r * r * dot / 960.0
+            bad_x ← bad_x + outside(grad[t * 960 + j] ↦ f64, want, 0.0000002, 0.000001)
+            want_g[j] ← want_g[j] + dyval(t, j) * xval(t, j) * r
+        }
+    }
+
+    for exclusive 960 let j {
+        bad_g ← bad_g + outside(ggrad[j] ↦ f64, want_g[j], 0.000005, 0.000005)
+    }
+
+    print "unit rmsnorm-backward"
+    print "bytes_per_unit 2956800"
+    print "dx_outside_tolerance §"(bad_x)
+    print "dgamma_outside_tolerance §"(bad_g)
+}
+
++++ faber test
+test "non-finite values fall outside tolerance" {
+    assert outside(nan, 0.0, 0.0000002, 0.000001) ≡ 1
+    assert outside(∞, 1.0, 0.0000002, 0.000001) ≡ 1
+    assert outside(-∞, 1.0, 0.0000002, 0.000001) ≡ 1
+    assert outside(1.0, nan, 0.0000002, 0.000001) ≡ 1
+    assert outside(1.0, 1.0, 0.0000002, 0.000001) ≡ 0
+    assert outside(1.0, 0.0, 0.0000002, 0.000001) ≡ 1
+}
+
++++ text stdout
+unit rmsnorm-backward
+bytes_per_unit 2956800
+dx_outside_tolerance 0
+dgamma_outside_tolerance 0

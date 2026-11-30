@@ -1,0 +1,281 @@
++++ toml
+locale = "en"
+category = "rope"
+summary = "RoPE backward for one layer's q (15 heads of 64) and k (5 heads of 64) gradients over 256 tokens, rotate-half layout, base 100000, as the compiler's generated backward companion of a rotation written with a signed-permutation product, checked against a host f64 recompute."
+work = "N RoPE backwards of q [256, 960] and k [256, 320]; 2.6 MB of gradients read and written"
+
+[case]
+args = ["2"]
+
++++ faber
+import from "norma:kernel" let kernel
+
+# Training rung: RoPE's backward on one layer's q and k gradients, from AD.
+#
+#   faber run --device metal corpus/training/rope-backward-ad/main.fab -- <n>
+#
+# The twin of rope-backward-hand: same shapes, gradients, tolerance and output.
+# Per head (64 wide, half = 32) the rotation is y = x * C + rot(x) * S where
+# rot swaps the halves, rot(x)[p] = x[p + 32] and rot(x)[p + 32] = x[p], and
+# C = cos a, S = -sin a on the first half and +sin a on the second. The AIR lane
+# has no slice, gather or concatenate, so rot(x) is written as a product with
+# the 64 x 64 permutation matrix P (P[i, j] = 1 when i = (j + 32) mod 64) on the
+# [T * heads, 64] reshape of x, or (the form that runs on Metal, see STATUS) as
+# a product with the block-diagonal [C, C] matrix of that permutation:
+#
+#   rotate(x, p, c, s) = x ⊙ c + (x ⋅ p) ⊙ s
+#
+# under `@ radix { lane = "air" }` with `@ radix backward "rope_q_backward"`, and
+# a second kernel for k (a reshape needs concrete extents; a generic width was
+# refused as SEM014 cannot_infer_tensor_shape). The forward returns a tensor, so
+# the companion takes the upstream gradient as a tensor:
+#
+#   rope_q_backward(x, p, c, s, nil(), d) → (dx, dp, dc, ds)
+#
+# One unit is two companion calls (q and k), keeping dx. The companion's
+# gradient tuple covers every tensor parameter, so it also computes dp, dc and
+# ds, which the hand twin has no use for. The tables c and s are full width
+# ([T, 960] and [T, 320], built once on the device from the same host f64
+# [T, 32] tables the hand twin reads), because the AIR lane cannot index
+# p mod 32; a unit therefore also reads four tables (983 KB and 328 KB, two
+# each) and the primal x, none of which `bytes_per_unit` counts: it counts the
+# gradient tensors only, one read and one write, 2 x 4 x 256 x (960 + 320) =
+# 2,621,440, the same as the hand twin, so the GB/s of this case understates its
+# traffic. Floor: memory bandwidth (launch latency at this size). The backward of
+# x ⊙ c + (x ⋅ p) ⊙ s is d ⊙ c + (d ⊙ s) ⋅ p ⊺, a 256 x 960 x 960 product for q
+# (0.47 GFLOP; the 64-wide reshape form would be 31 MFLOP).
+#
+# Inputs, tables and oracle as in rope-backward-hand: dq = ((5t + 3c) mod 11) /
+# 8 - 5/8, dk = ((7t + 5c) mod 13) / 16 - 3/8; after the timed units the host
+# recomputes every element of dq and dk in f64 and counts those outside abs <=
+# kernel.ATOL + kernel.RTOL * abs(ref) (entries below 0.9, tables rounded from f64 to f32, a
+# few f32 operations: a correct kernel misses nowhere, a wrong sign or half
+# moves entries by 1e-2 or more). Both tensors are flattened to lists before
+# the host reads them (0.2 us per device element read).
+#
+# STATUS (2026-11-09, release build with the void-residual/tuple host fix): runs
+# on Metal with no interpreter fallback and matches the oracle, in the full-width
+# permutation form below. Per unit: 12 launches (6 per companion call), where
+# the hand twin takes 2.
+#   - The form first written, a 64 x 64 permutation on the `[T * heads, 64]`
+#     reshape (`heads ← x.reshape([3840, 64])`, `swapped ← heads ⋅ p`,
+#     `swapped.reshape([256, 960])`), is correct on the since-retired sequential runner but is
+#     refused on Metal:
+#       error[uncoded] tool <unknown> ... message: device program constructor:
+#       kernel 18 decomposition failed: collection op TensorReshape has no
+#       kernel plan (no recipe and not an elementwise transform)
+#   - The accepted form drops the reshapes and multiplies by a block-diagonal
+#     [C, C] permutation matrix (960 x 960 for q, 320 x 320 for k): `x ⋅ p`
+#     directly. That is 0.47 GFLOP per q product instead of 31 MFLOP, and the
+#     companion repeats such a product for dx and again for dp (which the
+#     hand twin has no use for), so most of this unit's time is GEMM work that
+#     the reshape form would not need.
+#   - Two other diagnostics met on the way: a `const size T` inside a `let`
+#     annotation in an AIR kernel gives "unsupported AIR lowering: path outside
+#     local AIR value scope" (use the literal 256 there); a generic width with
+#     `x.reshape([R, 64])` gives SEM014 cannot_infer_tensor_shape (hence the
+#     separate q and k kernels, now kept for the same reason of concrete shapes).
+#   - The companion's tuple is read into locals right after each call; its
+#     tensors are not pinned.
+
+const size T = 256
+
+fn theta(int t, int p) → f64 {
+    return (t ↦ f64) * (-((p ↦ f64) / 32.0) * 11.512925464970229).exp()
+}
+
+fn cos_table() → tensor<f32, [256, 32]> {
+    mut list<f32> v ← []
+
+    for exclusive 256 let t {
+        for exclusive 32 let p {
+            v.append(theta(t, p).cos() ↦ f32)
+        }
+    }
+
+    return v ↦ tensor<f32, [256, 32]> ⊥ empty
+}
+
+fn sin_table() → tensor<f32, [256, 32]> {
+    mut list<f32> v ← []
+
+    for exclusive 256 let t {
+        for exclusive 32 let p {
+            v.append(theta(t, p).sin() ↦ f32)
+        }
+    }
+
+    return v ↦ tensor<f32, [256, 32]> ⊥ empty
+}
+
+@ public
+kernel fill_dq(mut tensor<f32, [256, 960]> d) → void {
+    for from d at [t, c] thread lane let old {
+        d[[t, c]] ← ((t * 5 + c * 3) % 11 ↦ f32) * 0.125 - 0.625
+    }
+}
+
+@ public
+kernel fill_dk(mut tensor<f32, [256, 320]> d) → void {
+    for from d at [t, c] thread lane let old {
+        d[[t, c]] ← ((t * 7 + c * 5) % 13 ↦ f32) * 0.0625 - 0.375
+    }
+}
+
+@ public
+kernel fill_perm<size C>(mut tensor<f32, [C, C]> p) → void {
+    for from p at [i, j] thread lane let old {
+        if i ≡ j - j % 64 + (j % 64 + 32) % 64 {
+            p[[i, j]] ← 1.0
+        }
+        else {
+            p[[i, j]] ← 0.0
+        }
+    }
+}
+
+@ public
+kernel widen_cos<size C>(tensor<f32, [256, 32]> cs, mut tensor<f32, [256, C]> cw) → void {
+    for from cw at [t, c] thread lane let old {
+        cw[[t, c]] ← cs[[t, c % 32]]
+    }
+}
+
+@ public
+kernel widen_sin<size C>(tensor<f32, [256, 32]> sn, mut tensor<f32, [256, C]> sw) → void {
+    for from sw at [t, c] thread lane let old {
+        if c % 64 ≺ 32 {
+            sw[[t, c]] ← -sn[[t, c % 32]]
+        }
+        else {
+            sw[[t, c]] ← sn[[t, c % 32]]
+        }
+    }
+}
+
+@ radix { lane = "air" }
+@ radix backward "rope_q_backward"
+@ public
+kernel rotate_q(tensor<f32, [256, 960]> x, tensor<f32, [960, 960]> p, tensor<f32, [256, 960]> c, tensor<f32, [256, 960]> s) → tensor<f32, [256, 960]> {
+    return x ⊙ c + x ⋅ p ⊙ s
+}
+
+@ radix { lane = "air" }
+@ radix backward "rope_k_backward"
+@ public
+kernel rotate_k(tensor<f32, [256, 320]> x, tensor<f32, [320, 320]> p, tensor<f32, [256, 320]> c, tensor<f32, [256, 320]> s) → tensor<f32, [256, 320]> {
+    return x ⊙ c + x ⋅ p ⊙ s
+}
+
+fn nil() → void {
+    pass
+}
+
+@ public
+fn outside(f64 got, f64 want) → int {
+    let _ got_bits ← (got ↦ b64) ↦ u64
+    let _ got_exponent ← got_bits ⇒ 52 ∧ 2047 ∷ u64
+    let _ want_bits ← (want ↦ b64) ↦ u64
+    let _ want_exponent ← want_bits ⇒ 52 ∧ 2047 ∷ u64
+
+    if got_exponent ≡ 2047 ∷ u64 or want_exponent ≡ 2047 ∷ u64 then return 1
+
+    if (got - want).abs() ≻ kernel.ATOL + kernel.RTOL * want.abs() then return 1
+
+    return 0
+}
+
+fn check(list<f32> got, int width, bool is_q) → int {
+    mut int bad ← 0
+
+    for exclusive 256 let t {
+        for exclusive width let c {
+            let int j ← c % 64
+            let int p ← j % 32
+            let f64 a ← theta(t, p)
+            mut int partner ← c + 32
+            mut f64 sign ← 1.0
+
+            if j ≽ 32 {
+                partner ← c - 32
+                sign ← -1.0
+            }
+
+            mut f64 here ← 0.0
+            mut f64 other ← 0.0
+
+            if is_q {
+                here ← ((t * 5 + c * 3) % 11 ↦ f64) * 0.125 - 0.625
+                other ← ((t * 5 + partner * 3) % 11 ↦ f64) * 0.125 - 0.625
+            }
+            else {
+                here ← ((t * 7 + c * 5) % 13 ↦ f64) * 0.0625 - 0.375
+                other ← ((t * 7 + partner * 5) % 13 ↦ f64) * 0.0625 - 0.375
+            }
+
+            bad ← bad + outside(got[t * width + c] ↦ f64, here * a.cos() + sign * other * a.sin())
+        }
+    }
+
+    return bad
+}
+
+@ cli { name = "rope-backward-ad" }
+@ operand { type = int, binding = n }
+main args args {
+    let int n ← args.n
+    let tensor<f32, [256, 32]> cs ← cos_table()
+    let tensor<f32, [256, 32]> sn ← sin_table()
+    mut tensor<f32, [960, 960]> perm_q ← tf32[960, 960] {}
+    mut tensor<f32, [320, 320]> perm_k ← tf32[320, 320] {}
+    fill_perm(mut perm_q)
+    fill_perm(mut perm_k)
+    mut tensor<f32, [256, 960]> cq ← empty
+    mut tensor<f32, [256, 960]> sq ← empty
+    mut tensor<f32, [256, 320]> ck ← empty
+    mut tensor<f32, [256, 320]> sk ← empty
+    widen_cos(cs, mut cq)
+    widen_sin(sn, mut sq)
+    widen_cos(cs, mut ck)
+    widen_sin(sn, mut sk)
+    let tensor<f32, [256, 960]> xq ← empty
+    let tensor<f32, [256, 320]> xk ← empty
+    mut tensor<f32, [256, 960]> dq ← empty
+    mut tensor<f32, [256, 320]> dk ← empty
+    mut tensor<f32, [256, 960]> gq ← empty
+    mut tensor<f32, [256, 320]> gk ← empty
+    fill_dq(mut dq)
+    fill_dk(mut dk)
+
+    for exclusive n let step {
+        let _ rq ← rope_q_backward(xq, perm_q, cq, sq, nil(), dq)
+        let [aq, ?, ?, ?] ← rq
+        gq ← aq
+        let _ rk ← rope_k_backward(xk, perm_k, ck, sk, nil(), dk)
+        let [ak, ?, ?, ?] ← rk
+        gk ← ak
+    }
+
+    let list<f32> q_rows ← gq.flatten()
+    let list<f32> k_rows ← gk.flatten()
+    print "unit rope-backward"
+    print "bytes_per_unit 2621440"
+    print "dq_outside_tolerance §"(check(q_rows, 960, true))
+    print "dk_outside_tolerance §"(check(k_rows, 320, false))
+}
+
++++ faber test
+test "non-finite values fall outside tolerance" {
+    assert outside(nan, 0.0) ≡ 1
+    assert outside(∞, 1.0) ≡ 1
+    assert outside(-∞, 1.0) ≡ 1
+    assert outside(1.0, nan) ≡ 1
+    assert outside(1.0, 1.0) ≡ 0
+    assert outside(1.0, 0.0) ≡ 1
+}
+
++++ text stdout
+unit rope-backward
+bytes_per_unit 2621440
+dq_outside_tolerance 0
+dk_outside_tolerance 0

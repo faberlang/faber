@@ -199,9 +199,8 @@ fn monomorphization_muon_workloads() {
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     for name in ["muon-layer-expr", "muon-layer-lane"] {
         let source = manifest
-            .join("../../corpus/training")
-            .join(name)
-            .join("main.fab");
+            .join("tests/fixtures/monomorphization")
+            .join(format!("{name}.fab"));
         let body = fs::read_to_string(&source).unwrap_or_else(|errors| {
             panic!(
                 "restored training case {} must be readable: {errors:?}",

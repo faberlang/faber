@@ -45,9 +45,9 @@ fn cli_range_word_codemod_defaults_to_report_only_and_collects_excludes() {
         "range-word-codemod",
         "corpus",
         "--exclude",
-        "corpus/bench-gpu",
+        "corpus/device",
         "--exclude",
-        "corpus/training",
+        "corpus/format",
     ])
     .expect("parse range-word-codemod");
     let Some(crate::cli::Command::RangeWordCodemod(args)) = cli.command else {
@@ -58,8 +58,8 @@ fn cli_range_word_codemod_defaults_to_report_only_and_collects_excludes() {
     assert_eq!(
         args.exclude,
         vec![
-            std::path::PathBuf::from("corpus/bench-gpu"),
-            std::path::PathBuf::from("corpus/training")
+            std::path::PathBuf::from("corpus/device"),
+            std::path::PathBuf::from("corpus/format")
         ]
     );
 }

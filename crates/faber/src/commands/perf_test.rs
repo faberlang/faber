@@ -270,19 +270,39 @@ fn every_documented_performance_scenario_has_a_valid_manifest() {
 }
 
 #[test]
-fn bench_gpu_manifest_validation_covers_real_suite() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/bench-gpu")
-        .canonicalize()
-        .expect("bench-gpu corpus root");
-    let expected = bench_gpu_expected_manifests(&root).expect("documented bench-gpu scenarios");
+fn bench_gpu_manifest_validation_covers_synthetic_suite() {
+    let temp = tempfile::tempdir().expect("temp bench-gpu root");
+    let root = temp.path();
+    std::fs::create_dir_all(root.join("receipts")).expect("receipts dir");
+    for name in [
+        "01-saxpy",
+        "02-grid-reduce",
+        "03-scan",
+        "04-gemm",
+        "05-gemv",
+        "06-rows",
+        "07-a2-microsim",
+        "09-placement",
+        "extra-scenario",
+    ] {
+        let scenario = root.join(name);
+        std::fs::create_dir_all(scenario.join("faber")).expect("variant dir");
+        std::fs::write(scenario.join("README.md"), format!("# {name}\n")).expect("readme");
+        std::fs::write(
+            scenario.join("faber/faber.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2026\"\n"),
+        )
+        .expect("faber.toml");
+        std::fs::write(scenario.join("case.toml"), VALID).expect("case.toml");
+    }
+    let expected = bench_gpu_expected_manifests(root).expect("documented bench-gpu scenarios");
     assert_eq!(
         expected.len(),
-        22,
-        "expected bench-gpu scenario manifest set"
+        9,
+        "expected synthetic bench-gpu scenario manifest set"
     );
-    validate_manifest_suite(&root, &expected.into_iter().collect::<Vec<_>>())
-        .expect("all documented bench-gpu scenarios have valid manifests");
+    validate_manifest_suite(root, &expected.into_iter().collect::<Vec<_>>())
+        .expect("all documented scenarios have valid manifests");
 }
 
 #[test]

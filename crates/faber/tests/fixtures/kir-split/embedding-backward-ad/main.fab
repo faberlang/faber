@@ -1,0 +1,224 @@
++++ toml
+locale = "en"
+category = "embedding"
+summary = "The embedding gradient of one batch: 256 upstream rows of width 960 accumulated into the [49152, 960] table by token id, as the compiler's generated backward companion of a one-hot times table product."
+work = "N embedding gradients of a [49152, 960] table over 256 tokens"
+
+[case]
+args = ["1"]
+
++++ faber
+# Training rung: the embedding gradient of one batch, from the compiler's AD.
+#
+#   faber run --device metal corpus/training/embedding-backward-ad/main.fab -- <n>
+#
+# The twin of embedding-backward-hand: the same batch of T = 256 token ids, the
+# same upstream rows dE[256, 960], the same [49152, 960] gradient table and the
+# same oracle (ids, upstream rows, bytes, checks: see that file's header).
+#
+# The forward is the lookup E = onehot ⋅ table, written once as an AIR-lane
+# kernel with a backward companion (`@ radix backward "embed_backward"`). One
+# unit calls the companion and keeps the table gradient:
+#
+#   embed_backward(onehot, table, nil(), dE) → (dOnehot, dTable)
+#
+# dTable = onehot ⊺ ⋅ dE is the scatter-add: the one-hot row of token t selects
+# row id(t) of the table. The tuple's tensors are read into `g` right after the
+# call (they are not pinned).
+#
+# Why one-hot and not a gather. `table.gather(ids)` is the lookup, and the
+# AIR/AD lane now admits it with a run-time `tensor<u32, [T]>` ids operand (the
+# language ruling recorded in docs/design/runtime-id-gather.md; the from-source
+# gradient receipt lives in corpus/behavior/ad-gather). This training case
+# still uses the one-hot product because the generated companion's table
+# gradient is `TensorScatterAdd`, and neither device kernel path lowers that
+# intrinsic: the CPU clif host does not list it, and the Metal/CUDA device
+# lowering has no scatter-add expression. The primal gather alone would run on
+# the device, but its backward companion cannot, so the honest AD case here
+# stays the one-hot product. The one-hot [256, 49152] f32 matrix (50.3 MB) is
+# built on the device before the timed units, like cross-entropy-ad's targets.
+#
+# What the one-hot form costs beyond the hand twin (the byte and FLOP counts are
+# counted; the 5.6 ms below is measured with a throwaway probe):
+#   - the companion also computes dOnehot = dE ⋅ table ⊺, the gradient of the
+#     one-hot input, which nothing uses: it reads the 188.7 MB table and writes
+#     50.3 MB. dTable's product reads the one-hot (50.3 MB) as well.
+#     Minimum extra traffic 289.4 MB (50.3 + 188.7 + 50.3) on top of the 190.7 MB
+#     the hand twin moves, 2.5 times the bytes.
+#   - two dense products, [49152, 256] ⋅ [256, 960] and [256, 960] ⋅ [960, 49152],
+#     2 * 49152 * 256 * 960 = 24.16 GFLOP each, 48.3 GFLOP per unit, against no
+#     arithmetic worth counting in the hand twin. A hand-written dTable alone,
+#     `let _ xt ← onehot.transpose()` then `dt ⇇ xt ⋅ de` (2 launches), takes
+#     5.6 ms per unit (4.3 TFLOP/s) on the same Metal run; the companion takes
+#     18.6 ms, so about 13 ms of it is the unused dOnehot half.
+# `bytes_per_unit` below is the same 190,710,784 as the hand twin (the table
+# written, dE read, the id traffic), so both twins print one stdout and the GB/s
+# this case reports is the useful traffic, not what it moves.
+#
+# Timed 2026-11-09 on an Apple M5 Max (AC power, powermode 2), Metal, strict
+# engine: 18.6 ms per unit (a straight ramp, n up to 256), against 0.367 ms for
+# embedding-backward-hand: 51 times. Four launches per unit (`--stats`), 48.3
+# GFLOP in 18.6 ms is 2.6 TFLOP/s. The run is correct: every n matches the oracle.
+# The CPU device (the clif-jit corpus lane) declines it: "cpu device: parameter 2
+# has no binding" (the void residual), "runtime call Collection(TensorMatMul)",
+# "runtime call Collection(TensorTranspose)"; the corpus lane shows an expected
+# failure and the case is checked on Metal.
+
+const size T = 256
+
+const size V = 49152
+
+const size D = 960
+
+@ radix { lane = "air" }
+@ radix backward "embed_backward"
+@ public
+kernel embed(tensor<f32, [256, 49152]> onehot, tensor<f32, [49152, 960]> table) → tensor<f32, [256, 960]> {
+    return onehot ⋅ table
+}
+
+fn nil() → void {
+    pass
+}
+
+@ public
+kernel fill_table(mut tensor<f32, [49152, 960]> w) → void {
+    for from w at [r, c] thread lane let old {
+        w[[r, c]] ← ((r * 7 + c * 3) % 11 ↦ f32) * 0.25 - 1.25
+    }
+}
+
+@ public
+kernel fill_onehot(mut tensor<f32, [256, 49152]> oh) → void {
+    for from oh at [t, v] thread lane let old {
+        if v ≡ (t * t + t / 4) % 97 * 499 + 7 {
+            oh[[t, v]] ← 1.0
+        }
+        else {
+            oh[[t, v]] ← 0.0
+        }
+    }
+}
+
+@ public
+kernel fill_upstream(mut tensor<f32, [256, 960]> de) → void {
+    for from de at [t, c] thread lane let old {
+        de[[t, c]] ← ((t * 5 + c * 3 + 1) % 13 ↦ f32) * 0.125 - 0.75
+    }
+}
+
+@ public
+kernel row_abs(tensor<f32, [49152, 960]> g, mut tensor<f32, [49152]> ra) → void {
+    for from ra at [r] thread lane let old {
+        mut f32 s ← 0.0
+
+        for exclusive 960 let c {
+            s ← s + g[[r, c]].abs()
+        }
+
+        ra[[r]] ← s
+    }
+}
+
+fn token(int t) → int {
+    return (t * t + t / 4) % 97 * 499 + 7
+}
+
+fn first_seen(int t) → bool {
+    for exclusive t let u {
+        if token(u) ≡ token(t) then return false
+    }
+
+    return true
+}
+
+fn is_touched(int r) → bool {
+    for exclusive 256 let t {
+        if token(t) ≡ r then return true
+    }
+
+    return false
+}
+
+@ cli { name = "embedding-backward-ad" }
+@ operand { type = int, binding = n }
+main args args {
+    let int n ← args.n
+    mut tensor<f32, [49152, 960]> table ← empty
+    mut tensor<f32, [256, 49152]> oh ← empty
+    mut tensor<f32, [256, 960]> de ← empty
+    mut tensor<f32, [49152, 960]> g ← empty
+    mut tensor<f32, [49152]> ra ← empty
+    fill_table(mut table)
+    fill_onehot(mut oh)
+    fill_upstream(mut de)
+
+    for exclusive n let step {
+        let _ grads ← embed_backward(oh, table, nil(), de)
+        g ← grads[1]
+    }
+
+    row_abs(g, mut ra)
+    let list<f32> row_sums ← ra.flatten()
+    mut int stray ← 0
+
+    for exclusive 49152 let r {
+        if row_sums[r] ≻ 0.0 {
+            if not is_touched(r) {
+                stray ← stray + 1
+            }
+        }
+    }
+
+    mut int touched ← 0
+    mut int repeated ← 0
+    mut int checksum ← 0
+    mut int abs_sum ← 0
+
+    for exclusive 256 let t {
+        if first_seen(t) {
+            touched ← touched + 1
+            let int r ← token(t)
+            mut int count ← 0
+
+            for exclusive 256 let u {
+                if token(u) ≡ r {
+                    count ← count + 1
+                }
+            }
+
+            if count ≻ 1 {
+                repeated ← repeated + 1
+            }
+
+            for exclusive 960 let c {
+                let int v ← g[[r, c]] * 8.0 ↦ int via floor ⊥ 0
+                checksum ← checksum + v * ((r * 960 + c) % 89 + 1)
+
+                if v ≺ 0 {
+                    abs_sum ← abs_sum - v
+                }
+                else {
+                    abs_sum ← abs_sum + v
+                }
+            }
+        }
+    }
+
+    print "unit embedding-backward"
+    print "bytes_per_unit 190710784"
+    print "touched_rows §"(touched)
+    print "repeated_rows §"(repeated)
+    print "untouched_nonzero_rows §"(stray)
+    print "checksum §"(checksum)
+    print "abs_sum §"(abs_sum)
+}
+
++++ text stdout
+unit embedding-backward
+bytes_per_unit 190710784
+touched_rows 89
+repeated_rows 69
+untouched_nonzero_rows 0
+checksum 2352
+abs_sum 429359

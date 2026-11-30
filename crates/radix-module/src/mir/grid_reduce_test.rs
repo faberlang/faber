@@ -454,8 +454,7 @@ main {}
 #[cfg(feature = "kir")]
 #[test]
 fn a2_wave_speed_source_fuses_with_a_local_caller() {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/simulations/a2-flood/src/kernels.fab");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/a2-grid-reduce/src/kernels.fab");
     let source = std::fs::read_to_string(&path).expect("read A2 kernels");
     // Keep the package kernel bodies unchanged; a host caller instantiates the
     // exported size-generic entry, as the package consumer does.
@@ -563,7 +562,7 @@ fn a2_wave_speed_source_fuses_with_a_local_caller() {
 #[test]
 fn a2_consumer_lowers_wave_speed_and_neighbor_calls_as_package_imports() {
     use radix_mir::{MirIntrinsic, MirStatementKind};
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/simulations/a2-flood/src/main.fab");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/a2-grid-reduce/src/main.fab");
     let source = std::fs::read_to_string(&path).expect("read A2 main");
     let session = Session::new(Config::default().with_target(Target::HirTypeScript));
     let unit = crate::program::analyze_prepared_program_path(&session, &path, &source)
