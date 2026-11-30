@@ -211,6 +211,18 @@ main {
     print reduce via first inclusive 0
 
     print reduce via sum exclusive negative_bound
+    print reduce via sum exclusive 0 let k {
+        return k + 1
+    }
+    print reduce via sum inclusive negative_bound let k {
+        return k + 1
+    }
+    print reduce via sum exclusive negative_bound let k {
+        return k + 1
+    }
+    print reduce via sum inclusive 0 let k {
+        return k + 1
+    }
     print reduce via count exclusive zero_bound
     print reduce via count inclusive zero_bound
     print reduce via count inclusive negative_bound
@@ -339,6 +351,10 @@ none
 none
 0
 0
+0
+0
+0
+1
 0
 1
 0
