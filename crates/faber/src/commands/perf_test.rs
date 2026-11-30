@@ -540,7 +540,7 @@ fn fake_variant(
 }
 
 /// The corpus timing path keeps the discarded warm-up's wall time as the cold `first_rep`
-/// beside the sampled repetitions, and the sampled medians are unchanged by the capture.
+/// beside the sampled repetitions.
 #[cfg(unix)]
 #[test]
 fn recorded_command_reports_first_rep_beside_sampled_repetitions() {
@@ -564,6 +564,46 @@ fn recorded_command_reports_first_rep_beside_sampled_repetitions() {
     assert_eq!(again.len(), 2);
     assert!(cold_again.expect("the rerun reports its first run") > 0.0);
     assert_eq!(stdout_again, b"hi");
+}
+
+/// Every timing the threaded clif-jit cell records is written on the same
+/// three-decimal grid as `samples_ms` and `median_ms`.
+#[cfg(unix)]
+#[test]
+fn threaded_clif_jit_cell_rounds_first_rep_like_samples_and_median() {
+    let temp = tempfile::tempdir().expect("fake threaded-command directory");
+    let (_variant, artifact) = fake_variant(&temp, "fake-threaded", "printf 'hi'");
+    let command = serde_json::json!({
+        "argv": [
+            artifact.to_string_lossy(),
+            "run",
+            "--target",
+            "clif-jit",
+            "case.fab",
+        ],
+        "cwd": temp.path().to_string_lossy(),
+    });
+    let cell = super::time_threaded_clif_jit(&command, 2, b"hi", 1, 2, temp.path());
+    assert_eq!(cell["status"], "pass");
+    let on_grid = |value: f64| {
+        let scaled = value * 1000.0;
+        (scaled - scaled.round()).abs() < 1e-9
+    };
+    let first = cell["first_rep_ms"]
+        .as_f64()
+        .expect("the threaded cell records its cold run");
+    assert!(
+        on_grid(first),
+        "first_rep_ms {first} is not rounded to 3 decimals"
+    );
+    for sample in cell["samples_ms"].as_array().expect("samples are recorded") {
+        assert!(on_grid(sample.as_f64().expect("numeric sample")));
+    }
+    assert!(on_grid(
+        cell["median_ms"]
+            .as_f64()
+            .expect("the threaded cell records its median")
+    ));
 }
 
 #[cfg(unix)]

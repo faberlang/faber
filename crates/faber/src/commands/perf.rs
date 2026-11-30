@@ -2045,7 +2045,7 @@ fn run_corpus_perf(args: &PerfArgs, input: &Path, root: &Path) -> Result<(), Str
                         "status": "pass",
                         "samples_ms": rounded,
                         "median_ms": med,
-                        "first_rep_ms": first_rep_ms,
+                        "first_rep_ms": first_rep_ms.map(|s| (s * 1000.0).round() / 1000.0),
                     });
                     results
                         .entry(case.clone())
@@ -2310,7 +2310,7 @@ fn time_threaded_clif_jit(
                 "status": "pass",
                 "samples_ms": rounded,
                 "median_ms": med,
-                "first_rep_ms": first_rep_ms,
+                "first_rep_ms": first_rep_ms.map(|s| (s * 1000.0).round() / 1000.0),
             })
         }
         Err(reason) => serde_json::json!({ "status": "error", "reason": reason }),

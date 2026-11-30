@@ -4,9 +4,9 @@
 //! `Command::installs_embedded_library_fallback`); nothing pinned the dispatch
 //! call itself, so deleting `configure_library_home` in `commands/dispatch`
 //! left them green. These cases run the real binary and observe library-home
-//! selection through import resolution: each fixture imports a provider that
-//! exists only in its package's `[paths] library_home`, so a run that ignores
-//! the owning manifest refuses with PKG001 `unknown_library_module`.
+//! selection through import resolution: fixtures import providers found via the
+//! owning manifest's `[paths] library_home` or the `--library-home` CLI flag;
+//! ignoring the selected home refuses with PKG001 `unknown_library_module`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
