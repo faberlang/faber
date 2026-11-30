@@ -3,8 +3,9 @@
 //! The language checks some values at run time on every target: an implicit store whose value
 //! was not proven to fit its integer slot traps (ruling 18, option F), a failable conversion
 //! without a `⊥` default fails through the function's `⇥` channel, a failed check such as a
-//! non-positive range step panics, and an explicit `mori` with constant text aborts. A device
-//! cannot raise any of these where they happen, so each one
+//! non-positive range step panics, an explicit `mori` with constant text aborts, and a failed
+//! `assert` whose message is constant text or absent reports that message. A device cannot raise
+//! any of these where they happen, so each one
 //! becomes a fault-record site: the lane writes the site and leaves, and the host raises the
 //! site's outcome after the launch, withholding the kernel's outputs.
 //!
@@ -13,7 +14,8 @@
 //! `abi/reflection.rs` labels them with [`checked_site_text`], and each device emitter maps a
 //! statement back to its slot with the same scan. Proven stores, value-preserving widenings,
 //! conversions with a `⊥` default, policy cells and `d64` endpoints are not sites: they cannot
-//! fail, recover inline, or own another fault path. The scan reads one function and its type
+//! fail, recover inline, or own another fault path. An `assert` whose message is not constant
+//! text is not a site either: the lane cannot render it. The scan reads one function and its type
 //! table; it emits no diagnostics and allocates only the returned list.
 
 use radix_lexer::Interner;
@@ -35,6 +37,10 @@ pub enum CheckedSiteKind {
     /// A runtime panic or an explicit `mori` with constant text (for example a range step
     /// that is not positive, or a kernel body that stops with a fixed message). Fatal.
     Panic,
+    /// A failed `assert` whose message is constant text or absent (the shared default
+    /// text). Fatal, like the host backends' abort; a message the lane cannot render
+    /// (a computed text) leaves no site.
+    Assert,
 }
 
 /// One checked run-time site, located by its statement.
@@ -54,7 +60,9 @@ impl CheckedSite {
     pub fn fault_kind(self) -> MirFaultKind {
         match self.kind {
             CheckedSiteKind::Conversion => MirFaultKind::Recoverable,
-            CheckedSiteKind::StoreTrap | CheckedSiteKind::Panic => MirFaultKind::Fatal,
+            CheckedSiteKind::StoreTrap | CheckedSiteKind::Panic | CheckedSiteKind::Assert => {
+                MirFaultKind::Fatal
+            }
         }
     }
 }
@@ -86,6 +94,9 @@ pub fn checked_sites(function: &MirFunction, types: &TypeTable) -> Vec<CheckedSi
                 MirIntrinsic::Panic | MirIntrinsic::Abort => {
                     panic_text(&call.args).map(|_| CheckedSiteKind::Panic)
                 }
+                MirIntrinsic::Assert => assert_message(&call.args)
+                    .is_some()
+                    .then_some(CheckedSiteKind::Assert),
                 _ => None,
             };
             if let Some(kind) = kind {
@@ -152,6 +163,12 @@ pub fn checked_site_text(
             };
             interner.map_or_else(String::new, |interner| interner.resolve(text).to_owned())
         }
+        (MirIntrinsic::Assert, CheckedSiteKind::Assert) => match assert_message(&call.args) {
+            Some(Some(text)) => {
+                interner.map_or_else(String::new, |interner| interner.resolve(text).to_owned())
+            }
+            _ => radix_runtime_contract::trap::text::ASSERTION_FAILED.to_owned(),
+        },
         _ => "checked site kind does not match its statement".to_owned(),
     }
 }
@@ -209,6 +226,17 @@ fn float_type(ty: MirType, types: &TypeTable) -> bool {
 fn panic_text(args: &[MirOperand]) -> Option<radix_lexer::Symbol> {
     match args {
         [MirOperand::Constant(MirConstant::String(text))] => Some(*text),
+        _ => None,
+    }
+}
+
+/// The constant message of an assert call: `None` for the default text, `Some` for a
+/// constant-text message, and `None` overall for a message the lane cannot render (or a
+/// malformed arity the validator owns).
+fn assert_message(args: &[MirOperand]) -> Option<Option<radix_lexer::Symbol>> {
+    match args {
+        [_] => Some(None),
+        [_, MirOperand::Constant(MirConstant::String(text))] => Some(Some(*text)),
         _ => None,
     }
 }

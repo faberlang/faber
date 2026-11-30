@@ -121,6 +121,10 @@ mod kernel_get_set_test;
 #[path = "kernel_throw_test.rs"]
 mod kernel_throw_test;
 
+#[cfg(test)]
+#[path = "kernel_assert_test.rs"]
+mod kernel_assert_test;
+
 #[cfg(all(
     test,
     feature = "mir-sexp",
