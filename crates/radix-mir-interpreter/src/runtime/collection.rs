@@ -444,6 +444,11 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
     ) -> Result<Vec<Value>, RunnerError> {
         match self.eval_operand(operand, span)? {
             Value::Array(cell) => Ok(cell.borrow().clone()),
+            Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
+                span,
+                "packed complex list tensor construction is not implemented",
+                "runner_complex_list_tensor_construction_unsupported",
+            )),
             other => Err(RunnerError::internal(
                 span,
                 format!("tensor lista argument type mismatch: {other:?}"),

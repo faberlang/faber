@@ -409,3 +409,60 @@ fn complex_list_contains_refuses_by_name() {
         .unwrap()
     );
 }
+
+#[test]
+fn complex_list_tensor_input_refuses_by_name() {
+    let mut types = TypeTable::new();
+    let component = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let element = types.complex(component);
+    let list = types.array(element);
+    let context = MirValidationContext::new(&types);
+    let mut program = MirProgram::new();
+    program.functions.push(MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![],
+        return_ty: MirType::semantic(list),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    });
+    let interner = Interner::new();
+    let mut host = crate::host::BufferHost::default();
+    let mut runner = crate::Runner::new(&program, &context, &types, &interner, &mut host);
+    runner.push_frame(MirFunctionId(0), MirBlockId(0));
+    let packed = crate::dense::ComplexListCell::from_values(
+        radix_types::FloatFormat::F32,
+        vec![Value::Complex(1.0, 2.0)],
+    )
+    .unwrap();
+    let frame = runner.frames.last_mut().unwrap();
+    frame.values.insert(
+        MirValueId(0),
+        Value::ComplexList(Rc::new(RefCell::new(packed))),
+    );
+    frame.values.insert(
+        MirValueId(1),
+        Value::Array(Rc::new(RefCell::new(vec![Value::Int(3)]))),
+    );
+    let error = runner
+        .array_arg(&MirOperand::Value(MirValueId(0)), Span::default())
+        .unwrap_err();
+    assert_eq!(error.code, "runner_internal");
+    assert_eq!(
+        error.issue,
+        "runner_complex_list_tensor_construction_unsupported"
+    );
+    assert_eq!(
+        runner
+            .array_arg(&MirOperand::Value(MirValueId(1)), Span::default())
+            .unwrap(),
+        vec![Value::Int(3)]
+    );
+}
