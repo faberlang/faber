@@ -128,6 +128,21 @@ fn accepted_tensor_borrow_rows_build_and_run_as_c_programs() {
     }
 }
 
+/// The range-led lockstep reduction rows are bound to this target: their
+/// joined heads have no MIR lowering, so the C walk is the one that folds
+/// them, and each row must print its own declared stdout here.
+#[test]
+fn range_lockstep_reduction_rows_print_the_corpus_declared_stdout_on_c() {
+    for case in ["range-lockstep-folds", "range-lockstep-implied"] {
+        let (source, oracle) = row_source_and_oracle("reduction", case);
+        assert_eq!(
+            run_c_code(&program(&format!("reduction/{case}"), &source)),
+            oracle,
+            "reduction/{case} must print its declared stdout"
+        );
+    }
+}
+
 #[test]
 fn the_kernel_write_row_keeps_the_grid_plan_refusal_on_c() {
     assert_eq!(
