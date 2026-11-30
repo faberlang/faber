@@ -199,3 +199,67 @@ main {
     );
     assert_eq!(host.stdout_lines, vec!["true", "true"]);
 }
+
+// Snapshot of corpus/simulations/h264-encoder/src, kept independent of the
+// simulation's migration so imported conversation execution remains covered.
+fn create_h264_workspace() -> (tempfile::TempDir, PathBuf) {
+    let (workspace, package) = create_worker_workspace(
+        r#"+++ toml
+locale = "en"
+
++++ faber
+import from "§worker/clipgen"
+import from "§worker/encode"
+import from "§worker/serial"
+
+main {
+    for from [16, 32] let side {
+        let list<b8> clip ← clipgen.make_clip(side, side, 2, 20261030)
+        let serial.SerialEncoded sequential ← serial.encode_serial_frames(clip, side, side, 2, 28)
+        print sequential.stream.length() ≻ 0
+        print sequential.reconstruction.length() ≡ side * side * 3
+
+        for from [1, 4] let workers {
+            let encode.Encoded concurrent ← encode.encode_frames(clip, side, side, 2, 28, workers, false)
+            print concurrent.stream ≡ sequential.stream
+            print concurrent.reconstruction ≡ sequential.reconstruction
+        }
+    }
+}
+"#,
+    );
+    let template = workspace.path().join("common/worker");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/h264-encoder");
+    for name in [
+        "bits",
+        "cavlc",
+        "clipgen",
+        "encode",
+        "inter",
+        "intra",
+        "serial",
+        "transform",
+    ] {
+        let file = format!("{name}.fab");
+        fs::copy(fixture.join(&file), template.join(&file)).expect("copy H.264 fixture module");
+    }
+    (workspace, package)
+}
+
+#[test]
+fn package_mir_runner_h264_native_conversation_byte_identically_to_serial() {
+    let (_workspace, package) = create_h264_workspace();
+    let mut host = BufferHost::default();
+    let result = run_mir_for_faber(&Config::default(), &package, &mut host);
+    assert!(
+        result.is_ok(),
+        "expected imported H.264 encoder to run, got {:?}",
+        result
+            .err()
+            .unwrap_or_default()
+            .iter()
+            .map(|diag| (diag.code, diag.issue()))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(host.stdout_lines, vec!["true"; 12]);
+}
