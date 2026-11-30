@@ -1181,6 +1181,40 @@ fn staged_indexed_gather_does_not_change_method_lookup() {
 }
 
 #[test]
+fn staged_indexed_scatter_does_not_change_method_lookup() {
+    let row = super::INDEXED_SCATTER_ROW;
+    assert_eq!(row.receiver, IntrinsicReceiver::Tensor);
+    assert_eq!(row.arg_count, 3);
+    assert_eq!(row.axis_arg, Some(0));
+    assert_eq!(
+        row.params,
+        &[
+            IntrinsicParamKind::NumerusIndex,
+            IntrinsicParamKind::TensorIntegerIds,
+            IntrinsicParamKind::TensorPeer,
+        ]
+    );
+    assert_eq!(row.return_kind, IntrinsicReturnKind::SameAsReceiver);
+    assert_eq!(
+        row.generic,
+        &[CatalogGenericParam::via_words(
+            "policy",
+            "overwrite",
+            &["sum", "product", "max", "min"]
+        )]
+    );
+    for word in ["sum", "product", "max", "min"] {
+        assert!(row.admits_via_word(word));
+    }
+    assert!(!row.admits_via_word("overwrite"));
+    assert!(!row.admits_via_word("mean"));
+    for arity in 0..=4 {
+        assert!(lookup_method(IntrinsicReceiver::Tensor, "scatter", arity).is_none());
+    }
+    assert!(lookup_method(IntrinsicReceiver::Lista, "scatter", 3).is_none());
+}
+
+#[test]
 fn canonical_method_ids_cover_catalog_and_round_trip() {
     for key in INTRINSICS
         .iter()

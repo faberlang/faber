@@ -812,6 +812,31 @@ pub const INDEXED_GATHER_ROW: MethodIntrinsic = MethodIntrinsic {
     )
 };
 
+/// Staged static-axis scatter signature. It is not in method lookup until
+/// semantic checking and AIR construction are connected; overwrite is the
+/// implicit default, not an explicit policy word.
+pub const INDEXED_SCATTER_ROW: MethodIntrinsic = MethodIntrinsic {
+    generic: &[CatalogGenericParam::via_words(
+        "policy",
+        "overwrite",
+        &["sum", "product", "max", "min"],
+    )],
+    valid_via_words: &["sum", "product", "max", "min"],
+    axis_arg: Some(0),
+    ..intrinsic!(
+        Tensor,
+        "scatter",
+        3,
+        &[
+            IntrinsicParamKind::NumerusIndex,
+            IntrinsicParamKind::TensorIntegerIds,
+            IntrinsicParamKind::TensorPeer,
+        ],
+        SameAsReceiver,
+        CodegenOnly
+    )
+};
+
 const ATTENTION_UNCACHED: MethodIntrinsic = MethodIntrinsic {
     receiver: IntrinsicReceiver::Tensor,
     faber_name: "attention",
