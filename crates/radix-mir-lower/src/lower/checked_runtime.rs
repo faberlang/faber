@@ -697,6 +697,78 @@ impl FunctionBuilder<'_> {
         Some(id)
     }
 
+    /// Cache a failable byte-view helper that returns the bare `ByteView` result.
+    ///
+    /// The runtime view carrier performs the single overflow-safe bounds check and returns null
+    /// on a negative offset or a window past the source's end; the backend maps that null to this
+    /// helper's alternate exit. The static size lives in `return_ty`, not in an operand.
+    pub(super) fn push_byte_view_helper(
+        &mut self,
+        param_tys: &[MirType; 2],
+        return_ty: MirType,
+        error_ty: MirType,
+        span: Span,
+    ) -> MirFunctionId {
+        let key = SyntheticHelperKey::ByteView { params: *param_tys, return_ty, error_ty };
+        if let Some(&id) = self.synthetics.helpers.get(&key) {
+            return id;
+        }
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
+        )]
+        let id = MirFunctionId(self.signature.parent_function_id.0 + 1 + self.synthetics.functions.len() as u32);
+        let mut nested = FunctionBuilder::for_function(
+            self.types,
+            Some(error_ty),
+            Self::clone_context(&self.context),
+            id,
+            self.device.role,
+            None,
+        );
+        let mut locals = Vec::with_capacity(param_tys.len());
+        for (index, &ty) in param_tys.iter().enumerate() {
+            let mode = if index == 0 {
+                MirParamMode::Ref
+            } else {
+                MirParamMode::Owned
+            };
+            let local = nested.next_local_id();
+            nested
+                .storage
+                .params
+                .push(MirParam { local, name: None, ty, mode, span });
+            nested
+                .storage
+                .locals
+                .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span });
+            locals.push(local);
+        }
+        let entry = nested.fresh_block(span);
+        nested.switch_to(entry);
+        let view = nested.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::ByteView),
+            vec![
+                MirOperand::Place(MirPlace::local(locals[0])),
+                MirOperand::Place(MirPlace::local(locals[1])),
+            ],
+            return_ty,
+            span,
+        );
+        nested.terminate_current(MirTerminatorKind::Return(Some(view)), span);
+        Self::finish_synthetic_function(
+            &mut self.errors,
+            &mut self.synthetics.functions,
+            id,
+            nested,
+            return_ty,
+            error_ty,
+            span,
+        );
+        self.synthetics.helpers.insert(key, id);
+        id
+    }
+
     /// Cache a strict slice/prefix helper while preserving the bare intrinsic's trimming behavior.
     ///
     /// `Slice` requires receiver/start/end types and checks `0 <= start <= end <= len`; `Take`,

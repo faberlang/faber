@@ -1165,6 +1165,7 @@ impl FunctionLower<'_, '_> {
             | Rep::Ins
             | Rep::Bits(_)
             | Rep::List
+            | Rep::ByteView
             | Rep::Record
             | Rep::Opt
             | Rep::Map

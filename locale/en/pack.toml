@@ -7549,4 +7549,4 @@ help = "this target does not emit reduction binder conversions yet"
 
 [diagnostics.SEM011.issues.slice_view_target_unsupported]
 message = "byte slice views are not implemented for this target"
-help = "use the Rust target for byte slice views"
+help = "use a target with byte slice view support: Rust or CLIF"

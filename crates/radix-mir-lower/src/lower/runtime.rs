@@ -209,6 +209,15 @@ pub(super) enum SyntheticHelperKey {
         /// Error payload type (`textus`).
         error_ty: MirType,
     },
+    /// Byte view whose bounds check runs inside the runtime view call.
+    ByteView {
+        /// Receiver, then offset type in ABI order.
+        params: [MirType; 2],
+        /// Read-only sized view returned on success.
+        return_ty: MirType,
+        /// Alternate-exit payload type.
+        error_ty: MirType,
+    },
     /// Slice/prefix whose bounds are checked before a trimming runtime op.
     CheckedTrim {
         /// `Slice` or `Take`.
@@ -634,6 +643,15 @@ impl FunctionBuilder<'_> {
                 && matches!(args[1].expr.kind, HirExpressionKind::Clausura(..))
             {
                 return self.lower_regex_replace_closure(receiver, &args[0].expr, &args[1].expr, expr);
+            }
+        }
+
+        if let Some(receiver_ty) = receiver.ty {
+            let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
+            if let Some(entry) = radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
+                && matches!(entry.mir_kind, radix_intrinsics::IntrinsicMirKind::ByteSliceView)
+            {
+                return self.lower_byte_view_method(receiver, args, expr);
             }
         }
 
@@ -1284,6 +1302,34 @@ impl FunctionBuilder<'_> {
     /// The vacua `crea` constructor is special-cased; ledgers reuse map rows. Missing receiver
     /// types diagnose; missing interner/registry/op mappings return `None` for the caller to
     /// reject.
+    /// Lower `list<b8>.slice<size N>(off)` through a failable view helper.
+    ///
+    /// The helper calls the bare `ByteView` operation, whose runtime carrier performs the one
+    /// overflow-safe bounds check and returns null on failure; the backend turns that null into
+    /// the helper's alternate exit. The static size stays in the result type.
+    fn lower_byte_view_method(
+        &mut self,
+        receiver: &HirExpression,
+        args: &[HirCallArg],
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let receiver_ty = self.checked_tensor_receiver_ty(receiver)?;
+        let offset_ty = self.expr_ty(&args.first()?.expr)?;
+        let result_ty = self.expr_ty(expr)?;
+        let lowered_receiver = self.lower_expr_value(receiver)?;
+        let lowered_offset = self.lower_expr_value(&args[0].expr)?;
+        let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+        let helper = self.push_byte_view_helper(&[receiver_ty, offset_ty], result_ty, textus, expr.span);
+        Some(self.lower_failable_call(
+            MirCallee::Function(helper),
+            vec![lowered_receiver, lowered_offset],
+            result_ty,
+            textus,
+            None,
+            expr.span,
+        ))
+    }
+
     fn collection_method_op(
         &mut self,
         receiver: &HirExpression,

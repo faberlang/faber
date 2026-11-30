@@ -381,3 +381,42 @@ fn saturating_word_numeric_methods_lower_to_valid_carrier_mir() {
         );
     }
 }
+
+/// `list<b8>.slice<size N>(off)` lowers to a `TryCall` whose helper calls the
+/// failable `ByteView` operation with the receiver and offset operands.
+#[test]
+fn byte_view_statement_lowers_through_a_try_call_to_the_byte_view_op() {
+    let case = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    let list<b8> raw ← |00 01 02 03|\n    let ref list<b8, size 2> view ← raw.slice<size 2>(1)\n    print view[1] ↦ u8\n}\n";
+    let lowered = lower_case(case);
+    let helper = lowered
+        .program
+        .functions
+        .iter()
+        .find(|function| {
+            function.blocks.iter().any(|block| {
+                block.statements.iter().any(|statement| {
+                    matches!(
+                        &statement.kind,
+                        MirStatementKind::RuntimeCall {
+                            call: MirRuntimeCall { intrinsic: MirIntrinsic::Collection(MirCollectionOp::ByteView), .. },
+                            ..
+                        }
+                    )
+                })
+            })
+        })
+        .expect("a lowered helper calls the ByteView operation");
+    assert!(
+        lowered
+            .program
+            .functions
+            .iter()
+            .any(|function| function.blocks.iter().any(|block| {
+                matches!(
+                    &block.terminator.kind,
+                    MirTerminatorKind::TryCall { callee: MirCallee::Function(id), .. } if *id == helper.id
+                )
+            })),
+        "the ByteView helper is not reached through a TryCall edge"
+    );
+}

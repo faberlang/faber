@@ -130,9 +130,9 @@ fn a_byte_view_decodes_as_an_endian_scalar_and_tensor_source() {
 }
 
 #[test]
-fn byte_slice_view_is_refused_on_clif_but_copy_slice_is_not() {
-    let config = || {
-        let mut config = crate::PassConfig::for_target(radix_target::Target::MirClif);
+fn byte_slice_view_is_admitted_on_clif_and_refused_on_wasm_and_interpreter() {
+    let config = |target| {
+        let mut config = crate::PassConfig::for_target(target);
         config.locale_pack = Some(
             crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
                 "en",
@@ -141,15 +141,28 @@ fn byte_slice_view_is_refused_on_clif_but_copy_slice_is_not() {
         );
         config
     };
-    let result = analyze_source_with_config(VIEW, config());
+    let result = analyze_source_with_config(VIEW, config(radix_target::Target::MirClif));
     assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| issue(d) == Some("slice_view_target_unsupported"))
+        !result.diagnostics.iter().any(|d| d.is_error()),
+        "{:?}",
+        result.diagnostics
     );
+    for target in [
+        radix_target::Target::MirWasm,
+        radix_target::Target::MirStepper,
+    ] {
+        let result = analyze_source_with_config(VIEW, config(target));
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| issue(d) == Some("slice_view_target_unsupported")),
+            "{target:?}: {:?}",
+            result.diagnostics
+        );
+    }
     let copy = "main {\n    let list<b8> raw ← |00 01 02 03|\n    let list<b8> window ← raw.slice(1, 3) ⊥ |00|\n    print window[0]\n}\n";
-    let result = analyze_source_with_config(copy, config());
+    let result = analyze_source_with_config(copy, config(radix_target::Target::MirClif));
     assert!(
         !result.diagnostics.iter().any(|d| d.is_error()),
         "{:?}",

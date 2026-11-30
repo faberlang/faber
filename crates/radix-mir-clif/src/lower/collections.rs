@@ -192,6 +192,12 @@ impl FunctionLower<'_, '_> {
             (MirCollectionOp::Index, Rep::List) => {
                 self.collection_index_list(destination, args, handle)
             }
+            (MirCollectionOp::Index, Rep::ByteView) => {
+                self.collection_index_byte_view(destination, args, handle)
+            }
+            (MirCollectionOp::ByteView, Rep::List) => {
+                self.collection_byte_view(destination, args, handle)
+            }
             (MirCollectionOp::Append, Rep::List) => {
                 self.collection_append_list(args, receiver, handle)
             }

@@ -6,6 +6,7 @@ use crate::lower::{ProgramInput, Rep, lower_program};
 use crate::{StructMeta, emit_program};
 use radix_lexer::{Interner, Span};
 use radix_mir::*;
+use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{BitsWidth, IndexExpr, IntPolicy, NumericWidth, Primitive, Type, TypeTable};
 
 #[test]
@@ -1444,6 +1445,103 @@ fn stepped_list_window_lowers_through_checked_list_range() {
     };
     let object = lower_program(&input).expect("stepped list window lowers");
     assert!(names(&object, crate::abi::LIST_RANGE.name));
+}
+
+#[test]
+fn byte_view_lowers_to_a_checked_byte_view_without_a_list_copy() {
+    let mut types = TypeTable::new();
+    let byte = types.bits(BitsWidth::B8);
+    let raw = MirType::semantic(types.array(byte));
+    let size = types.intern_index(IndexExpr::Literal(2));
+    let bounded = types.bounded_array(byte, size);
+    let view =
+        MirType::semantic(types.reference(radix_types::SemanticMutability::Immutable, bounded));
+    let byte = MirType::semantic(byte);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let text = ty(&types, Primitive::Textus);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![
+            local(0, raw),
+            local(1, view),
+            local(2, byte),
+            local(3, byte),
+        ],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::ByteView),
+                        args: vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            MirOperand::Constant(MirConstant::Int(1)),
+                        ],
+                        return_ty: view,
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(2))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Index),
+                        args: vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                            MirOperand::Constant(MirConstant::Int(1)),
+                        ],
+                        return_ty: byte,
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(3))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Index),
+                        args: vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                            MirOperand::Constant(MirConstant::Int(2)),
+                        ],
+                        return_ty: byte,
+                    },
+                },
+                span: sample_span(),
+            },
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: Some(text),
+        is_async: false,
+        is_generator: false,
+    });
+    let interner = Interner::new();
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let object = lower_program(&input).expect("byte view lowers");
+    assert!(names(&object, crate::abi::BYTE_VIEW.name));
+    assert!(names(&object, crate::abi::BYTE_VIEW_GET.name));
+    assert!(
+        names(&object, crate::abi::TRAP.name),
+        "an index past the view's static length must trap before the helper reads the source"
+    );
+    assert!(
+        names(&object, trap_text::LIST_INDEX_OUT_OF_BOUNDS),
+        "the view-length check must carry the list index trap text"
+    );
+    assert!(!names(&object, crate::abi::LIST_RANGE.name));
+    assert!(!names(&object, crate::abi::LIST_SLICE.name));
 }
 
 #[test]

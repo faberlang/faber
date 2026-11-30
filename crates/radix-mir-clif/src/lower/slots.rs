@@ -127,6 +127,7 @@ impl FunctionLower<'_, '_> {
             | Rep::Complex
             | Rep::Pages
             | Rep::List
+            | Rep::ByteView
             | Rep::Record
             | Rep::Opt
             | Rep::Map
@@ -709,6 +710,7 @@ impl FunctionLower<'_, '_> {
             Rep::Pages => abi::TAG_PAGES,
             Rep::Complex => abi::TAG_COMPLEX,
             Rep::List | Rep::Func | Rep::Tuple => abi::TAG_LIST,
+            Rep::ByteView => return Err(Decline::new("byte view list element")),
             Rep::Record => abi::TAG_STRUCT,
             Rep::Opt => abi::TAG_OPT,
             Rep::Map | Rep::Set => abi::TAG_MAP,

@@ -2,8 +2,8 @@
 
 use crate::abi;
 use crate::lower::{
-    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirCollectionOp, MirOperand, MirPlace,
-    NumericWidth, Primitive, Rep, Type, Value, rep_of, resolve, trap_text, types,
+    BitsWidth, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirCollectionOp, MirOperand,
+    MirPlace, NumericWidth, Primitive, Rep, Type, Value, rep_of, resolve, trap_text, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -109,6 +109,81 @@ impl FunctionLower<'_, '_> {
             (Some(self.element_value(bits, element_rep)), element_rep)
         };
         self.finish_collection(Some(destination), result)
+    }
+
+    /// Create a checked byte view; null on bad bounds becomes the alternate exit.
+    ///
+    /// The static size comes from the destination's `ref list<b8, size N>` type, so no operand
+    /// carries it and the runtime performs the one overflow-safe window check.
+    pub(super) fn collection_byte_view(
+        &mut self,
+        destination: Option<&MirPlace>,
+        args: &[MirOperand],
+        handle: Value,
+    ) -> Lowered<()> {
+        let [_, offset] = args else {
+            return Err(Decline::new("byte view arity"));
+        };
+        let (offset, offset_rep) = self.scalar(offset)?;
+        if offset_rep != Rep::Int {
+            return Err(Decline::new("byte view offset representation"));
+        }
+        let Some(destination) = destination else {
+            return Err(Decline::new("byte view without destination"));
+        };
+        let size = super::super::byte_view_size(
+            self.state.input.types,
+            self.place_type(destination)?.semantic_id(),
+        )
+        .ok_or_else(|| Decline::new("byte view static size"))?;
+        let size = i64::try_from(size).map_err(|_| Decline::new("byte view static size"))?;
+        let size = self.builder.ins().iconst(types::I64, size);
+        let view = self
+            .call_runtime(&abi::BYTE_VIEW, &[handle, offset, size])?
+            .ok_or_else(|| Decline::new("byte view result"))?;
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let failed = self.builder.ins().icmp(IntCC::Equal, view, zero);
+        self.raise(
+            failed,
+            crate::lower::convert::Failure::Static(trap_text::LIST_WINDOW_OUT_OF_BOUNDS),
+        )?;
+        self.finish_collection(Some(destination), (Some(view), Rep::ByteView))
+    }
+
+    /// Read one byte through a checked view's static window.
+    pub(super) fn collection_index_byte_view(
+        &mut self,
+        destination: Option<&MirPlace>,
+        args: &[MirOperand],
+        handle: Value,
+    ) -> Lowered<()> {
+        let [_, index] = args else {
+            return Err(Decline::new("byte view index arity"));
+        };
+        let (index_val, index_rep) = self.scalar(index)?;
+        if index_rep != Rep::Int {
+            return Err(Decline::new("byte view index representation"));
+        }
+        let index = self.integer_index_for_operand(index, index_val, index_rep)?;
+        let size = super::super::byte_view_size(
+            self.state.input.types,
+            self.operand_type(&args[0])?.semantic_id(),
+        )
+        .ok_or_else(|| Decline::new("byte view static size"))?;
+        let size = i64::try_from(size).map_err(|_| Decline::new("byte view static size"))?;
+        let limit = self.builder.ins().iconst(types::I64, size);
+        let outside = self
+            .builder
+            .ins()
+            .icmp(IntCC::SignedGreaterThanOrEqual, index, limit);
+        self.trap_if(outside, trap_text::LIST_INDEX_OUT_OF_BOUNDS)?;
+        let Some(destination) = destination else {
+            return Err(Decline::new("byte view index without destination"));
+        };
+        let bits = self
+            .call_runtime(&abi::BYTE_VIEW_GET, &[handle, index])?
+            .ok_or_else(|| Decline::new("byte view get result"))?;
+        self.finish_collection(Some(destination), (Some(bits), Rep::Bits(BitsWidth::B8)))
     }
 
     /// Guard literal capacity before any append-like operation; computed capacities decline.

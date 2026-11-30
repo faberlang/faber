@@ -219,6 +219,9 @@ pub(crate) enum Rep {
     Complex,
     /// Tagged list; whole-vector and whole-matrix stores copy this carrier.
     List,
+    /// Arena-backed checked byte-view descriptor for `ref list<b8, size N>`; the static
+    /// length stays in the type, so the carrier is one word.
+    ByteView,
     /// Record/environment handle.
     Record,
     /// Runtime map/ledger handle with tagged keys and values.
@@ -272,6 +275,7 @@ impl Rep {
             | Self::Pages
             | Self::Complex
             | Self::List
+            | Self::ByteView
             | Self::Record
             | Self::Opt
             | Self::Map
@@ -281,6 +285,43 @@ impl Rep {
             | Self::Tensor => Some(types::I64),
             Self::Unit => None,
         }
+    }
+}
+
+/// Identify a read-only sized byte view (`ref list<b8, size N>`).
+///
+/// The bounded byte array in the reference wrapper is the view's declared window; its
+/// capacity is the static `N` the carrier does not repeat at run time.
+fn is_byte_view_ref(table: &TypeTable, id: TypeId) -> bool {
+    let Type::Ref(SemanticMutability::Immutable, inner) = resolve(table, id) else {
+        return false;
+    };
+    match resolve(table, *inner) {
+        Type::BoundedOcteti { .. } => true,
+        Type::BoundedArray { element, .. } => {
+            matches!(resolve(table, *element), Type::Bits(BitsWidth::B8))
+        }
+        _ => false,
+    }
+}
+
+/// Static byte-view length from a read-only `ref list<b8, size N>` type.
+fn byte_view_size(table: &TypeTable, id: TypeId) -> Option<u64> {
+    let Type::Ref(SemanticMutability::Immutable, inner) = resolve(table, id) else {
+        return None;
+    };
+    let capacity = match resolve(table, *inner) {
+        Type::BoundedOcteti { capacity } => *capacity,
+        Type::BoundedArray { element, capacity }
+            if matches!(resolve(table, *element), Type::Bits(BitsWidth::B8)) =>
+        {
+            *capacity
+        }
+        _ => return None,
+    };
+    match table.get_index(capacity) {
+        radix_types::IndexExpr::Literal(size) => u64::try_from(*size).ok(),
+        _ => None,
     }
 }
 
@@ -421,7 +462,13 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             }
         }
         // Async calls complete eagerly; promises and read-only borrows carry their payload.
-        Type::Promissum(inner) | Type::Ref(_, inner) => rep_of(table, MirType::semantic(*inner)),
+        Type::Promissum(inner) => rep_of(table, MirType::semantic(*inner)),
+        Type::Ref(SemanticMutability::Immutable, _)
+            if is_byte_view_ref(table, ty.semantic_id()) =>
+        {
+            Ok(Rep::ByteView)
+        }
+        Type::Ref(_, inner) => rep_of(table, MirType::semantic(*inner)),
         Type::Primitive(
             Primitive::Nihil | Primitive::Ignotum | Primitive::Json | Primitive::Valor,
         ) => Ok(Rep::Opt),

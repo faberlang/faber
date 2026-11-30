@@ -1173,7 +1173,12 @@ fn check_byte_slice_view(
     }
     // The receiver and size refusals above are language rules and hold on every
     // target; only a well-formed view is refused for its lowering.
-    if checker.config.check_backend && checker.config.target != radix_target::Target::HirRust {
+    if checker.config.check_backend
+        && !matches!(
+            checker.config.target,
+            radix_target::Target::HirRust | radix_target::Target::MirClif
+        )
+    {
         checker.typecheck_call_arg_exprs(args);
         checker.invalid_operand_types("slice_view_target_unsupported", span);
         return checker.error_type;

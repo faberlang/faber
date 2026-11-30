@@ -143,6 +143,12 @@ impl FunctionLower<'_, '_> {
                     "function value as text"
                 ));
             }
+            Rep::ByteView => {
+                return Err(crate::lower::decline_not_yet!(
+                    "byte_view_as_text",
+                    "byte view as text"
+                ));
+            }
             Rep::Tuple => {
                 return Err(crate::lower::decline_not_yet!(
                     "tuple_as_text",
@@ -640,6 +646,12 @@ impl FunctionLower<'_, '_> {
                 return Err(crate::lower::decline_not_yet!(
                     "function_value_print",
                     "function value print"
+                ));
+            }
+            Rep::ByteView => {
+                return Err(crate::lower::decline_not_yet!(
+                    "byte_view_print",
+                    "byte view print"
                 ));
             }
             Rep::Unit => return Err(crate::lower::decline_not_yet!("unit_print", "unit print")),

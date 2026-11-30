@@ -6966,4 +6966,4 @@ help = "conversio ligaminis reductionis in hoc scopo nondum emittitur"
 
 [diagnostics.SEM011.issues.slice_view_target_unsupported]
 message = "visus sectionis octetorum in hoc scopo nondum sustinentur"
-help = "utere scopo Rust ad visus sectionis octetorum"
+help = "utere scopo cum visibus sectionis octetorum: Rust vel CLIF"
