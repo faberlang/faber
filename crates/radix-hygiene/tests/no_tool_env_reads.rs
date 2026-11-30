@@ -94,6 +94,54 @@ fn member_source_roots(workspace: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
+fn scan_uses_the_current_checkout_after_relocation() {
+    use std::fs;
+    use std::process::Command;
+
+    let root = std::env::temp_dir().join(format!("radix-env-scan-{}", std::process::id()));
+    let member = root.join("crates/radix-hygiene");
+    fs::create_dir_all(member.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/radix-hygiene\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        member.join("Cargo.toml"),
+        "[package]\nname = \"radix-hygiene\"\n",
+    )
+    .unwrap();
+    let source = member.join("src/lib.rs");
+    fs::write(&source, "pub fn clean() {}\n").unwrap();
+    let run = || {
+        Command::new(std::env::current_exe().unwrap())
+            .current_dir(&member)
+            .args([
+                "--exact",
+                "no_faber_or_radix_environment_reads_outside_the_test_harness",
+            ])
+            .output()
+            .unwrap()
+    };
+    assert!(
+        run().status.success(),
+        "clean relocated checkout should pass"
+    );
+    fs::write(
+        &source,
+        "fn bad() { std::env::var(\"FABER_FORBIDDEN\"); }\n",
+    )
+    .unwrap();
+    let output = run();
+    fs::remove_dir_all(root).unwrap();
+    assert!(
+        !output.status.success(),
+        "relocated checkout must be scanned"
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("FABER_FORBIDDEN"));
+}
+
+#[test]
 fn workspace_is_the_current_checkout() {
     let root = workspace();
     assert!(root.join("Cargo.toml").is_file());

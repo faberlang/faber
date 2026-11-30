@@ -6974,3 +6974,34 @@ fn aliased_b8_generic_word_and_page_endian_conversions_keep_matching_return_type
         assert!(checked > 0, "{case}: no aliased b8 endian conversion reached MIR");
     }
 }
+
+#[test]
+fn dynamic_ranged_gather_corpus_lowers_to_mir() {
+    let case = include_str!("../../../../corpus/behavior/dynamic-ranged-tensor-gather/main.fab");
+    let source = case
+        .split("+++ faber\n")
+        .nth(1)
+        .unwrap()
+        .split("+++ text stdout")
+        .next()
+        .unwrap();
+    let session = Session::new(Config::default().with_target(Target::MirClif));
+    let unit = crate::driver::analyze_source(&session, "gather.fab", source, AnalyzeRequest::default())
+        .expect("analysis succeeds");
+    lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("gather lowers to MIR");
+}
+
+#[test]
+fn dynamic_trapping_gather_corpus_cli_analyzes() {
+    let case = include_str!("../../../../corpus/behavior/dynamic-trapping-tensor-gather/main.fab");
+    let source = case
+        .split("+++ faber\n")
+        .nth(1)
+        .unwrap()
+        .split("+++ text stdout")
+        .next()
+        .unwrap();
+    let session = Session::new(Config::default().with_target(Target::HirRust));
+    crate::driver::analyze_source(&session, "gather.fab", source, AnalyzeRequest::default())
+        .expect("trapping gather CLI analyzes");
+}
