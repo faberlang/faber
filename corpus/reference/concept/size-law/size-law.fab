@@ -4,7 +4,7 @@ kind = "concept"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "generic_params", "size_param_list", "size_param", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "incipit_stmt", "fixum_decl", "redde_stmt", "call_expr", "call_suffix", "call_type_args", "call_type_arg", "argument_list", "argument", "member_suffix", "expression", "literal", "array_literal", "assignment", "place", "itera_stmt", "apud_clause", "nota_stmt", "spelled_lift"]
 category = "tensor"
 canonical = false
-summary = "A size is the exact naturals: an int lifts into one at a spelled, checked store, and a size reads back as an int."
+summary = "A size is the exact naturals: an int lifts into one at a spelled, checked store, and a size reads back as an int; Go refuses a creator whose size names no tensor parameter axis can supply."
 syntax = "let size N ← n"
 related = ["tensor", "size", "generic", "magnitudo"]
 locale = "en"
@@ -24,6 +24,8 @@ locale = "en"
 #   • a size name sits in an extent position: `tf32[ROWS, N]`
 #   • a creator takes its extents as size parameters and the call lifts them
 #     with literals: `make<size 2, size 3>()`
+#   • Go has no tensor parameter axis to bind `H` or `W` in `make`, so it
+#     refuses that body with go_size_value_unbound; the other targets run it
 #
 # See also: tensor, size, generic, magnitudo
 # =============================================================================

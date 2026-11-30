@@ -1,0 +1,47 @@
++++ toml
+term = "go size value unbound"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "generic_params", "size_param_list", "size_param", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "incipit_stmt", "fixum_decl", "redde_stmt", "call_expr", "call_suffix", "call_type_args", "call_type_arg", "argument_list", "argument", "member_suffix", "expression", "literal", "array_literal", "assignment", "place", "itera_stmt", "apud_clause", "nota_stmt", "spelled_lift"]
+category = "tensor"
+canonical = false
+summary = "Go refuses a size parameter read as a value when no tensor parameter axis can bind it, as in an explicit-only creator."
+syntax = "fn make<size H, size W>() → tf32[H, W]"
+related = ["tensor", "size", "generic", "magnitudo"]
+locale = "en"
+diagnostics = ["CODEGEN001:go_size_value_unbound"]
+
+[build]
+target = "go"
+
++++ faber
+# Go-only companion to reference/concept/size-law: the same program runs on
+# the other targets, while Go has no tensor parameter axis to bind `H` or `W`
+# in `make` and refuses that body by name.
+
+fn runtime_extent(int value) → int {
+    return value
+}
+
+fn make<size H, size W>() → tf32[H, W] {
+    mut tf32[H, W] out ← tf32[H, W] {}
+    out[[0, 0]] ← 7.5
+    return out
+}
+
+main {
+    mut int n ← runtime_extent(3)
+    let size N ← n
+    n ← n + 10
+    print N
+    print n
+    print N + 1
+    const size ROWS = 2
+    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let tf32[size ROWS, size N] grid ← flat ↦ tensor<f32, [size ROWS, size N]>
+    print grid.shape().get(0)
+    print grid.shape().get(1)
+    let tf32[2, 3] made ← make<size 2, size 3>()
+    print made.shape().get(0)
+    print made.shape().get(1)
+    print made.flatten()
+}

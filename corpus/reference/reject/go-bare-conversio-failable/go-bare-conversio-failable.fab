@@ -1,0 +1,36 @@
++++ toml
+term = "go bare conversio in failable context"
+kind = "reject"
+grammar = ["fab_file", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "redde_stmt", "et_expr", "comparison", "conversio_expr", "additive_expr", "incipit_stmt", "fac_stmt", "cape_clause", "nota_stmt", "call_expr", "literal"]
+category = "conversion"
+canonical = false
+summary = "Go refuses a bare scalar conversio on a short-circuit right side, where it cannot hoist the conversion without changing evaluation."
+syntax = "gate and (((top + 1.0) ↦ d64) ≻ top)"
+related = ["d64", "↦", "⇥", "and"]
+locale = "en"
+diagnostics = ["CODEGEN001:go_bare_conversio_in_failable_context"]
+
+[build]
+target = "go"
+
++++ faber
+# Go-only companion to reference/conversio/d64-short-circuit-conversion:
+# the same program runs on the other targets, while Go refuses the unhoisted
+# conditional conversion and this case pins that refusal by name.
+
+fn checked(bool gate, d64 top) → bool ⇥ string {
+    return gate and ((top + 1.0) ↦ d64) ≻ top
+}
+
+main {
+    let d64 top ← 92233720368.54775807
+
+    do {
+        print checked(false, top)
+        print checked(true, top)
+        print "unreachable"
+    }
+    catch err {
+        print "caught"
+    }
+}
