@@ -4,6 +4,15 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Cargo runs integration tests from the package directory, so resolve the
+/// workspace at runtime: a shared target directory can reuse a test binary
+/// built in a removed checkout, whose baked-in manifest directory is gone.
+fn workspace_root() -> PathBuf {
+    std::env::current_dir()
+        .expect("current package directory")
+        .join("../..")
+}
+
 fn pack_words(pack: &str) -> HashSet<String> {
     let mut words = HashSet::from(["itera".to_owned()]);
     let mut selected = false;
@@ -62,7 +71,7 @@ fn production_sources(root: &Path, extensions: &[&str]) -> std::io::Result<Vec<P
 
 #[test]
 fn production_source_collection_excludes_tests_and_rejects_missing_roots() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = workspace_root();
     let go = production_sources(&root.join("runtime/go"), &["go"]).unwrap();
     assert!(go.iter().any(|path| path.ends_with("trap.go")));
     assert!(
@@ -569,7 +578,7 @@ fn exceptions_are_exact_and_occurrence_counted() {
 
 #[test]
 fn planted_trap_literal_is_detected() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = workspace_root();
     let pack = fs::read_to_string(root.join("locale/en/pack.toml")).unwrap();
     let words = pack_words(&pack);
     assert!(words.contains("numerus") && words.contains("genus") && words.contains("itera"));
@@ -699,7 +708,7 @@ fn typescript_template_prose_is_not_a_quoted_literal() {
 
 #[test]
 fn typescript_runtime_messages_are_english() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = workspace_root();
     let pack = fs::read_to_string(root.join("locale/en/pack.toml")).unwrap();
     let words = pack_words(&pack);
     let sermo = fs::read_to_string(root.join("runtime/typescript/sermo.ts")).unwrap();

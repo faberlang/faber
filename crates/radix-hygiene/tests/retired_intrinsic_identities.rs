@@ -275,8 +275,13 @@ fn retired_hits_in(source: &str) -> Vec<&'static str> {
         .collect()
 }
 
+/// Cargo runs integration tests from the package directory, so resolve the
+/// crates directory at runtime: a shared target directory can reuse a test
+/// binary built in a removed checkout, whose baked-in manifest directory is
+/// gone.
 fn crates_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    std::env::current_dir()
+        .expect("current package directory")
         .parent()
         .expect("radix-hygiene lives under crates/")
         .to_path_buf()

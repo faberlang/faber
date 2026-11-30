@@ -4,7 +4,18 @@
 #![allow(clippy::absurd_extreme_comparisons)]
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// Cargo runs integration tests from the package directory, so resolve the
+/// workspace at runtime: a shared target directory can reuse a test binary
+/// built in a removed checkout, whose baked-in manifest directory is gone.
+fn workspace_root() -> PathBuf {
+    let dir = std::env::current_dir().expect("current package directory");
+    dir.parent()
+        .and_then(Path::parent)
+        .expect("radix-hygiene lives under crates/")
+        .to_path_buf()
+}
 
 fn count_inline(src: &str) -> usize {
     radix_hygiene::count_inline_test_modules(&radix_hygiene::scrub_rust_source(src))
@@ -134,12 +145,9 @@ fn inline_test_modules_ignore_not_test_and_literals() {
 
 #[test]
 fn non_renderer_tests_do_not_assert_diagnostic_text() {
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .expect("radix-hygiene lives under crates/");
+    let workspace = workspace_root();
     let mut violations = Vec::new();
-    collect_diagnostic_text_assertions(workspace, workspace, &mut violations);
+    collect_diagnostic_text_assertions(&workspace, &workspace, &mut violations);
 
     assert!(
         violations.is_empty(),
@@ -150,14 +158,11 @@ fn non_renderer_tests_do_not_assert_diagnostic_text() {
 
 #[test]
 fn native_cpu_fault_test_is_not_diagnostic_text_allowlisted() {
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .expect("radix-hygiene lives under crates/");
+    let workspace = workspace_root();
     let native_test = workspace.join("crates/radix-device-cpu/src/native_test.rs");
 
     assert!(!diagnostic_text_assertion_allowlisted(
-        workspace,
+        &workspace,
         &native_test
     ));
 }
@@ -500,14 +505,8 @@ fn is_rust_test_file(path: &Path) -> bool {
     {
         return true;
     }
-    if display_relative(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .and_then(Path::parent)
-            .expect("radix-hygiene lives under crates/"),
-        path,
-    )
-    .starts_with("crates/corpus-matrix/src/exempla_e2e/")
+    if display_relative(&workspace_root(), path)
+        .starts_with("crates/corpus-matrix/src/exempla_e2e/")
     {
         return true;
     }

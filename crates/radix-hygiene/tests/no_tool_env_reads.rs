@@ -19,15 +19,30 @@
 use radix_hygiene::{ScanConfig, collect_production_files, scan_tool_env_reads};
 use std::path::{Path, PathBuf};
 
+/// Cargo runs integration tests from the package directory, so resolve the
+/// workspace at runtime: a shared target directory can reuse a test binary
+/// built in a removed checkout, whose baked-in manifest directory is gone.
 fn workspace() -> PathBuf {
     // Cargo runs integration tests in the package directory, even when a cached
     // test binary was compiled in a different checkout.
     std::env::current_dir()
-        .expect("read the test working directory")
+        .expect("current package directory")
         .parent()
         .and_then(Path::parent)
         .expect("radix-hygiene lives under crates/")
         .to_path_buf()
+}
+
+/// The resolution must land on a live workspace: a binary reused from a
+/// removed checkout resolves its baked-in manifest directory to a dead tree.
+#[test]
+fn workspace_root_points_at_a_live_workspace() {
+    let root = workspace();
+    assert!(
+        root.join("crates/radix-hygiene/Cargo.toml").is_file(),
+        "resolved workspace {} holds no radix-hygiene manifest",
+        root.display()
+    );
 }
 
 #[test]

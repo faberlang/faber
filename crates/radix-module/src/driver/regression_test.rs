@@ -56,6 +56,43 @@ main {
 #[cfg(feature = "mir-clif")]
 extern "C" fn unused_runtime_symbol() {}
 
+/// The corpus cases rewritten off retired ASCII comparisons must emit on
+/// clif-jit: absolute-tolerance comparisons after `.abs()` calls, both
+/// euler-identifier runtimes, and the math-atom exemplum.
+#[cfg(feature = "mir-clif")]
+#[test]
+fn retired_comparison_corpus_cases_emit_on_clif_jit() {
+    let runtime_symbols = radix_mir_clif::abi::RUNTIME_SYMBOLS
+        .iter()
+        .map(|symbol| (symbol.name, unused_runtime_symbol as *const u8))
+        .collect();
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_latin_locale()
+            .with_dev_locale_root()
+            .with_clif_engine(crate::ClifEngine::Jit(crate::ClifRuntimeTable::new(runtime_symbols))),
+    );
+    for case in [
+        "corpus/behavior/comparison-absolute-tolerance/main.fab",
+        "corpus/behavior/euler-identifier/en-runtime/main.fab",
+        "corpus/behavior/euler-identifier/la-runtime/main.fab",
+        "corpus/reference/operator-group/math-atom/math-atom.fab",
+    ] {
+        let path = std::env::current_dir()
+            .expect("current package directory")
+            .join("../../")
+            .join(case);
+        let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {case}: {err}"));
+        let result = compile(&session, case, &source, ModuleCompileRequest::default());
+        assert!(result.success(), "{case} refuses on clif-jit: {:?}", result.diagnostics);
+        assert!(
+            matches!(result.output, Some(crate::Output::ClifJit(_))),
+            "{case} emitted no clif-jit output"
+        );
+    }
+}
+
 // ── faber roundtrip / annotation ──
 
 #[test]

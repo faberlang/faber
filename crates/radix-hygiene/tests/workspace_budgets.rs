@@ -5,8 +5,12 @@ use radix_hygiene::{MemberHygiene, check_workspace_budgets, parse_member_hygiene
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Cargo runs integration tests from the package directory, so resolve the
+/// workspace at runtime: a shared target directory can reuse a test binary
+/// built in a removed checkout, whose baked-in manifest directory is gone.
 fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    std::env::current_dir()
+        .expect("current package directory")
         .parent()
         .and_then(Path::parent)
         .expect("radix-hygiene lives under crates/")

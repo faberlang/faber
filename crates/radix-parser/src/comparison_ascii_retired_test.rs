@@ -99,3 +99,16 @@ fn comparison_inside_a_generic_argument_list_still_reports() {
     assert_eq!(retired("sit _ n ← f<numerus>(a < b)"), vec![pair("<", "≺")]);
     assert_eq!(retired("sit _ n ← f<numerus>(a > b)"), vec![pair(">", "≻")]);
 }
+
+#[test]
+fn postfix_absolute_comparisons_use_unicode_glyphs() {
+    for (ascii, glyph) in [("<", "≺"), (">", "≻")] {
+        let source = format!("incipit {{ nota (value - expected).abs() {glyph} 0.000000000001 }}");
+        let result = parse_source(&source);
+        assert!(result.success(), "{source}: {:?}", result.errors);
+
+        let retired_source =
+            format!("incipit {{ nota (value - expected).abs() {ascii} 0.000000000001 }}");
+        assert_eq!(retired(&retired_source), vec![pair(ascii, glyph)]);
+    }
+}
