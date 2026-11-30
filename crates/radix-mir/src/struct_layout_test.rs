@@ -426,6 +426,32 @@ fn nested_genus_cycles_and_missing_facts_are_refused() {
 }
 
 #[test]
+fn nested_genus_alias_cannot_hide_a_deep_tensor() {
+    let mut t = Types::new();
+    let f = t.f32();
+    let dim = t.table.intern_index(IndexExpr::Literal(4));
+    let shape = t.table.intern_index(IndexExpr::Tuple(vec![dim]));
+    let tensor = t.table.tensor_with_shape(f, shape);
+    let inner = t.table.intern(Type::Struct(DefId(8)));
+    let leaf = t.table.intern(Type::Struct(DefId(10)));
+    let alias = t.table.intern(Type::Alias(DefId(9), inner));
+    let result = resolve_with(&t, &[alias], |ctx| {
+        let name = sym(20);
+        ctx.struct_fields.insert(
+            DefId(8),
+            FxHashMap::from_iter([(name, MirType::semantic(leaf))]),
+        );
+        ctx.struct_field_order.insert(DefId(8), vec![name]);
+        ctx.struct_fields.insert(
+            DefId(10),
+            FxHashMap::from_iter([(name, MirType::semantic(tensor))]),
+        );
+        ctx.struct_field_order.insert(DefId(10), vec![name]);
+    });
+    assert_eq!(result, Err(StructLayoutRefusal::Tensor));
+}
+
+#[test]
 fn class_record_containing_class_is_refused_by_schema() {
     let mut t = Types::new();
     let mut interner = Interner::new();
