@@ -132,9 +132,10 @@ fn en_pkg001_issue_rows_render_with_raising_site_arguments() {
             "device_target_limit" | "device_runtime_failure" => &["device", "reason"],
             "c_runtime_unavailable" => &["detail"],
             "c_compile_failed" | "c_link_failed" => &["step", "compiler", "detail"],
-            // The MIR-lowering refusal row restates the producer message; its
-            // raising site passes only the issue identity.
-            "invalid_mir_runtime_generic_shape_has_no_stable_formal_carrier_witness" => &[],
+            // These MIR-lowering refusal rows restate the producer message; their
+            // raising sites pass only the issue identity.
+            "invalid_mir_runtime_generic_shape_has_no_stable_formal_carrier_witness"
+            | "invalid_mir_applied_class_field_materialization_limit_exceeded" => &[],
             "evm_unsupported" => &["shape", "reason"],
             other => panic!("add the raising-site arguments for PKG001.{other}"),
         };
@@ -154,6 +155,40 @@ fn en_pkg001_issue_rows_render_with_raising_site_arguments() {
             !contains_template_hole(&rendered),
             "PKG001.{issue} rendered an unfilled template hole: {rendered}"
         );
+    }
+}
+
+#[test]
+fn reduction_prelude_issue_rows_render_in_english_and_latin() {
+    let packs = [
+        include_str!("../../../../locale/en/pack.toml"),
+        include_str!("../../../../locale/la/pack.toml"),
+    ];
+    let issues = [
+        "reducta_prelude_requires_term",
+        "reducta_prelude_requires_raw_binder",
+        "reducta_prelude_raw_binder_aliases_authored",
+        "reducta_prelude_requires_initialized_local",
+        "reducta_prelude_requires_authored_final_binder",
+    ];
+    for source in packs {
+        let pack = LocalePack::from_toml_str(source).expect("locale pack");
+        for issue in issues {
+            assert!(pack.diagnostics["SEM010"].issues.contains_key(issue), "missing SEM010.{issue}");
+            let diagnostic = Diagnostic::error("fallback")
+                .with_code("SEM010")
+                .with_args(vec![DiagnosticArg::new("issue", issue)]);
+            let rendered = pack
+                .render_diagnostic_text(&diagnostic)
+                .unwrap_or_else(|error| panic!("SEM010.{issue}: {error}"))
+                .expect("issue row");
+            assert!(!rendered.message.is_empty());
+            assert_ne!(rendered.message, diagnostic.message, "SEM010.{issue} used the fallback");
+            assert!(!contains_template_hole(&rendered.message));
+            let help = rendered.help.expect("issue help");
+            assert!(!help.is_empty());
+            assert!(!contains_template_hole(&help));
+        }
     }
 }
 

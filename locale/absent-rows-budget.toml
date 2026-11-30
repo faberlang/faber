@@ -122,10 +122,12 @@
 # CODEGEN001.unbounded_range_loop_target_unsupported_not_yet; message + help each); en/la carry them.
 # 2026-11-30: +6 each for three SEM008 policy hole rows (message + help);
 # en/la carry them, translated packs budget the absent translation.
+# 2026-11-30: +14 each to reconcile existing absent rows with the live packs;
+# +10 each for five SEM010 reduction prelude issue message/help pairs.
 [budget]
-ar = 1035
-hi = 1036
-"th-TH" = 1036
-vi = 1037
-"zh-Hans" = 1042
-"zh-Hant" = 1044
+ar = 1059
+hi = 1060
+"th-TH" = 1060
+vi = 1061
+"zh-Hans" = 1066
+"zh-Hant" = 1068

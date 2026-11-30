@@ -6842,6 +6842,26 @@ help = 'Remove `{vel}`; tantum reductiones `{maxima}`, `{minima}`, `{argmaxima}`
 message = 'valor `{vel}` typi exitus reductionis non congruit'
 help = 'Utere valore `{vel}` qui typi exitus reductionis congruit.'
 
+[diagnostics.SEM010.issues.reducta_prelude_requires_term]
+message = "praeparatio reductionis ligamen et corpus requirit"
+help = "praebe ligamen et corpus reductionis praeparationi"
+
+[diagnostics.SEM010.issues.reducta_prelude_requires_raw_binder]
+message = "praeparatio reductionis ligamen fontis crudum requirit"
+help = "praebe ligamen crudum distinctum elemento fontis"
+
+[diagnostics.SEM010.issues.reducta_prelude_raw_binder_aliases_authored]
+message = "ligamina reductionis crudum et scriptum distincta esse debent"
+help = "utere ligamine crudo separato elemento fontis"
+
+[diagnostics.SEM010.issues.reducta_prelude_requires_initialized_local]
+message = "praeparatio reductionis tantum localia initiata continere debet"
+help = "initia singula localia in praeparatione reductionis"
+
+[diagnostics.SEM010.issues.reducta_prelude_requires_authored_final_binder]
+message = "ultimum locale praeparationis reductionis ligamen scriptum esse debet"
+help = "claude praeparationem ligamine reductionis scripto"
+
 [diagnostics.SEM010.issues.reducta_filum_requires_body]
 message = "reductio filata corpus requirit"
 help = "scribe corpus reductionis quod quemque terminum reddit"

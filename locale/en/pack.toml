@@ -7446,6 +7446,26 @@ help = 'Remove `{vel}`; it is only taken by `{maxima}`, `{minima}`, `{argmaxima}
 message = 'the `{vel}` value does not match the reduction result type'
 help = 'Use a `{vel}` value with the reduction result type.'
 
+[diagnostics.SEM010.issues.reducta_prelude_requires_term]
+message = "a reduction prelude requires a binder and a body"
+help = "provide the reduction binder and body for the prelude"
+
+[diagnostics.SEM010.issues.reducta_prelude_requires_raw_binder]
+message = "a reduction prelude requires a raw source binder"
+help = "provide a distinct raw binder for the source element"
+
+[diagnostics.SEM010.issues.reducta_prelude_raw_binder_aliases_authored]
+message = "the raw and authored reduction binders must be distinct"
+help = "use a separate raw binder for the source element"
+
+[diagnostics.SEM010.issues.reducta_prelude_requires_initialized_local]
+message = "a reduction prelude must contain only initialized locals"
+help = "initialize each local in the reduction prelude"
+
+[diagnostics.SEM010.issues.reducta_prelude_requires_authored_final_binder]
+message = "the final reduction prelude local must be the authored binder"
+help = "end the prelude with the authored reduction binder"
+
 [diagnostics.SEM010.issues.reducta_filum_requires_body]
 message = "a threaded reduction needs a body"
 help = "write a reduction body that returns each term"
