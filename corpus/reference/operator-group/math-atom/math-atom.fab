@@ -49,9 +49,9 @@ main {
     let f64 literal_exp ← exp 1.0
     let f64 prefix_exp ← exp x
     let f64 method_exp ← x.exp()
-    print (literal_exp - expected).abs() < 0.000000000001
-    print (prefix_exp - expected).abs() < 0.000000000001
-    print (method_exp - expected).abs() < 0.000000000001
+    print (literal_exp - expected).abs() ≺ 0.000000000001
+    print (prefix_exp - expected).abs() ≺ 0.000000000001
+    print (method_exp - expected).abs() ≺ 0.000000000001
 }
 
 +++ text stdout
