@@ -15,6 +15,16 @@ fn read_corpus_still_checks() {
 }
 
 #[test]
+fn handled_float_power_corpus_case_still_analyzes() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../corpus/behavior/potentia/handled-float-power-preserves-order-exceptions-and-lazy-default/main.fab",
+    );
+    let source = std::fs::read_to_string(&path).expect("handled float power corpus case");
+    let result = crate::services::check_diagnostics_for_source_with_locale_pack("main.fab", &source, false, None, None);
+    assert!(result.success, "the extracted case must analyze: {:?}", result.diagnostics);
+}
+
+#[test]
 fn th_th_sample_still_checks_without_locale002_advisories() {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/product/reader-locale/th-TH/src/main.fab");
