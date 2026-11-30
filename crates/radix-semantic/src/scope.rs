@@ -38,12 +38,20 @@
 mod interface;
 #[cfg(feature = "hir-fhir")]
 mod interface_wire;
+mod state;
 #[cfg(feature = "hir-fhir")]
 use interface_wire::{
     interface_const_value_from_wire, interface_const_value_to_wire, interface_device_from_wire,
     interface_device_to_wire, interface_eligibility_from_wire, interface_eligibility_to_wire,
     interface_nominal_kind_from_wire, interface_nominal_kind_to_wire,
     interface_unavailable_from_wire, interface_unavailable_to_wire, nominal_kind_wire_sort_key,
+};
+#[cfg(feature = "hir-fhir")]
+use state::LegacyNominalEntry;
+use state::{
+    AnalysisSideTables, BuiltinRegistry, DeclarationMetadata, DefIdAllocator,
+    ImportedInterfaceTables, ImportedNominalIndex, LexicalScopes, LocaleWordTables,
+    NamespacePolicy, SelectiveImportIndex, VariantRegistry,
 };
 
 use super::types::{FuncSig, Type, TypeId, TypeTable};
@@ -386,6 +394,34 @@ pub struct ImportedFileInterface {
     function_param_names: FxHashMap<LexSymbol, Vec<LexSymbol>>,
     /// Precomputed TypeScript runtime size parameters for exported generic functions.
     unbound_size_params: FxHashMap<LexSymbol, Vec<(usize, LexSymbol, bool)>>,
+}
+
+impl ImportedFileInterface {
+    /// Construct an imported namespace shell with phase-1 exports and empty side tables.
+    fn new(
+        exports: FxHashMap<LexSymbol, ImportedFileExport>,
+        canonical_exports: FxHashMap<LexSymbol, LexSymbol>,
+        strict_members: bool,
+        identity: Option<InterfaceLibraryIdentity>,
+    ) -> Self {
+        Self {
+            exports,
+            tensor_edge_policy_requirements: FxHashMap::default(),
+            canonical_exports,
+            strict_members,
+            identity,
+            const_members: FxHashSet::default(),
+            const_values: FxHashMap::default(),
+            unavailable: FxHashMap::default(),
+            device_contracts: FxHashMap::default(),
+            eligibility_contracts: FxHashMap::default(),
+            field_walk_templates: FxHashMap::default(),
+            air_callables: FxHashSet::default(),
+            comparable_functions: FxHashMap::default(),
+            function_param_names: FxHashMap::default(),
+            unbound_size_params: FxHashMap::default(),
+        }
+    }
 }
 
 /// Remapped contract for a single imported file export.
@@ -957,68 +993,30 @@ pub struct CallableQualifiers {
 
 #[derive(Clone)]
 pub struct Resolver {
-    /// Append-only frames; each resolver-created `Scope.id` equals its vector index.
-    scopes: Vec<Scope>,
+    /// Append-only lexical scope stack and eager nearest-name lookup shadow.
+    lexical: LexicalScopes,
     /// Definition metadata outlives the scope walk and need not have a lexical binding.
     symbols: FxHashMap<DefId, Symbol>,
-    /// Ordered declaration-identity metadata for applied type arguments.
-    /// Kept separate from identifier spellings so kind selection is never
-    /// inferred from the source name.
-    generic_param_kinds: FxHashMap<DefId, Vec<radix_syntax::GenericParamKind>>,
-    /// Ordered generic descriptors, including declaration defaults, for local
-    /// named types. HIR lowering uses this identity-keyed row when applying a
-    /// trailing default suffix to a type application.
-    generic_param_descriptors: FxHashMap<DefId, Vec<radix_types::GenericParamDescriptor>>,
-    /// Authored `liber`/`purus` (`free`/`pure`) qualifiers for lowered closure expressions.
-    clausura_qualifiers: FxHashMap<radix_hir::HirId, CallableQualifiers>,
-    /// Active chain endpoint; only entering and exiting scopes change it.
-    current_scope: ScopeId,
-    /// Allocation is independent of symbol insertion; unbound imports consume IDs too.
-    next_def_id: u32,
-    /// Separate low-band counter keeps builtin registration from shifting user identities.
-    next_builtin_def_id: u32,
-    /// Builtin identities and field spellings recorded by registration, not looked up by text.
-    /// Options remain absent until that builtin is installed in this analysis.
-    builtin_forma_def_id: Option<DefId>,
-    /// Canonical field name in the analysis interner, registered together with the genus identity.
-    builtin_forma_template_field: Option<LexSymbol>,
-    /// Canonical `params` field spelling for captured-template argument payloads.
-    builtin_forma_params_field: Option<LexSymbol>,
-    /// Optional frame nominal; frame support is installed only when analysis setup requires it.
-    builtin_scrinium_def_id: Option<DefId>,
-    /// The checker zips these symbols with builtin field types; order must match the field catalog.
-    builtin_scrinium_field_symbols: Vec<LexSymbol>,
-    /// Parent identity for the builtin status variants, separate from their names and order.
-    builtin_status_def_id: Option<DefId>,
-    /// Optional conversation nominal used when importing portable builtin type references.
-    builtin_sermo_def_id: Option<DefId>,
-    /// Optional outgoing-frame nominal used by the same portable builtin remapper.
-    builtin_meus_def_id: Option<DefId>,
-    /// Optional incoming-frame nominal used by the same portable builtin remapper.
-    builtin_tuus_def_id: Option<DefId>,
-    /// Builtin generic genus `trapped<R, T>`: definition id, plus
-    /// whether the program applied it (a `trapped<...>` type position or a
-    /// `capta` boundary, which applies it implicitly).
-    builtin_trapped_def_id: Option<DefId>,
-    /// Monotonic use mark: registration alone must not inject an unused builtin HIR declaration.
-    builtin_trapped_applied: bool,
-    /// Conversation types of `@ ad` routes served by imported files.
-    imported_ad_routes: Vec<ImportedAdRoute>,
-    /// Declaration-ordered status constructors for injection and non-local exhaustiveness checks.
-    builtin_status_variants: Vec<(DefId, LexSymbol)>,
-    /// Parent links include imported variants whose payloads failed to remap.
-    variant_parents: FxHashMap<DefId, DefId>,
-    /// First registered variant for each parent/name pair; imported admission uses payload rows.
-    variants_by_parent_name: FxHashMap<(DefId, LexSymbol), DefId>,
-    /// Candidate lists preserve registration order and require once-per-variant insertion.
-    variants_by_name: FxHashMap<LexSymbol, Vec<DefId>>,
-    /// O(1) GPU builtin lookup by definition id (hot path in call checking).
-    gpu_builtins: FxHashMap<DefId, radix_types::MirKernelBuiltin>,
-    /// Insertion-order mirror of `gpu_builtins` for callers that need a slice.
-    gpu_builtins_order: Vec<(DefId, radix_types::MirKernelBuiltin)>,
-    /// Nearest visible name → `DefId` for the current scope chain (O(1) lookup).
-    /// Maintained eagerly on define / `exit_scope`.
-    lookup_shadow: FxHashMap<LexSymbol, DefId>,
+    /// Disjoint user and builtin definition ID counters.
+    ids: DefIdAllocator,
+    /// Registered compiler-owned builtins (`forma`, frame nominals, `trapped`, GPU intrinsics).
+    builtins: BuiltinRegistry,
+    /// Enum/union variant parent links and name/bare-lookup indexes.
+    variants: VariantRegistry,
+    /// Package-supplied namespace visibility tiers, seam flags, self-test import key, and usage.
+    namespaces: NamespacePolicy,
+    /// Ownership, legacy short-name ambiguity state, and canonical identity unification index.
+    imported_nominals: ImportedNominalIndex,
+    /// Installed portable file interfaces, `@ ad` routes, and imported nominal metadata.
+    imported_interfaces: ImportedInterfaceTables,
+    /// Selective-import routing and availability gates keyed by caller-owned binding `DefId`.
+    selective_imports: SelectiveImportIndex,
+    /// Reader-locale pack word surfaces and builtin keyword spelling tables.
+    locale_words: LocaleWordTables,
+    /// Declaration-level semantic metadata (generics, commune fields, schemas, conversions).
+    declarations: DeclarationMetadata,
+    /// Runtime-only resolve/lowering/checker side tables excluded from snapshots.
+    side_tables: AnalysisSideTables,
     /// Cache of `name_suggestion_key` folds per interned symbol.
     ///
     /// The folded key is a pure function of the interned string, so entries
@@ -1027,128 +1025,6 @@ pub struct Resolver {
     /// Lazily populated by the semantic name-suggestion path; derived runtime
     /// state, excluded from snapshots.
     pub(crate) name_suggestion_folds: RefCell<FxHashMap<LexSymbol, String>>,
-    /// Optional package-supplied export table keyed by namespace binding name;
-    /// each member carries its visibility tier so the import-seam policy can
-    /// admit same-package `@ interna` and reject the rest.
-    namespace_exports: FxHashMap<LexSymbol, FxHashMap<LexSymbol, VisibilityTier>>,
-    /// Per-binding same-package flag. Missing bindings are cross-package.
-    namespace_seams: FxHashMap<LexSymbol, bool>,
-    /// All target top-level names, including module-private, keyed by binding.
-    namespace_declarations: FxHashMap<LexSymbol, FxHashMap<LexSymbol, VisibilityTier>>,
-    /// Import-path key of a test-section unit's implicit self-import, when this
-    /// resolver analyzes one. See [`Resolver::set_self_test_import`].
-    self_test_import: Option<LexSymbol>,
-    /// Package-supplied typed file interfaces keyed by namespace binding name.
-    file_interfaces: FxHashMap<LexSymbol, ImportedFileInterface>,
-    /// Imported nominal export types keyed by portable nominal name.
-    imported_nominal_types: FxHashMap<(InterfaceNominalKind, LexSymbol), TypeId>,
-    /// Nominal names that occur in more than one imported namespace.
-    ///
-    /// The current file-interface snapshot format does not carry namespace
-    /// provenance for nested nominal types. Marking collisions explicitly
-    /// prevents the last imported namespace from silently winning.
-    ambiguous_imported_nominal_types: FxHashSet<(InterfaceNominalKind, LexSymbol)>,
-    /// Canonical nominal-identity table: imported nominals keyed by their
-    /// module-qualified identity (provider + package + module path) plus export
-    /// name. The same module imported under two aliases unifies to one semantic
-    /// type; same-name nominals from different module identities stay distinct.
-    /// Runtime-only state, excluded from FHIR snapshots; the legacy name-keyed
-    /// table above remains the snapshot-restored resolution surface.
-    canonical_imported_nominal_types: FxHashMap<ImportedNominalKey, TypeId>,
-    /// Canonical key → consumer `DefId` for the unified nominal. Duplicate
-    /// installs (same module, second alias) reuse the first install's def so
-    /// type positions, struct literals, and variant references all key off one
-    /// identity.
-    canonical_imported_nominal_defs: FxHashMap<ImportedNominalKey, DefId>,
-    /// Consumer-side enum variant metadata keyed by the imported enum's
-    /// consumer `DefId`. Populated when an enum export is installed; consumed
-    /// by typecheck (variant references) and the MIR lowering context (variant
-    /// aggregates).
-    imported_enum_variants: FxHashMap<DefId, Vec<ImportedEnumVariant>>,
-    /// `@ commune` fields keyed by the union's `DefId` (local after lowering,
-    /// imported after file-interface install). Not restored from FHIR snapshots;
-    /// local HIR carries its shared-field region separately for emission.
-    commune_fields: FxHashMap<DefId, Vec<CommuneField>>,
-    /// Conversion coherence registry keyed by the ordered concrete pair
-    /// `(source → destination)`. Builtin and user rows share this one
-    /// table; there is no second compatibility table.
-    conversion_rows: FxHashMap<ConversionPair, Vec<ConversionRow>>,
-    /// `DefIds` of nominal types installed from imported file interfaces.
-    /// Runtime-only ownership surface for orphan-style conversion rules.
-    imported_type_def_ids: FxHashSet<DefId>,
-    /// Namespace bindings referenced from qualified type paths.
-    used_namespaces: FxHashSet<LexSymbol>,
-    /// Module-scope `const size` snapshots, available while declaration types
-    /// lower before HIR. Nested blocks have their own local tables.
-    module_static_sizes: FxHashMap<LexSymbol, u64>,
-    /// Resolved relational schema metadata keyed by schema definition
-    /// identity. Populated by the resolve pass; the ordered five-field column
-    /// metadata is the schema-side admission contract. Runtime-only state,
-    /// excluded from import snapshots: schemas are source-level declarations
-    /// of the analyzed unit.
-    schemas: FxHashMap<DefId, crate::SchemaDef>,
-    /// Reader-locale pack value-class surfaces (`finite` / `finitus`). These
-    /// name no type: the only legal position is the right side of `est`.
-    value_class_surfaces: FxHashSet<LexSymbol>,
-    /// Reader-locale pack `[types]` surfaces registered as builtin `TypeAlias`
-    /// defs. These identities are not HIR items, so `NameCatalog` and imported
-    /// type-paths miss them unless emit admits this map.
-    locale_pack_type_aliases: FxHashMap<DefId, LexSymbol>,
-    /// Builtin-claimed expression nodes (`lege`/`lineam`/`vacua`/`scriptum`)
-    /// whose surface spelling is bound to a value in the live lexical scope.
-    /// Lowering consults this table and emits a name load instead of the builtin.
-    /// Runtime-only walk state; excluded from FHIR snapshots.
-    shadowed_builtins: FxHashMap<radix_syntax::NodeId, DefId>,
-    /// Surface spellings of the scribe family (`nota`/`vide`/`mone`/`scribe`
-    /// and the active pack's aliases). Runtime-only hint state for
-    /// `SEM001.scribe_callee`; excluded from snapshots.
-    scribe_family_surfaces: FxHashSet<String>,
-    /// Interned prefix-claimed output statement spellings mapped to their Latin keys.
-    /// Runtime-only builtin-word inventory; excluded from snapshots.
-    output_word_by_symbol: FxHashMap<LexSymbol, &'static str>,
-    /// Reader spellings of the math prefix words (`sin`/`cos`/…), keyed by
-    /// canonical Latin key and by interned spelling. Loaded beside the scribe
-    /// surfaces; before a load each canonical key reads as itself.
-    /// Runtime-only rule input; excluded from snapshots.
-    math_word_by_key: FxHashMap<&'static str, LexSymbol>,
-    math_word_by_symbol: FxHashMap<LexSymbol, &'static str>,
-    /// Reader spellings of the contextual `siste` (`stop`) carried-reduction word.
-    /// Runtime-only rule input; excluded from snapshots.
-    siste_word_symbols: FxHashSet<LexSymbol>,
-    /// Checker-side `iuncta` element labels keyed by binding `DefId`.
-    ///
-    /// Labels never enter `Type::Tuple`. Runtime-only; excluded from snapshots.
-    tuple_element_labels: FxHashMap<DefId, Vec<Option<LexSymbol>>>,
-    /// Member names of a binding annotation's closed set, keyed by the
-    /// binding `DefId`.
-    ///
-    /// A `discerne` arm names a member of the scrutinee's set or it is an
-    /// error; when every named arm of a subject position is misspelled, the
-    /// arms alone cannot spell the set. The annotation can: `Punctum ∪ Linea`
-    /// names both members, and `Color`/`Forma` name their variants. Runtime-only;
-    /// excluded from snapshots.
-    subject_member_sets: FxHashMap<DefId, Vec<String>>,
-    /// Selective imports that bind a type export, keyed by the
-    /// caller-owned binding `DefId` → (import path, exported spelling). The
-    /// binding names the imported type itself: type positions resolve it to
-    /// the same `TypeId` as the qualified path. Runtime-only; excluded from
-    /// snapshots (type positions are resolved before the artifact is cut).
-    selective_type_imports: FxHashMap<DefId, (LexSymbol, LexSymbol)>,
-    selective_field_walk_templates: FxHashMap<DefId, (LexSymbol, LexSymbol)>,
-    selective_air_callables: FxHashMap<DefId, (LexSymbol, LexSymbol)>,
-    /// Selective-import bindings that name an exported function marked
-    /// `@ nondum`, keyed by the caller-owned binding `DefId`. The checker refuses
-    /// uses when a stored gate applies to the target. Runtime-only; excluded from snapshots.
-    unavailable_bindings: FxHashMap<DefId, Vec<InterfaceUnavailable>>,
-    /// Declaration parameter names of imported implendum exports.
-    imported_contract_type_params: FxHashMap<DefId, Vec<LexSymbol>>,
-    imported_comparable_nominals: FxHashMap<DefId, Vec<bool>>,
-    /// Declaration parameter names of imported generic enum exports, keyed by
-    /// the consumer enum `DefId`. Variant payload fields reference these names,
-    /// so construction needs them to substitute applied witnesses.
-    imported_enum_type_params: FxHashMap<DefId, Vec<LexSymbol>>,
-    /// `@ radix contract` roles of imported implendum exports.
-    imported_contract_roles: FxHashMap<DefId, String>,
 }
 
 impl Resolver {
@@ -1161,70 +1037,20 @@ impl Resolver {
     /// and resolves bodies. Collection and import installation share this resolver's ID counters.
     #[must_use]
     pub fn new() -> Self {
-        let global = Scope::new(ScopeId(0), None, ScopeKind::Global);
         Self {
-            scopes: vec![global],
+            lexical: LexicalScopes::new(),
             symbols: FxHashMap::default(),
-            generic_param_kinds: FxHashMap::default(),
-            generic_param_descriptors: FxHashMap::default(),
-            clausura_qualifiers: FxHashMap::default(),
-            current_scope: ScopeId(0),
-            next_def_id: USER_DEF_ID_BASE,
-            next_builtin_def_id: BUILTIN_DEF_ID_BASE,
-            builtin_forma_def_id: None,
-            builtin_forma_template_field: None,
-            builtin_forma_params_field: None,
-            builtin_scrinium_def_id: None,
-            builtin_scrinium_field_symbols: Vec::new(),
-            builtin_status_def_id: None,
-            builtin_sermo_def_id: None,
-            builtin_meus_def_id: None,
-            builtin_tuus_def_id: None,
-            builtin_trapped_def_id: None,
-            builtin_trapped_applied: false,
-            imported_ad_routes: Vec::new(),
-            builtin_status_variants: Vec::new(),
-            variant_parents: FxHashMap::default(),
-            variants_by_parent_name: FxHashMap::default(),
-            variants_by_name: FxHashMap::default(),
-            gpu_builtins: FxHashMap::default(),
-            gpu_builtins_order: Vec::new(),
-            lookup_shadow: FxHashMap::default(),
+            ids: DefIdAllocator::new(),
+            builtins: BuiltinRegistry::default(),
+            variants: VariantRegistry::default(),
+            namespaces: NamespacePolicy::default(),
+            imported_nominals: ImportedNominalIndex::default(),
+            imported_interfaces: ImportedInterfaceTables::default(),
+            selective_imports: SelectiveImportIndex::default(),
+            locale_words: LocaleWordTables::default(),
+            declarations: DeclarationMetadata::default(),
+            side_tables: AnalysisSideTables::default(),
             name_suggestion_folds: RefCell::new(FxHashMap::default()),
-            namespace_exports: FxHashMap::default(),
-            namespace_seams: FxHashMap::default(),
-            namespace_declarations: FxHashMap::default(),
-            self_test_import: None,
-            file_interfaces: FxHashMap::default(),
-            imported_nominal_types: FxHashMap::default(),
-            ambiguous_imported_nominal_types: FxHashSet::default(),
-            canonical_imported_nominal_types: FxHashMap::default(),
-            canonical_imported_nominal_defs: FxHashMap::default(),
-            imported_enum_variants: FxHashMap::default(),
-            commune_fields: FxHashMap::default(),
-            conversion_rows: FxHashMap::default(),
-            imported_type_def_ids: FxHashSet::default(),
-            used_namespaces: FxHashSet::default(),
-            module_static_sizes: FxHashMap::default(),
-            schemas: FxHashMap::default(),
-            locale_pack_type_aliases: FxHashMap::default(),
-            value_class_surfaces: FxHashSet::default(),
-            shadowed_builtins: FxHashMap::default(),
-            scribe_family_surfaces: FxHashSet::default(),
-            output_word_by_symbol: FxHashMap::default(),
-            math_word_by_key: FxHashMap::default(),
-            math_word_by_symbol: FxHashMap::default(),
-            siste_word_symbols: FxHashSet::default(),
-            tuple_element_labels: FxHashMap::default(),
-            subject_member_sets: FxHashMap::default(),
-            selective_type_imports: FxHashMap::default(),
-            selective_field_walk_templates: FxHashMap::default(),
-            selective_air_callables: FxHashMap::default(),
-            unavailable_bindings: FxHashMap::default(),
-            imported_contract_type_params: FxHashMap::default(),
-            imported_comparable_nominals: FxHashMap::default(),
-            imported_enum_type_params: FxHashMap::default(),
-            imported_contract_roles: FxHashMap::default(),
         }
     }
 
@@ -1235,14 +1061,17 @@ impl Resolver {
         qualifiers: CallableQualifiers,
     ) {
         if qualifiers.is_free || qualifiers.is_pure {
-            self.clausura_qualifiers.insert(hir_id, qualifiers);
+            self.side_tables
+                .clausura_qualifiers
+                .insert(hir_id, qualifiers);
         }
     }
 
     /// Return authored `liber`/`purus` qualifiers for a lowered closure expression.
     #[must_use]
     pub fn clausura_qualifiers(&self, hir_id: radix_hir::HirId) -> CallableQualifiers {
-        self.clausura_qualifiers
+        self.side_tables
+            .clausura_qualifiers
             .get(&hir_id)
             .copied()
             .unwrap_or_default()
@@ -1250,17 +1079,17 @@ impl Resolver {
 
     /// Replace the module-scope static-size snapshots visible to declaration types.
     pub(crate) fn set_module_static_sizes(&mut self, sizes: FxHashMap<LexSymbol, u64>) {
-        self.module_static_sizes = sizes;
+        self.side_tables.module_static_sizes = sizes;
     }
 
     /// The snapshotted value of a module-scope static size, if one is installed.
     pub(crate) fn module_static_size(&self, symbol: LexSymbol) -> Option<u64> {
-        self.module_static_sizes.get(&symbol).copied()
+        self.side_tables.module_static_sizes.get(&symbol).copied()
     }
 
     /// The snapshotted value when the visible binding is the module binding.
     pub(crate) fn visible_module_static_size(&self, symbol: LexSymbol) -> Option<u64> {
-        let root = self.scopes.first()?.symbols.get(&symbol)?;
+        let root = self.lexical.root()?.symbols.get(&symbol)?;
         if self.lookup(symbol) != Some(root.def_id) {
             return None;
         }
@@ -1276,22 +1105,31 @@ impl Resolver {
         pack: Option<&LocalePack>,
         interner: &mut Interner,
     ) {
-        self.scribe_family_surfaces.clear();
-        self.output_word_by_symbol.clear();
+        self.locale_words.scribe_family_surfaces.clear();
+        self.locale_words.output_word_by_symbol.clear();
         for key in radix_lexer::OUTPUT_STATEMENT_KEYS {
             let Some(pack) = pack else {
-                self.scribe_family_surfaces.insert(key.to_owned());
-                self.output_word_by_symbol.insert(interner.intern(key), key);
+                self.locale_words
+                    .scribe_family_surfaces
+                    .insert(key.to_owned());
+                self.locale_words
+                    .output_word_by_symbol
+                    .insert(interner.intern(key), key);
                 continue;
             };
             if let Some(binding) = pack.keywords.get(key) {
-                self.scribe_family_surfaces
+                self.locale_words
+                    .scribe_family_surfaces
                     .insert(binding.canonical.clone());
-                self.output_word_by_symbol
+                self.locale_words
+                    .output_word_by_symbol
                     .insert(interner.intern(&binding.canonical), key);
                 for alias in &binding.aliases {
-                    self.scribe_family_surfaces.insert(alias.clone());
-                    self.output_word_by_symbol
+                    self.locale_words
+                        .scribe_family_surfaces
+                        .insert(alias.clone());
+                    self.locale_words
+                        .output_word_by_symbol
                         .insert(interner.intern(alias), key);
                 }
             }
@@ -1304,8 +1142,8 @@ impl Resolver {
     /// hint classification, not lexical binding or permission to call a compiler builtin.
     #[must_use]
     pub(crate) fn is_scribe_family_surface(&self, spelling: &str) -> bool {
-        if !self.scribe_family_surfaces.is_empty() {
-            return self.scribe_family_surfaces.contains(spelling);
+        if !self.locale_words.scribe_family_surfaces.is_empty() {
+            return self.locale_words.scribe_family_surfaces.contains(spelling);
         }
         matches!(
             radix_lexer::lookup_keyword_spec(spelling).and_then(|spec| spec.token_kind.clone()),
@@ -1329,27 +1167,29 @@ impl Resolver {
         pack: Option<&LocalePack>,
         interner: &mut radix_lexer::Interner,
     ) {
-        self.math_word_by_key.clear();
-        self.math_word_by_symbol.clear();
+        self.locale_words.math_word_by_key.clear();
+        self.locale_words.math_word_by_symbol.clear();
         for key in radix_lexer::MATH_PREFIX_KEYS {
             let spelling = pack
                 .and_then(|p| radix_lexer::KeywordPack::intrinsic_spelling(p, key))
                 .unwrap_or(key);
             let symbol = interner.intern(spelling);
-            self.math_word_by_key.insert(key, symbol);
-            self.math_word_by_symbol.insert(symbol, key);
+            self.locale_words.math_word_by_key.insert(key, symbol);
+            self.locale_words.math_word_by_symbol.insert(symbol, key);
         }
     }
 
     /// The closed built-in word family claimed by an interned reader spelling.
     #[must_use]
     pub(crate) fn builtin_word(&self, sym: LexSymbol) -> Option<BuiltinWord> {
-        self.math_word_by_symbol
+        self.locale_words
+            .math_word_by_symbol
             .get(&sym)
             .copied()
             .map(BuiltinWord::Math)
             .or_else(|| {
-                self.output_word_by_symbol
+                self.locale_words
+                    .output_word_by_symbol
                     .get(&sym)
                     .copied()
                     .map(BuiltinWord::Output)
@@ -1359,7 +1199,7 @@ impl Resolver {
     /// The interned reader spelling of a canonical math word key.
     #[must_use]
     pub(crate) fn math_word_symbol(&self, key: &str) -> Option<LexSymbol> {
-        self.math_word_by_key.get(key).copied()
+        self.locale_words.math_word_by_key.get(key).copied()
     }
 
     /// Record the reader spelling(s) of the contextual `siste` (`stop`) keyword.
@@ -1371,22 +1211,27 @@ impl Resolver {
         pack: Option<&LocalePack>,
         interner: &mut radix_lexer::Interner,
     ) {
-        self.siste_word_symbols.clear();
+        self.locale_words.siste_word_symbols.clear();
         if let Some(binding) = pack.and_then(|p| p.keywords.get("siste")) {
-            self.siste_word_symbols
+            self.locale_words
+                .siste_word_symbols
                 .insert(interner.intern(&binding.canonical));
             for alias in &binding.aliases {
-                self.siste_word_symbols.insert(interner.intern(alias));
+                self.locale_words
+                    .siste_word_symbols
+                    .insert(interner.intern(alias));
             }
         } else {
-            self.siste_word_symbols.insert(interner.intern("siste"));
+            self.locale_words
+                .siste_word_symbols
+                .insert(interner.intern("siste"));
         }
     }
 
     /// Whether `sym` matches the active reader pack's contextual `siste` (`stop`) word.
     #[must_use]
     pub(crate) fn is_siste_word(&self, sym: LexSymbol) -> bool {
-        self.siste_word_symbols.contains(&sym)
+        self.locale_words.siste_word_symbols.contains(&sym)
     }
 
     /// Record `@ commune` fields for a union definition.
@@ -1394,7 +1239,7 @@ impl Resolver {
     /// Replaces the whole row, retaining caller order. IDs and field types must use this analysis's
     /// arenas; this setter does not check parent kind, duplicate names, or field types.
     pub fn register_commune_fields(&mut self, enum_def: DefId, fields: Vec<CommuneField>) {
-        self.commune_fields.insert(enum_def, fields);
+        self.declarations.commune_fields.insert(enum_def, fields);
     }
 
     /// Commune fields declared on `enum_def`, empty when the union has no region.
@@ -1403,7 +1248,8 @@ impl Resolver {
     /// row.
     #[must_use]
     pub fn commune_fields(&self, enum_def: DefId) -> &[CommuneField] {
-        self.commune_fields
+        self.declarations
+            .commune_fields
             .get(&enum_def)
             .map_or(&[], Vec::as_slice)
     }
@@ -1440,7 +1286,7 @@ impl Resolver {
         pair: ConversionPair,
         span: Span,
     ) -> Result<(), ConversionRowConflict> {
-        let rows = self.conversion_rows.entry(pair).or_default();
+        let rows = self.declarations.conversion_rows.entry(pair).or_default();
         if let Some(previous) = rows.iter().find(|row| row.builtin) {
             return Err(ConversionRowConflict::Duplicate {
                 first_span: previous.span,
@@ -1479,8 +1325,8 @@ impl Resolver {
         fn_def_id: DefId,
         span: Span,
     ) -> Result<(), ConversionRowConflict> {
-        let scope = self.current_scope;
-        let rows = self.conversion_rows.entry(pair).or_default();
+        let scope = self.lexical.current_scope_id();
+        let rows = self.declarations.conversion_rows.entry(pair).or_default();
         if let Some(builtin) = rows.iter().find(|row| row.builtin) {
             return Err(ConversionRowConflict::BuiltinShadow {
                 builtin_span: builtin.span,
@@ -1511,13 +1357,13 @@ impl Resolver {
     #[must_use]
     pub fn conversion_row_for(&self, source: TypeId, destination: TypeId) -> Option<ConversionRow> {
         let pair = ConversionPair::new(source, destination);
-        let rows = self.conversion_rows.get(&pair)?;
-        let mut scope = Some(self.current_scope);
+        let rows = self.declarations.conversion_rows.get(&pair)?;
+        let mut scope = Some(self.lexical.current_scope_id());
         while let Some(scope_id) = scope {
             if let Some(row) = rows.iter().find(|row| row.scope == scope_id) {
                 return Some(*row);
             }
-            scope = self.scopes[scope_id.0 as usize].parent;
+            scope = self.lexical.parent_of(scope_id);
         }
         None
     }
@@ -1528,7 +1374,10 @@ impl Resolver {
     /// Includes rows from non-visible/exited scopes; no lexical selection is performed.
     #[must_use]
     pub fn conversion_rows_for(&self, pair: ConversionPair) -> &[ConversionRow] {
-        self.conversion_rows.get(&pair).map_or(&[], Vec::as_slice)
+        self.declarations
+            .conversion_rows
+            .get(&pair)
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Every enrolled row, including rows in scopes that are no longer current.
@@ -1538,19 +1387,24 @@ impl Resolver {
     /// [`Self::conversion_row_for`]. Consumers that flatten the registry must establish that
     /// enrollment was global or otherwise select the appropriate scope themselves.
     pub fn conversion_rows(&self) -> impl Iterator<Item = ConversionRow> + '_ {
-        self.conversion_rows.values().flatten().copied()
+        self.declarations
+            .conversion_rows
+            .values()
+            .flatten()
+            .copied()
     }
 
     /// Record a nominal type definition as imported (foreign to this unit).
+    #[cfg(test)]
     pub(crate) fn note_imported_type_def(&mut self, def_id: DefId) {
-        self.imported_type_def_ids.insert(def_id);
+        self.imported_nominals.note_foreign_def(def_id);
     }
 
     /// Whether a nominal type definition arrived from an imported file
     /// interface (foreign to this compilation unit).
     #[must_use]
     pub fn type_def_is_foreign(&self, def_id: DefId) -> bool {
-        self.imported_type_def_ids.contains(&def_id)
+        self.imported_nominals.is_foreign_def(def_id)
     }
 
     /// Named-helper suggestion for a pair with no visible row.
@@ -1570,7 +1424,8 @@ impl Resolver {
         destination: TypeId,
     ) -> Option<LexSymbol> {
         let pair = ConversionPair::new(source, destination);
-        self.conversion_rows
+        self.declarations
+            .conversion_rows
             .get(&pair)?
             .iter()
             .find_map(|row| row.fn_def_id)
@@ -1589,13 +1444,14 @@ impl Resolver {
     /// variant table.
     #[must_use]
     pub fn imported_file_enums(&self) -> Vec<(DefId, TypeId, Vec<ImportedEnumVariant>)> {
-        self.file_interfaces
+        self.imported_interfaces
+            .file_interfaces
             .values()
             .flat_map(|interface| interface.exports.values())
             .filter_map(|export| match export {
                 ImportedFileExport::Type(ty) => {
                     let def_id = ty.def_id?;
-                    let variants = self.imported_enum_variants.get(&def_id)?;
+                    let variants = self.imported_interfaces.enum_variants.get(&def_id)?;
                     Some((def_id, ty.ty, variants.clone()))
                 }
                 ImportedFileExport::Function(..) | ImportedFileExport::Struct(_) => None,
@@ -1625,7 +1481,7 @@ impl Resolver {
         namespace: LexSymbol,
         member: LexSymbol,
     ) -> Option<(DefId, TypeId)> {
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         let mut found: Option<(DefId, TypeId)> = None;
         for export in interface.exports.values() {
             let ImportedFileExport::Type(ty) = export else {
@@ -1635,7 +1491,7 @@ impl Resolver {
             // they must not end the scan before the namespace's enums.
             let Some(variants) = ty
                 .def_id
-                .and_then(|enum_def| self.imported_enum_variants.get(&enum_def))
+                .and_then(|enum_def| self.imported_interfaces.enum_variants.get(&enum_def))
             else {
                 continue;
             };
@@ -1678,13 +1534,13 @@ impl Resolver {
         type_name: LexSymbol,
         variant_name: LexSymbol,
     ) -> Option<(DefId, TypeId)> {
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         let type_key = Self::file_interface_export_key(interface, type_name)?;
         let ImportedFileExport::Type(ty) = interface.exports.get(&type_key)? else {
             return None;
         };
         let type_def = ty.def_id?;
-        let variants = self.imported_enum_variants.get(&type_def)?;
+        let variants = self.imported_interfaces.enum_variants.get(&type_def)?;
         let variant = variants
             .iter()
             .find(|variant| variant.name == variant_name && !variant.payload_unresolved)?;
@@ -1763,7 +1619,7 @@ impl Resolver {
         namespace: LexSymbol,
         type_name: LexSymbol,
     ) -> Option<DefId> {
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         let type_key = Self::file_interface_export_key(interface, type_name)?;
         let export = interface.exports.get(&type_key)?;
         match export {
@@ -1785,7 +1641,7 @@ impl Resolver {
         namespace: LexSymbol,
         type_name: LexSymbol,
     ) -> Option<DefId> {
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         let type_key = Self::file_interface_export_key(interface, type_name)?;
         match interface.exports.get(&type_key)? {
             ImportedFileExport::Struct(strukt) => Some(strukt.def_id),
@@ -1797,7 +1653,7 @@ impl Resolver {
     /// (enum/union exports). Struct exports and aliases return `false`.
     #[must_use]
     pub fn imported_nominal_has_variants(&self, def_id: DefId) -> bool {
-        self.imported_enum_variants.contains_key(&def_id)
+        self.imported_interfaces.enum_variants.contains_key(&def_id)
     }
 
     /// List consumer-visible export keys that carry a nominal definition in this namespace.
@@ -1807,7 +1663,8 @@ impl Resolver {
     /// not deduplicated.
     #[must_use]
     pub fn imported_file_type_exports(&self, namespace: LexSymbol) -> Vec<ImportedFileTypeExport> {
-        self.file_interfaces
+        self.imported_interfaces
+            .file_interfaces
             .get(&namespace)
             .into_iter()
             .flat_map(|interface| interface.exports.iter())
@@ -1833,17 +1690,18 @@ impl Resolver {
     /// namespaces or methods contribute nothing; order is unspecified.
     #[must_use]
     pub fn imported_file_failable_methods(&self) -> Vec<(DefId, LexSymbol)> {
-        self.file_interfaces
+        self.imported_interfaces
+            .file_interfaces
             .values()
             .flat_map(|interface| interface.exports.values())
-            .flat_map(|export| match export {
+            .filter_map(|export| match export {
                 ImportedFileExport::Struct(strukt) => {
                     Some((strukt.def_id, strukt.methods.as_slice()))
                 }
                 ImportedFileExport::Type(ty) => {
                     ty.def_id.map(|def_id| (def_id, ty.methods.as_slice()))
                 }
-                ImportedFileExport::Function(..) | ImportedFileExport::Type(_) => None,
+                ImportedFileExport::Function(..) => None,
             })
             .flat_map(|(def_id, methods)| {
                 methods
@@ -1869,7 +1727,8 @@ impl Resolver {
         name: &str,
         interner: &radix_lexer::Interner,
     ) -> Option<LexSymbol> {
-        self.file_interfaces
+        self.imported_interfaces
+            .file_interfaces
             .keys()
             .copied()
             .find(|sym| interner.resolve(*sym) == name)
@@ -1881,7 +1740,7 @@ impl Resolver {
     /// Iteration order is unspecified; each namespace key occurs once regardless of its export
     /// count.
     pub fn file_interface_namespaces(&self) -> impl Iterator<Item = LexSymbol> + '_ {
-        self.file_interfaces.keys().copied()
+        self.imported_interfaces.file_interfaces.keys().copied()
     }
 
     /// Canonical `FileInterface` export name for a consumer-locale surface.
@@ -1897,7 +1756,7 @@ impl Resolver {
         namespace: LexSymbol,
         surface: LexSymbol,
     ) -> LexSymbol {
-        let Some(interface) = self.file_interfaces.get(&namespace) else {
+        let Some(interface) = self.imported_interfaces.file_interfaces.get(&namespace) else {
             return surface;
         };
         interface
@@ -1921,7 +1780,8 @@ impl Resolver {
         namespace: LexSymbol,
         canonical: LexSymbol,
     ) -> LexSymbol {
-        self.file_interfaces
+        self.imported_interfaces
+            .file_interfaces
             .get(&namespace)
             .and_then(|interface| interface.canonical_exports.get(&canonical).copied())
             .unwrap_or(canonical)
@@ -1938,7 +1798,8 @@ impl Resolver {
         def_id: DefId,
         surface_name: LexSymbol,
     ) -> Option<LexSymbol> {
-        self.file_interfaces
+        self.imported_interfaces
+            .file_interfaces
             .values()
             .flat_map(|interface| interface.exports.values())
             .find_map(|export| {
@@ -1965,7 +1826,7 @@ impl Resolver {
     /// Idempotently records the supplied key without checking interface or lexical binding
     /// existence. Marks survive lexical scope exit and are included in snapshots.
     pub fn mark_namespace_used(&mut self, namespace: LexSymbol) {
-        self.used_namespaces.insert(namespace);
+        self.namespaces.used.insert(namespace);
     }
 
     /// Return whether a namespace binding was referenced outside the import declaration.
@@ -1973,7 +1834,7 @@ impl Resolver {
     /// False means no mark was recorded; this method does not inspect syntax or infer usage itself.
     #[must_use]
     pub fn namespace_used(&self, namespace: LexSymbol) -> bool {
-        self.used_namespaces.contains(&namespace)
+        self.namespaces.used.contains(&namespace)
     }
 
     /// Bind an existing definition and cached category under a name in the current frame.
@@ -1996,38 +1857,12 @@ impl Resolver {
         def_id: DefId,
         kind: SymbolKind,
     ) -> Result<(), LexSymbol> {
-        let previous = self.lookup_shadow.get(&name).copied();
-        let scope = &mut self.scopes[self.current_scope.0 as usize];
-        if let Some(existing) = scope.symbols.get(&name).copied() {
-            // A value binding (function or module-level value) may shadow a
-            // reader-pack type spelling in the same frame: the pack words are
-            // contextual, not reserved (`fn tensor(...)` under any locale).
-            // The type spelling stays reachable from type syntax through
-            // `shadowed_types`; a user-declared type of the same name is still
-            // a duplicate.
-            if matches!(kind, SymbolKind::Function | SymbolKind::Local)
-                && existing.kind == SymbolKind::TypeAlias
-                && self.locale_pack_type_aliases.contains_key(&existing.def_id)
-            {
-                scope.shadowed_types.insert(name, existing);
-                scope.symbols.insert(name, ScopeEntry { def_id, kind });
-                scope.shadow_deltas.push((name, previous));
-                self.lookup_shadow.insert(name, def_id);
-                return Ok(());
-            }
-
-            // Module bindings can replace type entries in this frame. Unlike the reader-pack
-            // function/local case above, this does not save a displaced type here; builtin
-            // type spelling recovery relies on the type resolver's separate registry fallback.
-            if !(kind == SymbolKind::Module && existing.kind.is_type()) {
-                return Err(name);
-            }
-        }
-        scope.symbols.insert(name, ScopeEntry { def_id, kind });
-        scope.shadow_deltas.push((name, previous));
-        // Innermost binding wins for value lookup.
-        self.lookup_shadow.insert(name, def_id);
-        Ok(())
+        self.lexical.bind_name_in_current_scope(
+            name,
+            def_id,
+            kind,
+            &self.locale_words.pack_type_aliases,
+        )
     }
 
     /// Return the reserved builtin `forma` genus id when registered.
@@ -2035,7 +1870,7 @@ impl Resolver {
     /// `None` means builtin registration has not recorded this identity.
     #[must_use]
     pub fn builtin_forma_def_id(&self) -> Option<DefId> {
-        self.builtin_forma_def_id
+        self.builtins.template().map(|entry| entry.def_id)
     }
 
     /// Return the builtin `forma.template` field symbol when registered.
@@ -2043,7 +1878,7 @@ impl Resolver {
     /// `None` means registration has not supplied the field; `Some` uses the analysis interner.
     #[must_use]
     pub fn builtin_forma_template_field(&self) -> Option<LexSymbol> {
-        self.builtin_forma_template_field
+        self.builtins.template().map(|entry| entry.template_field)
     }
 
     /// Return the builtin `forma.params` field symbol when registered.
@@ -2051,7 +1886,7 @@ impl Resolver {
     /// `None` means registration has not supplied the field; `Some` uses the analysis interner.
     #[must_use]
     pub fn builtin_forma_params_field(&self) -> Option<LexSymbol> {
-        self.builtin_forma_params_field
+        self.builtins.template().map(|entry| entry.params_field)
     }
 
     /// Record the builtin `forma` genus identity and field symbols during
@@ -2063,39 +1898,38 @@ impl Resolver {
         template_field: LexSymbol,
         params_field: LexSymbol,
     ) {
-        self.builtin_forma_def_id = Some(def_id);
-        self.builtin_forma_template_field = Some(template_field);
-        self.builtin_forma_params_field = Some(params_field);
+        self.builtins
+            .register_template(def_id, template_field, params_field);
     }
 
     /// Return the registered builtin scrinium frame definition, or `None` before registration.
     #[must_use]
     pub fn builtin_scrinium_def_id(&self) -> Option<DefId> {
-        self.builtin_scrinium_def_id
+        self.builtins.envelope_def_id()
     }
 
     /// Return the registered builtin status enum definition, or `None` before registration.
     #[must_use]
     pub fn builtin_status_def_id(&self) -> Option<DefId> {
-        self.builtin_status_def_id
+        self.builtins.status_def_id()
     }
 
     /// Return the registered builtin conversation definition, or `None` before registration.
     #[must_use]
     pub fn builtin_sermo_def_id(&self) -> Option<DefId> {
-        self.builtin_sermo_def_id
+        self.builtins.conversation_def_id()
     }
 
     /// Return the registered builtin outgoing-frame definition, or `None` before registration.
     #[must_use]
     pub fn builtin_meus_def_id(&self) -> Option<DefId> {
-        self.builtin_meus_def_id
+        self.builtins.outbound_view_def_id()
     }
 
     /// Return the registered builtin incoming-frame definition, or `None` before registration.
     #[must_use]
     pub fn builtin_tuus_def_id(&self) -> Option<DefId> {
-        self.builtin_tuus_def_id
+        self.builtins.inbound_view_def_id()
     }
 
     /// Map a portable builtin frame nominal to this resolver's definition id.
@@ -2106,13 +1940,7 @@ impl Resolver {
     /// unrelated definition.
     #[must_use]
     pub fn builtin_nominal_def_id(&self, builtin: InterfaceBuiltinNominal) -> Option<DefId> {
-        match builtin {
-            InterfaceBuiltinNominal::Sermo => self.builtin_sermo_def_id(),
-            InterfaceBuiltinNominal::Scrinium => self.builtin_scrinium_def_id(),
-            InterfaceBuiltinNominal::Meus => self.builtin_meus_def_id(),
-            InterfaceBuiltinNominal::Tuus => self.builtin_tuus_def_id(),
-            InterfaceBuiltinNominal::Status => self.builtin_status_def_id(),
-        }
+        self.builtins.nominal_def_id(builtin)
     }
 
     /// Recognize a compiler-owned frame nominal by definition id when
@@ -2128,20 +1956,7 @@ impl Resolver {
         kind: InterfaceNominalKind,
         def_id: DefId,
     ) -> Option<InterfaceBuiltinNominal> {
-        let builtin = if Some(def_id) == self.builtin_sermo_def_id() {
-            InterfaceBuiltinNominal::Sermo
-        } else if Some(def_id) == self.builtin_scrinium_def_id() {
-            InterfaceBuiltinNominal::Scrinium
-        } else if Some(def_id) == self.builtin_meus_def_id() {
-            InterfaceBuiltinNominal::Meus
-        } else if Some(def_id) == self.builtin_tuus_def_id() {
-            InterfaceBuiltinNominal::Tuus
-        } else if Some(def_id) == self.builtin_status_def_id() {
-            InterfaceBuiltinNominal::Status
-        } else {
-            return None;
-        };
-        (builtin.kind() == kind).then_some(builtin)
+        self.builtins.nominal_for_def_id(kind, def_id)
     }
 
     /// Builtin `trapped<R, T>` genus definition id.
@@ -2149,7 +1964,7 @@ impl Resolver {
     /// Returns `None` until registration; presence does not mean the program applied the genus.
     #[must_use]
     pub fn builtin_trapped_def_id(&self) -> Option<DefId> {
-        self.builtin_trapped_def_id
+        self.builtins.trapped_def_id()
     }
 
     /// Whether the program applied the builtin `trapped<R, T>` genus: a
@@ -2157,17 +1972,17 @@ impl Resolver {
     /// implicitly through its re-typed result). Drives HIR item injection.
     #[must_use]
     pub fn builtin_trapped_applied(&self) -> bool {
-        self.builtin_trapped_applied
+        self.builtins.trapped_applied()
     }
 
     /// Record the builtin `trapped` genus definition id at registration.
     pub(crate) fn register_builtin_trapped_def_id(&mut self, def_id: DefId) {
-        self.builtin_trapped_def_id = Some(def_id);
+        self.builtins.register_trapped(def_id);
     }
 
     /// Record that the program applies the builtin `trapped<R, T>` genus.
     pub(crate) fn mark_builtin_trapped_applied(&mut self) {
-        self.builtin_trapped_applied = true;
+        self.builtins.mark_trapped_applied();
     }
 
     /// Record the builtin scrinium identity and its declaration-ordered field symbols.
@@ -2178,33 +1993,32 @@ impl Resolver {
         def_id: DefId,
         field_symbols: Vec<LexSymbol>,
     ) {
-        self.builtin_scrinium_def_id = Some(def_id);
-        self.builtin_scrinium_field_symbols = field_symbols;
+        self.builtins.register_envelope(def_id, field_symbols);
     }
 
     /// Borrow registered scrinium field names in declaration order; empty before registration.
     pub(crate) fn builtin_scrinium_field_symbols(&self) -> &[LexSymbol] {
-        &self.builtin_scrinium_field_symbols
+        self.builtins.envelope_field_symbols()
     }
 
     /// Record the builtin status enum identity, replacing any earlier registration.
     pub(crate) fn register_builtin_status(&mut self, def_id: DefId) {
-        self.builtin_status_def_id = Some(def_id);
+        self.builtins.register_status(def_id);
     }
 
     /// Record the builtin conversation nominal identity, replacing any earlier registration.
     pub(crate) fn register_builtin_sermo(&mut self, def_id: DefId) {
-        self.builtin_sermo_def_id = Some(def_id);
+        self.builtins.register_conversation(def_id);
     }
 
     /// Record the builtin outgoing-frame nominal identity, replacing any earlier registration.
     pub(crate) fn register_builtin_meus(&mut self, def_id: DefId) {
-        self.builtin_meus_def_id = Some(def_id);
+        self.builtins.register_outbound_view(def_id);
     }
 
     /// Record the builtin incoming-frame nominal identity, replacing any earlier registration.
     pub(crate) fn register_builtin_tuus(&mut self, def_id: DefId) {
-        self.builtin_tuus_def_id = Some(def_id);
+        self.builtins.register_inbound_view(def_id);
     }
 
     /// Link a registered status variant to its parent and append its name to declaration order.
@@ -2217,17 +2031,13 @@ impl Resolver {
         variant_name: LexSymbol,
     ) {
         self.register_variant_parent(variant_def_id, enum_def_id);
-        self.builtin_status_variants
-            .push((variant_def_id, variant_name));
+        self.builtins
+            .push_status_variant(variant_def_id, variant_name);
     }
 
     /// Clone ordered builtin status variants, or return an empty list for another parent.
     pub(crate) fn builtin_status_variants(&self, enum_def_id: DefId) -> Vec<(DefId, LexSymbol)> {
-        if self.builtin_status_def_id == Some(enum_def_id) {
-            self.builtin_status_variants.clone()
-        } else {
-            Vec::new()
-        }
+        self.builtins.status_variants(enum_def_id)
     }
 
     /// Record parent membership and index the variant name when symbol metadata already exists.
@@ -2235,16 +2045,9 @@ impl Resolver {
     /// Call once per variant after storing its symbol. Repeated calls append duplicate bare-name
     /// candidates; changing the parent does not remove old index entries.
     pub(crate) fn register_variant_parent(&mut self, variant_def_id: DefId, enum_def_id: DefId) {
-        self.variant_parents.insert(variant_def_id, enum_def_id);
-        if let Some(symbol) = self.symbols.get(&variant_def_id) {
-            self.variants_by_parent_name
-                .entry((enum_def_id, symbol.name))
-                .or_insert(variant_def_id);
-            self.variants_by_name
-                .entry(symbol.name)
-                .or_default()
-                .push(variant_def_id);
-        }
+        let symbol_name = self.symbols.get(&variant_def_id).map(|symbol| symbol.name);
+        self.variants
+            .register_parent(variant_def_id, enum_def_id, symbol_name);
     }
 
     /// Register a variant under its parent union/enum identity.
@@ -2315,11 +2118,7 @@ impl Resolver {
                 span,
             },
         );
-        self.variant_parents.insert(def_id, parent_def_id);
-        self.variants_by_parent_name
-            .entry((parent_def_id, name))
-            .or_insert(def_id);
-        self.variants_by_name.entry(name).or_default().push(def_id);
+        self.variants.insert_links(def_id, parent_def_id, name);
     }
 
     /// Find one declared variant under a specific enum/union definition.
@@ -2335,15 +2134,13 @@ impl Resolver {
         // row) but is flagged `payload_unresolved` and must not resolve as a
         // member here — the package-MIR merge depends on that exclusion to
         // fail closed on the unknown payload identity.
-        if let Some(variants) = self.imported_enum_variants.get(&enum_def_id) {
+        if let Some(variants) = self.imported_interfaces.enum_variants.get(&enum_def_id) {
             return variants
                 .iter()
                 .find(|variant| variant.name == variant_name && !variant.payload_unresolved)
                 .map(|variant| variant.def_id);
         }
-        self.variants_by_parent_name
-            .get(&(enum_def_id, variant_name))
-            .copied()
+        self.variants.child_of(enum_def_id, variant_name)
     }
 
     /// Prefer user declarations over compiler-installed parents, then imported ones.
@@ -2366,76 +2163,8 @@ impl Resolver {
     /// bindings can shadow variants; qualified membership/payload admission is a separate query.
     #[must_use]
     pub fn lookup_variant_bare(&self, name: LexSymbol) -> BareVariantLookup {
-        let mut user_variant: Option<DefId> = None;
-        let mut user_unions = 0usize;
-        let mut imported_variant: Option<DefId> = None;
-        let mut imported_unions = 0usize;
-        let mut local_variant: Option<DefId> = None;
-        let mut local_unions = 0usize;
-        let mut single: Option<DefId> = None;
-        let mut defining_unions = 0usize;
-        for &variant_def_id in self.variants_by_name.get(&name).into_iter().flatten() {
-            let Some(symbol) = self.symbols.get(&variant_def_id) else {
-                continue;
-            };
-            if symbol.kind == SymbolKind::Variant && symbol.name == name {
-                defining_unions += 1;
-                single = Some(variant_def_id);
-                let Some(&parent_def_id) = self.variant_parents.get(&variant_def_id) else {
-                    continue;
-                };
-                if !self.imported_enum_variants.contains_key(&parent_def_id) {
-                    local_unions += 1;
-                    local_variant = Some(variant_def_id);
-                    if !parent_def_id.is_builtin() {
-                        user_unions += 1;
-                        user_variant = Some(variant_def_id);
-                    }
-                } else {
-                    imported_unions += 1;
-                    imported_variant = Some(variant_def_id);
-                }
-            }
-        }
-        // Prefer user declarations before counting builtin-local and imported candidates; a
-        // prelude registration or an import with a coincidentally matching variant would
-        // otherwise make a user's bare use ambiguous. The single-local arm also carries that
-        // variant's identity because the loop sets both.
-        if user_unions > 0 {
-            return match user_variant {
-                Some(def_id) if user_unions == 1 => BareVariantLookup::Single(def_id),
-                _ => BareVariantLookup::Ambiguous {
-                    defining_unions: user_unions,
-                },
-            };
-        }
-        // Prefer imported declarations before builtin-local candidates; a prelude
-        // registration with a coincidentally matching variant must not rebind a spelling an
-        // import already defines, and only imports contribute to that ambiguity.
-        if imported_unions > 0 {
-            return match imported_variant {
-                Some(def_id) if imported_unions == 1 => BareVariantLookup::Single(def_id),
-                _ => BareVariantLookup::Ambiguous {
-                    defining_unions: imported_unions,
-                },
-            };
-        }
-        if local_unions > 0 {
-            return match local_variant {
-                Some(def_id) if local_unions == 1 => BareVariantLookup::Single(def_id),
-                _ => BareVariantLookup::Ambiguous {
-                    defining_unions: local_unions,
-                },
-            };
-        }
-        // The loop sets `single` on every increment of `defining_unions`, so
-        // the count-1 arm structurally carries the defining variant: binding
-        // the Some case here needs no panicking call to bridge the Option.
-        match (defining_unions, single) {
-            (0, _) => BareVariantLookup::None,
-            (1, Some(def_id)) => BareVariantLookup::Single(def_id),
-            _ => BareVariantLookup::Ambiguous { defining_unions },
-        }
+        self.variants
+            .lookup_bare(name, &self.symbols, &self.imported_interfaces.enum_variants)
     }
 
     /// Variant lists for exhaustiveness checks on imported enums and the builtin status enum.
@@ -2450,7 +2179,8 @@ impl Resolver {
     #[must_use]
     pub fn non_local_enum_variants(&self) -> Vec<(DefId, Vec<DefId>)> {
         let mut lists: Vec<(DefId, Vec<DefId>)> = self
-            .imported_enum_variants
+            .imported_interfaces
+            .enum_variants
             .iter()
             .map(|(&enum_def, variants)| {
                 let nameable = variants
@@ -2460,14 +2190,8 @@ impl Resolver {
                 (enum_def, nameable.collect())
             })
             .collect();
-        if let Some(status) = self.builtin_status_def_id {
-            lists.push((
-                status,
-                self.builtin_status_variants
-                    .iter()
-                    .map(|(def_id, _)| *def_id)
-                    .collect(),
-            ));
+        if let Some(status_entry) = self.builtins.status_variant_def_ids() {
+            lists.push(status_entry);
         }
         lists
     }
@@ -2481,10 +2205,7 @@ impl Resolver {
     /// links; this enumeration does not establish that each variant is currently nameable.
     #[must_use]
     pub fn variant_parents_all(&self) -> Vec<(DefId, DefId)> {
-        self.variant_parents
-            .iter()
-            .map(|(&variant, &parent)| (variant, parent))
-            .collect()
+        self.variants.all_parents()
     }
 
     /// Keep the identity map and first-registration-order mirror coherent on insert or update.
@@ -2493,15 +2214,7 @@ impl Resolver {
         def_id: DefId,
         builtin: radix_types::MirKernelBuiltin,
     ) {
-        if self.gpu_builtins.insert(def_id, builtin).is_none() {
-            self.gpu_builtins_order.push((def_id, builtin));
-        } else if let Some(slot) = self
-            .gpu_builtins_order
-            .iter_mut()
-            .find(|(candidate, _)| *candidate == def_id)
-        {
-            slot.1 = builtin;
-        }
+        self.builtins.register_gpu(def_id, builtin);
     }
 
     /// Return the registered kernel intrinsic for this definition, or `None` if unregistered.
@@ -2509,7 +2222,7 @@ impl Resolver {
     /// This is identity lookup, not proof that the selected target can execute the intrinsic.
     #[must_use]
     pub fn gpu_builtin(&self, def_id: DefId) -> Option<radix_types::MirKernelBuiltin> {
-        self.gpu_builtins.get(&def_id).copied()
+        self.builtins.gpu(def_id)
     }
 
     /// Borrow all registered kernel intrinsic bindings in first-registration order.
@@ -2518,7 +2231,7 @@ impl Resolver {
     /// installed. The slice and the identity lookup describe the same registrations.
     #[must_use]
     pub fn gpu_builtins(&self) -> &[(DefId, radix_types::MirKernelBuiltin)] {
-        &self.gpu_builtins_order
+        self.builtins.gpu_slice()
     }
 
     /// Allocate a fresh definition identity for a user declaration.
@@ -2536,9 +2249,7 @@ impl Resolver {
     ///
     /// Panics on `u32` counter overflow when overflow checks are enabled; otherwise it wraps.
     pub fn fresh_def_id(&mut self) -> DefId {
-        let id = DefId(self.next_def_id);
-        self.next_def_id += 1;
-        id
+        self.ids.fresh_user()
     }
 
     /// Allocate a fresh definition identity for a compiler-injected builtin.
@@ -2554,9 +2265,7 @@ impl Resolver {
     ///
     /// Panics on `u32` counter overflow when overflow checks are enabled; otherwise it wraps.
     pub fn fresh_builtin_def_id(&mut self) -> DefId {
-        let id = DefId(self.next_builtin_def_id);
-        self.next_builtin_def_id += 1;
-        id
+        self.ids.fresh_builtin()
     }
 
     /// Enter a fresh, empty child frame and make it current until [`Self::exit_scope`].
@@ -2571,12 +2280,7 @@ impl Resolver {
     /// Panics if the total number of allocated frames exceeds `u32::MAX`, since the next index
     /// cannot be represented by [`ScopeId`]. Exited frames still count toward this limit.
     pub fn enter_scope(&mut self, kind: ScopeKind) -> ScopeId {
-        let id = ScopeId(u32::try_from(self.scopes.len()).expect("scope stack fits u32"));
-        let scope = Scope::new(id, Some(self.current_scope), kind);
-        self.scopes.push(scope);
-        self.current_scope = id;
-        // Shadow stays valid: the new frame is empty, so nearest bindings are unchanged.
-        id
+        self.lexical.enter_scope(kind)
     }
 
     /// Exit the current scope, staying at global if there is no parent.
@@ -2585,23 +2289,7 @@ impl Resolver {
     /// symbol metadata, and conversion rows remain allocated, but their bindings no longer affect
     /// the active lookup chain. Repeated exit at the global frame is a no-op.
     pub fn exit_scope(&mut self) {
-        let dropped_scope = self.current_scope;
-        if let Some(parent) = self.scopes[dropped_scope.0 as usize].parent {
-            self.current_scope = parent;
-            let deltas = std::mem::take(&mut self.scopes[dropped_scope.0 as usize].shadow_deltas);
-            // A type spelling can be replaced more than once in one frame. Undo must therefore
-            // be LIFO: replaying forwards could leave an intermediate, now-exited binding visible.
-            for (name, previous) in deltas.into_iter().rev() {
-                match previous {
-                    Some(def_id) => {
-                        self.lookup_shadow.insert(name, def_id);
-                    }
-                    None => {
-                        self.lookup_shadow.remove(&name);
-                    }
-                }
-            }
-        }
+        self.lexical.exit_scope();
     }
 
     /// Bind a symbol's name in the current frame and store its definition metadata.
@@ -2645,7 +2333,7 @@ impl Resolver {
     /// filter symbol kinds, inspect the variant-only namespace, or enforce declaration visibility.
     #[must_use]
     pub fn lookup(&self, name: LexSymbol) -> Option<DefId> {
-        self.lookup_shadow.get(&name).copied()
+        self.lexical.lookup(name)
     }
 
     /// Record that a builtin-claimed expression is shadowed by a value binding.
@@ -2653,7 +2341,7 @@ impl Resolver {
     /// Replaces any previous decision for the parsed node. Both the node and definition must belong
     /// to this analysis; scope exit does not remove the decision needed by HIR lowering.
     pub fn record_shadowed_builtin(&mut self, node: radix_syntax::NodeId, def_id: DefId) {
-        self.shadowed_builtins.insert(node, def_id);
+        self.side_tables.shadowed_builtins.insert(node, def_id);
     }
 
     /// Return the recorded value binding that shadows a builtin-claimed expression.
@@ -2662,7 +2350,7 @@ impl Resolver {
     /// establish that the node is a valid builtin use or that the recorded definition is typed.
     #[must_use]
     pub fn shadowed_builtin(&self, node: radix_syntax::NodeId) -> Option<DefId> {
-        self.shadowed_builtins.get(&node).copied()
+        self.side_tables.shadowed_builtins.get(&node).copied()
     }
 
     /// Record per-position `iuncta` labels for a binding.
@@ -2670,7 +2358,7 @@ impl Resolver {
     /// Replaces the previous row. Vector order is tuple position; each `None` is an unlabeled slot.
     /// This metadata does not alter tuple type identity or validate vector length against a type.
     pub fn record_tuple_element_labels(&mut self, def_id: DefId, labels: Vec<Option<LexSymbol>>) {
-        self.tuple_element_labels.insert(def_id, labels);
+        self.side_tables.tuple_element_labels.insert(def_id, labels);
     }
 
     /// Per-position `iuncta` labels for a binding, if an annotation was recorded.
@@ -2679,7 +2367,10 @@ impl Resolver {
     /// Inner `None` entries denote unlabeled positions, not missing analysis for the whole binding.
     #[must_use]
     pub fn tuple_element_labels(&self, def_id: DefId) -> Option<&[Option<LexSymbol>]> {
-        self.tuple_element_labels.get(&def_id).map(Vec::as_slice)
+        self.side_tables
+            .tuple_element_labels
+            .get(&def_id)
+            .map(Vec::as_slice)
     }
 
     /// Record the closed-set member names a binding's annotation names.
@@ -2687,7 +2378,7 @@ impl Resolver {
     /// Replaces the row while preserving caller order and spellings. No membership validation or
     /// deduplication is performed; this is diagnostic context, not the semantic union type itself.
     pub fn record_subject_member_set(&mut self, def_id: DefId, members: Vec<String>) {
-        self.subject_member_sets.insert(def_id, members);
+        self.side_tables.subject_member_sets.insert(def_id, members);
     }
 
     /// Closed-set member names recorded for a binding, if an annotation was seen.
@@ -2695,7 +2386,10 @@ impl Resolver {
     /// `None` means no row was recorded; an empty slice is a stored row with no member spellings.
     #[must_use]
     pub fn subject_member_set(&self, def_id: DefId) -> Option<&[String]> {
-        self.subject_member_sets.get(&def_id).map(Vec::as_slice)
+        self.side_tables
+            .subject_member_sets
+            .get(&def_id)
+            .map(Vec::as_slice)
     }
 
     /// Return visible value-namespace names from the current lexical scope.
@@ -2704,15 +2398,7 @@ impl Resolver {
     /// filtered to value kinds (type bindings that win a name are excluded). Missing symbol
     /// metadata also excludes a binding. Order is unspecified; variant-only names are not added.
     pub(crate) fn visible_value_names(&self) -> Vec<LexSymbol> {
-        self.lookup_shadow
-            .iter()
-            .filter_map(|(&name, &def_id)| {
-                self.symbols
-                    .get(&def_id)
-                    .is_some_and(|symbol| symbol.kind.is_value_name())
-                    .then_some(name)
-            })
-            .collect()
+        self.lexical.visible_value_names(&self.symbols)
     }
 
     /// Look up the nearest visible type-bearing definition for a source name.
@@ -2728,22 +2414,7 @@ impl Resolver {
     /// per candidate.
     #[must_use]
     pub fn lookup_type(&self, name: LexSymbol) -> Option<DefId> {
-        let mut scope_id = Some(self.current_scope);
-
-        while let Some(id) = scope_id {
-            let scope = &self.scopes[id.0 as usize];
-            if let Some(entry) = scope.symbols.get(&name)
-                && entry.kind.is_type()
-            {
-                return Some(entry.def_id);
-            }
-            if let Some(entry) = scope.shadowed_types.get(&name) {
-                return Some(entry.def_id);
-            }
-            scope_id = scope.parent;
-        }
-
-        None
+        self.lexical.lookup_type(name)
     }
 
     /// Get symbol metadata by definition identity.
@@ -2775,7 +2446,8 @@ impl Resolver {
         def_id: DefId,
         kinds: impl IntoIterator<Item = radix_syntax::GenericParamKind>,
     ) {
-        self.generic_param_kinds
+        self.declarations
+            .generic_param_kinds
             .insert(def_id, kinds.into_iter().collect());
     }
 
@@ -2785,7 +2457,10 @@ impl Resolver {
     /// Order is declaration order, not sorted by parameter kind.
     #[must_use]
     pub fn generic_param_kinds(&self, def_id: DefId) -> Option<&[radix_syntax::GenericParamKind]> {
-        self.generic_param_kinds.get(&def_id).map(Vec::as_slice)
+        self.declarations
+            .generic_param_kinds
+            .get(&def_id)
+            .map(Vec::as_slice)
     }
 
     /// Record ordered generic descriptors, including declaration defaults, for
@@ -2799,7 +2474,8 @@ impl Resolver {
         def_id: DefId,
         descriptors: impl IntoIterator<Item = radix_types::GenericParamDescriptor>,
     ) {
-        self.generic_param_descriptors
+        self.declarations
+            .generic_param_descriptors
             .insert(def_id, descriptors.into_iter().collect());
     }
 
@@ -2813,7 +2489,8 @@ impl Resolver {
         &self,
         def_id: DefId,
     ) -> Option<&[radix_types::GenericParamDescriptor]> {
-        self.generic_param_descriptors
+        self.declarations
+            .generic_param_descriptors
             .get(&def_id)
             .map(Vec::as_slice)
     }
@@ -2825,7 +2502,7 @@ impl Resolver {
     /// metadata; this setter does not check definition kind, schema consistency, or symbol
     /// existence.
     pub fn register_schema(&mut self, def_id: DefId, schema: crate::SchemaDef) {
-        self.schemas.insert(def_id, schema);
+        self.declarations.schemas.insert(def_id, schema);
     }
 
     /// Return resolved relational schema metadata stored for this definition.
@@ -2834,18 +2511,18 @@ impl Resolver {
     /// does not prove that resolution succeeded: callers must still honor its diagnostics.
     #[must_use]
     pub fn schema_def(&self, def_id: DefId) -> Option<&crate::SchemaDef> {
-        self.schemas.get(&def_id)
+        self.declarations.schemas.get(&def_id)
     }
 
     /// Record one locale-pack value-class surface (`finite`, `finitus`).
     pub fn record_value_class_surface(&mut self, name: LexSymbol) {
-        self.value_class_surfaces.insert(name);
+        self.locale_words.value_class_surfaces.insert(name);
     }
 
     /// Whether a source spelling names a locale-pack value class.
     #[must_use]
     pub fn is_value_class_surface(&self, name: LexSymbol) -> bool {
-        self.value_class_surfaces.contains(&name)
+        self.locale_words.value_class_surfaces.contains(&name)
     }
 
     /// Record one locale-pack `[types]` surface as a builtin `TypeAlias` def.
@@ -2853,7 +2530,7 @@ impl Resolver {
     /// Replaces the recorded surface for the identity. The caller must also register the type-alias
     /// symbol and binding; this side table alone neither defines a type nor checks its spelling.
     pub fn record_locale_pack_type_alias(&mut self, def_id: DefId, name: LexSymbol) {
-        self.locale_pack_type_aliases.insert(def_id, name);
+        self.locale_words.pack_type_aliases.insert(def_id, name);
     }
 
     /// Builtin `TypeAlias` defs installed from the reader-locale pack.
@@ -2861,7 +2538,7 @@ impl Resolver {
     /// Order is unspecified. Each recorded definition occurs once, even if its binding was
     /// displaced.
     pub fn locale_pack_type_alias_defs(&self) -> impl Iterator<Item = DefId> + '_ {
-        self.locale_pack_type_aliases.keys().copied()
+        self.locale_words.pack_type_aliases.keys().copied()
     }
 
     /// Surface spellings for locale-pack `TypeAlias` defs, for emit-table names.
@@ -2872,7 +2549,8 @@ impl Resolver {
         &self,
         interner: &radix_lexer::Interner,
     ) -> FxHashMap<DefId, String> {
-        self.locale_pack_type_aliases
+        self.locale_words
+            .pack_type_aliases
             .iter()
             .map(|(&def_id, &name)| (def_id, interner.resolve(name).to_owned()))
             .collect()
@@ -2884,7 +2562,7 @@ impl Resolver {
     /// and `lookup_type` for visible bindings, rather than searching only this frame.
     #[must_use]
     pub fn current(&self) -> &Scope {
-        &self.scopes[self.current_scope.0 as usize]
+        self.lexical.current()
     }
 
     /// Return whether the current context is inside a loop in this function.
@@ -2894,20 +2572,7 @@ impl Resolver {
     /// A function or closure boundary stops the search.
     #[must_use]
     pub fn in_loop(&self) -> bool {
-        let mut scope_id = Some(self.current_scope);
-
-        while let Some(id) = scope_id {
-            let scope = &self.scopes[id.0 as usize];
-            if matches!(scope.kind, ScopeKind::Loop | ScopeKind::CarriedReduce) {
-                return true;
-            }
-            if scope.kind == ScopeKind::Function {
-                return false;
-            }
-            scope_id = scope.parent;
-        }
-
-        false
+        self.lexical.in_loop()
     }
 
     /// Return whether `rumpe` may target an enclosing breakable scope.
@@ -2917,23 +2582,7 @@ impl Resolver {
     /// loop. Returns false when no eligible scope occurs before that boundary or the root.
     #[must_use]
     pub fn in_breakable(&self) -> bool {
-        let mut scope_id = Some(self.current_scope);
-
-        while let Some(id) = scope_id {
-            let scope = &self.scopes[id.0 as usize];
-            if matches!(
-                scope.kind,
-                ScopeKind::Loop | ScopeKind::Breakable | ScopeKind::CarriedReduce
-            ) {
-                return true;
-            }
-            if scope.kind == ScopeKind::Function {
-                return false;
-            }
-            scope_id = scope.parent;
-        }
-
-        false
+        self.lexical.in_breakable()
     }
 
     /// Return whether the current context is inside a function scope.
@@ -2942,17 +2591,7 @@ impl Resolver {
     /// inspected.
     #[must_use]
     pub fn in_function(&self) -> bool {
-        let mut scope_id = Some(self.current_scope);
-
-        while let Some(id) = scope_id {
-            let scope = &self.scopes[id.0 as usize];
-            if matches!(scope.kind, ScopeKind::Function | ScopeKind::CarriedReduce) {
-                return true;
-            }
-            scope_id = scope.parent;
-        }
-
-        false
+        self.lexical.in_function()
     }
 
     /// Reconstruct resolver import state from a serialized snapshot.
@@ -3212,30 +2851,29 @@ impl Resolver {
 
         let used_namespaces: FxHashSet<LexSymbol> = snapshot.used_namespaces.into_iter().collect();
 
-        let imported_nominal_types: FxHashMap<(InterfaceNominalKind, LexSymbol), TypeId> = snapshot
-            .imported_nominal_types
-            .into_iter()
-            .map(|((kind, name), ty)| ((interface_nominal_kind_from_wire(kind), name), ty))
-            .collect();
-
-        let ambiguous_imported_nominal_types: FxHashSet<(InterfaceNominalKind, LexSymbol)> =
+        let imported_nominals = ImportedNominalIndex::from_legacy_snapshot(
+            snapshot
+                .imported_nominal_types
+                .into_iter()
+                .map(|((kind, name), ty)| ((interface_nominal_kind_from_wire(kind), name), ty)),
             snapshot
                 .ambiguous_imported_nominal_types
                 .into_iter()
-                .map(|(kind, name)| (interface_nominal_kind_from_wire(kind), name))
-                .collect();
+                .map(|(kind, name)| (interface_nominal_kind_from_wire(kind), name)),
+        );
 
-        let mut resolver = Self {
-            namespace_exports,
-            file_interfaces,
-            imported_nominal_types,
-            ambiguous_imported_nominal_types,
-            conversion_rows,
-            used_namespaces,
-            ..Self::new()
-        };
+        let mut resolver = Self::new();
+        resolver.namespaces.exports = namespace_exports;
+        resolver.namespaces.used = used_namespaces;
+        resolver.imported_interfaces.file_interfaces = file_interfaces;
+        resolver.imported_nominals = imported_nominals;
+        resolver.declarations.conversion_rows = conversion_rows;
         for (enum_def, enum_ty, variants, shared_fields) in imported_enums {
-            if resolver.imported_enum_variants.contains_key(&enum_def) {
+            if resolver
+                .imported_interfaces
+                .enum_variants
+                .contains_key(&enum_def)
+            {
                 continue;
             }
             for variant in &variants {
@@ -3244,8 +2882,11 @@ impl Resolver {
                     symbol.ty = Some(enum_ty);
                 }
             }
-            resolver.imported_enum_variants.insert(enum_def, variants);
-            resolver.commune_fields.insert(
+            resolver
+                .imported_interfaces
+                .enum_variants
+                .insert(enum_def, variants);
+            resolver.declarations.commune_fields.insert(
                 enum_def,
                 shared_fields
                     .into_iter()
@@ -3303,7 +2944,8 @@ impl Resolver {
         };
 
         let mut namespace_exports: Vec<_> = self
-            .namespace_exports
+            .namespaces
+            .exports
             .iter()
             .map(|(&ns, members)| {
                 let mut members: Vec<_> = members.keys().copied().collect();
@@ -3314,6 +2956,7 @@ impl Resolver {
         namespace_exports.sort_by_key(|(ns, _)| ns.0);
 
         let mut file_interfaces: Vec<_> = self
+            .imported_interfaces
             .file_interfaces
             .iter()
             .map(|(&ns, imported)| {
@@ -3327,7 +2970,8 @@ impl Resolver {
                             }
                             ImportedFileExport::Type(ty) => {
                                 if let Some(def_id) = ty.def_id
-                                    && let Some(variants) = self.imported_enum_variants.get(&def_id)
+                                    && let Some(variants) =
+                                        self.imported_interfaces.enum_variants.get(&def_id)
                                 {
                                     let to_wire_field =
                                         |field: &ImportedFileStructField| StructFieldSnapshot {
@@ -3356,6 +3000,7 @@ impl Resolver {
                                             })
                                             .collect(),
                                         shared_fields: self
+                                            .declarations
                                             .commune_fields
                                             .get(&def_id)
                                             .into_iter()
@@ -3491,26 +3136,33 @@ impl Resolver {
             .collect();
         file_interfaces.sort_by_key(|(ns, _)| ns.0);
 
-        let mut used_namespaces: Vec<_> = self.used_namespaces.iter().copied().collect();
+        let mut used_namespaces: Vec<_> = self.namespaces.used.iter().copied().collect();
         used_namespaces.sort_by_key(|namespace| namespace.0);
 
-        let mut imported_nominal_types: Vec<_> = self
-            .imported_nominal_types
-            .iter()
-            .map(|(&(kind, name), &ty)| ((interface_nominal_kind_to_wire(kind), name), ty))
-            .collect();
+        let mut imported_nominal_types = Vec::new();
+        let mut ambiguous_imported_nominal_types = Vec::new();
+        for ((kind, name), entry) in self.imported_nominals.legacy_entries() {
+            let wire_kind = interface_nominal_kind_to_wire(kind);
+            match entry {
+                LegacyNominalEntry::Unique(ty) => {
+                    imported_nominal_types.push(((wire_kind, name), ty));
+                }
+                LegacyNominalEntry::Ambiguous => {
+                    ambiguous_imported_nominal_types.push((wire_kind, name));
+                }
+                LegacyNominalEntry::SnapshotAmbiguousWithType(ty) => {
+                    imported_nominal_types.push(((wire_kind, name), ty));
+                    ambiguous_imported_nominal_types.push((wire_kind, name));
+                }
+            }
+        }
         imported_nominal_types
             .sort_by_key(|((kind, name), _)| (nominal_kind_wire_sort_key(*kind), name.0));
-
-        let mut ambiguous_imported_nominal_types: Vec<(radix_hir_fhir::NominalKind, LexSymbol)> =
-            self.ambiguous_imported_nominal_types
-                .iter()
-                .map(|&(kind, name)| (interface_nominal_kind_to_wire(kind), name))
-                .collect();
         ambiguous_imported_nominal_types
             .sort_by_key(|(kind, name)| (nominal_kind_wire_sort_key(*kind), name.0));
 
         let mut conversion_rows = self
+            .declarations
             .conversion_rows
             .values()
             .flat_map(|rows| {
@@ -3566,3 +3218,7 @@ impl Default for Resolver {
         Self::new()
     }
 }
+
+#[cfg(test)]
+#[path = "scope_proof_test.rs"]
+mod scope_proof_test;

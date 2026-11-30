@@ -1,5 +1,99 @@
 use super::*;
 
+/// Shared inputs for installing one namespace's portable file interface.
+struct InterfaceInstallContext<'a> {
+    namespace_name: &'a str,
+    interface: &'a FileInterface,
+    interner: &'a mut radix_lexer::Interner,
+    types: &'a mut TypeTable,
+    locale_pack: Option<&'a LocalePack>,
+}
+
+/// Locale-projected metadata for a top-level export that passed admission.
+struct ProjectedTopLevelMember {
+    export_identity: Option<InterfaceLibraryIdentity>,
+    member_kind: InterfaceMemberKind,
+    projected_members: Vec<String>,
+}
+
+/// Imported `field_walk_template` status for one exported function.
+enum PreparedFieldWalkTemplate {
+    /// Not flagged `field_walk_template`.
+    Absent,
+    /// Flagged `field_walk_template`, without a transported/remapped portable HIR body.
+    Opaque,
+    /// Flagged `field_walk_template` with its consumer-local HIR body.
+    Imported(ImportedFieldWalkTemplate),
+}
+
+impl PreparedFieldWalkTemplate {
+    fn into_map_entry(&self) -> Option<Option<ImportedFieldWalkTemplate>> {
+        match self {
+            Self::Absent => None,
+            Self::Opaque => Some(None),
+            Self::Imported(template) => Some(Some(template.clone())),
+        }
+    }
+}
+
+/// Precomputed consumer-side function payload inserted under each projected surface.
+struct PreparedFunctionPayload {
+    exported: ImportedFileExport,
+    policy: Option<(DefId, Vec<TensorEdgePolicyRequirement>)>,
+    param_names: Option<Vec<LexSymbol>>,
+    unbound_size_params: Option<Vec<(usize, LexSymbol, bool)>>,
+    field_walk_template: PreparedFieldWalkTemplate,
+}
+
+/// Check top-level locale admission and project consumer spellings for one export.
+///
+/// Returns `Err(skipped)` when a strict locale pack omits the member so phase 1 can record it
+/// once while later phases silently skip omitted members.
+fn project_top_level_member(
+    namespace_name: &str,
+    interface_identity: Option<&InterfaceLibraryIdentity>,
+    member: &str,
+    member_kind: InterfaceMemberKind,
+    locale_pack: Option<&LocalePack>,
+) -> Result<ProjectedTopLevelMember, Box<FileInterfaceSkippedExport>> {
+    let (export_identity, canonical_member) = reexport_context(interface_identity, member);
+    if !install_localized_member(
+        locale_pack,
+        export_identity.as_ref(),
+        None,
+        Some(member_kind),
+        &canonical_member,
+    ) {
+        return Err(Box::new(FileInterfaceSkippedExport::new(
+            namespace_name,
+            export_identity.as_ref(),
+            None,
+            member_kind,
+            member,
+            skipped_member_surfaces(
+                locale_pack,
+                export_identity.as_ref(),
+                None,
+                member_kind,
+                &canonical_member,
+            ),
+            "strict_locale_pack_member_omitted",
+        )));
+    }
+    let projected_members = projected_member_names(
+        locale_pack,
+        export_identity.as_ref(),
+        None,
+        member_kind,
+        &canonical_member,
+    );
+    Ok(ProjectedTopLevelMember {
+        export_identity,
+        member_kind,
+        projected_members,
+    })
+}
+
 impl Resolver {
     /// Install package-supplied file-namespace exports (name → tier) using this
     /// compilation's interner.
@@ -12,14 +106,14 @@ impl Resolver {
         exports: &BTreeMap<String, BTreeMap<String, VisibilityTier>>,
         interner: &mut radix_lexer::Interner,
     ) {
-        self.namespace_exports.clear();
+        self.namespaces.exports.clear();
         for (namespace, members) in exports {
             let namespace = interner.intern(namespace);
             let members = members
                 .iter()
                 .map(|(member, tier)| (interner.intern(member), *tier))
                 .collect();
-            self.namespace_exports.insert(namespace, members);
+            self.namespaces.exports.insert(namespace, members);
         }
     }
 
@@ -33,9 +127,10 @@ impl Resolver {
         seams: &BTreeMap<String, bool>,
         interner: &mut radix_lexer::Interner,
     ) {
-        self.namespace_seams.clear();
+        self.namespaces.seams.clear();
         for (namespace, same_package) in seams {
-            self.namespace_seams
+            self.namespaces
+                .seams
                 .insert(interner.intern(namespace), *same_package);
         }
     }
@@ -49,14 +144,14 @@ impl Resolver {
         declarations: &BTreeMap<String, BTreeMap<String, VisibilityTier>>,
         interner: &mut radix_lexer::Interner,
     ) {
-        self.namespace_declarations.clear();
+        self.namespaces.declarations.clear();
         for (namespace, members) in declarations {
             let namespace = interner.intern(namespace);
             let members = members
                 .iter()
                 .map(|(member, tier)| (interner.intern(member), *tier))
                 .collect();
-            self.namespace_declarations.insert(namespace, members);
+            self.namespaces.declarations.insert(namespace, members);
         }
     }
 
@@ -132,145 +227,20 @@ impl Resolver {
         // Keeping this phase global prevents BTreeMap order from hollowing
         // otherwise valid struct fields and callable signatures.
         for (namespace_name, interface) in interfaces {
-            let namespace = interner.intern(namespace_name);
-            let mut exports = FxHashMap::default();
-            let mut canonical_exports = FxHashMap::default();
-            let identity = interface.identity.clone();
-            let strict_members = strict_library_members(locale_pack, identity.as_ref());
-
-            for (member, export) in &interface.exports {
-                let member_kind = exported_member_kind(&export.kind);
-                let (export_identity, canonical_member) =
-                    reexport_context(identity.as_ref(), member);
-                if !install_localized_member(
-                    locale_pack,
-                    export_identity.as_ref(),
-                    None,
-                    Some(member_kind),
-                    &canonical_member,
-                ) {
-                    skipped.push(FileInterfaceSkippedExport::new(
-                        namespace_name,
-                        export_identity.as_ref(),
-                        None,
-                        member_kind,
-                        member,
-                        skipped_member_surfaces(
-                            locale_pack,
-                            export_identity.as_ref(),
-                            None,
-                            member_kind,
-                            &canonical_member,
-                        ),
-                        "strict_locale_pack_member_omitted",
-                    ));
-                    continue;
-                }
-                let projected_members = projected_member_names(
-                    locale_pack,
-                    export_identity.as_ref(),
-                    None,
-                    member_kind,
-                    &canonical_member,
-                );
-                let primary_member = projected_members
-                    .first()
-                    .map_or(member.as_str(), String::as_str);
-                let primary_sym = interner.intern(primary_member);
-                if primary_sym != interner.intern(member) {
-                    canonical_exports.insert(interner.intern(member), primary_sym);
-                }
-                let imported = match &export.kind {
-                    FileExportKind::Struct(strukt) => self.import_struct_file_export_shell(
-                        strukt,
-                        types,
-                        interner,
-                        export_identity.as_ref(),
-                    ),
-                    FileExportKind::Enum(nominal) => self.import_enum_file_export(
-                        interner.intern(&nominal.name),
-                        types,
-                        nominal,
-                        interner,
-                        export_identity.as_ref(),
-                    ),
-                    FileExportKind::Interface(nominal) => {
-                        let imported = self.import_nominal_file_export(
-                            interner.intern(&nominal.name),
-                            SymbolKind::Interface,
-                            types,
-                            Type::Interface,
-                            Vec::new(),
-                            export_identity.as_ref(),
-                            InterfaceGenericParam::kinds(&nominal.params),
-                        );
-                        // Contract arity and argument substitution need the
-                        // imported implendum's parameter names.
-                        if let ImportedFileExport::Type(ImportedFileType {
-                            def_id: Some(def_id),
-                            ..
-                        }) = &imported
-                        {
-                            let params = nominal
-                                .params
-                                .iter()
-                                .map(|param| interner.intern(&param.name))
-                                .collect();
-                            self.imported_contract_type_params.insert(*def_id, params);
-                            if let Some(role) = &nominal.radix_contract {
-                                self.imported_contract_roles.insert(*def_id, role.clone());
-                            }
-                        }
-                        imported
-                    }
-                    FileExportKind::TypeAlias(_)
-                    | FileExportKind::Const(..)
-                    | FileExportKind::Function(_) => continue,
-                };
-                if let Some(flags) = interface.comparable_type_params.get(member) {
-                    match &imported {
-                        ImportedFileExport::Struct(strukt) => {
-                            self.imported_comparable_nominals
-                                .insert(strukt.def_id, flags.clone());
-                        }
-                        ImportedFileExport::Type(ImportedFileType {
-                            def_id: Some(def_id),
-                            ..
-                        }) => {
-                            self.imported_comparable_nominals
-                                .insert(*def_id, flags.clone());
-                        }
-                        ImportedFileExport::Type(_) | ImportedFileExport::Function(..) => {}
-                    }
-                }
-                for projected_member in projected_members {
-                    exports.insert(interner.intern(&projected_member), imported.clone());
-                }
-            }
-            imported_interfaces.insert(
-                namespace,
-                ImportedFileInterface {
-                    exports,
-                    tensor_edge_policy_requirements: FxHashMap::default(),
-                    canonical_exports,
-                    strict_members,
-                    identity,
-                    const_members: FxHashSet::default(),
-                    const_values: FxHashMap::default(),
-                    unavailable: FxHashMap::default(),
-                    device_contracts: FxHashMap::default(),
-                    eligibility_contracts: FxHashMap::default(),
-                    field_walk_templates: FxHashMap::default(),
-                    air_callables: FxHashSet::default(),
-                    comparable_functions: FxHashMap::default(),
-                    function_param_names: FxHashMap::default(),
-                    unbound_size_params: FxHashMap::default(),
-                },
-            );
+            let mut ctx = InterfaceInstallContext {
+                namespace_name,
+                interface,
+                interner,
+                types,
+                locale_pack,
+            };
+            let (namespace, imported) =
+                self.install_namespace_nominal_shells(&mut ctx, &mut skipped);
+            imported_interfaces.insert(namespace, imported);
         }
 
-        // Phase 2: remap aliases/constants, then fill struct fields and
-        // interface methods now that every nominal shell exists.
+        // Phase 2 & 3: remap aliases/constants, fill nominal members, then install functions
+        // now that every nominal shell exists across all namespaces.
         for (namespace_name, interface) in interfaces {
             let namespace = interner.intern(namespace_name);
             let Some(imported) = imported_interfaces.get_mut(&namespace) else {
@@ -281,301 +251,557 @@ impl Resolver {
             // provider's own sibling modules, even when those internals have
             // no public pack row.
             let same_package = self.namespace_same_package(namespace);
-
-            for (member, export) in &interface.exports {
-                let member_kind = exported_member_kind(&export.kind);
-                let (export_identity, canonical_member) =
-                    reexport_context(imported.identity.as_ref(), member);
-                if !install_localized_member(
-                    locale_pack,
-                    export_identity.as_ref(),
-                    None,
-                    Some(member_kind),
-                    &canonical_member,
-                ) {
-                    continue;
-                }
-                let projected_members = projected_member_names(
-                    locale_pack,
-                    export_identity.as_ref(),
-                    None,
-                    member_kind,
-                    &canonical_member,
-                );
-                // Const data members and type aliases both remap to an
-                // `ImportedFileExport::Type`; record the const members so the
-                // typechecker can resolve `module.CONST` value references
-                // without exposing type exports as value references.
-                let is_const = matches!(&export.kind, FileExportKind::Const(..));
-                let (snapshot, decl_param_kinds) = match &export.kind {
-                    FileExportKind::TypeAlias(alias) => (
-                        &alias.body,
-                        crate::file_interface::InterfaceGenericParam::kinds(&alias.params),
-                    ),
-                    FileExportKind::Const(snapshot, _) => (snapshot, Vec::new()),
-                    _ => continue,
-                };
-                match import_interface_type_with_resolver(snapshot, types, interner, self) {
-                    Ok(ty) => {
-                        let exported = ImportedFileExport::Type(ImportedFileType {
-                            ty,
-                            def_id: None,
-                            methods: Vec::new(),
-                            decl_param_kinds,
-                        });
-                        for projected_member in projected_members {
-                            let member_sym = interner.intern(&projected_member);
-                            if is_const {
-                                imported.const_members.insert(member_sym);
-                                if let FileExportKind::Const(_, Some(value)) = &export.kind {
-                                    intern_interface_const_texts(value, interner);
-                                    imported.const_values.insert(member_sym, value.clone());
-                                }
-                            }
-                            imported.exports.insert(member_sym, exported.clone());
-                        }
-                    }
-                    Err(err) => skipped.push(FileInterfaceSkippedExport::from_error(
-                        namespace_name,
-                        export_identity.as_ref(),
-                        None,
-                        member_kind,
-                        member,
-                        projected_members.clone(),
-                        &err,
-                    )),
-                }
-            }
-
-            // Skip fields/methods that cannot be remapped; keep the export shell.
-            for (member, export) in &interface.exports {
-                let member_kind = exported_member_kind(&export.kind);
-                let (export_identity, canonical_member) =
-                    reexport_context(imported.identity.as_ref(), member);
-                if !install_localized_member(
-                    locale_pack,
-                    export_identity.as_ref(),
-                    None,
-                    Some(member_kind),
-                    &canonical_member,
-                ) {
-                    continue;
-                }
-                let projected_members = projected_member_names(
-                    locale_pack,
-                    export_identity.as_ref(),
-                    None,
-                    member_kind,
-                    &canonical_member,
-                );
-                match &export.kind {
-                    FileExportKind::Struct(strukt) => {
-                        let (fields, field_skipped) = self.import_struct_fields_partial(
-                            namespace_name,
-                            strukt,
-                            export_identity.as_ref(),
-                            locale_pack,
-                            types,
-                            interner,
-                        );
-                        let (methods, method_skipped) = self.import_interface_methods_partial(
-                            namespace_name,
-                            &strukt.methods,
-                            &strukt.name,
-                            export_identity.as_ref(),
-                            locale_pack,
-                            same_package,
-                            types,
-                            interner,
-                        );
-                        let implements = self.import_struct_implements(strukt, types, interner);
-                        skipped.extend(field_skipped);
-                        skipped.extend(method_skipped);
-                        for projected_member in projected_members {
-                            let member_sym = interner.intern(&projected_member);
-                            if let Some(ImportedFileExport::Struct(existing)) =
-                                imported.exports.get_mut(&member_sym)
-                            {
-                                existing.fields.clone_from(&fields);
-                                existing.methods.clone_from(&methods);
-                                existing.implements.clone_from(&implements);
-                            }
-                        }
-                    }
-                    FileExportKind::Enum(nominal) => {
-                        for projected_member in projected_members {
-                            let member_sym = interner.intern(&projected_member);
-                            if let Some(ImportedFileExport::Type(existing)) =
-                                imported.exports.get(&member_sym)
-                                && let Some(enum_def) = existing.def_id
-                            {
-                                self.import_enum_variants_partial(
-                                    enum_def, nominal, types, interner,
-                                );
-                            }
-                        }
-                    }
-                    FileExportKind::Interface(nominal) => {
-                        let (methods, method_skipped) = self.import_interface_methods_partial(
-                            namespace_name,
-                            &nominal.methods,
-                            &nominal.name,
-                            export_identity.as_ref(),
-                            locale_pack,
-                            same_package,
-                            types,
-                            interner,
-                        );
-                        skipped.extend(method_skipped);
-                        for projected_member in projected_members {
-                            let member_sym = interner.intern(&projected_member);
-                            if let Some(ImportedFileExport::Type(existing)) =
-                                imported.exports.get_mut(&member_sym)
-                            {
-                                existing.methods.clone_from(&methods);
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-
-            // Phase 3: functions (signatures may name imported genera).
-            for (member, export) in &interface.exports {
-                let FileExportKind::Function(callable) = &export.kind else {
-                    continue;
-                };
-                let (export_identity, canonical_member) =
-                    reexport_context(imported.identity.as_ref(), member);
-                if !install_localized_member(
-                    locale_pack,
-                    export_identity.as_ref(),
-                    None,
-                    Some(InterfaceMemberKind::Function),
-                    &canonical_member,
-                ) {
-                    continue;
-                }
-                let projected_members = projected_member_names(
-                    locale_pack,
-                    export_identity.as_ref(),
-                    None,
-                    InterfaceMemberKind::Function,
-                    &canonical_member,
-                );
-                let requirements = callable
-                    .tensor_edge_policy_requirements
-                    .iter()
-                    .map(|requirement| {
-                        let policy_param = interner.intern(&requirement.policy_param);
-                        let policy_type = types.intern(Type::Param(policy_param));
-                        let element_type = import_interface_type_with_resolver(
-                            &requirement.element_type,
-                            types,
-                            interner,
-                            self,
-                        )?;
-                        Ok(TensorEdgePolicyRequirement {
-                            policy_type,
-                            element_type,
-                            rank: requirement.rank,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, FileInterfaceError>>();
-                match (
-                    import_interface_callable_with_resolver(callable, types, interner, self),
-                    requirements,
-                ) {
-                    (Ok(sig), Ok(requirements)) => {
-                        let axis: Vec<bool> =
-                            callable.params.iter().map(|param| param.axis).collect();
-                        let exported = ImportedFileExport::Function(sig, axis);
-                        let policy_def =
-                            (!requirements.is_empty()).then(|| self.fresh_builtin_def_id());
-                        let gates = interface.unavailable.get(member);
-                        let is_air = interface.air_callables.contains(member);
-                        let comparable_flags = interface.comparable_type_params.get(member);
-                        let param_names = interface.function_param_names.get(member).map(|names| {
-                            names
-                                .iter()
-                                .map(|name| interner.intern(name))
-                                .collect::<Vec<_>>()
-                        });
-                        let unbound_size_params =
-                            interface.unbound_size_params.get(member).map(|params| {
-                                params
-                                    .iter()
-                                    .map(|(index, name, whole_shape)| {
-                                        (*index, interner.intern(name), *whole_shape)
-                                    })
-                                    .collect::<Vec<_>>()
-                            });
-                        let field_walk_template =
-                            interface.field_walk_templates.get(member).map(|opt| {
-                                opt.as_ref()
-                                    .and_then(|template| {
-                                        template.import(types, interner, self).ok()
-                                    })
-                                    .map(|(function, annotations)| ImportedFieldWalkTemplate {
-                                        function,
-                                        annotations,
-                                    })
-                            });
-                        for projected_member in projected_members {
-                            let member = interner.intern(&projected_member);
-                            imported.exports.insert(member, exported.clone());
-                            if let Some(template_entry) = &field_walk_template {
-                                imported
-                                    .field_walk_templates
-                                    .insert(member, template_entry.clone());
-                            }
-                            if is_air {
-                                imported.air_callables.insert(member);
-                            }
-                            if let Some(flags) = comparable_flags {
-                                imported.comparable_functions.insert(member, flags.clone());
-                            }
-                            if let Some(names) = &param_names {
-                                imported.function_param_names.insert(member, names.clone());
-                            }
-                            if let Some(params) = &unbound_size_params {
-                                imported.unbound_size_params.insert(member, params.clone());
-                            }
-                            if let Some(gates) = gates {
-                                imported.unavailable.insert(member, gates.clone());
-                            }
-                            if let Some(contract) = &callable.eligibility {
-                                imported
-                                    .eligibility_contracts
-                                    .insert(member, contract.clone());
-                            }
-                            if let Some(contract) = &callable.device {
-                                imported.device_contracts.insert(member, contract.clone());
-                            }
-                            if let Some(policy_def) = policy_def {
-                                imported
-                                    .tensor_edge_policy_requirements
-                                    .insert(member, (policy_def, requirements.clone()));
-                            }
-                        }
-                    }
-                    (Err(err), _) | (_, Err(err)) => {
-                        skipped.push(FileInterfaceSkippedExport::from_error(
-                            namespace_name,
-                            export_identity.as_ref(),
-                            None,
-                            InterfaceMemberKind::Function,
-                            member,
-                            projected_members.clone(),
-                            &err,
-                        ));
-                    }
-                }
-            }
+            let mut ctx = InterfaceInstallContext {
+                namespace_name,
+                interface,
+                interner,
+                types,
+                locale_pack,
+            };
+            self.install_namespace_type_aliases_and_consts(&mut ctx, imported, &mut skipped);
+            self.install_namespace_nominal_members(&mut ctx, imported, same_package, &mut skipped);
+            self.install_namespace_functions(&mut ctx, imported, &mut skipped);
         }
-        self.file_interfaces = imported_interfaces;
+
+        self.imported_interfaces.file_interfaces = imported_interfaces;
         self.import_ad_routes(interfaces, interner, types);
         Ok(skipped)
+    }
+
+    /// Phase 1 per namespace: record canonical export projections and install nominal shells.
+    fn install_namespace_nominal_shells(
+        &mut self,
+        ctx: &mut InterfaceInstallContext<'_>,
+        skipped: &mut Vec<FileInterfaceSkippedExport>,
+    ) -> (LexSymbol, ImportedFileInterface) {
+        let namespace = ctx.interner.intern(ctx.namespace_name);
+        let mut exports = FxHashMap::default();
+        let mut canonical_exports = FxHashMap::default();
+        let identity = ctx.interface.identity.clone();
+        let strict_members = strict_library_members(ctx.locale_pack, identity.as_ref());
+
+        for (member, export) in &ctx.interface.exports {
+            let projected = match project_top_level_member(
+                ctx.namespace_name,
+                identity.as_ref(),
+                member,
+                exported_member_kind(&export.kind),
+                ctx.locale_pack,
+            ) {
+                Ok(projected) => projected,
+                Err(omitted) => {
+                    skipped.push(*omitted);
+                    continue;
+                }
+            };
+            let primary_member = projected
+                .projected_members
+                .first()
+                .map_or(member.as_str(), String::as_str);
+            let primary_sym = ctx.interner.intern(primary_member);
+            if primary_sym != ctx.interner.intern(member) {
+                canonical_exports.insert(ctx.interner.intern(member), primary_sym);
+            }
+            let Some(imported) = self.install_nominal_export_shell(
+                &export.kind,
+                projected.export_identity.as_ref(),
+                ctx.types,
+                ctx.interner,
+            ) else {
+                continue;
+            };
+            if let Some(flags) = ctx.interface.comparable_type_params.get(member) {
+                self.record_imported_comparable_nominal(&imported, flags);
+            }
+            for projected_member in projected.projected_members {
+                exports.insert(ctx.interner.intern(&projected_member), imported.clone());
+            }
+        }
+
+        (
+            namespace,
+            ImportedFileInterface::new(exports, canonical_exports, strict_members, identity),
+        )
+    }
+
+    /// Install a phase-1 shell for nominal exports (`struct`, `enum`, `interface`).
+    fn install_nominal_export_shell(
+        &mut self,
+        kind: &FileExportKind,
+        export_identity: Option<&InterfaceLibraryIdentity>,
+        types: &mut TypeTable,
+        interner: &mut radix_lexer::Interner,
+    ) -> Option<ImportedFileExport> {
+        match kind {
+            FileExportKind::Struct(strukt) => {
+                Some(self.import_struct_file_export_shell(strukt, types, interner, export_identity))
+            }
+            FileExportKind::Enum(nominal) => Some(self.import_enum_file_export(
+                interner.intern(&nominal.name),
+                types,
+                nominal,
+                interner,
+                export_identity,
+            )),
+            FileExportKind::Interface(nominal) => Some(self.install_interface_file_export_shell(
+                nominal,
+                types,
+                interner,
+                export_identity,
+            )),
+            FileExportKind::TypeAlias(_)
+            | FileExportKind::Const(..)
+            | FileExportKind::Function(_) => None,
+        }
+    }
+
+    /// Install an imported `implendum` shell and record its parameter names and contract role.
+    fn install_interface_file_export_shell(
+        &mut self,
+        nominal: &InterfaceNominalExport,
+        types: &mut TypeTable,
+        interner: &mut radix_lexer::Interner,
+        export_identity: Option<&InterfaceLibraryIdentity>,
+    ) -> ImportedFileExport {
+        let imported = self.import_nominal_file_export(
+            interner.intern(&nominal.name),
+            SymbolKind::Interface,
+            types,
+            Type::Interface,
+            Vec::new(),
+            export_identity,
+            InterfaceGenericParam::kinds(&nominal.params),
+        );
+        // Contract arity and argument substitution need the imported implendum's parameter names.
+        if let ImportedFileExport::Type(ImportedFileType {
+            def_id: Some(def_id),
+            ..
+        }) = &imported
+        {
+            let params = nominal
+                .params
+                .iter()
+                .map(|param| interner.intern(&param.name))
+                .collect();
+            self.imported_interfaces
+                .contract_type_params
+                .insert(*def_id, params);
+            if let Some(role) = &nominal.radix_contract {
+                self.imported_interfaces
+                    .contract_roles
+                    .insert(*def_id, role.clone());
+            }
+        }
+        imported
+    }
+
+    /// Record precomputed `comparable` typus-parameter flags for an installed nominal shell.
+    fn record_imported_comparable_nominal(
+        &mut self,
+        imported: &ImportedFileExport,
+        flags: &[bool],
+    ) {
+        match imported {
+            ImportedFileExport::Struct(strukt) => {
+                self.imported_interfaces
+                    .comparable_nominals
+                    .insert(strukt.def_id, flags.to_vec());
+            }
+            ImportedFileExport::Type(ImportedFileType {
+                def_id: Some(def_id),
+                ..
+            }) => {
+                self.imported_interfaces
+                    .comparable_nominals
+                    .insert(*def_id, flags.to_vec());
+            }
+            ImportedFileExport::Type(_) | ImportedFileExport::Function(..) => {}
+        }
+    }
+
+    /// Phase 2a per namespace: remap type aliases and constant exports.
+    fn install_namespace_type_aliases_and_consts(
+        &self,
+        ctx: &mut InterfaceInstallContext<'_>,
+        imported: &mut ImportedFileInterface,
+        skipped: &mut Vec<FileInterfaceSkippedExport>,
+    ) {
+        for (member, export) in &ctx.interface.exports {
+            let Ok(projected) = project_top_level_member(
+                ctx.namespace_name,
+                imported.identity.as_ref(),
+                member,
+                exported_member_kind(&export.kind),
+                ctx.locale_pack,
+            ) else {
+                continue;
+            };
+            // Const data members and type aliases both remap to an `ImportedFileExport::Type`;
+            // record const members separately so value references stay distinct from type exports.
+            let is_const = matches!(&export.kind, FileExportKind::Const(..));
+            let (snapshot, decl_param_kinds) = match &export.kind {
+                FileExportKind::TypeAlias(alias) => (
+                    &alias.body,
+                    crate::file_interface::InterfaceGenericParam::kinds(&alias.params),
+                ),
+                FileExportKind::Const(snapshot, _) => (snapshot, Vec::new()),
+                _ => continue,
+            };
+            let ty = match import_interface_type_with_resolver(
+                snapshot,
+                ctx.types,
+                ctx.interner,
+                self,
+            ) {
+                Ok(ty) => ty,
+                Err(err) => {
+                    skipped.push(FileInterfaceSkippedExport::from_error(
+                        ctx.namespace_name,
+                        projected.export_identity.as_ref(),
+                        None,
+                        projected.member_kind,
+                        member,
+                        projected.projected_members,
+                        &err,
+                    ));
+                    continue;
+                }
+            };
+            let exported = ImportedFileExport::Type(ImportedFileType {
+                ty,
+                def_id: None,
+                methods: Vec::new(),
+                decl_param_kinds,
+            });
+            for projected_member in projected.projected_members {
+                let member_sym = ctx.interner.intern(&projected_member);
+                if is_const {
+                    imported.const_members.insert(member_sym);
+                    if let FileExportKind::Const(_, Some(value)) = &export.kind {
+                        intern_interface_const_texts(value, ctx.interner);
+                        imported.const_values.insert(member_sym, value.clone());
+                    }
+                }
+                imported.exports.insert(member_sym, exported.clone());
+            }
+        }
+    }
+
+    /// Phase 2b per namespace: fill struct fields/methods/implements, enum variants, and interface methods.
+    fn install_namespace_nominal_members(
+        &mut self,
+        ctx: &mut InterfaceInstallContext<'_>,
+        imported: &mut ImportedFileInterface,
+        same_package: bool,
+        skipped: &mut Vec<FileInterfaceSkippedExport>,
+    ) {
+        // Skip fields/methods that cannot be remapped; keep the export shell.
+        for (member, export) in &ctx.interface.exports {
+            let Ok(projected) = project_top_level_member(
+                ctx.namespace_name,
+                imported.identity.as_ref(),
+                member,
+                exported_member_kind(&export.kind),
+                ctx.locale_pack,
+            ) else {
+                continue;
+            };
+            match &export.kind {
+                FileExportKind::Struct(strukt) => self.install_struct_export_members(
+                    ctx,
+                    imported,
+                    strukt,
+                    &projected,
+                    same_package,
+                    skipped,
+                ),
+                FileExportKind::Enum(nominal) => {
+                    self.install_enum_export_variants(ctx, imported, nominal, &projected);
+                }
+                FileExportKind::Interface(nominal) => self.install_interface_export_methods(
+                    ctx,
+                    imported,
+                    nominal,
+                    &projected,
+                    same_package,
+                    skipped,
+                ),
+                _ => {}
+            }
+        }
+    }
+
+    fn install_struct_export_members(
+        &mut self,
+        ctx: &mut InterfaceInstallContext<'_>,
+        imported: &mut ImportedFileInterface,
+        strukt: &InterfaceStructExport,
+        projected: &ProjectedTopLevelMember,
+        same_package: bool,
+        skipped: &mut Vec<FileInterfaceSkippedExport>,
+    ) {
+        let (fields, field_skipped) = self.import_struct_fields_partial(
+            ctx.namespace_name,
+            strukt,
+            projected.export_identity.as_ref(),
+            ctx.locale_pack,
+            ctx.types,
+            ctx.interner,
+        );
+        let (methods, method_skipped) = self.import_interface_methods_partial(
+            ctx.namespace_name,
+            &strukt.methods,
+            &strukt.name,
+            projected.export_identity.as_ref(),
+            ctx.locale_pack,
+            same_package,
+            ctx.types,
+            ctx.interner,
+        );
+        let implements = self.import_struct_implements(strukt, ctx.types, ctx.interner);
+        skipped.extend(field_skipped);
+        skipped.extend(method_skipped);
+        for projected_member in &projected.projected_members {
+            let member_sym = ctx.interner.intern(projected_member);
+            if let Some(ImportedFileExport::Struct(existing)) =
+                imported.exports.get_mut(&member_sym)
+            {
+                existing.fields.clone_from(&fields);
+                existing.methods.clone_from(&methods);
+                existing.implements.clone_from(&implements);
+            }
+        }
+    }
+
+    fn install_enum_export_variants(
+        &mut self,
+        ctx: &mut InterfaceInstallContext<'_>,
+        imported: &ImportedFileInterface,
+        nominal: &InterfaceNominalExport,
+        projected: &ProjectedTopLevelMember,
+    ) {
+        for projected_member in &projected.projected_members {
+            let member_sym = ctx.interner.intern(projected_member);
+            if let Some(ImportedFileExport::Type(existing)) = imported.exports.get(&member_sym)
+                && let Some(enum_def) = existing.def_id
+            {
+                self.import_enum_variants_partial(enum_def, nominal, ctx.types, ctx.interner);
+            }
+        }
+    }
+
+    fn install_interface_export_methods(
+        &mut self,
+        ctx: &mut InterfaceInstallContext<'_>,
+        imported: &mut ImportedFileInterface,
+        nominal: &InterfaceNominalExport,
+        projected: &ProjectedTopLevelMember,
+        same_package: bool,
+        skipped: &mut Vec<FileInterfaceSkippedExport>,
+    ) {
+        let (methods, method_skipped) = self.import_interface_methods_partial(
+            ctx.namespace_name,
+            &nominal.methods,
+            &nominal.name,
+            projected.export_identity.as_ref(),
+            ctx.locale_pack,
+            same_package,
+            ctx.types,
+            ctx.interner,
+        );
+        skipped.extend(method_skipped);
+        for projected_member in &projected.projected_members {
+            let member_sym = ctx.interner.intern(projected_member);
+            if let Some(ImportedFileExport::Type(existing)) = imported.exports.get_mut(&member_sym)
+            {
+                existing.methods.clone_from(&methods);
+            }
+        }
+    }
+
+    /// Phase 3 per namespace: install function exports (signatures may name imported nominals).
+    fn install_namespace_functions(
+        &mut self,
+        ctx: &mut InterfaceInstallContext<'_>,
+        imported: &mut ImportedFileInterface,
+        skipped: &mut Vec<FileInterfaceSkippedExport>,
+    ) {
+        for (member, export) in &ctx.interface.exports {
+            let FileExportKind::Function(callable) = &export.kind else {
+                continue;
+            };
+            let Ok(projected) = project_top_level_member(
+                ctx.namespace_name,
+                imported.identity.as_ref(),
+                member,
+                InterfaceMemberKind::Function,
+                ctx.locale_pack,
+            ) else {
+                continue;
+            };
+            self.install_function_export(ctx, imported, member, callable, &projected, skipped);
+        }
+    }
+
+    fn install_function_export(
+        &mut self,
+        ctx: &mut InterfaceInstallContext<'_>,
+        imported: &mut ImportedFileInterface,
+        member: &str,
+        callable: &crate::file_interface::InterfaceCallable,
+        projected: &ProjectedTopLevelMember,
+        skipped: &mut Vec<FileInterfaceSkippedExport>,
+    ) {
+        let requirements = self.import_tensor_edge_policy_requirements(
+            &callable.tensor_edge_policy_requirements,
+            ctx.types,
+            ctx.interner,
+        );
+        let sig = import_interface_callable_with_resolver(callable, ctx.types, ctx.interner, self);
+        let (sig, requirements) = match (sig, requirements) {
+            (Ok(sig), Ok(requirements)) => (sig, requirements),
+            (Err(err), _) | (_, Err(err)) => {
+                skipped.push(FileInterfaceSkippedExport::from_error(
+                    ctx.namespace_name,
+                    projected.export_identity.as_ref(),
+                    None,
+                    InterfaceMemberKind::Function,
+                    member,
+                    projected.projected_members.clone(),
+                    &err,
+                ));
+                return;
+            }
+        };
+
+        let axis: Vec<bool> = callable.params.iter().map(|param| param.axis).collect();
+        let policy =
+            (!requirements.is_empty()).then(|| (self.fresh_builtin_def_id(), requirements));
+        let param_names = ctx.interface.function_param_names.get(member).map(|names| {
+            names
+                .iter()
+                .map(|name| ctx.interner.intern(name))
+                .collect::<Vec<_>>()
+        });
+        let unbound_size_params = ctx.interface.unbound_size_params.get(member).map(|params| {
+            params
+                .iter()
+                .map(|(index, name, whole_shape)| (*index, ctx.interner.intern(name), *whole_shape))
+                .collect::<Vec<_>>()
+        });
+        let field_walk_template = match ctx.interface.field_walk_templates.get(member) {
+            None => PreparedFieldWalkTemplate::Absent,
+            Some(opt) => opt
+                .as_ref()
+                .and_then(|template| template.import(ctx.types, ctx.interner, self).ok())
+                .map_or(
+                    PreparedFieldWalkTemplate::Opaque,
+                    |(function, annotations)| {
+                        PreparedFieldWalkTemplate::Imported(ImportedFieldWalkTemplate {
+                            function,
+                            annotations,
+                        })
+                    },
+                ),
+        };
+        let prepared = PreparedFunctionPayload {
+            exported: ImportedFileExport::Function(sig, axis),
+            policy,
+            param_names,
+            unbound_size_params,
+            field_walk_template,
+        };
+        for projected_member in &projected.projected_members {
+            let member_sym = ctx.interner.intern(projected_member);
+            Self::record_imported_function_metadata(
+                imported,
+                member_sym,
+                ctx.interface,
+                member,
+                callable,
+                &prepared,
+            );
+        }
+    }
+
+    fn import_tensor_edge_policy_requirements(
+        &self,
+        requirements: &[crate::file_interface::InterfaceTensorEdgePolicyRequirement],
+        types: &mut TypeTable,
+        interner: &mut radix_lexer::Interner,
+    ) -> Result<Vec<TensorEdgePolicyRequirement>, FileInterfaceError> {
+        requirements
+            .iter()
+            .map(|requirement| {
+                let policy_param = interner.intern(&requirement.policy_param);
+                let policy_type = types.intern(Type::Param(policy_param));
+                let element_type = import_interface_type_with_resolver(
+                    &requirement.element_type,
+                    types,
+                    interner,
+                    self,
+                )?;
+                Ok(TensorEdgePolicyRequirement {
+                    policy_type,
+                    element_type,
+                    rank: requirement.rank,
+                })
+            })
+            .collect()
+    }
+
+    fn record_imported_function_metadata(
+        imported: &mut ImportedFileInterface,
+        member_sym: LexSymbol,
+        interface: &FileInterface,
+        member: &str,
+        callable: &crate::file_interface::InterfaceCallable,
+        prepared: &PreparedFunctionPayload,
+    ) {
+        imported
+            .exports
+            .insert(member_sym, prepared.exported.clone());
+        if let Some(template_entry) = prepared.field_walk_template.into_map_entry() {
+            imported
+                .field_walk_templates
+                .insert(member_sym, template_entry);
+        }
+        if interface.air_callables.contains(member) {
+            imported.air_callables.insert(member_sym);
+        }
+        if let Some(flags) = interface.comparable_type_params.get(member) {
+            imported
+                .comparable_functions
+                .insert(member_sym, flags.clone());
+        }
+        if let Some(names) = &prepared.param_names {
+            imported
+                .function_param_names
+                .insert(member_sym, names.clone());
+        }
+        if let Some(params) = &prepared.unbound_size_params {
+            imported
+                .unbound_size_params
+                .insert(member_sym, params.clone());
+        }
+        if let Some(gates) = interface.unavailable.get(member) {
+            imported.unavailable.insert(member_sym, gates.clone());
+        }
+        if let Some(contract) = &callable.eligibility {
+            imported
+                .eligibility_contracts
+                .insert(member_sym, contract.clone());
+        }
+        if let Some(contract) = &callable.device {
+            imported
+                .device_contracts
+                .insert(member_sym, contract.clone());
+        }
+        if let Some((policy_def, requirements)) = &prepared.policy {
+            imported
+                .tensor_edge_policy_requirements
+                .insert(member_sym, (*policy_def, requirements.clone()));
+        }
     }
 
     /// Materialize the conversation types of imported `@ ad` handlers. A
@@ -625,7 +851,7 @@ impl Resolver {
                 reply,
             });
         }
-        self.imported_ad_routes = routes;
+        self.imported_interfaces.ad_routes = routes;
     }
 
     /// Conversation types of routes served by imported files.
@@ -636,7 +862,7 @@ impl Resolver {
     /// names.
     #[must_use]
     pub fn imported_ad_routes(&self) -> &[ImportedAdRoute] {
-        &self.imported_ad_routes
+        &self.imported_interfaces.ad_routes
     }
 
     /// Install a nominal shell without a lexical binding, reusing identity-bearing duplicates.
@@ -748,7 +974,9 @@ impl Resolver {
                 .iter()
                 .map(|param| interner.intern(&param.name))
                 .collect();
-            self.imported_enum_type_params.insert(enum_def, params);
+            self.imported_interfaces
+                .enum_type_params
+                .insert(enum_def, params);
         }
         // Phase 1 installs the enum nominal + variant shells (names, symbols,
         // parents) only. Payload fields are remapped in phase 2 once every
@@ -783,7 +1011,9 @@ impl Resolver {
                 }
             })
             .collect();
-        self.imported_enum_variants.insert(enum_def, variants);
+        self.imported_interfaces
+            .enum_variants
+            .insert(enum_def, variants);
         self.symbols.insert(
             enum_def,
             Symbol {
@@ -818,7 +1048,12 @@ impl Resolver {
         types: &mut TypeTable,
         interner: &mut radix_lexer::Interner,
     ) {
-        let Some(existing) = self.imported_enum_variants.get(&enum_def).cloned() else {
+        let Some(existing) = self
+            .imported_interfaces
+            .enum_variants
+            .get(&enum_def)
+            .cloned()
+        else {
             return;
         };
         let remapped = existing
@@ -864,7 +1099,9 @@ impl Resolver {
                 }
             })
             .collect();
-        self.imported_enum_variants.insert(enum_def, remapped);
+        self.imported_interfaces
+            .enum_variants
+            .insert(enum_def, remapped);
         let commune = nominal
             .shared_fields
             .iter()
@@ -878,7 +1115,7 @@ impl Resolver {
                     })
             })
             .collect();
-        self.commune_fields.insert(enum_def, commune);
+        self.declarations.commune_fields.insert(enum_def, commune);
     }
 
     /// Import methods in declaration order, recording locale omissions and signature failures.
@@ -1159,6 +1396,7 @@ impl Resolver {
             return false;
         }
         if let Some(interface) = self
+            .imported_interfaces
             .file_interfaces
             .get(&namespace)
             .filter(|interface| !interface.exports.is_empty())
@@ -1167,11 +1405,13 @@ impl Resolver {
                 return true;
             }
             return self
-                .namespace_exports
+                .namespaces
+                .exports
                 .get(&namespace)
                 .is_some_and(|members| members.contains_key(&member));
         }
-        self.namespace_exports
+        self.namespaces
+            .exports
             .get(&namespace)
             .is_none_or(|members| members.contains_key(&member))
     }
@@ -1182,7 +1422,9 @@ impl Resolver {
     /// member exists or that a lexical module binding was introduced.
     #[must_use]
     pub fn namespace_has_file_interface(&self, namespace: LexSymbol) -> bool {
-        self.file_interfaces.contains_key(&namespace)
+        self.imported_interfaces
+            .file_interfaces
+            .contains_key(&namespace)
     }
 
     /// The portable library identity of a namespace's file interface, when
@@ -1199,7 +1441,8 @@ impl Resolver {
         &self,
         namespace: LexSymbol,
     ) -> Option<&InterfaceLibraryIdentity> {
-        self.file_interfaces
+        self.imported_interfaces
+            .file_interfaces
             .get(&namespace)
             .and_then(|interface| interface.identity.as_ref())
     }
@@ -1211,14 +1454,18 @@ impl Resolver {
         namespace: LexSymbol,
         member: LexSymbol,
     ) {
-        self.selective_field_walk_templates
+        self.selective_imports
+            .field_walk_templates
             .insert(binding, (namespace, member));
     }
 
     /// The `(namespace, exported_member)` pair for a selectively imported `field_walk_template`.
     #[must_use]
     pub fn selective_field_walk_template(&self, binding: DefId) -> Option<(LexSymbol, LexSymbol)> {
-        self.selective_field_walk_templates.get(&binding).copied()
+        self.selective_imports
+            .field_walk_templates
+            .get(&binding)
+            .copied()
     }
 
     /// Record that a selective import binding names an exported `RadixLane::Air` function.
@@ -1228,14 +1475,15 @@ impl Resolver {
         namespace: LexSymbol,
         member: LexSymbol,
     ) {
-        self.selective_air_callables
+        self.selective_imports
+            .air_callables
             .insert(binding, (namespace, member));
     }
 
     /// The `(namespace, exported_member)` pair for a selectively imported `RadixLane::Air` function.
     #[must_use]
     pub fn selective_air_callable(&self, binding: DefId) -> Option<(LexSymbol, LexSymbol)> {
-        self.selective_air_callables.get(&binding).copied()
+        self.selective_imports.air_callables.get(&binding).copied()
     }
 
     /// Record that a selective import binding names an imported type export.
@@ -1250,7 +1498,7 @@ impl Resolver {
         path: LexSymbol,
         member: LexSymbol,
     ) {
-        self.selective_type_imports.insert(binding, (path, member));
+        self.selective_imports.types.insert(binding, (path, member));
     }
 
     /// The imported type a selective import binding names, if it binds one.
@@ -1260,7 +1508,7 @@ impl Resolver {
     /// payloads.
     #[must_use]
     pub fn selective_import_type(&self, binding: DefId) -> Option<TypeId> {
-        let (path, member) = self.selective_type_imports.get(&binding)?;
+        let (path, member) = self.selective_imports.types.get(&binding)?;
         self.namespace_file_type(*path, *member)
     }
 
@@ -1285,7 +1533,7 @@ impl Resolver {
         &self,
         name: LexSymbol,
     ) -> Option<Vec<radix_syntax::GenericParamKind>> {
-        let (path, member) = self.selective_type_imports.get(&self.lookup(name)?)?;
+        let (path, member) = self.selective_imports.types.get(&self.lookup(name)?)?;
         self.namespace_file_decl_param_kinds(*path, *member)
     }
 
@@ -1309,7 +1557,7 @@ impl Resolver {
         {
             return None;
         }
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         match interface
             .exports
             .get(&Self::file_interface_export_key(interface, member)?)?
@@ -1363,6 +1611,7 @@ impl Resolver {
             return false;
         }
         if let Some(interface) = self
+            .imported_interfaces
             .file_interfaces
             .get(&namespace)
             .filter(|interface| !interface.exports.is_empty())
@@ -1371,11 +1620,13 @@ impl Resolver {
                 return true;
             }
             return self
-                .namespace_exports
+                .namespaces
+                .exports
                 .get(&namespace)
                 .is_some_and(|members| members.contains_key(&canonical));
         }
-        self.namespace_exports
+        self.namespaces
+            .exports
             .get(&namespace)
             .is_none_or(|members| members.contains_key(&canonical))
     }
@@ -1397,7 +1648,7 @@ impl Resolver {
         {
             return None;
         }
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         match interface
             .exports
             .get(&Self::file_interface_export_key_for_canonical(
@@ -1426,7 +1677,7 @@ impl Resolver {
         {
             return None;
         }
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         match interface
             .exports
             .get(&Self::file_interface_export_key_for_canonical(
@@ -1448,7 +1699,7 @@ impl Resolver {
         namespace: LexSymbol,
         member: LexSymbol,
     ) -> Option<&[InterfaceUnavailable]> {
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         let key = Self::file_interface_export_key(interface, member)?;
         interface.unavailable.get(&key).map(Vec::as_slice)
     }
@@ -1461,7 +1712,7 @@ impl Resolver {
         namespace: LexSymbol,
         member: LexSymbol,
     ) -> bool {
-        let Some(interface) = self.file_interfaces.get(&namespace) else {
+        let Some(interface) = self.imported_interfaces.file_interfaces.get(&namespace) else {
             return false;
         };
         let Some(key) = Self::file_interface_export_key(interface, member) else {
@@ -1478,7 +1729,7 @@ impl Resolver {
         namespace: LexSymbol,
         member: LexSymbol,
     ) -> Option<&ImportedFieldWalkTemplate> {
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         let key = Self::file_interface_export_key(interface, member)?;
         interface.field_walk_templates.get(&key)?.as_ref()
     }
@@ -1497,7 +1748,7 @@ impl Resolver {
         {
             return false;
         }
-        let Some(interface) = self.file_interfaces.get(&namespace) else {
+        let Some(interface) = self.imported_interfaces.file_interfaces.get(&namespace) else {
             return false;
         };
         let Some(key) = Self::file_interface_export_key_for_canonical(interface, canonical) else {
@@ -1510,7 +1761,7 @@ impl Resolver {
     /// `RadixLane::Air`.
     #[must_use]
     pub fn namespace_file_is_air(&self, namespace: LexSymbol, member: LexSymbol) -> bool {
-        let Some(interface) = self.file_interfaces.get(&namespace) else {
+        let Some(interface) = self.imported_interfaces.file_interfaces.get(&namespace) else {
             return false;
         };
         let Some(key) = Self::file_interface_export_key(interface, member) else {
@@ -1533,7 +1784,7 @@ impl Resolver {
         {
             return false;
         }
-        let Some(interface) = self.file_interfaces.get(&namespace) else {
+        let Some(interface) = self.imported_interfaces.file_interfaces.get(&namespace) else {
             return false;
         };
         let Some(key) = Self::file_interface_export_key_for_canonical(interface, canonical) else {
@@ -1556,7 +1807,7 @@ impl Resolver {
         {
             return None;
         }
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         let key = Self::file_interface_export_key_for_canonical(interface, canonical)?;
         interface.field_walk_templates.get(&key)?.as_ref()
     }
@@ -1581,7 +1832,7 @@ impl Resolver {
         {
             return None;
         }
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         let key = Self::file_interface_export_key_for_canonical(interface, canonical)?;
         interface.device_contracts.get(&key)
     }
@@ -1593,7 +1844,7 @@ impl Resolver {
         namespace: LexSymbol,
         member: LexSymbol,
     ) -> Option<bool> {
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         let key = Self::file_interface_export_key_for_canonical(interface, member)?;
         let export = interface.exports.get(&key)?;
         match export {
@@ -1621,7 +1872,7 @@ impl Resolver {
         {
             return None;
         }
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         let key = Self::file_interface_export_key_for_canonical(interface, canonical)?;
         interface.eligibility_contracts.get(&key)
     }
@@ -1640,7 +1891,7 @@ impl Resolver {
         expected: radix_types::DeviceMode,
     ) -> Vec<(LexSymbol, LexSymbol, radix_types::DeviceMode)> {
         let mut mismatches = Vec::new();
-        for (&namespace, interface) in &self.file_interfaces {
+        for (&namespace, interface) in &self.imported_interfaces.file_interfaces {
             for (&member, contract) in &interface.device_contracts {
                 if let InterfaceBodyChannel::Canonical(body) = &contract.body
                     && body.device_mode != expected
@@ -1664,7 +1915,7 @@ impl Resolver {
         namespace: LexSymbol,
         canonical: LexSymbol,
     ) -> Option<&[InterfaceUnavailable]> {
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         let key = Self::file_interface_export_key_for_canonical(interface, canonical)?;
         interface.unavailable.get(&key).map(Vec::as_slice)
     }
@@ -1674,7 +1925,9 @@ impl Resolver {
     /// Replaces the stored gate list without checking the binding or function identity. Empty lists
     /// are retained and still make `has_unavailable_bindings` true.
     pub fn bind_unavailable_import(&mut self, binding: DefId, gates: Vec<InterfaceUnavailable>) {
-        self.unavailable_bindings.insert(binding, gates);
+        self.selective_imports
+            .unavailable_bindings
+            .insert(binding, gates);
     }
 
     /// `@ nondum` gates of the function a selective import binding names.
@@ -1683,7 +1936,10 @@ impl Resolver {
     /// This accessor neither evaluates target restrictions nor establishes lexical visibility.
     #[must_use]
     pub fn binding_unavailable(&self, binding: DefId) -> Option<&[InterfaceUnavailable]> {
-        self.unavailable_bindings.get(&binding).map(Vec::as_slice)
+        self.selective_imports
+            .unavailable_bindings
+            .get(&binding)
+            .map(Vec::as_slice)
     }
 
     /// Whether any selective import binding names an `@ nondum` function.
@@ -1692,7 +1948,7 @@ impl Resolver {
     /// applies to the selected target or whether its binding is currently visible.
     #[must_use]
     pub fn has_unavailable_bindings(&self) -> bool {
-        !self.unavailable_bindings.is_empty()
+        !self.selective_imports.unavailable_bindings.is_empty()
     }
 
     /// Edge-policy obligations exported by a generic namespace function.
@@ -1716,7 +1972,7 @@ impl Resolver {
         {
             return None;
         }
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         let member = Self::file_interface_export_key_for_canonical(interface, canonical)?;
         let (def_id, requirements) = interface.tensor_edge_policy_requirements.get(&member)?;
         Some((*def_id, requirements))
@@ -1733,7 +1989,7 @@ impl Resolver {
         namespace: LexSymbol,
         canonical: LexSymbol,
     ) -> Option<TypeId> {
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         let member = Self::file_interface_export_key_for_canonical(interface, canonical)?;
         if !interface.const_members.contains(&member) {
             return None;
@@ -1756,7 +2012,7 @@ impl Resolver {
     /// spelling gate only, not membership or visibility validation.
     #[must_use]
     pub fn namespace_member_surface_valid(&self, namespace: LexSymbol, member: LexSymbol) -> bool {
-        match self.file_interfaces.get(&namespace) {
+        match self.imported_interfaces.file_interfaces.get(&namespace) {
             Some(interface) if interface.strict_members => interface.exports.contains_key(&member),
             Some(_) | None => true,
         }
@@ -1772,7 +2028,8 @@ impl Resolver {
         namespace: LexSymbol,
         member: LexSymbol,
     ) -> Option<VisibilityTier> {
-        self.namespace_exports
+        self.namespaces
+            .exports
             .get(&namespace)?
             .get(&member)
             .copied()
@@ -1790,7 +2047,8 @@ impl Resolver {
         namespace: LexSymbol,
         member: LexSymbol,
     ) -> Option<VisibilityTier> {
-        self.namespace_declarations
+        self.namespaces
+            .declarations
             .get(&namespace)?
             .get(&member)
             .copied()
@@ -1800,7 +2058,8 @@ impl Resolver {
     /// Same-package flag for `namespace`. Missing bindings are cross-package.
     #[must_use]
     pub fn namespace_same_package(&self, namespace: LexSymbol) -> bool {
-        self.namespace_seams
+        self.namespaces
+            .seams
             .get(&namespace)
             .copied()
             .unwrap_or(false)
@@ -1820,7 +2079,7 @@ impl Resolver {
     /// the same contract. Setting it twice keeps the last value.
     pub fn set_self_test_import(&mut self, specifier: &str, interner: &mut Interner) -> LexSymbol {
         let symbol = interner.intern(specifier);
-        self.self_test_import = Some(symbol);
+        self.namespaces.self_test_import = Some(symbol);
         symbol
     }
 
@@ -1832,7 +2091,7 @@ impl Resolver {
     /// unknown-name diagnostic.
     #[must_use]
     pub fn self_test_rejection_issue(&self, name: LexSymbol) -> Option<&'static str> {
-        let namespace = self.self_test_import?;
+        let namespace = self.namespaces.self_test_import?;
         // A self import is always same-file, so the only reachable rejection is
         // a module-private declaration; the dedicated issue names the test rule.
         self.namespace_member_rejection_issue(namespace, name)
@@ -1877,7 +2136,8 @@ impl Resolver {
     /// filtered. Aliases are distinct keys even when their payloads share an identity.
     #[must_use]
     pub fn namespace_file_export_names(&self, namespace: LexSymbol) -> Vec<LexSymbol> {
-        self.file_interfaces
+        self.imported_interfaces
+            .file_interfaces
             .get(&namespace)
             .map(|interface| interface.exports.keys().copied().collect())
             .unwrap_or_default()
@@ -1892,7 +2152,8 @@ impl Resolver {
         &self,
         namespace: LexSymbol,
     ) -> Vec<(LexSymbol, &FuncSig)> {
-        self.file_interfaces
+        self.imported_interfaces
+            .file_interfaces
             .get(&namespace)
             .into_iter()
             .flat_map(|interface| interface.exports.iter())
@@ -1920,7 +2181,7 @@ impl Resolver {
         {
             return None;
         }
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         match interface
             .exports
             .get(&Self::file_interface_export_key(interface, member)?)?
@@ -1950,7 +2211,7 @@ impl Resolver {
         {
             return None;
         }
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         match interface
             .exports
             .get(&Self::file_interface_export_key(interface, member)?)?
@@ -1973,7 +2234,7 @@ impl Resolver {
     /// perform import-tier rejection; accessibility must already have been checked by the caller.
     #[must_use]
     pub fn namespace_file_const(&self, namespace: LexSymbol, member: LexSymbol) -> Option<TypeId> {
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         let member = Self::file_interface_export_key(interface, member)?;
         if !interface.const_members.contains(&member) {
             return None;
@@ -1996,7 +2257,7 @@ impl Resolver {
         namespace: LexSymbol,
         canonical: LexSymbol,
     ) -> Option<&InterfaceConstValue> {
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         let member = Self::file_interface_export_key_for_canonical(interface, canonical)?;
         interface.const_values.get(&member)
     }
@@ -2010,53 +2271,81 @@ impl Resolver {
     /// sharing an identity overwrite one another in unspecified export traversal order.
     #[must_use]
     pub fn imported_spellings(&self, interner: &radix_lexer::Interner) -> ImportedSpellings {
-        let mut by_type = FxHashMap::default();
-        let mut by_def = FxHashMap::default();
-        let mut by_def_pattern = FxHashMap::default();
-        for (namespace, interface) in &self.file_interfaces {
-            let namespace = interner.resolve(*namespace);
+        let mut spellings = ImportedSpellings {
+            by_type: FxHashMap::default(),
+            by_def: FxHashMap::default(),
+            by_def_pattern: FxHashMap::default(),
+        };
+        for (namespace, interface) in &self.imported_interfaces.file_interfaces {
+            let namespace_name = interner.resolve(*namespace);
             for (member, export) in &interface.exports {
-                let member = interner.resolve(*member);
-                let spelling = format!("{namespace}.{member}");
-                match export {
-                    ImportedFileExport::Type(export) => {
-                        by_type.insert(export.ty, spelling.clone());
-                        if let Some(def_id) = export.def_id {
-                            by_def.insert(def_id, spelling);
-                        }
-                        // Union/enum variants are first-class path values and
-                        // pattern arms (`module.VARIANT`); give the emitter
-                        // their qualified spelling so convert re-emits them
-                        // instead of the `def_N` fallback. Two-part only:
-                        // the three-part `module.Union.VARIANT` spelling is
-                        // not accepted in expression/call position, so it
-                        // cannot ride this shared map.
-                        if let Some(enum_def) = export.def_id
-                            && let Some(variants) = self.imported_enum_variants.get(&enum_def)
-                        {
-                            for variant in variants {
-                                let variant_name = interner.resolve(variant.name);
-                                by_def
-                                    .insert(variant.def_id, format!("{namespace}.{variant_name}"));
-                                by_def_pattern.insert(
-                                    variant.def_id,
-                                    format!("{namespace}.{member}.{variant_name}"),
-                                );
-                            }
-                        }
-                    }
-                    ImportedFileExport::Struct(export) => {
-                        by_type.insert(export.ty, spelling.clone());
-                        by_def.insert(export.def_id, spelling);
-                    }
-                    ImportedFileExport::Function(..) => {}
-                }
+                let member_name = interner.resolve(*member);
+                self.record_imported_export_spelling(
+                    namespace_name,
+                    member_name,
+                    export,
+                    interner,
+                    &mut spellings,
+                );
             }
         }
-        ImportedSpellings {
-            by_type,
-            by_def,
-            by_def_pattern,
+        spellings
+    }
+
+    /// Record qualified spellings for one imported export and, for enums, its variants.
+    fn record_imported_export_spelling(
+        &self,
+        namespace: &str,
+        member: &str,
+        export: &ImportedFileExport,
+        interner: &radix_lexer::Interner,
+        spellings: &mut ImportedSpellings,
+    ) {
+        let spelling = format!("{namespace}.{member}");
+        match export {
+            ImportedFileExport::Type(export) => {
+                spellings.by_type.insert(export.ty, spelling.clone());
+                let Some(def_id) = export.def_id else {
+                    return;
+                };
+                spellings.by_def.insert(def_id, spelling);
+                self.record_imported_enum_variant_spellings(
+                    namespace, member, def_id, interner, spellings,
+                );
+            }
+            ImportedFileExport::Struct(export) => {
+                spellings.by_type.insert(export.ty, spelling.clone());
+                spellings.by_def.insert(export.def_id, spelling);
+            }
+            ImportedFileExport::Function(..) => {}
+        }
+    }
+
+    /// Record two-part value spellings and three-part pattern spellings for an imported enum's variants.
+    fn record_imported_enum_variant_spellings(
+        &self,
+        namespace: &str,
+        member: &str,
+        enum_def: DefId,
+        interner: &radix_lexer::Interner,
+        spellings: &mut ImportedSpellings,
+    ) {
+        // Union/enum variants are first-class path values and pattern arms (`module.VARIANT`);
+        // give the emitter their qualified spelling so convert re-emits them instead of the
+        // `def_N` fallback. Two-part only in `by_def`: the three-part `module.Union.VARIANT`
+        // spelling is not accepted in expression/call position.
+        let Some(variants) = self.imported_interfaces.enum_variants.get(&enum_def) else {
+            return;
+        };
+        for variant in variants {
+            let variant_name = interner.resolve(variant.name);
+            spellings
+                .by_def
+                .insert(variant.def_id, format!("{namespace}.{variant_name}"));
+            spellings.by_def_pattern.insert(
+                variant.def_id,
+                format!("{namespace}.{member}.{variant_name}"),
+            );
         }
     }
 
@@ -2095,7 +2384,7 @@ impl Resolver {
         kind: InterfaceNominalKind,
         name: LexSymbol,
     ) -> Option<TypeId> {
-        self.imported_nominal_types.get(&(kind, name)).copied()
+        self.imported_nominals.legacy_type(kind, name)
     }
 
     /// Whether a nested nominal snapshot cannot be resolved by name alone.
@@ -2108,8 +2397,7 @@ impl Resolver {
         kind: InterfaceNominalKind,
         name: LexSymbol,
     ) -> bool {
-        self.ambiguous_imported_nominal_types
-            .contains(&(kind, name))
+        self.imported_nominals.legacy_is_ambiguous(kind, name)
     }
 
     /// Resolve an imported nominal through its canonical module-qualified key:
@@ -2126,13 +2414,9 @@ impl Resolver {
         identity: Option<&InterfaceLibraryIdentity>,
         name: LexSymbol,
     ) -> Option<TypeId> {
-        self.canonical_imported_nominal_types
-            .get(&ImportedNominalKey {
-                kind,
-                identity: identity.cloned(),
-                name,
-            })
-            .copied()
+        self.imported_nominals
+            .canonical_entry(kind, identity, name)
+            .map(|entry| entry.ty)
     }
 
     /// Consumer `DefId` for a canonical nominal key (the unified import), so
@@ -2148,13 +2432,9 @@ impl Resolver {
         identity: Option<&InterfaceLibraryIdentity>,
         name: LexSymbol,
     ) -> Option<DefId> {
-        self.canonical_imported_nominal_defs
-            .get(&ImportedNominalKey {
-                kind,
-                identity: identity.cloned(),
-                name,
-            })
-            .copied()
+        self.imported_nominals
+            .canonical_entry(kind, identity, name)
+            .map(|entry| entry.def_id)
     }
 
     /// Consumer `DefId` for a canonical nominal key resolved by name TEXT.
@@ -2174,14 +2454,8 @@ impl Resolver {
         name: &str,
         interner: &radix_lexer::Interner,
     ) -> Option<DefId> {
-        self.canonical_imported_nominal_defs
-            .iter()
-            .find_map(|(key, def_id)| {
-                (key.kind == kind
-                    && key.identity.as_ref() == identity
-                    && interner.resolve(key.name) == name)
-                    .then_some(*def_id)
-            })
+        self.imported_nominals
+            .canonical_def_id_by_name(kind, identity, name, interner)
     }
 
     /// Whether this analysis has installed any canonical nominal under
@@ -2192,9 +2466,7 @@ impl Resolver {
     /// unknown-identity error).
     #[must_use]
     pub fn canonical_identity_known(&self, identity: &InterfaceLibraryIdentity) -> bool {
-        self.canonical_imported_nominal_types
-            .keys()
-            .any(|key| key.identity.as_ref() == Some(identity))
+        self.imported_nominals.canonical_identity_known(identity)
     }
 
     /// Require both a nominal type and definition entry before reusing an imported shell.
@@ -2204,15 +2476,10 @@ impl Resolver {
         identity: Option<&InterfaceLibraryIdentity>,
         name: LexSymbol,
     ) -> Option<(TypeId, DefId)> {
-        let kind = kind?;
-        let key = ImportedNominalKey {
-            kind,
-            identity: identity.cloned(),
-            name,
-        };
-        let ty = self.canonical_imported_nominal_types.get(&key).copied()?;
-        let def_id = self.canonical_imported_nominal_defs.get(&key).copied()?;
-        Some((ty, def_id))
+        let entry = self
+            .imported_nominals
+            .canonical_entry(kind?, identity, name)?;
+        Some((entry.ty, entry.def_id))
     }
 
     /// Find a recorded namespace identity for an imported nominal definition.
@@ -2224,14 +2491,17 @@ impl Resolver {
     /// provenance-free definitions. For facade re-exports this can be the facade's module identity.
     #[must_use]
     pub fn nominal_module_identity(&self, def_id: DefId) -> Option<InterfaceLibraryIdentity> {
-        self.file_interfaces.values().find_map(|interface| {
-            interface
-                .exports
-                .values()
-                .any(|export| export_contains_def_id(export, def_id))
-                .then(|| interface.identity.clone())
-                .flatten()
-        })
+        self.imported_interfaces
+            .file_interfaces
+            .values()
+            .find_map(|interface| {
+                interface
+                    .exports
+                    .values()
+                    .any(|export| export_contains_def_id(export, def_id))
+                    .then(|| interface.identity.clone())
+                    .flatten()
+            })
     }
 
     /// Maintain ownership, canonical lookup, and legacy short-name ambiguity together. Once the
@@ -2245,43 +2515,16 @@ impl Resolver {
         ty: TypeId,
         def_id: DefId,
     ) {
-        self.note_imported_type_def(def_id);
-        // Legacy name-keyed table (snapshot-serialized resolution surface).
-        // Preserves the historical collision guard: same short name from two
-        // different modules marks the name-keyed entry ambiguous.
-        let key = (kind, name);
-        if !self.ambiguous_imported_nominal_types.contains(&key) {
-            if self
-                .imported_nominal_types
-                .get(&key)
-                .is_some_and(|existing| *existing != ty)
-            {
-                self.imported_nominal_types.remove(&key);
-                self.ambiguous_imported_nominal_types.insert(key);
-            } else {
-                self.imported_nominal_types.insert(key, ty);
-            }
-        }
-        // Canonical module-qualified table (runtime-only unification surface):
-        // independent of the name-keyed ambiguity — different module
-        // identities are distinct keys, so `util.Foo` and `other.Foo` both
-        // register canonically while the legacy name key stays ambiguous.
-        let canonical_key = ImportedNominalKey {
-            kind,
-            identity: identity.cloned(),
-            name,
-        };
-        self.canonical_imported_nominal_types
-            .insert(canonical_key.clone(), ty);
-        self.canonical_imported_nominal_defs
-            .insert(canonical_key, def_id);
+        self.imported_nominals
+            .register(kind, identity, name, ty, def_id);
     }
 
     /// Iterate installed structs marked for JSON construction in their portable interface.
     ///
     /// Order is unspecified and aliases may yield the same definition more than once.
     pub fn imported_json_structs(&self) -> impl Iterator<Item = DefId> + '_ {
-        self.file_interfaces
+        self.imported_interfaces
+            .file_interfaces
             .values()
             .flat_map(|interface| interface.exports.values())
             .filter_map(|export| match export {
@@ -2297,7 +2540,8 @@ impl Resolver {
     /// is unspecified and alias exports can repeat the same consumer definition.
     #[must_use]
     pub fn imported_struct_contracts(&self) -> Vec<(DefId, Vec<radix_types::ContractRef>)> {
-        self.file_interfaces
+        self.imported_interfaces
+            .file_interfaces
             .values()
             .flat_map(|interface| interface.exports.values())
             .filter_map(|export| match export {
@@ -2326,7 +2570,8 @@ impl Resolver {
     /// order is unspecified, but each member/parameter vector retains declaration order.
     #[must_use]
     pub fn imported_file_structs(&self) -> Vec<ImportedFileStructEntry> {
-        self.file_interfaces
+        self.imported_interfaces
+            .file_interfaces
             .values()
             .flat_map(|interface| interface.exports.values())
             .filter_map(|export| match export {
@@ -2350,7 +2595,8 @@ impl Resolver {
     pub fn imported_file_method_identities(
         &self,
     ) -> Vec<(DefId, DefId, LexSymbol, LexSymbol, LexSymbol)> {
-        self.file_interfaces
+        self.imported_interfaces
+            .file_interfaces
             .iter()
             .flat_map(|(namespace, interface)| {
                 interface
@@ -2386,7 +2632,8 @@ impl Resolver {
     /// retained.
     #[must_use]
     pub fn imported_file_nominal_names(&self) -> Vec<(DefId, LexSymbol)> {
-        self.file_interfaces
+        self.imported_interfaces
+            .file_interfaces
             .values()
             .flat_map(|interface| interface.exports.iter())
             .filter_map(|(name, export)| match export {
@@ -2406,7 +2653,8 @@ impl Resolver {
     /// binding.
     #[must_use]
     pub fn imported_cross_package_structs(&self) -> Vec<DefId> {
-        self.file_interfaces
+        self.imported_interfaces
+            .file_interfaces
             .iter()
             .filter(|(namespace, _)| !self.namespace_same_package(**namespace))
             .flat_map(|(_, interface)| interface.exports.values())
@@ -2428,8 +2676,9 @@ impl Resolver {
     #[must_use]
     pub fn imported_other_module_structs(&self) -> Vec<DefId> {
         let self_structs: FxHashSet<DefId> = self
+            .namespaces
             .self_test_import
-            .and_then(|namespace| self.file_interfaces.get(&namespace))
+            .and_then(|namespace| self.imported_interfaces.file_interfaces.get(&namespace))
             .into_iter()
             .flat_map(|interface| interface.exports.values())
             .filter_map(|export| match export {
@@ -2437,9 +2686,10 @@ impl Resolver {
                 ImportedFileExport::Function(..) | ImportedFileExport::Type(_) => None,
             })
             .collect();
-        self.file_interfaces
+        self.imported_interfaces
+            .file_interfaces
             .iter()
-            .filter(|(namespace, _)| self.self_test_import != Some(**namespace))
+            .filter(|(namespace, _)| self.namespaces.self_test_import != Some(**namespace))
             .flat_map(|(_, interface)| interface.exports.values())
             .filter_map(|export| match export {
                 ImportedFileExport::Struct(strukt) if !self_structs.contains(&strukt.def_id) => {
@@ -2459,7 +2709,8 @@ impl Resolver {
         &self,
         namespace: LexSymbol,
     ) -> Vec<ImportedFileStructEntry> {
-        self.file_interfaces
+        self.imported_interfaces
+            .file_interfaces
             .get(&namespace)
             .into_iter()
             .flat_map(|interface| interface.exports.values())
@@ -2476,7 +2727,8 @@ impl Resolver {
     /// an empty slice is a recorded zero-parameter contract.
     #[must_use]
     pub fn imported_contract_type_params(&self, def_id: DefId) -> Option<&[LexSymbol]> {
-        self.imported_contract_type_params
+        self.imported_interfaces
+            .contract_type_params
             .get(&def_id)
             .map(Vec::as_slice)
     }
@@ -2487,7 +2739,8 @@ impl Resolver {
     /// live installation records this table only for parameterized enum declarations.
     #[must_use]
     pub fn imported_enum_type_params(&self, enum_def: DefId) -> Option<&[LexSymbol]> {
-        self.imported_enum_type_params
+        self.imported_interfaces
+            .enum_type_params
             .get(&enum_def)
             .map(Vec::as_slice)
     }
@@ -2498,7 +2751,8 @@ impl Resolver {
     /// definitions. The string is stored exporter metadata, not a role validated by this query.
     #[must_use]
     pub fn imported_contract_role(&self, def_id: DefId) -> Option<&str> {
-        self.imported_contract_roles
+        self.imported_interfaces
+            .contract_roles
             .get(&def_id)
             .map(String::as_str)
     }
@@ -2509,7 +2763,7 @@ impl Resolver {
     /// `imported_file_structs` instead; aliases and consts without nominal definitions are omitted.
     #[must_use]
     pub fn imported_comparable_nominals(&self) -> &FxHashMap<DefId, Vec<bool>> {
-        &self.imported_comparable_nominals
+        &self.imported_interfaces.comparable_nominals
     }
 
     #[must_use]
@@ -2518,7 +2772,7 @@ impl Resolver {
         namespace: LexSymbol,
         member: LexSymbol,
     ) -> Option<&[bool]> {
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         interface
             .comparable_functions
             .get(&member)
@@ -2537,7 +2791,7 @@ impl Resolver {
         namespace: LexSymbol,
         member: LexSymbol,
     ) -> Option<&[LexSymbol]> {
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         interface
             .function_param_names
             .get(&member)
@@ -2556,7 +2810,7 @@ impl Resolver {
         namespace: LexSymbol,
         member: LexSymbol,
     ) -> Option<&[(usize, LexSymbol, bool)]> {
-        let interface = self.file_interfaces.get(&namespace)?;
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
         interface
             .unbound_size_params
             .get(&member)
@@ -2571,7 +2825,8 @@ impl Resolver {
 
     #[must_use]
     pub fn imported_file_interfaces(&self) -> Vec<(DefId, Vec<ImportedFileInterfaceMethod>)> {
-        self.file_interfaces
+        self.imported_interfaces
+            .file_interfaces
             .values()
             .flat_map(|interface| interface.exports.values())
             .filter_map(|export| match export {
@@ -2582,3 +2837,7 @@ impl Resolver {
             .collect()
     }
 }
+
+#[cfg(test)]
+#[path = "interface_test.rs"]
+mod interface_test;
