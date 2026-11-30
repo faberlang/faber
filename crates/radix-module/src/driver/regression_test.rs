@@ -2107,3 +2107,151 @@ fn optional_cursor_persistence_lowers_on_clif() {
         result.diagnostics
     );
 }
+
+/// The gradus LM-cursor save/load call graph with local failable stand-ins:
+/// a propagated failable call returned by a `none ⇥` writer wrapper, a
+/// discarded failable call inside its do/catch, and a load whose catch arm
+/// returns null while the success path returns an optional struct. The landed
+/// corpus case (`optional-cursor-persistence`) covers the fall-through nil;
+/// this pins the failable-call shapes around it on the clif target.
+#[cfg(feature = "mir-clif")]
+#[test]
+fn gradus_lm_cursor_failable_shapes_lower_on_clif() {
+    let source = r##"+++ toml
+locale = "en"
+
++++ faber
+class LmCursor {
+    let string corpus
+    let string split
+    let int document
+    let int window
+}
+
+fn versioned_wire(string version, list<string> fields) → string {
+    mut string wire ← version
+
+    for from fields let field {
+        wire ← "§#§"(wire, field)
+    }
+
+    return wire
+}
+
+fn parse_versioned_wire(string wire, string version, int field_count) → list<string> ∪ none {
+    let list<string> parts ← wire.split("#")
+
+    if parts.length() ≢ field_count or parts.get(0) coalesce "" ≢ version then return null
+
+    return parts
+}
+
+fn parse_integer(string text) → int ∪ none {
+    if text.length() ≡ 0 then return null
+
+    mut int value ← 0
+
+    do {
+        value ↤ text
+    }
+    catch err {
+        return null
+    }
+
+    return value
+}
+
+fn lm_cursor_wire(LmCursor cursor) → string {
+    return versioned_wire("lm-cursor-v1", [cursor.corpus, cursor.split, cursor.document ↦ string, cursor.window ↦ string])
+}
+
+fn lm_cursor_parse(string wire) → LmCursor ∪ none {
+    let _ parts_value ← parse_versioned_wire(wire, "lm-cursor-v1", 4)
+
+    if parts_value is none then return null
+
+    let list<string> empty_strings ← empty
+    let list<string> parts ← parts_value coalesce empty_strings
+    let string corpus ← parts.get(0) coalesce ""
+    let string split ← parts.get(1) coalesce ""
+    let string document_text ← parts.get(2) coalesce ""
+    let string window_text ← parts.get(3) coalesce ""
+    let _ parsed_document ← parse_integer(document_text)
+    let _ parsed_window ← parse_integer(window_text)
+
+    if parsed_document is none or parsed_window is none then return null
+
+    let int document ← parsed_document coalesce 0
+    let int window ← parsed_window coalesce 0
+    return LmCursor { corpus = corpus, split = split, document = document, window = window }
+}
+
+fn lm_cursor_read_text(string path) → string ⇥ string {
+    if path ≡ "" then throw "io"
+
+    return path
+}
+
+fn lm_cursor_write_text_impl(string path, string wire) → none ⇥ string {
+    if path ≡ "" then throw "io"
+}
+
+fn lm_cursor_write_text(string path, string wire) → none ⇥ string {
+    return lm_cursor_write_text_impl(path, wire)
+}
+
+fn lm_cursor_save(string path, LmCursor cursor) → bool {
+    do {
+        lm_cursor_write_text(path, lm_cursor_wire(cursor))
+    }
+    catch err {
+        return false
+    }
+
+    return true
+}
+
+fn lm_cursor_load(string path) → LmCursor ∪ none {
+    mut string wire ← ""
+
+    do {
+        wire ← lm_cursor_read_text(path)
+    }
+    catch err {
+        return null
+    }
+
+    return lm_cursor_parse(wire)
+}
+
+main {
+    let LmCursor cursor ← LmCursor { corpus = "lm-cursor-v1", split = "training", document = -1, window = 0 }
+    print lm_cursor_save("cursor.tmp", cursor)
+    let LmCursor ∪ none found ← lm_cursor_load("lm-cursor-v1")
+
+    if found is none {
+        print "none"
+    }
+    else {
+        print found.corpus
+    }
+}
+"##;
+    let session = crate::driver::Session::new(
+        crate::driver::Config::default()
+            .with_target(Target::MirClif)
+            .with_latin_locale()
+            .with_dev_locale_root(),
+    );
+    let result = crate::driver::compile(
+        &session,
+        "lm_cursor_probe.fab",
+        source,
+        crate::driver::ModuleCompileRequest::default(),
+    );
+    assert!(
+        result.success(),
+        "gradus lm cursor shapes must lower on clif: {:?}",
+        result.diagnostics
+    );
+}
