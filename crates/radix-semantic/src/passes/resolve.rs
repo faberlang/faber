@@ -342,12 +342,7 @@ fn lowering_collection_arity_error(
     collection: CollectionKind,
     span: radix_lexer::Span,
 ) -> SemanticError {
-    lowering_error(collection_arity_issue(collection), span)
-}
-
-/// Select the diagnostic issue for a collection's rejected generic arity.
-fn collection_arity_issue(collection: CollectionKind) -> &'static str {
-    match collection {
+    let issue = match collection {
         CollectionKind::Lista => "lista_arity",
         CollectionKind::Tabula => "tabula_arity",
         CollectionKind::Tabulae => "tabulae_arity",
@@ -356,5 +351,6 @@ fn collection_arity_issue(collection: CollectionKind) -> &'static str {
         CollectionKind::Cursor => "cursor_arity",
         CollectionKind::Queue => "queue_arity",
         CollectionKind::Stack => "stack_arity",
-    }
+    };
+    lowering_error(issue, span)
 }
