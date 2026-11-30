@@ -114,6 +114,7 @@ fn complex_list_decode_index_mutate_encode() {
                 panic!("packed list")
             };
             assert_eq!(cell.borrow().bytes().unwrap(), little);
+            assert_eq!(cell.borrow().len(), 1);
             assert_eq!(
                 Runner::<crate::host::BufferHost>::collection_index(
                     decoded.clone(),
@@ -164,6 +165,13 @@ fn complex_list_decode_index_mutate_encode() {
                 )
                 .unwrap(),
                 Value::Complex(-1.0, 2.0)
+            );
+            let order = StructFieldOrder::default();
+            assert_eq!(
+                decoded
+                    .display(&interner, FieldOrder::new(&order, &order), Span::default())
+                    .unwrap(),
+                "[-1.0 + 2.0i]"
             );
             let encoded = runner
                 .convert_complex(&decoded, list, bytes, &[hint], None, Span::default())
