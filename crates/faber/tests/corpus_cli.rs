@@ -2291,7 +2291,7 @@ fn corpus_c_runs_entryless_check_only_case_cleanly() {
         ),
         &[(
             "library.fab",
-            "+++ toml\nlocale = \"en\"\n\n[case.expect]\ncheck_only = true\n\n+++ faber\nfn answer() → int {\n    return 42\n}\n",
+            "+++ toml\nlocale = \"en\"\nno_expected = \"declaration-only\"\n\n[case.expect]\ncheck_only = true\n\n+++ faber\nfn answer() → int {\n    return 42\n}\n",
         )],
     );
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
