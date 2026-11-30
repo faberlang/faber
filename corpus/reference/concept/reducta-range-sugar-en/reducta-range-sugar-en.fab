@@ -97,6 +97,11 @@ main {
         return k
     }
 
+    print reduce via sum inclusive first_bound() step first_step()
+    print reduce via sum exclusive negative_bound step first_step()
+    print reduce via count inclusive 0 step first_step()
+    print reduce via sum from 3 … 0 step first_step()
+
     print reduce via product exclusive 0
     print reduce via product inclusive 0
     print reduce via sum exclusive 5 step 2
@@ -165,6 +170,15 @@ first step
 2
 0
 none
+first bound
+first step
+6
+first step
+0
+first step
+1
+first step
+4
 1
 0
 6
