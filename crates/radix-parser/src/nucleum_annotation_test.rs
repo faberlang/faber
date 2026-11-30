@@ -48,6 +48,12 @@ fn latin_retired_fragment_forms_keep_identity_and_span() {
 fn retired_fragment_behavior_fixtures_report_retirement() {
     for fixture in [
         include_str!(
+            "../../../corpus/behavior/nucleum-annotation/rejects-relaxed-tier-before-fragment/main.fab"
+        ),
+        include_str!(
+            "../../../corpus/behavior/nucleum-annotation/rejects-unsafe-tier-before-fragment/main.fab"
+        ),
+        include_str!(
             "../../../corpus/behavior/nucleum-annotation/rejects-doubled-kernel-braced/main.fab"
         ),
         include_str!(
