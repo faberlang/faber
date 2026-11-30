@@ -105,3 +105,66 @@ fn run_ts_forwards_cli_arguments_streams_and_exit_status() {
         "{stderr}"
     );
 }
+
+#[test]
+fn corpus_cli_emit_cases_run_through_ts_product_build() {
+    // The byte-list case is separately refused with
+    // ts_cli_operand_type_unsupported_not_yet by the emitter test.
+    let cases = [
+        (
+            "entry-args-binding-named-argv",
+            include_str!(
+                "../../../corpus/behavior/cli-emit/entry-args-binding-named-argv/main.fab"
+            ),
+            "--verbose",
+            Some("verbose\ntrue\n"),
+            None,
+        ),
+        (
+            "help-text-with-braces-and-quotes",
+            include_str!(
+                "../../../corpus/behavior/cli-emit/help-text-with-braces-and-quotes/main.fab"
+            ),
+            "--help",
+            None,
+            Some("braces { } {{ {:?} {0} quote \""),
+        ),
+        (
+            "help-text-with-options-and-operands",
+            include_str!(
+                "../../../corpus/behavior/cli-emit/help-text-with-options-and-operands/main.fab"
+            ),
+            "-h",
+            Some(
+                "Usage: greet [OPTIONS] [names...]\n\nGreet people by name\n\nOptions:\n  -s, --shout             Print in capitals\n  -n, --times <NUMERUS>   How many times\n  --greeting <TEXTUS>     Greeting word\n\nOperands:\n  names...                Who to greet\n\n  -h, --help              Print help\n",
+            ),
+            None,
+        ),
+    ];
+    for (name, source, arg, exact, contains) in cases {
+        let package = tempfile::tempdir().expect("scratch package");
+        fs::create_dir_all(package.path().join("src")).expect("create src");
+        fs::write(
+            package.path().join("faber.toml"),
+            format!(
+                "[package]\nname = \"{name}\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n"
+            ),
+        )
+        .expect("write manifest");
+        fs::write(package.path().join("src/main.fab"), source).expect("write corpus case");
+        let run = run_ts(package.path(), &[arg]);
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "{name}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let stdout = String::from_utf8(run.stdout).expect("utf8 stdout");
+        if let Some(expected) = exact {
+            assert_eq!(stdout, expected, "{name}");
+        }
+        if let Some(expected) = contains {
+            assert!(stdout.contains(expected), "{name}: {stdout}");
+        }
+    }
+}
