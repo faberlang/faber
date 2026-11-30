@@ -1,0 +1,45 @@
++++ toml
+locale = "en"
+term = "reduction-outer-locals"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "carried_reducta_expr", "sort_expr", "scan_expr"]
+canonical = false
+summary = "Reduction and sort bodies read bindings from their enclosing scope."
+syntax = "∑ exclusive n let k ∴ k + offset"
+related = ["reduce", "sort"]
+
++++ faber
+@ public
+kernel shifted_prefixes(tf32[4] xs, f32 offset) → tf32[4] {
+    return scan via sum from xs at [i] order asc thread lane let value {
+        return value + offset
+    }
+}
+
+main {
+    let int offset ← 10
+    let int count ← 3
+    print ∑ exclusive count let k ∴ k + offset
+
+    let list<int> values ← [3, 1, 2]
+    let int total ← reduce from values carry 0 as acc let x {
+        return acc + x + offset
+    }
+    print total
+
+    let int direction ← -1
+    let list<int> sorted ← sort via asc from values let x {
+        return x * direction
+    }
+    print sorted
+
+    let tf32[4] xs ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    print shifted_prefixes(xs, 1.0)
+}
+
++++ text stdout
+33
+36
+[3, 2, 1]
+[2.0, 5.0, 9.0, 14.0]

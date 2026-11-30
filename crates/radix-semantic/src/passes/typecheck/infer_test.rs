@@ -231,6 +231,62 @@ fn function_type_join_uses_contravariant_params() {
     );
 }
 
+// The join must retain only guarantees shared by both callable types.
+#[test]
+fn function_qualifier_join_keeps_only_shared_guarantees() {
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let number = types.primitive(Primitive::Numerus);
+    let mut sig = |is_free, is_pure| {
+        types.function(FuncSig {
+            type_params: vec![],
+            params: vec![ParamType {
+                ty: number,
+                mode: SemanticParamMode::Owned,
+                optional: false,
+                sponte: false,
+            }],
+            ret: number,
+            err: None,
+            is_async: false,
+            is_generator: false,
+            is_free,
+            is_pure,
+        })
+    };
+    let free_pure = sig(true, true);
+    let capturing_pure = sig(false, true);
+    let free_impure = sig(true, false);
+    let capturing_impure = sig(false, false);
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let span = radix_lexer::Span::default();
+
+    for (a, b, expected_free, expected_pure) in [
+        (free_pure, capturing_pure, false, true),
+        (capturing_pure, free_pure, false, true),
+        (free_pure, free_impure, true, false),
+        (free_impure, free_pure, true, false),
+        (capturing_pure, free_impure, false, false),
+        (free_impure, capturing_pure, false, false),
+        (free_pure, free_pure, true, true),
+        (capturing_impure, capturing_impure, false, false),
+    ] {
+        let joined = checker.unify_join(a, b, span, "test");
+        assert!(
+            checker.errors.is_empty(),
+            "unexpected diagnostics: {:?}",
+            checker.errors
+        );
+        let joined = checker.resolve_inferred_type(joined);
+        assert!(
+            matches!(checker.types.get(joined), Type::Func(sig)
+                if sig.is_free == expected_free && sig.is_pure == expected_pure),
+            "unexpected callable join: {:?}",
+            checker.types.get(joined),
+        );
+    }
+}
+
 // A-199: a `sponte` slot and a merely defaulted slot are distinct parameter
 // kinds (`types.equals` compares `sponte`), so unifying two function types
 // that differ only there must fail in both argument orders rather than keep

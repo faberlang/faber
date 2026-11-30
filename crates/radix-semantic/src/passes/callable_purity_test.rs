@@ -792,3 +792,30 @@ main {
     let errors: Vec<_> = diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(errors.is_empty(), "accept case errors: {errors:?}");
 }
+
+#[test]
+fn reduction_outer_locals_corpus_checks() {
+    use crate::PassConfig;
+    use crate::locale::LocalePack;
+    use crate::test_support::analyze_source_with_config;
+
+    let case = include_str!(
+        "../../../../corpus/reference/concept/reduction-outer-locals/reduction-outer-locals.fab"
+    );
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("+++ text stdout\n")
+        .unwrap()
+        .0;
+    let mut config = PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack =
+        Some(LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap());
+    let result = analyze_source_with_config(source, config);
+    assert!(
+        result.is_ok(),
+        "unexpected errors: {:?}",
+        result.diagnostics
+    );
+}
