@@ -67,3 +67,26 @@ fn convert_fault_status_rows_keep_the_runner_text() {
 fn numeric_module_has_no_clippy_suppressions() {
     assert!(!include_str!("numeric.rs").contains("clippy::"));
 }
+
+#[test]
+fn checked_integer_list_conversion_rejects_out_of_range_and_non_integer_cells() {
+    let arena = crate::test_arena_ptr();
+    let input = list_new_from(arena, &[(TAG_INT, -128), (TAG_INT, 127)]);
+    let result = unsafe { __faber_clif_v1_list_convert_integer(arena, input, 8, 1) };
+    assert_eq!(
+        unsafe { list_ref(result) }.items.as_slice(),
+        &[(TAG_INT, -128), (TAG_INT, 127)]
+    );
+    assert!(unsafe { __faber_clif_v1_list_convert_integer(arena, input, 8, 0) }.is_null());
+    let overflow = list_new_from(arena, &[(TAG_INT, 127), (TAG_INT, 128)]);
+    assert!(unsafe { __faber_clif_v1_list_convert_integer(arena, overflow, 8, 1) }.is_null());
+    let wide = list_new_from(arena, &[(TAG_U64, -1)]);
+    assert!(unsafe { __faber_clif_v1_list_convert_integer(arena, wide, 64, 1) }.is_null());
+    assert!(unsafe { __faber_clif_v1_list_convert_integer(arena, wide, 64, 0) }.is_null());
+    let other = list_new_from(arena, &[(TAG_FLOAT, 0)]);
+    assert!(unsafe { __faber_clif_v1_list_convert_integer(arena, other, 8, 1) }.is_null());
+    let empty = list_new_from(arena, &[]);
+    let result = unsafe { __faber_clif_v1_list_convert_integer(arena, empty, 8, 1) };
+    assert!(unsafe { list_ref(result) }.items.is_empty());
+    assert!(unsafe { __faber_clif_v1_list_convert_integer(arena, empty, 0, 1) }.is_null());
+}

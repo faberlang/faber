@@ -7,7 +7,7 @@ use radix_runtime_contract::trap::text as trap_text;
 use crate::arena::Arena;
 use crate::list::{List, list_new_from, list_ref};
 use crate::text::{text_bytes, text_new, text_str};
-use crate::values::{TAG_BITS, TAG_FLOAT, TAG_FLOAT32, TAG_INT, TAG_U64};
+use crate::values::{TAG_BITS, TAG_FLOAT, TAG_FLOAT32, TAG_INF, TAG_INT, TAG_U64};
 use crate::{emit, exact_trap, param_float};
 
 /// Print one signed integer line for an exact intermediate beyond the 64-bit
@@ -688,6 +688,54 @@ pub unsafe extern "C" fn __faber_clif_v1_list_rewidth(
         .chunks_exact(to)
         .map(|chunk| rewidth_cell(decode_order_pattern(chunk, big), kind, to, raw_tag))
         .collect();
+    list_new_from(arena, &out)
+}
+
+/// Convert integer list cells to a checked signed or unsigned integer width.
+/// Returns null if any cell is not an integer or does not fit. This helper is
+/// not yet exposed to generated code.
+///
+/// # Safety
+/// `list` is a live runtime list, and any inf cells contain live inf handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_convert_integer(
+    arena: *const Arena,
+    list: *const List,
+    width: i32,
+    signed: i32,
+) -> *mut List {
+    if !(1..=64).contains(&width) || !(0..=1).contains(&signed) {
+        return std::ptr::null_mut();
+    }
+    // The JIT's plain integer carrier is signed; unsigned 64-bit targets
+    // require a different cell tag and are deliberately not supported here.
+    if signed == 0 && width == 64 {
+        return std::ptr::null_mut();
+    }
+    let (min, max) = if signed == 1 {
+        (-(1_i128 << (width - 1)), (1_i128 << (width - 1)) - 1)
+    } else {
+        (0, (1_i128 << width) - 1)
+    };
+    let mut out = Vec::new();
+    for &(tag, bits) in &unsafe { list_ref(list) }.items {
+        let value = match tag {
+            TAG_INT => i128::from(bits),
+            TAG_U64 => i128::from(bits.cast_unsigned()),
+            TAG_INF => match unsafe { crate::inf::as_i64(bits as *const u8) } {
+                Some(value) => i128::from(value),
+                None => return std::ptr::null_mut(),
+            },
+            _ => return std::ptr::null_mut(),
+        };
+        if !(min..=max).contains(&value) {
+            return std::ptr::null_mut();
+        }
+        let Ok(value) = i64::try_from(value) else {
+            return std::ptr::null_mut();
+        };
+        out.push((TAG_INT, value));
+    }
     list_new_from(arena, &out)
 }
 
