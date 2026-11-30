@@ -1,14 +1,16 @@
 //! Decimal carrier math pins for codegen tiers (decimal-widths D5).
 
 use super::{
-    ExactDecimal, carrier_in_width, decimal_binop_width, decimal_expr_width, decimal_leaf_scale,
-    decimal_literal_payload, decimal_scale_factor, decimal_source_width, decimal_text_to_carrier,
-    exact_decimal, round_half_even_quotient,
+    ExactDecimal, carrier_in_width, decimal_binop_width, decimal_expr_width,
+    decimal_extremum_operands, decimal_leaf_scale, decimal_literal_payload, decimal_scale_factor,
+    decimal_source_width, decimal_text_to_carrier, exact_decimal, is_decimal_computation,
+    round_half_even_quotient, yields_exact_decimal_tail,
 };
 use radix_hir::{
-    DefId, HirBinOp, HirBlock, HirCasuArm, HirExpression, HirExpressionKind, HirId, HirPattern,
+    DefId, HirBinOp, HirBlock, HirCallArg, HirCasuArm, HirExpression, HirExpressionKind, HirId,
+    HirPattern,
 };
-use radix_lexer::Span;
+use radix_lexer::{Interner, Span};
 use radix_types::{NumericWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable};
 
 #[test]
@@ -226,23 +228,26 @@ fn conditional_expression(
 
 #[test]
 fn branching_construct_yields_exact_decimal_when_a_tail_is_arithmetic() {
-    use super::yields_exact_decimal_tail;
+    let interner = Interner::new();
     let mut types = TypeTable::new();
     let d64 = types.sized_numeric(Primitive::Int, NumericWidth::D64);
 
     // Either tail being decimal arithmetic is enough.
     assert!(yields_exact_decimal_tail(
         &conditional_expression(d64, mul(10, d64), path(11, d64)),
-        &types
+        &types,
+        &interner
     ));
     assert!(yields_exact_decimal_tail(
         &conditional_expression(d64, path(11, d64), mul(10, d64)),
-        &types
+        &types,
+        &interner
     ));
     // Stored leaves in every tail stay stored.
     assert!(!yields_exact_decimal_tail(
         &conditional_expression(d64, path(10, d64), path(11, d64)),
-        &types
+        &types,
+        &interner
     ));
     // Nested branching tails are followed.
     let nested = typed(
@@ -254,7 +259,7 @@ fn branching_construct_yields_exact_decimal_when_a_tail_is_arithmetic() {
             path(11, d64),
         ))),
     );
-    assert!(yields_exact_decimal_tail(&nested, &types));
+    assert!(yields_exact_decimal_tail(&nested, &types, &interner));
     // A `discerne` arm body counts.
     let discerne = typed(
         3,
@@ -276,20 +281,120 @@ fn branching_construct_yields_exact_decimal_when_a_tail_is_arithmetic() {
             exhaustive: true,
         },
     );
-    assert!(yields_exact_decimal_tail(&discerne, &types));
+    assert!(yields_exact_decimal_tail(&discerne, &types, &interner));
+}
+
+fn extremum_method(
+    interner: &mut Interner,
+    name: &str,
+    receiver: HirExpression,
+    arg: HirExpression,
+    ty: TypeId,
+) -> HirExpression {
+    let symbol = interner.intern(name);
+    typed(
+        5,
+        ty,
+        HirExpressionKind::MethodCall(
+            Box::new(receiver),
+            symbol,
+            Vec::new(),
+            vec![HirCallArg {
+                name: None,
+                spread: false,
+                marker: None,
+                expr: arg,
+                span: Span::default(),
+            }],
+            None,
+        ),
+    )
+}
+
+fn decimal_test_types(types: &mut TypeTable) -> (TypeId, TypeId) {
+    let int = types.ranged_int(
+        radix_types::IntPolicy::Trapping,
+        NumericWidth::I64,
+        i64::MIN as i128,
+        i64::MAX as i128,
+    );
+    let Type::SizedNumeric(primitive, _) = types.get(int) else {
+        panic!("full-width trapping integer must be a sized numeric type");
+    };
+    let d64 = types.sized_numeric(*primitive, NumericWidth::D64);
+    (d64, int)
+}
+
+#[test]
+fn extremum_selecting_an_exact_operand_carries_the_exact_decimal() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let (d64, int) = decimal_test_types(&mut types);
+
+    // An extremum keeps the selected operand unrounded, so a product operand
+    // makes the extremum itself an unstored intermediate.
+    let exact = extremum_method(&mut interner, "maximus", mul(10, d64), path(11, d64), d64);
+    assert!(is_decimal_computation(&exact, &types, &interner));
+    // Both operands stored leaves: the selection stays stored.
+    let stored = extremum_method(&mut interner, "minimus", path(10, d64), path(11, d64), d64);
+    assert!(!is_decimal_computation(&stored, &types, &interner));
+    // A nondecimal receiver or another method is not an extremum.
+    let other_name = extremum_method(&mut interner, "modulus", path(10, d64), path(11, d64), d64);
+    let nondecimal = extremum_method(&mut interner, "maximus", path(10, int), path(11, d64), d64);
+    assert!(!is_decimal_computation(&other_name, &types, &interner));
+    assert!(!is_decimal_computation(&nondecimal, &types, &interner));
+    // The operand probe reports the direction and borrows both operands.
+    let (receiver, arg, is_minimum) =
+        decimal_extremum_operands(&exact, &types, &interner).expect("decimal extremum");
+    assert!(!is_minimum);
+    assert!(matches!(receiver.kind, HirExpressionKind::Binary(_, _, _)));
+    assert!(matches!(arg.kind, HirExpressionKind::Path(_)));
+}
+
+#[test]
+fn extremum_tail_with_an_exact_operand_yields_an_exact_decimal_tail() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let (d64, _) = decimal_test_types(&mut types);
+
+    // `cond ✓ (a * r).maximus(a) ✗ a`: the extremum tail keeps a product exact,
+    // so the enclosing construct counts as exact branching (n5c).
+    let tail = extremum_method(&mut interner, "maximus", mul(10, d64), path(11, d64), d64);
+    assert!(yields_exact_decimal_tail(
+        &conditional_expression(d64, tail, path(12, d64)),
+        &types,
+        &interner
+    ));
+    // Extrema of stored leaves in every tail stay stored.
+    let stored_tail = extremum_method(&mut interner, "minimus", path(10, d64), path(11, d64), d64);
+    assert!(!yields_exact_decimal_tail(
+        &conditional_expression(d64, stored_tail, path(12, d64)),
+        &types,
+        &interner
+    ));
+    // An extremum operand may itself be the branch carrying the exact value.
+    let branch_operand = extremum_method(
+        &mut interner,
+        "maximus",
+        path(10, d64),
+        conditional_expression(d64, mul(20, d64), path(21, d64)),
+        d64,
+    );
+    assert!(is_decimal_computation(&branch_operand, &types, &interner));
 }
 
 #[test]
 fn branching_construct_of_other_type_or_plain_arithmetic_is_not_a_decimal_tail() {
-    use super::yields_exact_decimal_tail;
+    let interner = Interner::new();
     let mut types = TypeTable::new();
     let d64 = types.sized_numeric(Primitive::Int, NumericWidth::D64);
     let i64 = types.sized_numeric(Primitive::Int, NumericWidth::I64);
     // Not itself decimal-typed.
     assert!(!yields_exact_decimal_tail(
         &conditional_expression(i64, mul(10, d64), path(11, d64)),
-        &types
+        &types,
+        &interner
     ));
     // Plain decimal arithmetic is not a branching construct.
-    assert!(!yields_exact_decimal_tail(&mul(10, d64), &types));
+    assert!(!yields_exact_decimal_tail(&mul(10, d64), &types, &interner));
 }

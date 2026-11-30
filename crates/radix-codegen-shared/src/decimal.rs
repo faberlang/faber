@@ -13,7 +13,7 @@
 //! and store placement; `radix-hir::tails` owns branch-tail enumeration.
 
 use radix_hir::{DefId, HirBinOp, HirExpression, HirExpressionKind, HirLiteral, HirUnOp};
-use radix_lexer::Symbol;
+use radix_lexer::{Interner, Symbol};
 use radix_types::{NumericWidth, Primitive, Type, TypeId, TypeTable};
 
 #[cfg(test)]
@@ -262,26 +262,78 @@ pub fn exact_decimal<'a>(expr: &'a HirExpression, types: &TypeTable) -> ExactDec
     ExactDecimal::Leaf(expr)
 }
 
+/// Receiver and argument of a decimal extremum method call (`minimus`,
+/// `maximus`) with the selection direction (true for `minimus`).
+///
+/// `None` for every other shape: a non-method call, a different method name,
+/// spread or multiple arguments, or a nondecimal receiver. The name is resolved
+/// through the caller's interner; resolution assumes a coherent input module.
+#[must_use]
+pub fn decimal_extremum_operands<'a>(
+    expr: &'a HirExpression,
+    types: &TypeTable,
+    interner: &Interner,
+) -> Option<(&'a HirExpression, &'a HirExpression, bool)> {
+    if let HirExpressionKind::MethodCall(receiver, name, _, args, _) = &expr.kind
+        && let [arg] = args.as_slice()
+        && !arg.spread
+        && decimal_expr_width(receiver, types).is_some()
+    {
+        let is_minimum =
+            match radix_intrinsics::IntrinsicId::from_canonical_key(interner.resolve(*name)) {
+                Some(radix_intrinsics::IntrinsicId::Minimum) => true,
+                Some(radix_intrinsics::IntrinsicId::Maximum) => false,
+                _ => return None,
+            };
+        return Some((receiver, &arg.expr, is_minimum));
+    }
+    None
+}
+
+/// Whether `expr` can evaluate to an unrounded decimal intermediate: decimal
+/// `+ - * / ÷ %` or unary `-`, a decimal extremum selecting one such operand,
+/// or a branch expression whose tails carry one. Mirrors the store-analysis
+/// gate in `radix-semantic`; `÷` over decimal operands shares its rule.
+fn carries_exact_decimal(expr: &HirExpression, types: &TypeTable, interner: &Interner) -> bool {
+    if !matches!(exact_decimal(expr, types), ExactDecimal::Leaf(_)) {
+        return true;
+    }
+    if let Some((receiver, arg, _)) = decimal_extremum_operands(expr, types, interner) {
+        return carries_exact_decimal(receiver, types, interner)
+            || carries_exact_decimal(arg, types, interner);
+    }
+    radix_hir::tails::branch_tails(expr)
+        .into_iter()
+        .any(|tail| carries_exact_decimal(tail, types, interner))
+}
+
 /// Whether `expr` is decimal arithmetic whose exact value has not been stored.
 #[must_use]
-pub fn is_decimal_computation(expr: &HirExpression, types: &TypeTable) -> bool {
-    !matches!(exact_decimal(expr, types), ExactDecimal::Leaf(_))
+pub fn is_decimal_computation(
+    expr: &HirExpression,
+    types: &TypeTable,
+    interner: &Interner,
+) -> bool {
+    carries_exact_decimal(expr, types, interner)
 }
 
 /// Whether a decimal-typed branch expression has an exact-arithmetic tail.
 ///
 /// Uses [`radix_hir::tails::branch_tails`] and recursively follows nested branch
-/// tails. Returns false for nondecimal or untyped expressions, no branch tails,
-/// or tails containing only stored leaves. This shares the structural tail
-/// enumeration with analysis; it does not itself establish store placement.
+/// tails; extremum tails count through their operands. Returns false for
+/// nondecimal or untyped expressions, no branch tails, or tails carrying only
+/// stored leaves. This shares the structural tail enumeration with analysis; it
+/// does not itself establish store placement.
 #[must_use]
-pub fn yields_exact_decimal_tail(expr: &HirExpression, types: &TypeTable) -> bool {
+pub fn yields_exact_decimal_tail(
+    expr: &HirExpression,
+    types: &TypeTable,
+    interner: &Interner,
+) -> bool {
     decimal_expr_width(expr, types).is_some()
         && radix_hir::tails::branch_tails(expr)
             .into_iter()
-            .any(|tail| {
-                is_decimal_computation(tail, types) || yields_exact_decimal_tail(tail, types)
-            })
+            .any(|tail| carries_exact_decimal(tail, types, interner))
 }
 
 /// Scale digits for an already-stored leaf used in decimal arithmetic.
