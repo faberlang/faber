@@ -72,6 +72,10 @@ not a source-build verification.
 | Metal | not reported | — | no retained timing receipt |
 | Rust (release) | not reported | — | no retained timing receipt; take with `compare.py --faber <release faber built with --features hir-rust> --targets rust --release` and record the wall time beside Python's |
 
+The Rust (release) row is an observation taken after merge with the recipe above; it is not a
+build gate. The STT E1 mel probe (`exempla/stt-mel-probe`) lives in the external gradus repo
+(`peer/stt-e1-mel`), not in this tree, so its Rust-target timing cannot be taken from here.
+
 ## Reference tests and output
 
 ```sh
