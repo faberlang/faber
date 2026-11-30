@@ -32,9 +32,13 @@ fn codemod_range_word(
 const ROOTS: [&str; 2] = ["corpus", "lib/norma"];
 const EXCLUDED_ROOTS: [&str; 1] = ["corpus/reference"];
 
+/// A keep-list entry. A reason that starts with `deferred migration:` marks a source whose
+/// written-zero head is kept deliberately until its clif-jit outcome equivalence is established;
+/// the sweep accepts its remaining drift but still reports it once the head is gone.
 #[derive(Debug, Clone)]
 struct KeepEntry {
     path: String,
+    deferred: bool,
 }
 
 #[derive(Debug, Default)]
@@ -69,6 +73,7 @@ fn load_keep(root: &Path) -> Result<Vec<KeepEntry>, String> {
         }
         let entry = KeepEntry {
             path: name.to_owned(),
+            deferred: reason.trim_start().starts_with("deferred migration:"),
         };
         if !entry_path(root, &entry).is_file() {
             return Err(format!("keep entry {} is not a file", entry.path));
@@ -177,8 +182,16 @@ fn run_sweep(root: &Path, keep: &[KeepEntry]) -> Result<SweepReport, String> {
             fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
         let input = reader_path(root, &path);
         match codemod_range_word(&input, &source) {
-            Err(_) => {}
-            Ok(_) => report.stale.push(entry.path.clone()),
+            Err(_) => {
+                if entry.deferred {
+                    report.stale.push(entry.path.clone());
+                }
+            }
+            Ok(result) => {
+                if !entry.deferred || result.source == source {
+                    report.stale.push(entry.path.clone());
+                }
+            }
         }
     }
     Ok(report)
@@ -281,6 +294,7 @@ fn range_word_sweep_all_excluded_files_are_rejected() {
     write_fixture(fixture.path(), relative, clean_source());
     let keep = vec![KeepEntry {
         path: relative.to_owned(),
+        deferred: false,
     }];
     let error = run_sweep(fixture.path(), &keep).unwrap_err();
     assert!(error.contains("no eligible .fab files"), "{error}");
@@ -294,6 +308,39 @@ fn range_word_sweep_stale_keep_is_reported() {
     write_fixture(fixture.path(), "lib/norma/clean.fab", clean_source());
     let keep = vec![KeepEntry {
         path: relative.to_owned(),
+        deferred: false,
+    }];
+    let report = run_sweep(fixture.path(), &keep).expect("sweep fixture");
+    assert_eq!(report.stale, vec![relative]);
+    assert!(
+        report.drift.is_empty() && report.refused.is_empty(),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn range_word_sweep_deferred_keep_is_accepted() {
+    let fixture = fixture_root();
+    let relative = "corpus/behavior/deferred/main.fab";
+    write_fixture(fixture.path(), relative, drifting_source());
+    write_fixture(fixture.path(), "lib/norma/clean.fab", clean_source());
+    let keep = vec![KeepEntry {
+        path: relative.to_owned(),
+        deferred: true,
+    }];
+    let report = run_sweep(fixture.path(), &keep).expect("sweep fixture");
+    assert_clean(&report);
+}
+
+#[test]
+fn range_word_sweep_migrated_deferred_keep_is_reported() {
+    let fixture = fixture_root();
+    let relative = "corpus/behavior/deferred/main.fab";
+    write_fixture(fixture.path(), relative, clean_source());
+    write_fixture(fixture.path(), "lib/norma/clean.fab", clean_source());
+    let keep = vec![KeepEntry {
+        path: relative.to_owned(),
+        deferred: true,
     }];
     let report = run_sweep(fixture.path(), &keep).expect("sweep fixture");
     assert_eq!(report.stale, vec![relative]);
