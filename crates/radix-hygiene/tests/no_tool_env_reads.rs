@@ -34,6 +34,9 @@ fn workspace_resolves_from_the_running_checkout() {
     let cwd = std::env::current_dir().unwrap();
     assert_eq!(root, cwd.parent().unwrap().parent().unwrap());
     assert!(root.join("Cargo.toml").is_file());
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml"))
+        .expect("read the current workspace manifest");
+    assert!(manifest.contains("[workspace]"));
     assert!(root.join("crates/radix-hygiene/Cargo.toml").is_file());
 }
 

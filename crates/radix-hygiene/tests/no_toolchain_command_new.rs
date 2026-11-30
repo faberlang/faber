@@ -69,6 +69,21 @@ fn scanned_roots(workspace: &Path) -> (Vec<PathBuf>, usize) {
 }
 
 #[test]
+fn workspace_root_is_the_current_checkout() {
+    let root = workspace();
+    let manifest =
+        fs::read_to_string(root.join("Cargo.toml")).expect("read the current workspace manifest");
+    assert!(manifest.contains("[workspace]"));
+    assert!(root.join("crates/radix-hygiene/Cargo.toml").is_file());
+    let (roots, _) = scanned_roots(&root);
+    assert!(
+        roots
+            .iter()
+            .any(|path| path.ends_with("crates/radix-mir/src") && path.is_dir())
+    );
+}
+
+#[test]
 fn emit_crates_do_not_spawn_toolchains() {
     let workspace = workspace();
     let (source_roots, workspace_member_count) = scanned_roots(&workspace);

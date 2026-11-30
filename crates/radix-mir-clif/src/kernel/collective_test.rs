@@ -816,6 +816,23 @@ fn native_tensor_copy_publishes_every_cell_and_checks_output_length() {
 }
 
 #[test]
+fn tensor_lift_checks_each_operand_descriptor_against_the_domain() {
+    let kernel = compile(Probe::LiftPair { op: MirLiftOp::Add });
+    let left = [1.0_f32, 2.0, 3.0, 4.0];
+    let short = [10.0_f32, 20.0];
+    let mut output = [-99.0_f32; 4];
+    let status = run_cells(&kernel, &[&left, &short], &mut output, &[4, 4]);
+    assert_eq!(status[0], abi::STATUS_FATAL);
+    assert_eq!(output, [11.0, 22.0, -99.0, -99.0]);
+
+    let long = [10.0_f32, 20.0, 30.0, 40.0, 50.0];
+    let mut output = [-99.0_f32; 4];
+    let status = run_cells(&kernel, &[&left, &long], &mut output, &[4, 4]);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [11.0, 22.0, 33.0, 44.0]);
+}
+
+#[test]
 fn tensor_lift_and_collection_keep_their_distinct_operand_rounding() {
     let input = [1.5, -1.5, 0.0, 3.0];
     let (status, collection) = run(Probe::Product, &input, 4);
