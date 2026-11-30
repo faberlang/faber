@@ -439,3 +439,60 @@ fn package_mir_transitive_norma_math_import_keeps_linked_schemas() {
     )
     .expect("transitive norma math import must link");
 }
+
+#[test]
+fn standalone_test_norma_import_links_test_scope() {
+    for import in ["math", "net"] {
+        let dir = crate::test_support::test_temp_dir(&format!("standalone-test-{import}"));
+        let entry = dir.join("resolve.fab");
+        fs::write(
+            &entry,
+            format!("import from \"norma:{import}\" let module\n\ndescribe \"norma resolves\" {{\n    test \"literal truth\" {{\n        assert 1 ≡ 1\n    }}\n}}\n"),
+        ).expect("write standalone test");
+        let config = Config::default();
+        let analyzed = crate::analyze::analyze_package_for_tests(
+            &config,
+            &entry,
+            None,
+            &crate::test_support::test_analysis_seams(),
+        )
+        .expect("analyze standalone test");
+        assert!(
+            !analyzed.diagnostics.iter().any(|d| d.is_error()),
+            "{:?}",
+            analyzed.diagnostics
+        );
+        let (root, _) = analyzed.node_by_path(&entry).expect("test unit");
+        let package = analyzed.scoped_to_closure(root);
+        let (_, unit) = package.node_by_path(&entry).expect("scoped test unit");
+        let functions: Vec<_> = unit
+            .analysis
+            .hir
+            .items
+            .iter()
+            .filter_map(|item| {
+                if let HirItemKind::Function(function) = &item.kind
+                    && function.test.is_some()
+                {
+                    Some((unit.path.clone(), item.def_id))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(functions.len(), 1);
+        let scope = TestPackageScope::for_program(&package, functions);
+        with_linked_test_package_mir(
+            package,
+            &scope,
+            &config,
+            &crate::test_support::test_mir_seams(),
+            |_, ids| {
+                assert_eq!(ids.len(), 1);
+            },
+        )
+        .unwrap_or_else(|diagnostics| {
+            panic!("standalone norma:{import} test must link: {diagnostics:?}")
+        });
+    }
+}
