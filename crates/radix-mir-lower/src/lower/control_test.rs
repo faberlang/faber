@@ -2929,11 +2929,13 @@ fn bound_lockstep_range_is_refused_before_an_earlier_collection_is_lowered() {
 }
 
 #[test]
-fn implied_lockstep_ranges_are_refused_before_evaluating_bounds() {
-    for (first, second) in [
-        ((0, HirRangeKind::Inclusive), (1, HirRangeKind::Exclusive)),
-        ((-3, HirRangeKind::Exclusive), (-3, HirRangeKind::Exclusive)),
-        ((i64::MAX, HirRangeKind::Inclusive), (0, HirRangeKind::Exclusive)),
+fn implied_lockstep_ranges_walk_aligned_members() {
+    // (first bound/kind, second bound/kind, shared member count): equal literal
+    // lengths walk one shared index, so the body runs `count` times.
+    for (first, second, count) in [
+        ((0, HirRangeKind::Inclusive), (1, HirRangeKind::Exclusive), 1),
+        ((-3, HirRangeKind::Exclusive), (-3, HirRangeKind::Exclusive), 0),
+        ((5, HirRangeKind::Exclusive), (5, HirRangeKind::Exclusive), 5),
     ] {
         let mut types = TypeTable::new();
         let numerus = types.primitive(Primitive::Numerus);
@@ -2951,16 +2953,51 @@ fn implied_lockstep_ranges_are_refused_before_evaluating_bounds() {
             HirExpression { id: HirId(5), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
         let result =
             builder.lower_itera_lockstep_expr(&sources, &[], &[(BINDER, ITEM), (DefId(32), Symbol(8))], &body, &expr);
-        assert!(result.is_none(), "range mismatch semantics are not ruled");
-        assert!(!builder.errors.is_empty());
-        assert!(
-            builder
-                .blocks
-                .iter()
-                .all(|block| block.statements.is_empty()),
-            "no bound is evaluated"
-        );
+        assert!(result.is_some(), "an aligned implied range head lowers");
+        assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+        let walked = builder
+            .blocks
+            .iter()
+            .any(|block| block.statements.len() >= sources.len() + 1);
+        assert!(walked, "the shared walk assigns every binder per member");
+        let admission = builder
+            .blocks
+            .iter()
+            .filter(|block| {
+                block
+                    .terminator
+                    .as_ref()
+                    .is_some_and(|t| matches!(t.kind, MirTerminatorKind::Branch { .. }))
+            })
+            .count();
+        assert!(admission >= 1, "the shared index admits members against {count}");
     }
+}
+
+#[test]
+fn implied_lockstep_ranges_with_unequal_literal_lengths_refuse() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let interval = types.intervallum(numerus);
+    let vacuum = types.primitive(Primitive::Vacuum);
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let sources = [
+        implied_lockstep_source(9, HirRangeKind::Exclusive, HirId(3), numerus, interval),
+        implied_lockstep_source(0, HirRangeKind::Exclusive, HirId(4), numerus, interval),
+    ];
+    let body = HirBlock::simple(Vec::new(), None, Span::default());
+    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    let result =
+        builder.lower_itera_lockstep_expr(&sources, &[], &[(BINDER, ITEM), (DefId(32), Symbol(8))], &body, &expr);
+    assert!(result.is_none(), "an unequal literal length head refuses");
+    assert_eq!(builder.errors.len(), 1);
+    assert_eq!(
+        builder.errors[0].issue,
+        "unsupported_mir_lowering_iteration_lockstep_range_length_mismatch_before_mir_lowering_not_yet"
+    );
+    assert!(builder.blocks[entry.0 as usize].statements.is_empty());
 }
 
 #[test]
@@ -3003,44 +3040,87 @@ fn implied_lockstep_dynamic_bounds_are_refused_before_capture() {
     assert!(builder.blocks[entry.0 as usize].terminator.is_none());
 }
 
-#[test]
-fn explicit_two_bound_lockstep_ranges_stay_refused() {
-    let mut types = TypeTable::new();
-    let numerus = types.primitive(Primitive::Numerus);
-    let interval = types.intervallum(numerus);
-    let vacuum = types.primitive(Primitive::Vacuum);
-    let mut builder = FunctionBuilder::new(&types);
-    let entry = builder.fresh_block(Span::default());
-    builder.switch_to(entry);
-    let source = HirExpression {
-        id: HirId(3),
+fn explicit_lockstep_source(
+    start: i64,
+    end: i64,
+    id: u32,
+    numerus: radix_types::TypeId,
+    interval: radix_types::TypeId,
+) -> HirExpression {
+    let bound = |value: i64, id: u32| {
+        if value < 0 {
+            neg_int_literal(value.unsigned_abs(), numerus, HirId(id))
+        } else {
+            int_literal(value.unsigned_abs(), numerus, HirId(id))
+        }
+    };
+    HirExpression {
+        id: HirId(id),
         kind: HirExpressionKind::Intervallum {
-            start: Box::new(int_literal(0, numerus, HirId(1))),
-            end: Box::new(int_literal(2, numerus, HirId(2))),
+            start: Box::new(bound(start, 2 * id)),
+            end: Box::new(bound(end, 2 * id + 1)),
             step: None,
             kind: HirRangeKind::Exclusive,
             implied_start: false,
         },
         ty: Some(interval),
         span: Span::default(),
-    };
-    let body = HirBlock::simple(Vec::new(), None, Span::default());
-    let expr = HirExpression { id: HirId(4), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
-    let result = builder.lower_itera_lockstep_expr(
-        &[source.clone(), source],
-        &[],
-        &[(BINDER, ITEM), (DefId(32), Symbol(8))],
-        &body,
-        &expr,
-    );
-    assert!(result.is_none(), "an explicit two-bound lockstep head stays refused");
-    assert_eq!(builder.errors.len(), 1);
-    assert!(builder.blocks[entry.0 as usize].statements.is_empty());
-    assert!(builder.blocks[entry.0 as usize].terminator.is_none());
+    }
 }
 
 #[test]
-fn implied_lockstep_ranges_with_authored_steps_stay_refused() {
+fn explicit_two_bound_lockstep_ranges_walk_both_directions() {
+    // Ascending and descending explicit pairs share one member count, so the
+    // aligned walk stays bidirectional per axis like `for range` itself.
+    for (left, right, count) in [((0, 3), (0, 3), 3), ((3, 0), (3, 0), 3), ((0, 3), (3, 0), 3)] {
+        let mut types = TypeTable::new();
+        let numerus = types.primitive(Primitive::Numerus);
+        let interval = types.intervallum(numerus);
+        let vacuum = types.primitive(Primitive::Vacuum);
+        let mut builder = FunctionBuilder::new(&types);
+        let entry = builder.fresh_block(Span::default());
+        builder.switch_to(entry);
+        let sources = [
+            explicit_lockstep_source(left.0, left.1, 3, numerus, interval),
+            explicit_lockstep_source(right.0, right.1, 4, numerus, interval),
+        ];
+        let body = HirBlock::simple(Vec::new(), None, Span::default());
+        let expr =
+            HirExpression { id: HirId(5), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+        let result =
+            builder.lower_itera_lockstep_expr(&sources, &[], &[(BINDER, ITEM), (DefId(32), Symbol(8))], &body, &expr);
+        assert!(result.is_some(), "an explicit two-bound lockstep head lowers");
+        assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+        assert!(
+            builder
+                .blocks
+                .iter()
+                .any(|block| block.statements.len() >= sources.len() + 1),
+            "the walk assigns {count} members per axis"
+        );
+    }
+}
+
+fn stepped_lockstep_source(
+    end: i64,
+    step: i64,
+    id: u32,
+    numerus: radix_types::TypeId,
+    interval: radix_types::TypeId,
+) -> HirExpression {
+    let mut source = implied_lockstep_source(end, HirRangeKind::Exclusive, HirId(id), numerus, interval);
+    if let HirExpressionKind::Intervallum { step: authored, .. } = &mut source.kind {
+        *authored = Some(Box::new(if step < 0 {
+            neg_int_literal(step.unsigned_abs(), numerus, HirId(2 * id))
+        } else {
+            int_literal(step.unsigned_abs(), numerus, HirId(2 * id))
+        }));
+    }
+    source
+}
+
+#[test]
+fn implied_lockstep_authored_strides_walk_aligned_members() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Numerus);
     let interval = types.intervallum(numerus);
@@ -3048,31 +3128,56 @@ fn implied_lockstep_ranges_with_authored_steps_stay_refused() {
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
-    let source = HirExpression {
-        id: HirId(3),
-        kind: HirExpressionKind::Intervallum {
-            start: Box::new(int_literal(0, numerus, HirId(1))),
-            end: Box::new(int_literal(6, numerus, HirId(2))),
-            step: Some(Box::new(int_literal(2, numerus, HirId(6)))),
-            kind: HirRangeKind::Exclusive,
-            implied_start: true,
-        },
-        ty: Some(interval),
-        span: Span::default(),
-    };
+    let sources = [
+        stepped_lockstep_source(6, 2, 3, numerus, interval),
+        stepped_lockstep_source(6, 2, 4, numerus, interval),
+    ];
     let body = HirBlock::simple(Vec::new(), None, Span::default());
-    let expr = HirExpression { id: HirId(4), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
-    let result = builder.lower_itera_lockstep_expr(
-        &[source.clone(), source],
-        &[],
-        &[(BINDER, ITEM), (DefId(32), Symbol(8))],
-        &body,
-        &expr,
+    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    let result =
+        builder.lower_itera_lockstep_expr(&sources, &[], &[(BINDER, ITEM), (DefId(32), Symbol(8))], &body, &expr);
+    assert!(result.is_some(), "an authored positive stride walks its members");
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+    assert!(
+        builder.blocks[entry.0 as usize].statements.len() >= 1,
+        "the shared index is initialized"
     );
-    assert!(result.is_none(), "an authored lockstep stride stays refused");
-    assert_eq!(builder.errors.len(), 1);
-    assert!(builder.blocks[entry.0 as usize].statements.is_empty());
-    assert!(builder.blocks[entry.0 as usize].terminator.is_none());
+}
+
+#[test]
+fn implied_lockstep_nonpositive_strides_trap_before_any_member() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let interval = types.intervallum(numerus);
+    let vacuum = types.primitive(Primitive::Vacuum);
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let sources = [
+        stepped_lockstep_source(0, -2, 3, numerus, interval),
+        stepped_lockstep_source(0, -2, 4, numerus, interval),
+    ];
+    let body = HirBlock::simple(Vec::new(), None, Span::default());
+    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    let result =
+        builder.lower_itera_lockstep_expr(&sources, &[], &[(BINDER, ITEM), (DefId(32), Symbol(8))], &body, &expr);
+    assert!(result.is_some(), "the head settles to a trapping walk");
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+    let entry_block = &builder.blocks[entry.0 as usize];
+    assert!(
+        entry_block
+            .statements
+            .iter()
+            .any(|stmt| matches!(&stmt.kind, MirStatementKind::RuntimeCall { call, .. }
+                if matches!(call.intrinsic, MirIntrinsic::Panic))),
+        "a non-positive authored stride traps at entry"
+    );
+    assert!(
+        entry_block
+            .terminator
+            .as_ref()
+            .is_some_and(|t| matches!(t.kind, MirTerminatorKind::Unreachable))
+    );
 }
 
 #[test]

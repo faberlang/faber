@@ -219,6 +219,90 @@ fn carried_reduce_lowers_inline_fold_without_closure_and_releases_on_stop() {
     );
 }
 
+/// A carried fold whose head is a joined range lockstep is refused before any
+/// range bound is evaluated: the range-source preflight owns the head, so the
+/// fold never emits a partial CFG for an unsupported aligned walk.
+#[test]
+fn carried_reduce_joined_range_lockstep_head_refuses_before_bounds_evaluate() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let interval = types.intervallum(numerus);
+    let vacuum = types.primitive(Primitive::Vacuum);
+
+    let carry_def = DefId(801);
+    let first_def = DefId(802);
+    let second_def = DefId(803);
+
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+
+    let source = |end: u64, id: u32, literal: u32| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Intervallum {
+            start: Box::new(int_lit(literal, 0, numerus)),
+            end: Box::new(int_lit(literal + 1, end, numerus)),
+            step: None,
+            kind: HirRangeKind::Exclusive,
+            implied_start: true,
+        },
+        ty: Some(interval),
+        span: Span::default(),
+    };
+    let nest = HirExpression {
+        id: HirId(830),
+        kind: HirExpressionKind::IteraLockstep {
+            sources: vec![source(4, 831, 900), source(3, 832, 910)],
+            coordinates: Vec::new(),
+            bindings: vec![(first_def, Symbol(31)), (second_def, Symbol(32))],
+            body: HirBlock::simple(Vec::new(), None, Span::default()),
+            mutable: false,
+        },
+        ty: Some(vacuum),
+        span: Span::default(),
+    };
+    let carried = HirExpression {
+        id: HirId(840),
+        kind: HirExpressionKind::CarriedReduce {
+            init: Box::new(int_lit(841, 0, numerus)),
+            carry: (carry_def, Symbol(40)),
+            state_ty: Some(numerus),
+            levels: 1,
+            nest: Box::new(nest),
+        },
+        ty: Some(numerus),
+        span: Span::default(),
+    };
+
+    let result = builder.lower_carried_reduce_expr(&carried);
+    assert!(result.is_none(), "a joined range head with unequal lengths must refuse");
+    assert_eq!(builder.errors.len(), 1);
+    assert_eq!(
+        builder.errors[0].issue,
+        "unsupported_mir_lowering_iteration_lockstep_range_length_mismatch_before_mir_lowering_not_yet"
+    );
+    // The fold stores the carry initializer at entry, then the preflight
+    // refuses the whole nest: no range bound is evaluated and no loop body
+    // is emitted for the unsupported aligned walk.
+    let state_local = builder.bindings.get(&carry_def).expect("carry bound").local;
+    let statements: Vec<&MirStatementKind> = builder
+        .blocks
+        .iter()
+        .flat_map(|block| block.statements.iter().map(|stmt| &stmt.kind))
+        .collect();
+    assert!(
+        statements.iter().all(|kind| {
+            matches!(
+                kind,
+                MirStatementKind::Assign { place, .. }
+                    if *place == MirPlace::local(state_local)
+            )
+        }),
+        "only the carried initializer is emitted: {} statements",
+        statements.len()
+    );
+}
+
 /// A carried fold in a device body is refused by name at lowering: the device route cannot
 /// admit a loop whose body branches on device data, so it must not emit the inline host CFG.
 #[test]

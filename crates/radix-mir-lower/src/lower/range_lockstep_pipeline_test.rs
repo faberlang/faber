@@ -1,0 +1,74 @@
+//! End-to-end MIR lowering of aligned range lockstep walks from Faber source.
+
+use super::*;
+use radix_hir::LibraryRegistry;
+use radix_runtime_contract::display_tokens::DisplayTokens;
+use radix_semantic::locale::{LocalePack, workspace_locale_pack_path};
+use radix_semantic::{
+    FunctionFactTable, PassConfig, QualifiedIdentityTable, ResolvedUseIndex, capability::FunctionProvenanceTable,
+};
+use radix_target::Target;
+
+/// Lower one behavior case body through parse, semantic analysis, MIR lowering,
+/// and MIR validation. Requires an analysis success and no lowering errors.
+fn lower_case(source: &str) {
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("English pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
+    let program = parsed.program.as_ref().expect("parsed source");
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
+    assert!(analysis.success(), "semantic analysis failed: {:?}", analysis.diagnostics);
+    let hir = analysis.hir.as_ref().expect("analyzed HIR");
+    let libraries = LibraryRegistry::default();
+    let function_facts = FunctionFactTable::default();
+    let resolved_uses = ResolvedUseIndex::default();
+    let qualified_identities = QualifiedIdentityTable::default();
+    let provenance = FunctionProvenanceTable::default();
+    let display_tokens = DisplayTokens::latin();
+    let view = AnalyzedModuleApplicationView {
+        stamp: radix_semantic::analyzed_application::AnalysisStamp::from_persisted(1),
+        hir,
+        types: &analysis.types,
+        shape_obligations: &analysis.shape_obligations,
+        kernel_requirements: &analysis.kernel_requirements,
+        kernel_eligibility: &analysis.kernel_eligibility,
+        tensor_edge_policies: &analysis.tensor_edge_policies,
+        resolver: &analysis.resolver,
+        annotation_contracts: &analysis.annotation_contracts,
+        libraries: &libraries,
+        function_facts: &function_facts,
+        resolved_uses: &resolved_uses,
+        qualified_identities: &qualified_identities,
+        package_import_identities: None,
+        provenance: &provenance,
+        radix_lanes: &analysis.radix_lanes,
+        gpu_builtins: &analysis.gpu_builtins,
+        cli_program: None,
+        display_tokens: &display_tokens,
+        interner: &parsed.interner,
+    };
+    let lowered = lower_analyzed_unit(view, MirLoweringOptions::default())
+        .unwrap_or_else(|errors| panic!("aligned range lockstep MIR failed: {errors:?}"));
+    assert!(
+        lowered
+            .validated
+            .program()
+            .functions
+            .iter()
+            .any(|function| function.blocks.len() > 1),
+        "the aligned walks lowered to control flow"
+    );
+}
+
+#[test]
+fn range_lockstep_walks_lower_through_the_pipeline() {
+    let source = include_str!("../../../../corpus/behavior/lockstep/range-heads-walk-one-shared-index/main.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .and_then(|(_, body)| body.split_once("\n+++ "))
+        .map(|(body, _)| body)
+        .expect("behavior case has a Faber source section");
+    lower_case(body);
+}

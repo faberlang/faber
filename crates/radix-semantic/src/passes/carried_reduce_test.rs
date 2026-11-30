@@ -182,6 +182,134 @@ functio plica(tensor<numerus, [3]> xs, tensor<numerus, [3]> ys) → numerus {
 }
 
 #[test]
+fn carried_reduce_joined_range_head_lowers_through_the_lockstep_node() {
+    let fixture = analyze_source_la(
+        r"
+functio plica() → numerus {
+    redde reducta ante 4 cum usque 3 fer 0 ut acc sit i cum j {
+        redde acc + i + j
+    }
+}
+",
+    );
+    let errors: Vec<_> = fixture
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .collect();
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+
+    #[derive(Default)]
+    struct NestProbe {
+        carried: usize,
+        range_lockstep_in_carried: bool,
+        lockstep_sources: Option<usize>,
+    }
+    impl HirVisitor for NestProbe {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::CarriedReduce { nest, .. } = &expr.kind {
+                self.carried += 1;
+                if let HirExpressionKind::IteraLockstep { sources, .. } = &nest.kind {
+                    self.range_lockstep_in_carried = sources
+                        .iter()
+                        .all(|source| matches!(source.kind, HirExpressionKind::Intervallum { .. }));
+                    self.lockstep_sources = Some(sources.len());
+                }
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    let mut probe = NestProbe::default();
+    let hir = fixture.hir.as_ref().expect("lowered HIR");
+    radix_hir::visit::walk_program(&mut probe, hir);
+    assert_eq!(probe.carried, 1);
+    assert!(
+        probe.range_lockstep_in_carried,
+        "joined range head must keep its aligned sources: {:?}",
+        probe.lockstep_sources
+    );
+    assert_eq!(probe.lockstep_sources, Some(2));
+}
+
+#[test]
+fn carried_reduce_joined_range_lengths_are_refused_at_check_time() {
+    assert_code_issue_la(
+        r"
+functio plica() → numerus {
+    redde reducta ante 4 cum usque 2 fer 0 ut acc sit i cum j {
+        redde acc + i + j
+    }
+}
+",
+        "SEM010",
+        "itera_lockstep_length_mismatch",
+    );
+    assert_code_issue_la(
+        r"
+functio plica(numerus m, numerus n) → numerus {
+    redde reducta ab 0‥m cum 0‥n fer 0 ut acc sit i cum j {
+        redde acc + i + j
+    }
+}
+",
+        "SEM010",
+        "itera_lockstep_length_unproven",
+    );
+}
+
+#[test]
+fn carried_reduce_joined_range_head_keeps_the_mixed_source_mode_refusal() {
+    let result = analyze_source_la(
+        r"
+functio plica(lista<numerus> xs) → numerus {
+    redde reducta ex xs cum ante 3 fer 0 ut acc sit i cum j {
+        redde acc + i + j
+    }
+}
+",
+    );
+    assert!(
+        result.diagnostics.iter().filter(|d| d.is_error()).any(|d| {
+            matches!(d.kind, crate::SemanticErrorKind::LoweringError)
+                && d.issue() == Some("itera_lockstep_mixed_source_modes")
+        }),
+        "expected the mixed-source-mode refusal, got: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn carried_reduce_joined_range_head_lowers_in_english_too() {
+    assert_ok_en(
+        r"
+fn aligned() → int {
+    return reduce exclusive 4 with inclusive 3 carry 0 as acc let i with j {
+        return acc + i * j
+    }
+}
+
+fn nested_then_aligned() → int {
+    return reduce exclusive 3, exclusive 3 with inclusive 2 carry 0 as acc let i, j with k {
+        return acc + i + j + k
+    }
+}
+",
+    );
+    assert_code_issue_en(
+        r"
+fn unequal() → int {
+    return reduce exclusive 4 with inclusive 2 carry 0 as acc let i with j {
+        return acc + i + j
+    }
+}
+",
+        "SEM010",
+        "itera_lockstep_length_mismatch",
+    );
+}
+
+#[test]
 fn carried_reduce_builds_hir_node_with_levels_state_ty_next_and_stop() {
     let fixture = analyze_source_la(
         r"

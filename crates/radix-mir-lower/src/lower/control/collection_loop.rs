@@ -5,7 +5,7 @@ use handroll::FxHashMap;
 
 use super::{
     ArrayIteraLowering, BreakableContext, CollectionIteraKind, DefId, FunctionBuilder, HirBlock, HirExpression,
-    HirExpressionKind, HirExpressionLoweringVisitor, HirIteraMode, HirVisitor, IndexId, LocalBinding,
+    HirExpressionKind, HirExpressionLoweringVisitor, HirIteraMode, HirRangeKind, HirVisitor, IndexId, LocalBinding,
     MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirCallee, MirCollectionOp, MirConstant,
     MirConversion, MirConversionFlavor, MirError, MirIntrinsic, MirLiftOp, MirLocalDecl, MirOperand, MirOptionOp,
     MirOptionUnwrapMode, MirPlace, MirProjection, MirRuntimeCall, MirStatement, MirStatementKind, MirSwitchCase,
@@ -827,8 +827,11 @@ impl FunctionBuilder<'_> {
     /// Requires nonempty `sources`, one binder per source, and at most one coordinate
     /// from analysis; the coordinate, if present, names the shared counter. Sources
     /// are materialized left to right, then every length is compared with the first.
-    /// Mismatch emits a runtime panic edge before any iteration executes. Range-bearing
-    /// heads are refused before a source lowers until their mismatch law is ruled.
+    /// Mismatch emits a runtime panic edge before any iteration executes. A head of
+    /// direct interval sources lowers as one aligned range walk
+    /// ([`Self::lower_itera_lockstep_ranges`]); every other range-bearing head
+    /// (a range held in a binding, or a range joined to another carrier) is
+    /// refused before a source lowers.
     ///
     /// # Errors
     /// Empty or mismatched heads, multiple coordinates, missing types, non-list
@@ -847,6 +850,17 @@ impl FunctionBuilder<'_> {
             self.errors
                 .push(MirError::not_yet(expr.span, "itera expression with non-vacuum result"));
             return None;
+        }
+        // An all-interval head walks aligned range members: the checker admits
+        // exactly the interval heads whose literal lengths it proved equal, so
+        // lowering settles bounds and strides as constants and shares one index.
+        if sources.len() >= 2
+            && sources.len() == bindings.len()
+            && sources
+                .iter()
+                .all(|source| matches!(source.kind, HirExpressionKind::Intervallum { .. }))
+        {
+            return self.lower_itera_lockstep_ranges(sources, coordinates, bindings, body, expr);
         }
         // Inspect the entire head before evaluating any source, including
         // ranges held in bindings rather than written as literals.
@@ -1091,6 +1105,237 @@ impl FunctionBuilder<'_> {
         );
         self.assign(MirPlace::local(index), next, numerus, expr.span);
         self.terminate_current(MirTerminatorKind::Goto(cond_id), expr.span);
+
+        self.switch_to(after_id);
+        Some(MirOperand::Constant(MirConstant::Unit))
+    }
+
+    /// Lower aligned range sources with one shared member index and no truncation.
+    ///
+    /// Every source is a direct interval whose bounds and stride the checker
+    /// proved literal (its equal-length law refused every other head), so each
+    /// axis settles as constants in source order: `start`, `end`, and the stride
+    /// magnitude. A non-positive literal authored stride traps
+    /// `range step must be positive` at entry, even when the walk is empty. The
+    /// shared index runs `0 .. length`; binder `k` takes its axis's `k`-th member
+    /// `start ± k * stride`, with implied starts always ascending. The loop body
+    /// runs once per shared member; `perge` advances and `rumpe` leaves.
+    ///
+    /// # Errors
+    /// Non-const bounds or strides, a literal length that overflows the walk
+    /// count, or unequal literal lengths return `None` (the checker's own laws
+    /// refuse those heads; lowering mirrors them rather than inventing a walk).
+    fn lower_itera_lockstep_ranges(
+        &mut self,
+        sources: &[HirExpression],
+        coordinates: &[(DefId, Symbol)],
+        bindings: &[(DefId, Symbol)],
+        body: &HirBlock,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let span = expr.span;
+        if coordinates.len() > 1 {
+            self.errors
+                .push(MirError::not_yet(span, "iteration coordinate arity before MIR lowering"));
+            return None;
+        }
+        if sources.len() != bindings.len() {
+            self.errors
+                .push(MirError::not_yet(span, "iteration source and binder arity before MIR lowering"));
+            return None;
+        }
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let mut axes = Vec::with_capacity(sources.len());
+        for source in sources {
+            let HirExpressionKind::Intervallum { start, end, step, kind, implied_start } = &source.kind else {
+                self.errors
+                    .push(MirError::not_yet(source.span, "iteration source before lista MIR lowering"));
+                return None;
+            };
+            let start_value = radix_semantic::passes::const_int_value(start);
+            let end_value = radix_semantic::passes::const_int_value(end);
+            let (start_value, end_value) = match (start_value, end_value) {
+                (Some(start), Some(end)) => (start, end),
+                _ => {
+                    self.errors.push(MirError::not_yet(
+                        source.span,
+                        "iteration lockstep range bound before MIR lowering",
+                    ));
+                    return None;
+                }
+            };
+            let stride = match step.as_deref() {
+                Some(step) => match radix_semantic::passes::const_int_value(step) {
+                    Some(value) => value,
+                    None => {
+                        self.errors.push(MirError::not_yet(
+                            step.span,
+                            "iteration lockstep range stride before MIR lowering",
+                        ));
+                        return None;
+                    }
+                },
+                None => 1,
+            };
+            let inclusive = matches!(kind, HirRangeKind::Inclusive);
+            let authored = step.is_some();
+            let length = lockstep_range_length(start_value, end_value, stride, inclusive, *implied_start);
+            let (start, stride) = match (i64::try_from(start_value), i64::try_from(stride)) {
+                (Ok(start), Ok(stride)) => (start, stride),
+                _ => {
+                    self.errors.push(MirError::not_yet(
+                        source.span,
+                        "iteration lockstep range bound before MIR lowering",
+                    ));
+                    return None;
+                }
+            };
+            axes.push(LockstepRangeAxis {
+                start,
+                stride,
+                authored,
+                ascending: *implied_start || start_value <= end_value,
+                length,
+            });
+            if authored && stride <= 0 {
+                break;
+            }
+        }
+        // An authored stride is validated positive at entry, even when the walk
+        // is empty: the trap precedes the loop so no member is ever produced.
+        if axes.iter().any(|axis| axis.authored && axis.stride <= 0) {
+            let message = MirOperand::Constant(MirConstant::String(self.context.diagnostics.range_step_not_positive));
+            let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
+            self.append_stmt(MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: None,
+                    call: MirRuntimeCall { intrinsic: MirIntrinsic::Panic, args: vec![message], return_ty: numquam },
+                },
+                span,
+            });
+            self.terminate_current(MirTerminatorKind::Unreachable, span);
+            let after_trap = self.fresh_block(span);
+            self.switch_to(after_trap);
+            return Some(MirOperand::Constant(MirConstant::Unit));
+        }
+
+        // The checker's equal-length law is admission, not a runtime guard: a
+        // hand-built head with unequal literal lengths (or a count no integer
+        // walk can name) refuses here instead of walking one axis past
+        // another's members.
+        let shared_length = match axes[0].length.and_then(|n| i64::try_from(n).ok()) {
+            Some(length) => length,
+            None => {
+                self.errors
+                    .push(MirError::not_yet(span, "iteration lockstep range length before MIR lowering"));
+                return None;
+            }
+        };
+        for axis in &axes[1..] {
+            if axis.length.and_then(|n| i64::try_from(n).ok()) != Some(shared_length) {
+                self.errors.push(MirError::not_yet(
+                    span,
+                    "iteration lockstep range length mismatch before MIR lowering",
+                ));
+                return None;
+            }
+        }
+
+        let index = self.next_local_id();
+        let coordinate_name = coordinates.first().map(|(_, name)| *name);
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: index, name: coordinate_name, ty: numerus, mutable: true, span });
+        if let Some((coordinate_def, _)) = coordinates.first() {
+            self.bindings
+                .insert(*coordinate_def, LocalBinding { local: index, ty: numerus });
+        }
+        self.assign(MirPlace::local(index), MirOperand::Constant(MirConstant::Int(0)), numerus, span);
+
+        let mut binder_locals = Vec::with_capacity(bindings.len());
+        for (binding_def, binding_name) in bindings {
+            let binding = self.next_local_id();
+            self.storage.locals.push(MirLocalDecl {
+                id: binding,
+                name: Some(*binding_name),
+                ty: numerus,
+                mutable: true,
+                span,
+            });
+            self.bindings
+                .insert(*binding_def, LocalBinding { local: binding, ty: numerus });
+            binder_locals.push(binding);
+        }
+
+        let cond_id = self.fresh_block(span);
+        let body_id = self.fresh_block(body.span);
+        let increment_id = self.fresh_block(span);
+        let after_id = self.fresh_block(span);
+        self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
+
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        self.switch_to(cond_id);
+        let condition = self.binary_temp(
+            MirBinOp::Lt,
+            MirOperand::Place(MirPlace::local(index)),
+            MirOperand::Constant(MirConstant::Int(shared_length)),
+            bivalens,
+            span,
+        );
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition, then_block: body_id, else_block: after_id },
+            span,
+        );
+
+        self.switch_to(body_id);
+        for (axis, binder) in axes.iter().zip(binder_locals.iter()) {
+            let scaled = self.binary_temp(
+                MirBinOp::Mul,
+                MirOperand::Place(MirPlace::local(index)),
+                MirOperand::Constant(MirConstant::Int(axis.stride)),
+                numerus,
+                span,
+            );
+            let member = if axis.ascending {
+                self.binary_temp(
+                    MirBinOp::Add,
+                    MirOperand::Constant(MirConstant::Int(axis.start)),
+                    scaled,
+                    numerus,
+                    span,
+                )
+            } else {
+                self.binary_temp(
+                    MirBinOp::Sub,
+                    MirOperand::Constant(MirConstant::Int(axis.start)),
+                    scaled,
+                    numerus,
+                    span,
+                )
+            };
+            self.assign(MirPlace::local(*binder), member, numerus, span);
+        }
+        self.scopes.breakables.push(BreakableContext {
+            perge_target: Some(increment_id),
+            rumpe_target: after_id,
+            rumpe_used: false,
+            resource_depth: self.scopes.resource_scopes.len(),
+            hir_id: Some(expr.id),
+        });
+        self.visit_block(body);
+        self.scopes.breakables.pop();
+        self.terminate_open_current(MirTerminatorKind::Goto(increment_id), span);
+
+        self.switch_to(increment_id);
+        let next = self.binary_temp(
+            MirBinOp::Add,
+            MirOperand::Place(MirPlace::local(index)),
+            MirOperand::Constant(MirConstant::Int(1)),
+            numerus,
+            span,
+        );
+        self.assign(MirPlace::local(index), next, numerus, span);
+        self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
 
         self.switch_to(after_id);
         Some(MirOperand::Constant(MirConstant::Unit))
@@ -1543,4 +1788,42 @@ impl FunctionBuilder<'_> {
         let snapshot_place = self.materialize_operand_place(snapshot, array_ty, span);
         Some((snapshot_place, element_ty))
     }
+}
+
+/// One settled axis of an aligned range lockstep head.
+///
+/// `stride` is the positive walk magnitude (an authored stride or the default
+/// `1`), `ascending` fixes the member direction (`start + k * stride` against
+/// `start - k * stride`), and `length` is the axis's literal member count.
+/// `authored` marks a written stride, whose positivity the walk validates.
+struct LockstepRangeAxis {
+    start: i64,
+    stride: i64,
+    authored: bool,
+    ascending: bool,
+    length: Option<u64>,
+}
+
+/// Exact member count of a literal interval, matching the checker's evidence.
+///
+/// A non-positive stride has no count (its walk is refused or traps instead),
+/// an implied start only ascends (a lower end holds no members), and explicit
+/// bounds keep their direction: the unsigned distance between the bounds over
+/// the stride, plus one when the far bound is included.
+fn lockstep_range_length(start: i128, end: i128, stride: i128, inclusive: bool, implied_start: bool) -> Option<u64> {
+    if stride <= 0 {
+        return None;
+    }
+    if implied_start && end < start {
+        return Some(0);
+    }
+    let distance = start.abs_diff(end);
+    let stride = stride as u128;
+    let count = if inclusive {
+        (distance / stride).checked_add(1)?
+    } else {
+        let quotient = distance / stride;
+        quotient.checked_add(u128::from(distance % stride != 0))?
+    };
+    u64::try_from(count).ok()
 }
