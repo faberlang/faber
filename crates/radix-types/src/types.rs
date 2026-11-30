@@ -1109,25 +1109,27 @@ impl TypeTable {
     /// Register-class `vector`/`matrix` values are not containers here: they
     /// are values, like scalars (see [`Self::is_register_class_value`]), and
     /// every store of one copies (`b ← a`, `row ← v`, `list.push(v)`; `ref` is
-    /// refused as for scalars). An optional container aliases through the
-    /// option ([`Self::is_aliasing_container_through_option`]).
+    /// refused as for scalars). The bounded-buffer explicit values are values
+    /// too (operator ruling, issue 3566): a bounded list, length-range list
+    /// with a maximum, bounded byte buffer, bounded queue or bounded stack
+    /// copies (deep) on every store and never shares, so they are not
+    /// aliasing containers either — see [`Self::is_explicit_value`]. Pages is
+    /// separately excluded from the explicit-value family and stays aliasing.
+    /// An optional container aliases through the option
+    /// ([`Self::is_aliasing_container_through_option`]).
     #[must_use]
     pub fn is_aliasing_container(&self, ty: TypeId) -> bool {
         match self.get(ty) {
             Type::Alias(_, inner) => self.is_aliasing_container(*inner),
             Type::Array(_)
-            | Type::BoundedArray { .. }
-            | Type::RangedArray { .. }
+            | Type::RangedArray { max: None, .. }
             | Type::Queue(_)
-            | Type::BoundedQueue { .. }
             | Type::Stack(_)
-            | Type::BoundedStack { .. }
             | Type::Map(..)
             | Type::Ledger(..)
             | Type::Set(_)
             | Type::Tensor(..)
             | Type::Sparsa(..)
-            | Type::BoundedOcteti { .. }
             | Type::Pages { .. } => true,
             _ => false,
         }

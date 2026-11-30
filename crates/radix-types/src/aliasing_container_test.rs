@@ -149,6 +149,54 @@ fn explicit_value_family_and_options() {
     let cycle = types.intern(Type::Alias(DefId(500), TypeId(next)));
     assert!(!types.is_explicit_value(cycle));
     assert!(!types.is_explicit_value_through_option(cycle));
-    assert!(types.is_aliasing_container(family[0]));
+    // The bounded explicit values are values, not aliasing containers
+    // (operator ruling, issue 3566): they copy and never share.
+    assert!(!types.is_aliasing_container(family[0]));
     assert!(types.is_aliasing_container(pages));
+}
+
+#[test]
+fn bounded_explicit_values_are_not_aliasing_containers() {
+    // Operator ruling (issue 3566): the bounded-buffer family is explicit
+    // inline values that copy (deep) rather than share, so neither
+    // [`TypeTable::is_aliasing_container`] nor [`TypeTable::binds_by_sharing`]
+    // holds for any of them. Pages stays buffer-class and aliasing; the
+    // unbounded carriers keep their sharing classification; a length-range
+    // list without a maximum keeps growing and stays aliasing.
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Numerus);
+    let n = types.intern_index(IndexExpr::Literal(4));
+    let bounded_family = [
+        types.bounded_array(int, n),
+        types.ranged_array(int, 1, Some(4)),
+        types.bounded_octeti(n),
+        types.bounded_textus(n),
+        types.bounded_ascii(n),
+        types.bounded_queue(int, n),
+        types.bounded_stack(int, n),
+    ];
+    for ty in bounded_family {
+        let marked = types.access_marker(crate::AccessMarker::Ref, ty);
+        let optional = types.option(ty);
+        assert!(!types.is_aliasing_container(ty));
+        assert!(!types.is_aliasing_container_through_option(optional));
+        assert!(!types.binds_by_sharing(ty));
+        assert!(!types.binds_by_sharing_through_option(optional));
+        assert!(!types.binds_by_sharing(marked));
+    }
+    let shareable = [
+        types.array(int),
+        types.ranged_array(int, 1, None),
+        types.queue(int),
+        types.stack(int),
+        types.pages(n),
+    ];
+    for ty in shareable {
+        assert!(types.is_aliasing_container(ty));
+        assert!(types.binds_by_sharing(ty));
+    }
+    let map = types.map(int, int);
+    let set = types.set(int);
+    assert!(types.is_aliasing_container(map));
+    assert!(types.is_aliasing_container(set));
 }

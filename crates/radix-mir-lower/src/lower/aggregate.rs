@@ -1107,11 +1107,13 @@ impl FunctionBuilder<'_> {
     /// Classify inherited fields that need `Duplicate` on copy-with-changes.
     ///
     /// Peel aliases and options, then accept bare structs, records, tuples, or
-    /// the containers recognized by `TypeTable::is_aliasing_container` and the
-    /// register-class vectors and matrices. Other
-    /// wrappers, including applied nominal types and unions, are not traversed.
-    /// This predicate selects a runtime copy; it does not emit one or recursively
-    /// inspect a struct's field definitions.
+    /// the containers recognized by `TypeTable::is_aliasing_container`, the
+    /// register-class vectors and matrices, and the unmarked bounded explicit
+    /// values (operator ruling, issue 3566): those are values too, so an
+    /// inherited field of one must still be duplicated instead of shared.
+    /// Other wrappers, including applied nominal types and unions, are not
+    /// traversed. This predicate selects a runtime copy; it does not emit one
+    /// or recursively inspect a struct's field definitions.
     fn field_needs_value_copy(&self, ty: TypeId) -> bool {
         let mut ty = ty;
         loop {
@@ -1119,7 +1121,10 @@ impl FunctionBuilder<'_> {
                 Type::Alias(_, inner) | Type::Option(inner) => ty = *inner,
                 Type::Struct(_) | Type::Record(_) | Type::Tuple(_) => return true,
                 _ => {
-                    return self.types.is_aliasing_container(ty) || self.types.is_register_class_value(ty);
+                    let (marker, bare) = self.types.peel_access_marker(ty);
+                    return self.types.is_aliasing_container(ty)
+                        || (marker.is_none() && self.types.is_explicit_value(bare))
+                        || self.types.is_register_class_value(ty);
                 }
             }
         }
