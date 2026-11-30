@@ -261,7 +261,7 @@ functio flip(matrix<f32, [2, 3]> grid) → matrix<f32, [3, 2]> {
         panic!("expected function item");
     };
     let body = func.body.as_ref().expect("body");
-    let radix_hir::HirStatementKind::Redde(Some(ret)) = &body.statements[0].kind else {
+    let radix_hir::HirStatementKind::Return(Some(ret)) = &body.statements[0].kind else {
         panic!("expected redde");
     };
     let radix_hir::HirExpressionKind::MethodCall(_, method, type_args, args, _) = &ret.kind else {

@@ -116,7 +116,7 @@ fn c_qualifies_range_led_lockstep_reductions_and_refuses_other_identities() {
         id: HirId(89),
         ty: None,
         span: Span::default(),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(HirExpression {
                 id: HirId(90),
                 kind: HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0)),
@@ -189,7 +189,7 @@ fn range_lockstep_is_refused_by_compiling_targets() {
             id: HirId(89),
             ty: None,
             span: Span::default(),
-            kind: HirExpressionKind::Intervallum {
+            kind: HirExpressionKind::Range {
                 start: Box::new(literal(0)),
                 end: Box::new(literal(4)),
                 step: None,
@@ -224,7 +224,7 @@ fn joined_range_after_tensor_is_refused_by_compiling_targets() {
             id: HirId(89),
             ty: None,
             span: Span::default(),
-            kind: HirExpressionKind::Intervallum {
+            kind: HirExpressionKind::Range {
                 start: Box::new(literal(0)),
                 end: Box::new(literal(4)),
                 step: None,
@@ -374,7 +374,7 @@ fn cobol_range_lockstep_refuses_unsupported_results_identity_and_metadata() {
         let HirStatementKind::Expr(print) = &mut unit.hir.entry.as_mut().unwrap().statements[0].kind else {
             panic!("print statement")
         };
-        let HirExpressionKind::Scribe(_, args) = &mut print.kind else {
+        let HirExpressionKind::Output(_, args) = &mut print.kind else {
             panic!("print expression")
         };
         let HirExpressionKind::Reduction {
@@ -464,7 +464,7 @@ fn cobol_optional_lockstep_extrema_require_trapping_integer_payloads() {
         let HirStatementKind::Expr(print) = &mut unit.hir.entry.as_mut().unwrap().statements[0].kind else {
             panic!("print statement")
         };
-        let HirExpressionKind::Scribe(_, args) = &mut print.kind else {
+        let HirExpressionKind::Output(_, args) = &mut print.kind else {
             panic!("print expression")
         };
         args[0].ty = Some(result);
@@ -747,7 +747,7 @@ fn haskell_range_lockstep_unsupported_clauses_are_refused() {
                         "coordinates" => coordinates.push((DefId(900), Symbol(0))),
                         "walk_coordinates" => walk_coordinates.push((DefId(900), Symbol(0))),
                         "group" => {
-                            let HirExpressionKind::Intervallum { end, .. } = &source.kind else {
+                            let HirExpressionKind::Range { end, .. } = &source.kind else {
                                 panic!()
                             };
                             let mut key = (**end).clone();
@@ -756,7 +756,7 @@ fn haskell_range_lockstep_unsupported_clauses_are_refused() {
                         }
                         "filum" => *filum = true,
                         "later_nonrange" => {
-                            let HirExpressionKind::Intervallum { end, .. } = &source.kind else {
+                            let HirExpressionKind::Range { end, .. } = &source.kind else {
                                 panic!()
                             };
                             let mut value = (**end).clone();

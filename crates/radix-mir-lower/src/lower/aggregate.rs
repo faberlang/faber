@@ -465,7 +465,7 @@ impl FunctionBuilder<'_> {
             && !matches!(
                 &source.kind,
                 HirExpressionKind::Array(_)
-                    | HirExpressionKind::Literal(HirLiteral::JsonValor(radix_syntax::JsonValue::Object(_)))
+                    | HirExpressionKind::Literal(HirLiteral::JsonValue(radix_syntax::JsonValue::Object(_)))
             )
             && source.ty.is_some_and(|ty| self.types.equals(ty, target))
         {
@@ -520,7 +520,7 @@ impl FunctionBuilder<'_> {
                     (Some(entries), _) => self.lower_map_object_fields(entries, expr.span)?,
                     (
                         None,
-                        HirExpressionKind::Literal(HirLiteral::JsonValor(radix_syntax::JsonValue::Object(members))),
+                        HirExpressionKind::Literal(HirLiteral::JsonValue(radix_syntax::JsonValue::Object(members))),
                     ) => self.lower_json_map_members(members, expr.span)?,
                     (None, _) => {
                         self.errors.push(MirError::unsupported(

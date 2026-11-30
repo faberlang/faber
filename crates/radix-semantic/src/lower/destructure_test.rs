@@ -198,7 +198,7 @@ fn from_extraction_binds_each_field_and_the_rest_as_a_record() {
     ));
     let r = local(&unit, &locals, "r");
     let Some(HirExpression {
-        kind: HirExpressionKind::Verte { target, .. },
+        kind: HirExpressionKind::Ascribe { target, .. },
         ..
     }) = &r.init
     else {
@@ -223,7 +223,7 @@ fn object_pattern_binds_class_rest_as_a_record() {
     let locals = entry_locals(&unit);
     let r = local(&unit, &locals, "r");
     let Some(HirExpression {
-        kind: HirExpressionKind::Verte { target, .. },
+        kind: HirExpressionKind::Ascribe { target, .. },
         ..
     }) = &r.init
     else {
@@ -270,7 +270,7 @@ fn applied_generic_class_rest_uses_substituted_field_types() {
     let locals = entry_locals(&unit);
     let r = local(&unit, &locals, "r");
     let Some(HirExpression {
-        kind: HirExpressionKind::Verte { target, .. },
+        kind: HirExpressionKind::Ascribe { target, .. },
         ..
     }) = &r.init
     else {
@@ -309,7 +309,7 @@ fn from_extraction_with_rest_calls_its_source_once() {
     let locals = entry_locals(&unit);
     let r = local(&unit, &locals, "r");
     let Some(HirExpression {
-        kind: HirExpressionKind::Verte { target, .. },
+        kind: HirExpressionKind::Ascribe { target, .. },
         ..
     }) = &r.init
     else {
@@ -347,7 +347,7 @@ fn guard_desugars_requirit_and_reice_to_opposite_if_conditions() {
         .statements
         .iter()
         .filter_map(|stmt| match &stmt.kind {
-            HirStatementKind::Expr(expr) if matches!(expr.kind, HirExpressionKind::Si { .. }) => {
+            HirStatementKind::Expr(expr) if matches!(expr.kind, HirExpressionKind::If { .. }) => {
                 Some(expr)
             }
             _ => None,
@@ -357,21 +357,21 @@ fn guard_desugars_requirit_and_reice_to_opposite_if_conditions() {
     assert_eq!(
         unit.presentation
             .exprs
-            .ids_with_mark(radix_hir::HirExprMarkKind::GuardSi)
+            .ids_with_mark(radix_hir::HirExprMarkKind::GuardIf)
             .count(),
         2
     );
     assert!(si_exprs.iter().all(|expr| {
         unit.presentation
             .exprs
-            .has_mark(expr.id, radix_hir::HirExprMarkKind::GuardSi)
+            .has_mark(expr.id, radix_hir::HirExprMarkKind::GuardIf)
     }));
     let not_count = si_exprs
         .iter()
         .filter(|expr| {
             matches!(
                 &expr.kind,
-                HirExpressionKind::Si { cond, .. }
+                HirExpressionKind::If { cond, .. }
                     if matches!(cond.kind, HirExpressionKind::Unary(HirUnOp::Not, _))
             )
         })

@@ -661,7 +661,7 @@ fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpr
             },
             _ => false,
         },
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             cond,
             then_block,
             then_catch: None,

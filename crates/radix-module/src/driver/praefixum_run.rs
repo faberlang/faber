@@ -103,7 +103,7 @@ pub(super) fn evaluation_items(
         .iter()
         .filter(|item| match &item.kind {
             HirItemKind::Function(_) => reached.contains(&item.def_id),
-            HirItemKind::Constant(konst) => !matches!(konst.value.kind, HirExpressionKind::Praefixum(_)),
+            HirItemKind::Constant(konst) => !matches!(konst.value.kind, HirExpressionKind::Comptime(_)),
             _ => true,
         })
         .map(|item| runnable_item(item, &reached))
@@ -140,7 +140,7 @@ fn holds_praefixum(function: &HirFunction) -> bool {
             self.0 |= local
                 .init
                 .as_ref()
-                .is_some_and(|init| matches!(init.kind, HirExpressionKind::Praefixum(_)));
+                .is_some_and(|init| matches!(init.kind, HirExpressionKind::Comptime(_)));
             walk_local(self, local);
         }
     }
@@ -161,7 +161,7 @@ fn evaluation_function(
     span: Span,
 ) -> Result<(HirFunction, radix_hir::HirId), SemanticError> {
     let (body, ret_ty) = with_initializer_mut(unit, def_id, |init| match &init.kind {
-        HirExpressionKind::Praefixum(inner) => match &inner.kind {
+        HirExpressionKind::Comptime(inner) => match &inner.kind {
             HirExpressionKind::Block(block) => Some((block.clone(), init.ty)),
             _ => None,
         },

@@ -17,7 +17,8 @@
 use crate::{SemanticError, SemanticErrorKind, Type, TypeId, TypeTable};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_program};
 use radix_hir::{
-    HirBinOp, HirConversioTarget, HirExpression, HirExpressionKind, HirLiteral, HirLocal, HirModule,
+    HirBinOp, HirConversionTarget, HirExpression, HirExpressionKind, HirLiteral, HirLocal,
+    HirModule,
 };
 
 /// Shared issue identity for every operation refused by this gate.
@@ -100,10 +101,10 @@ impl Gate<'_> {
             HirExpressionKind::Array(_)
                 | HirExpressionKind::Struct(..)
                 | HirExpressionKind::Tuple(..)
-                | HirExpressionKind::Vacua
+                | HirExpressionKind::Empty
                 | HirExpressionKind::Literal(_)
-                | HirExpressionKind::Verte { .. }
-                | HirExpressionKind::Conversio { .. }
+                | HirExpressionKind::Ascribe { .. }
+                | HirExpressionKind::Conversion { .. }
         )
     }
 
@@ -112,7 +113,7 @@ impl Gate<'_> {
     fn literal_or_empty(expr: &HirExpression) -> bool {
         matches!(
             expr.kind,
-            HirExpressionKind::Vacua | HirExpressionKind::Literal(HirLiteral::JsonValor(_))
+            HirExpressionKind::Empty | HirExpressionKind::Literal(HirLiteral::JsonValue(_))
         )
     }
 
@@ -143,11 +144,11 @@ impl Gate<'_> {
             HirExpressionKind::OptionalChain(object, _)
             | HirExpressionKind::NonNull(object, _)
             | HirExpressionKind::Unary(_, object) => self.operand(object),
-            HirExpressionKind::Conversio { source, target, .. } => {
+            HirExpressionKind::Conversion { source, target, .. } => {
                 self.operand(source)
-                    || matches!(target, HirConversioTarget::Type(ty) if self.is_ledger(Some(*ty)))
+                    || matches!(target, HirConversionTarget::Type(ty) if self.is_ledger(Some(*ty)))
             }
-            HirExpressionKind::Verte { source, target, .. } => {
+            HirExpressionKind::Ascribe { source, target, .. } => {
                 self.operand(source) || self.is_ledger(Some(*target))
             }
             HirExpressionKind::Sort { source, .. } => self.operand(source),

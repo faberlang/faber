@@ -311,17 +311,17 @@ fn presentation_index_builds_all_witness_buckets_from_sidecar() {
     let label = interner.intern("x");
     let coord_sym = interner.intern("i");
     let mut presentation = HirPresentation::empty_explicit_entry();
-    presentation.exprs.mark(HirId(1), HirExprMarkKind::GuardSi);
+    presentation.exprs.mark(HirId(1), HirExprMarkKind::GuardIf);
     presentation
         .exprs
-        .mark(HirId(2), HirExprMarkKind::EligeExpr);
+        .mark(HirId(2), HirExprMarkKind::SwitchExpression);
     presentation.exprs.mark(HirId(3), HirExprMarkKind::Glyph);
     presentation
         .exprs
         .mark(HirId(4), HirExprMarkKind::CoalesceEach);
     presentation
         .exprs
-        .mark(HirId(5), HirExprMarkKind::RadicalQuarta);
+        .mark(HirId(5), HirExprMarkKind::FourthRoot);
     presentation
         .exprs
         .mark(HirId(6), HirExprMarkKind::NumericTwin);

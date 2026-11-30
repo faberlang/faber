@@ -90,14 +90,14 @@ impl GridReductionFixture {
                 ty: Some(self.result_ty),
                 init: Some(HirExpression {
                     id: HirId(11),
-                    kind: HirExpressionKind::Conversio {
+                    kind: HirExpressionKind::Conversion {
                         source: Box::new(HirExpression {
                             id: HirId(12),
                             kind: HirExpressionKind::Path(raw.0),
                             ty: Some(self.result_ty),
                             span,
                         }),
-                        target: radix_hir::HirConversioTarget::Type(self.result_ty),
+                        target: radix_hir::HirConversionTarget::Type(self.result_ty),
                         params: Vec::new(),
                         recovery: None,
                         route: None,
@@ -117,7 +117,7 @@ impl GridReductionFixture {
         let body = HirBlock::simple(
             vec![HirStatement {
                 id: HirId(13),
-                kind: HirStatementKind::Redde(Some(HirExpression {
+                kind: HirStatementKind::Return(Some(HirExpression {
                     id: HirId(14),
                     kind: HirExpressionKind::Path(authored.0),
                     ty: Some(self.result_ty),
@@ -174,7 +174,7 @@ fn store_site() -> radix_hir::HirStoreSite {
 fn carried_fields() -> Vec<(Vec<HirStatement>, Option<(radix_hir::DefId, radix_lexer::Symbol)>)> {
     let span = Span::default();
     vec![
-        (vec![HirStatement { id: HirId(5), kind: HirStatementKind::Tacet, span }], None),
+        (vec![HirStatement { id: HirId(5), kind: HirStatementKind::Pass, span }], None),
         (Vec::new(), Some((radix_hir::DefId(6), radix_lexer::Symbol(7)))),
     ]
 }
@@ -319,7 +319,7 @@ fn coalesce_route_refuses_carried_fields_and_specializes_without_them() {
     let mut fallible = fixture.reduction_with_conversion();
     if let HirExpressionKind::Reduction { prelude, .. } = &mut fallible.kind {
         if let HirStatementKind::Local(local) = &mut prelude[0].kind {
-            if let Some(HirExpression { kind: HirExpressionKind::Conversio { recovery, .. }, .. }) = &mut local.init {
+            if let Some(HirExpression { kind: HirExpressionKind::Conversion { recovery, .. }, .. }) = &mut local.init {
                 *recovery = Some(Box::new(fixture.literal(HirId(15))));
             } else {
                 panic!("expected conversion")
@@ -443,7 +443,7 @@ fn grid_store_route_refuses_carried_fields_through_the_fallback_and_specializes_
 /// to the ordinary walk and its gate.
 #[test]
 fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
-    use radix_hir::HirIteraMode;
+    use radix_hir::HirForMode;
     use radix_lexer::Span as SpanType;
     use radix_types::{IndexExpr, NumericWidth as Width, Primitive as Prim};
     let mut types = TypeTable::new();
@@ -514,7 +514,7 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
             let term_body = HirBlock {
                 statements: vec![HirStatement {
                     id: HirId(70),
-                    kind: HirStatementKind::Redde(Some(HirExpression {
+                    kind: HirStatementKind::Return(Some(HirExpression {
                         id: HirId(71),
                         kind: HirExpressionKind::Binary(
                             HirBinOp::Mul,
@@ -539,7 +539,7 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
                     op: HirReductionOp::Sum,
                     source: Box::new(HirExpression {
                         id: HirId(61),
-                        kind: HirExpressionKind::Intervallum {
+                        kind: HirExpressionKind::Range {
                             start: Box::new(int(HirId(62), 0)),
                             end: Box::new(int(HirId(63), 8)),
                             step: None,
@@ -567,8 +567,8 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
                 id: HirId(50),
                 ty: Some(vacuum_ty),
                 span,
-                kind: HirExpressionKind::Itera {
-                    mode: HirIteraMode::Ex,
+                kind: HirExpressionKind::For {
+                    mode: HirForMode::From,
                     coordinates: vec![(p, radix_lexer::Symbol(12)), (q, radix_lexer::Symbol(13))],
                     filum: Some(1),
                     binding: p,
@@ -616,7 +616,7 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
         builder.add_test_binding(y, MirType::semantic(y_ty), false);
         let entry = builder.fresh_block(span);
         builder.switch_to(entry);
-        let HirExpressionKind::Itera { mode, coordinates, binding, binding_name, iter, body, .. } = &loop_expr.kind
+        let HirExpressionKind::For { mode, coordinates, binding, binding_name, iter, body, .. } = &loop_expr.kind
         else {
             panic!("the fixture is an iteration");
         };
@@ -655,7 +655,7 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
     builder.add_test_binding(x, MirType::semantic(x_ty), false);
     let entry = builder.fresh_block(span);
     builder.switch_to(entry);
-    let HirExpressionKind::Itera { mode, coordinates, binding, binding_name, iter, body, .. } = &loop_expr.kind else {
+    let HirExpressionKind::For { mode, coordinates, binding, binding_name, iter, body, .. } = &loop_expr.kind else {
         panic!("the fixture is an iteration");
     };
     let lowered = builder.lower_itera_expr(*mode, coordinates, *binding, *binding_name, false, iter, body, &loop_expr);

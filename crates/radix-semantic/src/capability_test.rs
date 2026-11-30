@@ -953,7 +953,7 @@ incipit { }
         .statements
         .iter()
         .find_map(|statement| match &statement.kind {
-            radix_hir::HirStatementKind::Redde(Some(value)) => Some(value),
+            radix_hir::HirStatementKind::Return(Some(value)) => Some(value),
             _ => None,
         })
         .expect("redde value expression");

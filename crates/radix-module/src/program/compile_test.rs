@@ -58,7 +58,8 @@ import from "./provider" provider
         .body
         .as_ref()
         .expect("provider helper body is available");
-    let Some(crate::hir::HirStatementKind::Redde(Some(result))) = body.statements.first().map(|stmt| &stmt.kind) else {
+    let Some(crate::hir::HirStatementKind::Return(Some(result))) = body.statements.first().map(|stmt| &stmt.kind)
+    else {
         panic!("provider body should retain its typed return expression");
     };
     assert!(result.ty.is_some(), "provider return expression remains typed");

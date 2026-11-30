@@ -21,7 +21,7 @@ fn reduction_prelude_witness_controls_emission() {
     let HirItemKind::Function(f) = &hir.items[0].kind else {
         panic!()
     };
-    let HirStatementKind::Redde(Some(expr)) = &f.body.as_ref().unwrap().statements[0].kind else {
+    let HirStatementKind::Return(Some(expr)) = &f.body.as_ref().unwrap().statements[0].kind else {
         panic!()
     };
     let HirExpressionKind::Reduction { prelude, .. } = &expr.kind else {
@@ -66,7 +66,7 @@ fn reduction_prelude_witness_controls_emission() {
     let HirItemKind::Function(f) = &mut orphan_hir.items[0].kind else {
         panic!()
     };
-    let HirStatementKind::Redde(Some(expr)) = &mut f.body.as_mut().unwrap().statements[0].kind
+    let HirStatementKind::Return(Some(expr)) = &mut f.body.as_mut().unwrap().statements[0].kind
     else {
         panic!()
     };
@@ -175,13 +175,13 @@ impl crate::surface::KeywordSurface for Locale {
         }
     }
     fn type_surface(&self, kind: crate::surface::TypeBindingKind) -> &str {
-        use radix_types::Primitive::*;
+        use radix_types::Primitive;
         match (self.0, kind) {
             (_, crate::surface::TypeBindingKind::TensorFamily(_)) => "tensor",
-            (true, crate::surface::TypeBindingKind::Primitive(Numerus)) => "int",
-            (false, crate::surface::TypeBindingKind::Primitive(Numerus)) => "numerus",
-            (true, crate::surface::TypeBindingKind::Primitive(Fractus)) => "float",
-            (false, crate::surface::TypeBindingKind::Primitive(Fractus)) => "fractus",
+            (true, crate::surface::TypeBindingKind::Primitive(Primitive::Int)) => "int",
+            (false, crate::surface::TypeBindingKind::Primitive(Primitive::Int)) => "numerus",
+            (true, crate::surface::TypeBindingKind::Primitive(Primitive::Float)) => "float",
+            (false, crate::surface::TypeBindingKind::Primitive(Primitive::Float)) => "fractus",
             _ => "type",
         }
     }
@@ -201,7 +201,7 @@ fn emit_witnessed(source: &str, locale: &Locale) -> String {
     let HirItemKind::Function(f) = &hir.items[0].kind else {
         panic!()
     };
-    let HirStatementKind::Redde(Some(expr)) = &f.body.as_ref().unwrap().statements[0].kind else {
+    let HirStatementKind::Return(Some(expr)) = &f.body.as_ref().unwrap().statements[0].kind else {
         panic!()
     };
     let HirExpressionKind::Reduction { prelude, .. } = &expr.kind else {
@@ -349,12 +349,12 @@ fn parameterized_policy_words_are_reemitted_verbatim() {
         };
         let stmt = &mut f.body.as_mut().unwrap().statements[0];
         let expr = match &mut stmt.kind {
-            HirStatementKind::Redde(Some(expr)) => expr,
+            HirStatementKind::Return(Some(expr)) => expr,
             HirStatementKind::Local(local) => local.init.as_mut().unwrap(),
             _ => panic!(),
         };
         let expr = match &mut expr.kind {
-            HirExpressionKind::Conversio { source, .. } => source.as_mut(),
+            HirExpressionKind::Conversion { source, .. } => source.as_mut(),
             _ => expr,
         };
         match &mut expr.kind {

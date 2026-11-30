@@ -188,7 +188,7 @@ impl FunctionBuilder<'_> {
         if !self.is_device_lowering() && object_is_coordinate {
             // A bare range keeps its axis and uses the trapping slice operation, not a coordinate
             // read returning an optional element.
-            if matches!(index.kind, HirExpressionKind::Intervallum { .. }) {
+            if matches!(index.kind, HirExpressionKind::Range { .. }) {
                 return self.lower_tensor_bracket_slice(object, index, expr);
             }
             // WHY: a slot list with a range slot (`g[[1, 0 ‥ 3]]`) retains and
@@ -222,7 +222,7 @@ impl FunctionBuilder<'_> {
         // A register range must preserve the vector family and checker-computed result width.
         // Construct the kept lanes instead of trying to use a range value as one lane index.
         if object.ty.is_some_and(|ty| self.is_vector_lane_base(ty))
-            && matches!(index.kind, HirExpressionKind::Intervallum { .. })
+            && matches!(index.kind, HirExpressionKind::Range { .. })
         {
             return self.lower_vector_bracket_slice(object, index, expr);
         }
@@ -244,7 +244,7 @@ impl FunctionBuilder<'_> {
         index: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let HirExpressionKind::Intervallum { start, end, step, kind, .. } = &index.kind else {
+        let HirExpressionKind::Range { start, end, step, kind, .. } = &index.kind else {
             self.errors
                 .push(MirError::not_yet(index.span, "vector bracket range needs literal bounds"));
             return None;
@@ -583,7 +583,7 @@ impl FunctionBuilder<'_> {
                     .push(MirError::unsupported(inner_index.span, "kernel tensor slice used as a value"));
                 return None;
             };
-            if let HirExpressionKind::Intervallum { start, step, .. } = &slot.kind {
+            if let HirExpressionKind::Range { start, step, .. } = &slot.kind {
                 let Some(start) =
                     radix_semantic::passes::const_int_value(start).and_then(|start| i64::try_from(start).ok())
                 else {
@@ -812,7 +812,7 @@ impl FunctionBuilder<'_> {
         index: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let HirExpressionKind::Intervallum { start, end, step, kind, .. } = &index.kind else {
+        let HirExpressionKind::Range { start, end, step, kind, .. } = &index.kind else {
             return self.lower_tensor_bracket_get(object, index, expr);
         };
         let receiver = self.lower_expr_value(object)?;
@@ -890,7 +890,7 @@ impl FunctionBuilder<'_> {
                 ));
                 return None;
             };
-            if let HirExpressionKind::Intervallum { start, end, step, kind, .. } = &slot.kind {
+            if let HirExpressionKind::Range { start, end, step, kind, .. } = &slot.kind {
                 starts.push(self.lower_expr_value(start)?);
                 ends.push(self.lower_expr_value(end)?);
                 steps.push(match step.as_deref() {
@@ -954,8 +954,8 @@ impl FunctionBuilder<'_> {
         };
         let rows = self.matrix_slot_indices(row_slot, index.span)?;
         let columns = self.matrix_slot_indices(column_slot, index.span)?;
-        let row_is_range = matches!(row_slot.kind, HirExpressionKind::Intervallum { .. });
-        let column_is_range = matches!(column_slot.kind, HirExpressionKind::Intervallum { .. });
+        let row_is_range = matches!(row_slot.kind, HirExpressionKind::Range { .. });
+        let column_is_range = matches!(column_slot.kind, HirExpressionKind::Range { .. });
         if !row_is_range && !column_is_range {
             // WHY: an all-integer slot list is a coordinate read; it cannot
             // reach here through `lower_index`, but keep the fallback honest.
@@ -988,7 +988,7 @@ impl FunctionBuilder<'_> {
     /// A scalar gives one `u8` coordinate; a range delegates to `literal_range_coordinates`.
     /// Neither path compares coordinates with the source axis extent.
     fn matrix_slot_indices(&mut self, slot: &HirExpression, span: Span) -> Option<Vec<u8>> {
-        if let HirExpressionKind::Intervallum { start, end, step, kind, .. } = &slot.kind {
+        if let HirExpressionKind::Range { start, end, step, kind, .. } = &slot.kind {
             return self.literal_range_coordinates(
                 start,
                 end,
@@ -1182,7 +1182,7 @@ impl FunctionBuilder<'_> {
             || !object
                 .ty
                 .is_some_and(|ty| radix_semantic::tensor_bracket::is_coordinate_bracket_receiver(self.types, ty))
-            || matches!(index.kind, HirExpressionKind::Intervallum { .. })
+            || matches!(index.kind, HirExpressionKind::Range { .. })
             || tensor_bracket_index_has_range(index)
         {
             return None;
@@ -1673,11 +1673,11 @@ mod place_test;
 /// device range rejection share it so a range-bearing slot list cannot become a coordinate read.
 fn tensor_bracket_index_has_range(index: &HirExpression) -> bool {
     match &index.kind {
-        HirExpressionKind::Intervallum { .. } => true,
+        HirExpressionKind::Range { .. } => true,
         HirExpressionKind::Array(elements) => elements.iter().any(|element| {
             matches!(
                 element,
-                HirArrayElement::Expr(slot) if matches!(slot.kind, HirExpressionKind::Intervallum { ..})
+                HirArrayElement::Expr(slot) if matches!(slot.kind, HirExpressionKind::Range { ..})
             )
         }),
         _ => false,

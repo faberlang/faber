@@ -83,7 +83,7 @@ fn literal_template_with_explicit_type_args_rejects_and_checks_args() {
     let literals = [
         HirLiteral::String(payload),
         HirLiteral::Ascii(payload),
-        HirLiteral::Octeti(payload),
+        HirLiteral::Bytes(payload),
     ];
 
     for literal in literals {
@@ -117,7 +117,7 @@ fn ascii_and_bytes_literals_reject_template_application_and_check_args() {
             "ascii_literal_template_application",
         ),
         (
-            HirLiteral::Octeti(payload),
+            HirLiteral::Bytes(payload),
             "octeti_literal_template_application",
         ),
     ] {

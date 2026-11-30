@@ -4,7 +4,7 @@ use crate::lane_region::{
     LaneRegionError, LaneRegionKind, grid_reduction_from_expr, select_lane_region,
 };
 use radix_hir::{
-    HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirId, HirIteraMode, HirLocal,
+    HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirForMode, HirId, HirLocal,
     HirReductionOp, HirStatement, HirStatementKind,
 };
 use radix_lexer::{Span, Symbol};
@@ -19,17 +19,17 @@ fn expression(id: u32, kind: HirExpressionKind, span: Span) -> HirExpression {
     }
 }
 
-fn iteration(id: u32, mode: HirIteraMode, lane_domain: Option<u32>, span: Span) -> HirExpression {
+fn iteration(id: u32, mode: HirForMode, lane_domain: Option<u32>, span: Span) -> HirExpression {
     expression(
         id,
-        HirExpressionKind::Itera {
+        HirExpressionKind::For {
             mode,
             coordinates: Vec::new(),
             filum: lane_domain,
             binding: DefId(90),
             binding_name: Symbol(90),
             binding_ty: None,
-            iter: Box::new(expression(91, HirExpressionKind::Vacua, span)),
+            iter: Box::new(expression(91, HirExpressionKind::Empty, span)),
             body: HirBlock::simple(Vec::new(), None, span),
             mutable: false,
         },
@@ -42,11 +42,11 @@ fn reduction(id: u32, op: HirReductionOp, group: bool, span: Span) -> HirExpress
         id,
         HirExpressionKind::Reduction {
             op,
-            source: Box::new(expression(92, HirExpressionKind::Vacua, span)),
+            source: Box::new(expression(92, HirExpressionKind::Empty, span)),
             lockstep: Vec::new(),
             coordinates: Vec::new(),
             walk_coordinates: Vec::new(),
-            group: group.then(|| Box::new(expression(93, HirExpressionKind::Vacua, span))),
+            group: group.then(|| Box::new(expression(93, HirExpressionKind::Empty, span))),
             filum: true,
             binding: None,
             filter: None,
@@ -88,7 +88,7 @@ fn block(statements: Vec<HirStatement>, tail: Option<HirExpression>) -> HirBlock
 
 #[test]
 fn selects_only_top_level_lane_regions() {
-    let loop_expr = iteration(1, HirIteraMode::Ex, Some(4), Span::new(1, 2));
+    let loop_expr = iteration(1, HirForMode::From, Some(4), Span::new(1, 2));
     let input = block(
         vec![statement(
             2,
@@ -103,8 +103,8 @@ fn selects_only_top_level_lane_regions() {
     assert!(selected.filum_authored);
     assert_eq!(selected.kind, LaneRegionKind::Iteration);
     for candidate in [
-        iteration(3, HirIteraMode::Ex, None, Span::new(3, 4)),
-        iteration(4, HirIteraMode::De, Some(4), Span::new(4, 5)),
+        iteration(3, HirForMode::From, None, Span::new(3, 4)),
+        iteration(4, HirForMode::Ref, Some(4), Span::new(4, 5)),
     ] {
         assert!(
             select_lane_region(&block(
@@ -126,17 +126,17 @@ fn reduction_selection_preserves_outer_identity() {
     let inner = reduction(10, HirReductionOp::Product, false, Span::new(2, 3));
     let wrapped = expression(
         11,
-        HirExpressionKind::Conversio {
+        HirExpressionKind::Conversion {
             source: Box::new(expression(
                 12,
                 HirExpressionKind::Binary(
                     HirBinOp::Coalesce,
                     Box::new(inner),
-                    Box::new(expression(13, HirExpressionKind::Vacua, Span::new(2, 3))),
+                    Box::new(expression(13, HirExpressionKind::Empty, Span::new(2, 3))),
                 ),
                 Span::new(2, 3),
             )),
-            target: radix_hir::HirConversioTarget::Type(radix_types::TypeId(0)),
+            target: radix_hir::HirConversionTarget::Type(radix_types::TypeId(0)),
             params: Vec::new(),
             recovery: None,
             route: None,
@@ -173,9 +173,9 @@ fn an_explicit_annotation_to_the_reduction_type_is_selected() {
     inner.ty = Some(radix_types::TypeId(0));
     let mut wrapped = expression(
         15,
-        HirExpressionKind::Conversio {
+        HirExpressionKind::Conversion {
             source: Box::new(inner),
-            target: radix_hir::HirConversioTarget::Type(radix_types::TypeId(0)),
+            target: radix_hir::HirConversionTarget::Type(radix_types::TypeId(0)),
             params: Vec::new(),
             recovery: None,
             route: None,
@@ -202,9 +202,9 @@ fn an_explicit_conversion_to_another_type_is_not_a_grid_region() {
     inner.ty = Some(radix_types::TypeId(0));
     let mut wrapped = expression(
         18,
-        HirExpressionKind::Conversio {
+        HirExpressionKind::Conversion {
             source: Box::new(inner),
-            target: radix_hir::HirConversioTarget::Type(radix_types::TypeId(1)),
+            target: radix_hir::HirConversionTarget::Type(radix_types::TypeId(1)),
             params: Vec::new(),
             recovery: None,
             route: None,
@@ -255,7 +255,7 @@ fn coalesce_reduction_keeps_outer_expression_and_inner_binder() {
         HirExpressionKind::Binary(
             HirBinOp::Coalesce,
             Box::new(reduce),
-            Box::new(expression(32, HirExpressionKind::Vacua, span)),
+            Box::new(expression(32, HirExpressionKind::Empty, span)),
         ),
         span,
     );
@@ -301,7 +301,11 @@ fn grouped_sum_count_max_and_min_are_selected_in_local_and_return_positions() {
 
         let returned = reduction(43, op, true, span);
         let return_block = block(
-            vec![statement(44, HirStatementKind::Redde(Some(returned)), span)],
+            vec![statement(
+                44,
+                HirStatementKind::Return(Some(returned)),
+                span,
+            )],
             None,
         );
         let selected = select_lane_region(&return_block)
@@ -319,7 +323,7 @@ fn grouped_sum_count_max_and_min_are_selected_in_local_and_return_positions() {
     let unbound_block = block(
         vec![statement(
             51,
-            HirStatementKind::Redde(Some(unbound)),
+            HirStatementKind::Return(Some(unbound)),
             Span::new(1, 3),
         )],
         None,
@@ -348,7 +352,7 @@ fn grouped_sum_count_max_and_min_are_selected_in_local_and_return_positions() {
         select_lane_region(&block(
             vec![statement(
                 49,
-                HirStatementKind::Redde(Some(non_count)),
+                HirStatementKind::Return(Some(non_count)),
                 Span::new(1, 3)
             )],
             None,
@@ -369,7 +373,11 @@ fn an_ungrouped_reduction_is_selected_in_the_return_position() {
     ] {
         let returned = reduction(60, op, false, span);
         let input = block(
-            vec![statement(61, HirStatementKind::Redde(Some(returned)), span)],
+            vec![statement(
+                61,
+                HirStatementKind::Return(Some(returned)),
+                span,
+            )],
             None,
         );
         let selected = select_lane_region(&input)
@@ -389,7 +397,7 @@ fn an_ungrouped_reduction_is_selected_in_the_return_position() {
         select_lane_region(&block(
             vec![statement(
                 63,
-                HirStatementKind::Redde(Some(sequential)),
+                HirStatementKind::Return(Some(sequential)),
                 span
             )],
             None,
@@ -413,7 +421,7 @@ fn returned_local_alias_remains_exempt_after_its_grouped_region() {
             ),
             statement(
                 54,
-                HirStatementKind::Redde(Some(returned_alias)),
+                HirStatementKind::Return(Some(returned_alias)),
                 Span::new(4, 5),
             ),
         ],
@@ -434,7 +442,7 @@ fn nested_block_and_closure_candidates_are_not_selected() {
         HirExpressionKind::Block(HirBlock::simple(
             vec![statement(
                 61,
-                HirStatementKind::Expr(iteration(62, HirIteraMode::Ex, Some(1), span)),
+                HirStatementKind::Expr(iteration(62, HirForMode::From, Some(1), span)),
                 span,
             )],
             None,
@@ -444,11 +452,11 @@ fn nested_block_and_closure_candidates_are_not_selected() {
     );
     let closure = expression(
         63,
-        HirExpressionKind::Clausura(
+        HirExpressionKind::Closure(
             Vec::new(),
             None,
             None,
-            Box::new(iteration(64, HirIteraMode::Ex, Some(2), span)),
+            Box::new(iteration(64, HirForMode::From, Some(2), span)),
         ),
         span,
     );
@@ -466,12 +474,12 @@ fn nested_block_and_closure_candidates_are_not_selected() {
 
 #[test]
 fn second_region_precedes_post_loop_refusal() {
-    let first = iteration(30, HirIteraMode::Ex, Some(1), Span::new(1, 2));
-    let second = iteration(31, HirIteraMode::Ex, Some(1), Span::new(9, 12));
+    let first = iteration(30, HirForMode::From, Some(1), Span::new(1, 2));
+    let second = iteration(31, HirForMode::From, Some(1), Span::new(9, 12));
     let input = block(
         vec![
             statement(32, HirStatementKind::Expr(first), Span::new(1, 2)),
-            statement(33, HirStatementKind::Tacet, Span::new(3, 4)),
+            statement(33, HirStatementKind::Pass, Span::new(3, 4)),
             statement(34, HirStatementKind::Expr(second), Span::new(9, 12)),
         ],
         None,
@@ -490,7 +498,7 @@ fn second_region_precedes_post_loop_refusal() {
 fn loop_followed_by_grid_reduction_requires_two_regions() {
     let first_span = Span::new(1, 5);
     let second_span = Span::new(10, 15);
-    let first = iteration(70, HirIteraMode::Ex, Some(1), first_span);
+    let first = iteration(70, HirForMode::From, Some(1), first_span);
     let second = reduction(71, HirReductionOp::Sum, false, second_span);
     let input = block(
         vec![
@@ -514,8 +522,8 @@ fn two_lane_grids_are_refused_with_or_without_a_cross_grid_read() {
     let second_span = Span::new(10, 15);
     let intermediate = DefId(100);
     for reads_intermediate in [true, false] {
-        let mut first = iteration(80, HirIteraMode::Ex, Some(1), first_span);
-        let HirExpressionKind::Itera { body, .. } = &mut first.kind else {
+        let mut first = iteration(80, HirForMode::From, Some(1), first_span);
+        let HirExpressionKind::For { body, .. } = &mut first.kind else {
             unreachable!()
         };
         body.statements.push(statement(
@@ -528,14 +536,14 @@ fn two_lane_grids_are_refused_with_or_without_a_cross_grid_read() {
                         HirExpressionKind::Path(intermediate),
                         first_span,
                     )),
-                    Box::new(expression(84, HirExpressionKind::Vacua, first_span)),
+                    Box::new(expression(84, HirExpressionKind::Empty, first_span)),
                 ),
                 first_span,
             )),
             first_span,
         ));
-        let mut second = iteration(85, HirIteraMode::Ex, Some(1), second_span);
-        let HirExpressionKind::Itera { iter, .. } = &mut second.kind else {
+        let mut second = iteration(85, HirForMode::From, Some(1), second_span);
+        let HirExpressionKind::For { iter, .. } = &mut second.kind else {
             unreachable!()
         };
         *iter = Box::new(expression(
@@ -566,7 +574,7 @@ fn two_lane_grids_are_refused_with_or_without_a_cross_grid_read() {
 
 #[test]
 fn post_loop_rules_are_unchanged() {
-    let loop_expr = iteration(40, HirIteraMode::Ex, Some(1), Span::new(1, 2));
+    let loop_expr = iteration(40, HirForMode::From, Some(1), Span::new(1, 2));
     let input = block(
         vec![
             statement(
@@ -574,7 +582,7 @@ fn post_loop_rules_are_unchanged() {
                 HirStatementKind::Expr(loop_expr.clone()),
                 loop_expr.span,
             ),
-            statement(42, HirStatementKind::Rumpe, Span::new(5, 6)),
+            statement(42, HirStatementKind::Break, Span::new(5, 6)),
         ],
         None,
     );
@@ -590,15 +598,15 @@ fn post_loop_rules_are_unchanged() {
         select_lane_region(&block(
             vec![
                 statement(44, HirStatementKind::Expr(reduce), Span::new(1, 2)),
-                statement(45, HirStatementKind::Rumpe, Span::new(5, 6)),
+                statement(45, HirStatementKind::Break, Span::new(5, 6)),
             ],
             None
         ))
         .expect("scan")
         .is_some()
     );
-    let loop_expr = iteration(46, HirIteraMode::Ex, Some(1), Span::new(1, 2));
-    for exempt in [HirStatementKind::Tacet, HirStatementKind::Redde(None)] {
+    let loop_expr = iteration(46, HirForMode::From, Some(1), Span::new(1, 2));
+    for exempt in [HirStatementKind::Pass, HirStatementKind::Return(None)] {
         assert!(
             select_lane_region(&block(
                 vec![
@@ -619,8 +627,8 @@ fn post_loop_rules_are_unchanged() {
 
 #[test]
 fn selection_uses_ids_not_spans() {
-    let outer = iteration(50, HirIteraMode::Ex, Some(1), Span::new(1, 2));
-    let sibling = iteration(51, HirIteraMode::Ex, Some(1), Span::new(1, 2));
+    let outer = iteration(50, HirForMode::From, Some(1), Span::new(1, 2));
+    let sibling = iteration(51, HirForMode::From, Some(1), Span::new(1, 2));
     let input = block(
         vec![statement(
             52,

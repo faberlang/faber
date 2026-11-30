@@ -123,8 +123,8 @@ impl TypeChecker<'_> {
                 let scalar_text = tc.interval_bound_param_is_scalar_text(&func_name, idx, param.ty);
                 // Caller-mutating parameters and exclusive value carriers permit
                 // writes; ordinary and shared-reference parameters remain read-only.
-                let mutable =
-                    matches!(param.mode, HirParamMode::In) || tc.types.is_exclusive_value(param.ty);
+                let mutable = matches!(param.mode, HirParamMode::Mut)
+                    || tc.types.is_exclusive_value(param.ty);
                 if !mutable {
                     tc.read_only_param_roots.insert(param.def_id);
                 }
@@ -231,7 +231,7 @@ impl TypeChecker<'_> {
             // assignment still reports assignment_to_constant.
             let value_ty = if matches!(
                 const_item.value.kind,
-                HirExpressionKind::ConversioAssign { .. }
+                HirExpressionKind::ConversionAssign { .. }
             ) {
                 self.push_scope();
                 self.insert_binding_with_scalar(def_id, annotated, false, const_item.mutable);

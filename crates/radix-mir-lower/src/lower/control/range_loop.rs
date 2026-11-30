@@ -444,7 +444,7 @@ impl FunctionBuilder<'_> {
 
         let mut members = Vec::with_capacity(ranges.len());
         for range in ranges {
-            let HirExpressionKind::Intervallum { start, end, step, kind, implied_start, .. } = &range.kind else {
+            let HirExpressionKind::Range { start, end, step, kind, implied_start, .. } = &range.kind else {
                 self.errors.push(MirError::not_yet(
                     range.span,
                     "itera range product member before range MIR lowering",
@@ -904,7 +904,7 @@ impl FunctionBuilder<'_> {
                     return parameter
                         .is_some_and(|parameter| self.device.lane_positive_size_params.contains(&parameter));
                 }
-                HirExpressionKind::Widen { operand, .. } | HirExpressionKind::Conversio { source: operand, .. } => {
+                HirExpressionKind::Widen { operand, .. } | HirExpressionKind::Conversion { source: operand, .. } => {
                     source = operand;
                 }
                 _ => return false,

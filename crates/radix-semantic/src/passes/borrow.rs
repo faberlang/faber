@@ -375,7 +375,7 @@ impl HirVisitor for ReturnedParameterCollector {
                 self.visit_expr(value);
                 return;
             }
-            HirStatementKind::Redde(value) => {
+            HirStatementKind::Return(value) => {
                 if let Some(value) = value {
                     self.saw_value_return = true;
                     if let Some(sources) = self.expression_sources(value) {
@@ -393,7 +393,7 @@ impl HirVisitor for ReturnedParameterCollector {
     }
 
     fn visit_expr(&mut self, expression: &HirExpression) {
-        if matches!(expression.kind, HirExpressionKind::Clausura(..)) {
+        if matches!(expression.kind, HirExpressionKind::Closure(..)) {
             return;
         }
         if matches!(expression.kind, HirExpressionKind::Assign(..)) {
@@ -517,9 +517,9 @@ impl<'a> BorrowChecker<'a> {
                 ty: param.ty,
                 mode: match param.mode {
                     HirParamMode::Owned | HirParamMode::Axis => SemanticParamMode::Owned,
-                    HirParamMode::De => SemanticParamMode::Ref,
-                    HirParamMode::In => SemanticParamMode::MutRef,
-                    HirParamMode::Ex => SemanticParamMode::Move,
+                    HirParamMode::Ref => SemanticParamMode::Ref,
+                    HirParamMode::Mut => SemanticParamMode::MutRef,
+                    HirParamMode::From => SemanticParamMode::Move,
                 },
                 optional: param.optional,
                 sponte: param.sponte,
@@ -588,7 +588,7 @@ impl<'a> BorrowChecker<'a> {
                 .insert(param.def_id, std::iter::once(param.def_id).collect());
         }
         self.note_type_access_flags(param.def_id, param.ty);
-        if matches!(param.mode, HirParamMode::In) || self.types.is_mut_view(param.ty) {
+        if matches!(param.mode, HirParamMode::Mut) || self.types.is_mut_view(param.ty) {
             self.body
                 .bindings
                 .set_flag(param.def_id, BindingFlags::MUT_PARAM);
@@ -685,24 +685,24 @@ impl<'a> BorrowChecker<'a> {
                 self.check_statement_fill(expr);
                 self.check_expr(expr);
             }
-            HirStatementKind::Redde(value) => {
+            HirStatementKind::Return(value) => {
                 if let Some(expr) = value {
                     self.check_redde_expr(expr);
                 }
             }
-            HirStatementKind::ReddeFilum(value) => {
+            HirStatementKind::ReturnThread(value) => {
                 if let Some(expr) = value {
                     self.check_expr(expr);
                 }
             }
             HirStatementKind::ReduceNext(expr) => self.check_expr(expr),
             HirStatementKind::ReduceStop
-            | HirStatementKind::Siste
-            | HirStatementKind::Rumpe
-            | HirStatementKind::Perge
-            | HirStatementKind::Tacet => {}
+            | HirStatementKind::UnsupportedReduceStop
+            | HirStatementKind::Break
+            | HirStatementKind::Continue
+            | HirStatementKind::Pass => {}
             HirStatementKind::IncDec(inc_dec) => self.check_lvalue(&inc_dec.target),
-            HirStatementKind::Custodi(custodi) => {
+            HirStatementKind::Guard(custodi) => {
                 for clause in &custodi.clauses {
                     self.check_expr(&clause.cond);
                     self.check_block(&clause.body);
@@ -726,7 +726,7 @@ impl<'a> BorrowChecker<'a> {
         }
         self.body.ledger.ensure_state(local.def_id);
         if let Some(HirExpression {
-            kind: HirExpressionKind::Clausura(_, _, _, closure_body),
+            kind: HirExpressionKind::Closure(_, _, _, closure_body),
             ..
         }) = &local.init
         {
@@ -818,7 +818,7 @@ impl<'a> BorrowChecker<'a> {
 
     /// Whether returning such a parameter itself stays a read-only-root refusal.
     fn param_return_is_borrowed(&self, param: &HirParam) -> bool {
-        !matches!(param.mode, HirParamMode::Ex) && !self.types.is_exclusive_value(param.ty)
+        !matches!(param.mode, HirParamMode::From) && !self.types.is_exclusive_value(param.ty)
     }
 
     /// Returned places stop at calls, whose results are fresh values.

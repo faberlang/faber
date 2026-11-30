@@ -191,7 +191,7 @@ fn kernel_slice_with_a_zero_step_is_refused_by_name() {
     };
     let slot = HirExpression {
         id: HirId(3),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(literal(4, 0)),
             end: Box::new(literal(5, 4)),
             step: Some(Box::new(literal(6, 0))),
@@ -241,7 +241,7 @@ fn kernel_slice_without_a_matching_outer_coordinate_is_refused_by_name() {
     let span = Span::default();
     let slot = HirExpression {
         id: HirId(3),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(HirExpression {
                 id: HirId(4),
                 kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
@@ -324,7 +324,7 @@ fn kernel_slice_with_a_non_literal_start_is_refused_by_name() {
     let start = HirExpression { id: HirId(4), kind: HirExpressionKind::Path(DefId(23)), ty: Some(i32_ty), span };
     let slot = HirExpression {
         id: HirId(5),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(start),
             end: Box::new(literal(6, 4)),
             step: None,
@@ -370,7 +370,7 @@ fn fragment_body_range_slice_is_refused_instead_of_becoming_an_alias() {
     };
     let slot = HirExpression {
         id: HirId(3),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(literal(4, 0)),
             end: Box::new(literal(5, 8)),
             step: None,

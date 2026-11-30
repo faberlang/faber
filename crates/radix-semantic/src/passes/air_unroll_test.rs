@@ -158,7 +158,7 @@ fn if_eq_literals(hir: &HirModule) -> Vec<u64> {
 struct FindItera(bool);
 impl HirVisitor for FindItera {
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if matches!(expr.kind, HirExpressionKind::Itera { .. }) {
+        if matches!(expr.kind, HirExpressionKind::For { .. }) {
             self.0 = true;
         }
         walk_expr(self, expr);
@@ -168,7 +168,7 @@ impl HirVisitor for FindItera {
 struct FindSi(bool);
 impl HirVisitor for FindSi {
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if matches!(expr.kind, HirExpressionKind::Si { .. }) {
+        if matches!(expr.kind, HirExpressionKind::If { .. }) {
             self.0 = true;
         }
         walk_expr(self, expr);
@@ -178,7 +178,7 @@ impl HirVisitor for FindSi {
 struct CollectIfEq(Vec<u64>);
 impl HirVisitor for CollectIfEq {
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if let HirExpressionKind::Si { cond, .. } = &expr.kind
+        if let HirExpressionKind::If { cond, .. } = &expr.kind
             && let Some(value) = cond_lane_literal(cond)
         {
             self.0.push(value);
@@ -1462,7 +1462,7 @@ functio mixed(tensor<f32, [40]> x) → f32 {
 struct CountIteras(usize);
 impl HirVisitor for CountIteras {
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if matches!(expr.kind, HirExpressionKind::Itera { .. }) {
+        if matches!(expr.kind, HirExpressionKind::For { .. }) {
             self.0 += 1;
         }
         walk_expr(self, expr);
@@ -1472,7 +1472,7 @@ impl HirVisitor for CountIteras {
 struct CountSi(usize);
 impl HirVisitor for CountSi {
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if matches!(expr.kind, HirExpressionKind::Si { .. }) {
+        if matches!(expr.kind, HirExpressionKind::If { .. }) {
             self.0 += 1;
         }
         walk_expr(self, expr);
@@ -1962,7 +1962,7 @@ functio tail_loop() → vacuum {
         let HirStatementKind::Expr(expr) = stmt.kind else {
             panic!("the trailing statement is the loop expression");
         };
-        assert!(matches!(expr.kind, HirExpressionKind::Itera { .. }));
+        assert!(matches!(expr.kind, HirExpressionKind::For { .. }));
         body.expr = Some(Box::new(expr));
         lanes.insert(def_id, RadixLane::Air);
     }

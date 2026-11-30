@@ -22,9 +22,9 @@ use crate::trivia::TriviaIndex;
 use handroll::{FxHashMap, FxHashSet};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{
-    DefId, HirAxisSugar, HirDefMark, HirDestructureBinding, HirDiscardBinding, HirExprMark,
-    HirExprPayload, HirFunctionModifierKind, HirId, HirOrdoMember, HirPresentation,
-    HirRangeCoordinate, HirTemplateHoles, HirTypeForm, HirTypeSite,
+    DefId, HirAxisSugar, HirDefMark, HirDestructureBinding, HirDiscardBinding,
+    HirEnumMemberPresentation, HirExprMark, HirExprPayload, HirFunctionModifierKind, HirId,
+    HirPresentation, HirRangeCoordinate, HirTemplateHoles, HirTypeForm, HirTypeSite,
 };
 use radix_lexer::{Interner, Symbol};
 use radix_types::TypeId;
@@ -215,7 +215,7 @@ impl DefWitnessFlags {
 pub(crate) struct DeclWitnesses {
     def_flags: FxHashMap<DefId, DefWitnessFlags>,
     /// Authored `ordo` enumerations by enum def ID.
-    pub(crate) ordo_enums: FxHashMap<DefId, Vec<HirOrdoMember>>,
+    pub(crate) ordo_enums: FxHashMap<DefId, Vec<HirEnumMemberPresentation>>,
     /// Authored qualified variant spellings captured before lowering erased their path segments.
     pub(crate) authored_variant_spellings: FxHashMap<DefId, String>,
 }
@@ -263,11 +263,11 @@ impl PresentationIndex {
         let mut expr_surface = ExprSurfaceWitnesses::default();
         for &mark in &presentation.exprs.marks {
             let (id, flag) = match mark {
-                HirExprMark::GuardSi(id) => (id, ExprWitnessFlags::GUARD_SI),
-                HirExprMark::EligeExpr(id) => (id, ExprWitnessFlags::ELIGE_EXPR),
+                HirExprMark::GuardIf(id) => (id, ExprWitnessFlags::GUARD_SI),
+                HirExprMark::SwitchExpression(id) => (id, ExprWitnessFlags::ELIGE_EXPR),
                 HirExprMark::Glyph(id) => (id, ExprWitnessFlags::GLYPH),
                 HirExprMark::CoalesceEach(id) => (id, ExprWitnessFlags::COALESCE_EACH),
-                HirExprMark::RadicalQuarta(id) => (id, ExprWitnessFlags::RADICAL_QUARTA),
+                HirExprMark::FourthRoot(id) => (id, ExprWitnessFlags::RADICAL_QUARTA),
                 HirExprMark::NumericTwin(id) => (id, ExprWitnessFlags::NUMERIC_TWIN),
                 HirExprMark::EmptyDense(id) => (id, ExprWitnessFlags::EMPTY_DENSE),
                 HirExprMark::InferredConstructor(id) => {
@@ -283,7 +283,7 @@ impl PresentationIndex {
                         .payloads
                         .insert(access.expr_id, ExprSurfacePayload::TupleLabel(access.label));
                 }
-                HirExprPayload::Insere(insere) => {
+                HirExprPayload::Embed(insere) => {
                     expr_surface
                         .payloads
                         .insert(insere.expr, ExprSurfacePayload::InserePath(insere.path));

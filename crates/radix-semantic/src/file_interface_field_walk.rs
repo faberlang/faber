@@ -18,8 +18,8 @@ use radix_hir::visit::{
     walk_stmt_mut,
 };
 use radix_hir::{
-    DefId, HirAnnotation, HirAnnotationValue, HirCallArg, HirCape, HirConversioRoute,
-    HirConversioTarget, HirExpression, HirExpressionKind, HirFunction, HirLiteral, HirLocal,
+    DefId, HirAnnotation, HirAnnotationValue, HirCallArg, HirCatch, HirConversionRoute,
+    HirConversionTarget, HirExpression, HirExpressionKind, HirFunction, HirLiteral, HirLocal,
     HirNonNullKind, HirObjectKey, HirOptionalChainKind, HirParam, HirPattern, HirStatement,
     HirStatementKind, HirStoreSite, HirTypeParamConstraint,
 };
@@ -148,7 +148,7 @@ fn collect_bound_defs(function: &HirFunction) -> FxHashSet<DefId> {
 
         fn visit_expr(&mut self, expr: &HirExpression) {
             match &expr.kind {
-                HirExpressionKind::Itera {
+                HirExpressionKind::For {
                     coordinates,
                     binding,
                     ..
@@ -158,7 +158,7 @@ fn collect_bound_defs(function: &HirFunction) -> FxHashSet<DefId> {
                     }
                     self.defs.insert(*binding);
                 }
-                HirExpressionKind::IteraLockstep {
+                HirExpressionKind::ForLockstep {
                     coordinates,
                     bindings,
                     ..
@@ -170,12 +170,12 @@ fn collect_bound_defs(function: &HirFunction) -> FxHashSet<DefId> {
                         self.defs.insert(*def_id);
                     }
                 }
-                HirExpressionKind::IteraRange { bindings, .. } => {
+                HirExpressionKind::ForRange { bindings, .. } => {
                     for (def_id, _) in bindings {
                         self.defs.insert(*def_id);
                     }
                 }
-                HirExpressionKind::IteraCampi {
+                HirExpressionKind::ForFields {
                     name_binding,
                     value_binding,
                     ..
@@ -301,7 +301,7 @@ fn rewrite_template(
 
         fn rewrite_literal(&mut self, literal: &mut HirLiteral) {
             match literal {
-                HirLiteral::String(v) | HirLiteral::Ascii(v) | HirLiteral::Octeti(v) => {
+                HirLiteral::String(v) | HirLiteral::Ascii(v) | HirLiteral::Bytes(v) => {
                     self.try_text(v);
                 }
                 HirLiteral::FloatText { text: v, .. } => {
@@ -318,7 +318,7 @@ fn rewrite_template(
                 | HirLiteral::Infinity
                 | HirLiteral::NaN
                 | HirLiteral::Float(_)
-                | HirLiteral::JsonValor(_)
+                | HirLiteral::JsonValue(_)
                 | HirLiteral::Bool(_)
                 | HirLiteral::Nil => {}
             }
@@ -376,21 +376,21 @@ fn rewrite_template(
             match &mut stmt.kind {
                 HirStatementKind::Local(_)
                 | HirStatementKind::Expr(_)
-                | HirStatementKind::Redde(_)
-                | HirStatementKind::ReddeFilum(_)
+                | HirStatementKind::Return(_)
+                | HirStatementKind::ReturnThread(_)
                 | HirStatementKind::ReduceNext(_)
                 | HirStatementKind::ReduceStop
-                | HirStatementKind::Siste
-                | HirStatementKind::Rumpe
-                | HirStatementKind::Perge
-                | HirStatementKind::Tacet
+                | HirStatementKind::UnsupportedReduceStop
+                | HirStatementKind::Break
+                | HirStatementKind::Continue
+                | HirStatementKind::Pass
                 | HirStatementKind::IncDec(_)
-                | HirStatementKind::Custodi(_) => {}
+                | HirStatementKind::Guard(_) => {}
             }
             walk_stmt_mut(self, stmt);
         }
 
-        fn visit_cape_mut(&mut self, cape: &mut HirCape) {
+        fn visit_cape_mut(&mut self, cape: &mut HirCatch) {
             if self.err.is_some() {
                 return;
             }
@@ -480,7 +480,7 @@ fn rewrite_template(
                         self.check_def(*def_id);
                     }
                 }
-                HirExpressionKind::Field(_, name) | HirExpressionKind::Insere(name) => {
+                HirExpressionKind::Field(_, name) | HirExpressionKind::Embed(name) => {
                     self.try_text(name);
                 }
                 HirExpressionKind::OptionalChain(_, kind) => match kind {
@@ -510,7 +510,7 @@ fn rewrite_template(
                         self.try_text(name);
                     }
                 }
-                HirExpressionKind::Scriptum(template, _) => {
+                HirExpressionKind::FormatCall(template, _) => {
                     self.try_text(template);
                 }
                 HirExpressionKind::CallDefault { err_ty, .. } => {
@@ -518,7 +518,7 @@ fn rewrite_template(
                         self.try_ty(t);
                     }
                 }
-                HirExpressionKind::Clausura(_, ret_ty, err_ty, _) => {
+                HirExpressionKind::Closure(_, ret_ty, err_ty, _) => {
                     if let Some(t) = ret_ty {
                         self.try_ty(t);
                     }
@@ -526,7 +526,7 @@ fn rewrite_template(
                         self.try_ty(t);
                     }
                 }
-                HirExpressionKind::Verte {
+                HirExpressionKind::Ascribe {
                     target, entries, ..
                 } => {
                     self.try_ty(target);
@@ -541,27 +541,27 @@ fn rewrite_template(
                         }
                     }
                 }
-                HirExpressionKind::Conversio {
+                HirExpressionKind::Conversion {
                     target,
                     params,
                     route,
                     implicit,
                     ..
                 } => {
-                    let HirConversioTarget::Type(t) = target;
+                    let HirConversionTarget::Type(t) = target;
                     self.try_ty(t);
                     for p in params {
                         self.try_text(p);
                     }
                     if let Some(route) = route {
                         match route {
-                            HirConversioRoute::Ordo { members, .. } => {
+                            HirConversionRoute::Enum { members, .. } => {
                                 for member in members {
                                     self.check_def(member.variant);
                                     self.try_text(&mut member.name);
                                 }
                             }
-                            HirConversioRoute::Function { def_id, .. } => {
+                            HirConversionRoute::Function { def_id, .. } => {
                                 self.check_def(*def_id);
                             }
                         }
@@ -570,7 +570,7 @@ fn rewrite_template(
                         self.rewrite_store_site(site);
                     }
                 }
-                HirExpressionKind::ConversioAssign { params, .. } => {
+                HirExpressionKind::ConversionAssign { params, .. } => {
                     for p in params {
                         self.try_text(p);
                     }
@@ -579,7 +579,7 @@ fn rewrite_template(
                     self.try_ty(from);
                     self.try_ty(to);
                 }
-                HirExpressionKind::Ad { route, .. } => {
+                HirExpressionKind::Route { route, .. } => {
                     self.try_text(route);
                 }
                 HirExpressionKind::TypeCheck { ty, finite_abs, .. } => {
@@ -591,7 +591,7 @@ fn rewrite_template(
                 HirExpressionKind::Format { spec, .. } => {
                     self.try_text(spec);
                 }
-                HirExpressionKind::Itera {
+                HirExpressionKind::For {
                     coordinates,
                     binding_name,
                     binding_ty,
@@ -605,7 +605,7 @@ fn rewrite_template(
                         self.try_ty(t);
                     }
                 }
-                HirExpressionKind::IteraLockstep {
+                HirExpressionKind::ForLockstep {
                     coordinates,
                     bindings,
                     ..
@@ -617,12 +617,12 @@ fn rewrite_template(
                         self.try_text(name);
                     }
                 }
-                HirExpressionKind::IteraRange { bindings, .. } => {
+                HirExpressionKind::ForRange { bindings, .. } => {
                     for (_, name) in bindings {
                         self.try_text(name);
                     }
                 }
-                HirExpressionKind::IteraCampi {
+                HirExpressionKind::ForFields {
                     name_binding_name,
                     value_binding_name,
                     steps,
@@ -684,29 +684,29 @@ fn rewrite_template(
                         self.try_text(name);
                     }
                 }
-                HirExpressionKind::Vacua
+                HirExpressionKind::Empty
                 | HirExpressionKind::Binary(_, _, _)
                 | HirExpressionKind::Unary(_, _)
                 | HirExpressionKind::Gradient { .. }
                 | HirExpressionKind::Index(_, _)
                 | HirExpressionKind::Block(_)
-                | HirExpressionKind::Si { .. }
-                | HirExpressionKind::Discerne { .. }
+                | HirExpressionKind::If { .. }
+                | HirExpressionKind::Match { .. }
                 | HirExpressionKind::Loop(_)
-                | HirExpressionKind::Dum(_, _)
-                | HirExpressionKind::Intervallum { .. }
+                | HirExpressionKind::While(_, _)
+                | HirExpressionKind::Range { .. }
                 | HirExpressionKind::Assign(_, _)
                 | HirExpressionKind::Marked { .. }
                 | HirExpressionKind::Array(_)
-                | HirExpressionKind::Scribe(_, _)
+                | HirExpressionKind::Output(_, _)
                 | HirExpressionKind::ReadLine(_)
-                | HirExpressionKind::Praefixum(_)
-                | HirExpressionKind::Adfirma(_, _)
+                | HirExpressionKind::Comptime(_)
+                | HirExpressionKind::Assert(_, _)
                 | HirExpressionKind::Panic(_)
                 | HirExpressionKind::Throw(_)
                 | HirExpressionKind::Handled { .. }
                 | HirExpressionKind::Trap(_)
-                | HirExpressionKind::Cede(_)
+                | HirExpressionKind::LegacySuspend(_)
                 | HirExpressionKind::ReturnAwait(_)
                 | HirExpressionKind::Await(_)
                 | HirExpressionKind::Yield(_)
@@ -736,7 +736,7 @@ fn rewrite_template(
                     rewriter.try_ty(t);
                 }
             }
-            HirTypeParamConstraint::Implet(_) => {
+            HirTypeParamConstraint::Implements(_) => {
                 return Err(FileInterfaceError::FieldWalkTemplateUnsupported);
             }
             HirTypeParamConstraint::Any
@@ -791,7 +791,7 @@ fn rewrite_template(
                 HirAnnotationValue::Int(_)
                 | HirAnnotationValue::Float(_)
                 | HirAnnotationValue::Bool(_)
-                | HirAnnotationValue::Nihil => {}
+                | HirAnnotationValue::Nil => {}
             }
         }
     }

@@ -32,8 +32,8 @@ use radix_codegen_shared::ident::sanitize_ident;
 use radix_codegen_shared::names::prefixed_binding_name;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
-    DefId, HirAnnotation, HirConst, HirExpression, HirExpressionKind, HirFunction, HirItem,
-    HirItemKind, HirIteraMode, HirLiteral, HirModule, HirParamMode, HirStatementKind,
+    DefId, HirAnnotation, HirConst, HirExpression, HirExpressionKind, HirForMode, HirFunction,
+    HirItem, HirItemKind, HirLiteral, HirModule, HirParamMode, HirStatementKind,
 };
 use radix_lexer::Symbol;
 use radix_types::{Type, TypeTable};
@@ -253,7 +253,7 @@ fn generator_yield_refusal(
                 HirStatementKind::Local(local) if local.init.as_ref().is_some_and(has_yield) => {
                     return Some("yield inside local binding");
                 }
-                HirStatementKind::Redde(value) if value.as_ref().is_some_and(has_yield) => {
+                HirStatementKind::Return(value) if value.as_ref().is_some_and(has_yield) => {
                     return Some("yield inside return");
                 }
                 _ if statement_has_yield(statement) => return Some("yield inside statement"),
@@ -270,7 +270,7 @@ fn generator_yield_refusal(
             HirExpressionKind::Yield(value) => {
                 has_yield(value).then_some("yield inside yield value")
             }
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 cond,
                 then_block,
                 then_catch,
@@ -296,7 +296,7 @@ fn generator_yield_refusal(
                 }
                 None
             }
-            HirExpressionKind::Dum(cond, block) => {
+            HirExpressionKind::While(cond, block) => {
                 if !has_yield(expr) {
                     return None;
                 }
@@ -312,12 +312,12 @@ fn generator_yield_refusal(
                     None
                 }
             }
-            HirExpressionKind::Itera {
-                mode: HirIteraMode::Ab,
+            HirExpressionKind::For {
+                mode: HirForMode::Range,
                 iter,
                 body,
                 ..
-            } if matches!(iter.kind, HirExpressionKind::Intervallum { .. }) => {
+            } if matches!(iter.kind, HirExpressionKind::Range { .. }) => {
                 if !has_yield(expr) {
                     return None;
                 }
@@ -328,8 +328,8 @@ fn generator_yield_refusal(
             }
             // A generator consumed by this one keeps its continuation in an embedded frame, so a
             // yield in the loop body (including inside a conditional) needs no C local across it.
-            HirExpressionKind::Itera {
-                mode: HirIteraMode::Ex,
+            HirExpressionKind::For {
+                mode: HirForMode::From,
                 iter,
                 body,
                 ..
@@ -343,8 +343,8 @@ fn generator_yield_refusal(
                 inspect_block(body, generators)
             }
             other if has_yield(expr) => Some(match other {
-                HirExpressionKind::Discerne { .. } => "yield inside match",
-                HirExpressionKind::Itera { .. } | HirExpressionKind::IteraRange { .. } => {
+                HirExpressionKind::Match { .. } => "yield inside match",
+                HirExpressionKind::For { .. } | HirExpressionKind::ForRange { .. } => {
                     "yield inside iteration loop"
                 }
                 HirExpressionKind::Handled { .. } => "yield inside handled block",
@@ -370,7 +370,7 @@ fn generator_body_refusal(body: Option<&radix_hir::HirBlock>) -> Option<&'static
                 return;
             }
             match &expr.kind {
-                HirExpressionKind::Clausura(..) => {
+                HirExpressionKind::Closure(..) => {
                     self.refusal = Some("closure in a generator body");
                     return;
                 }
@@ -378,7 +378,7 @@ fn generator_body_refusal(body: Option<&radix_hir::HirBlock>) -> Option<&'static
                     self.refusal = Some("yield inside match");
                     return;
                 }
-                HirExpressionKind::Discerne { .. } => {
+                HirExpressionKind::Match { .. } => {
                     self.match_depth += 1;
                     walk_expr(self, expr);
                     self.match_depth -= 1;
@@ -1146,7 +1146,7 @@ impl Emitter<'_> {
             if function
                 .params
                 .iter()
-                .any(|param| matches!(param.mode, HirParamMode::De | HirParamMode::In))
+                .any(|param| matches!(param.mode, HirParamMode::Ref | HirParamMode::Mut))
             {
                 return Err(not_yet("generator with a reference parameter"));
             }
@@ -1347,10 +1347,10 @@ impl Emitter<'_> {
         // caller's pointer, which this subset does not emit.
         let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Genus(_));
         match param.mode {
-            HirParamMode::Owned | HirParamMode::Ex => {}
-            HirParamMode::De if shared || pointee.is_some() || class == Ty::Text => {}
-            HirParamMode::In if shared || pointee.is_some() => {}
-            HirParamMode::De | HirParamMode::In | HirParamMode::Axis => {
+            HirParamMode::Owned | HirParamMode::From => {}
+            HirParamMode::Ref if shared || pointee.is_some() || class == Ty::Text => {}
+            HirParamMode::Mut if shared || pointee.is_some() => {}
+            HirParamMode::Ref | HirParamMode::Mut | HirParamMode::Axis => {
                 return Err(not_yet("parameter access marker on a scalar, own, or axis"));
             }
         }
@@ -1551,7 +1551,7 @@ impl Emitter<'_> {
         let ends_in_return = block
             .statements
             .last()
-            .is_some_and(|statement| matches!(statement.kind, HirStatementKind::Redde(_)));
+            .is_some_and(|statement| matches!(statement.kind, HirStatementKind::Return(_)));
         if ret.is_some() && !ends_in_return {
             self.support.need(crate::helpers::Helper::Trap);
             body.push_str(&format!(

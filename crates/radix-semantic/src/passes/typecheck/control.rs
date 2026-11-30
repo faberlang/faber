@@ -140,7 +140,7 @@ impl TypeChecker<'_> {
     /// The caller must restore the outer error sink before calling: a throw
     /// or failable call in the catch is not handled by the catch itself. Body
     /// diagnostics accumulate without rolling back the recorded binding type.
-    pub fn check_cape(&mut self, catch: &mut HirCape, err_ty: TypeId) {
+    pub fn check_cape(&mut self, catch: &mut HirCatch, err_ty: TypeId) {
         let err_ty = match self.resolve_inferred_type(err_ty) {
             resolved if self.is_infer(resolved) => self.types.primitive(Primitive::Unknown),
             resolved => resolved,
@@ -167,7 +167,7 @@ impl TypeChecker<'_> {
     pub fn check_handled_block(
         &mut self,
         body: &mut HirBlock,
-        catch: &mut HirCape,
+        catch: &mut HirCatch,
         expected: Option<TypeId>,
     ) -> TypeId {
         let err_ty = self.fresh_infer();
@@ -366,7 +366,7 @@ impl TypeChecker<'_> {
     pub fn check_match(
         &mut self,
         scrutinees: &mut [HirExpression],
-        arms: &mut [HirCasuArm],
+        arms: &mut [HirMatchArm],
         expected: Option<TypeId>,
     ) -> TypeId {
         let scrutinee_tys: Vec<_> = scrutinees
@@ -603,7 +603,7 @@ impl TypeChecker<'_> {
         &mut self,
         cond: &mut HirExpression,
         then_block: &mut HirBlock,
-        then_catch: Option<&mut HirCape>,
+        then_catch: Option<&mut HirCatch>,
         else_block: Option<&mut HirBlock>,
         expected: Option<TypeId>,
     ) -> TypeId {
@@ -1758,7 +1758,7 @@ impl TypeChecker<'_> {
     /// produce no override. Field facts remain ignored; type, interval, and
     /// equal-length halves are saved for reverse restoration on block exit.
     pub fn apply_assert_refinement(&mut self, expr: &HirExpression) {
-        let HirExpressionKind::Adfirma(cond, _) = &expr.kind else {
+        let HirExpressionKind::Assert(cond, _) = &expr.kind else {
             return;
         };
         let facts = self.condition_refinement(cond).0;
@@ -1810,12 +1810,12 @@ impl TypeChecker<'_> {
         match &stmt.kind {
             // Loop exits remove this branch from the local join. This helper
             // does not compute a separate state for the loop's exit edges.
-            HirStatementKind::Redde(_)
-            | HirStatementKind::ReddeFilum(_)
+            HirStatementKind::Return(_)
+            | HirStatementKind::ReturnThread(_)
             | HirStatementKind::ReduceNext(_)
             | HirStatementKind::ReduceStop
-            | HirStatementKind::Rumpe
-            | HirStatementKind::Perge => true,
+            | HirStatementKind::Break
+            | HirStatementKind::Continue => true,
             HirStatementKind::Expr(expr) => self.expression_diverges(expr),
             _ => false,
         }
@@ -1835,12 +1835,12 @@ impl TypeChecker<'_> {
             HirExpressionKind::Block(block) | HirExpressionKind::Loop(block) => {
                 self.block_diverges(block)
             }
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 then_block,
                 else_block: Some(else_block),
                 ..
             } => self.block_diverges(then_block) && self.block_diverges(else_block),
-            HirExpressionKind::Discerne { arms, .. } => {
+            HirExpressionKind::Match { arms, .. } => {
                 // An empty match still completes (it types to `vacuum`), so
                 // only a match whose every arm diverges counts as diverging.
                 !arms.is_empty() && arms.iter().all(|arm| self.expression_diverges(&arm.body))
@@ -1958,7 +1958,7 @@ impl HirVisitor for AssignmentTargetCollector<'_> {
             // Assignments record their target place; the value expression is
             // still visited, since it may itself store or call.
             HirExpressionKind::Assign(target, _)
-            | HirExpressionKind::ConversioAssign { target, .. } => {
+            | HirExpressionKind::ConversionAssign { target, .. } => {
                 self.collect_target(target);
             }
             // A method call is an effect unless the registry says the

@@ -343,10 +343,10 @@ fn prefix_link_imported_type_result_is_the_importers_own() {
             let (_, node) = package.node_by_path(&dir.join("main.fab")).unwrap();
             let value = constant(node, "G");
             assert!(
-                !matches!(value.kind, HirExpressionKind::Praefixum(_)),
+                !matches!(value.kind, HirExpressionKind::Comptime(_)),
                 "the imported-genus site must not stay deferred"
             );
-            let HirExpressionKind::Verte {
+            let HirExpressionKind::Ascribe {
                 entries: Some(entries),
                 ..
             } = &value.kind

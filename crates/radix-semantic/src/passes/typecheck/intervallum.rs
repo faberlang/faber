@@ -58,7 +58,7 @@ impl TypeChecker<'_> {
         &mut self,
         expr: &mut HirExpression,
     ) -> TypeId {
-        if !matches!(expr.kind, HirExpressionKind::Intervallum { .. }) {
+        if !matches!(expr.kind, HirExpressionKind::Range { .. }) {
             return self.check_expr(expr);
         }
 
@@ -71,7 +71,7 @@ impl TypeChecker<'_> {
         &mut self,
         expr: &mut HirExpression,
     ) -> TypeId {
-        if !matches!(expr.kind, HirExpressionKind::Intervallum { .. }) {
+        if !matches!(expr.kind, HirExpressionKind::Range { .. }) {
             return self.check_expr(expr);
         }
 

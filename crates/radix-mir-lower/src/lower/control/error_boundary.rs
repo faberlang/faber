@@ -2,7 +2,7 @@
 //! expressions, and trapped carriers and error stores.
 
 use super::{
-    FunctionBuilder, HandlerContext, HirBlock, HirCape, HirExpression, HirVisitor, LocalBinding, MirAggregateKind,
+    FunctionBuilder, HandlerContext, HirBlock, HirCatch, HirExpression, HirVisitor, LocalBinding, MirAggregateKind,
     MirConstant, MirError, MirLocalDecl, MirOperand, MirPlace, MirTerminatorKind, MirType, Span, TrapCarrier,
     TrapContext, Type, TypeId, handled_body_is_omnia, terminator_successors,
 };
@@ -80,7 +80,7 @@ impl FunctionBuilder<'_> {
     pub(in crate::lower) fn lower_handled_expr(
         &mut self,
         body: &HirBlock,
-        catch: &HirCape,
+        catch: &HirCatch,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         let ty = self.expr_ty(expr)?;
@@ -101,7 +101,7 @@ impl FunctionBuilder<'_> {
     /// A missing catch binding type records an error before creating the context.
     /// Capture depth is a monotonic visitation order shared with traps, not the
     /// current stack length: it orders mixed handler/trap nesting unambiguously.
-    pub(super) fn lower_handled_block(&mut self, body: &HirBlock, catch: &HirCape, span: Span) {
+    pub(super) fn lower_handled_block(&mut self, body: &HirBlock, catch: &HirCatch, span: Span) {
         let Some(error_ty) = catch.binding_ty.map(MirType::semantic) else {
             self.errors
                 .push(MirError::missing_type(catch.span, "cape handler binding"));

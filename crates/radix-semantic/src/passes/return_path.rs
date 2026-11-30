@@ -164,7 +164,7 @@ impl HirVisitor for ClosureReturnPathVisitor<'_> {
     /// descending in every case so nested bodies are checked independently.
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
-            HirExpressionKind::Clausura(_, ret, _, body) => {
+            HirExpressionKind::Closure(_, ret, _, body) => {
                 if let Some(ret_ty) = ret
                     && !is_unit_return(*ret_ty, self.types)
                     && is_statement_bodied_closure(body)
@@ -206,10 +206,10 @@ fn carried_reduce_body(mut expr: &HirExpression, levels: usize) -> Option<&HirBl
     let mut remaining = levels;
     loop {
         let block = match &expr.kind {
-            HirExpressionKind::Itera { body, .. }
-            | HirExpressionKind::IteraLockstep { body, .. }
-            | HirExpressionKind::IteraRange { body, .. } => body,
-            HirExpressionKind::IteraCampi { authored_body, .. } => authored_body,
+            HirExpressionKind::For { body, .. }
+            | HirExpressionKind::ForLockstep { body, .. }
+            | HirExpressionKind::ForRange { body, .. } => body,
+            HirExpressionKind::ForFields { authored_body, .. } => authored_body,
             _ => return None,
         };
         remaining -= 1;
@@ -281,10 +281,10 @@ fn stmt_terminates(
 ) -> bool {
     match &stmt.kind {
         // `redde` satisfies ordinary functions/closures; `ReduceNext`/`ReduceStop` satisfy carried bodies.
-        HirStatementKind::Redde(_) => mode == ExitMode::Return,
+        HirStatementKind::Return(_) => mode == ExitMode::Return,
         HirStatementKind::ReduceNext(_)
         | HirStatementKind::ReduceStop
-        | HirStatementKind::Siste => mode == ExitMode::Carried,
+        | HirStatementKind::UnsupportedReduceStop => mode == ExitMode::Carried,
         // Control-flow expressions embedded as statements may terminate; other
         // expression statements (calls, assignments, projections) fall through.
         HirStatementKind::Expr(expr) => expr_terminates(expr, types, enum_variants, mode),
@@ -309,7 +309,7 @@ fn expr_terminates(
         HirExpressionKind::Throw(_) | HirExpressionKind::Panic(_) => true,
         // Without an else, the false path can reach the following statement.
         // This rule inspects the two blocks, not an attached `then_catch`.
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             then_block,
             else_block,
             ..
@@ -319,7 +319,7 @@ fn expr_terminates(
         }),
         // Coverage alone does not establish termination. The separate arm scan
         // must also succeed; its catchall cutoff is described at the helper.
-        HirExpressionKind::Discerne {
+        HirExpressionKind::Match {
             scrutinees, arms, ..
         } => {
             discerne_definitely_covered(scrutinees, arms, types, enum_variants)
@@ -340,10 +340,10 @@ fn expr_terminates(
             }
             None => !contains_rumpe_block(body),
         },
-        HirExpressionKind::Dum(cond, body) => is_literal_true(cond) && !contains_rumpe_block(body),
-        HirExpressionKind::Itera { iter, body, .. }
-            if radix_hir::is_unbounded_intervallum(iter) =>
-        {
+        HirExpressionKind::While(cond, body) => {
+            is_literal_true(cond) && !contains_rumpe_block(body)
+        }
+        HirExpressionKind::For { iter, body, .. } if radix_hir::is_unbounded_intervallum(iter) => {
             !contains_rumpe_block(body)
         }
         // Both paths are required even if the body cannot throw. This pass
@@ -365,7 +365,7 @@ fn expr_terminates(
 /// it covers the scrutinees. The cutoff uses any catchall component, not a proof
 /// that a whole multi-scrutinee pattern row shadows every following arm.
 fn reachable_arms_all_terminate(
-    arms: &[radix_hir::HirCasuArm],
+    arms: &[radix_hir::HirMatchArm],
     types: &TypeTable,
     enum_variants: &FxHashMap<radix_hir::DefId, Vec<radix_hir::DefId>>,
     mode: ExitMode,
@@ -414,18 +414,18 @@ pub(super) fn contains_rumpe_block(block: &HirBlock) -> bool {
 /// and `ReddeFilum` does not supply a normal function result or a loop break.
 pub(super) fn contains_rumpe_stmt(stmt: &HirStatement) -> bool {
     match &stmt.kind {
-        HirStatementKind::Rumpe => true,
-        HirStatementKind::Perge
-        | HirStatementKind::Tacet
-        | HirStatementKind::Redde(_)
-        | HirStatementKind::ReddeFilum(_)
+        HirStatementKind::Break => true,
+        HirStatementKind::Continue
+        | HirStatementKind::Pass
+        | HirStatementKind::Return(_)
+        | HirStatementKind::ReturnThread(_)
         | HirStatementKind::ReduceNext(_)
         | HirStatementKind::ReduceStop
-        | HirStatementKind::Siste => false,
+        | HirStatementKind::UnsupportedReduceStop => false,
         HirStatementKind::Expr(expr) => contains_rumpe_expr(expr),
         HirStatementKind::Local(local) => local.init.as_ref().is_some_and(contains_rumpe_expr),
         HirStatementKind::IncDec(inc) => contains_rumpe_expr(&inc.target),
-        HirStatementKind::Custodi(custodi) => custodi
+        HirStatementKind::Guard(custodi) => custodi
             .clauses
             .iter()
             .any(|clause| contains_rumpe_expr(&clause.cond) || contains_rumpe_block(&clause.body)),
@@ -438,7 +438,7 @@ pub(super) fn contains_rumpe_expr(expr: &HirExpression) -> bool {
     // Follow the structural bodies used by lowered control flow. Conditions,
     // scrutinees, call arguments, and other unlisted children are not searched.
     match &expr.kind {
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             then_block,
             then_catch,
             else_block,
@@ -450,19 +450,19 @@ pub(super) fn contains_rumpe_expr(expr: &HirExpression) -> bool {
                     .as_ref()
                     .is_some_and(|c| contains_rumpe_block(&c.body))
         }
-        HirExpressionKind::Discerne { arms, .. } => {
+        HirExpressionKind::Match { arms, .. } => {
             arms.iter().any(|arm| contains_rumpe_expr(&arm.body))
         }
         HirExpressionKind::Loop(body)
-        | HirExpressionKind::Dum(_, body)
-        | HirExpressionKind::Itera { body, .. } => contains_rumpe_block(body),
+        | HirExpressionKind::While(_, body)
+        | HirExpressionKind::For { body, .. } => contains_rumpe_block(body),
         HirExpressionKind::Handled { body, catch } => {
             contains_rumpe_block(body) || contains_rumpe_block(&catch.body)
         }
         HirExpressionKind::Block(inner) => contains_rumpe_block(inner),
         // Closure bodies can contain statements, though their jumps belong to
         // a different execution scope; this syntactic search counts them too.
-        HirExpressionKind::Clausura(_, _, _, body) => contains_rumpe_expr(body),
+        HirExpressionKind::Closure(_, _, _, body) => contains_rumpe_expr(body),
         _ => false,
     }
 }

@@ -12,7 +12,7 @@ use super::state::{
 };
 use crate::{SemanticParamMode, Type, TypeId};
 use handroll::FxHashSet;
-use radix_hir::{DefId, HirExpression, HirExpressionKind, HirIteraMode};
+use radix_hir::{DefId, HirExpression, HirExpressionKind, HirForMode};
 use radix_intrinsics::lookup_method_for_type_id;
 use radix_lexer::Symbol;
 
@@ -322,7 +322,7 @@ impl BorrowChecker<'_> {
     pub(super) fn note_itera_binder_alias(
         &mut self,
         binding: DefId,
-        mode: HirIteraMode,
+        mode: HirForMode,
         iter: &HirExpression,
         mutable: bool,
     ) {
@@ -358,8 +358,8 @@ impl BorrowChecker<'_> {
     /// `de` binds an index or key. `ex` over a list, set or map binds an
     /// element or value, which must itself alias; any other iterable keeps the
     /// alias, since a scalar binder has no projection to write through.
-    fn itera_element_can_alias(&self, mode: HirIteraMode, iter: &HirExpression) -> bool {
-        if !matches!(mode, HirIteraMode::Ex) {
+    fn itera_element_can_alias(&self, mode: HirForMode, iter: &HirExpression) -> bool {
+        if !matches!(mode, HirForMode::From) {
             return false;
         }
         let Some(ty) = iter.ty else { return true };

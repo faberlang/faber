@@ -1,8 +1,8 @@
 use super::*;
 use handroll::FxHashSet;
 use radix_hir::{
-    HirBlock, HirExpression, HirExpressionKind, HirFunction, HirId, HirItem, HirItemKind,
-    HirIteraMode, HirLocal, HirModule, HirParam, HirParamMode, HirStatement, HirStatementKind,
+    HirBlock, HirExpression, HirExpressionKind, HirForMode, HirFunction, HirId, HirItem,
+    HirItemKind, HirLocal, HirModule, HirParam, HirParamMode, HirStatement, HirStatementKind,
 };
 use radix_lexer::Span;
 use radix_types::TypeId;
@@ -145,14 +145,14 @@ fn binding_kind_classifies_params_locals_and_declarations() {
         default: None,
         span: span(),
     };
-    let loop_expr = expr(HirExpressionKind::Itera {
-        mode: HirIteraMode::Ex,
+    let loop_expr = expr(HirExpressionKind::For {
+        mode: HirForMode::From,
         coordinates: Vec::new(),
         filum: None,
         binding: DefId(12),
         binding_name: loop_name,
         binding_ty: None,
-        iter: Box::new(expr(HirExpressionKind::Vacua)),
+        iter: Box::new(expr(HirExpressionKind::Empty)),
         body: HirBlock::simple(Vec::new(), None, span()),
         mutable: false,
     });

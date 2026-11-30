@@ -98,7 +98,7 @@ impl BodyFacts<'_> {
                 let maximum = constant(&range.maximum).filter(|maximum| *maximum > 0)?;
                 Some((parameter, maximum))
             }
-            HirExpressionKind::Conversio { source, .. }
+            HirExpressionKind::Conversion { source, .. }
             | HirExpressionKind::Widen {
                 operand: source, ..
             } => self.positive_parameter_divisor(source),
@@ -281,14 +281,14 @@ impl BodyFacts<'_> {
             {
                 self.d64_binary_constant(*op, lhs, rhs)
             }
-            HirExpressionKind::Conversio { source, .. } => {
+            HirExpressionKind::Conversion { source, .. } => {
                 if is_d64_type(source.ty, self.env.types) {
                     self.constant_d64(source)
                 } else {
                     crate::passes::const_int_value(source).map(decimal_constant)
                 }
             }
-            HirExpressionKind::Verte { source, .. } => self.constant_d64(source),
+            HirExpressionKind::Ascribe { source, .. } => self.constant_d64(source),
             _ => None,
         }
     }
@@ -722,9 +722,9 @@ impl BodyFacts<'_> {
                 radix_hir::HirLiteral::Int(_) | radix_hir::HirLiteral::BigInt(_),
             ) => true,
             HirExpressionKind::Unary(_, inner)
-            | HirExpressionKind::Conversio { source: inner, .. }
+            | HirExpressionKind::Conversion { source: inner, .. }
             | HirExpressionKind::Widen { operand: inner, .. }
-            | HirExpressionKind::Verte { source: inner, .. } => self.range_only_expression(inner),
+            | HirExpressionKind::Ascribe { source: inner, .. } => self.range_only_expression(inner),
             HirExpressionKind::Binary(_, lhs, rhs) => {
                 self.range_only_expression(lhs) && self.range_only_expression(rhs)
             }

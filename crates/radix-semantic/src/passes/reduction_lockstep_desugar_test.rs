@@ -325,7 +325,7 @@ fn range_and_tensor_lockstep_are_not_desugared_as_tensor_indexing() {
     let range_ty = types.intervallum(elem);
     let range = HirExpression {
         id: HirId(40),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(path(DefId(50), 41, elem)),
             end: Box::new(path(DefId(51), 42, elem)),
             step: None,
@@ -354,13 +354,13 @@ fn range_and_tensor_lockstep_are_not_desugared_as_tensor_indexing() {
         assert!(
             matches!(
                 source.kind,
-                HirExpressionKind::Intervallum {
+                HirExpressionKind::Range {
                     implied_start: true,
                     ..
                 }
             ) || matches!(
                 lockstep[0].source.kind,
-                HirExpressionKind::Intervallum {
+                HirExpressionKind::Range {
                     implied_start: true,
                     ..
                 }

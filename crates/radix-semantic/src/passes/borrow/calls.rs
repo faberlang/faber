@@ -438,7 +438,7 @@ impl BorrowChecker<'_> {
             if matches!(param.mode, SemanticParamMode::Move) {
                 arg_usage.facts.record(ParamUsageFacts::PASSED_EX);
             }
-            if matches!(arg_usage.mode, HirParamMode::De) && mode_requires_mut_or_move {
+            if matches!(arg_usage.mode, HirParamMode::Ref) && mode_requires_mut_or_move {
                 self.error(
                     SemanticErrorKind::ModeMismatch,
                     ISSUE_DE_TO_IN_OR_EX_POSITION,
@@ -583,7 +583,7 @@ impl BorrowChecker<'_> {
             HirExpressionKind::Literal(_)
                 | HirExpressionKind::Array(_)
                 | HirExpressionKind::Struct(..)
-                | HirExpressionKind::Verte { .. }
+                | HirExpressionKind::Ascribe { .. }
                 | HirExpressionKind::Tuple(..)
                 | HirExpressionKind::Binary(..)
                 | HirExpressionKind::Unary(..)
@@ -810,7 +810,7 @@ impl BorrowChecker<'_> {
         self.note_live_unmarked_own_bind(def_id);
         self.note_live_own_arg(def_id);
         if let Some(usage) = self.body.bindings.param_usage_mut(def_id)
-            && !matches!(usage.mode, HirParamMode::De)
+            && !matches!(usage.mode, HirParamMode::Ref)
         {
             usage.facts.record(ParamUsageFacts::MUTATED);
         }

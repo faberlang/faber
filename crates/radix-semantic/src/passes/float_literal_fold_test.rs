@@ -256,7 +256,7 @@ fn a_decimal_slot_is_not_rewritten() {
     // Typecheck stores the decimal sum through an implicit conversion; the
     // literal-only sum inside it is decimal-typed and keeps its two literals.
     let expr = last_init("sit d64 e ← 0.1 + 0.2");
-    let HirExpressionKind::Conversio { source, .. } = &expr.kind else {
+    let HirExpressionKind::Conversion { source, .. } = &expr.kind else {
         panic!("{:?}", expr.kind)
     };
     assert!(is_binary(source), "{:?}", source.kind);

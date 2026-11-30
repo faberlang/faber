@@ -212,7 +212,7 @@ impl KernelWalk<'_, '_> {
         }
         for param in &function.params {
             self.check_type(param.ty, param.span, "parameter");
-            if (matches!(param.mode, radix_hir::HirParamMode::In)
+            if (matches!(param.mode, radix_hir::HirParamMode::Mut)
                 || self.env.types.is_mut_view(param.ty))
                 && let Some(width) = packed_tensor_element_width(param.ty, self.env.types)
             {
@@ -563,11 +563,11 @@ impl HirVisitor for KernelWalk<'_, '_> {
             // formatting): the operation itself is the violation, so the
             // operands walk quiet — re-reporting their text types would be
             // duplicate noise on the same span.
-            HirExpressionKind::Scribe(..) => {
+            HirExpressionKind::Output(..) => {
                 self.effect(expr.span, "scribe", "console");
                 self.walk_quiet(expr);
             }
-            HirExpressionKind::Scriptum(..) => {
+            HirExpressionKind::FormatCall(..) => {
                 self.effect(expr.span, "scriptum", "text_construction");
                 self.walk_quiet(expr);
             }
@@ -576,13 +576,13 @@ impl HirVisitor for KernelWalk<'_, '_> {
                 self.walk_quiet(expr);
             }
             HirExpressionKind::ReadLine(_) => self.effect(expr.span, "read_line", "console"),
-            HirExpressionKind::Ad { .. } => {
+            HirExpressionKind::Route { .. } => {
                 self.effect(expr.span, "ad", "conversation");
                 self.walk_quiet(expr);
             }
             // Async surfaces: the legacy `cede` carrier, a stream yield, and
             // the two await forms.
-            HirExpressionKind::Cede(_) => self.asynchronous(expr.span, "cede"),
+            HirExpressionKind::LegacySuspend(_) => self.asynchronous(expr.span, "cede"),
             HirExpressionKind::Yield(_) => self.asynchronous(expr.span, "yield"),
             HirExpressionKind::ReturnAwait(_) | HirExpressionKind::Await(_) => {
                 self.asynchronous(expr.span, "promise_result");
@@ -603,7 +603,7 @@ impl HirVisitor for KernelWalk<'_, '_> {
             // text), so the payload walks quiet.
             HirExpressionKind::Throw(_)
             | HirExpressionKind::Panic(_)
-            | HirExpressionKind::Adfirma(..) => self.walk_quiet(expr),
+            | HirExpressionKind::Assert(..) => self.walk_quiet(expr),
             HirExpressionKind::Call(callee, _, args, _) => {
                 self.check_call(expr, callee);
                 self.walk_call_parts(callee, args);
@@ -618,20 +618,20 @@ impl HirVisitor for KernelWalk<'_, '_> {
             // Other expression kinds are not given a blanket `check_value` call here;
             // parameter, return, and local types are checked at their own sites.
             HirExpressionKind::Array(_)
-            | HirExpressionKind::Verte { .. }
-            | HirExpressionKind::Conversio { .. } => {
+            | HirExpressionKind::Ascribe { .. }
+            | HirExpressionKind::Conversion { .. } => {
                 self.check_value(expr);
                 walk_expr(self, expr);
             }
             HirExpressionKind::Path(def_id) if self.env.facts.module_consts.contains(def_id) => {
                 self.check_value(expr);
             }
-            HirExpressionKind::Itera { iter, .. } if radix_hir::is_unbounded_intervallum(iter) => {
+            HirExpressionKind::For { iter, .. } if radix_hir::is_unbounded_intervallum(iter) => {
                 self.sink.report(ISSUE_UNBOUNDED_LOOP, expr.span, &[]);
                 self.walk_quiet(expr);
             }
             HirExpressionKind::Assign(target, _)
-            | HirExpressionKind::ConversioAssign { target, .. } => {
+            | HirExpressionKind::ConversionAssign { target, .. } => {
                 if let Some(width) = packed_tensor_write_target_width(target, self.env.types) {
                     self.sink.report(
                         ISSUE_PACKED_TENSOR_WRITE,

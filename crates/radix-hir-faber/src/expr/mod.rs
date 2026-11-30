@@ -127,7 +127,7 @@ impl super::FaberCodegen<'_> {
     ) {
         // An implicit store conversion is the checker's, not the author's:
         // retaining it would expose a conversion absent from the source.
-        if let HirExpressionKind::Conversio {
+        if let HirExpressionKind::Conversion {
             implicit: Some(_),
             source,
             ..
@@ -209,11 +209,11 @@ impl super::FaberCodegen<'_> {
                 })
         };
         match &expr.kind {
-            HirExpressionKind::MethodCall(..) | HirExpressionKind::Vacua => {
+            HirExpressionKind::MethodCall(..) | HirExpressionKind::Empty => {
                 writer.write("_ {}");
                 true
             }
-            HirExpressionKind::Literal(HirLiteral::JsonValor(_)) => {
+            HirExpressionKind::Literal(HirLiteral::JsonValue(_)) => {
                 writer.write("_ ");
                 false
             }
@@ -228,7 +228,7 @@ impl super::FaberCodegen<'_> {
             // `array ↦ set` conversion: print the authored bracket form —
             // `_ [ … ]` when the hole's type form sits under this node id,
             // the bare `[ … ]` otherwise — never the conversion spelling.
-            HirExpressionKind::Conversio { source, .. } => {
+            HirExpressionKind::Conversion { source, .. } => {
                 if has_ascription_site() {
                     writer.write("_ ");
                 }
@@ -250,7 +250,7 @@ impl super::FaberCodegen<'_> {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.write_path_expr(*def_id, env, writer),
             HirExpressionKind::Literal(lit) => self.write_literal_expr(expr, lit, env, writer),
-            HirExpressionKind::Insere(path) => self.write_insere(*path, env.surface, writer),
+            HirExpressionKind::Embed(path) => self.write_insere(*path, env.surface, writer),
             // Handled before the match (transparent); kept total.
             HirExpressionKind::Widen { operand, .. } => {
                 self.write_expr_prec_env(operand, parent_prec, env, writer);
@@ -313,7 +313,7 @@ impl super::FaberCodegen<'_> {
                 self.write_twin_call(&receiver, canonical, argument.as_ref(), env, writer);
             }
             HirExpressionKind::Block(block) => self.write_block_expr(block, env, writer),
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 cond,
                 then_block,
                 then_catch,
@@ -336,20 +336,20 @@ impl super::FaberCodegen<'_> {
             HirExpressionKind::CallDefault { body, default, .. } => {
                 self.write_call_default_expr(body, default, env, writer);
             }
-            HirExpressionKind::Discerne {
+            HirExpressionKind::Match {
                 scrutinees,
                 arms,
                 exhaustive,
             } => self.write_discerne_expr(expr.id, scrutinees, arms, *exhaustive, env, writer),
             HirExpressionKind::Loop(block) => self.write_loop_expr(block, env, writer),
-            HirExpressionKind::Dum(cond, block) => self.write_dum_expr(cond, block, env, writer),
-            HirExpressionKind::Itera { .. } => self.write_itera_expr(expr, env, writer),
-            HirExpressionKind::IteraLockstep { .. } => {
+            HirExpressionKind::While(cond, block) => self.write_dum_expr(cond, block, env, writer),
+            HirExpressionKind::For { .. } => self.write_itera_expr(expr, env, writer),
+            HirExpressionKind::ForLockstep { .. } => {
                 self.write_itera_lockstep_expr(expr, env, writer);
             }
-            HirExpressionKind::IteraCampi { .. } => self.write_itera_campi_expr(expr, env, writer),
-            HirExpressionKind::IteraRange { .. } => self.write_itera_range_expr(expr, env, writer),
-            HirExpressionKind::Intervallum { .. } => self.write_intervallum_expr(expr, env, writer),
+            HirExpressionKind::ForFields { .. } => self.write_itera_campi_expr(expr, env, writer),
+            HirExpressionKind::ForRange { .. } => self.write_itera_range_expr(expr, env, writer),
+            HirExpressionKind::Range { .. } => self.write_intervallum_expr(expr, env, writer),
             HirExpressionKind::Marked {
                 marker,
                 expr: inner,
@@ -362,7 +362,7 @@ impl super::FaberCodegen<'_> {
                 writer.write(" ← ");
                 self.write_expr_prec_env(rhs, 1, env, writer);
             }
-            HirExpressionKind::ConversioAssign {
+            HirExpressionKind::ConversionAssign {
                 target,
                 source,
                 recovery,
@@ -376,7 +376,7 @@ impl super::FaberCodegen<'_> {
                 writer,
             ),
             HirExpressionKind::Array(elements) => self.write_array_expr(elements, env, writer),
-            HirExpressionKind::Vacua => writer.write(
+            HirExpressionKind::Empty => writer.write(
                 env.surface
                     .contextual_keyword(radix_lexer::KeywordId::Vacua),
             ),
@@ -386,13 +386,13 @@ impl super::FaberCodegen<'_> {
             HirExpressionKind::Tuple(items, type_args) => {
                 self.write_tuple_expr(expr, items, type_args.as_deref(), env, writer);
             }
-            HirExpressionKind::Scribe(kind, args) => {
+            HirExpressionKind::Output(kind, args) => {
                 self.write_output_expr(*kind, args, env, writer);
             }
-            HirExpressionKind::Scriptum(template, args) => {
+            HirExpressionKind::FormatCall(template, args) => {
                 self.write_scriptum_expr(expr.id, *template, args, env, writer);
             }
-            HirExpressionKind::Adfirma(cond, message) => {
+            HirExpressionKind::Assert(cond, message) => {
                 self.write_adfirma_expr(cond, message.as_deref(), env, writer);
             }
             HirExpressionKind::Panic(value) => {
@@ -405,7 +405,7 @@ impl super::FaberCodegen<'_> {
                 writer.write(" ");
                 self.write_expr_env(value, env, writer);
             }
-            HirExpressionKind::Clausura(params, ret, err, body) => self.write_clausura_expr(
+            HirExpressionKind::Closure(params, ret, err, body) => self.write_clausura_expr(
                 ClausuraSpec {
                     expr,
                     params,
@@ -416,7 +416,7 @@ impl super::FaberCodegen<'_> {
                 env,
                 writer,
             ),
-            HirExpressionKind::Cede(_) => self.write_legacy_cede_error(writer),
+            HirExpressionKind::LegacySuspend(_) => self.write_legacy_cede_error(writer),
             HirExpressionKind::Yield(inner) => {
                 writer.write(env.surface.keyword(TokenKind::Cede));
                 writer.write(" ");
@@ -443,14 +443,14 @@ impl super::FaberCodegen<'_> {
                 writer.write(" ");
                 self.write_expr_env(inner, env, writer);
             }
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 source,
                 target,
                 entries: None,
             } if self.is_typed_zero_register(expr.id, source, *target) => {
                 self.write_typed_zero(expr.id, *target, env, writer);
             }
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 source,
                 target,
                 entries,
@@ -464,7 +464,7 @@ impl super::FaberCodegen<'_> {
                 env,
                 writer,
             ),
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 source,
                 target,
                 params,
@@ -494,7 +494,7 @@ impl super::FaberCodegen<'_> {
                 writer.write("*");
                 self.write_expr_prec_env(inner, 12, env, writer);
             }
-            HirExpressionKind::Ad { route, opener } => {
+            HirExpressionKind::Route { route, opener } => {
                 self.write_ad_expr(*route, opener.as_deref(), env, writer);
             }
             HirExpressionKind::TypeCheck {
@@ -513,7 +513,7 @@ impl super::FaberCodegen<'_> {
                 writer,
             ),
             // Keep the compile-time evaluation marker, not just its body expression.
-            HirExpressionKind::Praefixum(inner) => {
+            HirExpressionKind::Comptime(inner) => {
                 writer.write(env.surface.keyword(TokenKind::Praefixum));
                 writer.write(" ");
                 self.write_expr_env(inner, env, writer);

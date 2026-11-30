@@ -76,7 +76,7 @@ impl super::FaberCodegen<'_> {
             {
                 10
             }
-            HirExpressionKind::Assign(_, _) | HirExpressionKind::ConversioAssign { .. } => 1,
+            HirExpressionKind::Assign(_, _) | HirExpressionKind::ConversionAssign { .. } => 1,
             // `⇇` sits between assignment and the ternary level: the target
             // and value are complete ternaries (parser locks it just above
             // assignment), so it shares the Si/Conversio level.
@@ -85,8 +85,8 @@ impl super::FaberCodegen<'_> {
             // an open tail (the source): a following operator or postfix
             // member would be absorbed into that tail. Parenthesize them as an
             // operand of anything tighter than the ternary level.
-            HirExpressionKind::Si { .. }
-            | HirExpressionKind::Conversio { .. }
+            HirExpressionKind::If { .. }
+            | HirExpressionKind::Conversion { .. }
             | HirExpressionKind::CallDefault { .. }
             | HirExpressionKind::CopyInto { .. }
             | HirExpressionKind::Scan { .. }
@@ -127,7 +127,7 @@ impl super::FaberCodegen<'_> {
             // while postfix chains stay parenthesized. 13 keeps every postfix
             // *owner* (method/field/index/call receiver, parent_prec 13)
             // parenthesizing both while leaving them tight against binary forms.
-            HirExpressionKind::CarriedReduce { .. } | HirExpressionKind::Verte { .. } => 13,
+            HirExpressionKind::CarriedReduce { .. } | HirExpressionKind::Ascribe { .. } => 13,
             // Postfix (call/method/field/index/optional/nonnull/readline)
             // and residual forms share precedence 14.
             _ => 14,

@@ -470,7 +470,7 @@ struct ReturnCollector {
 impl HirVisitor for ReturnCollector {
     /// Retain returns nested in ordinary control flow instead of inspecting only the outer block.
     fn visit_stmt(&mut self, statement: &HirStatement) {
-        if let HirStatementKind::Redde(Some(value)) = &statement.kind {
+        if let HirStatementKind::Return(Some(value)) = &statement.kind {
             self.roots.push(root_def_id(value));
         }
         walk_stmt(self, statement);
@@ -478,7 +478,7 @@ impl HirVisitor for ReturnCollector {
 
     /// Closure returns belong to another function boundary and must not affect this summary.
     fn visit_expr(&mut self, expression: &HirExpression) {
-        if matches!(expression.kind, HirExpressionKind::Clausura(..)) {
+        if matches!(expression.kind, HirExpressionKind::Closure(..)) {
             return;
         }
         walk_expr(self, expression);
@@ -716,7 +716,7 @@ fn is_tensor_view_expr(
             is_tensor_view_expr(left, types, interner, aliases)
                 || is_tensor_view_expr(right, types, interner, aliases)
         }
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             then_block,
             else_block,
             ..
@@ -740,7 +740,8 @@ fn is_tensor_view_expr(
                 .is_some_and(|expr| is_tensor_view_expr(expr, types, interner, aliases))
                 || is_tensor_view_expr(default, types, interner, aliases)
         }
-        HirExpressionKind::Verte { source, .. } | HirExpressionKind::Conversio { source, .. }
+        HirExpressionKind::Ascribe { source, .. }
+        | HirExpressionKind::Conversion { source, .. }
             if has_tensor_value_type(expression, types) =>
         {
             is_tensor_view_expr(source, types, interner, aliases)
@@ -788,7 +789,7 @@ fn tensor_view_roots(
             roots.extend(tensor_view_roots(right, types, interner, aliases));
             roots
         }
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             then_block,
             else_block,
             ..
@@ -812,7 +813,8 @@ fn tensor_view_roots(
             roots.extend(tensor_view_roots(default, types, interner, aliases));
             roots
         }
-        HirExpressionKind::Verte { source, .. } | HirExpressionKind::Conversio { source, .. } => {
+        HirExpressionKind::Ascribe { source, .. }
+        | HirExpressionKind::Conversion { source, .. } => {
             tensor_view_roots(source, types, interner, aliases)
         }
         _ => FxHashSet::default(),
@@ -843,7 +845,7 @@ enum ComponentBody<'a> {
 /// Separate deferred/lane bodies from operands evaluated at the enclosing definition site.
 fn separate_component(kind: &HirExpressionKind) -> Option<SeparateComponent<'_>> {
     match kind {
-        HirExpressionKind::Clausura(_, _, _, body) | HirExpressionKind::Praefixum(body) => {
+        HirExpressionKind::Closure(_, _, _, body) | HirExpressionKind::Comptime(body) => {
             Some(SeparateComponent {
                 operands: Vec::new(),
                 body: ComponentBody::Expr(body),
@@ -1158,9 +1160,9 @@ impl HirVisitor for EventCollector<'_> {
         // later use and passes even though the iteration still reads through
         // the view. The header is the first node carrying the loop's HIR id.
         let header_uses: Vec<DefId> = match &expression.kind {
-            HirExpressionKind::Itera { iter, .. } => root_def_id(iter).into_iter().collect(),
-            HirExpressionKind::IteraLockstep { sources, .. }
-            | HirExpressionKind::IteraRange {
+            HirExpressionKind::For { iter, .. } => root_def_id(iter).into_iter().collect(),
+            HirExpressionKind::ForLockstep { sources, .. }
+            | HirExpressionKind::ForRange {
                 ranges: sources, ..
             } => sources.iter().filter_map(root_def_id).collect(),
             _ => Vec::new(),

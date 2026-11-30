@@ -402,7 +402,7 @@ impl FunctionBuilder<'_> {
         receiver: &HirExpression,
         callback: &HirExpression,
     ) -> Option<ReceiverHoist> {
-        if matches!(callback.kind, HirExpressionKind::Clausura(..)) || receiver.is_effect_free_operand() {
+        if matches!(callback.kind, HirExpressionKind::Closure(..)) || receiver.is_effect_free_operand() {
             return Some(ReceiverHoist::InPlace);
         }
         let ty = self.expr_ty(receiver)?;
@@ -675,7 +675,7 @@ impl FunctionBuilder<'_> {
                 && entry
                     .params
                     .contains(&radix_intrinsics::IntrinsicParamKind::StringOrReplacer)
-                && matches!(args[1].expr.kind, HirExpressionKind::Clausura(..))
+                && matches!(args[1].expr.kind, HirExpressionKind::Closure(..))
             {
                 return self.lower_regex_replace_closure(receiver, &args[0].expr, &args[1].expr, expr);
             }
@@ -1381,7 +1381,7 @@ impl FunctionBuilder<'_> {
         let method_name = method_name
             .strip_prefix("__faber_glyph_round:")
             .unwrap_or(method_name);
-        if matches!(receiver.kind, HirExpressionKind::Vacua) && method_name == "crea" && args.len() == 2 {
+        if matches!(receiver.kind, HirExpressionKind::Empty) && method_name == "crea" && args.len() == 2 {
             return Some(MirCollectionOp::TensorCreate);
         }
         let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
@@ -1539,12 +1539,12 @@ fn append_runtime_shape_argument(arguments: &mut Vec<MirOperand>, operand: MirOp
 }
 
 /// Preserve the HIR diagnostic category as MIR data, without selecting an output stream here.
-fn mir_diagnostic_kind(kind: HirScribeKind) -> MirDiagnosticKind {
+fn mir_diagnostic_kind(kind: HirOutputKind) -> MirDiagnosticKind {
     match kind {
-        HirScribeKind::Nota => MirDiagnosticKind::Nota,
-        HirScribeKind::Vide => MirDiagnosticKind::Vide,
-        HirScribeKind::Mone => MirDiagnosticKind::Mone,
-        HirScribeKind::Scribe => MirDiagnosticKind::Scribe,
+        HirOutputKind::Print => MirDiagnosticKind::Nota,
+        HirOutputKind::Debug => MirDiagnosticKind::Vide,
+        HirOutputKind::Warn => MirDiagnosticKind::Mone,
+        HirOutputKind::Write => MirDiagnosticKind::Scribe,
     }
 }
 

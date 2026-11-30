@@ -25,7 +25,7 @@ use radix_module::hir::visit::{
     walk_function_mut, walk_local_mut, walk_pattern_mut,
 };
 use radix_module::hir::{
-    HirCape, HirConversioTarget, HirExpression, HirExpressionKind, HirFunction, HirItemKind,
+    HirCatch, HirConversionTarget, HirExpression, HirExpressionKind, HirFunction, HirItemKind,
     HirLiteral, HirLocal, HirParam, HirPattern,
 };
 use radix_module::lexer::Interner;
@@ -618,7 +618,7 @@ impl RehomeAirVisitor<'_> {
             HirLiteral::FloatText { text, .. }
             | HirLiteral::String(text)
             | HirLiteral::Ascii(text)
-            | HirLiteral::Octeti(text) => {
+            | HirLiteral::Bytes(text) => {
                 *text = self.sym(*text);
             }
             HirLiteral::Regex(pat, flags) => {
@@ -660,7 +660,7 @@ impl HirVisitorMut for RehomeAirVisitor<'_> {
         walk_local_mut(self, local);
     }
 
-    fn visit_cape_mut(&mut self, cape: &mut HirCape) {
+    fn visit_cape_mut(&mut self, cape: &mut HirCatch) {
         cape.binding_def_id = self.alloc_local_def(cape.binding_def_id);
         cape.binding_name = self.sym(cape.binding_name);
         cape.binding_ty = cape.binding_ty.map(|ty| self.ty(ty));
@@ -744,18 +744,18 @@ impl HirVisitorMut for RehomeAirVisitor<'_> {
                     *ty = self.ty(*ty);
                 }
             }
-            HirExpressionKind::Clausura(params, ret_ty, err_ty, _) => {
+            HirExpressionKind::Closure(params, ret_ty, err_ty, _) => {
                 for param in params {
                     self.remap_param(param);
                 }
                 *ret_ty = ret_ty.map(|ty| self.ty(ty));
                 *err_ty = err_ty.map(|ty| self.ty(ty));
             }
-            HirExpressionKind::Verte { target, .. } => {
+            HirExpressionKind::Ascribe { target, .. } => {
                 *target = self.ty(*target);
             }
-            HirExpressionKind::Conversio {
-                target: HirConversioTarget::Type(ty),
+            HirExpressionKind::Conversion {
+                target: HirConversionTarget::Type(ty),
                 params,
                 ..
             } => {
@@ -771,7 +771,7 @@ impl HirVisitorMut for RehomeAirVisitor<'_> {
             HirExpressionKind::TypeCheck { ty, .. } => {
                 *ty = self.ty(*ty);
             }
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 coordinates,
                 binding,
                 binding_name,
@@ -786,7 +786,7 @@ impl HirVisitorMut for RehomeAirVisitor<'_> {
                 *binding_name = self.sym(*binding_name);
                 *binding_ty = binding_ty.map(|ty| self.ty(ty));
             }
-            HirExpressionKind::IteraLockstep {
+            HirExpressionKind::ForLockstep {
                 coordinates,
                 bindings,
                 ..
@@ -800,7 +800,7 @@ impl HirVisitorMut for RehomeAirVisitor<'_> {
                     *sym = self.sym(*sym);
                 }
             }
-            HirExpressionKind::IteraRange { bindings, .. } => {
+            HirExpressionKind::ForRange { bindings, .. } => {
                 for (def_id, sym) in bindings {
                     *def_id = self.alloc_local_def(*def_id);
                     *sym = self.sym(*sym);

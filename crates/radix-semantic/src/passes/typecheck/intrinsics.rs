@@ -991,7 +991,7 @@ pub(super) fn check_intrinsic_method_call(
     if entry.params.contains(&IntrinsicParamKind::StringOrReplacer)
         && args
             .get(1)
-            .is_some_and(|arg| matches!(arg.expr.kind, HirExpressionKind::Clausura(..)))
+            .is_some_and(|arg| matches!(arg.expr.kind, HirExpressionKind::Closure(..)))
     {
         return Some(check_regex_replace_closure(checker, args, span));
     }

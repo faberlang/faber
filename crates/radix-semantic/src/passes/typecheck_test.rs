@@ -419,7 +419,7 @@ fn object_field_without_value_uses_structured_issue_arg() {
             statements: Vec::new(),
             expr: Some(Box::new(HirExpression {
                 id: radix_hir::HirId(10),
-                kind: HirExpressionKind::Verte {
+                kind: HirExpressionKind::Ascribe {
                     source: Box::new(HirExpression {
                         id: radix_hir::HirId(11),
                         kind: HirExpressionKind::Tuple(Vec::new(), None),
@@ -499,7 +499,7 @@ fn struct_computed_key_uses_structured_issue_arg() {
             statements: Vec::new(),
             expr: Some(Box::new(HirExpression {
                 id: radix_hir::HirId(10),
-                kind: HirExpressionKind::Verte {
+                kind: HirExpressionKind::Ascribe {
                     source: Box::new(HirExpression {
                         id: radix_hir::HirId(11),
                         kind: HirExpressionKind::Tuple(Vec::new(), None),

@@ -4,6 +4,45 @@
 use super::HirBinOp;
 
 #[test]
+fn annotation_queries_use_canonical_typed_keys() {
+    use super::{HirAnnotation, HirAnnotationField, HirAnnotationValue};
+    use radix_lexer::{Interner, Span};
+    use radix_syntax::{AnnotationFamily, AnnotationFieldKey, KernelTier};
+
+    let mut interner = Interner::new();
+    let span = Span::default();
+    let route_family = interner.intern(AnnotationFamily::Route.canonical_name());
+    let route_key = interner.intern(AnnotationFieldKey::Route.canonical_name());
+    let route = interner.intern("/example");
+    let annotation = HirAnnotation::with_fields(
+        route_family,
+        vec![HirAnnotationField {
+            name: route_key,
+            value: HirAnnotationValue::String(route),
+            span,
+        }],
+        span,
+    );
+    assert_eq!(annotation.ad_route(&interner), Some(route));
+    assert_eq!(annotation.kernel_tier(&interner), KernelTier::Default);
+
+    let kernel = interner.intern(AnnotationFamily::Kernel.canonical_name());
+    let tier = interner.intern(AnnotationFieldKey::Tier.canonical_name());
+    let relaxed = interner.intern(radix_lexer::KeywordId::Laxus.canonical_key());
+    let annotation = HirAnnotation::with_fields(
+        kernel,
+        vec![HirAnnotationField {
+            name: tier,
+            value: HirAnnotationValue::Symbol(relaxed),
+            span,
+        }],
+        span,
+    );
+    assert_eq!(annotation.kernel_tier(&interner), KernelTier::Relaxed);
+    assert_eq!(annotation.ad_route(&interner), None);
+}
+
+#[test]
 fn glyph_products_classify_consistently() {
     for op in [
         HirBinOp::Dot,
@@ -59,7 +98,7 @@ fn glyph_spellings_match_the_pinned_codepoints() {
 #[test]
 fn walking_an_implicit_store_reaches_its_source() {
     use super::{
-        HirConversioTarget, HirExpression, HirExpressionKind, HirId, HirLiteral, HirStoreKind,
+        HirConversionTarget, HirExpression, HirExpressionKind, HirId, HirLiteral, HirStoreKind,
         HirStoreSite,
     };
     use crate::visit::{HirVisitor, walk_expr};
@@ -84,9 +123,9 @@ fn walking_an_implicit_store_reaches_its_source() {
     };
     let store = HirExpression {
         id: HirId(2),
-        kind: HirExpressionKind::Conversio {
+        kind: HirExpressionKind::Conversion {
             source: Box::new(source),
-            target: HirConversioTarget::Type(TypeId(1)),
+            target: HirConversionTarget::Type(TypeId(1)),
             params: Vec::new(),
             recovery: None,
             route: None,
@@ -270,8 +309,8 @@ fn reduced_coordinates_are_those_not_kept_as_plain_keys() {
 #[test]
 fn shaped_conversion_carriers_preserve_operands_and_tails() {
     use super::{
-        HirExpression, HirExpressionKind, HirId, HirLiteral, HirShapedConversio,
-        HirShapedConversioAssign,
+        HirExpression, HirExpressionKind, HirId, HirLiteral, HirShapedConversion,
+        HirShapedConversionAssign,
     };
     use radix_lexer::{Span, Symbol};
     use radix_types::TypeId;
@@ -284,7 +323,7 @@ fn shaped_conversion_carriers_preserve_operands_and_tails() {
             span: Span::new(id, id + 1),
         })
     };
-    let conversion = HirShapedConversio {
+    let conversion = HirShapedConversion {
         source: expr(1),
         target_element: TypeId(2),
         params: vec![Symbol(3)],
@@ -297,7 +336,7 @@ fn shaped_conversion_carriers_preserve_operands_and_tails() {
     assert_eq!(conversion.recovery.unwrap().id, HirId(4));
     assert_eq!(conversion.span, Span::new(1, 5));
 
-    let assignment = HirShapedConversioAssign {
+    let assignment = HirShapedConversionAssign {
         target: expr(5),
         source: expr(6),
         params: vec![],

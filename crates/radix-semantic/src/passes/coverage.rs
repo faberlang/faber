@@ -25,7 +25,7 @@
 
 use crate::{Primitive, Type, TypeId, TypeTable};
 use handroll::FxHashMap;
-use radix_hir::{DefId, HirCasuArm, HirExpression, HirLiteral, HirPattern};
+use radix_hir::{DefId, HirExpression, HirLiteral, HirMatchArm, HirPattern};
 
 /// One whole alternative of a closed column, identified in the input definition/type arenas.
 /// Variant payloads are not represented: only catchall payload patterns are admitted.
@@ -112,7 +112,7 @@ enum Head {
 /// can panic for invalid handles; alias/reference/applied wrapper chains must terminate.
 pub(crate) fn coverage(
     scrutinees: &[HirExpression],
-    arms: &[HirCasuArm],
+    arms: &[HirMatchArm],
     types: &TypeTable,
     enum_variants: &FxHashMap<DefId, Vec<DefId>>,
 ) -> Coverage {

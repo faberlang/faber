@@ -2,7 +2,7 @@
 //! destination.
 
 use super::{
-    FunctionBuilder, HirBlock, HirCape, HirExpression, HirExpressionLoweringVisitor, HirVisitor, LocalBinding,
+    FunctionBuilder, HirBlock, HirCatch, HirExpression, HirExpressionLoweringVisitor, HirVisitor, LocalBinding,
     MirError, MirLocalDecl, MirPlace, MirTerminatorKind, MirType, Span,
 };
 
@@ -15,7 +15,7 @@ impl FunctionBuilder<'_> {
         &mut self,
         cond: &HirExpression,
         then_block: &HirBlock,
-        then_catch: Option<&HirCape>,
+        then_catch: Option<&HirCatch>,
         else_block: Option<&HirBlock>,
         span: Span,
     ) {
@@ -73,7 +73,7 @@ impl FunctionBuilder<'_> {
         &mut self,
         cond: &HirExpression,
         then_block: &HirBlock,
-        catch: &HirCape,
+        catch: &HirCatch,
         else_block: Option<&HirBlock>,
         span: Span,
     ) {

@@ -927,7 +927,7 @@ fn find_block_local_init(block: &radix_hir::HirBlock, def_id: DefId) -> Option<&
 fn strip_store_wrappers(mut value: &HirExpression) -> &HirExpression {
     loop {
         match &value.kind {
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 implicit: Some(_),
                 source,
                 ..
@@ -940,7 +940,7 @@ fn strip_store_wrappers(mut value: &HirExpression) -> &HirExpression {
 
 /// Peel consecutive conversion nodes from an axis-sugar numerator.
 fn strip_conversion_wrappers(mut expr: &HirExpression) -> &HirExpression {
-    while let HirExpressionKind::Conversio { source, .. } = &expr.kind {
+    while let HirExpressionKind::Conversion { source, .. } = &expr.kind {
         expr = source;
     }
     expr

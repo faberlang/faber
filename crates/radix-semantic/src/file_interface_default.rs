@@ -181,7 +181,7 @@ fn rewrite_default(
     }
     match &mut expression.kind {
         HirExpressionKind::Literal(literal) => rewrite_literal(literal, text)?,
-        HirExpressionKind::Vacua => {}
+        HirExpressionKind::Empty => {}
         HirExpressionKind::Unary(_, inner) => rewrite_default(inner, ty, text)?,
         HirExpressionKind::Binary(_, left, right) => {
             rewrite_default(left, ty, text)?;
@@ -210,13 +210,13 @@ fn rewrite_default(
                 }
             }
         }
-        HirExpressionKind::Scriptum(template, items) => {
+        HirExpressionKind::FormatCall(template, items) => {
             text(template)?;
             for item in items {
                 rewrite_default(item, ty, text)?;
             }
         }
-        HirExpressionKind::Verte {
+        HirExpressionKind::Ascribe {
             source,
             target,
             entries,
@@ -251,7 +251,7 @@ fn rewrite_literal(
     text: &mut impl FnMut(&mut Symbol) -> FileInterfaceResult<()>,
 ) -> FileInterfaceResult<()> {
     match literal {
-        HirLiteral::String(value) | HirLiteral::Ascii(value) | HirLiteral::Octeti(value) => {
+        HirLiteral::String(value) | HirLiteral::Ascii(value) | HirLiteral::Bytes(value) => {
             text(value)?;
         }
         HirLiteral::FloatText { text: value, .. } => text(value)?,
@@ -266,7 +266,7 @@ fn rewrite_literal(
         | HirLiteral::Infinity
         | HirLiteral::NaN
         | HirLiteral::Float(_)
-        | HirLiteral::JsonValor(_)
+        | HirLiteral::JsonValue(_)
         | HirLiteral::Bool(_)
         | HirLiteral::Nil => {}
     }

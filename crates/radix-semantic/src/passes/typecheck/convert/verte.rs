@@ -60,7 +60,7 @@ impl TypeChecker<'_> {
                 || self.source_is_variant_constructor(source)
                 || matches!(
                     &source.kind,
-                    HirExpressionKind::Verte {
+                    HirExpressionKind::Ascribe {
                         entries: Some(_),
                         ..
                     }
@@ -74,7 +74,7 @@ impl TypeChecker<'_> {
         let json_entries_for_genus = entries.is_none()
             && matches!(
                 &source.kind,
-                HirExpressionKind::Literal(HirLiteral::JsonValor(radix_syntax::JsonValue::Object(
+                HirExpressionKind::Literal(HirLiteral::JsonValue(radix_syntax::JsonValue::Object(
                     _
                 )))
             )
@@ -114,7 +114,7 @@ impl TypeChecker<'_> {
         // and per-entry value checks apply to both spellings.
         let json_literal_source = matches!(
             &source.kind,
-            HirExpressionKind::Literal(HirLiteral::JsonValor(_))
+            HirExpressionKind::Literal(HirLiteral::JsonValue(_))
         ) && matches!(
             self.types.get(effective_target),
             Type::Map(..) | Type::Ledger(..)
@@ -128,7 +128,7 @@ impl TypeChecker<'_> {
         // construction above still receive their more specific expectations.
         let json_object_source = matches!(
             &source.kind,
-            HirExpressionKind::Literal(HirLiteral::JsonValor(radix_syntax::JsonValue::Object(_)))
+            HirExpressionKind::Literal(HirLiteral::JsonValue(radix_syntax::JsonValue::Object(_)))
         );
         let source_expected = (constructor_source
             || (empty_list_source && list_target)

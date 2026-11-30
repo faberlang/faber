@@ -213,7 +213,7 @@ impl super::FaberCodegen<'_> {
             }
         }
         writer.write(&self.symbol_to_string(constant.name));
-        if let HirExpressionKind::ConversioAssign {
+        if let HirExpressionKind::ConversionAssign {
             source,
             recovery,
             params,
@@ -538,9 +538,9 @@ impl super::FaberCodegen<'_> {
             };
             writer.write(" ");
             writer.write(surface.keyword(match kind {
-                HirFunctionModifierKind::Errata => TokenKind::Errata,
-                HirFunctionModifierKind::Optiones => TokenKind::Optiones,
-                HirFunctionModifierKind::Exitus => TokenKind::Exitus,
+                HirFunctionModifierKind::Errors => TokenKind::Errata,
+                HirFunctionModifierKind::Options => TokenKind::Optiones,
+                HirFunctionModifierKind::Exit => TokenKind::Exitus,
             }));
             writer.write(" ");
             writer.write(&self.symbol_to_string(local.name));
@@ -826,40 +826,40 @@ impl super::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         match modifier {
-            HirTestModifier::Erratur => {
+            HirTestModifier::ExpectedFailure => {
                 writer.write(surface.keyword(TokenKind::Erratur));
             }
-            HirTestModifier::Omitte(reason) => {
+            HirTestModifier::Skip(reason) => {
                 self.write_quoted_test_token(TokenKind::Omitte, *reason, surface, writer);
             }
-            HirTestModifier::Futurum(reason) => {
+            HirTestModifier::Future(reason) => {
                 self.write_quoted_test_token(TokenKind::Futurum, *reason, surface, writer);
             }
-            HirTestModifier::Solum => {
+            HirTestModifier::Only => {
                 writer.write(surface.keyword(TokenKind::Solum));
             }
             HirTestModifier::Tag(tag) => {
                 self.write_quoted_test_token(TokenKind::Tag, *tag, surface, writer);
             }
-            HirTestModifier::Temporis(n) => {
+            HirTestModifier::Timeout(n) => {
                 writer.write(surface.keyword(TokenKind::Temporis));
                 writer.write(" ");
                 writer.write(&n.to_string());
             }
-            HirTestModifier::Metior => {
+            HirTestModifier::Measure => {
                 writer.write(surface.keyword(TokenKind::Metior));
             }
-            HirTestModifier::Repete(n) => {
+            HirTestModifier::Repeat(n) => {
                 writer.write(surface.keyword(TokenKind::Repete));
                 writer.write(" ");
                 writer.write(&n.to_string());
             }
-            HirTestModifier::Fragilis(n) => {
+            HirTestModifier::Flaky(n) => {
                 writer.write(surface.keyword(TokenKind::Fragilis));
                 writer.write(" ");
                 writer.write(&n.to_string());
             }
-            HirTestModifier::SolumIn(env) => {
+            HirTestModifier::OnlyIn(env) => {
                 self.write_quoted_test_token(TokenKind::SolumIn, *env, surface, writer);
             }
         }
@@ -949,10 +949,10 @@ impl super::FaberCodegen<'_> {
                 {
                     writer.write(" = ");
                     match value {
-                        radix_hir::HirOrdoValue::Integer(int) => {
+                        radix_hir::HirEnumValuePresentation::Integer(int) => {
                             writer.write(&int.to_string());
                         }
-                        radix_hir::HirOrdoValue::String(text) => {
+                        radix_hir::HirEnumValuePresentation::String(text) => {
                             self.write_text_literal(*text, writer);
                         }
                     }
@@ -1065,7 +1065,7 @@ impl super::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         match availability {
-            HirAvailability::Nondum { target, reason } => {
+            HirAvailability::NotYet { target, reason } => {
                 writer.write("@ ");
                 // Surface-projected spelling: the availability family is a
                 // contextual keyword (`unstable` under `en`, `nondum` under
@@ -1117,9 +1117,9 @@ impl super::FaberCodegen<'_> {
         let type_carries_mode = matches!(self.types.get(param.ty), radix_types::Type::Ref(..));
         if !type_carries_mode {
             let marker = match param.mode {
-                radix_hir::HirParamMode::De => Some(TokenKind::De),
-                radix_hir::HirParamMode::In => Some(TokenKind::In),
-                radix_hir::HirParamMode::Ex => Some(TokenKind::Own),
+                radix_hir::HirParamMode::Ref => Some(TokenKind::De),
+                radix_hir::HirParamMode::Mut => Some(TokenKind::In),
+                radix_hir::HirParamMode::From => Some(TokenKind::Own),
                 radix_hir::HirParamMode::Axis => Some(TokenKind::Axis),
                 radix_hir::HirParamMode::Owned => None,
             };
@@ -1357,10 +1357,10 @@ impl super::FaberCodegen<'_> {
                         }
                         HirTypeParamConstraint::Any
                         | HirTypeParamConstraint::OneOf(_)
-                        | HirTypeParamConstraint::Implet(_) => {}
+                        | HirTypeParamConstraint::Implements(_) => {}
                     }
                     writer.write(&self.symbol_to_string(param.name));
-                    if let HirTypeParamConstraint::Implet(bounds) = &param.constraint {
+                    if let HirTypeParamConstraint::Implements(bounds) = &param.constraint {
                         writer.write(" ");
                         writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Implet));
                         writer.write(" ");

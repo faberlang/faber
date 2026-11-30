@@ -472,7 +472,7 @@ fn check_expr_early_return_restores_pending_conversion() {
     let hole = checker.fresh_infer();
     let mut expr = HirExpression {
         id: HirId(1),
-        kind: HirExpressionKind::Verte {
+        kind: HirExpressionKind::Ascribe {
             source: Box::new(HirExpression {
                 id: HirId(2),
                 kind: HirExpressionKind::Array(Vec::new()),

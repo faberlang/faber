@@ -4,7 +4,7 @@ use crate::{FaberCodegen, empty_presentation};
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
-    DefId, HirArrayElement, HirBinOp, HirBlock, HirCallArg, HirCape, HirConversioTarget,
+    DefId, HirArrayElement, HirBinOp, HirBlock, HirCallArg, HirCatch, HirConversionTarget,
     HirExpression, HirExpressionKind, HirId, HirLiteral, HirModule, HirNonNullKind, HirObjectField,
     HirObjectKey, HirOptionalChainKind, HirOwnerRef, HirStatement, HirStatementKind, HirStoreKind,
     HirStoreSite, HirTypeForm, HirTypeFormHead, HirTypeSite, HirTypeSlot,
@@ -101,10 +101,10 @@ fn transparent_implicit_conversio_and_widen_unwrap_without_extra_syntax() {
 
     let implicit_conv = expr(
         1,
-        HirExpressionKind::Conversio {
+        HirExpressionKind::Conversion {
             route: None,
             source: Box::new(int_expr(2, 7)),
-            target: HirConversioTarget::Type(num_ty),
+            target: HirConversionTarget::Type(num_ty),
             params: Vec::new(),
             recovery: None,
             implicit: Some(HirStoreSite {
@@ -140,7 +140,7 @@ fn inferred_constructor_and_empty_dense_witnesses_restore_authored_forms() {
         .presentation
         .expr_surface
         .insert_flag(HirId(10), ExprWitnessFlags::INFERRED_CONSTRUCTOR);
-    let vacua = expr(10, HirExpressionKind::Vacua);
+    let vacua = expr(10, HirExpressionKind::Empty);
     assert_eq!(render(&codegen, &vacua, &FxHashMap::default()), "_ {}");
 
     // Inferred bracket literal with ascription site (`_ [1, 2]`)
@@ -339,8 +339,8 @@ fn verte_constructors_emit_struct_spread_template_and_ascription() {
     // Struct constructor with field + copy-with-changes spread (`Point { x = 1 } ex base`)
     let struct_ctor = expr(
         1,
-        HirExpressionKind::Verte {
-            source: Box::new(expr(2, HirExpressionKind::Vacua)),
+        HirExpressionKind::Ascribe {
+            source: Box::new(expr(2, HirExpressionKind::Empty)),
             target: point_ty,
             entries: Some(vec![
                 HirObjectField {
@@ -362,8 +362,8 @@ fn verte_constructors_emit_struct_spread_template_and_ascription() {
     // `forma` template capture (`hi §`(42))
     let forma_ctor = expr(
         5,
-        HirExpressionKind::Verte {
-            source: Box::new(expr(6, HirExpressionKind::Vacua)),
+        HirExpressionKind::Ascribe {
+            source: Box::new(expr(6, HirExpressionKind::Empty)),
             target: forma_ty,
             entries: Some(vec![
                 HirObjectField {
@@ -388,7 +388,7 @@ fn verte_constructors_emit_struct_spread_template_and_ascription() {
     // Ordinary ascription with binary source (`(1 + 2) ∷ numerus`)
     let ascription = expr(
         10,
-        HirExpressionKind::Verte {
+        HirExpressionKind::Ascribe {
             source: Box::new(expr(
                 11,
                 HirExpressionKind::Binary(
@@ -419,10 +419,10 @@ fn explicit_conversio_and_postfix_chains_preserve_hints_defaults_and_delimiters(
 
     let conv = expr(
         1,
-        HirExpressionKind::Conversio {
+        HirExpressionKind::Conversion {
             route: None,
             source: Box::new(expr(2, HirExpressionKind::Path(DefId(1)))),
-            target: HirConversioTarget::Type(num_ty),
+            target: HirConversionTarget::Type(num_ty),
             params: vec![sym_hint],
             recovery: Some(Box::new(int_expr(3, 0))),
             implicit: None,
@@ -479,7 +479,7 @@ fn handled_fac_block_and_malformed_carried_reduce_behave_as_contracted() {
         2,
         HirExpressionKind::Handled {
             body: HirBlock::simple(Vec::new(), Some(Box::new(int_expr(3, 1))), span()),
-            catch: Box::new(HirCape {
+            catch: Box::new(HirCatch {
                 binding_def_id: DefId(1),
                 binding_name: sym_err,
                 binding_ty: None,

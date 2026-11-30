@@ -418,15 +418,15 @@ impl HirTriviaSidecar {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum HirExprMarkKind {
     /// `Si` expression lowered from `requirit`/`reice` guard statements.
-    GuardSi,
+    GuardIf,
     /// `Discerne` expression lowered from `elige` (`switch`) statements.
-    EligeExpr,
+    SwitchExpression,
     /// `MethodCall` lowered from a source-only glyph (`⊺`, `⌊x⌋`, `⌈x⌉`, `⌊x⌉`).
     Glyph,
     /// `Binary(Coalesce)` authored as `vel singula` (`coalesce each`).
     CoalesceEach,
     /// Outer `MethodCall` lowered from an authored `∜` fourth root.
-    RadicalQuarta,
+    FourthRoot,
     /// Expression desugared from a numeric twin method (`a.add(2)`, `x.added(y)`).
     NumericTwin,
     /// Authored `empty` (`vacua`) rewritten to typed zero (`Type {}`) at a dense slot.
@@ -442,15 +442,15 @@ pub enum HirExprMarkKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum HirExprMark {
     /// `Si` expression lowered from `requirit`/`reice` guard statements.
-    GuardSi(HirId),
+    GuardIf(HirId),
     /// `Discerne` expression lowered from `elige` (`switch`) statements.
-    EligeExpr(HirId),
+    SwitchExpression(HirId),
     /// `MethodCall` lowered from a source-only glyph (`⊺`, `⌊x⌋`, `⌈x⌉`, `⌊x⌉`).
     Glyph(HirId),
     /// `Binary(Coalesce)` authored as `vel singula` (`coalesce each`).
     CoalesceEach(HirId),
     /// Outer `MethodCall` lowered from an authored `∜` fourth root.
-    RadicalQuarta(HirId),
+    FourthRoot(HirId),
     /// Expression desugared from a numeric twin method (`a.add(2)`, `x.added(y)`).
     NumericTwin(HirId),
     /// Authored `empty` (`vacua`) rewritten to typed zero (`Type {}`) at a dense slot.
@@ -464,11 +464,11 @@ impl HirExprMark {
     #[must_use]
     pub const fn new(id: HirId, kind: HirExprMarkKind) -> Self {
         match kind {
-            HirExprMarkKind::GuardSi => Self::GuardSi(id),
-            HirExprMarkKind::EligeExpr => Self::EligeExpr(id),
+            HirExprMarkKind::GuardIf => Self::GuardIf(id),
+            HirExprMarkKind::SwitchExpression => Self::SwitchExpression(id),
             HirExprMarkKind::Glyph => Self::Glyph(id),
             HirExprMarkKind::CoalesceEach => Self::CoalesceEach(id),
-            HirExprMarkKind::RadicalQuarta => Self::RadicalQuarta(id),
+            HirExprMarkKind::FourthRoot => Self::FourthRoot(id),
             HirExprMarkKind::NumericTwin => Self::NumericTwin(id),
             HirExprMarkKind::EmptyDense => Self::EmptyDense(id),
             HirExprMarkKind::InferredConstructor => Self::InferredConstructor(id),
@@ -479,11 +479,11 @@ impl HirExprMark {
     #[must_use]
     pub const fn id(self) -> HirId {
         match self {
-            Self::GuardSi(id)
-            | Self::EligeExpr(id)
+            Self::GuardIf(id)
+            | Self::SwitchExpression(id)
             | Self::Glyph(id)
             | Self::CoalesceEach(id)
-            | Self::RadicalQuarta(id)
+            | Self::FourthRoot(id)
             | Self::NumericTwin(id)
             | Self::EmptyDense(id)
             | Self::InferredConstructor(id) => id,
@@ -494,11 +494,11 @@ impl HirExprMark {
     #[must_use]
     pub const fn kind(self) -> HirExprMarkKind {
         match self {
-            Self::GuardSi(_) => HirExprMarkKind::GuardSi,
-            Self::EligeExpr(_) => HirExprMarkKind::EligeExpr,
+            Self::GuardIf(_) => HirExprMarkKind::GuardIf,
+            Self::SwitchExpression(_) => HirExprMarkKind::SwitchExpression,
             Self::Glyph(_) => HirExprMarkKind::Glyph,
             Self::CoalesceEach(_) => HirExprMarkKind::CoalesceEach,
-            Self::RadicalQuarta(_) => HirExprMarkKind::RadicalQuarta,
+            Self::FourthRoot(_) => HirExprMarkKind::FourthRoot,
             Self::NumericTwin(_) => HirExprMarkKind::NumericTwin,
             Self::EmptyDense(_) => HirExprMarkKind::EmptyDense,
             Self::InferredConstructor(_) => HirExprMarkKind::InferredConstructor,
@@ -515,7 +515,7 @@ pub enum HirExprPayload {
     /// Authored by-label member read (`p.gw`) rewritten to a constant index.
     TupleLabel(HirTupleLabelAccess),
     /// Authored build-time embed (`insere "path"`) folded to a literal.
-    Insere(HirInsere),
+    Embed(HirEmbed),
     /// Template application (`"…"(…)` / `` `…`(…) ``) with named `§{label}` holes.
     TemplateHoles(HirTemplateHoles),
 }
@@ -526,7 +526,7 @@ impl HirExprPayload {
     pub const fn expr_id(&self) -> HirId {
         match self {
             Self::TupleLabel(access) => access.expr_id,
-            Self::Insere(insere) => insere.expr,
+            Self::Embed(insere) => insere.expr,
             Self::TemplateHoles(holes) => holes.expr,
         }
     }
@@ -536,15 +536,15 @@ impl HirExprPayload {
     pub const fn as_tuple_label(&self) -> Option<&HirTupleLabelAccess> {
         match self {
             Self::TupleLabel(access) => Some(access),
-            Self::Insere(_) | Self::TemplateHoles(_) => None,
+            Self::Embed(_) | Self::TemplateHoles(_) => None,
         }
     }
 
     /// Borrow the embed payload when this record is [`Self::Insere`].
     #[must_use]
-    pub const fn as_insere(&self) -> Option<&HirInsere> {
+    pub const fn as_insere(&self) -> Option<&HirEmbed> {
         match self {
-            Self::Insere(insere) => Some(insere),
+            Self::Embed(insere) => Some(insere),
             Self::TupleLabel(_) | Self::TemplateHoles(_) => None,
         }
     }
@@ -554,7 +554,7 @@ impl HirExprPayload {
     pub const fn as_template_holes(&self) -> Option<&HirTemplateHoles> {
         match self {
             Self::TemplateHoles(holes) => Some(holes),
-            Self::TupleLabel(_) | Self::Insere(_) => None,
+            Self::TupleLabel(_) | Self::Embed(_) => None,
         }
     }
 }
@@ -601,8 +601,8 @@ impl HirExprPresentation {
     }
 
     /// Record an authored build-time `insere` embed path.
-    pub fn push_insere(&mut self, insere: HirInsere) {
-        self.payloads.push(HirExprPayload::Insere(insere));
+    pub fn push_insere(&mut self, insere: HirEmbed) {
+        self.payloads.push(HirExprPayload::Embed(insere));
     }
 
     /// Record authored named template holes for a `Scriptum` or `forma` capture.
@@ -618,7 +618,7 @@ impl HirExprPresentation {
     }
 
     /// Iterate over recorded `insere` embeds in stored order.
-    pub fn insere_exprs(&self) -> impl Iterator<Item = &HirInsere> + '_ {
+    pub fn insere_exprs(&self) -> impl Iterator<Item = &HirEmbed> + '_ {
         self.payloads.iter().filter_map(HirExprPayload::as_insere)
     }
 
@@ -758,7 +758,7 @@ pub struct HirDeclPresentation {
     /// Boolean definition marks (`AwaitAssignment`, `CompileTimeLocal`, `KernelHead`).
     pub marks: Vec<HirDefMark>,
     /// Authored `ordo` enumerations, keyed by the enum's def id.
-    pub ordo_enums: Vec<HirOrdoEnum>,
+    pub ordo_enums: Vec<HirEnumPresentation>,
     /// Authored qualified variant paths (`module.Union.VARIANT`) carried through lowering.
     pub variant_paths: Vec<HirVariantPath>,
 }
@@ -983,13 +983,13 @@ pub struct HirRangeCoordinate {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum HirFunctionModifierKind {
     /// `errata <name>` (en `errors`): the typed error-channel binding.
-    Errata,
+    Errors,
 
     /// `optiones <name>` (en `options`): the CLI options binding.
-    Optiones,
+    Options,
 
     /// `exitus <name>` (en `exit`): the named exit-code binding.
-    Exitus,
+    Exit,
 }
 
 /// One authored function modifier binding, keyed by its runtime-provided local.
@@ -1025,7 +1025,7 @@ pub struct HirTemplateHoles {
 
 /// One authored build-time embed: the folded literal's id and its path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HirInsere {
+pub struct HirEmbed {
     /// Expression id of the folded literal.
     pub expr: HirId,
 
@@ -1255,17 +1255,17 @@ pub struct HirVariantPath {
 
 /// Authored facts for one `ordo` enumeration member.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HirOrdoMember {
+pub struct HirEnumMemberPresentation {
     /// Definition identity of the member.
     pub def_id: DefId,
 
     /// Authored discriminant, when the member spelled one.
-    pub value: Option<HirOrdoValue>,
+    pub value: Option<HirEnumValuePresentation>,
 }
 
 /// An `ordo` member discriminant literal (`= 3`, `= "text"`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum HirOrdoValue {
+pub enum HirEnumValuePresentation {
     /// Numeric discriminant.
     Integer(i64),
 
@@ -1275,12 +1275,12 @@ pub enum HirOrdoValue {
 
 /// Authored `ordo` enumeration shape carried for emission fidelity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HirOrdoEnum {
+pub struct HirEnumPresentation {
     /// Definition identity of the enumeration.
     pub def_id: DefId,
 
     /// Members in declaration order.
-    pub members: Vec<HirOrdoMember>,
+    pub members: Vec<HirEnumMemberPresentation>,
 }
 
 /// How a discard binding's initializer was awaited, if at all.

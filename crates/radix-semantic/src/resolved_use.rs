@@ -616,16 +616,16 @@ impl HirVisitor for UseVisitor<'_> {
                     self.visit_expr(field_expr);
                 }
             }
-            HirExpressionKind::Verte { target, .. } => {
+            HirExpressionKind::Ascribe { target, .. } => {
                 self.record_type(*target);
                 walk_expr(self, expr);
             }
-            HirExpressionKind::Conversio { target, route, .. } => {
-                let radix_hir::HirConversioTarget::Type(target) = target;
+            HirExpressionKind::Conversion { target, route, .. } => {
+                let radix_hir::HirConversionTarget::Type(target) = target;
                 self.record_type(*target);
                 // A registered conversion function is a real call dependency even though
                 // the source expression is not an ordinary Call node.
-                if let Some(radix_hir::HirConversioRoute::Function { def_id, .. }) = route {
+                if let Some(radix_hir::HirConversionRoute::Function { def_id, .. }) = route {
                     self.record_local(*def_id, ResolvedUseKind::Call);
                 }
                 walk_expr(self, expr);

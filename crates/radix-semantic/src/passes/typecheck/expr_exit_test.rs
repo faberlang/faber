@@ -11,7 +11,7 @@ use crate::Primitive;
 use crate::types::{Type, TypeId};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
 use radix_hir::{
-    HirBinOp, HirConversioTarget, HirExpression, HirExpressionKind, HirLiteral, HirStoreKind,
+    HirBinOp, HirConversionTarget, HirExpression, HirExpressionKind, HirLiteral, HirStoreKind,
 };
 
 /// Expression facts the seam tests assert on, in source order.
@@ -32,9 +32,9 @@ impl HirVisitor for Seams {
         match &expr.kind {
             HirExpressionKind::Assign(..) => self.assign_types.push(expr.ty),
             HirExpressionKind::Binary(op, ..) => self.binaries.push((*op, expr.ty)),
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 source,
-                target: HirConversioTarget::Type(_),
+                target: HirConversionTarget::Type(_),
                 implicit: Some(site),
                 ..
             } => {

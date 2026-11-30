@@ -7,16 +7,16 @@
 
 use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
 use radix_hir::visit::{HirVisitor, walk_expr};
-use radix_hir::{HirConversioRoute, HirExpression, HirExpressionKind, HirOrdoRow};
+use radix_hir::{HirConversionRoute, HirEnumConversionRow, HirExpression, HirExpressionKind};
 
 #[derive(Default)]
 struct RouteCollector {
-    routes: Vec<HirConversioRoute>,
+    routes: Vec<HirConversionRoute>,
 }
 
 impl HirVisitor for RouteCollector {
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if let HirExpressionKind::Conversio {
+        if let HirExpressionKind::Conversion {
             route: Some(route), ..
         } = &expr.kind
         {
@@ -26,17 +26,17 @@ impl HirVisitor for RouteCollector {
     }
 }
 
-fn routes(source: &str) -> Vec<HirConversioRoute> {
+fn routes(source: &str) -> Vec<HirConversionRoute> {
     let result = analyze_ok_la(source);
     let mut collector = RouteCollector::default();
     collector.visit_program(result.hir.as_ref().expect("hir"));
     collector.routes
 }
 
-fn only_enum_route(source: &str) -> (HirOrdoRow, Vec<Option<i64>>) {
+fn only_enum_route(source: &str) -> (HirEnumConversionRow, Vec<Option<i64>>) {
     let routes = routes(source);
     assert_eq!(routes.len(), 1, "routes: {routes:?}");
-    let HirConversioRoute::Ordo { row, members } = &routes[0] else {
+    let HirConversionRoute::Enum { row, members } = &routes[0] else {
         panic!("expected ordo route, got {routes:?}");
     };
     (*row, members.iter().map(|member| member.value).collect())
@@ -50,7 +50,7 @@ fn enum_to_integer_records_implicit_discriminants() {
     let (row, values) = only_enum_route(&format!(
         "{COLOR}incipit {{ sit numerus n ← Color.viridis ↦ numerus\n nota n }}"
     ));
-    assert_eq!(row, HirOrdoRow::ToNumerus);
+    assert_eq!(row, HirEnumConversionRow::ToInt);
     assert_eq!(values, vec![Some(0), Some(1), Some(2)]);
 }
 
@@ -59,7 +59,7 @@ fn enum_to_integer_continues_from_declared_discriminants() {
     let (row, values) = only_enum_route(&format!(
         "{STATUS}incipit {{ sit numerus n ← Status.actum ↦ numerus\n nota n }}"
     ));
-    assert_eq!(row, HirOrdoRow::ToNumerus);
+    assert_eq!(row, HirEnumConversionRow::ToInt);
     assert_eq!(values, vec![Some(10), Some(11), Some(-3), Some(-2)]);
 }
 
@@ -68,10 +68,10 @@ fn enum_to_text_records_member_names() {
     let routes = routes(&format!(
         "{COLOR}incipit {{ sit textus s ← Color.caeruleum ↦ textus\n nota s }}"
     ));
-    let [HirConversioRoute::Ordo { row, members }] = routes.as_slice() else {
+    let [HirConversionRoute::Enum { row, members }] = routes.as_slice() else {
         panic!("expected one ordo route, got {routes:?}");
     };
-    assert_eq!(*row, HirOrdoRow::ToTextus);
+    assert_eq!(*row, HirEnumConversionRow::ToString);
     assert_eq!(members.len(), 3);
 }
 
@@ -80,7 +80,7 @@ fn integer_to_enum_with_default_is_accepted() {
     let (row, _) = only_enum_route(&format!(
         "{COLOR}incipit {{ sit Color c ← 7 ↦ Color ⊥ Color.rubrum\n nota 1 }}"
     ));
-    assert_eq!(row, HirOrdoRow::FromNumerus);
+    assert_eq!(row, HirEnumConversionRow::FromInt);
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn integer_to_enum_propagates_through_a_text_channel() {
     let (row, _) = only_enum_route(&format!(
         "{COLOR}functio lege(numerus n) → Color ⇥ textus {{ redde n ↦ Color }}\nincipit {{ nota 1 }}"
     ));
-    assert_eq!(row, HirOrdoRow::FromNumerus);
+    assert_eq!(row, HirEnumConversionRow::FromInt);
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn string_valued_enum_has_no_numeric_rows() {
     let (row, values) = only_enum_route(&format!(
         "{source}incipit {{ sit textus s ← Via.opus ↦ textus\n nota s }}"
     ));
-    assert_eq!(row, HirOrdoRow::ToTextus);
+    assert_eq!(row, HirEnumConversionRow::ToString);
     assert_eq!(values, vec![None, None]);
 }
 
@@ -154,6 +154,6 @@ fn integer_to_enum_probes_only_the_first_member_with_a_value() {
     let (row, values) = only_enum_route(
         "ordo Gradus { primus = 1, alter = 1, tertius }\nincipit { sit Gradus g ← 1 ↦ Gradus ⊥ Gradus.primus\n nota 1 }",
     );
-    assert_eq!(row, HirOrdoRow::FromNumerus);
+    assert_eq!(row, HirEnumConversionRow::FromInt);
     assert_eq!(values, vec![Some(1), None, Some(2)]);
 }

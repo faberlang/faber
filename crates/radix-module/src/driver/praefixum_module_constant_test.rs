@@ -66,7 +66,7 @@ fn folded_module_constant_retains_implied_range_node_for_authored_body_and_loads
     }
     impl HirVisitor for FindImpliedRange {
         fn visit_expr(&mut self, expr: &HirExpression) {
-            if matches!(&expr.kind, HirExpressionKind::Intervallum { implied_start: true, .. }) {
+            if matches!(&expr.kind, HirExpressionKind::Range { implied_start: true, .. }) {
                 self.found = true;
             }
             radix_hir::visit::walk_expr(self, expr);
@@ -124,7 +124,7 @@ fn folded_ranges_preserve_implied_and_explicit_zero_origins() {
     struct Ranges(Vec<bool>);
     impl HirVisitor for Ranges {
         fn visit_expr(&mut self, expr: &HirExpression) {
-            if let HirExpressionKind::Intervallum { implied_start, .. } = &expr.kind {
+            if let HirExpressionKind::Range { implied_start, .. } = &expr.kind {
                 self.0.push(*implied_start);
             }
             radix_hir::visit::walk_expr(self, expr);
@@ -171,7 +171,7 @@ fn folded_implied_reductions_keep_authored_origins() {
     struct Ranges(Vec<bool>);
     impl HirVisitor for Ranges {
         fn visit_expr(&mut self, expr: &HirExpression) {
-            if let HirExpressionKind::Intervallum { implied_start, .. } = &expr.kind {
+            if let HirExpressionKind::Range { implied_start, .. } = &expr.kind {
                 self.0.push(*implied_start);
             }
             radix_hir::visit::walk_expr(self, expr);

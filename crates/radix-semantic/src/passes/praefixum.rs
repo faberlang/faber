@@ -293,7 +293,7 @@ fn scan_locals(hir: &HirModule) -> LocalScan {
 
 /// Only the whole initializer form is a site; this does not search inside another expression.
 fn is_praefixum(expr: &HirExpression) -> bool {
-    matches!(expr.kind, HirExpressionKind::Praefixum(_))
+    matches!(expr.kind, HirExpressionKind::Comptime(_))
 }
 
 /// Check local eligibility and static dependencies of every discovered `praefixum` site.
@@ -1318,12 +1318,12 @@ impl HirVisitor for Collector<'_, '_> {
 
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
-            HirExpressionKind::Ad { .. } => self.effect("ad", expr.span),
+            HirExpressionKind::Route { .. } => self.effect("ad", expr.span),
             HirExpressionKind::ReturnAwait(_)
             | HirExpressionKind::Await(_)
-            | HirExpressionKind::Cede(_) => self.effect("await", expr.span),
+            | HirExpressionKind::LegacySuspend(_) => self.effect("await", expr.span),
             HirExpressionKind::ReadLine(_) => self.effect("lege", expr.span),
-            HirExpressionKind::Scribe(..) => self.effect("scribe", expr.span),
+            HirExpressionKind::Output(..) => self.effect("scribe", expr.span),
             HirExpressionKind::Path(def_id) => {
                 if self.graph.statics.contains_key(def_id) {
                     self.facts.statics.push(*def_id);

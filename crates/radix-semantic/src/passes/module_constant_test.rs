@@ -144,7 +144,7 @@ fn prefix_initializer_is_admitted_on_a_module_constant() {
     let konst = constant("fixum numerus Z = praefixum {\n    redde 3 + 4\n}\n", "Z");
     assert!(konst.statica.is_some());
     assert!(
-        matches!(konst.value.kind, HirExpressionKind::Praefixum(_)),
+        matches!(konst.value.kind, HirExpressionKind::Comptime(_)),
         "{:?}",
         konst.value.kind
     );
@@ -182,7 +182,7 @@ fn embed_initializer_is_admitted_on_a_module_constant() {
     assert!(
         matches!(
             bytes.value.kind,
-            HirExpressionKind::Literal(HirLiteral::Octeti(_))
+            HirExpressionKind::Literal(HirLiteral::Bytes(_))
         ),
         "{:?}",
         bytes.value.kind

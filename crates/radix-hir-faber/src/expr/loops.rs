@@ -12,7 +12,7 @@ use radix_hir::visit::{
     HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut, walk_stmt, walk_stmt_mut,
 };
 use radix_hir::{
-    DefId, HirBlock, HirExpression, HirExpressionKind, HirFieldStep, HirIteraMode, HirRangeKind,
+    DefId, HirBlock, HirExpression, HirExpressionKind, HirFieldStep, HirForMode, HirRangeKind,
     HirStatement, HirStatementKind,
 };
 use radix_lexer::{Span, Symbol, TokenKind};
@@ -53,7 +53,7 @@ pub(super) fn implied_range_parts(
     expr: &HirExpression,
 ) -> Option<(HirRangeKind, &HirExpression, Option<&HirExpression>)> {
     match &expr.kind {
-        HirExpressionKind::Intervallum {
+        HirExpressionKind::Range {
             implied_start: true,
             kind,
             end,
@@ -147,7 +147,7 @@ impl crate::FaberCodegen<'_> {
         let Some(first) = chain.first() else {
             return;
         };
-        let HirExpressionKind::Itera {
+        let HirExpressionKind::For {
             filum: thread_clause,
             mutable,
             ..
@@ -161,13 +161,13 @@ impl crate::FaberCodegen<'_> {
             if index > 0 {
                 writer.write(", ");
             }
-            if let HirExpressionKind::Itera { mode, iter, .. } = &nested.kind {
+            if let HirExpressionKind::For { mode, iter, .. } = &nested.kind {
                 self.write_itera_clause_source(*mode, iter, env, writer);
             }
         }
         let mut chain_coords = Vec::new();
         for nested in chain {
-            if let HirExpressionKind::Itera { coordinates, .. } = &nested.kind {
+            if let HirExpressionKind::For { coordinates, .. } = &nested.kind {
                 chain_coords.extend(coordinates.iter().copied());
             }
             if let Some(witness) = self.range_coord_for(nested) {
@@ -183,7 +183,7 @@ impl crate::FaberCodegen<'_> {
             if index > 0 {
                 writer.write(", ");
             }
-            if let HirExpressionKind::Itera { binding_name, .. } = &nested.kind {
+            if let HirExpressionKind::For { binding_name, .. } = &nested.kind {
                 writer.write(&self.symbol_to_string(*binding_name));
             }
         }
@@ -209,7 +209,7 @@ impl crate::FaberCodegen<'_> {
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        let HirExpressionKind::Itera {
+        let HirExpressionKind::For {
             mode,
             coordinates,
             filum: thread_clause,
@@ -265,7 +265,7 @@ impl crate::FaberCodegen<'_> {
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        let HirExpressionKind::IteraLockstep {
+        let HirExpressionKind::ForLockstep {
             sources,
             coordinates,
             bindings,
@@ -280,7 +280,7 @@ impl crate::FaberCodegen<'_> {
         writer.write(" ");
         let range_head = sources
             .first()
-            .is_some_and(|source| matches!(source.kind, HirExpressionKind::Intervallum { .. }));
+            .is_some_and(|source| matches!(source.kind, HirExpressionKind::Range { .. }));
         for (index, source) in sources.iter().enumerate() {
             if index > 0 {
                 writer.write(" ");
@@ -294,9 +294,9 @@ impl crate::FaberCodegen<'_> {
             } else {
                 self.write_itera_clause_source(
                     if range_head {
-                        HirIteraMode::Ab
+                        HirForMode::Range
                     } else {
-                        HirIteraMode::Ex
+                        HirForMode::From
                     },
                     source,
                     env,
@@ -339,7 +339,7 @@ impl crate::FaberCodegen<'_> {
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        let HirExpressionKind::IteraCampi {
+        let HirExpressionKind::ForFields {
             source,
             name_binding_name,
             value_binding_name,
@@ -387,7 +387,7 @@ impl crate::FaberCodegen<'_> {
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        let HirExpressionKind::IteraRange {
+        let HirExpressionKind::ForRange {
             ranges,
             bindings,
             body,
@@ -431,7 +431,7 @@ impl crate::FaberCodegen<'_> {
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        let HirExpressionKind::Intervallum {
+        let HirExpressionKind::Range {
             start,
             end,
             step,
@@ -549,7 +549,7 @@ impl crate::FaberCodegen<'_> {
         expr: &HirExpression,
     ) -> Option<radix_hir::HirRangeCoordinate> {
         let witness = *self.presentation.loops.range_coordinates.get(&expr.id)?;
-        let HirExpressionKind::Itera { body, .. } = &expr.kind else {
+        let HirExpressionKind::For { body, .. } = &expr.kind else {
             return None;
         };
         let first = body.statements.first()?;
@@ -563,7 +563,7 @@ impl crate::FaberCodegen<'_> {
         &self,
         expression: &'a HirExpression,
     ) -> Option<(Vec<&'a HirExpression>, &'a HirBlock)> {
-        let HirExpressionKind::Itera {
+        let HirExpressionKind::For {
             filum: Some(lane),
             mutable,
             binding_name,
@@ -580,7 +580,7 @@ impl crate::FaberCodegen<'_> {
         let mut current = expression;
         let mut chain = Vec::new();
         let mut final_body = None;
-        while let HirExpressionKind::Itera {
+        while let HirExpressionKind::For {
             filum: Some(current_lane),
             mutable: current_mutable,
             binding_name,
@@ -625,7 +625,7 @@ impl crate::FaberCodegen<'_> {
         let HirStatementKind::Expr(nested) = &statement.kind else {
             return None;
         };
-        let HirExpressionKind::Itera {
+        let HirExpressionKind::For {
             filum: Some(nested_lane),
             mutable: nested_mutable,
             binding_name: nested_binding,
@@ -646,12 +646,12 @@ impl crate::FaberCodegen<'_> {
     /// Emit one source clause of an `itera` head, preserving authored implied ranges.
     pub(super) fn write_itera_clause_source<S: KeywordSurface>(
         &self,
-        mode: HirIteraMode,
+        mode: HirForMode,
         iter: &HirExpression,
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        if mode == HirIteraMode::Ab
+        if mode == HirForMode::Range
             && let Some((kind, end, step)) = implied_range_parts(iter)
         {
             // Loop heads admit additive expressions; weaker operators need grouping.
@@ -659,9 +659,9 @@ impl crate::FaberCodegen<'_> {
             return;
         }
         writer.write(match mode {
-            HirIteraMode::Ex => env.surface.keyword(TokenKind::Ex),
-            HirIteraMode::De => env.surface.keyword(TokenKind::De),
-            HirIteraMode::Ab => env.surface.contextual_keyword(radix_lexer::KeywordId::Ab),
+            HirForMode::From => env.surface.keyword(TokenKind::Ex),
+            HirForMode::Ref => env.surface.keyword(TokenKind::De),
+            HirForMode::Range => env.surface.contextual_keyword(radix_lexer::KeywordId::Ab),
         });
         writer.write(" ");
         if let HirExpressionKind::Path(def_id) = &iter.kind
@@ -725,7 +725,7 @@ impl HirVisitor for StepFactCollector {
         if let HirExpressionKind::MethodCall(_, name, ..) = &expr.kind {
             self.method_names.entry(key).or_insert(*name);
         }
-        if let HirExpressionKind::IteraCampi { source, steps, .. } = &expr.kind {
+        if let HirExpressionKind::ForFields { source, steps, .. } = &expr.kind {
             // Skip `authored_body` (which is untyped and retains authored
             // spellings) so checked `steps` win for nested field walks.
             self.visit_expr(source);

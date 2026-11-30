@@ -3,7 +3,7 @@
 
 use super::{
     CollectionIteraKind, FunctionBuilder, HirArrayElement, HirBinOp, HirBlock, HirExpression, HirExpressionKind,
-    HirExpressionLoweringVisitor, HirIteraMode, HirStatementKind, LoweringFailure, LoweringProbe, MirAggregateFields,
+    HirExpressionLoweringVisitor, HirForMode, HirStatementKind, LoweringFailure, LoweringProbe, MirAggregateFields,
     MirAggregateItem, MirAggregateKind, MirBinOp, MirCollectionOp, MirConstant, MirError, MirIntrinsic, MirOperand,
     MirPlace, MirProjection, MirTerminatorKind, MirType, MirValueKind, Primitive, Span, TrapCarrier, Type, TypeId,
 };
@@ -107,7 +107,7 @@ impl FunctionBuilder<'_> {
         let receiver_ty = self.method_receiver_payload_id(receiver.ty?);
         let rank = index.len();
         let CollectionIteraKind::Shaped { rank: tensor_rank, literal, matrix: false, .. } =
-            self.classify_collection_itera(receiver_ty, HirIteraMode::Ex, rank)
+            self.classify_collection_itera(receiver_ty, HirForMode::From, rank)
         else {
             self.errors
                 .push(MirError::unsupported(span, "`⊥` read of a source that is not a ranked tensor"));
@@ -390,7 +390,7 @@ impl FunctionBuilder<'_> {
         let rank = coordinates.len();
         let receiver_ty = self.method_receiver_payload_id(receiver.ty?);
         let CollectionIteraKind::Shaped { rank: tensor_rank, literal, matrix: false, .. } =
-            self.classify_collection_itera(receiver_ty, HirIteraMode::Ex, rank)
+            self.classify_collection_itera(receiver_ty, HirForMode::From, rank)
         else {
             return None;
         };

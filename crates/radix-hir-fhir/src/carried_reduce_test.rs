@@ -4,8 +4,8 @@ use crate::artifact::SCHEMA_VERSION;
 use crate::decode::{decode, encode};
 use crate::test_support::stub_artifact;
 use radix_hir::{
-    DefId, HirBlock, HirExpression, HirExpressionKind, HirId, HirItemKind, HirIteraMode,
-    HirLiteral, HirStatement, HirStatementKind,
+    DefId, HirBlock, HirExpression, HirExpressionKind, HirForMode, HirId, HirItemKind, HirLiteral,
+    HirStatement, HirStatementKind,
 };
 use radix_lexer::{Span, Symbol};
 use radix_types::TypeId;
@@ -44,8 +44,8 @@ fn carried_reduce_artifact(state_ty: Option<TypeId>) -> crate::artifact::HirArti
     );
     let nest = HirExpression {
         id: HirId(3),
-        kind: HirExpressionKind::Itera {
-            mode: HirIteraMode::Ex,
+        kind: HirExpressionKind::For {
+            mode: HirForMode::From,
             coordinates: Vec::new(),
             filum: None,
             binding: item_def,
@@ -150,7 +150,7 @@ fn carried_reduce_round_trips_through_fhir() {
     assert_eq!(*carry, (DefId(100), Symbol(0)));
     assert_eq!(*state_ty, Some(TypeId(0)));
     assert_eq!(*levels, 1);
-    let HirExpressionKind::Itera { body, .. } = &nest.kind else {
+    let HirExpressionKind::For { body, .. } = &nest.kind else {
         panic!("expected Itera nest, got {:?}", nest.kind);
     };
     assert!(matches!(

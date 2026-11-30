@@ -259,7 +259,7 @@ fn vacua_emit_uses_canonical_when_surface_spelling_is_bound() {
                     ty: None,
                     init: Some(HirExpression {
                         id: HirId(2),
-                        kind: HirExpressionKind::Vacua,
+                        kind: HirExpressionKind::Empty,
                         ty: None,
                         span: span(),
                     }),
@@ -345,7 +345,7 @@ fn closure_params_preserve_sponte_and_defaults() {
 
     let closure = HirExpression {
         id: HirId(10),
-        kind: HirExpressionKind::Clausura(
+        kind: HirExpressionKind::Closure(
             vec![
                 radix_hir::HirParam {
                     def_id: DefId(1),

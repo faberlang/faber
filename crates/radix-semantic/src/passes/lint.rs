@@ -335,7 +335,7 @@ impl<'a> LintContext<'a> {
                     item.def_id,
                     func.params
                         .iter()
-                        .map(|param| param.mode == radix_hir::HirParamMode::In)
+                        .map(|param| param.mode == radix_hir::HirParamMode::Mut)
                         .collect(),
                 );
             }
@@ -597,9 +597,12 @@ impl<'a> LintContext<'a> {
                 continue;
             }
             self.check_stmt(stmt, in_loop);
-            if matches!(stmt.kind, HirStatementKind::Redde(_))
+            if matches!(stmt.kind, HirStatementKind::Return(_))
                 || (in_loop
-                    && matches!(stmt.kind, HirStatementKind::Rumpe | HirStatementKind::Perge))
+                    && matches!(
+                        stmt.kind,
+                        HirStatementKind::Break | HirStatementKind::Continue
+                    ))
             {
                 terminator = Some(index);
             }
@@ -641,22 +644,22 @@ impl<'a> LintContext<'a> {
         match &stmt.kind {
             HirStatementKind::Local(local) => self.check_local(local, stmt.span),
             HirStatementKind::Expr(expr) => self.check_expr(expr, in_loop),
-            HirStatementKind::Redde(value) | HirStatementKind::ReddeFilum(value) => {
+            HirStatementKind::Return(value) | HirStatementKind::ReturnThread(value) => {
                 if let Some(expr) = value {
                     self.check_expr(expr, in_loop);
                 }
             }
             HirStatementKind::ReduceNext(expr) => self.check_expr(expr, in_loop),
             HirStatementKind::ReduceStop
-            | HirStatementKind::Siste
-            | HirStatementKind::Rumpe
-            | HirStatementKind::Perge
-            | HirStatementKind::Tacet => {}
+            | HirStatementKind::UnsupportedReduceStop
+            | HirStatementKind::Break
+            | HirStatementKind::Continue
+            | HirStatementKind::Pass => {}
             HirStatementKind::IncDec(inc_dec) => {
                 self.mark_place_mutated(&inc_dec.target);
                 self.check_expr(&inc_dec.target, in_loop);
             }
-            HirStatementKind::Custodi(custodi) => {
+            HirStatementKind::Guard(custodi) => {
                 for clause in &custodi.clauses {
                     self.check_expr(&clause.cond, in_loop);
                     self.check_block(&clause.body, in_loop);
@@ -1153,8 +1156,8 @@ impl HirVisitor for LintContext<'_> {
             }
             // An explicit conversion through a registered function is a use
             // even though its HIR node is not an ordinary call expression.
-            HirExpressionKind::Conversio {
-                route: Some(radix_hir::HirConversioRoute::Function { def_id, .. }),
+            HirExpressionKind::Conversion {
+                route: Some(radix_hir::HirConversionRoute::Function { def_id, .. }),
                 ..
             } => {
                 self.used.insert(*def_id);
@@ -1164,17 +1167,17 @@ impl HirVisitor for LintContext<'_> {
                 Some((body, test, _)) => self.check_fac_dum(body, test),
                 None => self.check_block(block, true),
             },
-            HirExpressionKind::Dum(cond, block) => {
+            HirExpressionKind::While(cond, block) => {
                 self.visit_expr(cond);
                 self.check_block(block, true);
             }
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 iter, body: block, ..
             } => {
                 self.visit_expr(iter);
                 self.check_block(block, true);
             }
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 source,
                 target,
                 entries,
@@ -1225,7 +1228,7 @@ impl HirVisitor for LintContext<'_> {
             }
             // `↤` mutates its target place exactly like ordinary assignment:
             // lint's mutation tracking must see the store.
-            HirExpressionKind::ConversioAssign {
+            HirExpressionKind::ConversionAssign {
                 target,
                 source,
                 recovery,
@@ -1249,7 +1252,7 @@ impl HirVisitor for LintContext<'_> {
                 self.mark_mut_param_args(callee, args);
                 walk_expr(self, expr);
             }
-            HirExpressionKind::Adfirma(cond, message) => {
+            HirExpressionKind::Assert(cond, message) => {
                 self.visit_expr(cond);
                 if let Some(message) = message {
                     self.visit_expr(message);
@@ -1269,7 +1272,7 @@ struct PergeFinder {
 
 impl HirVisitor for PergeFinder {
     fn visit_stmt(&mut self, stmt: &HirStatement) {
-        if matches!(stmt.kind, HirStatementKind::Perge) {
+        if matches!(stmt.kind, HirStatementKind::Continue) {
             self.found = true;
         }
         radix_hir::visit::walk_stmt(self, stmt);
@@ -1279,11 +1282,11 @@ impl HirVisitor for PergeFinder {
         if !matches!(
             expr.kind,
             HirExpressionKind::Loop(_)
-                | HirExpressionKind::Dum(..)
-                | HirExpressionKind::Itera { .. }
-                | HirExpressionKind::IteraLockstep { .. }
-                | HirExpressionKind::IteraRange { .. }
-                | HirExpressionKind::Clausura(..)
+                | HirExpressionKind::While(..)
+                | HirExpressionKind::For { .. }
+                | HirExpressionKind::ForLockstep { .. }
+                | HirExpressionKind::ForRange { .. }
+                | HirExpressionKind::Closure(..)
         ) {
             walk_expr(self, expr);
         }

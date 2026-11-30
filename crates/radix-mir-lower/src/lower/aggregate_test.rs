@@ -33,7 +33,7 @@ fn matrix_verte_constructs_flat_register_cells_instead_of_retyping_nested_arrays
         HirExpression { id: HirId(1), kind: HirExpressionKind::Array(vec![row(2), row(5)]), ty: Some(rows_ty), span };
     let expr = HirExpression {
         id: HirId(8),
-        kind: HirExpressionKind::Verte { source: Box::new(source.clone()), target: matrix, entries: None },
+        kind: HirExpressionKind::Ascribe { source: Box::new(source.clone()), target: matrix, entries: None },
         ty: Some(matrix),
         span,
     };
@@ -71,7 +71,7 @@ fn applied_generic_enum_value_survives_bare_enum_ascription() {
     let source = HirExpression { id: HirId(1), kind: HirExpressionKind::Path(source_def), ty: Some(applied_ty), span };
     let expr = HirExpression {
         id: HirId(2),
-        kind: HirExpressionKind::Verte { source: Box::new(source.clone()), target: enum_ty, entries: None },
+        kind: HirExpressionKind::Ascribe { source: Box::new(source.clone()), target: enum_ty, entries: None },
         ty: Some(applied_ty),
         span,
     };
@@ -107,7 +107,7 @@ fn applied_generic_struct_value_survives_bare_struct_ascription() {
     let source = HirExpression { id: HirId(1), kind: HirExpressionKind::Path(source_def), ty: Some(applied_ty), span };
     let expr = HirExpression {
         id: HirId(2),
-        kind: HirExpressionKind::Verte { source: Box::new(source.clone()), target: struct_ty, entries: None },
+        kind: HirExpressionKind::Ascribe { source: Box::new(source.clone()), target: struct_ty, entries: None },
         ty: Some(applied_ty),
         span,
     };
@@ -143,7 +143,7 @@ fn generic_struct_source_uses_applied_ascription_type_when_checked_result_has_it
     let source = HirExpression { id: HirId(1), kind: HirExpressionKind::Path(source_def), ty: Some(struct_ty), span };
     let expr = HirExpression {
         id: HirId(2),
-        kind: HirExpressionKind::Verte { source: Box::new(source.clone()), target: applied_ty, entries: None },
+        kind: HirExpressionKind::Ascribe { source: Box::new(source.clone()), target: applied_ty, entries: None },
         ty: Some(applied_ty),
         span,
     };
@@ -182,7 +182,7 @@ fn applied_ascription_types_a_bare_generic_struct_literal_and_its_fields() {
     };
     let expr = HirExpression {
         id: HirId(3),
-        kind: HirExpressionKind::Verte { source: Box::new(source.clone()), target: applied_ty, entries: None },
+        kind: HirExpressionKind::Ascribe { source: Box::new(source.clone()), target: applied_ty, entries: None },
         ty: Some(applied_ty),
         span,
     };
@@ -223,7 +223,7 @@ fn bare_nominal_ascription_does_not_forward_a_different_struct() {
         HirExpression { id: HirId(1), kind: HirExpressionKind::Path(source_def), ty: Some(applied_source), span };
     let expr = HirExpression {
         id: HirId(2),
-        kind: HirExpressionKind::Verte { source: Box::new(source.clone()), target: target_struct, entries: None },
+        kind: HirExpressionKind::Ascribe { source: Box::new(source.clone()), target: target_struct, entries: None },
         ty: Some(target_struct),
         span,
     };
@@ -264,7 +264,7 @@ fn record_copy_with_changes_projects_unchanged_collection_fields_from_the_source
     ];
     let expr = HirExpression {
         id: HirId(3),
-        kind: HirExpressionKind::Verte {
+        kind: HirExpressionKind::Ascribe {
             source: Box::new(source.clone()),
             target: record_ty,
             entries: Some(entries.clone()),
@@ -329,7 +329,7 @@ fn alias_named_record_construction_lowers_through_alias_chain() {
     let entries = vec![HirObjectField { key: HirObjectKey::Ident(field), value: Some(value.clone()) }];
     let expr = HirExpression {
         id: HirId(2),
-        kind: HirExpressionKind::Verte {
+        kind: HirExpressionKind::Ascribe {
             source: Box::new(value.clone()),
             target: alias_chain,
             entries: Some(entries.clone()),
@@ -358,7 +358,7 @@ fn alias_named_record_without_entries_is_refused() {
         HirExpression { id: HirId(1), kind: HirExpressionKind::Literal(HirLiteral::Int(1)), ty: Some(int_ty), span };
     let expr = HirExpression {
         id: HirId(2),
-        kind: HirExpressionKind::Verte { source: Box::new(source.clone()), target: alias, entries: None },
+        kind: HirExpressionKind::Ascribe { source: Box::new(source.clone()), target: alias, entries: None },
         ty: Some(record),
         span,
     };
@@ -390,7 +390,7 @@ fn alias_named_record_identity_ascription_lowers() {
         let source = HirExpression { id: HirId(1), kind: HirExpressionKind::Path(def), ty: Some(source_ty), span };
         let expr = HirExpression {
             id: HirId(2),
-            kind: HirExpressionKind::Verte { source: Box::new(source.clone()), target: chain, entries: None },
+            kind: HirExpressionKind::Ascribe { source: Box::new(source.clone()), target: chain, entries: None },
             ty: Some(chain),
             span,
         };
@@ -440,7 +440,7 @@ fn alias_named_collection_identity_ascription_and_incompatible_refusal() {
             let source = HirExpression { id: HirId(1), kind: HirExpressionKind::Path(def), ty: Some(source_ty), span };
             let expr = HirExpression {
                 id: HirId(2),
-                kind: HirExpressionKind::Verte { source: Box::new(source.clone()), target: chain, entries: None },
+                kind: HirExpressionKind::Ascribe { source: Box::new(source.clone()), target: chain, entries: None },
                 ty: Some(chain),
                 span,
             };
@@ -461,7 +461,7 @@ fn alias_named_collection_identity_ascription_and_incompatible_refusal() {
         let source = HirExpression { id: HirId(3), kind: HirExpressionKind::Path(def), ty: Some(wrong), span };
         let expr = HirExpression {
             id: HirId(4),
-            kind: HirExpressionKind::Verte { source: Box::new(source.clone()), target: chain, entries: None },
+            kind: HirExpressionKind::Ascribe { source: Box::new(source.clone()), target: chain, entries: None },
             ty: Some(chain),
             span,
         };

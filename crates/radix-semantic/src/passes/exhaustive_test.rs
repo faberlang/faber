@@ -16,7 +16,7 @@ use crate::test_support::test_span;
 use crate::{DefId, SemanticErrorKind, Type, TypeId, TypeTable, WarningKind};
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::{
-    HirBlock, HirCasuArm, HirExpression, HirExpressionKind, HirItem, HirItemKind, HirLiteral,
+    HirBlock, HirExpression, HirExpressionKind, HirItem, HirItemKind, HirLiteral, HirMatchArm,
     HirModule, HirPattern, HirStatement, HirStatementKind, HirVariant, HirVariantField,
 };
 
@@ -70,7 +70,7 @@ fn match_expr_with_exhaustive(
     };
     let arms = patterns
         .into_iter()
-        .map(|pattern| HirCasuArm {
+        .map(|pattern| HirMatchArm {
             patterns: vec![pattern],
             body: lit_expr(2),
             span: test_span(),
@@ -78,7 +78,7 @@ fn match_expr_with_exhaustive(
         .collect();
     HirExpression {
         id: radix_hir::HirId(3),
-        kind: HirExpressionKind::Discerne {
+        kind: HirExpressionKind::Match {
             scrutinees: vec![scrutinee],
             arms,
             exhaustive,
@@ -97,7 +97,7 @@ fn match_expr_with_arms(scrutinee_ty: TypeId, arm_patterns: Vec<Vec<HirPattern>>
     };
     let arms = arm_patterns
         .into_iter()
-        .map(|patterns| HirCasuArm {
+        .map(|patterns| HirMatchArm {
             patterns,
             body: lit_expr(2),
             span: test_span(),
@@ -105,7 +105,7 @@ fn match_expr_with_arms(scrutinee_ty: TypeId, arm_patterns: Vec<Vec<HirPattern>>
         .collect();
     HirExpression {
         id: radix_hir::HirId(3),
-        kind: HirExpressionKind::Discerne {
+        kind: HirExpressionKind::Match {
             scrutinees: vec![scrutinee],
             arms,
             exhaustive: false,
@@ -164,7 +164,7 @@ fn empty_or_pattern_is_unchecked_for_coverage() {
     let bool_ty = types.intern(Type::Primitive(crate::Primitive::Bool));
     let mut scrutinee = lit_expr(1);
     scrutinee.ty = Some(bool_ty);
-    let arms = [HirCasuArm {
+    let arms = [HirMatchArm {
         patterns: vec![HirPattern::Or(Vec::new())],
         body: lit_expr(2),
         span: test_span(),
@@ -465,7 +465,7 @@ fn all_multi_scrutinee_match_expr(scrutinee_ty: TypeId) -> HirExpression {
 
     HirExpression {
         id: radix_hir::HirId(30),
-        kind: HirExpressionKind::Discerne {
+        kind: HirExpressionKind::Match {
             scrutinees: vec![scrutinee(1), scrutinee(2)],
             arms: Vec::new(),
             exhaustive: true,
@@ -712,7 +712,7 @@ fn empty_enum_all_accepts_zero_arms() {
     };
     let match_expr = HirExpression {
         id: radix_hir::HirId(3),
-        kind: HirExpressionKind::Discerne {
+        kind: HirExpressionKind::Match {
             scrutinees: vec![scrutinee],
             arms: Vec::new(),
             exhaustive: true,
@@ -824,12 +824,12 @@ fn definitely_covered_enum_without_variant_list_needs_catchall() {
     // All variant arms → not provably covered without the variant list.
     let all_variant_body = arm_body.clone();
     let arms = vec![
-        HirCasuArm {
+        HirMatchArm {
             patterns: vec![HirPattern::Variant(DefId(2), Vec::new())],
             body: all_variant_body.clone(),
             span: test_span(),
         },
-        HirCasuArm {
+        HirMatchArm {
             patterns: vec![HirPattern::Variant(DefId(3), Vec::new())],
             body: all_variant_body,
             span: test_span(),
@@ -850,12 +850,12 @@ fn definitely_covered_enum_without_variant_list_needs_catchall() {
 
     // A catchall arm closes coverage regardless.
     let catchall_arms = vec![
-        HirCasuArm {
+        HirMatchArm {
             patterns: vec![HirPattern::Variant(DefId(2), Vec::new())],
             body: arm_body.clone(),
             span: test_span(),
         },
-        HirCasuArm {
+        HirMatchArm {
             patterns: vec![HirPattern::Wildcard],
             body: arm_body,
             span: test_span(),

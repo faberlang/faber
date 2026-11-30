@@ -15,7 +15,7 @@ pub(super) fn check_sources(
         let ty = checker.check_expr_allowing_direct_intervallum_step(&mut extra.source);
         if matches!(
             extra.source.kind,
-            radix_hir::HirExpressionKind::Intervallum { .. }
+            radix_hir::HirExpressionKind::Range { .. }
         ) && let Some(bound) = checker.intervallum_bound_type(ty)
         {
             let element = checker.constant_range_loop_type(&extra.source, bound);

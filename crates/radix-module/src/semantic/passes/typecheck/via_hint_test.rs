@@ -77,10 +77,10 @@ fn entry_conversions(source: &str) -> Vec<(String, Vec<String>)> {
         };
         let mut node = local.init.as_ref();
         while let Some(expr) = node {
-            let HirExpressionKind::Conversio { source, target, params, .. } = &expr.kind else {
+            let HirExpressionKind::Conversion { source, target, params, .. } = &expr.kind else {
                 break;
             };
-            let crate::hir::HirConversioTarget::Type(ty) = target;
+            let crate::hir::HirConversionTarget::Type(ty) = target;
             let target = format!("{:?}", unit.types.get(*ty));
             let hints = params
                 .iter()

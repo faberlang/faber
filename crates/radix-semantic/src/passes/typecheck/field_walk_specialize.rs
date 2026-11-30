@@ -93,8 +93,8 @@ fn is_field_walk_template(func: &HirFunction, types: &TypeTable) -> bool {
             if self.found {
                 return;
             }
-            if let HirExpressionKind::Itera {
-                mode: radix_hir::HirIteraMode::Ex,
+            if let HirExpressionKind::For {
+                mode: radix_hir::HirForMode::From,
                 coordinates,
                 iter,
                 ..
@@ -615,7 +615,7 @@ impl TypeChecker<'_> {
                 radix_hir::visit::walk_local_mut(self, local);
             }
 
-            fn visit_cape_mut(&mut self, cape: &mut HirCape) {
+            fn visit_cape_mut(&mut self, cape: &mut HirCatch) {
                 cape.binding_ty = cape.binding_ty.map(|ty| self.subst(ty));
                 radix_hir::visit::walk_cape_mut(self, cape);
             }
@@ -645,21 +645,21 @@ impl TypeChecker<'_> {
                             *ty = self.subst(*ty);
                         }
                     }
-                    HirExpressionKind::Itera { binding_ty, .. } => {
+                    HirExpressionKind::For { binding_ty, .. } => {
                         *binding_ty = binding_ty.map(|ty| self.subst(ty));
                     }
-                    HirExpressionKind::Clausura(params, ret_ty, err_ty, _) => {
+                    HirExpressionKind::Closure(params, ret_ty, err_ty, _) => {
                         for param in params {
                             self.visit_param_mut(param);
                         }
                         *ret_ty = ret_ty.map(|ty| self.subst(ty));
                         *err_ty = err_ty.map(|ty| self.subst(ty));
                     }
-                    HirExpressionKind::Verte { target, .. } => {
+                    HirExpressionKind::Ascribe { target, .. } => {
                         *target = self.subst(*target);
                     }
-                    HirExpressionKind::Conversio {
-                        target: radix_hir::HirConversioTarget::Type(target),
+                    HirExpressionKind::Conversion {
+                        target: radix_hir::HirConversionTarget::Type(target),
                         ..
                     } => {
                         *target = self.subst(*target);

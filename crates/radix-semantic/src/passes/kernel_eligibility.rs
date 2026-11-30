@@ -31,8 +31,8 @@ use crate::{
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_stmt};
 use radix_hir::{
-    DefId, HirArgMarker, HirArrayElement, HirBinOp, HirExpression, HirExpressionKind, HirFunction,
-    HirItemKind, HirIteraMode, HirLiteral, HirLocal, HirModule, HirParamMode, HirStatement,
+    DefId, HirArgMarker, HirArrayElement, HirBinOp, HirExpression, HirExpressionKind, HirForMode,
+    HirFunction, HirItemKind, HirLiteral, HirLocal, HirModule, HirParamMode, HirStatement,
     HirStatementKind, HirUnOp,
 };
 use radix_lexer::{Interner, Span};
@@ -676,7 +676,7 @@ fn tensor_parameter(types: &TypeTable, ty: TypeId, mode: HirParamMode) -> bool {
     fixed_tensor(types, ty)
         && matches!(
             mode,
-            HirParamMode::Owned | HirParamMode::De | HirParamMode::In
+            HirParamMode::Owned | HirParamMode::Ref | HirParamMode::Mut
         )
 }
 
@@ -717,7 +717,7 @@ pub fn fixed_tensor_signature(function: &HirFunction, types: &TypeTable) -> bool
 fn tensor_body_shape(body: &radix_hir::HirBlock) -> bool {
     let mut lane_seen = false;
     for statement in &body.statements {
-        let lane = matches!(&statement.kind, HirStatementKind::Expr(expr) if matches!(expr.kind, HirExpressionKind::Itera { filum: Some(_), .. }));
+        let lane = matches!(&statement.kind, HirStatementKind::Expr(expr) if matches!(expr.kind, HirExpressionKind::For { filum: Some(_), .. }));
         if lane {
             if lane_seen {
                 return false;
@@ -726,7 +726,7 @@ fn tensor_body_shape(body: &radix_hir::HirBlock) -> bool {
         } else if lane_seen
             && !matches!(
                 statement.kind,
-                HirStatementKind::Redde(None) | HirStatementKind::Tacet
+                HirStatementKind::Return(None) | HirStatementKind::Pass
             )
         {
             return false;
@@ -826,8 +826,8 @@ impl ScalarScan<'_> {
                 self.visit_expr(target);
                 self.visit_expr(value);
             }
-            HirExpressionKind::Itera {
-                mode: HirIteraMode::Ex,
+            HirExpressionKind::For {
+                mode: HirForMode::From,
                 coordinates,
                 filum: Some(_),
                 binding,
@@ -900,14 +900,14 @@ impl ScalarScan<'_> {
 }
 impl HirVisitor for ScalarScan<'_> {
     fn visit_stmt(&mut self, stmt: &HirStatement) {
-        if self.tensor_mode && matches!(stmt.kind, HirStatementKind::Redde(None)) {
+        if self.tensor_mode && matches!(stmt.kind, HirStatementKind::Return(None)) {
             return;
         }
         if !matches!(
             stmt.kind,
             HirStatementKind::Local(_)
                 | HirStatementKind::Expr(_)
-                | HirStatementKind::Redde(Some(_))
+                | HirStatementKind::Return(Some(_))
         ) {
             self.not_yet(stmt.span);
         }

@@ -57,7 +57,7 @@ fn range_source(types: &TypeTable, expr: &HirExpression) -> bool {
 
 fn single_term(body: &HirBlock) -> bool {
     matches!((body.statements.as_slice(), body.expr.as_deref()), ([], Some(_)))
-        || matches!((body.statements.as_slice(), body.expr.as_deref()), ([statement], None) if matches!(statement.kind, HirStatementKind::Redde(Some(_))))
+        || matches!((body.statements.as_slice(), body.expr.as_deref()), ([statement], None) if matches!(statement.kind, HirStatementKind::Return(Some(_))))
 }
 
 fn cobol_result_supported(types: &TypeTable, op: radix_hir::HirReductionOp, ty: TypeId) -> bool {
@@ -101,18 +101,18 @@ impl HirVisitor for LockstepScan<'_> {
         } = &expr.kind
             && !lockstep.is_empty()
         {
-            let range_kinds = matches!(source.kind, HirExpressionKind::Intervallum { .. })
+            let range_kinds = matches!(source.kind, HirExpressionKind::Range { .. })
                 && lockstep
                     .iter()
-                    .all(|joined| matches!(joined.source.kind, HirExpressionKind::Intervallum { .. }));
+                    .all(|joined| matches!(joined.source.kind, HirExpressionKind::Range { .. }));
             // The C emitter folds range-led heads over its reduction walk:
             // the eight integer identities with no coordinates, grouping,
             // thread, or custom identity. Mixed range/list and range/tensor
             // companions reach the emitter, which owns their carrier refusals.
-            let range_led = matches!(source.kind, HirExpressionKind::Intervallum { .. })
+            let range_led = matches!(source.kind, HirExpressionKind::Range { .. })
                 || lockstep
                     .iter()
-                    .any(|joined| matches!(joined.source.kind, HirExpressionKind::Intervallum { .. }));
+                    .any(|joined| matches!(joined.source.kind, HirExpressionKind::Range { .. }));
             let supported = match self.target {
                 Target::HirC => {
                     range_led

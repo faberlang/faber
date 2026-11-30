@@ -48,12 +48,12 @@ pub use lower::{LowerError, LowerRequest, lower};
 /// this re-export does not validate nodes or broaden the defining crate's contracts.
 pub use nodes::{
     DefId, HirAnnotation, HirAnnotationField, HirAnnotationValue, HirArrayElement, HirAvailability, HirBinOp, HirBlock,
-    HirBlockEnd, HirBreakableKind, HirCallArg, HirCape, HirCasuArm, HirConst, HirConversioRoute, HirConversioTarget,
-    HirCustodi, HirCustodiClause, HirEnum, HirExpression, HirExpressionKind, HirField, HirFunction, HirId, HirImport,
-    HirImportItem, HirIncDec, HirIncDecOp, HirInterface, HirInterfaceMethod, HirItem, HirItemKind, HirIteraMode,
-    HirLiteral, HirLocal, HirMethod, HirModule, HirModuleEnd, HirNonNullKind, HirObjectField, HirObjectKey,
-    HirOptionalChainKind, HirOrdoRouteMember, HirOrdoRow, HirOwnerRef, HirParam, HirParamMode, HirPattern,
-    HirPresentation, HirRangeKind, HirReceiver, HirRefKind, HirSchema, HirSchemaColumn, HirScribeKind,
+    HirBlockEnd, HirBreakableKind, HirCallArg, HirCatch, HirConst, HirConversionRoute, HirConversionTarget, HirEnum,
+    HirEnumConversionMember, HirEnumConversionRow, HirExpression, HirExpressionKind, HirField, HirForMode, HirFunction,
+    HirGuard, HirGuardClause, HirId, HirImport, HirImportItem, HirIncDec, HirIncDecOp, HirInterface,
+    HirInterfaceMethod, HirItem, HirItemKind, HirLiteral, HirLocal, HirMatchArm, HirMethod, HirModule, HirModuleEnd,
+    HirNonNullKind, HirObjectField, HirObjectKey, HirOptionalChainKind, HirOutputKind, HirOwnerRef, HirParam,
+    HirParamMode, HirPattern, HirPresentation, HirRangeKind, HirReceiver, HirRefKind, HirSchema, HirSchemaColumn,
     HirSourceAnchorId, HirStatement, HirStatementKind, HirStatic, HirStoreKind, HirStoreSite, HirStruct,
     HirTestMetadata, HirTestModifier, HirTrivia, HirTriviaAttachment, HirTriviaOwner, HirTriviaOwnerKind, HirTypeAlias,
     HirTypeParam, HirTypeParamConstraint, HirUnOp, HirVariant, HirVariantField, LibraryBinding, LibraryIdentity,

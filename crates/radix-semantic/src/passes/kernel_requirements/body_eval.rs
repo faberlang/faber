@@ -105,18 +105,18 @@ impl BodyFacts<'_> {
             HirExpressionKind::Unary(op, operand) => self.evaluate_unary(expr, *op, operand),
             HirExpressionKind::Binary(op, lhs, rhs) => self.evaluate_binary(expr, *op, lhs, rhs),
             HirExpressionKind::Assign(lhs, rhs) => self.evaluate_assign(expr.span, lhs, rhs),
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 source,
                 target,
                 implicit,
                 ..
             } => self.evaluate_conversio(expr, source, target, implicit.is_some()),
             HirExpressionKind::Widen { operand, .. } => self.evaluate(operand),
-            HirExpressionKind::Verte { source, target, .. } => {
+            HirExpressionKind::Ascribe { source, target, .. } => {
                 let value = self.evaluate(source);
                 self.check_store(expr.span, *target, value)
             }
-            HirExpressionKind::ConversioAssign { target, source, .. } => {
+            HirExpressionKind::ConversionAssign { target, source, .. } => {
                 self.evaluate_conversio_assign(expr.span, target, source)
             }
             HirExpressionKind::Reduction {
@@ -164,13 +164,13 @@ impl BodyFacts<'_> {
                 },
             ),
             HirExpressionKind::Array(elements) => self.evaluate_array_elements(expr.id, elements),
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 cond,
                 then_block,
                 else_block,
                 ..
             } => self.evaluate_si(expr.ty, cond, then_block, else_block.as_ref()),
-            HirExpressionKind::Adfirma(cond, message) => {
+            HirExpressionKind::Assert(cond, message) => {
                 self.evaluate(cond);
                 if let Some(message) = message {
                     self.evaluate(message);
@@ -178,9 +178,9 @@ impl BodyFacts<'_> {
                 self.refine_condition(cond, true);
                 self.declared_range(expr.ty)
             }
-            HirExpressionKind::Dum(cond, body) => self.evaluate_dum(expr.ty, cond, body),
+            HirExpressionKind::While(cond, body) => self.evaluate_dum(expr.ty, cond, body),
             HirExpressionKind::Loop(body) => self.evaluate_loop(expr.ty, body),
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 iter,
                 coordinates,
                 binding,
@@ -192,7 +192,7 @@ impl BodyFacts<'_> {
                 self.visit_tensor_loop(iter, coordinates, *binding, body, None, filum.is_some());
                 self.declared_range(expr.ty)
             }
-            HirExpressionKind::IteraLockstep {
+            HirExpressionKind::ForLockstep {
                 sources,
                 coordinates,
                 bindings,
@@ -208,7 +208,7 @@ impl BodyFacts<'_> {
                 self.visit_tensor_loop_many(first, coordinates, bindings, body);
                 self.declared_range(expr.ty)
             }
-            HirExpressionKind::IteraRange {
+            HirExpressionKind::ForRange {
                 ranges,
                 bindings,
                 body,
@@ -464,7 +464,7 @@ impl BodyFacts<'_> {
         &mut self,
         expr: &HirExpression,
         source: &HirExpression,
-        target: &radix_hir::HirConversioTarget,
+        target: &radix_hir::HirConversionTarget,
         is_implicit: bool,
     ) -> AbstractRange {
         let guard_slot = self.scope.narrowing_guard_slot.take();
@@ -472,7 +472,7 @@ impl BodyFacts<'_> {
         // An implicit conversion is a store into the target slot: it applies
         // the slot's policy and keeps the proven sub-range.
         if is_implicit {
-            let radix_hir::HirConversioTarget::Type(slot) = target;
+            let radix_hir::HirConversionTarget::Type(slot) = target;
             let trapping_before = self.output.trapping_stores.len();
             let stored = self.check_store(expr.span, *slot, value.clone());
             if guard_slot == Some(*slot) {
@@ -958,12 +958,12 @@ impl BodyFacts<'_> {
     /// Whether a bracket index contains a range slot or is itself a range.
     fn index_contains_slice_range(&self, index: &HirExpression) -> bool {
         match &index.kind {
-            HirExpressionKind::Intervallum { .. } => true,
+            HirExpressionKind::Range { .. } => true,
             HirExpressionKind::Array(elements) => elements.iter().any(|element| {
                 matches!(
                     element,
                     HirArrayElement::Expr(expr)
-                        if matches!(expr.kind, HirExpressionKind::Intervallum { .. })
+                        if matches!(expr.kind, HirExpressionKind::Range { .. })
                 )
             }),
             _ => false,

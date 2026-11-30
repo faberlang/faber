@@ -391,7 +391,7 @@ impl TypeChecker<'_> {
             .collect();
         self.ids.next_synthetic_def += rank_u32;
         let group = axis_group_expression(self, &kept, &coordinate_ids, span);
-        let kind = std::mem::replace(&mut expr.kind, HirExpressionKind::Vacua);
+        let kind = std::mem::replace(&mut expr.kind, HirExpressionKind::Empty);
         let HirExpressionKind::MethodCall(receiver, ..) = kind else {
             return AxisReduction::NotApplicable;
         };
@@ -476,9 +476,9 @@ impl TypeChecker<'_> {
                 self.ids.next_synthetic_def += 1;
                 let value = self.synthesized(HirExpressionKind::Path(binding_id), span);
                 let converted = self.synthesized(
-                    HirExpressionKind::Conversio {
+                    HirExpressionKind::Conversion {
                         source: Box::new(value),
-                        target: radix_hir::HirConversioTarget::Type(division_element),
+                        target: radix_hir::HirConversionTarget::Type(division_element),
                         params: Vec::new(),
                         recovery: None,
                         route: None,
@@ -489,7 +489,7 @@ impl TypeChecker<'_> {
                 let body = radix_hir::HirBlock::simple(
                     vec![radix_hir::HirStatement {
                         id: self.fresh_hir_id(),
-                        kind: radix_hir::HirStatementKind::Redde(Some(converted)),
+                        kind: radix_hir::HirStatementKind::Return(Some(converted)),
                         span,
                     }],
                     None,
@@ -531,9 +531,9 @@ impl TypeChecker<'_> {
                 one_literal
             } else {
                 self.synthesized(
-                    HirExpressionKind::Conversio {
+                    HirExpressionKind::Conversion {
                         source: Box::new(one_literal),
-                        target: radix_hir::HirConversioTarget::Type(division_element),
+                        target: radix_hir::HirConversionTarget::Type(division_element),
                         params: Vec::new(),
                         recovery: None,
                         route: None,
@@ -545,7 +545,7 @@ impl TypeChecker<'_> {
             let body = radix_hir::HirBlock::simple(
                 vec![radix_hir::HirStatement {
                     id: self.fresh_hir_id(),
-                    kind: radix_hir::HirStatementKind::Redde(Some(one)),
+                    kind: radix_hir::HirStatementKind::Return(Some(one)),
                     span,
                 }],
                 None,
@@ -608,9 +608,9 @@ impl TypeChecker<'_> {
                 ))
             } else {
                 let result_value = self.synthesized(
-                    HirExpressionKind::Conversio {
+                    HirExpressionKind::Conversion {
                         source: Box::new(quotient),
-                        target: radix_hir::HirConversioTarget::Type(result),
+                        target: radix_hir::HirConversionTarget::Type(result),
                         params: Vec::new(),
                         recovery: None,
                         route: None,
@@ -642,9 +642,9 @@ impl TypeChecker<'_> {
                         Some(float_element) => {
                             let target = self.types.tensor_with_shape(float_element, result_shape);
                             self.synthesized(
-                                HirExpressionKind::Conversio {
+                                HirExpressionKind::Conversion {
                                     source: Box::new(sum),
-                                    target: radix_hir::HirConversioTarget::Type(target),
+                                    target: radix_hir::HirConversionTarget::Type(target),
                                     params: Vec::new(),
                                     recovery: None,
                                     route: None,
@@ -941,12 +941,12 @@ pub(super) fn check_reduction_expr(
         return checker.error_type;
     }
     let has_filter = filter.is_some();
-    let source_ty = if matches!(source.kind, HirExpressionKind::Intervallum { .. }) {
+    let source_ty = if matches!(source.kind, HirExpressionKind::Range { .. }) {
         checker.check_expr_allowing_direct_intervallum_step(source)
     } else {
         checker.check_expr(source)
     };
-    if matches!(source.kind, HirExpressionKind::Intervallum { .. })
+    if matches!(source.kind, HirExpressionKind::Range { .. })
         && (checker.intervallum_bound_type(source_ty).is_some() || !lockstep.is_empty())
     {
         let bound = checker
@@ -1047,7 +1047,7 @@ pub(super) fn check_reduction_expr(
     let extra_bindings = super::reduction_lockstep::check_sources(checker, shape, lockstep);
     if lockstep
         .iter()
-        .any(|extra| matches!(extra.source.kind, HirExpressionKind::Intervallum { .. }))
+        .any(|extra| matches!(extra.source.kind, HirExpressionKind::Range { .. }))
     {
         let sources: Vec<_> = std::iter::once(&*source)
             .chain(lockstep.iter().map(|extra| &extra.source))
@@ -1654,7 +1654,7 @@ fn check_range_reduction_expr(
 
 /// Whether a written range's constant bounds prove it yields at least one value.
 fn range_proven_nonempty(source: &HirExpression) -> bool {
-    let HirExpressionKind::Intervallum {
+    let HirExpressionKind::Range {
         start,
         end,
         step: None,
@@ -1787,13 +1787,15 @@ fn check_carried_body_laws(checker: &mut TypeChecker<'_>, walk: &HirExpression) 
 impl radix_hir::visit::HirVisitor for CarriedBodyState<'_, '_> {
     fn visit_stmt(&mut self, stmt: &HirStatement) {
         let issue = match &stmt.kind {
-            HirStatementKind::Rumpe if self.closure_depth == 0 => {
+            HirStatementKind::Break if self.closure_depth == 0 => {
                 Some(ISSUE_REDUCTA_BODY_FORBIDS_RUMPE)
             }
-            HirStatementKind::Redde(None) if self.closure_depth == 0 => {
+            HirStatementKind::Return(None) if self.closure_depth == 0 => {
                 Some("reducta_carry_bare_return")
             }
-            HirStatementKind::Siste if self.closure_depth > 0 => Some("reducta_stop_in_closure"),
+            HirStatementKind::UnsupportedReduceStop if self.closure_depth > 0 => {
+                Some("reducta_stop_in_closure")
+            }
             _ => None,
         };
         if let Some(issue) = issue {
@@ -1807,13 +1809,15 @@ impl radix_hir::visit::HirVisitor for CarriedBodyState<'_, '_> {
         match &expr.kind {
             HirExpressionKind::CarriedReduction { .. }
             | HirExpressionKind::CarriedReduce { .. } => return,
-            HirExpressionKind::Clausura(..) => {
+            HirExpressionKind::Closure(..) => {
                 self.closure_depth += 1;
                 radix_hir::visit::walk_expr(self, expr);
                 self.closure_depth -= 1;
                 return;
             }
-            HirExpressionKind::Cede(_) | HirExpressionKind::Yield(_) if self.closure_depth == 0 => {
+            HirExpressionKind::LegacySuspend(_) | HirExpressionKind::Yield(_)
+                if self.closure_depth == 0 =>
+            {
                 self.checker.error_issue(
                     SemanticErrorKind::TypeMismatch,
                     ISSUE_REDUCTA_BODY_FORBIDS_CEDE,
@@ -1834,7 +1838,7 @@ impl radix_hir::visit::HirVisitor for CarriedBodyState<'_, '_> {
         radix_hir::visit::walk_expr(self, expr);
     }
 
-    fn visit_cape(&mut self, cape: &HirCape) {
+    fn visit_cape(&mut self, cape: &HirCatch) {
         if self.closure_depth == 0 {
             self.checker.error_issue(
                 SemanticErrorKind::TypeMismatch,
@@ -1982,14 +1986,14 @@ impl ReductionBodyState {
                     self.walk_expr(checker, init);
                 }
             }
-            HirStatementKind::Redde(value) => {
+            HirStatementKind::Return(value) => {
                 self.redde_count += 1;
                 if let Some(value) = value {
                     self.valued_redde += 1;
                     self.walk_expr(checker, value);
                 }
             }
-            HirStatementKind::ReddeFilum(value) => {
+            HirStatementKind::ReturnThread(value) => {
                 // A lane exit is not the term's value-return statement. Inspect its payload
                 // for effects without letting it satisfy the single ordinary `redde` law.
                 if let Some(value) = value {
@@ -1997,16 +2001,16 @@ impl ReductionBodyState {
                 }
             }
             HirStatementKind::ReduceNext(value) => self.walk_expr(checker, value),
-            HirStatementKind::ReduceStop | HirStatementKind::Siste => {}
+            HirStatementKind::ReduceStop | HirStatementKind::UnsupportedReduceStop => {}
             HirStatementKind::Expr(expr) => self.walk_expr(checker, expr),
-            HirStatementKind::Rumpe => checker.error_issue(
+            HirStatementKind::Break => checker.error_issue(
                 SemanticErrorKind::TypeMismatch,
                 ISSUE_REDUCTA_BODY_FORBIDS_RUMPE,
                 stmt.span,
             ),
-            HirStatementKind::Perge | HirStatementKind::Tacet => {}
+            HirStatementKind::Continue | HirStatementKind::Pass => {}
             HirStatementKind::IncDec(inc_dec) => self.walk_place(checker, &inc_dec.target),
-            HirStatementKind::Custodi(custodi) => {
+            HirStatementKind::Guard(custodi) => {
                 for clause in &custodi.clauses {
                     self.walk_expr(checker, &clause.cond);
                     self.walk_block(checker, &clause.body);
@@ -2025,8 +2029,8 @@ impl ReductionBodyState {
         match &expr.kind {
             HirExpressionKind::Path(_)
             | HirExpressionKind::Literal(_)
-            | HirExpressionKind::Insere(_)
-            | HirExpressionKind::Vacua
+            | HirExpressionKind::Embed(_)
+            | HirExpressionKind::Empty
             | HirExpressionKind::Error => {}
             HirExpressionKind::Widen { operand, .. } | HirExpressionKind::Unary(_, operand) => {
                 self.walk_expr(checker, operand);
@@ -2090,13 +2094,13 @@ impl ReductionBodyState {
                 effect(checker, expr.span, "unapproved_effect");
                 self.walk_expr(checker, object);
             }
-            HirExpressionKind::Marked { expr: inner, .. } | HirExpressionKind::Praefixum(inner) => {
+            HirExpressionKind::Marked { expr: inner, .. } | HirExpressionKind::Comptime(inner) => {
                 self.walk_expr(checker, inner);
             }
             HirExpressionKind::Block(block) | HirExpressionKind::Loop(block) => {
                 self.walk_block(checker, block);
             }
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 cond,
                 then_block,
                 then_catch,
@@ -2111,7 +2115,7 @@ impl ReductionBodyState {
                     self.walk_block(checker, else_block);
                 }
             }
-            HirExpressionKind::Discerne {
+            HirExpressionKind::Match {
                 scrutinees, arms, ..
             } => {
                 for scrutinee in scrutinees {
@@ -2121,11 +2125,11 @@ impl ReductionBodyState {
                     self.walk_expr(checker, &arm.body);
                 }
             }
-            HirExpressionKind::Dum(cond, block) => {
+            HirExpressionKind::While(cond, block) => {
                 self.walk_expr(checker, cond);
                 self.walk_block(checker, block);
             }
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 iter: source,
                 body: block,
                 ..
@@ -2133,13 +2137,13 @@ impl ReductionBodyState {
                 self.walk_expr(checker, source);
                 self.walk_block(checker, block);
             }
-            HirExpressionKind::IteraLockstep { sources, body, .. } => {
+            HirExpressionKind::ForLockstep { sources, body, .. } => {
                 for source in sources {
                     self.walk_expr(checker, source);
                 }
                 self.walk_block(checker, body);
             }
-            HirExpressionKind::IteraCampi {
+            HirExpressionKind::ForFields {
                 source,
                 authored_body,
                 steps,
@@ -2151,7 +2155,7 @@ impl ReductionBodyState {
                     self.walk_block(checker, &step.body);
                 }
             }
-            HirExpressionKind::IteraRange { ranges, body, .. } => {
+            HirExpressionKind::ForRange { ranges, body, .. } => {
                 for range in ranges {
                     self.walk_expr(checker, range);
                 }
@@ -2167,7 +2171,7 @@ impl ReductionBodyState {
             | HirExpressionKind::Sort { .. } => {
                 effect(checker, expr.span, "unapproved_effect");
             }
-            HirExpressionKind::Intervallum {
+            HirExpressionKind::Range {
                 start, end, step, ..
             } => {
                 self.walk_expr(checker, start);
@@ -2180,7 +2184,7 @@ impl ReductionBodyState {
                 self.walk_place(checker, target);
                 self.walk_expr(checker, value);
             }
-            HirExpressionKind::ConversioAssign {
+            HirExpressionKind::ConversionAssign {
                 target,
                 source,
                 recovery,
@@ -2216,7 +2220,7 @@ impl ReductionBodyState {
                     self.walk_expr(checker, element);
                 }
             }
-            HirExpressionKind::Scribe(_, elements) | HirExpressionKind::Scriptum(_, elements) => {
+            HirExpressionKind::Output(_, elements) | HirExpressionKind::FormatCall(_, elements) => {
                 effect(checker, expr.span, "host_io");
                 for element in elements {
                     self.walk_expr(checker, element);
@@ -2228,7 +2232,7 @@ impl ReductionBodyState {
                 effect(checker, expr.span, "host_io");
                 self.walk_expr(checker, value);
             }
-            HirExpressionKind::Adfirma(cond, message) => {
+            HirExpressionKind::Assert(cond, message) => {
                 effect(checker, expr.span, "unapproved_effect");
                 self.walk_expr(checker, cond);
                 if let Some(message) = message {
@@ -2275,7 +2279,7 @@ impl ReductionBodyState {
                 self.walk_block(checker, body);
                 self.walk_expr(checker, default);
             }
-            HirExpressionKind::Clausura(params, _, _, body) => {
+            HirExpressionKind::Closure(params, _, _, body) => {
                 effect(checker, expr.span, "dynamic_function");
                 for param in params {
                     if let Some(default) = &param.default {
@@ -2284,7 +2288,7 @@ impl ReductionBodyState {
                 }
                 self.walk_expr(checker, body);
             }
-            HirExpressionKind::Cede(value) | HirExpressionKind::Yield(value) => {
+            HirExpressionKind::LegacySuspend(value) | HirExpressionKind::Yield(value) => {
                 checker.error_issue(
                     SemanticErrorKind::TypeMismatch,
                     ISSUE_REDUCTA_BODY_FORBIDS_CEDE,
@@ -2296,7 +2300,7 @@ impl ReductionBodyState {
                 effect(checker, expr.span, "async_posture");
                 self.walk_expr(checker, value);
             }
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 source, entries, ..
             } => {
                 self.walk_expr(checker, source);
@@ -2306,7 +2310,7 @@ impl ReductionBodyState {
                     }
                 }
             }
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 source, recovery, ..
             } => {
                 if recovery.is_some() {
@@ -2317,7 +2321,7 @@ impl ReductionBodyState {
                     self.walk_expr(checker, recovery);
                 }
             }
-            HirExpressionKind::Ad { opener, .. } => {
+            HirExpressionKind::Route { opener, .. } => {
                 effect(checker, expr.span, "host_runtime");
                 if let Some(opener) = opener {
                     self.walk_expr(checker, opener);
@@ -2356,7 +2360,7 @@ impl ReductionBodyState {
 
     /// Walk a `cape` clause: always refused inside a term body, but its
     /// block is still walked so effects inside it are not missed.
-    fn walk_cape(&mut self, checker: &mut TypeChecker<'_>, cape: &HirCape) {
+    fn walk_cape(&mut self, checker: &mut TypeChecker<'_>, cape: &HirCatch) {
         checker.error_issue(
             SemanticErrorKind::TypeMismatch,
             ISSUE_REDUCTA_BODY_FORBIDS_CAPE,

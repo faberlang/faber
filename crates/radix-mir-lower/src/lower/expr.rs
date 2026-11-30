@@ -111,26 +111,26 @@ pub trait HirExpressionLoweringVisitor {
             HirExpressionKind::OptionalChain(object, chain) => self.visit_optional_chain_expr(object, chain, expr),
             HirExpressionKind::NonNull(object, chain) => self.visit_non_null_expr(object, chain, expr),
             HirExpressionKind::Marked { expr: inner, .. } => self.visit_marked_expr(inner, expr),
-            HirExpressionKind::Vacua => self.visit_vacua_expr(expr),
+            HirExpressionKind::Empty => self.visit_vacua_expr(expr),
             HirExpressionKind::Array(elements) => self.visit_array_expr(elements, expr),
             HirExpressionKind::Struct(def_id, fields) => self.visit_struct_expr(*def_id, fields, expr),
             HirExpressionKind::Tuple(items, _) => self.visit_tuple_expr(items, expr),
-            HirExpressionKind::Verte { source, target, entries } => {
+            HirExpressionKind::Ascribe { source, target, entries } => {
                 self.visit_verte_expr(source, *target, entries.as_ref(), expr)
             }
-            HirExpressionKind::Scribe(kind, args) => self.visit_scribe_expr(*kind, args, expr),
-            HirExpressionKind::Scriptum(template, args) => self.visit_scriptum_expr(*template, args, expr),
+            HirExpressionKind::Output(kind, args) => self.visit_scribe_expr(*kind, args, expr),
+            HirExpressionKind::FormatCall(template, args) => self.visit_scriptum_expr(*template, args, expr),
             HirExpressionKind::Format { value, spec } => self.visit_format_expr(value, *spec, expr),
-            HirExpressionKind::Adfirma(cond, message) => self.visit_adfirma_expr(cond, message.as_deref(), expr),
-            HirExpressionKind::Ad { route, opener } => self.visit_ad_expr(*route, opener.as_deref(), expr),
-            HirExpressionKind::Intervallum { start, end, step, kind, .. } => {
+            HirExpressionKind::Assert(cond, message) => self.visit_adfirma_expr(cond, message.as_deref(), expr),
+            HirExpressionKind::Route { route, opener } => self.visit_ad_expr(*route, opener.as_deref(), expr),
+            HirExpressionKind::Range { start, end, step, kind, .. } => {
                 self.visit_interval_expr(start, end, step.as_deref(), *kind, expr)
             }
-            HirExpressionKind::Conversio { source, target, params, recovery, route, implicit } => {
+            HirExpressionKind::Conversion { source, target, params, recovery, route, implicit } => {
                 if let Some(route) = route {
                     return self.visit_conversio_route_expr(source, route, recovery.as_deref(), expr);
                 }
-                let HirConversioTarget::Type(target_ty) = target;
+                let HirConversionTarget::Type(target_ty) = target;
                 self.visit_conversio_expr(source, *target_ty, params, recovery.as_deref(), implicit.clone(), expr)
             }
             // Implicit widening shares the explicit conversion path; it introduces
@@ -139,16 +139,16 @@ pub trait HirExpressionLoweringVisitor {
                 self.visit_conversio_expr(operand, *to, &[], None, None, expr)
             }
             HirExpressionKind::Block(block) => self.visit_block_expr(block, expr),
-            HirExpressionKind::Si { cond, then_block, then_catch, else_block } => {
+            HirExpressionKind::If { cond, then_block, then_catch, else_block } => {
                 self.visit_si_expr(cond, then_block, then_catch.as_deref(), else_block.as_ref(), expr)
             }
-            HirExpressionKind::Discerne { scrutinees, arms, .. } => self.visit_discerne_expr(scrutinees, arms, expr),
+            HirExpressionKind::Match { scrutinees, arms, .. } => self.visit_discerne_expr(scrutinees, arms, expr),
             HirExpressionKind::Loop(block) => self.visit_loop_expr(block, expr),
-            HirExpressionKind::Dum(cond, block) => self.visit_dum_expr(cond, block, expr),
+            HirExpressionKind::While(cond, block) => self.visit_dum_expr(cond, block, expr),
             // The `filum` lane binder is declared metadata only for the host
             // form (runner semantics identical to the plain loop). The device
             // form's pre-scanned top-level lane region lowers in lane form.
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 mode,
                 coordinates,
                 binding,
@@ -158,13 +158,13 @@ pub trait HirExpressionLoweringVisitor {
                 mutable,
                 ..
             } => self.visit_itera_expr(*mode, coordinates, *binding, *name, *mutable, iter, block, expr),
-            HirExpressionKind::IteraLockstep { sources, coordinates, bindings, body, .. } => {
+            HirExpressionKind::ForLockstep { sources, coordinates, bindings, body, .. } => {
                 self.visit_itera_lockstep_expr(sources, coordinates, bindings, body, expr)
             }
-            HirExpressionKind::IteraRange { ranges, bindings, body, mutable } => {
+            HirExpressionKind::ForRange { ranges, bindings, body, mutable } => {
                 self.visit_itera_range_expr(ranges, bindings, *mutable, body, expr)
             }
-            HirExpressionKind::IteraCampi { source, name_binding, value_binding, steps, .. } => {
+            HirExpressionKind::ForFields { source, name_binding, value_binding, steps, .. } => {
                 self.visit_itera_campi_expr(source, *name_binding, *value_binding, steps, expr)
             }
             HirExpressionKind::Reduction {
@@ -203,11 +203,11 @@ pub trait HirExpressionLoweringVisitor {
                 self.visit_call_default_expr(body, default, *err_ty, expr)
             }
             HirExpressionKind::Assign(_, _) => self.visit_assignment_expr(expr),
-            HirExpressionKind::ConversioAssign { .. } => self.visit_conversio_assign_expr(expr),
+            HirExpressionKind::ConversionAssign { .. } => self.visit_conversio_assign_expr(expr),
             HirExpressionKind::Ref(_, inner) => self.visit_ref_expr(inner, expr),
             HirExpressionKind::Deref(inner) => self.visit_deref_expr(inner, expr),
             HirExpressionKind::ReadLine(_) => self.visit_read_line_expr(expr),
-            HirExpressionKind::Clausura(params, ret_ty, err_ty, body) => {
+            HirExpressionKind::Closure(params, ret_ty, err_ty, body) => {
                 self.visit_clausura_expr(params, ret_ty.as_ref(), err_ty.as_ref(), body, expr)
             }
             HirExpressionKind::Yield(inner) => self.visit_cede_expr(inner, expr),
@@ -400,7 +400,7 @@ pub trait HirExpressionLoweringVisitor {
     /// This constructs runtime calls; it does not print during compilation.
     fn visit_scribe_expr(
         &mut self,
-        kind: HirScribeKind,
+        kind: HirOutputKind,
         args: &[HirExpression],
         expr: &HirExpression,
     ) -> Option<MirOperand>;
@@ -481,7 +481,7 @@ pub trait HirExpressionLoweringVisitor {
     fn visit_conversio_route_expr(
         &mut self,
         source: &HirExpression,
-        route: &radix_hir::HirConversioRoute,
+        route: &radix_hir::HirConversionRoute,
         recovery: Option<&HirExpression>,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
@@ -501,7 +501,7 @@ pub trait HirExpressionLoweringVisitor {
         &mut self,
         cond: &HirExpression,
         then_block: &HirBlock,
-        then_catch: Option<&HirCape>,
+        then_catch: Option<&HirCatch>,
         else_block: Option<&HirBlock>,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
@@ -515,7 +515,7 @@ pub trait HirExpressionLoweringVisitor {
     fn visit_discerne_expr(
         &mut self,
         scrutinees: &[HirExpression],
-        arms: &[HirCasuArm],
+        arms: &[HirMatchArm],
         expr: &HirExpression,
     ) -> Option<MirOperand>;
 
@@ -539,7 +539,7 @@ pub trait HirExpressionLoweringVisitor {
     /// recorded before body lowering, not merely on the presence of a lane annotation.
     fn visit_itera_expr(
         &mut self,
-        mode: HirIteraMode,
+        mode: HirForMode,
         coordinates: &[(DefId, Symbol)],
         binding: DefId,
         name: Symbol,
@@ -633,7 +633,7 @@ pub trait HirExpressionLoweringVisitor {
     ///
     /// The current builder supports the statement-like/vacuum result only and diagnoses
     /// value-producing handled expressions instead of fabricating a joined value.
-    fn visit_handled_expr(&mut self, body: &HirBlock, catch: &HirCape, expr: &HirExpression) -> Option<MirOperand>;
+    fn visit_handled_expr(&mut self, body: &HirBlock, catch: &HirCatch, expr: &HirExpression) -> Option<MirOperand>;
 
     /// Lower a capture boundary that packages a body's normal or alternate result.
     ///
@@ -979,7 +979,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
 
     fn visit_scribe_expr(
         &mut self,
-        kind: HirScribeKind,
+        kind: HirOutputKind,
         args: &[HirExpression],
         expr: &HirExpression,
     ) -> Option<MirOperand> {
@@ -1057,7 +1057,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
     fn visit_conversio_route_expr(
         &mut self,
         source: &HirExpression,
-        route: &radix_hir::HirConversioRoute,
+        route: &radix_hir::HirConversionRoute,
         recovery: Option<&HirExpression>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
@@ -1072,7 +1072,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         &mut self,
         cond: &HirExpression,
         then_block: &HirBlock,
-        then_catch: Option<&HirCape>,
+        then_catch: Option<&HirCatch>,
         else_block: Option<&HirBlock>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
@@ -1082,7 +1082,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
     fn visit_discerne_expr(
         &mut self,
         scrutinees: &[HirExpression],
-        arms: &[HirCasuArm],
+        arms: &[HirMatchArm],
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         self.lower_discerne_expr(scrutinees, arms, expr)
@@ -1098,7 +1098,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
 
     fn visit_itera_expr(
         &mut self,
-        mode: HirIteraMode,
+        mode: HirForMode,
         coordinates: &[(DefId, Symbol)],
         binding: DefId,
         name: Symbol,
@@ -1143,7 +1143,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         self.lower_itera_campi_expr(source, name_binding, value_binding, steps, expr)
     }
 
-    fn visit_handled_expr(&mut self, body: &HirBlock, catch: &HirCape, expr: &HirExpression) -> Option<MirOperand> {
+    fn visit_handled_expr(&mut self, body: &HirBlock, catch: &HirCatch, expr: &HirExpression) -> Option<MirOperand> {
         self.lower_handled_expr(body, catch, expr)
     }
 

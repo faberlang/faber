@@ -44,7 +44,7 @@ impl FunctionBuilder<'_> {
     /// flush element writebacks. Returns the stored place; conversion-check tests in `radix-module`
     /// pin equivalence with explicit `↦`.
     pub(super) fn lower_conversio_assign_expr(&mut self, expr: &HirExpression) -> Option<MirOperand> {
-        let HirExpressionKind::ConversioAssign { target, source, recovery, .. } = &expr.kind else {
+        let HirExpressionKind::ConversionAssign { target, source, recovery, .. } = &expr.kind else {
             return self.lower_expr_value(expr);
         };
         let fallback_ty = self.expr_ty(source)?;
@@ -69,7 +69,7 @@ impl FunctionBuilder<'_> {
         // `a ↤ x via R`: `expr` is the `↤` node, so the `via` hint travels exactly as the explicit
         // `x ↦ T via R` conversion's params.
         let params: &[Symbol] = match &expr.kind {
-            HirExpressionKind::ConversioAssign { params, .. } => params,
+            HirExpressionKind::ConversionAssign { params, .. } => params,
             _ => &[],
         };
         let converted = self.lower_conversio(source, ty.semantic_id(), params, recovery, None, expr)?;

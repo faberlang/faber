@@ -107,7 +107,7 @@ impl HirVisitor for FunctionBuilder<'_> {
                 self.record_resource_local(local.def_id);
             }
             HirStatementKind::Expr(expr) => self.visit_expr(expr),
-            HirStatementKind::Redde(Some(expr)) => {
+            HirStatementKind::Return(Some(expr)) => {
                 // Inline scan and reduction terms reuse `redde` to yield a term value.
                 // `ReturnTarget` makes `FilumCapture` and `ReductionFold` mutually exclusive.
                 match &self.scopes.return_target {
@@ -155,7 +155,7 @@ impl HirVisitor for FunctionBuilder<'_> {
                     }
                 }
             }
-            HirStatementKind::Redde(None) => {
+            HirStatementKind::Return(None) => {
                 if self.scopes.return_target.filum_capture().is_some() {
                     self.errors
                         .push(MirError::unsupported(stmt.span, "filum reduction redde without a term value"));
@@ -164,7 +164,7 @@ impl HirVisitor for FunctionBuilder<'_> {
                 self.emit_device_exits_to(0, stmt.span);
                 self.terminate_current(MirTerminatorKind::Return(None), stmt.span);
             }
-            HirStatementKind::ReddeFilum(_) => self.errors.push(MirError {
+            HirStatementKind::ReturnThread(_) => self.errors.push(MirError {
                 message: "return thread lowering is pending".to_owned(),
                 issue: "return_thread_lowering_pending".to_owned(),
                 span: stmt.span,
@@ -172,14 +172,14 @@ impl HirVisitor for FunctionBuilder<'_> {
             }),
             HirStatementKind::ReduceNext(value) => self.lower_reduce_next(value, stmt.span),
             HirStatementKind::ReduceStop => self.lower_reduce_stop(stmt.span),
-            HirStatementKind::Siste => self
+            HirStatementKind::UnsupportedReduceStop => self
                 .errors
                 .push(MirError::unsupported(stmt.span, "carried_stop_source_shape_not_lowered")),
-            HirStatementKind::Rumpe => self.lower_rumpe(stmt.span),
-            HirStatementKind::Perge => self.lower_perge(stmt.span),
-            HirStatementKind::Tacet => {}
+            HirStatementKind::Break => self.lower_rumpe(stmt.span),
+            HirStatementKind::Continue => self.lower_perge(stmt.span),
+            HirStatementKind::Pass => {}
             HirStatementKind::IncDec(inc_dec) => self.lower_inc_dec_stmt(stmt.span, inc_dec),
-            HirStatementKind::Custodi(custodi) => {
+            HirStatementKind::Guard(custodi) => {
                 // Each clause is a separate guarded statement, not an else-if arm. A terminating
                 // clause can close the frontier, so later clauses must observe it before lowering.
                 for clause in &custodi.clauses {
@@ -192,7 +192,7 @@ impl HirVisitor for FunctionBuilder<'_> {
         }
         // Captured/folded returns exit early above; ordinary sealed exits make this check a no-op.
         // `tacet` creates no work and must not introduce a delivery point on its own.
-        if !matches!(stmt.kind, HirStatementKind::Tacet | HirStatementKind::Siste) {
+        if !matches!(stmt.kind, HirStatementKind::Pass | HirStatementKind::UnsupportedReduceStop) {
             self.deliver_after_statement(stmt.span);
         }
     }
@@ -210,7 +210,7 @@ impl HirVisitor for FunctionBuilder<'_> {
             HirExpressionKind::Assign(_, _) => {
                 self.lower_assignment_expr(expr);
             }
-            HirExpressionKind::ConversioAssign { .. } => {
+            HirExpressionKind::ConversionAssign { .. } => {
                 self.lower_conversio_assign_expr(expr);
             }
             _ => {

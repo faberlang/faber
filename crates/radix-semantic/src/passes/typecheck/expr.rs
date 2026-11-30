@@ -277,9 +277,9 @@ fn collect_comma_head_clause_ids(expr: &HirExpression, depth: usize) -> Vec<HirI
             break;
         }
         let body = match &current.kind {
-            HirExpressionKind::Itera { body, .. }
-            | HirExpressionKind::IteraLockstep { body, .. }
-            | HirExpressionKind::IteraRange { body, .. } => body,
+            HirExpressionKind::For { body, .. }
+            | HirExpressionKind::ForLockstep { body, .. }
+            | HirExpressionKind::ForRange { body, .. } => body,
             _ => break,
         };
         let Some(HirStatement {
@@ -372,7 +372,7 @@ impl TypeChecker<'_> {
         iter: &HirExpression,
         bound: TypeId,
     ) -> TypeId {
-        let HirExpressionKind::Intervallum { start, end, .. } = &iter.kind else {
+        let HirExpressionKind::Range { start, end, .. } = &iter.kind else {
             return bound;
         };
         let (Some(a), Some(b)) = (
@@ -537,7 +537,7 @@ impl TypeChecker<'_> {
         if matches!(expr.kind, HirExpressionKind::Array(_)) {
             return true;
         }
-        let HirExpressionKind::Verte {
+        let HirExpressionKind::Ascribe {
             source,
             target,
             entries,
@@ -550,7 +550,7 @@ impl TypeChecker<'_> {
                 || matches!(
                     &source.kind,
                     HirExpressionKind::Literal(
-                        HirLiteral::JsonValor(radix_syntax::JsonValue::Object(_))
+                        HirLiteral::JsonValue(radix_syntax::JsonValue::Object(_))
                             | HirLiteral::Regex(..)
                     ) | HirExpressionKind::Array(_)
                 ))
@@ -714,7 +714,7 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         let empty_object = matches!(
             &expr.kind,
-            HirExpressionKind::Literal(HirLiteral::JsonValor(radix_syntax::JsonValue::Object(
+            HirExpressionKind::Literal(HirLiteral::JsonValue(radix_syntax::JsonValue::Object(
                 members
             ))) if members.is_empty()
         );
@@ -751,7 +751,7 @@ impl TypeChecker<'_> {
         expr: &mut HirExpression,
         expected: Option<TypeId>,
     ) -> Option<TypeId> {
-        let HirExpressionKind::Verte {
+        let HirExpressionKind::Ascribe {
             source,
             target,
             entries,
@@ -765,7 +765,7 @@ impl TypeChecker<'_> {
         let entry_form = entries.is_none()
             && matches!(
                 &source.kind,
-                HirExpressionKind::Literal(HirLiteral::JsonValor(radix_syntax::JsonValue::Object(
+                HirExpressionKind::Literal(HirLiteral::JsonValue(radix_syntax::JsonValue::Object(
                     _
                 )))
             );
@@ -802,7 +802,7 @@ impl TypeChecker<'_> {
                 return Some(concrete);
             }
             let placeholder = HirExpressionKind::Tuple(Vec::new(), None);
-            if let HirExpressionKind::Verte { source, .. } =
+            if let HirExpressionKind::Ascribe { source, .. } =
                 std::mem::replace(&mut expr.kind, placeholder)
             {
                 expr.kind = source.kind;
@@ -817,7 +817,7 @@ impl TypeChecker<'_> {
                 Type::Tensor(..) | Type::Vector(..) | Type::Matrix(..)
             )
         {
-            expr.kind = HirExpressionKind::Vacua;
+            expr.kind = HirExpressionKind::Empty;
             expr.ty = None;
             return match self.desugar_empty_dense(expr, Some(concrete)) {
                 super::empty_dense::EmptyDense::Refused => Some(concrete),
@@ -833,7 +833,7 @@ impl TypeChecker<'_> {
                 // The named error stands alone: the node takes the slot's type.
                 return Some(concrete);
             }
-            expr.kind = HirExpressionKind::Literal(HirLiteral::JsonValor(
+            expr.kind = HirExpressionKind::Literal(HirLiteral::JsonValue(
                 radix_syntax::JsonValue::Object(Vec::new()),
             ));
         }
@@ -858,7 +858,7 @@ impl TypeChecker<'_> {
         expected: Option<TypeId>,
     ) -> Option<TypeId> {
         let hole = match &expr.kind {
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 source,
                 target,
                 entries: None,
@@ -897,7 +897,7 @@ impl TypeChecker<'_> {
         };
         let set_literal = set_target.is_some()
             && match &expr.kind {
-                HirExpressionKind::Verte { source, .. } => match &source.kind {
+                HirExpressionKind::Ascribe { source, .. } => match &source.kind {
                     HirExpressionKind::Array(elements) => all_expr(elements),
                     _ => false,
                 },
@@ -914,7 +914,7 @@ impl TypeChecker<'_> {
         }
         if hole {
             let placeholder = HirExpressionKind::Tuple(Vec::new(), None);
-            if let HirExpressionKind::Verte { source, .. } =
+            if let HirExpressionKind::Ascribe { source, .. } =
                 std::mem::replace(&mut expr.kind, placeholder)
             {
                 expr.kind = source.kind;
@@ -952,9 +952,9 @@ impl TypeChecker<'_> {
             };
             let array_ty = self.types.array(elem_ty);
             self.check_expr_with_expected(&mut source, Some(array_ty));
-            expr.kind = HirExpressionKind::Conversio {
+            expr.kind = HirExpressionKind::Conversion {
                 source: Box::new(source),
-                target: HirConversioTarget::Type(set_ty),
+                target: HirConversionTarget::Type(set_ty),
                 params: Vec::new(),
                 recovery: None,
                 route: None,
@@ -979,7 +979,7 @@ impl TypeChecker<'_> {
         expected: Option<TypeId>,
     ) -> Option<TypeId> {
         let hole = match &expr.kind {
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 source,
                 target,
                 entries: None,
@@ -1005,7 +1005,7 @@ impl TypeChecker<'_> {
             return Some(self.error_type);
         }
         let placeholder = HirExpressionKind::Tuple(Vec::new(), None);
-        if let HirExpressionKind::Verte { source, .. } =
+        if let HirExpressionKind::Ascribe { source, .. } =
             std::mem::replace(&mut expr.kind, placeholder)
         {
             expr.kind = source.kind;
@@ -1108,8 +1108,8 @@ impl TypeChecker<'_> {
         }
 
         if let Some(field_walk) = field_walk {
-            expr.kind = match std::mem::replace(&mut expr.kind, HirExpressionKind::Vacua) {
-                HirExpressionKind::Itera { iter, body, .. } => HirExpressionKind::IteraCampi {
+            expr.kind = match std::mem::replace(&mut expr.kind, HirExpressionKind::Empty) {
+                HirExpressionKind::For { iter, body, .. } => HirExpressionKind::ForFields {
                     source: iter,
                     name_binding: field_walk.name_binding,
                     name_binding_name: field_walk.name_binding_name,
@@ -1174,7 +1174,7 @@ impl TypeChecker<'_> {
         let in_place_twin = self.desugar_numeric_twin(expr);
         // `empty` at a dense tensor, vector, or matrix slot is the typed zero
         // of that slot; rewrite it before it is checked.
-        let empty_refused = matches!(expr.kind, HirExpressionKind::Vacua)
+        let empty_refused = matches!(expr.kind, HirExpressionKind::Empty)
             && expr.ty.is_none()
             && matches!(
                 self.desugar_empty_dense(expr, expected),
@@ -1298,7 +1298,7 @@ impl TypeChecker<'_> {
         // `vacua` or a tuple literal landing in an optional / union slot is the
         // slot's single collection / tuple member; the store widens it.
         let mut resolved = match expr.kind {
-            HirExpressionKind::Vacua => self.vacua_collection_member(resolved).unwrap_or(resolved),
+            HirExpressionKind::Empty => self.vacua_collection_member(resolved).unwrap_or(resolved),
             HirExpressionKind::Tuple(..) => self
                 .single_slot_member(resolved, |ty| matches!(ty, Type::Tuple(_)))
                 .unwrap_or(resolved),
@@ -1433,8 +1433,8 @@ impl TypeChecker<'_> {
             return false;
         }
         let all_coordinates = match &mut expr.kind {
-            HirExpressionKind::Itera { coordinates, .. }
-            | HirExpressionKind::IteraLockstep { coordinates, .. } => std::mem::take(coordinates),
+            HirExpressionKind::For { coordinates, .. }
+            | HirExpressionKind::ForLockstep { coordinates, .. } => std::mem::take(coordinates),
             _ => return false,
         };
         if all_coordinates.is_empty() {
@@ -1555,7 +1555,7 @@ impl TypeChecker<'_> {
     pub(super) fn check_itera_expr(
         &mut self,
         expr_id: HirId,
-        mode: radix_hir::HirIteraMode,
+        mode: radix_hir::HirForMode,
         coordinate_bindings: &mut Vec<(DefId, Symbol)>,
         (binding, binding_name): (DefId, Symbol),
         mutable: bool,
@@ -1573,12 +1573,12 @@ impl TypeChecker<'_> {
         // member series, which the ordinary expression checker rejects as a
         // type-kind name. Use the enum type as the source type; every other
         // expression still checks normally.
-        let enum_source_ty = if matches!(mode, radix_hir::HirIteraMode::Ab) {
+        let enum_source_ty = if matches!(mode, radix_hir::HirForMode::Range) {
             None
         } else {
             self.enum_iteration_source_type(iter)
         };
-        let iter_ty = if matches!(mode, radix_hir::HirIteraMode::Ab) {
+        let iter_ty = if matches!(mode, radix_hir::HirForMode::Range) {
             self.check_expr_allowing_unbounded_intervallum(iter)
         } else if let Some(ty) = enum_source_ty {
             iter.ty = Some(ty);
@@ -1590,7 +1590,7 @@ impl TypeChecker<'_> {
         // is a read-only view of the carrier collection. Use that
         // carrier for iterable-shape dispatch; field projections
         // retain their `Ref` type for access and borrow checks.
-        let dispatch_ty = if matches!(mode, radix_hir::HirIteraMode::Ab) {
+        let dispatch_ty = if matches!(mode, radix_hir::HirForMode::Range) {
             iter_ty
         } else {
             self.types
@@ -1602,12 +1602,12 @@ impl TypeChecker<'_> {
         let mut ex_head_rank: Option<usize> = None;
         if in_comma_head {
             match mode {
-                radix_hir::HirIteraMode::Ab => {
+                radix_hir::HirForMode::Range => {
                     let (claimed, unclaimed) = self.claim_comma_head_coordinates(1, false);
                     *coordinate_bindings = claimed;
                     comma_head_unclaimed = unclaimed;
                 }
-                radix_hir::HirIteraMode::Ex => {
+                radix_hir::HirForMode::From => {
                     match comma_head_source_rank(self.types, dispatch_ty) {
                         SourceCoordRank::Rank(rank) => {
                             let (claimed, unclaimed) =
@@ -1647,7 +1647,7 @@ impl TypeChecker<'_> {
                         }
                     }
                 }
-                radix_hir::HirIteraMode::De => {
+                radix_hir::HirForMode::Ref => {
                     self.error_issue(
                         SemanticErrorKind::TypeMismatch,
                         ISSUE_ITERA_APUD_REQUIRES_EX,
@@ -1666,15 +1666,15 @@ impl TypeChecker<'_> {
 
         let is_zero_origin_unstepped = matches!(
             &iter.kind,
-            HirExpressionKind::Intervallum { start, step, .. }
+            HirExpressionKind::Range { start, step, .. }
                 if matches!(
                     &start.kind,
                     HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0))
                 ) && step.is_none()
         );
-        let has_range_coord = matches!(mode, radix_hir::HirIteraMode::Ab)
+        let has_range_coord = matches!(mode, radix_hir::HirForMode::Range)
             && (!coordinate_bindings.is_empty() || in_comma_head);
-        if matches!(mode, radix_hir::HirIteraMode::Ab) {
+        if matches!(mode, radix_hir::HirForMode::Range) {
             super::range::check_range_extent_binder_shadowing(self, iter, binding_name);
             let is_unbounded = radix_hir::is_unbounded_intervallum(iter);
             if lane_domain && is_unbounded {
@@ -1684,7 +1684,7 @@ impl TypeChecker<'_> {
                     iter.span,
                 );
             } else if lane_domain
-                && matches!(&iter.kind, HirExpressionKind::Intervallum { .. })
+                && matches!(&iter.kind, HirExpressionKind::Range { .. })
                 && !is_zero_origin_unstepped
             {
                 self.errors.push(
@@ -1709,7 +1709,7 @@ impl TypeChecker<'_> {
         // immediate instance fields. Typecheck unrolls the walk into one checked
         // step per field, so no per-field union or erased carrier is introduced.
         if !in_comma_head
-            && matches!(mode, radix_hir::HirIteraMode::Ex)
+            && matches!(mode, radix_hir::HirForMode::From)
             && has_coordinates
             && matches!(
                 self.types.get(dispatch_ty),
@@ -1731,7 +1731,7 @@ impl TypeChecker<'_> {
         }
 
         if !in_comma_head
-            && matches!(mode, radix_hir::HirIteraMode::Ex)
+            && matches!(mode, radix_hir::HirForMode::From)
             && has_coordinates
             && matches!(self.types.get(dispatch_ty), Type::Param(_))
         {
@@ -1747,7 +1747,7 @@ impl TypeChecker<'_> {
 
         // Mode checking is independent of source/arity checking so a bad
         // coordinate clause does not prevent binding and checking the body.
-        if has_coordinates && matches!(mode, radix_hir::HirIteraMode::De) {
+        if has_coordinates && matches!(mode, radix_hir::HirForMode::Ref) {
             self.error_issue(
                 SemanticErrorKind::TypeMismatch,
                 ISSUE_ITERA_APUD_REQUIRES_EX,
@@ -1756,7 +1756,7 @@ impl TypeChecker<'_> {
         }
 
         if !in_comma_head
-            && matches!(mode, radix_hir::HirIteraMode::Ab)
+            && matches!(mode, radix_hir::HirForMode::Range)
             && has_coordinates
             && coordinate_bindings.len() != 1
         {
@@ -1777,7 +1777,7 @@ impl TypeChecker<'_> {
         // reject `apud` fail-closed.
         let number = self.number_type();
         let mut coordinate_types = vec![number; coordinate_bindings.len()];
-        let check_ex_coordinates = matches!(mode, radix_hir::HirIteraMode::Ex)
+        let check_ex_coordinates = matches!(mode, radix_hir::HirForMode::From)
             && (!in_comma_head
                 || ex_head_rank.is_some_and(|rank| rank == coordinate_bindings.len()));
         if check_ex_coordinates {
@@ -1823,7 +1823,7 @@ impl TypeChecker<'_> {
             coordinate_types = types;
         }
 
-        let elem_ty = if matches!(mode, radix_hir::HirIteraMode::Ab) {
+        let elem_ty = if matches!(mode, radix_hir::HirForMode::Range) {
             if let Some(bound) = self.intervallum_bound_type(iter_ty) {
                 self.constant_range_loop_type(iter, bound)
             } else {
@@ -1843,7 +1843,7 @@ impl TypeChecker<'_> {
         // keeping `coordinates` empty on the range HIR node so every backend
         // executes an ordinary counted range.
         let mut materialized_range_coord: Option<DefId> = None;
-        if matches!(mode, radix_hir::HirIteraMode::Ab)
+        if matches!(mode, radix_hir::HirForMode::Range)
             && coordinate_bindings.len() == 1
             && is_zero_origin_unstepped
             && self.intervallum_bound_type(iter_ty).is_some()
@@ -1894,7 +1894,7 @@ impl TypeChecker<'_> {
         for (def_id, _) in &comma_head_unclaimed {
             self.insert_binding(*def_id, number);
         }
-        if matches!(mode, radix_hir::HirIteraMode::Ex) && self.body.posture.is_nucleum_entry() {
+        if matches!(mode, radix_hir::HirForMode::From) && self.body.posture.is_nucleum_entry() {
             super::tensor_index::record_coordinate_binder_extents(
                 self,
                 dispatch_ty,
@@ -1905,10 +1905,10 @@ impl TypeChecker<'_> {
         // Interval facts for the binders, seeded before the loop-entry policy
         // runs so a body that may write a mutable source drops them.
         match mode {
-            radix_hir::HirIteraMode::Ab => {
+            radix_hir::HirForMode::Range => {
                 self.seed_range_loop_binder(binding, binding_name, iter);
             }
-            radix_hir::HirIteraMode::Ex if !coordinate_bindings.is_empty() => {
+            radix_hir::HirForMode::From if !coordinate_bindings.is_empty() => {
                 self.seed_coordinates(dispatch_ty, Some(iter), coordinate_bindings);
             }
             _ => {}
@@ -2255,7 +2255,7 @@ impl TypeChecker<'_> {
         ) {
             return;
         }
-        expr.kind = match std::mem::replace(&mut expr.kind, HirExpressionKind::Vacua) {
+        expr.kind = match std::mem::replace(&mut expr.kind, HirExpressionKind::Empty) {
             HirExpressionKind::Binary(_, lhs, rhs) => {
                 let mut reduction = *lhs;
                 if let HirExpressionKind::Reduction { identity, .. } = &mut reduction.kind {

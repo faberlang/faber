@@ -1021,7 +1021,7 @@ impl TypeChecker<'_> {
     pub(super) fn check_own_bind_rhs(&mut self, rhs: &HirExpression) {
         match &rhs.kind {
             HirExpressionKind::Literal(_)
-            | HirExpressionKind::Vacua
+            | HirExpressionKind::Empty
             | HirExpressionKind::Array(_)
             | HirExpressionKind::Struct(_, _)
             | HirExpressionKind::Tuple(_, _)
@@ -1030,14 +1030,14 @@ impl TypeChecker<'_> {
             | HirExpressionKind::Gradient { .. }
             | HirExpressionKind::Binary(_, _, _)
             | HirExpressionKind::Unary(_, _)
-            | HirExpressionKind::Clausura(..)
-            | HirExpressionKind::Intervallum { .. }
-            | HirExpressionKind::Scriptum(_, _)
-            | HirExpressionKind::Conversio { .. }
-            | HirExpressionKind::Verte { .. }
+            | HirExpressionKind::Closure(..)
+            | HirExpressionKind::Range { .. }
+            | HirExpressionKind::FormatCall(_, _)
+            | HirExpressionKind::Conversion { .. }
+            | HirExpressionKind::Ascribe { .. }
             | HirExpressionKind::ReadLine(_)
-            | HirExpressionKind::Ad { .. }
-            | HirExpressionKind::Praefixum(_)
+            | HirExpressionKind::Route { .. }
+            | HirExpressionKind::Comptime(_)
             | HirExpressionKind::TypeCheck { .. }
             | HirExpressionKind::Error => {}
             HirExpressionKind::Path(_) => match self.rhs_access_marker(rhs) {
@@ -1290,7 +1290,7 @@ impl TypeChecker<'_> {
         // window decline in `check_index_from_type`.
         let (_, payload) = self.types.peel_access_marker(resolved);
         if let Type::Tensor(elem, shape) = self.types.get(payload).clone() {
-            if matches!(index.kind, HirExpressionKind::Intervallum { .. }) {
+            if matches!(index.kind, HirExpressionKind::Range { .. }) {
                 return super::tensor_index::check_tensor_bracket_range_index(
                     self, obj_ty, elem, shape, index,
                 );
@@ -1310,7 +1310,7 @@ impl TypeChecker<'_> {
                 ) || matches!(
                     element,
                     HirArrayElement::Expr(expr)
-                        if matches!(expr.kind, HirExpressionKind::Intervallum { ..})
+                        if matches!(expr.kind, HirExpressionKind::Range { ..})
                 )
             })
         {
@@ -1321,7 +1321,7 @@ impl TypeChecker<'_> {
         // A register-vector range stays a vector with width derived from literal
         // bounds, so it must precede the generic list-window rejection.
         if let Type::Vector(elem, width) = self.types.get(payload).clone()
-            && matches!(index.kind, HirExpressionKind::Intervallum { .. })
+            && matches!(index.kind, HirExpressionKind::Range { .. })
         {
             return super::tensor_index::check_vector_bracket_range_index(self, elem, width, index);
         }
@@ -1518,7 +1518,7 @@ impl TypeChecker<'_> {
     /// window appends a type-mismatch diagnostic without changing the result type.
     /// This does not prove arbitrary runtime indexing safe.
     fn reject_static_bytes_index_oob(&mut self, object: &HirExpression, index: &HirExpression) {
-        let HirExpressionKind::Literal(HirLiteral::Octeti(sym)) = object.kind else {
+        let HirExpressionKind::Literal(HirLiteral::Bytes(sym)) = object.kind else {
             return;
         };
         let Some(raw) = self.interned_literal_payload(sym) else {
@@ -1907,7 +1907,7 @@ fn static_bytes_index_window(index: &HirExpression) -> Option<(usize, usize)> {
             let end = start.checked_add(1)?;
             Some((start, end))
         }
-        HirExpressionKind::Intervallum {
+        HirExpressionKind::Range {
             start, end, kind, ..
         } => {
             let HirExpressionKind::Literal(HirLiteral::Int(start)) = start.kind else {

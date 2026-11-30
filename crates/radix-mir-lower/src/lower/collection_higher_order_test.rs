@@ -15,7 +15,7 @@ fn sort_key_probe_ignores_nested_collection_bodies() {
     };
     let block = |id, ty| {
         HirBlock::simple(
-            vec![HirStatement { id: HirId(id), kind: HirStatementKind::Redde(Some(literal(id + 1, ty))), span }],
+            vec![HirStatement { id: HirId(id), kind: HirStatementKind::Return(Some(literal(id + 1, ty))), span }],
             None,
             span,
         )
@@ -72,7 +72,7 @@ fn sort_key_probe_ignores_nested_collection_bodies() {
     };
     for expression in [reduction, nested, scan] {
         let outer = HirBlock::simple(
-            vec![HirStatement { id: HirId(30), kind: HirStatementKind::Redde(Some(expression)), span }],
+            vec![HirStatement { id: HirId(30), kind: HirStatementKind::Return(Some(expression)), span }],
             None,
             span,
         );
@@ -115,7 +115,7 @@ fn sort_key_probe_keeps_first_selector_return_type() {
     let span = Span::default();
     let return_value = |id, ty| HirStatement {
         id: HirId(id),
-        kind: HirStatementKind::Redde(Some(HirExpression {
+        kind: HirStatementKind::Return(Some(HirExpression {
             id: HirId(id + 1),
             kind: HirExpressionKind::Literal(if ty == boolean {
                 HirLiteral::Bool(true)
@@ -148,7 +148,7 @@ fn sort_key_probe_visits_return_value_before_enclosing_return() {
     let value = HirExpression {
         id: HirId(2),
         kind: HirExpressionKind::Block(HirBlock::simple(
-            vec![HirStatement { id: HirId(3), kind: HirStatementKind::Redde(Some(inner)), span }],
+            vec![HirStatement { id: HirId(3), kind: HirStatementKind::Return(Some(inner)), span }],
             None,
             span,
         )),
@@ -156,7 +156,7 @@ fn sort_key_probe_visits_return_value_before_enclosing_return() {
         span,
     };
     let body = HirBlock::simple(
-        vec![HirStatement { id: HirId(4), kind: HirStatementKind::Redde(Some(value)), span }],
+        vec![HirStatement { id: HirId(4), kind: HirStatementKind::Return(Some(value)), span }],
         None,
         span,
     );

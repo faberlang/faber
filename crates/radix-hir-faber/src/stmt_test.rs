@@ -36,7 +36,7 @@ fn value_position_blocks_are_not_classified_as_block_statements() {
     let block = HirBlock::simple(Vec::new(), None, Span::default());
     let value_kinds = [
         HirExpressionKind::Block(block.clone()),
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             cond: Box::new(HirExpression {
                 id: HirId(3),
                 kind: HirExpressionKind::Literal(HirLiteral::Bool(true)),
@@ -47,7 +47,7 @@ fn value_position_blocks_are_not_classified_as_block_statements() {
             then_catch: None,
             else_block: Some(block.clone()),
         },
-        HirExpressionKind::Discerne {
+        HirExpressionKind::Match {
             scrutinees: Vec::new(),
             arms: Vec::new(),
             exhaustive: false,
@@ -71,18 +71,18 @@ fn block_control_statements_are_classified_as_block_statements() {
     };
     let block = HirBlock::simple(Vec::new(), None, Span::default());
     let controls = [
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             cond: Box::new(cond.clone()),
             then_block: block.clone(),
             then_catch: None,
             else_block: None,
         },
-        HirExpressionKind::Discerne {
+        HirExpressionKind::Match {
             scrutinees: vec![cond],
             arms: Vec::new(),
             exhaustive: false,
         },
-        HirExpressionKind::Dum(
+        HirExpressionKind::While(
             Box::new(HirExpression {
                 id: HirId(4),
                 kind: HirExpressionKind::Literal(HirLiteral::Bool(true)),

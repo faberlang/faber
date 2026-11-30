@@ -26,9 +26,9 @@ fn first_loop_flag(unit: &AnalyzedFixture) -> (&'static str, bool) {
         );
     };
     match &expr.kind {
-        HirExpressionKind::Itera { mutable, .. } => ("Itera", *mutable),
-        HirExpressionKind::IteraLockstep { mutable, .. } => ("IteraLockstep", *mutable),
-        HirExpressionKind::IteraRange { mutable, .. } => ("IteraRange", *mutable),
+        HirExpressionKind::For { mutable, .. } => ("Itera", *mutable),
+        HirExpressionKind::ForLockstep { mutable, .. } => ("IteraLockstep", *mutable),
+        HirExpressionKind::ForRange { mutable, .. } => ("IteraRange", *mutable),
         HirExpressionKind::Reduction { mutable, .. } => ("Reduction", *mutable),
         other => panic!("expected a loop node, got: {other:?}"),
     }
@@ -89,14 +89,14 @@ functio f() {
     let HirStatementKind::Expr(outer) = &body.statements[0].kind else {
         panic!("expected outer loop expression");
     };
-    let HirExpressionKind::Itera { mutable, body, .. } = &outer.kind else {
+    let HirExpressionKind::For { mutable, body, .. } = &outer.kind else {
         panic!("expected outer Itera, got {:?}", outer.kind);
     };
     assert!(*mutable);
     let HirStatementKind::Expr(inner) = &body.statements[0].kind else {
         panic!("expected inner loop expression");
     };
-    let HirExpressionKind::Itera { mutable, .. } = &inner.kind else {
+    let HirExpressionKind::For { mutable, .. } = &inner.kind else {
         panic!("expected inner Itera, got {:?}", inner.kind);
     };
     assert!(*mutable);

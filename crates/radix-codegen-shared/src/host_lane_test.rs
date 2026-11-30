@@ -1,6 +1,6 @@
 use super::{HostLanePlan, HostLaneReason, host_lane_plan};
 use radix_hir::{
-    DefId, HirBlock, HirExpression, HirExpressionKind, HirId, HirIteraMode, HirLocal, HirStatement,
+    DefId, HirBlock, HirExpression, HirExpressionKind, HirForMode, HirId, HirLocal, HirStatement,
     HirStatementKind,
 };
 use radix_lexer::{Interner, Span, Symbol};
@@ -59,8 +59,8 @@ impl Fixture {
     fn lane_loop(&self, body: HirBlock) -> HirExpression {
         self.expr(
             1,
-            HirExpressionKind::Itera {
-                mode: HirIteraMode::Ex,
+            HirExpressionKind::For {
+                mode: HirForMode::From,
                 coordinates: vec![(COORDINATE, Symbol(12))],
                 filum: Some(1),
                 binding: ELEMENT,
@@ -193,7 +193,7 @@ fn refuses_pending_carried_reducta_forms_in_lane_body() {
     let fixture = Fixture::new();
     let siste = HirStatement {
         id: HirId(80),
-        kind: HirStatementKind::Siste,
+        kind: HirStatementKind::UnsupportedReduceStop,
         span: Span::new(80, 81),
     };
     let body = empty_block(
@@ -258,7 +258,7 @@ fn refuses_throw_and_catch_in_lane_body() {
         73,
         HirExpressionKind::Handled {
             body: empty_block(Vec::new(), Some(fixture.input_at_lane())),
-            catch: Box::new(radix_hir::HirCape {
+            catch: Box::new(radix_hir::HirCatch {
                 binding_def_id: DefId(16),
                 binding_name: Symbol(16),
                 binding_ty: Some(fixture.scalar),
@@ -360,8 +360,8 @@ fn refuses_printing_in_lane_body() {
     let fixture = Fixture::new();
     let print = fixture.expr(
         78,
-        HirExpressionKind::Scribe(
-            radix_hir::HirScribeKind::Scribe,
+        HirExpressionKind::Output(
+            radix_hir::HirOutputKind::Write,
             vec![fixture.input_at_lane()],
         ),
         None,
@@ -405,8 +405,8 @@ fn inner_counted_loop_uses_two_lane_threshold() {
     let fixture = Fixture::new();
     let inner = fixture.expr(
         90,
-        HirExpressionKind::Itera {
-            mode: HirIteraMode::Ab,
+        HirExpressionKind::For {
+            mode: HirForMode::Range,
             coordinates: Vec::new(),
             filum: None,
             binding: DefId(17),
@@ -414,7 +414,7 @@ fn inner_counted_loop_uses_two_lane_threshold() {
             binding_ty: Some(fixture.scalar),
             iter: Box::new(fixture.expr(
                 91,
-                HirExpressionKind::Intervallum {
+                HirExpressionKind::Range {
                     start: Box::new(fixture.expr(
                         92,
                         HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0)),
@@ -537,7 +537,7 @@ fn host_lane_copy_plan_requires_both_planner_and_nontrapping_body() {
     );
 
     // A sequential loop has the same copy body but must not become a host launch.
-    let HirExpressionKind::Itera { filum, .. } = &mut copy.kind else {
+    let HirExpressionKind::For { filum, .. } = &mut copy.kind else {
         unreachable!()
     };
     *filum = None;
@@ -564,7 +564,7 @@ fn host_lane_copy_plan_requires_both_planner_and_nontrapping_body() {
 
     // A mutable binder changes per-lane semantics and is not the proven copy.
     let mut mutable = f.lane_loop(body());
-    let HirExpressionKind::Itera {
+    let HirExpressionKind::For {
         mutable: binder_mutable,
         ..
     } = &mut mutable.kind

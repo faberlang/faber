@@ -19,7 +19,7 @@
 //! and assumes representable offsets. IDs, symbols, and mutation versions must come from this
 //! checker run. No I/O is performed.
 
-use radix_hir::{HirBinOp, HirCallArg, HirConversioTarget, HirExpression, HirExpressionKind};
+use radix_hir::{HirBinOp, HirCallArg, HirConversionTarget, HirExpression, HirExpressionKind};
 use radix_intrinsics::{IntrinsicReceiver, MethodIntrinsic};
 
 use super::flow_range::{BoundKey, IntRange};
@@ -32,9 +32,9 @@ use super::{DefId, ErrorSink, TypeChecker};
 fn through_store(expr: &HirExpression) -> &HirExpression {
     match &expr.kind {
         HirExpressionKind::Widen { operand, .. } => through_store(operand),
-        HirExpressionKind::Conversio {
+        HirExpressionKind::Conversion {
             source,
-            target: HirConversioTarget::Type(_),
+            target: HirConversionTarget::Type(_),
             implicit: Some(_),
             ..
         } => through_store(source),

@@ -719,7 +719,7 @@ impl TypeChecker<'_> {
         availability: &'b [radix_hir::HirAvailability],
     ) -> Option<&'b radix_hir::HirAvailability> {
         availability.iter().find(|availability| match availability {
-            radix_hir::HirAvailability::Nondum { target, .. } => {
+            radix_hir::HirAvailability::NotYet { target, .. } => {
                 target.is_none_or(|target| self.annotation_target_matches(target))
             }
         })
@@ -925,8 +925,8 @@ impl TypeChecker<'_> {
             }
             HirLiteral::String(_) => self.text_type(),
             HirLiteral::Ascii(sym) => self.check_ascii_literal(*sym, span, expected),
-            HirLiteral::Octeti(sym) => self.check_bytes_literal(*sym, span),
-            HirLiteral::JsonValor(value) => self.check_json_value_literal(value, span, expected),
+            HirLiteral::Bytes(sym) => self.check_bytes_literal(*sym, span),
+            HirLiteral::JsonValue(value) => self.check_json_value_literal(value, span, expected),
             // Regex engine syntax is target-specific: this phase checks no
             // pattern contents. Dynamic text conversion has its own failable
             // path in `convert.rs`; do not apply that path to literal typing.

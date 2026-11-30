@@ -467,8 +467,8 @@ impl BodyFacts<'_> {
             HirStatementKind::Expr(expr) => {
                 self.evaluate(expr);
             }
-            HirStatementKind::Redde(value) => self.visit_redde(stmt.span, value.as_ref()),
-            HirStatementKind::ReddeFilum(value) => {
+            HirStatementKind::Return(value) => self.visit_redde(stmt.span, value.as_ref()),
+            HirStatementKind::ReturnThread(value) => {
                 if let Some(value) = value {
                     self.evaluate(value);
                 }
@@ -477,12 +477,12 @@ impl BodyFacts<'_> {
                 self.evaluate(value);
             }
             HirStatementKind::IncDec(inc_dec) => self.visit_inc_dec(stmt.span, inc_dec),
-            HirStatementKind::Custodi(custodi) => self.visit_custodi(custodi),
+            HirStatementKind::Guard(custodi) => self.visit_custodi(custodi),
             HirStatementKind::ReduceStop
-            | HirStatementKind::Siste
-            | HirStatementKind::Rumpe
-            | HirStatementKind::Perge
-            | HirStatementKind::Tacet => {}
+            | HirStatementKind::UnsupportedReduceStop
+            | HirStatementKind::Break
+            | HirStatementKind::Continue
+            | HirStatementKind::Pass => {}
         }
     }
 
@@ -518,7 +518,7 @@ impl BodyFacts<'_> {
         }
     }
 
-    fn visit_custodi(&mut self, custodi: &radix_hir::HirCustodi) {
+    fn visit_custodi(&mut self, custodi: &radix_hir::HirGuard) {
         for clause in &custodi.clauses {
             // Each clause may or may not run: walk it with its condition
             // refined true, then join the result with the state before the
@@ -623,8 +623,8 @@ impl BodyFacts<'_> {
     ) -> AbstractRange {
         let is_store_conversion = matches!(
             &expr.kind,
-            HirExpressionKind::Conversio {
-                target: radix_hir::HirConversioTarget::Type(target),
+            HirExpressionKind::Conversion {
+                target: radix_hir::HirConversionTarget::Type(target),
                 implicit: Some(_),
                 ..
             } if *target == slot
@@ -689,7 +689,7 @@ impl BodyFacts<'_> {
         self.widen_mutated_loop_ranges(&mutated);
         // A single counted range lowers as Itera, not IteraRange. Its binder
         // has the interval's bounds, not a tensor element's range.
-        if matches!(iter.kind, HirExpressionKind::Intervallum { .. }) {
+        if matches!(iter.kind, HirExpressionKind::Range { .. }) {
             let range = self.range_binding(iter);
             self.check_value_intermediate(iter.span, range.clone(), None);
             self.flow.ranges.insert(binding, range);
@@ -817,7 +817,7 @@ impl BodyFacts<'_> {
         rhs: &HirExpression,
         truth: bool,
     ) {
-        let HirExpressionKind::Intervallum {
+        let HirExpressionKind::Range {
             start,
             end,
             step,
@@ -854,7 +854,7 @@ impl BodyFacts<'_> {
     /// unit-step bounds hold for any run-time step. A literal step that is not
     /// positive can never run the body, so it gives no bounds.
     pub(super) fn range_binding(&self, expr: &HirExpression) -> AbstractRange {
-        let HirExpressionKind::Intervallum {
+        let HirExpressionKind::Range {
             start,
             end,
             step,
@@ -915,7 +915,7 @@ impl BodyFacts<'_> {
 
     fn try_handle_prelaunch_expr(&mut self, expr: &HirExpression) -> bool {
         match &expr.kind {
-            HirExpressionKind::Adfirma(cond, message)
+            HirExpressionKind::Assert(cond, message)
                 if self.is_prelaunch_uniform_expr(cond)
                     && message
                         .as_deref()
@@ -924,7 +924,7 @@ impl BodyFacts<'_> {
                 self.refine_condition(cond, true);
                 true
             }
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 cond,
                 then_block,
                 then_catch: None,
@@ -972,7 +972,7 @@ impl BodyFacts<'_> {
             HirExpressionKind::Binary(_, lhs, rhs) => {
                 self.is_prelaunch_uniform_expr(lhs) && self.is_prelaunch_uniform_expr(rhs)
             }
-            HirExpressionKind::Intervallum {
+            HirExpressionKind::Range {
                 start, end, step, ..
             } => {
                 self.is_prelaunch_uniform_expr(start)
@@ -981,14 +981,14 @@ impl BodyFacts<'_> {
                         .as_deref()
                         .is_none_or(|s| self.is_prelaunch_uniform_expr(s))
             }
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 source,
                 recovery: None,
                 params,
                 ..
             } if params.is_empty() => self.is_prelaunch_uniform_expr(source),
             HirExpressionKind::Widen { operand, .. } => self.is_prelaunch_uniform_expr(operand),
-            HirExpressionKind::Scriptum(_, args) => {
+            HirExpressionKind::FormatCall(_, args) => {
                 args.iter().all(|arg| self.is_prelaunch_uniform_expr(arg))
             }
             HirExpressionKind::Format { value, .. } => self.is_prelaunch_uniform_expr(value),

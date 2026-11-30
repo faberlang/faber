@@ -103,13 +103,13 @@ impl HirVisitor for TermFacts {
             | E::Unary(..)
             | E::Block(_)
             | E::Loop(_)
-            | E::Dum(..)
-            | E::Si {
+            | E::While(..)
+            | E::If {
                 then_catch: None, ..
             }
             | E::Tuple(..)
-            | E::Intervallum { .. } => {}
-            E::Itera { filum: None, .. } | E::IteraRange { .. } => {}
+            | E::Range { .. } => {}
+            E::For { filum: None, .. } | E::ForRange { .. } => {}
             _ => self.unsupported = true,
         }
         walk_expr(self, expr);
@@ -504,7 +504,7 @@ pub(crate) fn classify_kernel(
         fn visit_expr(&mut self, expr: &HirExpression) {
             match &expr.kind {
                 HirExpressionKind::Reduction { filum: true, .. } => self.grids += 1,
-                HirExpressionKind::Itera { filum: Some(_), .. }
+                HirExpressionKind::For { filum: Some(_), .. }
                 | HirExpressionKind::Throw(_)
                 | HirExpressionKind::Scan { .. } => self.unverified = true,
                 _ => {}

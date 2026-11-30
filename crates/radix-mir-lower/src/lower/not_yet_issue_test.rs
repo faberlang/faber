@@ -47,7 +47,7 @@ fn reduction_prelude_is_refused_before_visiting_source() {
     // before specialization reads the node; carrying neither must reach the
     // reduction lowering itself (whose own gaps are not this refusal).
     let carried: [(Vec<HirStatement>, Option<(radix_hir::DefId, Symbol)>); 2] = [
-        (vec![HirStatement { id: HirId(3), kind: HirStatementKind::Tacet, span }], None),
+        (vec![HirStatement { id: HirId(3), kind: HirStatementKind::Pass, span }], None),
         (Vec::new(), Some((radix_hir::DefId(4), Symbol(7)))),
     ];
     for body in [None, Some(HirBlock::default())] {

@@ -350,7 +350,7 @@ fn validate_implied_range_starts(
         }
 
         fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
-            if let radix_hir::HirExpressionKind::Intervallum {
+            if let radix_hir::HirExpressionKind::Range {
                 start,
                 implied_start: true,
                 ..
@@ -455,27 +455,27 @@ fn collect_stmt_expr_defs(
             }
         }
         HirStatementKind::Expr(expr)
-        | HirStatementKind::Redde(Some(expr))
-        | HirStatementKind::ReddeFilum(Some(expr))
+        | HirStatementKind::Return(Some(expr))
+        | HirStatementKind::ReturnThread(Some(expr))
         | HirStatementKind::ReduceNext(expr) => {
             collect_expr_defs(expr, registry);
         }
         HirStatementKind::IncDec(inc) => {
             collect_expr_defs(&inc.target, registry);
         }
-        HirStatementKind::Custodi(cust) => {
+        HirStatementKind::Guard(cust) => {
             for clause in &cust.clauses {
                 collect_expr_defs(&clause.cond, registry);
                 collect_block_defs(&clause.body, registry);
             }
         }
-        HirStatementKind::Rumpe
-        | HirStatementKind::Perge
-        | HirStatementKind::Tacet
-        | HirStatementKind::Redde(None)
-        | HirStatementKind::ReddeFilum(None)
+        HirStatementKind::Break
+        | HirStatementKind::Continue
+        | HirStatementKind::Pass
+        | HirStatementKind::Return(None)
+        | HirStatementKind::ReturnThread(None)
         | HirStatementKind::ReduceStop
-        | HirStatementKind::Siste => {}
+        | HirStatementKind::UnsupportedReduceStop => {}
     }
 }
 
@@ -509,8 +509,8 @@ fn collect_expr_defs(
     match &expr.kind {
         HirExpressionKind::Path(_)
         | HirExpressionKind::Literal(_)
-        | HirExpressionKind::Insere(_)
-        | HirExpressionKind::Vacua
+        | HirExpressionKind::Embed(_)
+        | HirExpressionKind::Empty
         | HirExpressionKind::ReadLine(_)
         | HirExpressionKind::Error => {}
         HirExpressionKind::Marked { expr, .. } => collect_expr_defs(expr, registry),
@@ -605,7 +605,7 @@ fn collect_expr_defs(
                 collect_block_defs(body, registry);
             }
         }
-        HirExpressionKind::Praefixum(inner)
+        HirExpressionKind::Comptime(inner)
         | HirExpressionKind::Format { value: inner, .. }
         | HirExpressionKind::Unary(_, inner)
         | HirExpressionKind::Ref(_, inner)
@@ -677,7 +677,7 @@ fn collect_expr_defs(
             }
         }
         HirExpressionKind::Block(block) => collect_block_defs(block, registry),
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             cond,
             then_block,
             then_catch,
@@ -693,7 +693,7 @@ fn collect_expr_defs(
                 collect_block_defs(else_block, registry);
             }
         }
-        HirExpressionKind::Discerne {
+        HirExpressionKind::Match {
             scrutinees, arms, ..
         } => {
             for s in scrutinees {
@@ -707,11 +707,11 @@ fn collect_expr_defs(
             }
         }
         HirExpressionKind::Loop(body) => collect_block_defs(body, registry),
-        HirExpressionKind::Dum(cond, body) => {
+        HirExpressionKind::While(cond, body) => {
             collect_expr_defs(cond, registry);
             collect_block_defs(body, registry);
         }
-        HirExpressionKind::Itera {
+        HirExpressionKind::For {
             coordinates,
             binding: def_id,
             iter: iterable,
@@ -725,7 +725,7 @@ fn collect_expr_defs(
             collect_expr_defs(iterable, registry);
             collect_block_defs(body, registry);
         }
-        HirExpressionKind::IteraLockstep {
+        HirExpressionKind::ForLockstep {
             sources,
             coordinates,
             bindings,
@@ -745,7 +745,7 @@ fn collect_expr_defs(
         }
         // Field-walk binders are definition sites recorded on the node with
         // their source spellings.
-        HirExpressionKind::IteraCampi {
+        HirExpressionKind::ForFields {
             source,
             name_binding,
             value_binding,
@@ -763,7 +763,7 @@ fn collect_expr_defs(
         }
         // Range-product binders are definition sites, so paths in the body
         // must be able to resolve them even though no local statement declares them.
-        HirExpressionKind::IteraRange {
+        HirExpressionKind::ForRange {
             ranges,
             bindings,
             body,
@@ -777,7 +777,7 @@ fn collect_expr_defs(
             }
             collect_block_defs(body, registry);
         }
-        HirExpressionKind::Intervallum {
+        HirExpressionKind::Range {
             start, end, step, ..
         } => {
             collect_expr_defs(start, registry);
@@ -786,7 +786,7 @@ fn collect_expr_defs(
                 collect_expr_defs(s, registry);
             }
         }
-        HirExpressionKind::ConversioAssign {
+        HirExpressionKind::ConversionAssign {
             target,
             source,
             recovery,
@@ -818,12 +818,12 @@ fn collect_expr_defs(
                 collect_expr_defs(e, registry);
             }
         }
-        HirExpressionKind::Scribe(_, args) | HirExpressionKind::Scriptum(_, args) => {
+        HirExpressionKind::Output(_, args) | HirExpressionKind::FormatCall(_, args) => {
             for a in args {
                 collect_expr_defs(a, registry);
             }
         }
-        HirExpressionKind::Adfirma(expr, msg) => {
+        HirExpressionKind::Assert(expr, msg) => {
             collect_expr_defs(expr, registry);
             if let Some(m) = msg {
                 collect_expr_defs(m, registry);
@@ -846,17 +846,17 @@ fn collect_expr_defs(
             collect_block_defs(body, registry);
             collect_expr_defs(default, registry);
         }
-        HirExpressionKind::Clausura(params, _, _, body) => {
+        HirExpressionKind::Closure(params, _, _, body) => {
             for param in params {
                 collect_param_defs(param, registry);
             }
             collect_expr_defs(body, registry);
         }
-        HirExpressionKind::Cede(inner)
+        HirExpressionKind::LegacySuspend(inner)
         | HirExpressionKind::ReturnAwait(inner)
         | HirExpressionKind::Await(inner)
         | HirExpressionKind::Yield(inner) => collect_expr_defs(inner, registry),
-        HirExpressionKind::Verte {
+        HirExpressionKind::Ascribe {
             source, entries, ..
         } => {
             collect_expr_defs(source, registry);
@@ -873,7 +873,7 @@ fn collect_expr_defs(
                 }
             }
         }
-        HirExpressionKind::Conversio {
+        HirExpressionKind::Conversion {
             source, recovery, ..
         } => {
             collect_expr_defs(source, registry);
@@ -882,7 +882,7 @@ fn collect_expr_defs(
             }
         }
         HirExpressionKind::Widen { operand, .. } => collect_expr_defs(operand, registry),
-        HirExpressionKind::Ad { opener, .. } => {
+        HirExpressionKind::Route { opener, .. } => {
             if let Some(o) = opener {
                 collect_expr_defs(o, registry);
             }
@@ -1056,8 +1056,8 @@ fn collect_hir_registry_for_hir<'a>(
         registry.insert(stmt.id);
         match &stmt.kind {
             HirStatementKind::Expr(expr)
-            | HirStatementKind::Redde(Some(expr))
-            | HirStatementKind::ReddeFilum(Some(expr))
+            | HirStatementKind::Return(Some(expr))
+            | HirStatementKind::ReturnThread(Some(expr))
             | HirStatementKind::ReduceNext(expr) => {
                 collect_expr(expr, registry);
             }
@@ -1067,19 +1067,19 @@ fn collect_hir_registry_for_hir<'a>(
                     collect_expr(init, registry);
                 }
             }
-            HirStatementKind::Custodi(cust) => {
+            HirStatementKind::Guard(cust) => {
                 for clause in &cust.clauses {
                     collect_expr(&clause.cond, registry);
                     collect_block(&clause.body, registry);
                 }
             }
-            HirStatementKind::Rumpe
-            | HirStatementKind::Perge
-            | HirStatementKind::Tacet
-            | HirStatementKind::Redde(None)
-            | HirStatementKind::ReddeFilum(None)
+            HirStatementKind::Break
+            | HirStatementKind::Continue
+            | HirStatementKind::Pass
+            | HirStatementKind::Return(None)
+            | HirStatementKind::ReturnThread(None)
             | HirStatementKind::ReduceStop
-            | HirStatementKind::Siste => {}
+            | HirStatementKind::UnsupportedReduceStop => {}
         }
     }
 
@@ -1159,7 +1159,7 @@ fn collect_hir_registry_for_hir<'a>(
             HirExpressionKind::Unary(_, inner)
             | HirExpressionKind::Ref(_, inner)
             | HirExpressionKind::Deref(inner)
-            | HirExpressionKind::Praefixum(inner)
+            | HirExpressionKind::Comptime(inner)
             | HirExpressionKind::Format { value: inner, .. } => {
                 collect_expr(inner, registry);
             }
@@ -1215,7 +1215,7 @@ fn collect_hir_registry_for_hir<'a>(
             | HirExpressionKind::TypeCheck { expr, .. }
             | HirExpressionKind::Panic(expr)
             | HirExpressionKind::Throw(expr)
-            | HirExpressionKind::Cede(expr)
+            | HirExpressionKind::LegacySuspend(expr)
             | HirExpressionKind::ReturnAwait(expr)
             | HirExpressionKind::Await(expr)
             | HirExpressionKind::Yield(expr) => {
@@ -1234,7 +1234,7 @@ fn collect_hir_registry_for_hir<'a>(
                 }
             }
             HirExpressionKind::Block(block) => collect_block(block, registry),
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 cond,
                 then_block,
                 then_catch,
@@ -1249,7 +1249,7 @@ fn collect_hir_registry_for_hir<'a>(
                     collect_block(else_block, registry);
                 }
             }
-            HirExpressionKind::Discerne {
+            HirExpressionKind::Match {
                 scrutinees, arms, ..
             } => {
                 for s in scrutinees {
@@ -1260,11 +1260,11 @@ fn collect_hir_registry_for_hir<'a>(
                 }
             }
             HirExpressionKind::Loop(body) => collect_block(body, registry),
-            HirExpressionKind::Dum(cond, body) => {
+            HirExpressionKind::While(cond, body) => {
                 collect_expr(cond, registry);
                 collect_block(body, registry);
             }
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 iter: iterable,
                 body,
                 ..
@@ -1272,13 +1272,13 @@ fn collect_hir_registry_for_hir<'a>(
                 collect_expr(iterable, registry);
                 collect_block(body, registry);
             }
-            HirExpressionKind::IteraLockstep { sources, body, .. } => {
+            HirExpressionKind::ForLockstep { sources, body, .. } => {
                 for source in sources {
                     collect_expr(source, registry);
                 }
                 collect_block(body, registry);
             }
-            HirExpressionKind::IteraCampi {
+            HirExpressionKind::ForFields {
                 source,
                 authored_body,
                 steps,
@@ -1291,13 +1291,13 @@ fn collect_hir_registry_for_hir<'a>(
                 }
             }
             // Range expressions can own side-table sites independently of the body.
-            HirExpressionKind::IteraRange { ranges, body, .. } => {
+            HirExpressionKind::ForRange { ranges, body, .. } => {
                 for range in ranges {
                     collect_expr(range, registry);
                 }
                 collect_block(body, registry);
             }
-            HirExpressionKind::ConversioAssign {
+            HirExpressionKind::ConversionAssign {
                 target,
                 source,
                 recovery,
@@ -1330,12 +1330,12 @@ fn collect_hir_registry_for_hir<'a>(
                     collect_expr(e, registry);
                 }
             }
-            HirExpressionKind::Scribe(_, args) | HirExpressionKind::Scriptum(_, args) => {
+            HirExpressionKind::Output(_, args) | HirExpressionKind::FormatCall(_, args) => {
                 for a in args {
                     collect_expr(a, registry);
                 }
             }
-            HirExpressionKind::Adfirma(expr, msg) => {
+            HirExpressionKind::Assert(expr, msg) => {
                 collect_expr(expr, registry);
                 if let Some(m) = msg {
                     collect_expr(m, registry);
@@ -1352,7 +1352,7 @@ fn collect_hir_registry_for_hir<'a>(
                 collect_block(body, registry);
                 collect_expr(default, registry);
             }
-            HirExpressionKind::Clausura(params, _, _, body) => {
+            HirExpressionKind::Closure(params, _, _, body) => {
                 for param in params {
                     if let Some(ref init) = param.default {
                         collect_expr(init, registry);
@@ -1360,7 +1360,7 @@ fn collect_hir_registry_for_hir<'a>(
                 }
                 collect_expr(body, registry);
             }
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 source, entries, ..
             } => {
                 collect_expr(source, registry);
@@ -1377,7 +1377,7 @@ fn collect_hir_registry_for_hir<'a>(
                     }
                 }
             }
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 source, recovery, ..
             } => {
                 collect_expr(source, registry);
@@ -1386,12 +1386,12 @@ fn collect_hir_registry_for_hir<'a>(
                 }
             }
             HirExpressionKind::Widen { operand, .. } => collect_expr(operand, registry),
-            HirExpressionKind::Ad { opener, .. } => {
+            HirExpressionKind::Route { opener, .. } => {
                 if let Some(o) = opener {
                     collect_expr(o, registry);
                 }
             }
-            HirExpressionKind::Intervallum {
+            HirExpressionKind::Range {
                 start, end, step, ..
             } => {
                 collect_expr(start, registry);
@@ -1402,8 +1402,8 @@ fn collect_hir_registry_for_hir<'a>(
             }
             HirExpressionKind::Path(_)
             | HirExpressionKind::Literal(_)
-            | HirExpressionKind::Insere(_)
-            | HirExpressionKind::Vacua
+            | HirExpressionKind::Embed(_)
+            | HirExpressionKind::Empty
             | HirExpressionKind::ReadLine(_)
             | HirExpressionKind::Error => {}
         }
@@ -2049,7 +2049,7 @@ pub(crate) fn validate_referential_integrity(
                     checks.check_type(*ty)?;
                 }
             }
-            radix_hir::HirTypeParamConstraint::Implet(bounds) => {
+            radix_hir::HirTypeParamConstraint::Implements(bounds) => {
                 for bound in bounds {
                     checks.check_def(bound.contract)?;
                     for ty in &bound.args {
@@ -2174,10 +2174,10 @@ pub(crate) fn validate_referential_integrity(
             }
             for m in &test_meta.modifiers {
                 match m {
-                    radix_hir::HirTestModifier::Omitte(s)
-                    | radix_hir::HirTestModifier::Futurum(s)
+                    radix_hir::HirTestModifier::Skip(s)
+                    | radix_hir::HirTestModifier::Future(s)
                     | radix_hir::HirTestModifier::Tag(s)
-                    | radix_hir::HirTestModifier::SolumIn(s) => checks.check_symbol(*s)?,
+                    | radix_hir::HirTestModifier::OnlyIn(s) => checks.check_symbol(*s)?,
                     _ => {}
                 }
             }
@@ -2314,7 +2314,7 @@ pub(crate) fn validate_referential_integrity(
         }
         for method in &item.methods {
             for a in &method.availability {
-                let radix_hir::HirAvailability::Nondum { target, reason } = a;
+                let radix_hir::HirAvailability::NotYet { target, reason } = a;
                 if let Some(t) = target {
                     checks.check_symbol(*t)?;
                 }
@@ -2378,27 +2378,27 @@ pub(crate) fn validate_referential_integrity(
                 }
             }
             HirStatementKind::Expr(expr)
-            | HirStatementKind::Redde(Some(expr))
-            | HirStatementKind::ReddeFilum(Some(expr))
+            | HirStatementKind::Return(Some(expr))
+            | HirStatementKind::ReturnThread(Some(expr))
             | HirStatementKind::ReduceNext(expr) => {
                 validate_expr(expr, checks)?;
             }
             HirStatementKind::IncDec(inc) => {
                 validate_expr(&inc.target, checks)?;
             }
-            HirStatementKind::Custodi(cust) => {
+            HirStatementKind::Guard(cust) => {
                 for clause in &cust.clauses {
                     validate_expr(&clause.cond, checks)?;
                     validate_block(&clause.body, checks)?;
                 }
             }
-            HirStatementKind::Rumpe
-            | HirStatementKind::Perge
-            | HirStatementKind::Tacet
-            | HirStatementKind::Redde(None)
-            | HirStatementKind::ReddeFilum(None)
+            HirStatementKind::Break
+            | HirStatementKind::Continue
+            | HirStatementKind::Pass
+            | HirStatementKind::Return(None)
+            | HirStatementKind::ReturnThread(None)
             | HirStatementKind::ReduceStop
-            | HirStatementKind::Siste => {}
+            | HirStatementKind::UnsupportedReduceStop => {}
         }
         Ok(())
     }
@@ -2527,7 +2527,7 @@ pub(crate) fn validate_referential_integrity(
             HirExpressionKind::Literal(lit) => match lit {
                 radix_hir::HirLiteral::String(s)
                 | radix_hir::HirLiteral::Ascii(s)
-                | radix_hir::HirLiteral::Octeti(s)
+                | radix_hir::HirLiteral::Bytes(s)
                 | radix_hir::HirLiteral::Regex(s, None) => checks.check_symbol(*s)?,
                 radix_hir::HirLiteral::Regex(s, Some(f)) => {
                     checks.check_symbol(*s)?;
@@ -2540,13 +2540,13 @@ pub(crate) fn validate_referential_integrity(
                 validate_expr(rhs, checks)?;
             }
             HirExpressionKind::Unary(_, inner)
-            | HirExpressionKind::Cede(inner)
+            | HirExpressionKind::LegacySuspend(inner)
             | HirExpressionKind::ReturnAwait(inner)
             | HirExpressionKind::Await(inner)
             | HirExpressionKind::Yield(inner)
             | HirExpressionKind::Ref(_, inner)
             | HirExpressionKind::Deref(inner)
-            | HirExpressionKind::Praefixum(inner) => {
+            | HirExpressionKind::Comptime(inner) => {
                 validate_expr(inner, checks)?;
             }
             HirExpressionKind::Call(callee, type_args, args, _) => {
@@ -2638,7 +2638,7 @@ pub(crate) fn validate_referential_integrity(
             HirExpressionKind::Block(block) => {
                 validate_block(block, checks)?;
             }
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 cond,
                 then_block,
                 then_catch,
@@ -2658,7 +2658,7 @@ pub(crate) fn validate_referential_integrity(
                     validate_block(else_block, checks)?;
                 }
             }
-            HirExpressionKind::Discerne {
+            HirExpressionKind::Match {
                 scrutinees, arms, ..
             } => {
                 for s in scrutinees {
@@ -2674,11 +2674,11 @@ pub(crate) fn validate_referential_integrity(
             HirExpressionKind::Loop(body) => {
                 validate_block(body, checks)?;
             }
-            HirExpressionKind::Dum(cond, body) => {
+            HirExpressionKind::While(cond, body) => {
                 validate_expr(cond, checks)?;
                 validate_block(body, checks)?;
             }
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 coordinates,
                 binding: def_id,
                 binding_name: sym,
@@ -2695,7 +2695,7 @@ pub(crate) fn validate_referential_integrity(
                 validate_expr(iterable, checks)?;
                 validate_block(body, checks)?;
             }
-            HirExpressionKind::IteraLockstep {
+            HirExpressionKind::ForLockstep {
                 sources,
                 coordinates,
                 bindings,
@@ -2718,7 +2718,7 @@ pub(crate) fn validate_referential_integrity(
             // A concrete field walk is unrolled at typecheck into step bodies;
             // it has no artifact-carried form, so refuse it by name rather than
             // accept one step list as the analyzed program.
-            HirExpressionKind::IteraCampi { .. } => {
+            HirExpressionKind::ForFields { .. } => {
                 return Err(HirArtifactError::MalformedSnapshot {
                     kind: "hir",
                     detail: "concrete field walk (`itera` over a record or class subject) \
@@ -2728,7 +2728,7 @@ pub(crate) fn validate_referential_integrity(
             }
             // Product binders are declared by this expression rather than local
             // statements, but their names still belong to the same interner.
-            HirExpressionKind::IteraRange {
+            HirExpressionKind::ForRange {
                 ranges,
                 bindings,
                 body,
@@ -2743,7 +2743,7 @@ pub(crate) fn validate_referential_integrity(
                 }
                 validate_block(body, checks)?;
             }
-            HirExpressionKind::Intervallum {
+            HirExpressionKind::Range {
                 start, end, step, ..
             } => {
                 validate_expr(start, checks)?;
@@ -2752,7 +2752,7 @@ pub(crate) fn validate_referential_integrity(
                     validate_expr(s, checks)?;
                 }
             }
-            HirExpressionKind::ConversioAssign {
+            HirExpressionKind::ConversionAssign {
                 target,
                 source,
                 recovery,
@@ -2792,18 +2792,18 @@ pub(crate) fn validate_referential_integrity(
                     }
                 }
             }
-            HirExpressionKind::Scribe(_, args) => {
+            HirExpressionKind::Output(_, args) => {
                 for a in args {
                     validate_expr(a, checks)?;
                 }
             }
-            HirExpressionKind::Scriptum(template, args) => {
+            HirExpressionKind::FormatCall(template, args) => {
                 checks.check_symbol(*template)?;
                 for a in args {
                     validate_expr(a, checks)?;
                 }
             }
-            HirExpressionKind::Adfirma(expr, msg) => {
+            HirExpressionKind::Assert(expr, msg) => {
                 validate_expr(expr, checks)?;
                 if let Some(m) = msg {
                     validate_expr(m, checks)?;
@@ -2835,7 +2835,7 @@ pub(crate) fn validate_referential_integrity(
                     checks.check_type(*ty)?;
                 }
             }
-            HirExpressionKind::Clausura(params, ret_ty, err_ty, body) => {
+            HirExpressionKind::Closure(params, ret_ty, err_ty, body) => {
                 for param in params {
                     checks.check_def(param.def_id)?;
                     checks.check_symbol(param.name)?;
@@ -2852,7 +2852,7 @@ pub(crate) fn validate_referential_integrity(
                 }
                 validate_expr(body, checks)?;
             }
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 source,
                 target,
                 entries,
@@ -2875,7 +2875,7 @@ pub(crate) fn validate_referential_integrity(
                     }
                 }
             }
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 route,
                 source,
                 target,
@@ -2884,10 +2884,10 @@ pub(crate) fn validate_referential_integrity(
                 implicit,
             } => {
                 match route {
-                    Some(radix_hir::HirConversioRoute::Function { def_id, .. }) => {
+                    Some(radix_hir::HirConversionRoute::Function { def_id, .. }) => {
                         checks.check_def(*def_id)?;
                     }
-                    Some(radix_hir::HirConversioRoute::Ordo { members, .. }) => {
+                    Some(radix_hir::HirConversionRoute::Enum { members, .. }) => {
                         for member in members {
                             checks.check_def(member.variant)?;
                             checks.check_symbol(member.name)?;
@@ -2901,7 +2901,7 @@ pub(crate) fn validate_referential_integrity(
                     checks.check_symbol(slot)?;
                 }
                 validate_expr(source, checks)?;
-                let radix_hir::HirConversioTarget::Type(ty) = target;
+                let radix_hir::HirConversionTarget::Type(ty) = target;
                 checks.check_type(*ty)?;
                 for sym in params {
                     checks.check_symbol(*sym)?;
@@ -2915,7 +2915,7 @@ pub(crate) fn validate_referential_integrity(
                 checks.check_type(*from)?;
                 checks.check_type(*to)?;
             }
-            HirExpressionKind::Ad { route, opener } => {
+            HirExpressionKind::Route { route, opener } => {
                 checks.check_symbol(*route)?;
                 if let Some(o) = opener {
                     validate_expr(o, checks)?;
@@ -2929,10 +2929,10 @@ pub(crate) fn validate_referential_integrity(
                 checks.check_symbol(*spec)?;
                 validate_expr(value, checks)?;
             }
-            HirExpressionKind::Insere(path) => {
+            HirExpressionKind::Embed(path) => {
                 checks.check_symbol(*path)?;
             }
-            HirExpressionKind::Vacua
+            HirExpressionKind::Empty
             | HirExpressionKind::ReadLine(_)
             | HirExpressionKind::Error => {}
         }
@@ -2987,7 +2987,7 @@ pub(crate) fn validate_referential_integrity(
                 match lit {
                     radix_hir::HirLiteral::String(s)
                     | radix_hir::HirLiteral::Ascii(s)
-                    | radix_hir::HirLiteral::Octeti(s)
+                    | radix_hir::HirLiteral::Bytes(s)
                     | radix_hir::HirLiteral::Regex(s, None) => checks.check_symbol(*s)?,
                     radix_hir::HirLiteral::Regex(s, Some(f)) => {
                         checks.check_symbol(*s)?;
@@ -3181,7 +3181,7 @@ pub(crate) fn validate_referential_integrity(
                         });
                     }
                 }
-                radix_hir::HirExprPayload::Insere(_) => {}
+                radix_hir::HirExprPayload::Embed(_) => {}
             }
         }
 
@@ -3351,7 +3351,7 @@ pub(crate) fn validate_referential_integrity(
         }
         match &expr.kind {
             HirExpressionKind::Literal(literal) => match literal {
-                HirLiteral::String(sym) | HirLiteral::Ascii(sym) | HirLiteral::Octeti(sym) => {
+                HirLiteral::String(sym) | HirLiteral::Ascii(sym) | HirLiteral::Bytes(sym) => {
                     checks.check_symbol(*sym)
                 }
                 HirLiteral::FloatText { text, .. } => checks.check_symbol(*text),
@@ -3361,7 +3361,7 @@ pub(crate) fn validate_referential_integrity(
                 }
                 _ => Ok(()),
             },
-            HirExpressionKind::Vacua => Ok(()),
+            HirExpressionKind::Empty => Ok(()),
             HirExpressionKind::Unary(_, inner) => validate_field_init(inner, checks),
             HirExpressionKind::Binary(_, left, right) => {
                 validate_field_init(left, checks)?;
@@ -3387,14 +3387,14 @@ pub(crate) fn validate_referential_integrity(
                 }
                 Ok(())
             }
-            HirExpressionKind::Scriptum(template, items) => {
+            HirExpressionKind::FormatCall(template, items) => {
                 checks.check_symbol(*template)?;
                 for item in items {
                     validate_field_init(item, checks)?;
                 }
                 Ok(())
             }
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 source,
                 target,
                 entries,

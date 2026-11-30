@@ -265,7 +265,7 @@ struct ControlShapes {
 impl HirVisitor for ControlShapes {
     fn visit_expr(&mut self, expression: &HirExpression) {
         match &expression.kind {
-            HirExpressionKind::Dum(condition, body) => {
+            HirExpressionKind::While(condition, body) => {
                 self.dum = Some((condition.id, statement_ids(body)));
             }
             HirExpressionKind::Loop(body) => {
@@ -737,7 +737,7 @@ impl HirVisitor for FacDumShape {
             let radix_hir::HirStatementKind::Expr(test) = &test.kind else {
                 unreachable!("fac_dum_parts returns an expression test");
             };
-            let HirExpressionKind::Si { cond, .. } = &test.kind else {
+            let HirExpressionKind::If { cond, .. } = &test.kind else {
                 unreachable!("fac_dum_parts returns a si test");
             };
             self.test_condition = Some(cond.id);
@@ -746,7 +746,7 @@ impl HirVisitor for FacDumShape {
     }
 
     fn visit_stmt(&mut self, statement: &radix_hir::HirStatement) {
-        if matches!(statement.kind, radix_hir::HirStatementKind::Perge) {
+        if matches!(statement.kind, radix_hir::HirStatementKind::Continue) {
             self.perges.push(statement.id);
         }
         radix_hir::visit::walk_stmt(self, statement);
@@ -1090,7 +1090,7 @@ fn cfg_reaches(
 #[test]
 fn empty_tail_block_keeps_the_arm_fall_through() {
     let then_block = HirBlock {
-        statements: vec![hand_statement(10, radix_hir::HirStatementKind::Tacet)],
+        statements: vec![hand_statement(10, radix_hir::HirStatementKind::Pass)],
         expr: Some(Box::new(hand_expression(
             11,
             HirExpressionKind::Block(HirBlock::default()),
@@ -1099,7 +1099,7 @@ fn empty_tail_block_keeps_the_arm_fall_through() {
     };
     let si = hand_expression(
         30,
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             cond: Box::new(hand_expression(
                 20,
                 HirExpressionKind::Literal(radix_hir::HirLiteral::Int(1)),
@@ -1129,7 +1129,7 @@ fn empty_tail_block_keeps_the_arm_fall_through() {
 fn empty_branches_remain_reachable_from_their_conditions() {
     let si = hand_expression(
         30,
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             cond: Box::new(hand_expression(
                 20,
                 HirExpressionKind::Literal(radix_hir::HirLiteral::Int(1)),
@@ -1141,8 +1141,8 @@ fn empty_branches_remain_reachable_from_their_conditions() {
     );
     let custodi = hand_statement(
         41,
-        radix_hir::HirStatementKind::Custodi(radix_hir::HirCustodi {
-            clauses: vec![radix_hir::HirCustodiClause {
+        radix_hir::HirStatementKind::Guard(radix_hir::HirGuard {
+            clauses: vec![radix_hir::HirGuardClause {
                 cond: hand_expression(
                     40,
                     HirExpressionKind::Literal(radix_hir::HirLiteral::Int(1)),
@@ -1154,9 +1154,9 @@ fn empty_branches_remain_reachable_from_their_conditions() {
     );
     let discerne = hand_expression(
         60,
-        HirExpressionKind::Discerne {
+        HirExpressionKind::Match {
             scrutinees: Vec::new(),
-            arms: vec![radix_hir::HirCasuArm {
+            arms: vec![radix_hir::HirMatchArm {
                 patterns: Vec::new(),
                 body: hand_expression(61, HirExpressionKind::Block(HirBlock::default())),
                 span: radix_lexer::Span::default(),
@@ -1209,10 +1209,10 @@ fn empty_branches_remain_reachable_from_their_conditions() {
 #[test]
 fn error_edges_cover_only_the_protected_body() {
     let block_with_statement = |id| HirBlock {
-        statements: vec![hand_statement(id, radix_hir::HirStatementKind::Tacet)],
+        statements: vec![hand_statement(id, radix_hir::HirStatementKind::Pass)],
         ..HirBlock::default()
     };
-    let catch = |binding, statement| radix_hir::HirCape {
+    let catch = |binding, statement| radix_hir::HirCatch {
         binding_def_id: radix_hir::DefId(binding),
         binding_name: radix_lexer::Symbol(binding),
         binding_ty: None,
@@ -1229,7 +1229,7 @@ fn error_edges_cover_only_the_protected_body() {
     );
     let si = hand_expression(
         200,
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             cond: Box::new(hand_expression(
                 201,
                 HirExpressionKind::Literal(radix_hir::HirLiteral::Int(1)),
@@ -1292,7 +1292,7 @@ fn error_edges_cover_only_the_protected_body() {
 fn empty_block_statement_stays_on_the_fall_through_path() {
     let module = module_with_entry(HirBlock {
         statements: vec![
-            hand_statement(1, radix_hir::HirStatementKind::Tacet),
+            hand_statement(1, radix_hir::HirStatementKind::Pass),
             hand_statement(
                 3,
                 radix_hir::HirStatementKind::Expr(hand_expression(
@@ -1300,7 +1300,7 @@ fn empty_block_statement_stays_on_the_fall_through_path() {
                     HirExpressionKind::Block(HirBlock::default()),
                 )),
             ),
-            hand_statement(4, radix_hir::HirStatementKind::Tacet),
+            hand_statement(4, radix_hir::HirStatementKind::Pass),
         ],
         ..HirBlock::default()
     });
@@ -1434,7 +1434,7 @@ fn nested_control_expression_in_value_position_gets_cfg_nodes() {
     // `1 + (si cond { bind; use } secus { })`: the `si` is a value operand.
     let nested_si = hand_expression(
         30,
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             cond: Box::new(hand_expression(
                 20,
                 HirExpressionKind::Literal(radix_hir::HirLiteral::Bool(true)),
@@ -1498,7 +1498,7 @@ fn closure_in_condition_body_gets_real_regions() {
     }
     impl HirVisitor for ComponentBorrows {
         fn visit_expr(&mut self, expression: &HirExpression) {
-            if matches!(expression.kind, HirExpressionKind::Clausura(..)) {
+            if matches!(expression.kind, HirExpressionKind::Closure(..)) {
                 self.depth += 1;
                 walk_expr(self, expression);
                 self.depth -= 1;
@@ -1630,7 +1630,7 @@ fn null_safe_index_payload_gets_cfg_nodes() {
                     nested.visit_expr(index);
                     self.0.extend(nested.0);
                 }
-                HirExpressionKind::Clausura(_, _, _, _) => self.0.push(expression.id),
+                HirExpressionKind::Closure(_, _, _, _) => self.0.push(expression.id),
                 _ => {}
             }
             walk_expr(self, expression);

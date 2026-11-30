@@ -297,7 +297,7 @@ impl HirVisitor for Constructions<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
         let constructs = match &expr.kind {
             HirExpressionKind::Struct(class, _) => *class == self.class,
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 target,
                 entries: Some(_),
                 ..

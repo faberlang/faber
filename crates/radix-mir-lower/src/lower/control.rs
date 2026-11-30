@@ -57,7 +57,7 @@ fn filum_term_type(body: &HirBlock) -> Option<MirType> {
     struct TermType(Option<TypeId>);
     impl HirVisitor for TermType {
         fn visit_stmt(&mut self, stmt: &HirStatement) {
-            if let HirStatementKind::Redde(Some(value)) = &stmt.kind {
+            if let HirStatementKind::Return(Some(value)) = &stmt.kind {
                 self.0 = value.ty;
             }
             radix_hir::visit::walk_stmt(self, stmt);
@@ -91,7 +91,7 @@ fn body_bracket_stores_into(body: &HirBlock, def: DefId) -> bool {
     impl HirVisitor for Stores {
         fn visit_expr(&mut self, expr: &HirExpression) {
             match &expr.kind {
-                HirExpressionKind::Assign(target, _) | HirExpressionKind::ConversioAssign { target, .. }
+                HirExpressionKind::Assign(target, _) | HirExpressionKind::ConversionAssign { target, .. }
                     if self.is_target(target) =>
                 {
                     self.found = true;
@@ -442,7 +442,7 @@ pub(super) struct FilumReduceLowering<'a> {
 /// binders are mutable MIR locals refreshed on each visit; range binder mutability
 /// is handled separately by `RangeIteraLowering`.
 struct ArrayIteraLowering<'a> {
-    mode: HirIteraMode,
+    mode: HirForMode,
     coordinates: &'a [(DefId, Symbol)],
     binding: DefId,
     name: Symbol,
@@ -475,7 +475,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<()> {
         match &expr.kind {
             HirExpressionKind::Block(block) => self.lower_block_to_destination(block, destination, ty, expr.span),
-            HirExpressionKind::Si { cond, then_block, then_catch, else_block } => {
+            HirExpressionKind::If { cond, then_block, then_catch, else_block } => {
                 if then_catch.is_some() {
                     self.errors.push(MirError::not_yet(
                         expr.span,
@@ -601,7 +601,7 @@ impl FunctionBuilder<'_> {
         &mut self,
         cond: &HirExpression,
         then_block: &HirBlock,
-        then_catch: Option<&HirCape>,
+        then_catch: Option<&HirCatch>,
         else_block: Option<&HirBlock>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
@@ -658,7 +658,7 @@ impl FunctionBuilder<'_> {
     /// sources, or failed nested lowering; successful ordinary loops return unit.
     pub fn lower_itera_expr(
         &mut self,
-        mode: HirIteraMode,
+        mode: HirForMode,
         coordinates: &[(DefId, Symbol)],
         binding: DefId,
         name: Symbol,
@@ -682,8 +682,8 @@ impl FunctionBuilder<'_> {
             return None;
         }
         match mode {
-            HirIteraMode::Ab => {
-                if let HirExpressionKind::Intervallum { start, end, step, kind, implied_start, .. } = &iter.kind {
+            HirForMode::Range => {
+                if let HirExpressionKind::Range { start, end, step, kind, implied_start, .. } = &iter.kind {
                     self.lower_range_itera(&RangeIteraLowering {
                         binding: Some(binding),
                         name: Some(name),
@@ -738,7 +738,7 @@ impl FunctionBuilder<'_> {
                     })?;
                 }
             }
-            HirIteraMode::Ex | HirIteraMode::De => {
+            HirForMode::From | HirForMode::Ref => {
                 self.lower_array_itera(&ArrayIteraLowering {
                     mode,
                     coordinates,

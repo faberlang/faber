@@ -6,7 +6,7 @@
 
 use handroll::FxHashSet;
 use radix_hir::{
-    HirBinOp, HirConversioTarget, HirExpression, HirExpressionKind, HirItemKind, HirLiteral,
+    HirBinOp, HirConversionTarget, HirExpression, HirExpressionKind, HirItemKind, HirLiteral,
     HirStatementKind, HirUnOp,
 };
 use radix_types::{NumericWidth, Primitive, Type};
@@ -46,9 +46,9 @@ fn type_name(fixture: &AnalyzedFixture, expr: &HirExpression) -> &'static str {
 fn render(fixture: &AnalyzedFixture, expr: &HirExpression) -> String {
     let ty = type_name(fixture, expr);
     match &expr.kind {
-        HirExpressionKind::Conversio {
+        HirExpressionKind::Conversion {
             source,
-            target: HirConversioTarget::Type(_),
+            target: HirConversionTarget::Type(_),
             ..
         } => format!("{ty}({})", render(fixture, source)),
         HirExpressionKind::Binary(op, lhs, rhs) => {
@@ -104,7 +104,7 @@ fn returned(fixture: &AnalyzedFixture, function_name: &str) -> String {
         }
         let body = function.body.as_ref().expect("body");
         for statement in &body.statements {
-            if let HirStatementKind::Redde(Some(expr)) = &statement.kind {
+            if let HirStatementKind::Return(Some(expr)) = &statement.kind {
                 return render(fixture, expr);
             }
         }
@@ -233,7 +233,8 @@ functio caller(f32 a, f32 b) → f32 { redde take((a + b) - a) }
             _ => None,
         })
         .expect("caller");
-    let Some(HirStatementKind::Redde(Some(call))) = body.statements.first().map(|s| &s.kind) else {
+    let Some(HirStatementKind::Return(Some(call))) = body.statements.first().map(|s| &s.kind)
+    else {
         panic!("caller returns a call");
     };
     let HirExpressionKind::Call(_, _, args, _) = &call.kind else {

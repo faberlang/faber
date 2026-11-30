@@ -236,7 +236,7 @@ fn lockstep_reduction_sources_resolve_before_shadowing_binders() {
     paths.visit_block(body);
     assert!(paths.0.contains(&binding.0));
     assert!(paths.0.contains(&lockstep[0].binding.0));
-    let radix_hir::HirStatementKind::Redde(Some(after)) =
+    let radix_hir::HirStatementKind::Return(Some(after)) =
         &function.body.as_ref().unwrap().statements[1].kind
     else {
         panic!("return after reduction")

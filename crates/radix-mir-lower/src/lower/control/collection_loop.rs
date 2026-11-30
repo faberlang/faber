@@ -5,7 +5,7 @@ use handroll::FxHashMap;
 
 use super::{
     ArrayIteraLowering, BreakableContext, CollectionIteraKind, DefId, FunctionBuilder, HirBlock, HirExpression,
-    HirExpressionKind, HirExpressionLoweringVisitor, HirIteraMode, HirRangeKind, HirVisitor, IndexId, LocalBinding,
+    HirExpressionKind, HirExpressionLoweringVisitor, HirForMode, HirRangeKind, HirVisitor, IndexId, LocalBinding,
     MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirCallee, MirCollectionOp, MirConstant,
     MirConversion, MirConversionFlavor, MirError, MirIntrinsic, MirLiftOp, MirLocalDecl, MirOperand, MirOptionOp,
     MirOptionUnwrapMode, MirPlace, MirProjection, MirRuntimeCall, MirStatement, MirStatementKind, MirSwitchCase,
@@ -22,7 +22,7 @@ impl FunctionBuilder<'_> {
         &mut self,
         collection: &MirOperand,
         kind: &CollectionIteraKind,
-        mode: HirIteraMode,
+        mode: HirForMode,
     ) -> Option<DefId> {
         let element = match kind {
             CollectionIteraKind::Array(element)
@@ -30,7 +30,7 @@ impl FunctionBuilder<'_> {
             | CollectionIteraKind::AsyncCursor(element) => *element,
             _ => return None,
         };
-        let (HirIteraMode::Ex, MirOperand::Temp(temp), Some(current)) =
+        let (HirForMode::From, MirOperand::Temp(temp), Some(current)) =
             (mode, collection, self.storage.frontier.current())
         else {
             return None;
@@ -223,7 +223,7 @@ impl FunctionBuilder<'_> {
     pub(in crate::lower) fn classify_collection_itera(
         &self,
         ty: TypeId,
-        mode: HirIteraMode,
+        mode: HirForMode,
         coordinate_count: usize,
     ) -> CollectionIteraKind {
         let has_coordinates = coordinate_count > 0;
@@ -236,10 +236,10 @@ impl FunctionBuilder<'_> {
                     .map(Vec::len)
                     .or_else(|| self.tensor_shape_rank(*shape));
                 match rank {
-                    Some(rank) if matches!(mode, HirIteraMode::Ex) && has_coordinates && rank == coordinate_count => {
+                    Some(rank) if matches!(mode, HirForMode::From) && has_coordinates && rank == coordinate_count => {
                         CollectionIteraKind::Shaped { element: *elem, rank, literal, matrix: false }
                     }
-                    Some(1) if matches!(mode, HirIteraMode::Ex) && !has_coordinates => {
+                    Some(1) if matches!(mode, HirForMode::From) && !has_coordinates => {
                         CollectionIteraKind::Tensor(*elem, literal.and_then(|dims| dims.first().copied()))
                     }
                     _ => CollectionIteraKind::Unsupported,
@@ -250,7 +250,7 @@ impl FunctionBuilder<'_> {
                 let literal_matrix = dimensions
                     .as_ref()
                     .is_some_and(|dims| dims.len() == 2 && dims.iter().all(|dim| u8::try_from(*dim).is_ok()));
-                if matches!(mode, HirIteraMode::Ex) && has_coordinates && coordinate_count == 2 && literal_matrix {
+                if matches!(mode, HirForMode::From) && has_coordinates && coordinate_count == 2 && literal_matrix {
                     CollectionIteraKind::Shaped { element: *elem, rank: 2, literal: dimensions, matrix: true }
                 } else {
                     CollectionIteraKind::Unsupported
@@ -259,12 +259,12 @@ impl FunctionBuilder<'_> {
             // Index iteration needs no split. Value splits cost N(N+1)/2 lanes; cap them
             // at ten and fall back to runtime loops for larger or unknown list capacities.
             Type::BoundedArray { element, .. } | Type::RangedArray { element, .. }
-                if matches!(mode, HirIteraMode::De) =>
+                if matches!(mode, HirForMode::Ref) =>
             {
                 CollectionIteraKind::Array(*element)
             }
             Type::BoundedArray { element, capacity } => {
-                let literal_n = if matches!(mode, HirIteraMode::Ex) {
+                let literal_n = if matches!(mode, HirForMode::From) {
                     i64s_from_literal_index(*capacity, self.types).and_then(|dims| dims.first().copied())
                 } else {
                     None
@@ -272,12 +272,12 @@ impl FunctionBuilder<'_> {
                 match literal_n {
                     Some(n) if (0..=10).contains(&n) => CollectionIteraKind::BoundedArray(*element, n),
                     Some(_) => CollectionIteraKind::Array(*element),
-                    None if matches!(mode, HirIteraMode::Ex) => CollectionIteraKind::Array(*element),
+                    None if matches!(mode, HirForMode::From) => CollectionIteraKind::Array(*element),
                     None => CollectionIteraKind::Unsupported,
                 }
             }
             Type::BoundedBytes { capacity } | Type::BoundedAscii { capacity } | Type::BoundedString { capacity } => {
-                let literal_n = if matches!(mode, HirIteraMode::Ex) {
+                let literal_n = if matches!(mode, HirForMode::From) {
                     i64s_from_literal_index(*capacity, self.types)
                         .and_then(|dims| dims.first().copied())
                         .filter(|n| (0..=10).contains(n))
@@ -294,35 +294,35 @@ impl FunctionBuilder<'_> {
             }
             Type::Array(item) | Type::RangedArray { element: item, .. } => CollectionIteraKind::Array(*item),
             // Keep bytes opaque rather than inventing a list carrier.
-            Type::Primitive(Primitive::Bytes) if matches!(mode, HirIteraMode::Ex) => {
+            Type::Primitive(Primitive::Bytes) if matches!(mode, HirForMode::From) => {
                 match self.scalar_buffer_element(normalized) {
                     Some(element) => CollectionIteraKind::Bytes(element),
                     None => CollectionIteraKind::Unsupported,
                 }
             }
-            Type::Primitive(Primitive::String | Primitive::Ascii) if matches!(mode, HirIteraMode::Ex) => {
+            Type::Primitive(Primitive::String | Primitive::Ascii) if matches!(mode, HirForMode::From) => {
                 CollectionIteraKind::Text(self.types.primitive(Primitive::Char))
             }
             // Queue/stack walks expose values only; no index iteration is invented here.
-            Type::Queue(item) | Type::BoundedQueue { element: item, .. } if matches!(mode, HirIteraMode::Ex) => {
+            Type::Queue(item) | Type::BoundedQueue { element: item, .. } if matches!(mode, HirForMode::From) => {
                 CollectionIteraKind::Queue(*item)
             }
-            Type::Stack(item) | Type::BoundedStack { element: item, .. } if matches!(mode, HirIteraMode::Ex) => {
+            Type::Stack(item) | Type::BoundedStack { element: item, .. } if matches!(mode, HirForMode::From) => {
                 CollectionIteraKind::Stack(*item)
             }
-            Type::Map(key, value) | Type::Ledger(key, value) if matches!(mode, HirIteraMode::Ex) && has_coordinates => {
+            Type::Map(key, value) | Type::Ledger(key, value) if matches!(mode, HirForMode::From) && has_coordinates => {
                 CollectionIteraKind::MapEntries { key: *key, value: *value }
             }
-            Type::Set(element) if matches!(mode, HirIteraMode::Ex) => CollectionIteraKind::SetElements(*element),
-            Type::Map(key, _) | Type::Ledger(key, _) if matches!(mode, HirIteraMode::De) => {
+            Type::Set(element) if matches!(mode, HirForMode::From) => CollectionIteraKind::SetElements(*element),
+            Type::Map(key, _) | Type::Ledger(key, _) if matches!(mode, HirForMode::Ref) => {
                 CollectionIteraKind::MapKeys(*key)
             }
-            Type::Map(_, value) | Type::Ledger(_, value) if matches!(mode, HirIteraMode::Ex) => {
+            Type::Map(_, value) | Type::Ledger(_, value) if matches!(mode, HirForMode::From) => {
                 CollectionIteraKind::MapValues(*value)
             }
             Type::Ref(_, inner) => self.classify_collection_itera(*inner, mode, coordinate_count),
-            Type::Cursor(value) if matches!(mode, HirIteraMode::Ex) => CollectionIteraKind::Cursor(*value),
-            Type::AsyncCursor(value, _) if matches!(mode, HirIteraMode::Ex) => CollectionIteraKind::AsyncCursor(*value),
+            Type::Cursor(value) if matches!(mode, HirForMode::From) => CollectionIteraKind::Cursor(*value),
+            Type::AsyncCursor(value, _) if matches!(mode, HirForMode::From) => CollectionIteraKind::AsyncCursor(*value),
             _ => CollectionIteraKind::Unsupported,
         }
     }
@@ -407,8 +407,8 @@ impl FunctionBuilder<'_> {
 
     /// Read declared variants for a bare enum-path `ex` source, or return `None`.
     /// An empty vector means the metadata records no variants, not a failed lookup.
-    pub(super) fn enum_member_variants(&self, source: &HirExpression, mode: HirIteraMode) -> Option<Vec<DefId>> {
-        if !matches!(mode, HirIteraMode::Ex) {
+    pub(super) fn enum_member_variants(&self, source: &HirExpression, mode: HirForMode) -> Option<Vec<DefId>> {
+        if !matches!(mode, HirForMode::From) {
             return None;
         }
         let HirExpressionKind::Path(def_id) = &source.kind else {
@@ -475,7 +475,7 @@ impl FunctionBuilder<'_> {
             let is_map = matches!(self.normalized_type(iter_ty), Type::Map(_, _) | Type::Ledger(_, _));
             self.errors.push(MirError::not_yet(
                 iter.iter.span,
-                if matches!(iter.mode, HirIteraMode::Ex) && is_map {
+                if matches!(iter.mode, HirForMode::From) && is_map {
                     "itera ex over tabula before map value iteration MIR lowering"
                 } else {
                     "itera collection before iterator MIR lowering"
@@ -569,12 +569,12 @@ impl FunctionBuilder<'_> {
         let (iteration_place, binding_ty, array_de) = match &collection_kind {
             CollectionIteraKind::Array(item) => {
                 let item_ty = MirType::semantic(*item);
-                let binding_ty = if matches!(iter.mode, HirIteraMode::De) {
+                let binding_ty = if matches!(iter.mode, HirForMode::Ref) {
                     numerus
                 } else {
                     item_ty
                 };
-                (collection, binding_ty, matches!(iter.mode, HirIteraMode::De))
+                (collection, binding_ty, matches!(iter.mode, HirForMode::Ref))
             }
             CollectionIteraKind::Queue(item) | CollectionIteraKind::Stack(item) => {
                 (collection, MirType::semantic(*item), false)
@@ -858,7 +858,7 @@ impl FunctionBuilder<'_> {
             && sources.len() == bindings.len()
             && sources
                 .iter()
-                .all(|source| matches!(source.kind, HirExpressionKind::Intervallum { .. }))
+                .all(|source| matches!(source.kind, HirExpressionKind::Range { .. }))
         {
             return self.lower_itera_lockstep_ranges(sources, coordinates, bindings, body, expr);
         }
@@ -866,14 +866,14 @@ impl FunctionBuilder<'_> {
         // ranges held in bindings rather than written as literals.
         for source in sources {
             match &source.kind {
-                HirExpressionKind::Intervallum { step: Some(step), implied_start: true, .. } => {
+                HirExpressionKind::Range { step: Some(step), implied_start: true, .. } => {
                     self.errors.push(MirError::not_yet(
                         step.span,
                         "iteration implied range with authored step before MIR lowering",
                     ));
                     return None;
                 }
-                _ if matches!(source.kind, HirExpressionKind::Intervallum { .. })
+                _ if matches!(source.kind, HirExpressionKind::Range { .. })
                     || source.ty.is_some_and(|ty| {
                         let ty = match self.normalized_type(ty) {
                             Type::Ref(_, inner) => *inner,
@@ -1147,7 +1147,7 @@ impl FunctionBuilder<'_> {
         let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
         let mut axes = Vec::with_capacity(sources.len());
         for source in sources {
-            let HirExpressionKind::Intervallum { start, end, step, kind, implied_start } = &source.kind else {
+            let HirExpressionKind::Range { start, end, step, kind, implied_start } = &source.kind else {
                 self.errors
                     .push(MirError::not_yet(source.span, "iteration source before lista MIR lowering"));
                 return None;

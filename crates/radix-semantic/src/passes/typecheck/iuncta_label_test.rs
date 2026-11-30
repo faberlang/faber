@@ -20,7 +20,7 @@ fn returned_expr_kind(source: &str) -> HirExpressionKind {
         .iter()
         .rev()
         .find_map(|stmt| match &stmt.kind {
-            HirStatementKind::Redde(Some(expr)) => Some(expr.kind.clone()),
+            HirStatementKind::Return(Some(expr)) => Some(expr.kind.clone()),
             _ => None,
         })
         .expect("return expression")

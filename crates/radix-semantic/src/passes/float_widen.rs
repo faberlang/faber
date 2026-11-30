@@ -37,7 +37,7 @@
 use handroll::FxHashSet;
 use radix_hir::visit::{HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut, walk_program};
 use radix_hir::{
-    DefId, HirBinOp, HirConversioTarget, HirExpression, HirExpressionKind, HirFunction, HirId,
+    DefId, HirBinOp, HirConversionTarget, HirExpression, HirExpressionKind, HirFunction, HirId,
     HirItem, HirItemKind, HirMethod, HirModule, HirUnOp,
 };
 use radix_lexer::Interner;
@@ -242,9 +242,9 @@ impl Widen<'_> {
             span: expr.span,
         };
         expr.id = self.fresh_id();
-        expr.kind = HirExpressionKind::Conversio {
+        expr.kind = HirExpressionKind::Conversion {
             source: Box::new(source),
-            target: HirConversioTarget::Type(target),
+            target: HirConversionTarget::Type(target),
             params: Vec::new(),
             recovery: None,
             route: None,

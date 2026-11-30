@@ -111,7 +111,7 @@ fn class_result_is_a_typed_construction_literal() {
         "genus Punctum {\n    sit numerus x\n    sit numerus y\n}\n\
          fixum Punctum P = praefixum {\n    redde Punctum { x = 2 * 3, y = 0 - 1 }\n}\n",
     );
-    let HirExpressionKind::Verte { entries: Some(entries), .. } = static_value(&unit, "P").kind else {
+    let HirExpressionKind::Ascribe { entries: Some(entries), .. } = static_value(&unit, "P").kind else {
         panic!("expected typed construction");
     };
     let fields: Vec<(String, i128)> = entries
@@ -158,7 +158,7 @@ fn faber_reemission_keeps_the_authored_body() {
         AnalyzeRequest::default(),
     )
     .expect("analysis");
-    assert!(matches!(static_value(&unit, "N").kind, HirExpressionKind::Praefixum(_)));
+    assert!(matches!(static_value(&unit, "N").kind, HirExpressionKind::Comptime(_)));
 }
 
 pub(super) mod imported {
@@ -248,7 +248,7 @@ pub(super) mod imported {
     }
 
     pub(in crate::driver::praefixum) fn is_unevaluated(unit: &AnalyzedModule, name: &str) -> bool {
-        matches!(static_value(unit, name).kind, HirExpressionKind::Praefixum(_))
+        matches!(static_value(unit, name).kind, HirExpressionKind::Comptime(_))
     }
 
     #[test]

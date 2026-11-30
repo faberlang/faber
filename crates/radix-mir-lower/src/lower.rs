@@ -31,11 +31,11 @@
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_pattern, walk_program};
 use radix_hir::{
-    DefId, HirArrayElement, HirBinOp, HirBlock, HirCape, HirCasuArm, HirConst, HirConversioTarget, HirExpression,
-    HirExpressionKind, HirField, HirFunction, HirId, HirItem, HirItemKind, HirIteraMode, HirLiteral, HirLocal,
-    HirMethod, HirNonNullKind, HirObjectField, HirObjectKey, HirOptionalChainKind, HirParamMode, HirPattern,
-    HirRangeKind, HirReductionLockstep, HirScribeKind, HirStatement, HirStatementKind, HirStruct, HirTypeParam,
-    HirUnOp,
+    DefId, HirArrayElement, HirBinOp, HirBlock, HirCatch, HirConst, HirConversionTarget, HirExpression,
+    HirExpressionKind, HirField, HirForMode, HirFunction, HirId, HirItem, HirItemKind, HirLiteral, HirLocal,
+    HirMatchArm, HirMethod, HirNonNullKind, HirObjectField, HirObjectKey, HirOptionalChainKind, HirOutputKind,
+    HirParamMode, HirPattern, HirRangeKind, HirReductionLockstep, HirStatement, HirStatementKind, HirStruct,
+    HirTypeParam, HirUnOp,
 };
 use radix_lexer::{Interner, Span, Symbol};
 use radix_mir::device::{MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap, is_public_entry};
@@ -1452,7 +1452,7 @@ fn ensure_itera_coordinate_array_types(hir: &radix_hir::HirModule, types: &mut T
     impl HirVisitor for IteraCoordinateCollector<'_> {
         fn visit_expr(&mut self, expr: &HirExpression) {
             match &expr.kind {
-                HirExpressionKind::Itera { iter, .. } => {
+                HirExpressionKind::For { iter, .. } => {
                     self.collect_shaped_element(iter);
                 }
                 HirExpressionKind::Reduction { source, .. } | HirExpressionKind::Scan { source, .. } => {
@@ -1508,7 +1508,7 @@ fn ensure_enum_iteration_array_types(hir: &radix_hir::HirModule, types: &mut Typ
 
     impl HirVisitor for EnumIterationCollector<'_> {
         fn visit_expr(&mut self, expr: &HirExpression) {
-            if let HirExpressionKind::Itera { iter, .. } = &expr.kind
+            if let HirExpressionKind::For { iter, .. } = &expr.kind
                 && let Some(ty) = iter.ty
                 && matches!(self.types.get(ty), Type::Enum(_))
             {
@@ -1564,9 +1564,9 @@ fn ensure_intervallum_iteration_array_types(hir: &radix_hir::HirModule, types: &
 
     impl HirVisitor for IntervallumIterationCollector<'_> {
         fn visit_expr(&mut self, expr: &HirExpression) {
-            if let HirExpressionKind::Itera { mode, iter, .. } = &expr.kind
-                && matches!(mode, HirIteraMode::Ab)
-                && !matches!(&iter.kind, HirExpressionKind::Intervallum { .. })
+            if let HirExpressionKind::For { mode, iter, .. } = &expr.kind
+                && matches!(mode, HirForMode::Range)
+                && !matches!(&iter.kind, HirExpressionKind::Range { .. })
                 && let Some(ty) = iter.ty
                 && let Type::Range(bound, _) = self.types.get(ty)
             {
@@ -1591,12 +1591,12 @@ fn ensure_tensor_bracket_index_array_types(hir: &radix_hir::HirModule, types: &m
     /// A range in any coordinate slot requires slice-axis flags as well as numeric indices.
     fn index_has_range(index: &HirExpression) -> bool {
         match &index.kind {
-            HirExpressionKind::Intervallum { .. } => true,
+            HirExpressionKind::Range { .. } => true,
             HirExpressionKind::Array(elements) => elements.iter().any(|element| {
                 matches!(
                     element,
                     HirArrayElement::Expr(slot)
-                        if matches!(slot.kind, HirExpressionKind::Intervallum { ..})
+                        if matches!(slot.kind, HirExpressionKind::Range { ..})
                 )
             }),
             _ => false,
@@ -2294,7 +2294,7 @@ impl<'a> MirLowerer<'a> {
                     statements.push(stmt.clone());
                 }
                 HirStatementKind::Expr(expr) => match &expr.kind {
-                    HirExpressionKind::Adfirma(cond, message)
+                    HirExpressionKind::Assert(cond, message)
                         if self.is_prelaunch_uniform_expr(cond, &uniform_defs)
                             && message
                                 .as_deref()
@@ -2303,7 +2303,7 @@ impl<'a> MirLowerer<'a> {
                         statements.push(stmt.clone());
                         last_check_len = statements.len();
                     }
-                    HirExpressionKind::Si { cond, then_block, then_catch: None, else_block: None }
+                    HirExpressionKind::If { cond, then_block, then_catch: None, else_block: None }
                         if self.is_prelaunch_uniform_expr(cond, &uniform_defs)
                             && then_block.expr.is_none()
                             && matches!(
@@ -2348,7 +2348,7 @@ impl<'a> MirLowerer<'a> {
 
     fn is_prelaunch_uniform_expr(&self, expr: &HirExpression, uniform_defs: &FxHashSet<DefId>) -> bool {
         match &expr.kind {
-            HirExpressionKind::Literal(_) | HirExpressionKind::Vacua => true,
+            HirExpressionKind::Literal(_) | HirExpressionKind::Empty => true,
             HirExpressionKind::Path(def_id) => uniform_defs.contains(def_id),
             HirExpressionKind::Field(object, _) => {
                 matches!(&object.kind, HirExpressionKind::Path(def_id)
@@ -2363,18 +2363,18 @@ impl<'a> MirLowerer<'a> {
             HirExpressionKind::Binary(_, lhs, rhs) => {
                 self.is_prelaunch_uniform_expr(lhs, uniform_defs) && self.is_prelaunch_uniform_expr(rhs, uniform_defs)
             }
-            HirExpressionKind::Intervallum { start, end, step, .. } => {
+            HirExpressionKind::Range { start, end, step, .. } => {
                 self.is_prelaunch_uniform_expr(start, uniform_defs)
                     && self.is_prelaunch_uniform_expr(end, uniform_defs)
                     && step
                         .as_deref()
                         .is_none_or(|s| self.is_prelaunch_uniform_expr(s, uniform_defs))
             }
-            HirExpressionKind::Conversio { source, recovery: None, params, .. } if params.is_empty() => {
+            HirExpressionKind::Conversion { source, recovery: None, params, .. } if params.is_empty() => {
                 self.is_prelaunch_uniform_expr(source, uniform_defs)
             }
             HirExpressionKind::Widen { operand, .. } => self.is_prelaunch_uniform_expr(operand, uniform_defs),
-            HirExpressionKind::Scriptum(_, args) => args
+            HirExpressionKind::FormatCall(_, args) => args
                 .iter()
                 .all(|arg| self.is_prelaunch_uniform_expr(arg, uniform_defs)),
             HirExpressionKind::Format { value, .. } => self.is_prelaunch_uniform_expr(value, uniform_defs),
@@ -2438,7 +2438,7 @@ impl<'a> MirLowerer<'a> {
         }
         builder.signature.bound_methods = self.bound_method_targets(&callable.type_params);
         let prelaunch_mode = |mode: HirParamMode| match mode {
-            HirParamMode::In => HirParamMode::De,
+            HirParamMode::Mut => HirParamMode::Ref,
             other => other,
         };
         match target {
@@ -2753,7 +2753,7 @@ impl MirLowerer<'_> {
     fn bound_method_targets(&self, params: &[HirTypeParam]) -> FxHashMap<(Symbol, Symbol), DefId> {
         let mut targets = FxHashMap::default();
         for param in params {
-            let radix_hir::HirTypeParamConstraint::Implet(bounds) = &param.constraint else {
+            let radix_hir::HirTypeParamConstraint::Implements(bounds) = &param.constraint else {
                 continue;
             };
             for bound in bounds {
@@ -3683,21 +3683,21 @@ fn unsupported_expr_kind_name(kind: &HirExpressionKind) -> &'static str {
         // Trap lowers through `visit_trap_expr`; kept exhaustive here for any future caller.
         HirExpressionKind::Trap(_) => "capta trap before capture-boundary MIR lowering",
         HirExpressionKind::CallDefault { .. } => "call default before capture-boundary MIR lowering",
-        HirExpressionKind::Si { .. } => "si before control-flow MIR lowering",
-        HirExpressionKind::Discerne { .. } => "discerne before switch MIR lowering",
+        HirExpressionKind::If { .. } => "si before control-flow MIR lowering",
+        HirExpressionKind::Match { .. } => "discerne before switch MIR lowering",
         HirExpressionKind::Loop(_) => "loop before control-flow MIR lowering",
-        HirExpressionKind::Dum(_, _) => "dum before control-flow MIR lowering",
-        HirExpressionKind::Itera { .. } => "itera before iterator MIR lowering",
-        HirExpressionKind::IteraLockstep { .. } => {
+        HirExpressionKind::While(_, _) => "dum before control-flow MIR lowering",
+        HirExpressionKind::For { .. } => "itera before iterator MIR lowering",
+        HirExpressionKind::ForLockstep { .. } => {
             "lockstep itera before aligned-walk MIR lowering"
         }
         // Unreachable from the lowering dispatcher (the range product lowers through
         // `visit_itera_range_expr`); kept so this naming match stays exhaustive for any future
         // caller.
-        HirExpressionKind::IteraRange { .. } => {
+        HirExpressionKind::ForRange { .. } => {
             "range-product itera before ordered-walk MIR lowering"
         }
-        HirExpressionKind::IteraCampi { .. } => {
+        HirExpressionKind::ForFields { .. } => {
             "field-walk itera before concrete-field MIR lowering"
         }
         HirExpressionKind::Reduction { .. } => "reducta_not_lowered",
@@ -3705,35 +3705,35 @@ fn unsupported_expr_kind_name(kind: &HirExpressionKind) -> &'static str {
         HirExpressionKind::CarriedReduce { .. } => "reducta_carry_not_lowered",
         HirExpressionKind::Scan { .. } => "scan_not_lowered",
         HirExpressionKind::Sort { .. } => "sort_expression_not_lowered",
-        HirExpressionKind::Intervallum { ..} => "range expressions before range MIR lowering",
+        HirExpressionKind::Range { ..} => "range expressions before range MIR lowering",
         HirExpressionKind::Array(_) => "array literals before aggregate MIR lowering",
         HirExpressionKind::Struct(_, _) => "struct literals before aggregate MIR lowering",
         HirExpressionKind::Tuple(..) => "tuple literals before aggregate MIR lowering",
-        HirExpressionKind::Scribe(kind, _) => scribe_kind_name(*kind),
-        HirExpressionKind::Scriptum(_, _) => "scriptum templates before format intrinsic MIR lowering",
+        HirExpressionKind::Output(kind, _) => scribe_kind_name(*kind),
+        HirExpressionKind::FormatCall(_, _) => "scriptum templates before format intrinsic MIR lowering",
         HirExpressionKind::Format { .. } => "¶ format before format intrinsic MIR lowering",
         HirExpressionKind::ReadLine(_) => "lege before input MIR lowering",
-        HirExpressionKind::Praefixum(_) => "praefixum before compile-time MIR lowering",
-        HirExpressionKind::Insere(_) => "insere before the post-typecheck embed fold",
+        HirExpressionKind::Comptime(_) => "praefixum before compile-time MIR lowering",
+        HirExpressionKind::Embed(_) => "insere before the post-typecheck embed fold",
         HirExpressionKind::Widen { .. } => "bounded-to-inf widening before conversion MIR lowering",
-        HirExpressionKind::Adfirma(_, _) => "adfirma before assert intrinsic MIR lowering",
+        HirExpressionKind::Assert(_, _) => "adfirma before assert intrinsic MIR lowering",
         HirExpressionKind::Panic(_) => "mori fatal flow",
         HirExpressionKind::Throw(_) => "iace error-flow",
         HirExpressionKind::Handled { .. } => "structured cape before local-handler MIR lowering",
-        HirExpressionKind::Clausura(..) => "closure expression",
-        HirExpressionKind::Cede(_) => "legacy context-dependent cede carrier",
-        HirExpressionKind::Verte { .. } => "verte before conversion MIR lowering",
-        HirExpressionKind::Conversio { .. } => "conversio before runtime conversion MIR lowering",
-        HirExpressionKind::ConversioAssign { .. } => {
+        HirExpressionKind::Closure(..) => "closure expression",
+        HirExpressionKind::LegacySuspend(_) => "legacy context-dependent cede carrier",
+        HirExpressionKind::Ascribe { .. } => "verte before conversion MIR lowering",
+        HirExpressionKind::Conversion { .. } => "conversio before runtime conversion MIR lowering",
+        HirExpressionKind::ConversionAssign { .. } => {
             "conversio-assign before conversion-directed assignment MIR lowering"
         }
-        HirExpressionKind::Ad { .. } => "ad expression before stream conversation MIR lowering",
+        HirExpressionKind::Route { .. } => "ad expression before stream conversation MIR lowering",
         HirExpressionKind::Ref(_, _) => "references before borrow-aware MIR lowering",
         HirExpressionKind::Deref(_) => "dereferences before borrow-aware MIR lowering",
         HirExpressionKind::Error => "error expressions",
         HirExpressionKind::Path(_)
         | HirExpressionKind::Literal(_)
-        | HirExpressionKind::Vacua
+        | HirExpressionKind::Empty
         | HirExpressionKind::Binary(_, _, _)
         | HirExpressionKind::Unary(_, _)
         | HirExpressionKind::Call(..)
@@ -3753,12 +3753,12 @@ fn unsupported_expr_kind_name(kind: &HirExpressionKind) -> &'static str {
 
 /// Name the diagnostic family for unsupported-expression reporting without rendering a localized
 /// message.
-fn scribe_kind_name(kind: HirScribeKind) -> &'static str {
+fn scribe_kind_name(kind: HirOutputKind) -> &'static str {
     match kind {
-        HirScribeKind::Nota => "nota before print/runtime intrinsic MIR lowering",
-        HirScribeKind::Vide => "vide before print/runtime intrinsic MIR lowering",
-        HirScribeKind::Mone => "mone before print/runtime intrinsic MIR lowering",
-        HirScribeKind::Scribe => "scribe before print/runtime intrinsic MIR lowering",
+        HirOutputKind::Print => "nota before print/runtime intrinsic MIR lowering",
+        HirOutputKind::Debug => "vide before print/runtime intrinsic MIR lowering",
+        HirOutputKind::Warn => "mone before print/runtime intrinsic MIR lowering",
+        HirOutputKind::Write => "scribe before print/runtime intrinsic MIR lowering",
     }
 }
 

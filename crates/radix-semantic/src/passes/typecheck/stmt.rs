@@ -77,7 +77,7 @@ fn lockstep_alias_source(expr: &HirExpression) -> Option<DefId> {
         HirExpressionKind::NonNull(inner, _)
         | HirExpressionKind::Deref(inner)
         | HirExpressionKind::Ref(_, inner)
-        | HirExpressionKind::Verte {
+        | HirExpressionKind::Ascribe {
             source: inner,
             entries: None,
             ..
@@ -302,7 +302,7 @@ impl TypeChecker<'_> {
                 // the binding itself as its assignment target; the written type
                 // is the conversion destination. Make the binding visible to
                 // lvalue resolution while the initializer is checked.
-                if matches!(init.kind, HirExpressionKind::ConversioAssign { .. }) {
+                if matches!(init.kind, HirExpressionKind::ConversionAssign { .. }) {
                     self.insert_binding_with_scalar(local.def_id, *ty, false, local.mutable);
                 }
                 let inferred_slot = self.is_infer(self.resolve_inferred_type(*ty));
@@ -641,7 +641,7 @@ impl TypeChecker<'_> {
     /// a binder over `p.valores()` aliases `p` exactly as a binder over a
     /// place rooted in `p` does.
     fn mark_read_only_itera_binder(&mut self, expr: &HirExpression) {
-        let HirExpressionKind::Itera { binding, iter, .. } = &expr.kind else {
+        let HirExpressionKind::For { binding, iter, .. } = &expr.kind else {
             return;
         };
         let Some(root) = self.itera_source_alias_root(iter) else {
@@ -831,7 +831,7 @@ impl TypeChecker<'_> {
             HirExpressionKind::Field(object, _)
             | HirExpressionKind::Index(object, _)
             | HirExpressionKind::Deref(object) => Self::place_roots(object),
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 then_block,
                 else_block,
                 ..
@@ -847,7 +847,7 @@ impl TypeChecker<'_> {
                 roots.extend(Self::place_roots(right));
                 roots
             }
-            HirExpressionKind::Verte { source, .. } => Self::place_roots(source),
+            HirExpressionKind::Ascribe { source, .. } => Self::place_roots(source),
             HirExpressionKind::Block(block) => Self::block_tail_roots(block),
             _ => Vec::new(),
         }
@@ -1100,8 +1100,8 @@ impl TypeChecker<'_> {
                     );
                 }
             }
-            HirStatementKind::Redde(value) => self.check_return(value.as_mut(), stmt.span),
-            HirStatementKind::ReddeFilum(value) => {
+            HirStatementKind::Return(value) => self.check_return(value.as_mut(), stmt.span),
+            HirStatementKind::ReturnThread(value) => {
                 if let Some(value) = value {
                     self.check_expr(value);
                 }
@@ -1110,15 +1110,15 @@ impl TypeChecker<'_> {
                 super::reduction::check_reduce_next(self, value, stmt.span);
             }
             HirStatementKind::ReduceStop
-            | HirStatementKind::Siste
-            | HirStatementKind::Rumpe
-            | HirStatementKind::Perge
-            | HirStatementKind::Tacet => {}
+            | HirStatementKind::UnsupportedReduceStop
+            | HirStatementKind::Break
+            | HirStatementKind::Continue
+            | HirStatementKind::Pass => {}
             HirStatementKind::IncDec(inc_dec) => {
                 self.check_inc_dec(inc_dec.op, &mut inc_dec.target, stmt.span);
                 self.invalidate_assignments_in_expr(&inc_dec.target);
             }
-            HirStatementKind::Custodi(custodi) => {
+            HirStatementKind::Guard(custodi) => {
                 for clause in &mut custodi.clauses {
                     self.check_condition(&mut clause.cond);
                     self.check_block(&mut clause.body, None);

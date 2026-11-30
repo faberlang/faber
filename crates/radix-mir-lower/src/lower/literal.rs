@@ -117,11 +117,11 @@ impl FunctionBuilder<'_> {
             }
             HirLiteral::Bool(value) => Some(MirOperand::Constant(MirConstant::Bool(*value))),
             HirLiteral::Nil => Some(MirOperand::Constant(MirConstant::Nil)),
-            HirLiteral::Octeti(sym) => self.lower_octeti_literal(*sym, ty, span),
+            HirLiteral::Bytes(sym) => self.lower_octeti_literal(*sym, ty, span),
             HirLiteral::Regex(pattern, flags) => {
                 Some(MirOperand::Constant(MirConstant::Regex { pattern: *pattern, flags: *flags }))
             }
-            HirLiteral::JsonValor(value) => self.lower_json_value_literal(value, ty, span),
+            HirLiteral::JsonValue(value) => self.lower_json_value_literal(value, ty, span),
         }
     }
 

@@ -78,9 +78,9 @@ fn error_expr(lowerer: &mut Lowerer, span: Span) -> HirExpression {
 fn lower_param_mode(mode: AstParamMode) -> HirParamMode {
     match mode {
         AstParamMode::Owned => HirParamMode::Owned,
-        AstParamMode::Ref => HirParamMode::De,
-        AstParamMode::Mut => HirParamMode::In,
-        AstParamMode::From => HirParamMode::Ex,
+        AstParamMode::Ref => HirParamMode::Ref,
+        AstParamMode::Mut => HirParamMode::Mut,
+        AstParamMode::From => HirParamMode::From,
         AstParamMode::Axis => HirParamMode::Axis,
     }
 }
@@ -101,7 +101,7 @@ impl Lowerer<'_> {
     fn check_readonly_params(&mut self, readonly: bool, params: &[HirParam], authored: &[Param]) {
         if readonly {
             for (param, source) in params.iter().zip(authored) {
-                if param.mode == HirParamMode::In
+                if param.mode == HirParamMode::Mut
                     || source.mode == AstParamMode::Mut
                     || source.ty.mode == Some(radix_syntax::TypeMode::Mut)
                 {
@@ -292,7 +292,7 @@ impl Lowerer<'_> {
                 .filter_map(|bound| self.lower_contract_ref(bound))
                 .collect();
             if bounds.len() == param.bounds.len() {
-                hir_param.constraint = HirTypeParamConstraint::Implet(bounds);
+                hir_param.constraint = HirTypeParamConstraint::Implements(bounds);
             }
         }
     }
@@ -1062,18 +1062,18 @@ impl Lowerer<'_> {
         let members = decl
             .members
             .iter()
-            .map(|member| radix_hir::HirOrdoMember {
+            .map(|member| radix_hir::HirEnumMemberPresentation {
                 def_id: self.variant_def_for(def_id, member.name.name),
                 value: member.value.as_ref().map(|value| match value {
-                    EnumValue::Integer(int) => radix_hir::HirOrdoValue::Integer(*int),
-                    EnumValue::String(text) => radix_hir::HirOrdoValue::String(*text),
+                    EnumValue::Integer(int) => radix_hir::HirEnumValuePresentation::Integer(*int),
+                    EnumValue::String(text) => radix_hir::HirEnumValuePresentation::String(*text),
                 }),
             })
             .collect();
         self.presentation
             .decls
             .ordo_enums
-            .push(radix_hir::HirOrdoEnum { def_id, members });
+            .push(radix_hir::HirEnumPresentation { def_id, members });
 
         let variants = decl
             .members
@@ -1662,10 +1662,10 @@ fn modifier_bindings(
     let mut out = Vec::new();
     for modifier in modifiers {
         match modifier {
-            radix_syntax::FuncModifier::Errors(ident) => out.push((Kind::Errata, ident)),
-            radix_syntax::FuncModifier::Options(ident) => out.push((Kind::Optiones, ident)),
+            radix_syntax::FuncModifier::Errors(ident) => out.push((Kind::Errors, ident)),
+            radix_syntax::FuncModifier::Options(ident) => out.push((Kind::Options, ident)),
             radix_syntax::FuncModifier::Exit(radix_syntax::ExitValue::Name(ident)) => {
-                out.push((Kind::Exitus, ident));
+                out.push((Kind::Exit, ident));
             }
             _ => {}
         }
@@ -1752,7 +1752,7 @@ impl HirVisitor for ConversionPurityGate {
             return;
         }
         match &expr.kind {
-            HirExpressionKind::Assign(..) | HirExpressionKind::ConversioAssign { .. } => {
+            HirExpressionKind::Assign(..) | HirExpressionKind::ConversionAssign { .. } => {
                 self.impure = Some(expr.span);
             }
             _ => walk_expr(self, expr),

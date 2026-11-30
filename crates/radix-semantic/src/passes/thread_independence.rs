@@ -48,7 +48,7 @@ use calls::{EffectScan, Frame, Module, Receiver};
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_stmt};
 use radix_hir::{
-    DefId, HirArrayElement, HirBinOp, HirBlock, HirCallArg, HirConversioTarget, HirExpression,
+    DefId, HirArrayElement, HirBinOp, HirBlock, HirCallArg, HirConversionTarget, HirExpression,
     HirExpressionKind, HirFunction, HirLocal, HirModule, HirObjectKey, HirParam, HirParamMode,
     HirRangeKind, HirStatement, HirStatementKind, HirTypeParam, HirTypeParamConstraint, HirUnOp,
 };
@@ -399,7 +399,7 @@ impl Aliases {
             HirExpressionKind::NonNull(inner, _)
             | HirExpressionKind::Deref(inner)
             | HirExpressionKind::Ref(_, inner)
-            | HirExpressionKind::Verte {
+            | HirExpressionKind::Ascribe {
                 source: inner,
                 entries: None,
                 ..
@@ -436,7 +436,7 @@ impl Aliases {
     ) -> Facts {
         let root = Root::Def(root);
         match &expr.kind {
-            HirExpressionKind::Vacua | HirExpressionKind::Array(_) => Facts::fresh(root),
+            HirExpressionKind::Empty | HirExpressionKind::Array(_) => Facts::fresh(root),
             // Factory initialization needs its own root rather than the receiver's aliases.
             // Typed-zero construction arrives as a synthesized `crea` on a typed `Vacua`
             // receiver (`lower_construct`). `collection_method_op` in
@@ -469,9 +469,9 @@ impl Aliases {
             // arms that lower through a fresh tensor aggregate. A tensor
             // source converts by sharing its buffer, and a routed row or `⊥`
             // recovery can yield an aliased value: unknown decline.
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 source,
-                target: HirConversioTarget::Type(target),
+                target: HirConversionTarget::Type(target),
                 route: None,
                 recovery: None,
                 implicit: None,
@@ -503,7 +503,7 @@ impl Aliases {
                 }
                 Facts::fresh(root)
             }
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 entries: Some(entries),
                 ..
             } => {
@@ -559,7 +559,7 @@ impl Aliases {
             HirExpressionKind::NonNull(inner, _)
             | HirExpressionKind::Deref(inner)
             | HirExpressionKind::Ref(_, inner)
-            | HirExpressionKind::Verte {
+            | HirExpressionKind::Ascribe {
                 source: inner,
                 entries: None,
                 ..
@@ -679,7 +679,7 @@ fn parameter_roots(
             roots.insert(param.def_id, Facts::fresh(root));
             continue;
         }
-        let own = matches!(param.mode, HirParamMode::Ex) || types.is_own_view(param.ty);
+        let own = matches!(param.mode, HirParamMode::From) || types.is_own_view(param.ty);
         if own {
             continue;
         }
@@ -694,7 +694,7 @@ fn parameter_roots(
         }
         let param_root_id = Root::Def(param.def_id);
         roots.insert(param.def_id, Facts::fresh(param_root_id));
-        let param_exclusive = matches!(param.mode, HirParamMode::In)
+        let param_exclusive = matches!(param.mode, HirParamMode::Mut)
             || types.is_mut_view(param.ty)
             || types.is_copy_view(param.ty);
         for field in tensor_fields {
@@ -723,8 +723,8 @@ fn param_root(
     if !matches!(types.get(inner), Type::Tensor(_, _)) {
         return None;
     }
-    let own = matches!(param.mode, HirParamMode::Ex) || types.is_own_view(param.ty);
-    let mutable = matches!(param.mode, HirParamMode::In) || types.is_mut_view(param.ty);
+    let own = matches!(param.mode, HirParamMode::From) || types.is_own_view(param.ty);
+    let mutable = matches!(param.mode, HirParamMode::Mut) || types.is_mut_view(param.ty);
     if types.is_copy_view(param.ty) || mutable || mode == ParamRoots::PerParam && !own {
         Some(Root::Def(param.def_id))
     } else if own {
@@ -822,7 +822,7 @@ pub(super) fn is_construct_call(
     argc: usize,
     interner: &Interner,
 ) -> bool {
-    matches!(receiver.kind, HirExpressionKind::Vacua)
+    matches!(receiver.kind, HirExpressionKind::Empty)
         && radix_intrinsics::IntrinsicId::from_canonical_key(interner.resolve(name))
             == Some(radix_intrinsics::IntrinsicId::Create)
         && argc == 2
@@ -979,7 +979,7 @@ impl HirVisitor for Declarations {
 
     fn visit_expr(&mut self, expr: &HirExpression) {
         if let HirExpressionKind::Assign(target, source)
-        | HirExpressionKind::ConversioAssign { target, source, .. } = &expr.kind
+        | HirExpressionKind::ConversionAssign { target, source, .. } = &expr.kind
         {
             self.stores.push(((**target).clone(), (**source).clone()));
         }
@@ -1226,7 +1226,7 @@ impl Resolver<'_> {
                 Some(self.of(*def))
             }
             HirExpressionKind::Widen { operand, .. } => self.expr(operand),
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 source,
                 implicit: Some(_),
                 ..
@@ -1327,7 +1327,7 @@ fn coordinate_at(aliases: &Aliases, expr: &HirExpression, depth: usize) -> Optio
                 .unwrap_or_else(|| Coordinate::variable(*def)),
         ),
         HirExpressionKind::Widen { operand, .. } => coordinate_at(aliases, operand, depth + 1),
-        HirExpressionKind::Conversio {
+        HirExpressionKind::Conversion {
             source,
             implicit: Some(_),
             ..
@@ -1372,7 +1372,7 @@ fn const_int_through(aliases: &Aliases, expr: &HirExpression) -> Option<i128> {
             .get(def)
             .and_then(|init| const_int_through(aliases, init)),
         HirExpressionKind::Widen { operand, .. } => const_int_through(aliases, operand),
-        HirExpressionKind::Conversio {
+        HirExpressionKind::Conversion {
             source,
             implicit: Some(_),
             ..
@@ -1509,12 +1509,12 @@ fn permuted_lane_store(
 /// Whether a bracket index contains a range slot or is itself a range.
 fn index_has_slice_range(index: &HirExpression) -> bool {
     match &index.kind {
-        HirExpressionKind::Intervallum { .. } => true,
+        HirExpressionKind::Range { .. } => true,
         HirExpressionKind::Array(elements) => elements.iter().any(|element| {
             matches!(
                 element,
                 HirArrayElement::Expr(expr)
-                    if matches!(expr.kind, HirExpressionKind::Intervallum { ..})
+                    if matches!(expr.kind, HirExpressionKind::Range { ..})
             )
         }),
         _ => false,
@@ -1529,10 +1529,10 @@ fn index_has_slice_range(index: &HirExpression) -> bool {
 /// does not express, so it declines to `Transform::Unknown`.
 fn bracket_slice_transform(index: &HirExpression) -> Transform {
     let slot = match &index.kind {
-        HirExpressionKind::Intervallum { .. } => index,
+        HirExpressionKind::Range { .. } => index,
         HirExpressionKind::Array(elements) => match elements.as_slice() {
             [HirArrayElement::Expr(slot)]
-                if matches!(slot.kind, HirExpressionKind::Intervallum { .. }) =>
+                if matches!(slot.kind, HirExpressionKind::Range { .. }) =>
             {
                 slot
             }
@@ -1540,7 +1540,7 @@ fn bracket_slice_transform(index: &HirExpression) -> Transform {
         },
         _ => return Transform::Unknown,
     };
-    let HirExpressionKind::Intervallum { start, step, .. } = &slot.kind else {
+    let HirExpressionKind::Range { start, step, .. } = &slot.kind else {
         return Transform::Unknown;
     };
     let Some(start) = super::const_int_value(start) else {
@@ -1676,7 +1676,7 @@ fn lane_axes(
     iter: &HirExpression,
 ) -> Vec<Coordinate> {
     let coordinates = coordinates_of(coordinates);
-    if coordinates.is_empty() && matches!(&iter.kind, HirExpressionKind::Intervallum { .. }) {
+    if coordinates.is_empty() && matches!(&iter.kind, HirExpressionKind::Range { .. }) {
         vec![Coordinate::variable(binding)]
     } else {
         coordinates
@@ -1750,7 +1750,7 @@ impl BodyProof<'_> {
         let coords = coordinates_of(coordinates);
         if let (
             false,
-            HirExpressionKind::Intervallum {
+            HirExpressionKind::Range {
                 start,
                 end,
                 step,
@@ -1787,7 +1787,7 @@ impl BodyProof<'_> {
             return;
         }
         if thread
-            && let HirExpressionKind::Intervallum {
+            && let HirExpressionKind::Range {
                 start,
                 end,
                 step,
@@ -2034,7 +2034,7 @@ impl HirVisitor for BodyProof<'_> {
                 self.write(target);
                 self.visit_expr(source);
             }
-            HirExpressionKind::ConversioAssign {
+            HirExpressionKind::ConversionAssign {
                 target,
                 source,
                 recovery,
@@ -2097,22 +2097,22 @@ impl HirVisitor for BodyProof<'_> {
                 }
             }
             HirExpressionKind::Call(callee, _, args, _) => self.call(expr, callee, args),
-            HirExpressionKind::Scribe(..) if !self.stack.is_empty() => {
+            HirExpressionKind::Output(..) if !self.stack.is_empty() => {
                 self.decline(expr.span, "unproved_call_effect");
                 walk_expr(self, expr);
             }
-            HirExpressionKind::Ad { .. }
+            HirExpressionKind::Route { .. }
             | HirExpressionKind::CopyInto { .. }
             | HirExpressionKind::Gradient { .. }
             | HirExpressionKind::ReturnAwait(_)
             | HirExpressionKind::Await(_)
-            | HirExpressionKind::Cede(_)
+            | HirExpressionKind::LegacySuspend(_)
             | HirExpressionKind::Yield(_)
-            | HirExpressionKind::Conversio { route: Some(_), .. } => {
+            | HirExpressionKind::Conversion { route: Some(_), .. } => {
                 self.decline(expr.span, "unproved_call_effect");
                 walk_expr(self, expr);
             }
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 filum: thread,
                 coordinates,
                 binding,
@@ -2124,7 +2124,7 @@ impl HirVisitor for BodyProof<'_> {
                 // A parallel loop inside a helper would nest under the call.
                 self.decline(expr.span, "unproved_loop_form");
             }
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 filum: thread,
                 coordinates,
                 binding,
@@ -2153,7 +2153,7 @@ impl HirVisitor for BodyProof<'_> {
                 body: Some(body),
                 identity,
                 ..
-            } if matches!(source.kind, HirExpressionKind::Intervallum { .. }) => {
+            } if matches!(source.kind, HirExpressionKind::Range { .. }) => {
                 self.nested_loop(false, &[], *binding, false, source, body);
                 for extra in lockstep {
                     self.fetch(&extra.source, Vec::new());
@@ -2211,11 +2211,11 @@ impl HirVisitor for BodyProof<'_> {
             // The range product walks counted ranges sequentially inside the
             // iteration, like nested `while` loops: bounds are read once, the
             // binders are iteration-local, and the body meets the same rules.
-            HirExpressionKind::IteraRange { ranges, body, .. } => {
+            HirExpressionKind::ForRange { ranges, body, .. } => {
                 self.bounds(ranges.iter());
                 self.visit_block(body);
             }
-            HirExpressionKind::IteraLockstep { .. } | HirExpressionKind::IteraCampi { .. } => {
+            HirExpressionKind::ForLockstep { .. } | HirExpressionKind::ForFields { .. } => {
                 self.decline(expr.span, "unproved_loop_form");
             }
             HirExpressionKind::CallDefault { body, default, .. } => {
@@ -2224,7 +2224,7 @@ impl HirVisitor for BodyProof<'_> {
                 self.failable_intrinsic_handler_depth -= 1;
                 self.visit_expr(default);
             }
-            HirExpressionKind::Clausura(..)
+            HirExpressionKind::Closure(..)
             | HirExpressionKind::Handled { .. }
             | HirExpressionKind::Trap(_)
             | HirExpressionKind::OptionalChain(..) => {
@@ -2449,7 +2449,7 @@ fn prove(
     numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
 ) -> Vec<SemanticError> {
     let mut proof = BodyProof::new(aliases, module, types, interner, numeric_params, ISSUE);
-    if let HirExpressionKind::Intervallum {
+    if let HirExpressionKind::Range {
         start,
         end,
         step,
@@ -2752,7 +2752,7 @@ struct Loops<'a> {
 }
 impl HirVisitor for Loops<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if let HirExpressionKind::Itera {
+        if let HirExpressionKind::For {
             filum: Some(_),
             coordinates,
             binding,
@@ -2791,7 +2791,7 @@ impl HirVisitor for NeedsProof {
     fn visit_expr(&mut self, expr: &HirExpression) {
         if matches!(
             expr.kind,
-            HirExpressionKind::Itera { filum: Some(_), .. }
+            HirExpressionKind::For { filum: Some(_), .. }
                 | HirExpressionKind::Reduction { body: Some(_), .. }
                 | HirExpressionKind::CarriedReduce { .. }
                 | HirExpressionKind::Scan { .. }
@@ -2911,7 +2911,7 @@ impl ThreadReturns {
 impl HirVisitor for ThreadReturns {
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 filum: Some(_),
                 iter,
                 body,
@@ -2923,7 +2923,7 @@ impl HirVisitor for ThreadReturns {
                 self.visit_block(body);
                 self.lane_nested_depths.pop();
             }
-            HirExpressionKind::Clausura(params, _, _, body) => {
+            HirExpressionKind::Closure(params, _, _, body) => {
                 for param in params {
                     if let Some(default) = &param.default {
                         self.visit_expr(default);
@@ -2990,7 +2990,7 @@ impl HirVisitor for ThreadReturns {
     }
 
     fn visit_stmt(&mut self, stmt: &HirStatement) {
-        if let HirStatementKind::ReddeFilum(value) = &stmt.kind {
+        if let HirStatementKind::ReturnThread(value) = &stmt.kind {
             if value.is_some() {
                 self.refuse("return_thread_with_value", stmt);
             } else {

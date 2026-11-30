@@ -291,7 +291,7 @@ fn float_generic_template_is_untouched_on_faber_and_widened_on_executable_target
                         self.f64_binary_ops += 1;
                     }
                 }
-                HirExpressionKind::Conversio { .. } => {
+                HirExpressionKind::Conversion { .. } => {
                     if expr
                         .ty
                         .and_then(|ty| radix_types::effective_width(self.types, ty))

@@ -6,8 +6,8 @@
 //! It constructs no MIR, renders no diagnostics, stores no persistent analysis, and performs no I/O.
 
 use radix_hir::{
-    HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirIteraMode, HirReductionOp,
-    HirStatement, HirStatementKind,
+    HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirForMode, HirReductionOp, HirStatement,
+    HirStatementKind,
 };
 use radix_lexer::Span;
 
@@ -84,9 +84,9 @@ pub fn select_lane_region(
         .find(|statement| {
             let returns_alias = returned_alias.is_some_and(|alias| matches!(
                 &statement.kind,
-                HirStatementKind::Redde(Some(expr)) if matches!(&expr.kind, HirExpressionKind::Path(def_id) if *def_id == alias)
+                HirStatementKind::Return(Some(expr)) if matches!(&expr.kind, HirExpressionKind::Path(def_id) if *def_id == alias)
             ));
-            !returns_alias && !matches!(statement.kind, HirStatementKind::Tacet | HirStatementKind::Redde(None))
+            !returns_alias && !matches!(statement.kind, HirStatementKind::Pass | HirStatementKind::Return(None))
         });
     let trailing = block.expr.as_deref().filter(|expr| expr.id != first.id);
     if !is_reduce_region(first)
@@ -105,9 +105,9 @@ pub fn select_lane_region(
         };
         (LaneRegionKind::Reduction, *filum)
     } else {
-        let HirExpressionKind::Itera {
+        let HirExpressionKind::For {
             filum: Some(_),
-            mode: HirIteraMode::Ex,
+            mode: HirForMode::From,
             ..
         } = &first.kind
         else {
@@ -151,7 +151,7 @@ fn lane_loop(statement: &HirStatement) -> Option<&HirExpression> {
             .init
             .as_ref()
             .filter(|expr| grid_reduction_from_expr(expr).is_some()),
-        HirStatementKind::Redde(Some(expr)) if grid_reduction_from_expr(expr).is_some() => {
+        HirStatementKind::Return(Some(expr)) if grid_reduction_from_expr(expr).is_some() => {
             Some(expr)
         }
         _ => None,
@@ -161,9 +161,9 @@ fn lane_loop(statement: &HirStatement) -> Option<&HirExpression> {
 fn tail_lane_loop(expr: &HirExpression) -> Option<&HirExpression> {
     if matches!(
         &expr.kind,
-        HirExpressionKind::Itera {
+        HirExpressionKind::For {
             filum: Some(_),
-            mode: HirIteraMode::Ex,
+            mode: HirForMode::From,
             ..
         }
     ) {
@@ -200,7 +200,7 @@ fn grouped_grid_reduction(expr: &HirExpression) -> Option<&HirExpression> {
 
 fn peel_conversion(expr: &HirExpression) -> &HirExpression {
     match &expr.kind {
-        HirExpressionKind::Conversio {
+        HirExpressionKind::Conversion {
             source,
             implicit,
             recovery: None,

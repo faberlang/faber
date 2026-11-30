@@ -26,7 +26,7 @@
 //! continues.
 
 use radix_hir::{
-    DefId, HirBlock, HirCape, HirExpression, HirExpressionKind, HirId, HirItemKind, HirModule,
+    DefId, HirBlock, HirCatch, HirExpression, HirExpressionKind, HirId, HirItemKind, HirModule,
     HirStatement, HirStatementKind,
 };
 use radix_lexer::Span;
@@ -517,7 +517,7 @@ impl Builder {
                 fragment.normal = vec![statement_node];
                 Ok(fragment)
             }
-            HirStatementKind::Redde(value) | HirStatementKind::ReddeFilum(value) => {
+            HirStatementKind::Return(value) | HirStatementKind::ReturnThread(value) => {
                 // The statement keeps its own node even with a value: a
                 // borrow decision keyed at the `redde` site (a returned view)
                 // needs a location, and the value's nodes alone would leave
@@ -548,7 +548,7 @@ impl Builder {
                 fragment.normal = Vec::new();
                 Ok(fragment)
             }
-            HirStatementKind::ReduceStop | HirStatementKind::Siste => {
+            HirStatementKind::ReduceStop | HirStatementKind::UnsupportedReduceStop => {
                 let node = self.cfg.add_node(
                     CfgNodeKind::Statement,
                     location(Some(statement.id), None, statement.span),
@@ -557,7 +557,7 @@ impl Builder {
                 fragment.entry = Some(node);
                 Ok(fragment)
             }
-            HirStatementKind::Rumpe => {
+            HirStatementKind::Break => {
                 let node = self.cfg.add_node(
                     CfgNodeKind::Statement,
                     location(Some(statement.id), None, statement.span),
@@ -574,7 +574,7 @@ impl Builder {
                     normal: Vec::new(),
                 })
             }
-            HirStatementKind::Perge => {
+            HirStatementKind::Continue => {
                 let node = self.cfg.add_node(
                     CfgNodeKind::Statement,
                     location(Some(statement.id), None, statement.span),
@@ -592,7 +592,7 @@ impl Builder {
                     normal: Vec::new(),
                 })
             }
-            HirStatementKind::Tacet | HirStatementKind::IncDec(_) => {
+            HirStatementKind::Pass | HirStatementKind::IncDec(_) => {
                 // IncDec's target is coalesced into this statement without recursively building
                 // its value children. The event collector still walks that target and may refuse
                 // a nested borrow whose binding therefore has no graph location.
@@ -601,7 +601,7 @@ impl Builder {
                     location(Some(statement.id), None, statement.span),
                 )))
             }
-            HirStatementKind::Custodi(custodi) => self.build_custodi(statement, custodi),
+            HirStatementKind::Guard(custodi) => self.build_custodi(statement, custodi),
         }
     }
 
@@ -613,7 +613,7 @@ impl Builder {
     fn build_custodi(
         &mut self,
         statement: &HirStatement,
-        custodi: &radix_hir::HirCustodi,
+        custodi: &radix_hir::HirGuard,
     ) -> Result<Fragment, CfgError> {
         let mut clauses = Vec::new();
         for clause in &custodi.clauses {
@@ -654,7 +654,7 @@ impl Builder {
     fn build_expression(&mut self, expression: &HirExpression) -> Result<Fragment, CfgError> {
         match &expression.kind {
             HirExpressionKind::Block(block) => self.build_block(block),
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 cond,
                 then_block,
                 then_catch,
@@ -666,22 +666,22 @@ impl Builder {
                 then_catch.as_deref(),
                 else_block.as_ref(),
             ),
-            HirExpressionKind::Dum(cond, body) => self.build_dum(expression, cond, body),
+            HirExpressionKind::While(cond, body) => self.build_dum(expression, cond, body),
             HirExpressionKind::Loop(body) => self.build_loop(expression, body),
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 iter: source, body, ..
             } => self.build_source_loop(expression, std::slice::from_ref(&**source), body),
-            HirExpressionKind::IteraLockstep {
+            HirExpressionKind::ForLockstep {
                 sources: iterables,
                 body,
                 ..
             }
-            | HirExpressionKind::IteraRange {
+            | HirExpressionKind::ForRange {
                 ranges: iterables,
                 body,
                 ..
             } => self.build_source_loop(expression, iterables, body),
-            HirExpressionKind::Discerne {
+            HirExpressionKind::Match {
                 scrutinees, arms, ..
             } => self.build_discerne(expression, scrutinees, arms),
             HirExpressionKind::Handled { body, catch } => {
@@ -694,7 +694,7 @@ impl Builder {
             // Closures execute later on call; `praefixum` executes at build time.
             // Both bodies are disconnected components with real locations and no
             // invented call-site edges.
-            HirExpressionKind::Clausura(_, _, _, body) | HirExpressionKind::Praefixum(body) => {
+            HirExpressionKind::Closure(_, _, _, body) | HirExpressionKind::Comptime(body) => {
                 self.add_expr_component(body)?;
                 Ok(self.leaf_fragment(expression))
             }
@@ -752,7 +752,7 @@ impl Builder {
             // A concrete field walk runs one checked step body per field after the
             // subject is evaluated. Each step is its own component; the walk never
             // contributes its authored body, which is re-emission data only.
-            HirExpressionKind::IteraCampi { source, steps, .. } => {
+            HirExpressionKind::ForFields { source, steps, .. } => {
                 let operands = [Some(&**source)];
                 let mut fragment = self.build_operand_chain(&operands)?;
                 for step in steps {
@@ -819,7 +819,7 @@ impl Builder {
         expression: &HirExpression,
         cond: &HirExpression,
         then_block: &HirBlock,
-        then_catch: Option<&HirCape>,
+        then_catch: Option<&HirCatch>,
         else_block: Option<&HirBlock>,
     ) -> Result<Fragment, CfgError> {
         // The condition's own operand chain (a closure or nested control
@@ -1009,7 +1009,7 @@ impl Builder {
         &mut self,
         expression: &HirExpression,
         scrutinees: &[HirExpression],
-        arms: &[radix_hir::HirCasuArm],
+        arms: &[radix_hir::HirMatchArm],
     ) -> Result<Fragment, CfgError> {
         let mut scrutinee_fragment = Fragment::empty();
         for scrutinee in scrutinees {
@@ -1047,7 +1047,7 @@ impl Builder {
         &mut self,
         expression: &HirExpression,
         body: &HirBlock,
-        catch: &HirCape,
+        catch: &HirCatch,
     ) -> Result<Fragment, CfgError> {
         let watermark = self.cfg.nodes.len();
         let body_fragment = self.build_block(body)?;
@@ -1250,8 +1250,8 @@ impl Builder {
 fn is_separate_component(kind: &HirExpressionKind) -> bool {
     matches!(
         kind,
-        HirExpressionKind::Clausura(..)
-            | HirExpressionKind::Praefixum(_)
+        HirExpressionKind::Closure(..)
+            | HirExpressionKind::Comptime(_)
             | HirExpressionKind::Reduction { body: Some(_), .. }
             | HirExpressionKind::Scan { .. }
             | HirExpressionKind::Sort { body: Some(_), .. }
@@ -1311,7 +1311,7 @@ pub(super) fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
             children.push(object);
             non_null_payload(kind, &mut children);
         }
-        K::Intervallum {
+        K::Range {
             start, end, step, ..
         } => {
             children.extend([start.as_ref(), end.as_ref()]);
@@ -1319,7 +1319,7 @@ pub(super) fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
                 children.push(step);
             }
         }
-        K::ConversioAssign {
+        K::ConversionAssign {
             target,
             source,
             recovery,
@@ -1341,10 +1341,10 @@ pub(super) fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
         }
         K::Struct(_, fields) => children.extend(fields.iter().map(|(_, value)| value)),
         K::Tuple(elements, _) => children.extend(elements.iter()),
-        K::Scribe(_, args) => children.extend(args.iter()),
-        K::Scriptum(_, parts) => children.extend(parts.iter()),
-        K::Adfirma(condition, message)
-        | K::Conversio {
+        K::Output(_, args) => children.extend(args.iter()),
+        K::FormatCall(_, parts) => children.extend(parts.iter()),
+        K::Assert(condition, message)
+        | K::Conversion {
             source: condition,
             recovery: message,
             ..
@@ -1356,12 +1356,12 @@ pub(super) fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
         }
         K::Panic(value)
         | K::Throw(value)
-        | K::Cede(value)
+        | K::LegacySuspend(value)
         | K::ReturnAwait(value)
         | K::Await(value)
         | K::Yield(value)
         | K::Format { value, .. } => children.push(value),
-        K::Verte {
+        K::Ascribe {
             source, entries, ..
         } => {
             children.push(source);
@@ -1370,7 +1370,7 @@ pub(super) fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
             }
         }
         K::Widen { operand, .. } | K::TypeCheck { expr: operand, .. } => children.push(operand),
-        K::Ad {
+        K::Route {
             opener: Some(opener),
             ..
         } => children.push(opener),
@@ -1439,14 +1439,14 @@ fn is_control_expression(expression: &HirExpression) -> bool {
     matches!(
         expression.kind,
         HirExpressionKind::Block(_)
-            | HirExpressionKind::Si { .. }
-            | HirExpressionKind::Dum(_, _)
+            | HirExpressionKind::If { .. }
+            | HirExpressionKind::While(_, _)
             | HirExpressionKind::Loop(_)
-            | HirExpressionKind::Itera { .. }
-            | HirExpressionKind::IteraLockstep { .. }
-            | HirExpressionKind::IteraCampi { .. }
-            | HirExpressionKind::IteraRange { .. }
-            | HirExpressionKind::Discerne { .. }
+            | HirExpressionKind::For { .. }
+            | HirExpressionKind::ForLockstep { .. }
+            | HirExpressionKind::ForFields { .. }
+            | HirExpressionKind::ForRange { .. }
+            | HirExpressionKind::Match { .. }
             | HirExpressionKind::Handled { .. }
             | HirExpressionKind::Trap(_)
             | HirExpressionKind::CallDefault { .. }

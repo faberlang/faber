@@ -34,7 +34,7 @@ fn describe_arg(unit: &test_support::AnalyzedFixture, kind: &HirExpressionKind) 
 fn format_application(source: &str) -> (String, Vec<String>) {
     let unit = test_support::analyze_ok_la(source);
     let init = entry_init(&unit);
-    let HirExpressionKind::Scriptum(template, args) = &init.kind else {
+    let HirExpressionKind::FormatCall(template, args) = &init.kind else {
         panic!("expected Scriptum, got {:?}", init.kind);
     };
     (
@@ -57,7 +57,7 @@ fn literal_text(source: &str) -> String {
 fn shape_template_text(source: &str) -> String {
     let unit = test_support::analyze_ok_la(source);
     let init = entry_init(&unit);
-    let HirExpressionKind::Verte {
+    let HirExpressionKind::Ascribe {
         entries: Some(entries),
         ..
     } = &init.kind
@@ -81,7 +81,7 @@ fn shape_template_text(source: &str) -> String {
 fn shape_capture(source: &str) -> (String, Vec<String>) {
     let unit = test_support::analyze_ok_la(source);
     let init = entry_init(&unit);
-    let HirExpressionKind::Verte {
+    let HirExpressionKind::Ascribe {
         entries: Some(entries),
         ..
     } = &init.kind

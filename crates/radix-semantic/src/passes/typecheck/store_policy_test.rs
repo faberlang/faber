@@ -9,7 +9,7 @@ use super::test_support;
 use crate::Primitive;
 use crate::types::Type;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
-use radix_hir::{HirConversioTarget, HirExpression, HirExpressionKind, HirStoreKind};
+use radix_hir::{HirConversionTarget, HirExpression, HirExpressionKind, HirStoreKind};
 use radix_types::TypeId;
 
 /// One implicit store node found in the analyzed HIR.
@@ -25,8 +25,8 @@ struct Collector {
 
 impl HirVisitor for Collector {
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if let HirExpressionKind::Conversio {
-            target: HirConversioTarget::Type(target),
+        if let HirExpressionKind::Conversion {
+            target: HirConversionTarget::Type(target),
             implicit: Some(site),
             ..
         } = &expr.kind

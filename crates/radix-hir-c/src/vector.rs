@@ -207,7 +207,7 @@ impl Emitter<'_> {
         element: TensorElem,
         result_width: u8,
     ) -> Result<Operand, CodegenError> {
-        let HirExpressionKind::Intervallum {
+        let HirExpressionKind::Range {
             start,
             end,
             step,

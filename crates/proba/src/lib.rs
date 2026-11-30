@@ -337,20 +337,20 @@ fn proba_case_from_metadata(
 /// Detach modifier strings from their interner without validating or interpreting their payloads.
 fn resolve_modifier(modifier: &HirTestModifier, interner: &Interner) -> ProbaModifierView {
     match modifier {
-        HirTestModifier::Erratur => ProbaModifierView::Erratur,
-        HirTestModifier::Omitte(reason) => {
+        HirTestModifier::ExpectedFailure => ProbaModifierView::Erratur,
+        HirTestModifier::Skip(reason) => {
             ProbaModifierView::Omitte(interner.resolve(*reason).to_owned())
         }
-        HirTestModifier::Futurum(reason) => {
+        HirTestModifier::Future(reason) => {
             ProbaModifierView::Futurum(interner.resolve(*reason).to_owned())
         }
-        HirTestModifier::Solum => ProbaModifierView::Solum,
+        HirTestModifier::Only => ProbaModifierView::Solum,
         HirTestModifier::Tag(tag) => ProbaModifierView::Tag(interner.resolve(*tag).to_owned()),
-        HirTestModifier::Temporis(n) => ProbaModifierView::Temporis(*n),
-        HirTestModifier::Metior => ProbaModifierView::Metior,
-        HirTestModifier::Repete(n) => ProbaModifierView::Repete(*n),
-        HirTestModifier::Fragilis(n) => ProbaModifierView::Fragilis(*n),
-        HirTestModifier::SolumIn(env) => {
+        HirTestModifier::Timeout(n) => ProbaModifierView::Temporis(*n),
+        HirTestModifier::Measure => ProbaModifierView::Metior,
+        HirTestModifier::Repeat(n) => ProbaModifierView::Repete(*n),
+        HirTestModifier::Flaky(n) => ProbaModifierView::Fragilis(*n),
+        HirTestModifier::OnlyIn(env) => {
             ProbaModifierView::SolumIn(interner.resolve(*env).to_owned())
         }
     }

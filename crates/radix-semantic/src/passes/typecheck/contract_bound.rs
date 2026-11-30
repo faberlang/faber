@@ -107,7 +107,7 @@ impl TypeChecker<'_> {
     ) -> super::GenericBoundsContext {
         let mut bounds = FxHashMap::default();
         for param in type_params {
-            let HirTypeParamConstraint::Implet(contracts) = &param.constraint else {
+            let HirTypeParamConstraint::Implements(contracts) = &param.constraint else {
                 continue;
             };
             let valid: Vec<ContractRef> = contracts

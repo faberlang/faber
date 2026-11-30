@@ -927,7 +927,7 @@ functio caller(lista<OtherBits, magnitudo {capacity}> x) → {actual} {{
 
 #[test]
 fn aliased_bounded_elements_checked_in_both_directions() {
-    use radix_hir::{HirConversioTarget, HirId, HirLiteral};
+    use radix_hir::{HirConversionTarget, HirId, HirLiteral};
     use radix_types::{BitsWidth, IndexExpr};
 
     for (page, element_width, matching_capacity) in [
@@ -976,9 +976,9 @@ fn aliased_bounded_elements_checked_in_both_directions() {
                 };
                 let expr = HirExpression {
                     id: HirId(2),
-                    kind: HirExpressionKind::Conversio {
+                    kind: HirExpressionKind::Conversion {
                         source: Box::new(source),
-                        target: HirConversioTarget::Type(target_ty),
+                        target: HirConversionTarget::Type(target_ty),
                         params: vec![],
                         recovery: None,
                         route: None,

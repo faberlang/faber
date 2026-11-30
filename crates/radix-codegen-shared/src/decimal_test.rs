@@ -7,7 +7,7 @@ use super::{
     round_half_even_quotient, yields_exact_decimal_tail,
 };
 use radix_hir::{
-    DefId, HirBinOp, HirBlock, HirCallArg, HirCasuArm, HirExpression, HirExpressionKind, HirId,
+    DefId, HirBinOp, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirId, HirMatchArm,
     HirPattern,
 };
 use radix_lexer::{Interner, Span};
@@ -217,7 +217,7 @@ fn conditional_expression(
     typed(
         1,
         ty,
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             cond: Box::new(path(900, ty)),
             then_block: block_of(then_tail),
             then_catch: None,
@@ -264,15 +264,15 @@ fn branching_construct_yields_exact_decimal_when_a_tail_is_arithmetic() {
     let discerne = typed(
         3,
         d64,
-        HirExpressionKind::Discerne {
+        HirExpressionKind::Match {
             scrutinees: vec![path(900, d64)],
             arms: vec![
-                HirCasuArm {
+                HirMatchArm {
                     patterns: vec![HirPattern::Wildcard],
                     body: path(11, d64),
                     span: Span::default(),
                 },
-                HirCasuArm {
+                HirMatchArm {
                     patterns: vec![HirPattern::Wildcard],
                     body: mul(10, d64),
                     span: Span::default(),

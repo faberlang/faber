@@ -240,7 +240,7 @@ impl<'a> LiftVisitor<'a> {
     fn lift_callback(&mut self, closure: HirExpression) -> Result<HirExpression, ()> {
         let HirExpression {
             id,
-            kind: HirExpressionKind::Clausura(params, explicit_ret, explicit_err, mut body),
+            kind: HirExpressionKind::Closure(params, explicit_ret, explicit_err, mut body),
             ty: closure_ty,
             span,
         } = closure
@@ -271,7 +271,7 @@ impl<'a> LiftVisitor<'a> {
         // Keep the original body as a single return operand, preserving its evaluation once.
         let body_statement = radix_hir::HirStatement {
             id: self.fresh_hir_id(),
-            kind: radix_hir::HirStatementKind::Redde(Some(*body)),
+            kind: radix_hir::HirStatementKind::Return(Some(*body)),
             span: body_span,
         };
         let function = HirFunction {
@@ -360,7 +360,7 @@ impl HirVisitorMut for LiftVisitor<'_> {
             let method_name = self.interner.resolve(*method);
             if is_higher_order_method(method_name)
                 && let Some(combine) = args.first_mut()
-                && matches!(combine.expr.kind, HirExpressionKind::Clausura(..))
+                && matches!(combine.expr.kind, HirExpressionKind::Closure(..))
             {
                 // Leave a typed, span-preserving error in place on failure. The purity walker
                 // can then report the capture-specific error without a second closure rejection.
@@ -457,7 +457,7 @@ impl HirVisitor for CaptureCollector<'_> {
                 });
                 walk_expr(self, expr);
             }
-            HirExpressionKind::Clausura(params, _, _, body) => {
+            HirExpressionKind::Closure(params, _, _, body) => {
                 // Enclosing callback bindings remain visible, but a nested callback's own
                 // parameters must not escape into the following sibling expression's bound set.
                 let mut nested_bound = self.bound.clone();

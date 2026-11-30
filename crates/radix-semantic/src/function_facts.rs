@@ -393,9 +393,9 @@ fn collect_param_modes(params: &[HirParam]) -> FxHashMap<DefId, crate::SemanticP
                 radix_hir::HirParamMode::Owned | radix_hir::HirParamMode::Axis => {
                     crate::SemanticParamMode::Owned
                 }
-                radix_hir::HirParamMode::De => crate::SemanticParamMode::Ref,
-                radix_hir::HirParamMode::In => crate::SemanticParamMode::MutRef,
-                radix_hir::HirParamMode::Ex => crate::SemanticParamMode::Move,
+                radix_hir::HirParamMode::Ref => crate::SemanticParamMode::Ref,
+                radix_hir::HirParamMode::Mut => crate::SemanticParamMode::MutRef,
+                radix_hir::HirParamMode::From => crate::SemanticParamMode::Move,
             };
             (param.def_id, mode)
         })
@@ -477,7 +477,7 @@ impl HirVisitor for BodyVisitor<'_> {
                 }
                 walk_expr(self, expr);
             }
-            HirExpressionKind::Ad { .. } => {
+            HirExpressionKind::Route { .. } => {
                 if !self.suppressed {
                     self.deps.direct_ad = true;
                 }
@@ -500,7 +500,7 @@ impl HirVisitor for BodyVisitor<'_> {
                 }
                 walk_expr(self, expr);
             }
-            HirExpressionKind::Cede(_) => {
+            HirExpressionKind::LegacySuspend(_) => {
                 // Legacy generic carrier; new source lowers to Yield or a
                 // distinct await operation before function facts run.
                 walk_expr(self, expr);
@@ -532,7 +532,7 @@ impl HirVisitor for BodyVisitor<'_> {
                 self.with_suppressed(true, |visitor| visitor.visit_block(body));
                 self.visit_expr(default);
             }
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 cond,
                 then_block,
                 then_catch,
@@ -575,7 +575,7 @@ impl CaptureMutations {
     pub(crate) fn note_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
             HirExpressionKind::Assign(target, _)
-            | HirExpressionKind::ConversioAssign { target, .. }
+            | HirExpressionKind::ConversionAssign { target, .. }
             | HirExpressionKind::CopyInto { target, .. } => self.note_place(target),
             HirExpressionKind::MethodCall(receiver, _, _, args, _) => {
                 self.note_place(receiver);
@@ -740,14 +740,14 @@ impl HirVisitor for ClosureCaptureCollector {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.note_use(*def_id),
             HirExpressionKind::Assign(target, _)
-            | HirExpressionKind::ConversioAssign { target, .. }
+            | HirExpressionKind::ConversionAssign { target, .. }
             | HirExpressionKind::CopyInto { target, .. } => self.note_write(target),
             HirExpressionKind::MethodCall(receiver, _, _, args, _) => {
                 self.note_write(receiver);
                 self.note_moves(args);
             }
             HirExpressionKind::Call(_, _, args, _) => self.note_moves(args),
-            HirExpressionKind::Clausura(params, _, _, body) => {
+            HirExpressionKind::Closure(params, _, _, body) => {
                 // The shared walker would revisit this body at the restored
                 // depth; handle parameters and children here and return instead.
                 self.depth += 1;

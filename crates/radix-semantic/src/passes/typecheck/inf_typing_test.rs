@@ -8,7 +8,7 @@
 use super::test_support::{self, entry_local_tys};
 use crate::types::{Primitive, Type};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
-use radix_hir::{HirConversioTarget, HirExpression, HirExpressionKind};
+use radix_hir::{HirConversionTarget, HirExpression, HirExpressionKind};
 use radix_types::NumericWidth::{self, I64, Inf, U64};
 use radix_types::TypeId;
 use radix_types::numeric_width::numerus_integer_width;
@@ -343,8 +343,8 @@ struct ImplicitStores {
 
 impl HirVisitor for ImplicitStores {
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if let HirExpressionKind::Conversio {
-            target: HirConversioTarget::Type(target),
+        if let HirExpressionKind::Conversion {
+            target: HirConversionTarget::Type(target),
             implicit: Some(_),
             ..
         } = &expr.kind

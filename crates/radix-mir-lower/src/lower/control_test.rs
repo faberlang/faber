@@ -58,14 +58,14 @@ fn inbound_sermo_cursor_pulls_in_the_loop_condition_and_break_skips_the_next_pul
         span: Span::default(),
     };
     let body = HirBlock::simple(
-        vec![HirStatement { id: HirId(3), kind: HirStatementKind::Rumpe, span: Span::default() }],
+        vec![HirStatement { id: HirId(3), kind: HirStatementKind::Break, span: Span::default() }],
         None,
         Span::default(),
     );
     let expression =
-        HirExpression { id: HirId(4), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+        HirExpression { id: HirId(4), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
     builder
-        .lower_itera_expr(HirIteraMode::Ex, &[], binding, item_name, false, &cursor, &body, &expression)
+        .lower_itera_expr(HirForMode::From, &[], binding, item_name, false, &cursor, &body, &expression)
         .expect("the inbound cursor walk lowers");
     assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
 
@@ -182,7 +182,7 @@ fn lower_range_walk_for_role(
     let range_ty = binder_ty.unwrap_or(numerus);
     let iter = HirExpression {
         id: HirId(3),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(int_literal(start, range_ty, HirId(1))),
             end: Box::new(int_literal(end, range_ty, HirId(2))),
             step: step.map(|stride| Box::new(int_literal(stride, range_ty, HirId(5)))),
@@ -194,8 +194,8 @@ fn lower_range_walk_for_role(
     };
     let expression = HirExpression {
         id: HirId(4),
-        kind: HirExpressionKind::Itera {
-            mode: HirIteraMode::Ab,
+        kind: HirExpressionKind::For {
+            mode: HirForMode::Range,
             coordinates: Vec::new(),
             filum: None,
             binding: BINDER,
@@ -208,11 +208,11 @@ fn lower_range_walk_for_role(
         ty: Some(vacuum),
         span: Span::default(),
     };
-    let HirExpressionKind::Itera { iter, body, .. } = &expression.kind else {
+    let HirExpressionKind::For { iter, body, .. } = &expression.kind else {
         panic!("fixture is an itera expression");
     };
     builder
-        .lower_itera_expr(HirIteraMode::Ab, &[], BINDER, ITEM, false, iter, body, &expression)
+        .lower_itera_expr(HirForMode::Range, &[], BINDER, ITEM, false, iter, body, &expression)
         .expect("range walk lowers");
     assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
     builder
@@ -698,7 +698,7 @@ fn range_reduction_evaluates_bounds_and_step_before_explicit_identity() {
     let identity = call(identity_call, 4);
     let source = HirExpression {
         id: HirId(5),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(start),
             end: Box::new(end),
             step: Some(Box::new(step)),
@@ -711,7 +711,7 @@ fn range_reduction_evaluates_bounds_and_step_before_explicit_identity() {
     let body = HirBlock::simple(
         vec![HirStatement {
             id: HirId(6),
-            kind: HirStatementKind::Redde(Some(HirExpression {
+            kind: HirStatementKind::Return(Some(HirExpression {
                 id: HirId(7),
                 kind: HirExpressionKind::Path(BINDER),
                 ty: Some(integer),
@@ -790,7 +790,7 @@ fn bodyless_range_reduction_folds_the_counter_without_a_source_binder() {
     let interval = types.intervallum(integer);
     let source = HirExpression {
         id: HirId(3),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(int_literal(0, integer, HirId(1))),
             end: Box::new(int_literal(4, integer, HirId(2))),
             step: None,
@@ -1114,7 +1114,7 @@ fn classifier_caches_shared_type_dags_and_fails_open_for_deep_resources() {
 
 #[test]
 fn loop_exit_scope_rebalancing_keeps_enclosing_resource_and_releases_inner_once() {
-    for (case, exit_kind) in [HirStatementKind::Rumpe, HirStatementKind::Perge]
+    for (case, exit_kind) in [HirStatementKind::Break, HirStatementKind::Continue]
         .into_iter()
         .enumerate()
     {
@@ -1503,7 +1503,7 @@ fn empty_field_walk_terminates_its_entry_into_the_exit() {
         span: Span::default(),
     };
     let result =
-        HirExpression { id: HirId(402), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+        HirExpression { id: HirId(402), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
@@ -1548,7 +1548,7 @@ fn field_walk_steps_bind_each_field_at_its_own_type() {
         span: Span::default(),
     };
     let result =
-        HirExpression { id: HirId(411), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+        HirExpression { id: HirId(411), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
     let steps = [sym_a, sym_b].map(|name| radix_hir::HirFieldStep {
         name,
         body: Box::new(HirBlock::simple(Vec::new(), None, Span::default())),
@@ -1611,7 +1611,7 @@ fn lockstep_reduction_refuses_by_name_without_lowering_the_source() {
     let interval = types.intervallum(integer);
     let source = HirExpression {
         id: HirId(3),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(int_literal(0, integer, HirId(1))),
             end: Box::new(int_literal(4, integer, HirId(2))),
             step: None,
@@ -1719,7 +1719,7 @@ fn lower_implied_range_walk(
     let body = HirBlock::simple(Vec::new(), None, Span::default());
     let iter = HirExpression {
         id: HirId(3),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(int_literal(0, numerus, HirId(1))),
             end: Box::new(end),
             step: step.map(Box::new),
@@ -1731,8 +1731,8 @@ fn lower_implied_range_walk(
     };
     let expression = HirExpression {
         id: HirId(4),
-        kind: HirExpressionKind::Itera {
-            mode: HirIteraMode::Ab,
+        kind: HirExpressionKind::For {
+            mode: HirForMode::Range,
             coordinates: Vec::new(),
             filum: None,
             binding: BINDER,
@@ -1745,11 +1745,11 @@ fn lower_implied_range_walk(
         ty: Some(vacuum),
         span: Span::default(),
     };
-    let HirExpressionKind::Itera { iter, body, .. } = &expression.kind else {
+    let HirExpressionKind::For { iter, body, .. } = &expression.kind else {
         panic!("fixture is an itera expression");
     };
     builder
-        .lower_itera_expr(HirIteraMode::Ab, &[], BINDER, ITEM, false, iter, body, &expression)
+        .lower_itera_expr(HirForMode::Range, &[], BINDER, ITEM, false, iter, body, &expression)
         .expect("implied range walk lowers");
     assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
     builder
@@ -2154,7 +2154,7 @@ fn implied_product_and_reduction_validate_step_before_admission() {
                 };
                 let source = HirExpression {
                     id: HirId(3),
-                    kind: HirExpressionKind::Intervallum {
+                    kind: HirExpressionKind::Range {
                         start: Box::new(int_literal(0, integer, HirId(1))),
                         end: Box::new(end),
                         step: Some(Box::new(step)),
@@ -2172,7 +2172,7 @@ fn implied_product_and_reduction_validate_step_before_admission() {
                 if product {
                     let other = HirExpression {
                         id: HirId(10),
-                        kind: HirExpressionKind::Intervallum {
+                        kind: HirExpressionKind::Range {
                             start: Box::new(int_literal(0, integer, HirId(11))),
                             end: Box::new(int_literal(2, integer, HirId(12))),
                             step: None,
@@ -2187,7 +2187,7 @@ fn implied_product_and_reduction_validate_step_before_admission() {
                     let body = HirBlock::simple(Vec::new(), None, Span::default());
                     let expression = HirExpression {
                         id: HirId(20),
-                        kind: HirExpressionKind::IteraRange {
+                        kind: HirExpressionKind::ForRange {
                             ranges: ranges.clone(),
                             bindings: bindings.clone(),
                             body: body.clone(),
@@ -2281,7 +2281,7 @@ fn a_bodyless_implied_reduction_over_a_negative_bound_walks_ascending() {
     let interval = types.intervallum(integer);
     let source = HirExpression {
         id: HirId(3),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(int_literal(0, integer, HirId(1))),
             end: Box::new(neg_int_literal(3, integer, HirId(2))),
             step: None,
@@ -2350,7 +2350,7 @@ fn an_empty_bodyless_implied_reduction_validates_its_step() {
     let interval = types.intervallum(integer);
     let source = HirExpression {
         id: HirId(3),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(int_literal(0, integer, HirId(1))),
             end: Box::new(neg_int_literal(3, integer, HirId(2))),
             step: Some(Box::new(neg_int_literal(2, integer, HirId(9)))),
@@ -2440,7 +2440,7 @@ fn a_range_product_with_a_proven_empty_implied_axis_stays_ascending() {
     let ranges = vec![
         HirExpression {
             id: HirId(1),
-            kind: HirExpressionKind::Intervallum {
+            kind: HirExpressionKind::Range {
                 start: Box::new(int_literal(0, numerus, HirId(11))),
                 end: Box::new(int_literal(2, numerus, HirId(12))),
                 step: None,
@@ -2452,7 +2452,7 @@ fn a_range_product_with_a_proven_empty_implied_axis_stays_ascending() {
         },
         HirExpression {
             id: HirId(2),
-            kind: HirExpressionKind::Intervallum {
+            kind: HirExpressionKind::Range {
                 start: Box::new(int_literal(0, numerus, HirId(21))),
                 end: Box::new(neg_int_literal(3, numerus, HirId(22))),
                 step: None,
@@ -2467,16 +2467,11 @@ fn a_range_product_with_a_proven_empty_implied_axis_stays_ascending() {
     let body = HirBlock::simple(Vec::new(), None, Span::default());
     let expression = HirExpression {
         id: HirId(5),
-        kind: HirExpressionKind::IteraRange {
-            ranges: ranges.clone(),
-            bindings: bindings.clone(),
-            body,
-            mutable: false,
-        },
+        kind: HirExpressionKind::ForRange { ranges: ranges.clone(), bindings: bindings.clone(), body, mutable: false },
         ty: Some(vacuum),
         span: Span::default(),
     };
-    let HirExpressionKind::IteraRange { ranges, bindings, body, .. } = &expression.kind else {
+    let HirExpressionKind::ForRange { ranges, bindings, body, .. } = &expression.kind else {
         panic!("fixture is a range product");
     };
     builder
@@ -2518,7 +2513,7 @@ fn range_product_stops_evaluating_extents_after_a_return() {
         let returning = HirExpression {
             id: HirId(10),
             kind: HirExpressionKind::Block(HirBlock::simple(
-                vec![HirStatement { id: HirId(11), kind: HirStatementKind::Redde(None), span: Span::default() }],
+                vec![HirStatement { id: HirId(11), kind: HirStatementKind::Return(None), span: Span::default() }],
                 None,
                 Span::default(),
             )),
@@ -2543,7 +2538,7 @@ fn range_product_stops_evaluating_extents_after_a_return() {
         };
         let range = HirExpression {
             id: HirId(1),
-            kind: HirExpressionKind::Intervallum {
+            kind: HirExpressionKind::Range {
                 start: Box::new(if return_position == 0 {
                     returning.clone()
                 } else {
@@ -2565,7 +2560,7 @@ fn range_product_stops_evaluating_extents_after_a_return() {
         };
         let later_range = HirExpression {
             id: HirId(15),
-            kind: HirExpressionKind::Intervallum {
+            kind: HirExpressionKind::Range {
                 start: Box::new(int_literal(0, integer, HirId(16))),
                 end: Box::new(call),
                 step: None,
@@ -2579,11 +2574,11 @@ fn range_product_stops_evaluating_extents_after_a_return() {
         let body = HirBlock::simple(Vec::new(), None, Span::default());
         let expression = HirExpression {
             id: HirId(3),
-            kind: HirExpressionKind::IteraRange { ranges: vec![range, later_range], bindings, body, mutable: false },
+            kind: HirExpressionKind::ForRange { ranges: vec![range, later_range], bindings, body, mutable: false },
             ty: Some(vacuum),
             span: Span::default(),
         };
-        let HirExpressionKind::IteraRange { ranges, bindings, body, .. } = &expression.kind else {
+        let HirExpressionKind::ForRange { ranges, bindings, body, .. } = &expression.kind else {
             unreachable!()
         };
         let mut builder = FunctionBuilder::new(&types);
@@ -2623,7 +2618,7 @@ fn an_empty_implied_product_still_validates_later_axis_step() {
     let ranges = vec![
         HirExpression {
             id: HirId(1),
-            kind: HirExpressionKind::Intervallum {
+            kind: HirExpressionKind::Range {
                 start: Box::new(int_literal(0, numerus, HirId(11))),
                 end: Box::new(int_literal(0, numerus, HirId(12))),
                 step: None,
@@ -2635,7 +2630,7 @@ fn an_empty_implied_product_still_validates_later_axis_step() {
         },
         HirExpression {
             id: HirId(2),
-            kind: HirExpressionKind::Intervallum {
+            kind: HirExpressionKind::Range {
                 start: Box::new(int_literal(0, numerus, HirId(21))),
                 end: Box::new(neg_int_literal(3, numerus, HirId(22))),
                 step: Some(Box::new(neg_int_literal(2, numerus, HirId(23)))),
@@ -2650,16 +2645,11 @@ fn an_empty_implied_product_still_validates_later_axis_step() {
     let body = HirBlock::simple(Vec::new(), None, Span::default());
     let expression = HirExpression {
         id: HirId(5),
-        kind: HirExpressionKind::IteraRange {
-            ranges: ranges.clone(),
-            bindings: bindings.clone(),
-            body,
-            mutable: false,
-        },
+        kind: HirExpressionKind::ForRange { ranges: ranges.clone(), bindings: bindings.clone(), body, mutable: false },
         ty: Some(vacuum),
         span: Span::default(),
     };
-    let HirExpressionKind::IteraRange { ranges, bindings, body, .. } = &expression.kind else {
+    let HirExpressionKind::ForRange { ranges, bindings, body, .. } = &expression.kind else {
         panic!("fixture is a range product");
     };
     builder
@@ -2750,7 +2740,7 @@ fn mixed_lockstep_range_is_refused_before_an_earlier_collection_is_lowered() {
     };
     let range = HirExpression {
         id: HirId(2),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(int_literal(0, numerus, HirId(3))),
             end: Box::new(int_literal(2, numerus, HirId(4))),
             step: None,
@@ -2761,7 +2751,7 @@ fn mixed_lockstep_range_is_refused_before_an_earlier_collection_is_lowered() {
         span: Span::default(),
     };
     let body = HirBlock::simple(Vec::new(), None, Span::default());
-    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
     let result = builder.lower_itera_lockstep_expr(
         &[collection, range],
         &[],
@@ -2793,7 +2783,7 @@ fn later_lockstep_range_refuses_before_any_collection_is_lowered() {
     };
     let range = implied_lockstep_source(-3, HirRangeKind::Inclusive, HirId(2), numerus, interval);
     let body = HirBlock::simple(Vec::new(), None, Span::default());
-    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
     let result = builder.lower_itera_lockstep_expr(
         &[collection.clone(), collection, range],
         &[],
@@ -2833,11 +2823,11 @@ fn mixed_lockstep_authored_step_is_refused_before_collection_evaluation() {
         span: Span::default(),
     };
     let mut range = implied_lockstep_source(-3, HirRangeKind::Inclusive, HirId(2), numerus, interval);
-    if let HirExpressionKind::Intervallum { step, .. } = &mut range.kind {
+    if let HirExpressionKind::Range { step, .. } = &mut range.kind {
         *step = Some(Box::new(neg_int_literal(2, numerus, HirId(7))));
     }
     let body = HirBlock::simple(Vec::new(), None, Span::default());
-    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
     let result = builder.lower_itera_lockstep_expr(
         &[collection, range],
         &[],
@@ -2875,7 +2865,7 @@ fn implied_lockstep_source(
     };
     HirExpression {
         id,
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(int_literal(0, numerus, HirId(90))),
             end: Box::new(end_literal),
             step: None,
@@ -2913,7 +2903,7 @@ fn bound_lockstep_range_is_refused_before_an_earlier_collection_is_lowered() {
         };
         let body = HirBlock::simple(Vec::new(), None, Span::default());
         let expr =
-            HirExpression { id: HirId(4), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+            HirExpression { id: HirId(4), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
         let result = builder.lower_itera_lockstep_expr(
             &[collection, range],
             &[],
@@ -2950,7 +2940,7 @@ fn implied_lockstep_ranges_walk_aligned_members() {
         ];
         let body = HirBlock::simple(Vec::new(), None, Span::default());
         let expr =
-            HirExpression { id: HirId(5), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+            HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
         let result =
             builder.lower_itera_lockstep_expr(&sources, &[], &[(BINDER, ITEM), (DefId(32), Symbol(8))], &body, &expr);
         assert!(result.is_some(), "an aligned implied range head lowers");
@@ -3007,7 +2997,7 @@ fn implied_lockstep_ranges_with_unequal_literal_lengths_refuse() {
         implied_lockstep_source(0, HirRangeKind::Exclusive, HirId(4), numerus, interval),
     ];
     let body = HirBlock::simple(Vec::new(), None, Span::default());
-    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
     let result =
         builder.lower_itera_lockstep_expr(&sources, &[], &[(BINDER, ITEM), (DefId(32), Symbol(8))], &body, &expr);
     assert!(result.is_none(), "an unequal literal length head refuses");
@@ -3030,7 +3020,7 @@ fn implied_lockstep_dynamic_bounds_are_refused_before_capture() {
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
     let mut source = implied_lockstep_source(0, HirRangeKind::Exclusive, HirId(3), numerus, interval);
-    if let HirExpressionKind::Intervallum { end, .. } = &mut source.kind {
+    if let HirExpressionKind::Range { end, .. } = &mut source.kind {
         **end = HirExpression {
             id: HirId(2),
             kind: HirExpressionKind::Path(DefId(71)),
@@ -3039,7 +3029,7 @@ fn implied_lockstep_dynamic_bounds_are_refused_before_capture() {
         };
     }
     let body = HirBlock::simple(Vec::new(), None, Span::default());
-    let expr = HirExpression { id: HirId(4), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    let expr = HirExpression { id: HirId(4), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
     let result = builder.lower_itera_lockstep_expr(
         &[source.clone(), source],
         &[],
@@ -3075,7 +3065,7 @@ fn explicit_lockstep_source(
     };
     HirExpression {
         id: HirId(id),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(bound(start, 2 * id)),
             end: Box::new(bound(end, 2 * id + 1)),
             step: None,
@@ -3105,7 +3095,7 @@ fn explicit_two_bound_lockstep_ranges_walk_both_directions() {
         ];
         let body = HirBlock::simple(Vec::new(), None, Span::default());
         let expr =
-            HirExpression { id: HirId(5), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+            HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
         let result =
             builder.lower_itera_lockstep_expr(&sources, &[], &[(BINDER, ITEM), (DefId(32), Symbol(8))], &body, &expr);
         assert!(result.is_some(), "an explicit two-bound lockstep head lowers");
@@ -3152,7 +3142,7 @@ fn stepped_lockstep_source(
     interval: radix_types::TypeId,
 ) -> HirExpression {
     let mut source = implied_lockstep_source(end, HirRangeKind::Exclusive, HirId(id), numerus, interval);
-    if let HirExpressionKind::Intervallum { step: authored, .. } = &mut source.kind {
+    if let HirExpressionKind::Range { step: authored, .. } = &mut source.kind {
         *authored = Some(Box::new(if step < 0 {
             neg_int_literal(step.unsigned_abs(), numerus, HirId(2 * id))
         } else {
@@ -3176,7 +3166,7 @@ fn implied_lockstep_authored_strides_walk_aligned_members() {
         stepped_lockstep_source(6, 2, 4, numerus, interval),
     ];
     let body = HirBlock::simple(Vec::new(), None, Span::default());
-    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
     let result =
         builder.lower_itera_lockstep_expr(&sources, &[], &[(BINDER, ITEM), (DefId(32), Symbol(8))], &body, &expr);
     assert!(result.is_some(), "an authored positive stride walks its members");
@@ -3201,7 +3191,7 @@ fn implied_lockstep_nonpositive_strides_trap_before_any_member() {
         stepped_lockstep_source(0, -2, 4, numerus, interval),
     ];
     let body = HirBlock::simple(Vec::new(), None, Span::default());
-    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
     let result =
         builder.lower_itera_lockstep_expr(&sources, &[], &[(BINDER, ITEM), (DefId(32), Symbol(8))], &body, &expr);
     assert!(result.is_some(), "the head settles to a trapping walk");
@@ -3236,7 +3226,7 @@ fn range_first_lowering_builds_optional_counter_for_both_forms() {
         for implied_start in [false, true] {
             let source = HirExpression {
                 id: HirId(3),
-                kind: HirExpressionKind::Intervallum {
+                kind: HirExpressionKind::Range {
                     start: Box::new(int_literal(0, integer, HirId(1))),
                     end: Box::new(neg_int_literal(3, integer, HirId(2))),
                     step: None,
@@ -3248,14 +3238,14 @@ fn range_first_lowering_builds_optional_counter_for_both_forms() {
             };
             let result = HirExpression {
                 id: HirId(4),
-                kind: HirExpressionKind::Vacua,
+                kind: HirExpressionKind::Empty,
                 ty: Some(optional),
                 span: Span::default(),
             };
             let body = HirBlock::simple(
                 vec![HirStatement {
                     id: HirId(5),
-                    kind: HirStatementKind::Redde(Some(HirExpression {
+                    kind: HirStatementKind::Return(Some(HirExpression {
                         id: HirId(6),
                         kind: HirExpressionKind::Literal(HirLiteral::Bool(false)),
                         ty: Some(boolean),
@@ -3407,7 +3397,7 @@ fn nested_range_keeps_the_enclosing_first_element() {
     let body = HirBlock::simple(
         vec![HirStatement {
             id: HirId(3),
-            kind: HirStatementKind::Redde(Some(HirExpression {
+            kind: HirStatementKind::Return(Some(HirExpression {
                 id: HirId(4),
                 kind: HirExpressionKind::Literal(HirLiteral::Bool(true)),
                 ty: Some(boolean),
@@ -3479,7 +3469,7 @@ fn lockstep_preflights_unsupported_and_missing_types_before_collection_evaluatio
         };
         let body = HirBlock::simple(Vec::new(), None, Span::default());
         let expr =
-            HirExpression { id: HirId(4), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+            HirExpression { id: HirId(4), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
         assert!(
             builder
                 .lower_itera_lockstep_expr(
@@ -3518,7 +3508,7 @@ fn lockstep_preflights_single_source_with_matching_binder() {
         span: Span::default(),
     };
     let body = HirBlock::simple(Vec::new(), None, Span::default());
-    let expr = HirExpression { id: HirId(3), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    let expr = HirExpression { id: HirId(3), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
     assert!(
         builder
             .lower_itera_lockstep_expr(&[source], &[], &[(BINDER, ITEM)], &body, &expr)
@@ -3549,7 +3539,7 @@ fn lockstep_preflights_empty_and_mismatched_heads() {
         builder.switch_to(entry);
         let body = HirBlock::simple(Vec::new(), None, Span::default());
         let expr =
-            HirExpression { id: HirId(2), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+            HirExpression { id: HirId(2), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
         assert!(
             builder
                 .lower_itera_lockstep_expr(&sources, &[], &[], &body, &expr)
@@ -3582,7 +3572,7 @@ fn lockstep_preflights_multiple_coordinates_before_collection_evaluation() {
         span: Span::default(),
     };
     let body = HirBlock::simple(Vec::new(), None, Span::default());
-    let expr = HirExpression { id: HirId(3), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    let expr = HirExpression { id: HirId(3), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
     assert!(
         builder
             .lower_itera_lockstep_expr(
@@ -3615,7 +3605,7 @@ fn lockstep_accepts_one_coordinate_for_list_sources() {
     let source =
         HirExpression { id: HirId(1), kind: HirExpressionKind::Array(vec![]), ty: Some(list), span: Span::default() };
     let body = HirBlock::simple(Vec::new(), None, Span::default());
-    let expr = HirExpression { id: HirId(3), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    let expr = HirExpression { id: HirId(3), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
     assert!(
         builder
             .lower_itera_lockstep_expr(
@@ -3647,7 +3637,7 @@ fn range_reduction_filter_return_does_not_lower_the_term() {
     ] {
         let source = HirExpression {
             id: HirId(1),
-            kind: HirExpressionKind::Intervallum {
+            kind: HirExpressionKind::Range {
                 start: Box::new(int_literal(0, integer, HirId(2))),
                 end: Box::new(if end < 0 {
                     neg_int_literal(end.unsigned_abs(), integer, HirId(3))
@@ -3665,7 +3655,7 @@ fn range_reduction_filter_return_does_not_lower_the_term() {
             id: HirId(4),
             kind: if terminating {
                 HirExpressionKind::Block(HirBlock::simple(
-                    vec![HirStatement { id: HirId(5), kind: HirStatementKind::Redde(None), span: Span::default() }],
+                    vec![HirStatement { id: HirId(5), kind: HirStatementKind::Return(None), span: Span::default() }],
                     None,
                     Span::default(),
                 ))
@@ -3678,14 +3668,14 @@ fn range_reduction_filter_return_does_not_lower_the_term() {
         let body = HirBlock::simple(
             vec![HirStatement {
                 id: HirId(6),
-                kind: HirStatementKind::Redde(Some(int_literal(7, integer, HirId(7)))),
+                kind: HirStatementKind::Return(Some(int_literal(7, integer, HirId(7)))),
                 span: Span::default(),
             }],
             None,
             Span::default(),
         );
         let expr =
-            HirExpression { id: HirId(8), kind: HirExpressionKind::Vacua, ty: Some(integer), span: Span::default() };
+            HirExpression { id: HirId(8), kind: HirExpressionKind::Empty, ty: Some(integer), span: Span::default() };
         let mut builder = FunctionBuilder::new(&types);
         let entry = builder.fresh_block(Span::default());
         builder.switch_to(entry);
@@ -3747,7 +3737,7 @@ fn bodyless_range_count_folds_true_boolean_predicate() {
     let interval = types.intervallum(integer);
     let source = HirExpression {
         id: HirId(1),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(int_literal(0, integer, HirId(2))),
             end: Box::new(neg_int_literal(3, integer, HirId(3))),
             step: None,
@@ -3757,7 +3747,7 @@ fn bodyless_range_count_folds_true_boolean_predicate() {
         ty: Some(interval),
         span: Span::default(),
     };
-    let expr = HirExpression { id: HirId(4), kind: HirExpressionKind::Vacua, ty: Some(integer), span: Span::default() };
+    let expr = HirExpression { id: HirId(4), kind: HirExpressionKind::Empty, ty: Some(integer), span: Span::default() };
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
@@ -3811,7 +3801,7 @@ fn bodyless_implied_range_reductions_lower_for_negative_and_zero_bounds() {
     for (end, kind) in bounds {
         let source = HirExpression {
             id: HirId(1),
-            kind: HirExpressionKind::Intervallum {
+            kind: HirExpressionKind::Range {
                 start: Box::new(int_literal(0, integer, HirId(6))),
                 end: Box::new(end),
                 step: None,
@@ -3824,7 +3814,7 @@ fn bodyless_implied_range_reductions_lower_for_negative_and_zero_bounds() {
         for (op, result_ty) in ops {
             let expr = HirExpression {
                 id: HirId(7),
-                kind: HirExpressionKind::Vacua,
+                kind: HirExpressionKind::Empty,
                 ty: Some(result_ty),
                 span: Span::default(),
             };
@@ -3953,7 +3943,7 @@ fn range_reduction_binder_conversion_lowers_the_prelude_leaf() {
     let converted_binding = (BINDER, ITEM);
     let source = HirExpression {
         id: HirId(1),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(int_literal(0, integer, HirId(2))),
             end: Box::new(int_literal(4, integer, HirId(3))),
             step: None,
@@ -3971,14 +3961,14 @@ fn range_reduction_binder_conversion_lowers_the_prelude_leaf() {
             ty: Some(float),
             init: Some(HirExpression {
                 id: HirId(5),
-                kind: HirExpressionKind::Conversio {
+                kind: HirExpressionKind::Conversion {
                     source: Box::new(HirExpression {
                         id: HirId(6),
                         kind: HirExpressionKind::Path(raw_def),
                         ty: Some(integer),
                         span: Span::default(),
                     }),
-                    target: radix_hir::HirConversioTarget::Type(float),
+                    target: radix_hir::HirConversionTarget::Type(float),
                     params: Vec::new(),
                     recovery: None,
                     route: None,
@@ -3998,7 +3988,7 @@ fn range_reduction_binder_conversion_lowers_the_prelude_leaf() {
     let body = HirBlock::simple(
         vec![HirStatement {
             id: HirId(7),
-            kind: HirStatementKind::Redde(Some(HirExpression {
+            kind: HirStatementKind::Return(Some(HirExpression {
                 id: HirId(8),
                 kind: HirExpressionKind::Path(converted_binding.0),
                 ty: Some(float),
@@ -4009,7 +3999,7 @@ fn range_reduction_binder_conversion_lowers_the_prelude_leaf() {
         None,
         Span::default(),
     );
-    let expr = HirExpression { id: HirId(9), kind: HirExpressionKind::Vacua, ty: Some(float), span: Span::default() };
+    let expr = HirExpression { id: HirId(9), kind: HirExpressionKind::Empty, ty: Some(float), span: Span::default() };
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
@@ -4083,7 +4073,7 @@ fn range_reduction_fallible_binder_conversion_keeps_recovery() {
     let converted_binding = (BINDER, ITEM);
     let source = HirExpression {
         id: HirId(1),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(int_literal(0, integer, HirId(2))),
             end: Box::new(int_literal(4, integer, HirId(3))),
             step: None,
@@ -4101,14 +4091,14 @@ fn range_reduction_fallible_binder_conversion_keeps_recovery() {
             ty: Some(narrow),
             init: Some(HirExpression {
                 id: HirId(5),
-                kind: HirExpressionKind::Conversio {
+                kind: HirExpressionKind::Conversion {
                     source: Box::new(HirExpression {
                         id: HirId(6),
                         kind: HirExpressionKind::Path(raw_def),
                         ty: Some(integer),
                         span: Span::default(),
                     }),
-                    target: radix_hir::HirConversioTarget::Type(narrow),
+                    target: radix_hir::HirConversionTarget::Type(narrow),
                     params: Vec::new(),
                     recovery: Some(Box::new(int_literal(7, narrow, HirId(10)))),
                     route: None,
@@ -4128,7 +4118,7 @@ fn range_reduction_fallible_binder_conversion_keeps_recovery() {
     let body = HirBlock::simple(
         vec![HirStatement {
             id: HirId(7),
-            kind: HirStatementKind::Redde(Some(HirExpression {
+            kind: HirStatementKind::Return(Some(HirExpression {
                 id: HirId(8),
                 kind: HirExpressionKind::Path(converted_binding.0),
                 ty: Some(narrow),
@@ -4139,7 +4129,7 @@ fn range_reduction_fallible_binder_conversion_keeps_recovery() {
         None,
         Span::default(),
     );
-    let expr = HirExpression { id: HirId(9), kind: HirExpressionKind::Vacua, ty: Some(narrow), span: Span::default() };
+    let expr = HirExpression { id: HirId(9), kind: HirExpressionKind::Empty, ty: Some(narrow), span: Span::default() };
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
@@ -4204,14 +4194,14 @@ fn host_kernel_tensor_float_binder_conversion_uses_sequential_fold() {
             ty: Some(float),
             init: Some(HirExpression {
                 id: HirId(5),
-                kind: HirExpressionKind::Conversio {
+                kind: HirExpressionKind::Conversion {
                     source: Box::new(HirExpression {
                         id: HirId(6),
                         kind: HirExpressionKind::Path(raw_def),
                         ty: Some(integer),
                         span: Span::default(),
                     }),
-                    target: radix_hir::HirConversioTarget::Type(float),
+                    target: radix_hir::HirConversionTarget::Type(float),
                     params: Vec::new(),
                     recovery: None,
                     route: None,
@@ -4231,7 +4221,7 @@ fn host_kernel_tensor_float_binder_conversion_uses_sequential_fold() {
     let body = HirBlock::simple(
         vec![HirStatement {
             id: HirId(7),
-            kind: HirStatementKind::Redde(Some(HirExpression {
+            kind: HirStatementKind::Return(Some(HirExpression {
                 id: HirId(8),
                 kind: HirExpressionKind::Path(converted_binding.0),
                 ty: Some(float),
@@ -4242,7 +4232,7 @@ fn host_kernel_tensor_float_binder_conversion_uses_sequential_fold() {
         None,
         Span::default(),
     );
-    let expr = HirExpression { id: HirId(9), kind: HirExpressionKind::Vacua, ty: Some(float), span: Span::default() };
+    let expr = HirExpression { id: HirId(9), kind: HirExpressionKind::Empty, ty: Some(float), span: Span::default() };
     let mut builder = FunctionBuilder::new(&types);
     builder.context.kernel_lowering = KernelLowering::Host;
     builder.add_test_binding(source_def, MirType::semantic(tensor), false);
@@ -4367,7 +4357,7 @@ fn range_reduction_binder_conversion_without_a_body_is_refused() {
     }];
     let source = HirExpression {
         id: HirId(1),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(int_literal(0, integer, HirId(2))),
             end: Box::new(int_literal(4, integer, HirId(3))),
             step: None,
@@ -4377,7 +4367,7 @@ fn range_reduction_binder_conversion_without_a_body_is_refused() {
         ty: Some(interval),
         span: Span::default(),
     };
-    let expr = HirExpression { id: HirId(9), kind: HirExpressionKind::Vacua, ty: Some(integer), span: Span::default() };
+    let expr = HirExpression { id: HirId(9), kind: HirExpressionKind::Empty, ty: Some(integer), span: Span::default() };
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);

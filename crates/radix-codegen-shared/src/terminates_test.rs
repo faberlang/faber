@@ -2,7 +2,7 @@
 
 use super::*;
 use radix_hir::{
-    HirBreakableKind, HirCustodi, HirCustodiClause, HirExpression, HirId, HirLiteral, HirStatement,
+    HirBreakableKind, HirExpression, HirGuard, HirGuardClause, HirId, HirLiteral, HirStatement,
 };
 use radix_lexer::Span;
 
@@ -42,7 +42,7 @@ fn block(statements: Vec<HirStatement>) -> HirBlock {
 }
 
 fn return_statement() -> HirStatement {
-    stmt(HirStatementKind::Redde(Some(int())))
+    stmt(HirStatementKind::Return(Some(int())))
 }
 
 fn expr_stmt(kind: HirExpressionKind) -> HirStatement {
@@ -62,11 +62,11 @@ fn terminating() -> HirBlock {
 }
 
 fn falling() -> HirBlock {
-    block(vec![stmt(HirStatementKind::Tacet)])
+    block(vec![stmt(HirStatementKind::Pass)])
 }
 
 fn conditional_expression(then_block: HirBlock, else_block: Option<HirBlock>) -> HirExpressionKind {
-    HirExpressionKind::Si {
+    HirExpressionKind::If {
         cond: Box::new(expr(HirExpressionKind::Literal(HirLiteral::Bool(true)))),
         then_block,
         then_catch: None,
@@ -78,8 +78,8 @@ fn conditional_expression(then_block: HirBlock, else_block: Option<HirBlock>) ->
 fn latin_return_statement_terminates() {
     assert!(block_always_terminates(&block(vec![return_statement()])));
     assert!(block_always_terminates(&block(vec![
-        stmt(HirStatementKind::Tacet),
-        stmt(HirStatementKind::Redde(None)),
+        stmt(HirStatementKind::Pass),
+        stmt(HirStatementKind::Return(None)),
     ])));
 }
 
@@ -156,7 +156,7 @@ fn latin_conditional_with_one_open_arm_does_not_terminate() {
 
 #[test]
 fn latin_conditional_with_catch_handler_does_not_terminate() {
-    let HirExpressionKind::Si {
+    let HirExpressionKind::If {
         cond,
         then_block,
         else_block,
@@ -165,14 +165,14 @@ fn latin_conditional_with_catch_handler_does_not_terminate() {
     else {
         unreachable!()
     };
-    let handler = radix_hir::HirCape {
+    let handler = radix_hir::HirCatch {
         binding_def_id: radix_hir::DefId(0),
         binding_name: radix_lexer::Symbol(0),
         binding_ty: None,
         body: falling(),
         span: span(),
     };
-    let s = expr_stmt(HirExpressionKind::Si {
+    let s = expr_stmt(HirExpressionKind::If {
         cond,
         then_block,
         then_catch: Some(Box::new(handler)),
@@ -186,16 +186,16 @@ fn empty_and_plain_blocks_do_not_terminate() {
     assert!(!block_always_terminates(&block(vec![])));
     assert!(!block_always_terminates(&falling()));
     assert!(!block_always_terminates(&block(vec![stmt(
-        HirStatementKind::Rumpe
+        HirStatementKind::Break
     ),])));
     assert!(!block_always_terminates(&block(vec![stmt(
-        HirStatementKind::Perge
+        HirStatementKind::Continue
     ),])));
 }
 
 #[test]
 fn loop_with_break_does_not_terminate() {
-    let looped = block(vec![stmt(HirStatementKind::Rumpe)]);
+    let looped = block(vec![stmt(HirStatementKind::Break)]);
     let s = expr_stmt(HirExpressionKind::Loop(looped));
     assert!(!block_always_terminates(&block(vec![s])));
 }
@@ -208,12 +208,12 @@ fn loop_without_break_is_still_not_terminating() {
 
 #[test]
 fn cleanup_handler_does_not_terminate() {
-    let clause = HirCustodiClause {
+    let clause = HirGuardClause {
         cond: int(),
         body: terminating(),
         span: span(),
     };
-    let s = stmt(HirStatementKind::Custodi(HirCustodi {
+    let s = stmt(HirStatementKind::Guard(HirGuard {
         clauses: vec![clause],
     }));
     assert!(!block_always_terminates(&block(vec![s])));
@@ -223,18 +223,18 @@ fn cleanup_handler_does_not_terminate() {
 fn breakable_block_with_break_does_not_terminate() {
     let mut b = block(vec![
         expr_stmt(conditional_expression(
-            block(vec![stmt(HirStatementKind::Rumpe)]),
+            block(vec![stmt(HirStatementKind::Break)]),
             None,
         )),
         return_statement(),
     ]);
-    b.breakable = Some(HirBreakableKind::Fac);
+    b.breakable = Some(HirBreakableKind::Do);
     assert!(!block_always_terminates(&b));
 }
 
 #[test]
 fn breakable_block_without_break_follows_last_statement() {
     let mut b = block(vec![return_statement()]);
-    b.breakable = Some(HirBreakableKind::Fac);
+    b.breakable = Some(HirBreakableKind::Do);
     assert!(block_always_terminates(&b));
 }

@@ -40,8 +40,8 @@ fn typed_shell(id: HirId, ty: TypeId, kind: HirExpressionKind) -> HirExpression 
     HirExpression { id, kind, ty: Some(ty), span: Span::default() }
 }
 
-fn route_member(variant: DefId, name: Symbol, value: Option<i64>) -> HirOrdoRouteMember {
-    HirOrdoRouteMember { variant, name, value }
+fn route_member(variant: DefId, name: Symbol, value: Option<i64>) -> HirEnumConversionMember {
+    HirEnumConversionMember { variant, name, value }
 }
 
 /// Blocks whose terminator branches on one chain probe.
@@ -119,8 +119,8 @@ fn int_to_enum_skips_suppressed_duplicates_and_joins_through_one_result_temp() {
     let int_ty = types.primitive(Primitive::Int);
     let mut builder = route_builder(&types, &[(FIRST, ORDO), (LAST, ORDO), (RECOVERY_VARIANT, ORDO)]);
     let source = typed_shell(HirId(1), int_ty, HirExpressionKind::Literal(HirLiteral::Int(3)));
-    let route = HirConversioRoute::Ordo {
-        row: HirOrdoRow::FromNumerus,
+    let route = HirConversionRoute::Enum {
+        row: HirEnumConversionRow::FromInt,
         members: vec![
             route_member(FIRST, NAME_FIRST, Some(0)),
             route_member(SUPPRESSED, Symbol(63), None),
@@ -166,8 +166,8 @@ fn int_to_enum_miss_routes_the_payload_through_the_declared_error_channel() {
     let mut builder = route_builder(&types, &[]);
     builder.signature.error_ty = Some(MirType::semantic(text_ty));
     let source = typed_shell(HirId(1), int_ty, HirExpressionKind::Literal(HirLiteral::Int(9)));
-    let route = HirConversioRoute::Ordo {
-        row: HirOrdoRow::FromNumerus,
+    let route = HirConversionRoute::Enum {
+        row: HirEnumConversionRow::FromInt,
         members: vec![route_member(FIRST, NAME_FIRST, Some(0))],
     };
 
@@ -367,8 +367,8 @@ fn int_to_enum_miss_without_recovery_or_channel_emits_a_runtime_panic() {
     let int_ty = types.primitive(Primitive::Int);
     let mut builder = route_builder(&types, &[]);
     let source = typed_shell(HirId(1), int_ty, HirExpressionKind::Literal(HirLiteral::Int(9)));
-    let route = HirConversioRoute::Ordo {
-        row: HirOrdoRow::FromNumerus,
+    let route = HirConversionRoute::Enum {
+        row: HirEnumConversionRow::FromInt,
         members: vec![route_member(FIRST, NAME_FIRST, Some(0))],
     };
 
@@ -413,8 +413,8 @@ fn int_to_enum_miss_inside_a_handler_stores_the_payload_and_jumps_to_the_error_b
         .scopes
         .push_handler(error_place.clone(), MirType::semantic(text_ty), error_block);
     let source = typed_shell(HirId(1), int_ty, HirExpressionKind::Literal(HirLiteral::Int(9)));
-    let route = HirConversioRoute::Ordo {
-        row: HirOrdoRow::FromNumerus,
+    let route = HirConversionRoute::Enum {
+        row: HirEnumConversionRow::FromInt,
         members: vec![route_member(FIRST, NAME_FIRST, Some(0))],
     };
 
@@ -483,8 +483,8 @@ fn enum_to_string_probes_unit_variants_and_writes_member_names() {
     let text_ty = types.primitive(Primitive::String);
     let mut builder = route_builder(&types, &[(FIRST, ORDO), (LAST, ORDO)]);
     let source = typed_shell(HirId(1), enum_ty, HirExpressionKind::Path(FIRST));
-    let route = HirConversioRoute::Ordo {
-        row: HirOrdoRow::ToTextus,
+    let route = HirConversionRoute::Enum {
+        row: HirEnumConversionRow::ToString,
         members: vec![
             route_member(FIRST, NAME_FIRST, None),
             route_member(LAST, NAME_LAST, None),
@@ -525,8 +525,8 @@ fn enum_to_int_writes_each_declared_discriminant() {
     let int_ty = types.primitive(Primitive::Int);
     let mut builder = route_builder(&types, &[(FIRST, ORDO), (LAST, ORDO)]);
     let source = typed_shell(HirId(1), enum_ty, HirExpressionKind::Path(FIRST));
-    let route = HirConversioRoute::Ordo {
-        row: HirOrdoRow::ToNumerus,
+    let route = HirConversionRoute::Enum {
+        row: HirEnumConversionRow::ToInt,
         members: vec![
             route_member(FIRST, NAME_FIRST, Some(2)),
             route_member(LAST, NAME_LAST, Some(-3)),
@@ -568,8 +568,10 @@ fn enum_to_int_with_a_missing_discriminant_stops_lowering_without_a_diagnostic()
     let int_ty = types.primitive(Primitive::Int);
     let mut builder = route_builder(&types, &[(FIRST, ORDO)]);
     let source = typed_shell(HirId(1), enum_ty, HirExpressionKind::Path(FIRST));
-    let route =
-        HirConversioRoute::Ordo { row: HirOrdoRow::ToNumerus, members: vec![route_member(FIRST, NAME_FIRST, None)] };
+    let route = HirConversionRoute::Enum {
+        row: HirEnumConversionRow::ToInt,
+        members: vec![route_member(FIRST, NAME_FIRST, None)],
+    };
 
     let result = builder.lower_conversio_route(
         &source,

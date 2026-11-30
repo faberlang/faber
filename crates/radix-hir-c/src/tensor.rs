@@ -1181,7 +1181,7 @@ impl Emitter<'_> {
             ));
         };
         let name = self.names.resolve_symbol(method);
-        if name == "crea" && args.len() == 2 && matches!(receiver.kind, HirExpressionKind::Vacua) {
+        if name == "crea" && args.len() == 2 && matches!(receiver.kind, HirExpressionKind::Empty) {
             return self.tensor_construct(receiver, args, elem);
         }
         let Some(entry) =
@@ -1732,7 +1732,7 @@ impl Emitter<'_> {
                 let term = match (term_body.statements.as_slice(), term_body.expr.as_deref()) {
                     ([], Some(term)) => term,
                     ([statement], None) => match &statement.kind {
-                        radix_hir::HirStatementKind::Redde(Some(term)) => term,
+                        radix_hir::HirStatementKind::Return(Some(term)) => term,
                         _ => return Err(not_yet("tensor axis term outside a single return")),
                     },
                     _ => return Err(not_yet("tensor axis term outside a single return")),

@@ -544,8 +544,8 @@ impl TypeChecker<'_> {
         let mut rows = Vec::with_capacity(facts.len());
         for fact in facts {
             let value = match &fact.value {
-                Some(radix_hir::HirOrdoValue::Integer(value)) => *value,
-                Some(radix_hir::HirOrdoValue::String(_)) => return None,
+                Some(radix_hir::HirEnumValuePresentation::Integer(value)) => *value,
+                Some(radix_hir::HirEnumValuePresentation::String(_)) => return None,
                 None => next,
             };
             next = value.wrapping_add(1);

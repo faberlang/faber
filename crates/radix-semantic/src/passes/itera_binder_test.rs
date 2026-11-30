@@ -3,7 +3,7 @@
 
 use crate::test_support::{self, AnalyzedFixture};
 use radix_hir::{
-    HirBlock, HirExpression, HirExpressionKind, HirItemKind, HirIteraMode, HirStatementKind,
+    HirBlock, HirExpression, HirExpressionKind, HirForMode, HirItemKind, HirStatementKind,
 };
 
 #[test]
@@ -577,12 +577,12 @@ functio grid(numerus m, numerus n) → vacuum {
     let HirStatementKind::Expr(outer) = &body.statements[0].kind else {
         panic!("expected outer loop");
     };
-    let HirExpressionKind::Itera { iter, body, .. } = &outer.kind else {
+    let HirExpressionKind::For { iter, body, .. } = &outer.kind else {
         panic!("expected outer range loop");
     };
     assert!(matches!(
         iter.kind,
-        HirExpressionKind::Intervallum {
+        HirExpressionKind::Range {
             implied_start: true,
             ..
         }
@@ -590,12 +590,12 @@ functio grid(numerus m, numerus n) → vacuum {
     let HirStatementKind::Expr(inner) = &body.statements[0].kind else {
         panic!("expected inner loop");
     };
-    let HirExpressionKind::Itera { iter, .. } = &inner.kind else {
+    let HirExpressionKind::For { iter, .. } = &inner.kind else {
         panic!("expected inner range loop");
     };
     assert!(matches!(
         iter.kind,
-        HirExpressionKind::Intervallum {
+        HirExpressionKind::Range {
             implied_start: false,
             ..
         }
@@ -615,7 +615,7 @@ functio walk(numerus m, numerus n) → vacuum {
     let HirStatementKind::Expr(expr) = &body.statements[0].kind else {
         panic!("expected expression statement");
     };
-    let HirExpressionKind::IteraLockstep {
+    let HirExpressionKind::ForLockstep {
         sources, bindings, ..
     } = &expr.kind
     else {
@@ -629,7 +629,7 @@ functio walk(numerus m, numerus n) → vacuum {
     assert!(
         sources
             .iter()
-            .all(|source| matches!(source.kind, HirExpressionKind::Intervallum { .. })),
+            .all(|source| matches!(source.kind, HirExpressionKind::Range { .. })),
         "both range sources are retained: {:?}",
         sources
     );
@@ -738,7 +738,7 @@ functio grid() → vacuum {
     let HirStatementKind::Expr(outer) = &body.statements[0].kind else {
         panic!("expected outer loop");
     };
-    let HirExpressionKind::Itera {
+    let HirExpressionKind::For {
         iter,
         body: inner_block,
         ..
@@ -748,7 +748,7 @@ functio grid() → vacuum {
     };
     assert!(matches!(
         iter.kind,
-        HirExpressionKind::Intervallum {
+        HirExpressionKind::Range {
             implied_start: false,
             ..
         }
@@ -756,7 +756,7 @@ functio grid() → vacuum {
     let HirStatementKind::Expr(inner) = &inner_block.statements[0].kind else {
         panic!("expected inner loop");
     };
-    let HirExpressionKind::IteraLockstep {
+    let HirExpressionKind::ForLockstep {
         sources, bindings, ..
     } = &inner.kind
     else {
@@ -927,7 +927,7 @@ fn loop_body(unit: &AnalyzedFixture) -> &HirBlock {
     let HirStatementKind::Expr(expr) = &statement.kind else {
         unreachable!("loop statement is an expression statement");
     };
-    let HirExpressionKind::Itera { body, .. } = &expr.kind else {
+    let HirExpressionKind::For { body, .. } = &expr.kind else {
         panic!("expected itera HIR, got {:?}", expr.kind);
     };
     body
@@ -1192,7 +1192,7 @@ functio f() → vacuum {
 fn nested_loop_signature(unit: &AnalyzedFixture) -> String {
     fn expression_signature(expression: &HirExpression) -> String {
         let (name, binding_count, count, body) = match &expression.kind {
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 mode, iter, body, ..
             } => (
                 format!("Itera({mode:?})"),
@@ -1200,7 +1200,7 @@ fn nested_loop_signature(unit: &AnalyzedFixture) -> String {
                 format!("source={:?}", std::mem::discriminant(&iter.kind)),
                 body,
             ),
-            HirExpressionKind::IteraLockstep {
+            HirExpressionKind::ForLockstep {
                 sources,
                 bindings,
                 body,
@@ -1211,7 +1211,7 @@ fn nested_loop_signature(unit: &AnalyzedFixture) -> String {
                 format!("sources={}", sources.len()),
                 body,
             ),
-            HirExpressionKind::IteraRange {
+            HirExpressionKind::ForRange {
                 ranges,
                 bindings,
                 body,
@@ -1231,9 +1231,9 @@ fn nested_loop_signature(unit: &AnalyzedFixture) -> String {
                 HirStatementKind::Expr(expression)
                     if matches!(
                         expression.kind,
-                        HirExpressionKind::Itera { .. }
-                            | HirExpressionKind::IteraLockstep { .. }
-                            | HirExpressionKind::IteraRange { .. }
+                        HirExpressionKind::For { .. }
+                            | HirExpressionKind::ForLockstep { .. }
+                            | HirExpressionKind::ForRange { .. }
                     ) =>
                 {
                     Some(expression_signature(expression))
@@ -1266,15 +1266,15 @@ functio line(numerus m) → vacuum {
     let HirStatementKind::Expr(expr) = &body.statements[0].kind else {
         panic!("expected expression statement");
     };
-    let HirExpressionKind::Itera { mode, iter, .. } = &expr.kind else {
+    let HirExpressionKind::For { mode, iter, .. } = &expr.kind else {
         panic!(
             "N=1 ab must stay HirExpressionKind::Itera, got: {:?}",
             expr.kind
         );
     };
-    assert_eq!(*mode, HirIteraMode::Ab);
+    assert_eq!(*mode, HirForMode::Range);
     assert!(
-        matches!(iter.kind, HirExpressionKind::Intervallum { .. }),
+        matches!(iter.kind, HirExpressionKind::Range { .. }),
         "N=1 keeps its single range source"
     );
 }
@@ -1371,7 +1371,7 @@ functio zip() → vacuum {
         panic!("expected expression statement");
     };
     assert!(
-        matches!(expr.kind, HirExpressionKind::IteraLockstep { .. }),
+        matches!(expr.kind, HirExpressionKind::ForLockstep { .. }),
         "ex series keeps IteraLockstep, got: {:?}",
         expr.kind
     );

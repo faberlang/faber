@@ -80,7 +80,7 @@ fn first_group_domain(unit: &crate::test_support::AnalyzedFixture) -> HirScanKey
             _ => None,
         })
         .expect("scan function");
-    let HirStatementKind::Redde(Some(value)) =
+    let HirStatementKind::Return(Some(value)) =
         &function.body.as_ref().expect("body").statements[0].kind
     else {
         panic!("expected scan return expression");

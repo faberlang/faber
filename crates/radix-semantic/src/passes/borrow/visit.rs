@@ -18,8 +18,8 @@ use crate::{
 use handroll::FxHashSet;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
-    DefId, HirBlock, HirCallArg, HirCape, HirCasuArm, HirExpression, HirExpressionKind,
-    HirIteraMode, HirParam, HirParamMode,
+    DefId, HirBlock, HirCallArg, HirCatch, HirExpression, HirExpressionKind, HirForMode,
+    HirMatchArm, HirParam, HirParamMode,
 };
 use radix_lexer::{Span, Symbol};
 
@@ -56,10 +56,10 @@ impl HirVisitor for BorrowChecker<'_> {
                 self.note_mut_forwarding(args);
                 walk_expr(self, expr);
             }
-            HirExpressionKind::Discerne {
+            HirExpressionKind::Match {
                 scrutinees, arms, ..
             } => self.visit_discerne(scrutinees, arms, returns),
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 cond,
                 then_block,
                 then_catch,
@@ -71,24 +71,24 @@ impl HirVisitor for BorrowChecker<'_> {
                 else_block.as_ref(),
                 returns,
             ),
-            HirExpressionKind::Dum(cond, block) => {
+            HirExpressionKind::While(cond, block) => {
                 self.visit_expr(cond);
                 self.visit_loop_body(block);
             }
             HirExpressionKind::Loop(block) => self.visit_loop_body(block),
-            HirExpressionKind::IteraRange { ranges, body, .. } => {
+            HirExpressionKind::ForRange { ranges, body, .. } => {
                 for range in ranges {
                     self.visit_expr(range);
                 }
                 self.visit_loop_body(body);
             }
-            HirExpressionKind::IteraLockstep {
+            HirExpressionKind::ForLockstep {
                 sources,
                 bindings,
                 body,
                 ..
             } => self.visit_itera_lockstep(sources, bindings, body),
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 mode,
                 binding,
                 binding_ty,
@@ -99,13 +99,13 @@ impl HirVisitor for BorrowChecker<'_> {
             } => self.visit_itera(*mode, *binding, *binding_ty, iter, block, *mutable),
             HirExpressionKind::Assign(target, value) => self.visit_assign(target, value),
             HirExpressionKind::CopyInto { target, value } => self.check_copy_into(target, value),
-            HirExpressionKind::ConversioAssign {
+            HirExpressionKind::ConversionAssign {
                 target,
                 source,
                 recovery,
                 ..
             } => self.visit_conversio_assign(target, source, recovery.as_deref()),
-            HirExpressionKind::Clausura(params, ret_ty, _, body) => {
+            HirExpressionKind::Closure(params, ret_ty, _, body) => {
                 self.visit_clausura(params, *ret_ty, body, expr.span);
             }
             HirExpressionKind::Ref(kind, inner) => self.visit_ref(*kind, inner, expr.span),
@@ -128,7 +128,12 @@ impl BorrowChecker<'_> {
     }
 
     /// Check `discerne` scrutinees and arms with independent sibling dead-name snapshots.
-    fn visit_discerne(&mut self, scrutinees: &[HirExpression], arms: &[HirCasuArm], returns: bool) {
+    fn visit_discerne(
+        &mut self,
+        scrutinees: &[HirExpression],
+        arms: &[HirMatchArm],
+        returns: bool,
+    ) {
         // Each arm starts from the same dead-name facts: a move in one
         // alternative must not poison its sibling. Only fallthrough arms
         // contribute to the joined facts; aliases are not restored by these
@@ -163,7 +168,7 @@ impl BorrowChecker<'_> {
         &mut self,
         cond: &HirExpression,
         then_block: &HirBlock,
-        then_catch: Option<&HirCape>,
+        then_catch: Option<&HirCatch>,
         else_block: Option<&HirBlock>,
         returns: bool,
     ) {
@@ -238,7 +243,7 @@ impl BorrowChecker<'_> {
     /// Check a single-source `itera` loop, scoping its iteration binder and read-only alias.
     fn visit_itera(
         &mut self,
-        mode: HirIteraMode,
+        mode: HirForMode,
         binding: DefId,
         binding_ty: Option<TypeId>,
         iter: &HirExpression,

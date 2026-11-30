@@ -722,7 +722,7 @@ impl BindingTable {
     /// Whether `def_id` is a `de` parameter of the current function.
     pub(super) fn is_de_param(&self, def_id: DefId) -> bool {
         self.param_usage(def_id)
-            .is_some_and(|usage| matches!(usage.mode, HirParamMode::De))
+            .is_some_and(|usage| matches!(usage.mode, HirParamMode::Ref))
     }
 
     /// Record a tentative unmarked own-bind span for `def_id`.

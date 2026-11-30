@@ -1082,7 +1082,7 @@ fn device_body_from_hir(function: &HirFunction, analysis: &AnalyzedModule) -> De
             HirTypeParamConstraint::Word => "word".to_owned(),
             HirTypeParamConstraint::Page => "page".to_owned(),
             // Device bodies record the contract definitions a bound names.
-            HirTypeParamConstraint::Implet(bounds) => bounds
+            HirTypeParamConstraint::Implements(bounds) => bounds
                 .iter()
                 .map(|bound| format!("implet#{}", bound.contract.0))
                 .collect::<Vec<_>>()
@@ -1182,26 +1182,26 @@ fn walk_block_callees(block: &HirBlock, index: &NucleumIndex, names: &mut Vec<St
                     walk_expr_callees(init, index, names);
                 }
             }
-            HirStatementKind::Redde(Some(expr))
-            | HirStatementKind::ReddeFilum(Some(expr))
+            HirStatementKind::Return(Some(expr))
+            | HirStatementKind::ReturnThread(Some(expr))
             | HirStatementKind::ReduceNext(expr)
             | HirStatementKind::Expr(expr) => {
                 walk_expr_callees(expr, index, names);
             }
-            HirStatementKind::Custodi(custodi) => {
+            HirStatementKind::Guard(custodi) => {
                 for clause in &custodi.clauses {
                     walk_expr_callees(&clause.cond, index, names);
                     walk_block_callees(&clause.body, index, names);
                 }
             }
             HirStatementKind::IncDec(inc) => walk_expr_callees(&inc.target, index, names),
-            HirStatementKind::Redde(None)
-            | HirStatementKind::ReddeFilum(None)
+            HirStatementKind::Return(None)
+            | HirStatementKind::ReturnThread(None)
             | HirStatementKind::ReduceStop
-            | HirStatementKind::Siste
-            | HirStatementKind::Rumpe
-            | HirStatementKind::Perge
-            | HirStatementKind::Tacet => {}
+            | HirStatementKind::UnsupportedReduceStop
+            | HirStatementKind::Break
+            | HirStatementKind::Continue
+            | HirStatementKind::Pass => {}
         }
     }
     if let Some(expr) = &block.expr {
@@ -1249,22 +1249,22 @@ fn walk_expr_callees(expr: &HirExpression, index: &NucleumIndex, names: &mut Vec
         | HirExpressionKind::NonNull(operand, _)
         | HirExpressionKind::Ref(_, operand)
         | HirExpressionKind::Deref(operand)
-        | HirExpressionKind::Praefixum(operand)
-        | HirExpressionKind::Cede(operand)
+        | HirExpressionKind::Comptime(operand)
+        | HirExpressionKind::LegacySuspend(operand)
         | HirExpressionKind::Yield(operand)
         | HirExpressionKind::ReturnAwait(operand)
         | HirExpressionKind::Await(operand)
         | HirExpressionKind::Throw(operand)
         | HirExpressionKind::Panic(operand) => walk_expr_callees(operand, index, names),
         HirExpressionKind::Block(block) | HirExpressionKind::Loop(block) => walk_block_callees(block, index, names),
-        HirExpressionKind::Si { cond, then_block, else_block, .. } => {
+        HirExpressionKind::If { cond, then_block, else_block, .. } => {
             walk_expr_callees(cond, index, names);
             walk_block_callees(then_block, index, names);
             if let Some(else_block) = else_block {
                 walk_block_callees(else_block, index, names);
             }
         }
-        HirExpressionKind::Dum(cond, block) => {
+        HirExpressionKind::While(cond, block) => {
             walk_expr_callees(cond, index, names);
             walk_block_callees(block, index, names);
         }

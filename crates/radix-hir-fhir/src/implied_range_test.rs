@@ -12,7 +12,7 @@ fn range_artifact(start: HirLiteral, implied_start: bool) -> crate::artifact::Hi
     let mut artifact = stub_artifact();
     let range = HirExpression {
         id: HirId(77),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(HirExpression {
                 id: HirId(78),
                 kind: HirExpressionKind::Literal(start),
@@ -83,7 +83,7 @@ fn nonliteral_zero_start_is_rejected_only_for_implied_ranges() {
             panic!("expected function");
         };
         let range = function.body.as_mut().unwrap().expr.as_mut().unwrap();
-        let HirExpressionKind::Intervallum { start, .. } = &mut range.kind else {
+        let HirExpressionKind::Range { start, .. } = &mut range.kind else {
             panic!("expected interval");
         };
         start.kind = HirExpressionKind::Block(HirBlock::simple(
@@ -133,7 +133,7 @@ fn implied_and_explicit_ranges_survive_both_wire_formats() {
                 panic!("expected function");
             };
             let range = function.body.as_mut().unwrap().expr.as_mut().unwrap();
-            let HirExpressionKind::Intervallum { kind, step, .. } = &mut range.kind else {
+            let HirExpressionKind::Range { kind, step, .. } = &mut range.kind else {
                 panic!("expected interval");
             };
             *kind = HirRangeKind::Inclusive;
@@ -156,7 +156,7 @@ fn implied_and_explicit_ranges_survive_both_wire_formats() {
             };
             let range = function.body.as_ref().unwrap().expr.as_ref().unwrap();
             assert_eq!(range.id, HirId(77));
-            let HirExpressionKind::Intervallum {
+            let HirExpressionKind::Range {
                 start,
                 end,
                 implied_start: actual_implied,
@@ -198,7 +198,7 @@ fn implied_negative_end_and_invalid_step_survive_validation() {
                 panic!("expected function");
             };
             let range = function.body.as_mut().unwrap().expr.as_mut().unwrap();
-            let HirExpressionKind::Intervallum {
+            let HirExpressionKind::Range {
                 end,
                 step,
                 kind: range_kind,
@@ -415,7 +415,7 @@ fn constant_authored_artifact() -> crate::artifact::HirArtifact {
     let mut artifact = stub_artifact();
     let authored = HirExpression {
         id: HirId(90),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(HirExpression {
                 id: HirId(91),
                 kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
@@ -467,7 +467,7 @@ fn folded_authored_range_origin_survives_both_wire_formats() {
         let HirItemKind::Constant(constant) = &mut artifact.hir.items[1].kind else {
             panic!("expected constant");
         };
-        let HirExpressionKind::Intervallum { implied_start, .. } = &mut constant
+        let HirExpressionKind::Range { implied_start, .. } = &mut constant
             .statica
             .as_mut()
             .unwrap()
@@ -488,7 +488,7 @@ fn folded_authored_range_origin_survives_both_wire_formats() {
             let HirItemKind::Constant(constant) = &decoded.hir.items[1].kind else {
                 panic!("expected constant");
             };
-            let HirExpressionKind::Intervallum { implied_start, .. } = &constant
+            let HirExpressionKind::Range { implied_start, .. } = &constant
                 .statica
                 .as_ref()
                 .unwrap()
@@ -517,7 +517,7 @@ fn msgpack_checks_implied_start_in_folded_authored_body() {
         .authored
         .as_mut()
         .unwrap();
-    let HirExpressionKind::Intervallum {
+    let HirExpressionKind::Range {
         start, kind, step, ..
     } = &mut authored.kind
     else {
@@ -557,7 +557,7 @@ fn folded_module_constant_body_validates_implied_start() {
         .authored
         .as_mut()
         .unwrap();
-    let HirExpressionKind::Intervallum { start, .. } = &mut authored.kind else {
+    let HirExpressionKind::Range { start, .. } = &mut authored.kind else {
         panic!("expected interval");
     };
     start.kind = HirExpressionKind::Literal(HirLiteral::Int(1));
@@ -581,7 +581,7 @@ fn ordered_lockstep_ranges_preserve_zero_provenance() {
     let first = *function.body.as_mut().unwrap().expr.take().unwrap();
     let mut second = first.clone();
     second.id = HirId(80);
-    let HirExpressionKind::Intervallum {
+    let HirExpressionKind::Range {
         start,
         end,
         implied_start,
@@ -597,7 +597,7 @@ fn ordered_lockstep_ranges_preserve_zero_provenance() {
         id: HirId(83),
         ty: None,
         span: Span::default(),
-        kind: HirExpressionKind::IteraLockstep {
+        kind: HirExpressionKind::ForLockstep {
             sources: vec![first, second],
             coordinates: vec![],
             bindings: vec![(DefId(1), Symbol(0)), (DefId(2), Symbol(1))],
@@ -613,7 +613,7 @@ fn ordered_lockstep_ranges_preserve_zero_provenance() {
         let HirItemKind::Function(function) = &decoded.hir.items[0].kind else {
             panic!("function")
         };
-        let HirExpressionKind::IteraLockstep { sources, .. } =
+        let HirExpressionKind::ForLockstep { sources, .. } =
             &function.body.as_ref().unwrap().expr.as_ref().unwrap().kind
         else {
             panic!("lockstep")
@@ -622,7 +622,7 @@ fn ordered_lockstep_ranges_preserve_zero_provenance() {
             sources
                 .iter()
                 .map(|source| match &source.kind {
-                    HirExpressionKind::Intervallum {
+                    HirExpressionKind::Range {
                         implied_start,
                         start,
                         ..

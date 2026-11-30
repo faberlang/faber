@@ -28,7 +28,7 @@ fn is_record(types: &TypeTable, ty: crate::TypeId) -> bool {
 fn assert_constructs_record(source: &str, fields: usize) {
     let unit = test_support::analyze_ok_la(source);
     let init = entry_init(&unit);
-    let HirExpressionKind::Verte {
+    let HirExpressionKind::Ascribe {
         target,
         entries: Some(entries),
         ..

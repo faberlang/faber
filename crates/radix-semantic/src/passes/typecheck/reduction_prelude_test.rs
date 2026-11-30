@@ -65,7 +65,7 @@ fn term_body(value: HirExpression) -> HirBlock {
     HirBlock::simple(
         vec![HirStatement {
             id: HirId(800),
-            kind: HirStatementKind::Redde(Some(value)),
+            kind: HirStatementKind::Return(Some(value)),
             span: span(),
         }],
         None,
@@ -83,7 +83,7 @@ fn tensor(checker: &mut TypeChecker<'_>) -> TypeId {
 fn range_source(id: u32, start: u64, end: u64) -> HirExpression {
     expr(
         id,
-        HirExpressionKind::Intervallum {
+        HirExpressionKind::Range {
             start: Box::new(expr(
                 id + 1,
                 HirExpressionKind::Literal(HirLiteral::Int(start)),
@@ -328,7 +328,7 @@ fn shaped_prelude_rejects_uninitialized_and_non_local_statements() {
     let mut prelude = vec![
         HirStatement {
             id: HirId(19),
-            kind: HirStatementKind::Tacet,
+            kind: HirStatementKind::Pass,
             span: span(),
         },
         prelude_local(22, BINDER, path(23, RAW)),
@@ -627,7 +627,7 @@ fn range_prelude_rejects_uninitialized_and_non_local_statements() {
     let mut prelude = vec![
         HirStatement {
             id: HirId(19),
-            kind: HirStatementKind::Tacet,
+            kind: HirStatementKind::Pass,
             span: span(),
         },
         prelude_local(22, BINDER, path(23, RAW)),
@@ -716,7 +716,7 @@ fn carried_source_shaped_typecheck_building_block() {
         HirExpressionKind::Block(HirBlock::simple(
             vec![HirStatement {
                 id: HirId(11),
-                kind: HirStatementKind::Rumpe,
+                kind: HirStatementKind::Break,
                 span: span(),
             }],
             None,
@@ -743,7 +743,7 @@ fn carried_body_exit_laws_building_block() {
     };
     let closure = expr(
         10,
-        HirExpressionKind::Clausura(
+        HirExpressionKind::Closure(
             vec![],
             None,
             None,
@@ -751,8 +751,8 @@ fn carried_body_exit_laws_building_block() {
                 11,
                 HirExpressionKind::Block(HirBlock::simple(
                     vec![
-                        stmt(12, HirStatementKind::Siste),
-                        stmt(13, HirStatementKind::Redde(None)),
+                        stmt(12, HirStatementKind::UnsupportedReduceStop),
+                        stmt(13, HirStatementKind::Return(None)),
                     ],
                     None,
                     span(),
@@ -764,12 +764,12 @@ fn carried_body_exit_laws_building_block() {
         1,
         HirExpressionKind::Block(HirBlock::simple(
             vec![
-                stmt(2, HirStatementKind::Perge),
-                stmt(3, HirStatementKind::Siste),
-                stmt(4, HirStatementKind::Redde(Some(path(5, BINDER)))),
+                stmt(2, HirStatementKind::Continue),
+                stmt(3, HirStatementKind::UnsupportedReduceStop),
+                stmt(4, HirStatementKind::Return(Some(path(5, BINDER)))),
                 stmt(6, HirStatementKind::Expr(closure)),
-                stmt(7, HirStatementKind::Rumpe),
-                stmt(8, HirStatementKind::Redde(None)),
+                stmt(7, HirStatementKind::Break),
+                stmt(8, HirStatementKind::Return(None)),
                 stmt(
                     9,
                     HirStatementKind::Expr(expr(
@@ -827,7 +827,7 @@ fn carried_body_exit_laws_building_block() {
             walk: Box::new(expr(
                 33,
                 HirExpressionKind::Block(HirBlock::simple(
-                    vec![stmt(34, HirStatementKind::Rumpe)],
+                    vec![stmt(34, HirStatementKind::Break)],
                     None,
                     span(),
                 )),
@@ -857,7 +857,7 @@ fn carried_dispatch_checks_next_and_siste() {
                 HirExpressionKind::Block(HirBlock::simple(
                     vec![HirStatement {
                         id: HirId(4),
-                        kind: HirStatementKind::Siste,
+                        kind: HirStatementKind::UnsupportedReduceStop,
                         span: span(),
                     }],
                     None,

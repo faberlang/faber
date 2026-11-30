@@ -23,7 +23,7 @@
 //! before handing it to interpreter, image, or native consumers.
 
 use super::{
-    DefId, FunctionBuilder, HirCasuArm, HirExpression, HirExpressionKind, HirExpressionLoweringVisitor, HirLiteral,
+    DefId, FunctionBuilder, HirExpression, HirExpressionKind, HirExpressionLoweringVisitor, HirLiteral, HirMatchArm,
     HirPattern, HirStatementKind, LocalBinding, MirBlockId, MirConstant, MirError, MirGenericBindings, MirIntrinsic,
     MirLocalDecl, MirLocalId, MirOperand, MirPlace, MirProjection, MirSwitchCase, MirTerminatorKind, MirType,
     MirTypeCheckOp, Primitive, Span, Symbol, Type, TypeId, instantiate_existing_generic_type, type_contains_param,
@@ -33,14 +33,14 @@ use super::{
 ///
 /// This is a syntactic test, not a recursive control-flow or reachability analysis. Empty
 /// blocks and returns nested only in child expressions do not satisfy it.
-fn arm_body_returns(arm: &HirCasuArm) -> bool {
+fn arm_body_returns(arm: &HirMatchArm) -> bool {
     matches!(
         &arm.body.kind,
         HirExpressionKind::Block(block)
             if block
                 .statements
                 .iter()
-                .any(|statement| matches!(statement.kind, HirStatementKind::Redde(_)))
+                .any(|statement| matches!(statement.kind, HirStatementKind::Return(_)))
     )
 }
 
@@ -105,7 +105,7 @@ impl FunctionBuilder<'_> {
     pub(super) fn lower_discerne_expr(
         &mut self,
         scrutinees: &[HirExpression],
-        arms: &[HirCasuArm],
+        arms: &[HirMatchArm],
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         if arms
@@ -235,7 +235,7 @@ impl FunctionBuilder<'_> {
     ///
     /// `false` means coverage was not established by this helper, not that this module has
     /// diagnosed a non-exhaustive source match. Enum membership uses the collected context.
-    fn discerne_is_total(&self, scrutinees: &[HirExpression], arms: &[HirCasuArm]) -> bool {
+    fn discerne_is_total(&self, scrutinees: &[HirExpression], arms: &[HirMatchArm]) -> bool {
         radix_semantic::passes::exhaustive::discerne_definitely_covered(
             scrutinees,
             arms,
@@ -255,7 +255,7 @@ impl FunctionBuilder<'_> {
     fn lower_type_test_discerne_expr(
         &mut self,
         scrutinee: &HirExpression,
-        arms: &[HirCasuArm],
+        arms: &[HirMatchArm],
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         let scrutinee_ty = scrutinee.ty?;
@@ -396,7 +396,7 @@ impl FunctionBuilder<'_> {
     /// `None` propagates nested failure or divergence, not a rollback of arm construction.
     fn lower_type_test_arm_body(
         &mut self,
-        arm: &HirCasuArm,
+        arm: &HirMatchArm,
         destination: Option<MirPlace>,
         result_ty: TypeId,
     ) -> Option<()> {
@@ -424,7 +424,7 @@ impl FunctionBuilder<'_> {
         &mut self,
         value: &MirOperand,
         scrutinee: &HirExpression,
-        arms: &[HirCasuArm],
+        arms: &[HirMatchArm],
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         let scrutinee_ty = self.expr_ty(scrutinee)?;
@@ -520,7 +520,7 @@ impl FunctionBuilder<'_> {
     fn lower_multi_subject_discerne(
         &mut self,
         scrutinees: &[HirExpression],
-        arms: &[HirCasuArm],
+        arms: &[HirMatchArm],
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         let mut subjects = Vec::with_capacity(scrutinees.len());
@@ -623,7 +623,7 @@ impl FunctionBuilder<'_> {
     ///
     /// Zero or multiple patterns record an unsupported error and return `None`. This does
     /// not reject an `Or` pattern: its alternatives still occupy one subject column.
-    fn discerne_switch_arm_pattern<'a>(&mut self, arm: &'a HirCasuArm) -> Option<&'a HirPattern> {
+    fn discerne_switch_arm_pattern<'a>(&mut self, arm: &'a HirMatchArm) -> Option<&'a HirPattern> {
         let [pattern] = arm.patterns.as_slice() else {
             self.errors.push(MirError::not_yet(
                 arm.span,
@@ -647,7 +647,7 @@ impl FunctionBuilder<'_> {
         scrutinee_place: &MirPlace,
         scrutinee_ty: MirType,
         join_id: MirBlockId,
-        arm: &HirCasuArm,
+        arm: &HirMatchArm,
         reaches_join: &mut bool,
     ) -> Option<()> {
         let then_id = self.fresh_block(arm.span);
@@ -681,7 +681,7 @@ impl FunctionBuilder<'_> {
         scrutinee_place: &MirPlace,
         scrutinee_ty: MirType,
         join_id: MirBlockId,
-        arm: &HirCasuArm,
+        arm: &HirMatchArm,
         reaches_join: &mut bool,
     ) -> Option<()> {
         let body_id = self.fresh_block(arm.span);
@@ -1024,7 +1024,7 @@ impl FunctionBuilder<'_> {
             HirLiteral::Nil => Some(MirConstant::Nil),
             // Unbounded-integer subjects retain patterns beyond the u64 carrier exactly.
             HirLiteral::BigInt(digits) => Some(super::inf_literal_constant(digits)),
-            HirLiteral::Octeti(_) | HirLiteral::JsonValor(_) | HirLiteral::Regex(_, _) => {
+            HirLiteral::Bytes(_) | HirLiteral::JsonValue(_) | HirLiteral::Regex(_, _) => {
                 self.errors
                     .push(MirError::not_yet(span, "literal pattern before switch MIR lowering"));
                 None

@@ -252,21 +252,21 @@ struct ExitScan<'a> {
 impl HirVisitor for ExitScan<'_> {
     fn visit_stmt(&mut self, stmt: &HirStatement) {
         match &stmt.kind {
-            HirStatementKind::Redde(_) if self.closures == 0 => {
+            HirStatementKind::Return(_) if self.closures == 0 => {
                 self.sink.report(
                     ISSUE_EXIT_CROSSES_BOUNDARY,
                     stmt.span,
                     &[("construct", "redde")],
                 );
             }
-            HirStatementKind::Rumpe if self.loops == 0 && self.closures == 0 => {
+            HirStatementKind::Break if self.loops == 0 && self.closures == 0 => {
                 self.sink.report(
                     ISSUE_EXIT_CROSSES_BOUNDARY,
                     stmt.span,
                     &[("construct", "rumpe")],
                 );
             }
-            HirStatementKind::Perge if self.loops == 0 && self.closures == 0 => {
+            HirStatementKind::Continue if self.loops == 0 && self.closures == 0 => {
                 self.sink.report(
                     ISSUE_EXIT_CROSSES_BOUNDARY,
                     stmt.span,
@@ -281,11 +281,11 @@ impl HirVisitor for ExitScan<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
             HirExpressionKind::Loop(_)
-            | HirExpressionKind::Dum(..)
-            | HirExpressionKind::Itera { .. }
-            | HirExpressionKind::IteraLockstep { .. }
-            | HirExpressionKind::IteraCampi { .. }
-            | HirExpressionKind::IteraRange { .. } => {
+            | HirExpressionKind::While(..)
+            | HirExpressionKind::For { .. }
+            | HirExpressionKind::ForLockstep { .. }
+            | HirExpressionKind::ForFields { .. }
+            | HirExpressionKind::ForRange { .. } => {
                 self.loops += 1;
                 walk_expr(self, expr);
                 self.loops -= 1;
@@ -300,7 +300,7 @@ impl HirVisitor for ExitScan<'_> {
                 walk_expr(self, expr);
                 self.loops -= 1;
             }
-            HirExpressionKind::Clausura(..)
+            HirExpressionKind::Closure(..)
             | HirExpressionKind::Reduction { .. }
             | HirExpressionKind::CarriedReduce { .. }
             | HirExpressionKind::Scan { .. }
@@ -345,7 +345,7 @@ impl ShapeScan<'_> {
 impl HirVisitor for ShapeScan<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
-            HirExpressionKind::Itera { filum: Some(_), .. } => self.sink.report(
+            HirExpressionKind::For { filum: Some(_), .. } => self.sink.report(
                 ISSUE_LANE_LOOP_NOT_BUILT,
                 expr.span,
                 &[("construct", "filum")],
@@ -364,7 +364,7 @@ impl HirVisitor for ShapeScan<'_> {
             ),
             HirExpressionKind::Binary(..)
             | HirExpressionKind::Unary(..)
-            | HirExpressionKind::Conversio { .. }
+            | HirExpressionKind::Conversion { .. }
                 if self.tensor_valued(expr) =>
             {
                 self.sink.report(
@@ -374,8 +374,8 @@ impl HirVisitor for ShapeScan<'_> {
                 );
             }
             HirExpressionKind::Array(_)
-            | HirExpressionKind::Vacua
-            | HirExpressionKind::Verte { .. }
+            | HirExpressionKind::Empty
+            | HirExpressionKind::Ascribe { .. }
             | HirExpressionKind::Struct(..)
                 if self.tensor_valued(expr) =>
             {
@@ -497,7 +497,7 @@ impl HirVisitor for TaintProbe<'_, '_> {
             {
                 self.found = true;
             }
-            HirExpressionKind::Clausura(..) => {}
+            HirExpressionKind::Closure(..) => {}
             _ => walk_expr(self, expr),
         }
     }
@@ -608,17 +608,17 @@ impl HirVisitor for TaintScan<'_, '_> {
 
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
-            HirExpressionKind::Si { cond, .. } => {
+            HirExpressionKind::If { cond, .. } => {
                 self.check_scalar(cond, "condition");
                 walk_expr(self, expr);
             }
-            HirExpressionKind::Discerne { scrutinees, .. } => {
+            HirExpressionKind::Match { scrutinees, .. } => {
                 for scrutinee in scrutinees {
                     self.check_scalar(scrutinee, "condition");
                 }
                 walk_expr(self, expr);
             }
-            HirExpressionKind::Dum(cond, body) => {
+            HirExpressionKind::While(cond, body) => {
                 self.check_loop_condition(cond);
                 self.visit_expr(cond);
                 self.loop_body(body);
@@ -628,13 +628,13 @@ impl HirVisitor for TaintScan<'_, '_> {
                 self.check_loop_condition(cond);
             }
             HirExpressionKind::Loop(body) => self.loop_body(body),
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 iter,
                 body,
                 binding,
                 ..
             } => {
-                if let HirExpressionKind::Intervallum {
+                if let HirExpressionKind::Range {
                     start, end, step, ..
                 } = &iter.kind
                 {
@@ -651,9 +651,9 @@ impl HirVisitor for TaintScan<'_, '_> {
                 }
                 self.loop_body(body);
             }
-            HirExpressionKind::IteraRange { ranges, body, .. } => {
+            HirExpressionKind::ForRange { ranges, body, .. } => {
                 for range in ranges {
-                    if let HirExpressionKind::Intervallum {
+                    if let HirExpressionKind::Range {
                         start, end, step, ..
                     } = &range.kind
                     {
@@ -677,7 +677,7 @@ impl HirVisitor for TaintScan<'_, '_> {
                     self.taint_root(target);
                 }
             }
-            HirExpressionKind::ConversioAssign { target, source, .. } => {
+            HirExpressionKind::ConversionAssign { target, source, .. } => {
                 walk_expr(self, expr);
                 if self.is_tainted(source) {
                     if self.scalar(target) {
@@ -892,7 +892,7 @@ impl HirVisitor for FactsScan<'_> {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => self.capture(*def_id, expr.ty),
             HirExpressionKind::Assign(target, _)
-            | HirExpressionKind::ConversioAssign { target, .. }
+            | HirExpressionKind::ConversionAssign { target, .. }
             | HirExpressionKind::CopyInto { target, .. } => {
                 self.write(target);
                 walk_expr(self, expr);
@@ -915,15 +915,15 @@ impl HirVisitor for FactsScan<'_> {
                 walk_expr(self, expr);
             }
             HirExpressionKind::Loop(_)
-            | HirExpressionKind::Dum(..)
-            | HirExpressionKind::Itera { .. }
-            | HirExpressionKind::IteraLockstep { .. }
-            | HirExpressionKind::IteraRange { .. } => {
+            | HirExpressionKind::While(..)
+            | HirExpressionKind::For { .. }
+            | HirExpressionKind::ForLockstep { .. }
+            | HirExpressionKind::ForRange { .. } => {
                 self.loops += 1;
                 walk_expr(self, expr);
                 self.loops -= 1;
             }
-            HirExpressionKind::Si { .. } | HirExpressionKind::Discerne { .. } => {
+            HirExpressionKind::If { .. } | HirExpressionKind::Match { .. } => {
                 self.guards += 1;
                 walk_expr(self, expr);
                 self.guards -= 1;

@@ -9,9 +9,7 @@
 use super::*;
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
-use radix_hir::{
-    DefId, HirBlock, HirExpression, HirExpressionKind, HirId, HirIteraMode, HirLiteral,
-};
+use radix_hir::{DefId, HirBlock, HirExpression, HirExpressionKind, HirForMode, HirId, HirLiteral};
 use radix_lexer::{Interner, Span, TokenKind};
 use radix_types::TypeTable;
 
@@ -49,8 +47,8 @@ fn threaded_loop(interner: &mut Interner) -> HirExpression {
     let binding_name = interner.intern("i");
     HirExpression {
         id: HirId(1),
-        kind: HirExpressionKind::Itera {
-            mode: HirIteraMode::Ab,
+        kind: HirExpressionKind::For {
+            mode: HirForMode::Range,
             coordinates: Vec::new(),
             filum: Some(1),
             binding: DefId(2),

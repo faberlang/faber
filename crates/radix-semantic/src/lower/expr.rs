@@ -66,7 +66,7 @@ use crate::{Primitive, SemanticErrorKind, TypeId, WarningKind};
 use handroll::FxHashSet;
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::{
-    HirArrayElement, HirBinOp, HirCallArg, HirConversioTarget, HirExpression, HirExpressionKind,
+    HirArrayElement, HirBinOp, HirCallArg, HirConversionTarget, HirExpression, HirExpressionKind,
     HirId, HirLiteral, HirNonNullKind, HirObjectField, HirObjectKey, HirOptionalChainKind,
     HirReductionLockstep, HirUnOp,
 };
@@ -151,7 +151,7 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
             lowerer.intern_typed_zero_crea_names();
             lowerer
                 .lower_shadowed_builtin(expr.id, ident.name)
-                .unwrap_or(HirExpressionKind::Vacua)
+                .unwrap_or(HirExpressionKind::Empty)
         }
         ExprKind::KeywordLiteral(keyword) => {
             match lowerer.lower_shadowed_builtin(expr.id, keyword.ident.name) {
@@ -874,7 +874,7 @@ impl Lowerer<'_> {
             radix_syntax::UnOp::RadicalFourth => {
                 self.presentation
                     .exprs
-                    .mark(id, radix_hir::HirExprMarkKind::RadicalQuarta);
+                    .mark(id, radix_hir::HirExprMarkKind::FourthRoot);
                 let span = operand.span;
                 let squared = HirExpression {
                     id: self.next_hir_id(),
@@ -925,7 +925,7 @@ impl Lowerer<'_> {
         let cond = lower_expr(self, &ternary.cond);
         let then_expr = lower_expr(self, &ternary.then);
         let else_expr = lower_expr(self, &ternary.else_);
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             cond: Box::new(cond),
             then_block: self.block_from_expr(then_expr),
             then_catch: None,
@@ -972,7 +972,7 @@ impl Lowerer<'_> {
                 match self.lower_template_application(*template, &call.args) {
                     Some((erased, args, authored)) => {
                         self.record_template_holes(id, authored);
-                        HirExpressionKind::Scriptum(erased, args)
+                        HirExpressionKind::FormatCall(erased, args)
                     }
                     None => HirExpressionKind::Error,
                 }
@@ -1110,7 +1110,7 @@ impl Lowerer<'_> {
                 let source = hir(self, array);
                 hir(
                     self,
-                    HirExpressionKind::Verte {
+                    HirExpressionKind::Ascribe {
                         source: Box::new(source),
                         target: claimed,
                         entries: None,
@@ -1138,7 +1138,7 @@ impl Lowerer<'_> {
                 let source = hir(self, HirExpressionKind::Array(row_exprs));
                 hir(
                     self,
-                    HirExpressionKind::Verte {
+                    HirExpressionKind::Ascribe {
                         source: Box::new(source),
                         target: claimed,
                         entries: None,
@@ -1166,7 +1166,7 @@ impl Lowerer<'_> {
                 );
                 let receiver = HirExpression {
                     id: self.next_hir_id(),
-                    kind: HirExpressionKind::Vacua,
+                    kind: HirExpressionKind::Empty,
                     ty: Some(claimed),
                     span,
                 };
@@ -1988,7 +1988,7 @@ impl Lowerer<'_> {
                     let issue = self.unclaimed_via_hint_issue(via, &authored);
                     self.apply_via_hint_verdict(issue, authored, via, &mut params);
                 }
-                HirExpressionKind::ConversioAssign {
+                HirExpressionKind::ConversionAssign {
                     target: Box::new(target),
                     source: Box::new(source),
                     recovery,
@@ -2078,7 +2078,7 @@ impl Lowerer<'_> {
                 ty: None,
                 span: self.current_span,
             };
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 source: Box::new(placeholder),
                 target,
                 entries: Some(Vec::new()),
@@ -2103,14 +2103,14 @@ impl Lowerer<'_> {
                 ty: None,
                 span: self.current_span,
             };
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 source: Box::new(placeholder),
                 target,
                 entries: Some(entries),
             }
         } else {
             let source = lower_expr(self, &verte.expr);
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 source: Box::new(source),
                 target,
                 entries: None,
@@ -2366,7 +2366,7 @@ impl Lowerer<'_> {
             if cast_ty == self.types.intern(crate::Type::Error) {
                 return HirExpressionKind::Error;
             }
-            return HirExpressionKind::Verte {
+            return HirExpressionKind::Ascribe {
                 source: Box::new(call),
                 target: cast_ty,
                 entries: None,
@@ -2466,7 +2466,7 @@ impl Lowerer<'_> {
                 is_readonly: false,
             },
         );
-        HirExpressionKind::Clausura(params, ret, err, Box::new(body))
+        HirExpressionKind::Closure(params, ret, err, Box::new(body))
     }
 
     /// Lower a range literal (`a .. b`, `a ..= b`, with an optional step) to
@@ -2478,7 +2478,7 @@ impl Lowerer<'_> {
         range: &radix_syntax::RangeExpr,
         _id: HirId,
     ) -> HirExpressionKind {
-        HirExpressionKind::Intervallum {
+        HirExpressionKind::Range {
             start: Box::new(lower_expr(self, &range.start)),
             end: Box::new(lower_expr(self, &range.end)),
             step: range
@@ -2525,12 +2525,12 @@ impl Lowerer<'_> {
     ) -> HirExpressionKind {
         let mut params = Vec::new();
         let radix_syntax::ConversionTarget::Explicit(ty) = target;
-        let target = HirConversioTarget::Type(lower_conversion_target_type(self, ty, &mut params));
+        let target = HirConversionTarget::Type(lower_conversion_target_type(self, ty, &mut params));
         if let Some(via) = via {
             self.lower_via_hint(via, &target, &mut params);
         }
         let recovery = recovery.map(|fb| Box::new(lower_expr(self, fb)));
-        HirExpressionKind::Conversio {
+        HirExpressionKind::Conversion {
             route: None,
             source: Box::new(source),
             target,
@@ -2550,7 +2550,7 @@ impl Lowerer<'_> {
     fn lower_via_hint(
         &mut self,
         via: &radix_syntax::PolicyClause,
-        target: &HirConversioTarget,
+        target: &HirConversionTarget,
         params: &mut Vec<radix_lexer::Symbol>,
     ) {
         let authored = self.interner.resolve(via.word.name).to_owned();
@@ -2742,7 +2742,7 @@ impl Lowerer<'_> {
             ty: None,
             span: self.current_span,
         };
-        HirExpressionKind::Verte {
+        HirExpressionKind::Ascribe {
             source: Box::new(placeholder),
             target,
             entries: Some(entries),
@@ -2759,7 +2759,7 @@ impl Lowerer<'_> {
             .iter()
             .map(|arg| lower_expr(self, arg))
             .collect();
-        HirExpressionKind::Scriptum(scriptum.template, args)
+        HirExpressionKind::FormatCall(scriptum.template, args)
     }
 
     /// When resolution records a user binding for a builtin-claimed word,
@@ -2853,7 +2853,7 @@ impl Lowerer<'_> {
             ty: None,
             span,
         };
-        HirExpressionKind::Praefixum(Box::new(inner))
+        HirExpressionKind::Comptime(Box::new(inner))
     }
 
     /// Lower the `ego` self reference to a path over the enclosing genus's
@@ -2880,7 +2880,7 @@ impl Lowerer<'_> {
             .opener
             .as_ref()
             .map(|expr| Box::new(lower_expr(self, expr)));
-        HirExpressionKind::Ad {
+        HirExpressionKind::Route {
             route: ad_expr.path,
             opener,
         }
@@ -3320,8 +3320,8 @@ fn generic_type_exprs(args: &[GenericArgExpr]) -> Option<Vec<TypeExpr>> {
 /// and numeric array elements, and defers aliases, type parameters, and error
 /// types to typecheck. Range targets return `false`. A `true` result does not
 /// establish that the particular source, target, and hint have a valid route.
-fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> bool {
-    let HirConversioTarget::Type(ty) = target;
+fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversionTarget) -> bool {
+    let HirConversionTarget::Type(ty) = target;
     let mut ty = *ty;
     loop {
         match lowerer.types.get(ty) {
@@ -3385,8 +3385,8 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> 
 /// aliases, parameters, and error types defer the pairing decision to typecheck.
 /// Unlike `via_target_takes_hint`, this does not unwrap `Option` or `Ref`.
 /// Range targets and all other type shapes return `false`.
-fn via_target_takes_rounding_hint(lowerer: &Lowerer<'_>, target: &HirConversioTarget) -> bool {
-    let HirConversioTarget::Type(ty) = target;
+fn via_target_takes_rounding_hint(lowerer: &Lowerer<'_>, target: &HirConversionTarget) -> bool {
+    let HirConversionTarget::Type(ty) = target;
     match lowerer.types.get(*ty) {
         crate::Type::Primitive(Primitive::Int)
         | crate::Type::ModularWord(_)

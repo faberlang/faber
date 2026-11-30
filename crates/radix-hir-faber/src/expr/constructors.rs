@@ -8,7 +8,7 @@ use crate::state::ExprWitnessFlags;
 use crate::surface::{KeywordSurface, TypeBindingKind};
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
-    DefId, HirArrayElement, HirConversioTarget, HirExpression, HirExpressionKind, HirId,
+    DefId, HirArrayElement, HirConversionTarget, HirExpression, HirExpressionKind, HirId,
     HirLiteral, HirObjectField, HirObjectKey, HirOwnerRef, HirTemplateHoles, HirTypeSite,
     HirTypeSlot,
 };
@@ -29,7 +29,7 @@ pub(super) struct VerteSpec<'a> {
 pub(super) struct ConversioSpec<'a> {
     pub(super) owner: HirId,
     pub(super) source: &'a HirExpression,
-    pub(super) target: &'a HirConversioTarget,
+    pub(super) target: &'a HirConversionTarget,
     pub(super) params: &'a [Symbol],
     pub(super) recovery: Option<&'a HirExpression>,
 }
@@ -245,7 +245,7 @@ impl crate::FaberCodegen<'_> {
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        let HirConversioTarget::Type(ty) = *spec.target;
+        let HirConversionTarget::Type(ty) = *spec.target;
         // Record this explicit conversion as a dedicated emission arm.
         // The guard stays alive across nested emission so child records complete first.
         let _arm_frame =
@@ -269,13 +269,13 @@ impl crate::FaberCodegen<'_> {
     pub(super) fn write_conversion_target_tail<S: KeywordSurface>(
         &self,
         owner: HirId,
-        target: &HirConversioTarget,
+        target: &HirConversionTarget,
         params: &[Symbol],
         recovery: Option<&HirExpression>,
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        let HirConversioTarget::Type(ty) = *target;
+        let HirConversionTarget::Type(ty) = *target;
         let site = HirTypeSite {
             owner: HirOwnerRef::Hir(owner),
             slot: HirTypeSlot::ConversionTarget,
@@ -625,7 +625,7 @@ impl crate::FaberCodegen<'_> {
         type_args: &[TypeId],
         args: &[radix_hir::HirCallArg],
     ) -> Option<TypeId> {
-        if !matches!(receiver.kind, HirExpressionKind::Vacua)
+        if !matches!(receiver.kind, HirExpressionKind::Empty)
             || !type_args.is_empty()
             || args.len() != 2
         {

@@ -49,7 +49,7 @@ impl FunctionBuilder<'_> {
     /// children return `None`; actual rendering/output occurs at execution, not here.
     pub(in crate::lower) fn lower_scribe(
         &mut self,
-        kind: HirScribeKind,
+        kind: HirOutputKind,
         args: &[HirExpression],
         expr: &HirExpression,
     ) -> Option<MirOperand> {

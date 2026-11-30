@@ -460,7 +460,7 @@ impl HirVisitor for Reach<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
             HirExpressionKind::Assign(target, _)
-            | HirExpressionKind::ConversioAssign { target, .. } => self.store(target),
+            | HirExpressionKind::ConversionAssign { target, .. } => self.store(target),
             // A helper-to-helper call is inert iff the callee turns out
             // inert (settled later); any other callee is opaque here.
             HirExpressionKind::Call(callee, ..) => match &callee.kind {
@@ -471,12 +471,12 @@ impl HirVisitor for Reach<'_> {
             // opening a conversation (`ad`), writing existing storage
             // (`⇇`), awaiting (`reddet`/`tacebit`), capturing a closure, or
             // a routed conversion. One is enough to forfeit inertness.
-            HirExpressionKind::Ad { .. }
+            HirExpressionKind::Route { .. }
             | HirExpressionKind::CopyInto { .. }
             | HirExpressionKind::ReturnAwait(_)
             | HirExpressionKind::Await(_)
-            | HirExpressionKind::Clausura(..)
-            | HirExpressionKind::Conversio { route: Some(_), .. } => self.disturbs = true,
+            | HirExpressionKind::Closure(..)
+            | HirExpressionKind::Conversion { route: Some(_), .. } => self.disturbs = true,
             HirExpressionKind::MethodCall(receiver, name, _, args, _)
                 if !is_access_intrinsic(
                     receiver,
@@ -810,7 +810,7 @@ impl<'a> BodyProof<'a> {
         for (param, arg) in helper.function.params.iter().zip(args) {
             if let Some(root) = param_root(param, self.types, ParamRoots::PerParam, &mut shared) {
                 roots.insert(root, self.facts_of(&arg.expr));
-            } else if !matches!(param.mode, HirParamMode::Ex)
+            } else if !matches!(param.mode, HirParamMode::From)
                 && !self.types.is_own_view(param.ty)
                 && let Some(struct_def) = struct_def_from_type(param.ty, self.types)
                 && let Some(tensor_fields) = self.module.struct_tensor_fields.get(&struct_def)
@@ -874,7 +874,8 @@ impl<'a> BodyProof<'a> {
             }
         }
         for param in &helper.function.params {
-            let shared = matches!(param.mode, HirParamMode::De) || self.types.is_ref_view(param.ty);
+            let shared =
+                matches!(param.mode, HirParamMode::Ref) || self.types.is_ref_view(param.ty);
             if let Some(facts) = frame.roots.get(&Root::Def(param.def_id)) {
                 roots.push((facts, !shared));
             }
@@ -987,7 +988,7 @@ impl HirVisitor for ReductionTerms<'_> {
         match &expr.kind {
             // A thread body is the loop proof's: its reductions fold inside
             // the iteration and see their helper calls there.
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 filum: Some(_),
                 iter,
                 ..
@@ -1101,7 +1102,7 @@ impl ReductionTerms<'_> {
         let mut remaining = levels;
         let body = loop {
             let block = match &current.kind {
-                HirExpressionKind::Itera {
+                HirExpressionKind::For {
                     coordinates,
                     binding,
                     iter,
@@ -1113,7 +1114,7 @@ impl ReductionTerms<'_> {
                     head_owned.insert(*binding);
                     body
                 }
-                HirExpressionKind::IteraLockstep {
+                HirExpressionKind::ForLockstep {
                     sources,
                     coordinates,
                     bindings,
@@ -1127,7 +1128,7 @@ impl ReductionTerms<'_> {
                     head_owned.extend(bindings.iter().map(|(d, _)| *d));
                     body
                 }
-                HirExpressionKind::IteraRange {
+                HirExpressionKind::ForRange {
                     ranges,
                     bindings,
                     body,
@@ -1139,7 +1140,7 @@ impl ReductionTerms<'_> {
                     head_owned.extend(bindings.iter().map(|(d, _)| *d));
                     body
                 }
-                HirExpressionKind::IteraCampi {
+                HirExpressionKind::ForFields {
                     source,
                     name_binding,
                     value_binding,
@@ -1422,22 +1423,22 @@ impl HirVisitor for CarriedPurity<'_, '_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
             HirExpressionKind::Assign(target, _)
-            | HirExpressionKind::ConversioAssign { target, .. }
+            | HirExpressionKind::ConversionAssign { target, .. }
             | HirExpressionKind::CopyInto { target, .. } => {
                 self.check_write_target(target, expr.span);
             }
-            HirExpressionKind::Scribe(..)
+            HirExpressionKind::Output(..)
             | HirExpressionKind::ReadLine(_)
             | HirExpressionKind::SinkInto { .. } => {
                 self.report(expr.span, "host_io");
             }
-            HirExpressionKind::Ad { .. } => {
+            HirExpressionKind::Route { .. } => {
                 self.report(expr.span, "host_runtime");
             }
             HirExpressionKind::Await(_) | HirExpressionKind::ReturnAwait(_) => {
                 self.report(expr.span, "async_posture");
             }
-            HirExpressionKind::Cede(_) | HirExpressionKind::Yield(_) => {
+            HirExpressionKind::LegacySuspend(_) | HirExpressionKind::Yield(_) => {
                 self.report(expr.span, "generator_effect");
             }
             HirExpressionKind::Call(callee, _, args, _) => {
@@ -1634,18 +1635,18 @@ fn analyze_callable_effects_inner(
         fn visit_expr(&mut self, expr: &HirExpression) {
             match &expr.kind {
                 HirExpressionKind::Assign(target, _)
-                | HirExpressionKind::ConversioAssign { target, .. }
+                | HirExpressionKind::ConversionAssign { target, .. }
                 | HirExpressionKind::CopyInto { target, .. } => {
                     self.record_write(target);
                 }
-                HirExpressionKind::Scribe(..)
+                HirExpressionKind::Output(..)
                 | HirExpressionKind::ReadLine(_)
                 | HirExpressionKind::SinkInto { .. } => self.set_effect("host_io"),
-                HirExpressionKind::Ad { .. } => self.set_effect("host_runtime"),
+                HirExpressionKind::Route { .. } => self.set_effect("host_runtime"),
                 HirExpressionKind::Await(_) | HirExpressionKind::ReturnAwait(_) => {
                     self.set_effect("async_posture");
                 }
-                HirExpressionKind::Cede(_) | HirExpressionKind::Yield(_) => {
+                HirExpressionKind::LegacySuspend(_) | HirExpressionKind::Yield(_) => {
                     self.set_effect("generator_effect");
                 }
                 HirExpressionKind::Call(callee, _, args, _) => {
@@ -1892,7 +1893,7 @@ impl<'a> EffectScan<'a> {
     /// an expression of function type. Such an argument can hand the callee
     /// a callback, so the call is not confined to its arguments' storage.
     fn carries_function(&self, arg: &HirCallArg) -> bool {
-        matches!(arg.expr.kind, HirExpressionKind::Clausura(..))
+        matches!(arg.expr.kind, HirExpressionKind::Closure(..))
             || arg.expr.ty.is_some_and(|ty| {
                 let (_, ty) = self.types.peel_access_marker(ty);
                 matches!(self.types.get(ty), Type::Func(_))
@@ -1904,7 +1905,7 @@ impl HirVisitor for EffectScan<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
             // The loop proof inlines or declines every effect in its body.
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 filum: Some(_),
                 iter,
                 ..
@@ -1924,11 +1925,11 @@ impl HirVisitor for EffectScan<'_> {
                 }
                 _ => self.opaque = true,
             },
-            HirExpressionKind::Ad { .. }
+            HirExpressionKind::Route { .. }
             | HirExpressionKind::CopyInto { .. }
             | HirExpressionKind::ReturnAwait(_)
             | HirExpressionKind::Await(_)
-            | HirExpressionKind::Conversio { route: Some(_), .. } => self.opaque = true,
+            | HirExpressionKind::Conversion { route: Some(_), .. } => self.opaque = true,
             HirExpressionKind::MethodCall(receiver, name, _, args, _)
                 if !is_access_intrinsic(
                     receiver,

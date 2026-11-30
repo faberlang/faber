@@ -20,7 +20,7 @@
 use crate::driver::AnalyzeRequest;
 use crate::{Config, Target};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_program};
-use radix_hir::{HirConversioTarget, HirExpression, HirExpressionKind, HirLocal, HirStoreKind, HirStoreSite};
+use radix_hir::{HirConversionTarget, HirExpression, HirExpressionKind, HirLocal, HirStoreKind, HirStoreSite};
 use radix_types::{FloatPolicy, NumericWidth, Type, TypeId};
 
 const ISSUE_MIXING: &str = "policy_float_family_mismatch";
@@ -40,8 +40,9 @@ struct Collector {
 
 impl HirVisitor for Collector {
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if let HirExpressionKind::Conversio { target: HirConversioTarget::Type(target), implicit: Some(site), .. } =
-            &expr.kind
+        if let HirExpressionKind::Conversion {
+            target: HirConversionTarget::Type(target), implicit: Some(site), ..
+        } = &expr.kind
         {
             self.stores
                 .push(Store { site: site.clone(), target: *target });

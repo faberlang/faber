@@ -90,14 +90,14 @@ impl HirVisitor for Ends {
 
     fn visit_stmt(&mut self, stmt: &HirStatement) {
         match &stmt.kind {
-            HirStatementKind::Rumpe if self.targets.last() == Some(&Target::Thread) => {
+            HirStatementKind::Break if self.targets.last() == Some(&Target::Thread) => {
                 // Only while the thread body is the innermost exit scope:
                 // deeper scopes take the `_` arm and stay legal.
                 self.refuse(BREAK_ISSUE, stmt);
             }
             // `redde` produces the enclosing function's value; a lane cannot
             // do that for the other lanes, so every nesting depth refuses it.
-            HirStatementKind::Redde(_) => self.refuse(RETURN_ISSUE, stmt),
+            HirStatementKind::Return(_) => self.refuse(RETURN_ISSUE, stmt),
             _ => {}
         }
         walk_stmt(self, stmt);
@@ -107,12 +107,12 @@ impl HirVisitor for Ends {
         match &expr.kind {
             // These constructs have their own return boundaries. Skip the entire
             // node here rather than applying the enclosing lane's return rule.
-            HirExpressionKind::Clausura(..)
+            HirExpressionKind::Closure(..)
             | HirExpressionKind::Reduction { .. }
             | HirExpressionKind::CarriedReduce { .. }
             | HirExpressionKind::Scan { .. }
             | HirExpressionKind::Sort { .. } => {}
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 filum: Some(_),
                 iter,
                 body,
@@ -127,12 +127,12 @@ impl HirVisitor for Ends {
             }
             // Every other loop form is sequential inside the lane: a `rumpe`
             // in one of them leaves only that loop.
-            HirExpressionKind::Itera { .. }
-            | HirExpressionKind::IteraLockstep { .. }
-            | HirExpressionKind::IteraCampi { .. }
-            | HirExpressionKind::IteraRange { .. }
+            HirExpressionKind::For { .. }
+            | HirExpressionKind::ForLockstep { .. }
+            | HirExpressionKind::ForFields { .. }
+            | HirExpressionKind::ForRange { .. }
             | HirExpressionKind::Loop(_)
-            | HirExpressionKind::Dum(..) => {
+            | HirExpressionKind::While(..) => {
                 self.targets.push(Target::Sequential);
                 walk_expr(self, expr);
                 self.targets.pop();

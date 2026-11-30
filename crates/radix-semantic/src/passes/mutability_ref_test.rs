@@ -154,7 +154,7 @@ fn field_expr_ty(expr: &radix_hir::HirExpression) -> Option<crate::TypeId> {
         radix_hir::HirExpressionKind::Call(_, _, args, _) => {
             args.iter().find_map(|arg| field_expr_ty(&arg.expr))
         }
-        radix_hir::HirExpressionKind::Scribe(_, items) => items.iter().find_map(field_expr_ty),
+        radix_hir::HirExpressionKind::Output(_, items) => items.iter().find_map(field_expr_ty),
         _ => None,
     }
 }

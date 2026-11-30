@@ -128,7 +128,7 @@ fn lowers_require_to_guarded_throw() {
     let HirStatementKind::Expr(expr) = &body.statements[0].kind else {
         panic!("expected require expression statement");
     };
-    let HirExpressionKind::Si { cond, then_block, then_catch: None, else_block: None } = &expr.kind else {
+    let HirExpressionKind::If { cond, then_block, then_catch: None, else_block: None } = &expr.kind else {
         panic!("expected desugared si expression, got {:?}", expr.kind);
     };
     let HirExpressionKind::Unary(crate::hir::HirUnOp::Not, inner) = &cond.kind else {
@@ -162,7 +162,7 @@ fn lowers_en_require_surface_to_guarded_throw() {
     let HirStatementKind::Expr(expr) = &body.statements[0].kind else {
         panic!("expected require expression statement");
     };
-    let HirExpressionKind::Si { cond, then_block, .. } = &expr.kind else {
+    let HirExpressionKind::If { cond, then_block, .. } = &expr.kind else {
         panic!("expected desugared si expression, got {:?}", expr.kind);
     };
     assert!(
@@ -268,7 +268,7 @@ functio probe(numerus n) → numerus {
         panic!("expected function item");
     };
     let body = function.body.as_ref().expect("expected function body");
-    let HirStatementKind::Custodi(custodi) = &body.statements[0].kind else {
+    let HirStatementKind::Guard(custodi) = &body.statements[0].kind else {
         panic!("expected first-class custodi statement");
     };
 
@@ -341,16 +341,16 @@ fn lowers_all_test_modifiers_into_metadata() {
         .modifiers
         .iter()
         .map(|modifier| match modifier {
-            HirTestModifier::Erratur => "erratur".to_owned(),
-            HirTestModifier::Omitte(reason) => format!("omitte({})", interner.resolve(*reason)),
-            HirTestModifier::Futurum(reason) => format!("futurum({})", interner.resolve(*reason)),
-            HirTestModifier::Solum => "solum".to_owned(),
+            HirTestModifier::ExpectedFailure => "erratur".to_owned(),
+            HirTestModifier::Skip(reason) => format!("omitte({})", interner.resolve(*reason)),
+            HirTestModifier::Future(reason) => format!("futurum({})", interner.resolve(*reason)),
+            HirTestModifier::Only => "solum".to_owned(),
             HirTestModifier::Tag(tag) => format!("tag({})", interner.resolve(*tag)),
-            HirTestModifier::Temporis(n) => format!("temporis({n})"),
-            HirTestModifier::Metior => "metior".to_owned(),
-            HirTestModifier::Repete(n) => format!("repete({n})"),
-            HirTestModifier::Fragilis(n) => format!("fragilis({n})"),
-            HirTestModifier::SolumIn(env) => format!("solum_in({})", interner.resolve(*env)),
+            HirTestModifier::Timeout(n) => format!("temporis({n})"),
+            HirTestModifier::Measure => "metior".to_owned(),
+            HirTestModifier::Repeat(n) => format!("repete({n})"),
+            HirTestModifier::Flaky(n) => format!("fragilis({n})"),
+            HirTestModifier::OnlyIn(env) => format!("solum_in({})", interner.resolve(*env)),
         })
         .collect();
 
@@ -389,7 +389,7 @@ fn lowers_suite_modifiers_into_nested_test_metadata() {
         .iter()
         .map(|modifier| match modifier {
             HirTestModifier::Tag(tag) => format!("tag({})", interner.resolve(*tag)),
-            HirTestModifier::Solum => "solum".to_owned(),
+            HirTestModifier::Only => "solum".to_owned(),
             other => format!("{other:?}"),
         })
         .collect();
@@ -1186,7 +1186,7 @@ implendum tempus {
     assert_eq!(methods[0].availability.len(), 1);
     assert!(matches!(
         methods[0].availability[0],
-        HirAvailability::Nondum { target: Some(target), reason: None }
+        HirAvailability::NotYet { target: Some(target), reason: None }
             if interner.resolve(target) == "rs"
     ));
 }
@@ -1207,7 +1207,7 @@ implendum tempus {
     assert_eq!(methods[0].availability.len(), 1);
     assert!(matches!(
         methods[0].availability[0],
-        HirAvailability::Nondum { target: None, reason: Some(reason) }
+        HirAvailability::NotYet { target: None, reason: Some(reason) }
             if interner.resolve(reason) == "timer handles are not implemented"
     ));
 }
@@ -1285,7 +1285,7 @@ fixum numerus N = praefixum {
     let HirItemKind::Constant(konst) = &lowered.hir.items[0].kind else {
         panic!("expected static");
     };
-    let HirExpressionKind::Praefixum(inner) = &konst.value.kind else {
+    let HirExpressionKind::Comptime(inner) = &konst.value.kind else {
         panic!("praefixum marker was erased; got {:?}", konst.value.kind);
     };
     assert!(
@@ -1330,7 +1330,7 @@ functio lector() → textus {
         panic!("expected function");
     };
     let body = function.body.as_ref().expect("expected function body");
-    let HirStatementKind::Redde(Some(ret)) = &body.statements[0].kind else {
+    let HirStatementKind::Return(Some(ret)) = &body.statements[0].kind else {
         panic!("expected redde statement");
     };
     assert!(
@@ -1560,8 +1560,8 @@ fn localized_tensor_empty_surface_lowers_to_latin_identity() {
     // Both initializers are the empty-collection marker…
     let latin_init = latin_local.init.as_ref().expect("latin local initializer");
     let thai_init = thai_local.init.as_ref().expect("thai local initializer");
-    assert!(matches!(latin_init.kind, HirExpressionKind::Vacua));
-    assert!(matches!(thai_init.kind, HirExpressionKind::Vacua));
+    assert!(matches!(latin_init.kind, HirExpressionKind::Empty));
+    assert!(matches!(thai_init.kind, HirExpressionKind::Empty));
 
     // …and the annotated tensor type is structurally identical.
     let latin_ty = latin_local.ty.expect("latin annotated local type");
@@ -1618,7 +1618,7 @@ incipit {
     let HirStatementKind::Expr(scribe) = &stmts[1].kind else {
         panic!("expected scribe expr, got {:?}", stmts[1].kind);
     };
-    let HirExpressionKind::Scribe(_, args) = &scribe.kind else {
+    let HirExpressionKind::Output(_, args) = &scribe.kind else {
         panic!("expected scribe, got {:?}", scribe.kind);
     };
     assert!(
@@ -1670,7 +1670,7 @@ incipit {
     };
     let init = local.init.as_ref().expect("initializer");
     assert!(
-        matches!(init.kind, HirExpressionKind::Vacua),
+        matches!(init.kind, HirExpressionKind::Empty),
         "unshadowed vacua must stay Vacua, got {:?}",
         init.kind
     );
@@ -1697,7 +1697,7 @@ incipit {
     let HirStatementKind::Expr(scribe) = &stmts[1].kind else {
         panic!("expected scribe expr, got {:?}", stmts[1].kind);
     };
-    let HirExpressionKind::Scribe(_, args) = &scribe.kind else {
+    let HirExpressionKind::Output(_, args) = &scribe.kind else {
         panic!("expected scribe, got {:?}", scribe.kind);
     };
     assert!(
@@ -1773,7 +1773,7 @@ incipit {
     };
     let init = local.init.as_ref().expect("initializer");
     assert!(
-        matches!(init.kind, HirExpressionKind::Scriptum(_, _)),
+        matches!(init.kind, HirExpressionKind::FormatCall(_, _)),
         "unshadowed scriptum must stay Scriptum, got {:?}",
         init.kind
     );

@@ -82,10 +82,10 @@ impl BatchScanner<'_, '_> {
         block.breakable.is_some_and(|kind| {
             matches!(
                 kind,
-                radix_hir::HirBreakableKind::FacOmnia
-                    | radix_hir::HirBreakableKind::FacOmniaLoop
-                    | radix_hir::HirBreakableKind::FacBatch
-                    | radix_hir::HirBreakableKind::FacBatchLoop
+                radix_hir::HirBreakableKind::DoAll
+                    | radix_hir::HirBreakableKind::DoAllLoop
+                    | radix_hir::HirBreakableKind::DoBatch
+                    | radix_hir::HirBreakableKind::DoBatchLoop
             )
         })
     }
@@ -230,7 +230,7 @@ impl HirVisitor for BatchScanner<'_, '_> {
                 }
                 self.visit_expr(value);
             }
-            HirExpressionKind::ConversioAssign {
+            HirExpressionKind::ConversionAssign {
                 target,
                 source,
                 recovery,
@@ -299,7 +299,7 @@ impl HirVisitor for BatchScanner<'_, '_> {
             // The handler runs after the guarded block exits, outside its batch scope.
             HirExpressionKind::Handled { body, .. } => self.scan_marked_block(body),
             // A closure body is not part of the host statement order that executes here.
-            HirExpressionKind::Clausura(..) => {}
+            HirExpressionKind::Closure(..) => {}
             _ => walk_expr(self, expr),
         }
     }

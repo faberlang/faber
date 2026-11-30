@@ -484,7 +484,7 @@ impl<'a> LoweringContextCollector<'a> {
                 let [statement] = body.statements.as_slice() else {
                     return None;
                 };
-                let HirStatementKind::Redde(Some(value)) = &statement.kind else {
+                let HirStatementKind::Return(Some(value)) = &statement.kind else {
                     return None;
                 };
                 (value.ty.is_some()

@@ -544,10 +544,10 @@ impl FaberCodegen<'_> {
             .filter(|hook| hook.suite_path.as_slice() == suite_path)
         {
             writer.write(surface.keyword(match hook.kind {
-                radix_hir::HirTestHookKind::Praepara => TokenKind::Praepara,
-                radix_hir::HirTestHookKind::Praeparabit => TokenKind::Praeparabit,
-                radix_hir::HirTestHookKind::Postpara => TokenKind::Postpara,
-                radix_hir::HirTestHookKind::Postparabit => TokenKind::Postparabit,
+                radix_hir::HirTestHookKind::Setup => TokenKind::Praepara,
+                radix_hir::HirTestHookKind::SetupAsync => TokenKind::Praeparabit,
+                radix_hir::HirTestHookKind::Teardown => TokenKind::Postpara,
+                radix_hir::HirTestHookKind::TeardownAsync => TokenKind::Postparabit,
             }));
             if hook.all {
                 writer.write(" ");
@@ -675,7 +675,7 @@ impl radix_hir::visit::HirVisitor for UnsupportedLegacyExprFinder {
             return;
         }
         match expr.kind {
-            HirExpressionKind::Cede(_) => {
+            HirExpressionKind::LegacySuspend(_) => {
                 self.found = Some((
                     "legacy_cede_reached_faber_codegen",
                     "legacy context-dependent cede HIR; source cede must lower to Yield and await forms must lower to distinct await operations",

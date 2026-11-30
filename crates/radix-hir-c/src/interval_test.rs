@@ -24,7 +24,7 @@ fn stored_implied_ranges_keep_their_ascending_member_set() {
         let S::Local(local) = &mut statement.kind else {
             panic!("local binding")
         };
-        let E::Intervallum {
+        let E::Range {
             implied_start,
             kind,
             ..

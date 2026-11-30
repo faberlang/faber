@@ -49,7 +49,7 @@ impl Fixture {
     fn template_expr(&self) -> HirExpression {
         HirExpression {
             id: HirId(2),
-            kind: HirExpressionKind::Scriptum(self.template, vec![self.argument()]),
+            kind: HirExpressionKind::FormatCall(self.template, vec![self.argument()]),
             ty: Some(self.optional_textus),
             span: Span::default(),
         }
@@ -146,7 +146,7 @@ fn optional_template_return_formats_as_text_before_wrapping_and_validates() {
         .lower_scriptum(
             fixture.template,
             match &expr.kind {
-                HirExpressionKind::Scriptum(_, args) => args,
+                HirExpressionKind::FormatCall(_, args) => args,
                 _ => unreachable!("fixture expression is a template"),
             },
             &expr,

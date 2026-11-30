@@ -32,7 +32,7 @@ use radix_codegen_shared::CodegenError;
 use radix_codegen_shared::names::prefixed_binding_name;
 use radix_hir::visit::{HirVisitor, walk_stmt};
 use radix_hir::{
-    DefId, HirCasuArm, HirExpression, HirExpressionKind, HirLiteral, HirPattern, HirStatement,
+    DefId, HirExpression, HirExpressionKind, HirLiteral, HirMatchArm, HirPattern, HirStatement,
     HirStatementKind,
 };
 use radix_lexer::Symbol;
@@ -92,7 +92,7 @@ impl Emitter<'_> {
         &mut self,
         out: &mut String,
         scrutinees: &[HirExpression],
-        arms: &[HirCasuArm],
+        arms: &[HirMatchArm],
     ) -> Result<(), CodegenError> {
         self.line(out, "{");
         self.depth += 1;
@@ -213,7 +213,7 @@ impl Emitter<'_> {
         &mut self,
         out: &mut String,
         subjects: &[Subject],
-        arms: &[HirCasuArm],
+        arms: &[HirMatchArm],
         plans: &[Cases],
     ) -> Result<(), CodegenError> {
         self.line(out, &format!("switch ({}) {{", subjects[0].name));
@@ -510,7 +510,7 @@ enum Cases {
 /// an arm are harmless and deduplicated. A default must be final and follow at
 /// least one label. `None` means use the if-chain, not that the HIR is unsupported.
 /// This probe has no emitter effects and does not replace full pattern validation.
-fn jump_table_plan(subjects: &[Subject], arms: &[HirCasuArm]) -> Option<Vec<Cases>> {
+fn jump_table_plan(subjects: &[Subject], arms: &[HirMatchArm]) -> Option<Vec<Cases>> {
     let [subject] = subjects else {
         return None;
     };
@@ -606,7 +606,7 @@ impl HirVisitor for BreakFinder {
     /// Using the shared walker covers breaks in nested expressions without a
     /// separate list of expression kinds in the optimization probe.
     fn visit_stmt(&mut self, stmt: &HirStatement) {
-        if matches!(stmt.kind, HirStatementKind::Rumpe) {
+        if matches!(stmt.kind, HirStatementKind::Break) {
             self.found = true;
         }
         walk_stmt(self, stmt);

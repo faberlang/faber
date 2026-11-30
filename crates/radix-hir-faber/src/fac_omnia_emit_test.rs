@@ -201,7 +201,7 @@ fn batch_marker_round_trips_and_defers_faults_without_becoming_a_device_region()
     let ctx = Ctx::new();
     let latin = ctx.render(
         &expr(HirExpressionKind::Block(fac_block(
-            HirBreakableKind::FacBatch,
+            HirBreakableKind::DoBatch,
             1,
         ))),
         &LatinSurface,
@@ -211,7 +211,7 @@ fn batch_marker_round_trips_and_defers_faults_without_becoming_a_device_region()
 
     let english = ctx.render(
         &expr(HirExpressionKind::Block(fac_block(
-            HirBreakableKind::FacBatch,
+            HirBreakableKind::DoBatch,
             1,
         ))),
         &EnSurface,
@@ -219,14 +219,14 @@ fn batch_marker_round_trips_and_defers_faults_without_becoming_a_device_region()
     assert!(english.starts_with("do batch {"), "{english}");
     assert_fac_modifier(&english, true, false, radix_syntax::DoModifier::Batch);
 
-    assert!(HirBreakableKind::FacBatch.defers_faults());
-    assert!(HirBreakableKind::FacBatchLoop.defers_faults());
-    assert!(HirBreakableKind::FacOmnia.defers_faults());
-    assert!(!HirBreakableKind::FacBatch.is_device_region());
-    assert!(!HirBreakableKind::FacBatchLoop.is_device_region());
-    assert!(!HirBreakableKind::FacBatchLoop.is_scope());
+    assert!(HirBreakableKind::DoBatch.defers_faults());
+    assert!(HirBreakableKind::DoBatchLoop.defers_faults());
+    assert!(HirBreakableKind::DoAll.defers_faults());
+    assert!(!HirBreakableKind::DoBatch.is_device_region());
+    assert!(!HirBreakableKind::DoBatchLoop.is_device_region());
+    assert!(!HirBreakableKind::DoBatchLoop.is_scope());
     assert_eq!(
-        HirBreakableKind::FacBatch.fac_modifier_key(),
+        HirBreakableKind::DoBatch.fac_modifier_key(),
         Some("gregatim")
     );
 }

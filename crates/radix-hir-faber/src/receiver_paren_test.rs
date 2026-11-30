@@ -8,7 +8,7 @@ use crate::surface::{KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
-    HirBinOp, HirCallArg, HirExpression, HirExpressionKind, HirId, HirLiteral, HirScribeKind,
+    HirBinOp, HirCallArg, HirExpression, HirExpressionKind, HirId, HirLiteral, HirOutputKind,
     HirUnOp,
 };
 use radix_lexer::{Interner, Span, Symbol, TokenKind};
@@ -187,21 +187,21 @@ fn receiver_of_index_is_parenthesized() {
 fn receiver_rounding_call_heading_output_prints_glyph() {
     let mut ctx = Ctx::new();
     let nearest = ctx.method(neg(float(2.5)), "round");
-    let heading = expr(HirExpressionKind::Scribe(
-        HirScribeKind::Nota,
+    let heading = expr(HirExpressionKind::Output(
+        HirOutputKind::Print,
         vec![nearest.clone()],
     ));
     assert_eq!(ctx.render(&heading), "nota ⌊-2.5⌉");
     // Outside the head position the method form stays.
-    let trailing = expr(HirExpressionKind::Scribe(
-        HirScribeKind::Nota,
+    let trailing = expr(HirExpressionKind::Output(
+        HirOutputKind::Print,
         vec![int(1), nearest],
     ));
     assert_eq!(ctx.render(&trailing), "nota 1, (-2.5).round()");
     // An atomic receiver keeps the method form even at the head.
     let x = ctx.path("x");
     let floor = ctx.method(x, "floor");
-    let bare = expr(HirExpressionKind::Scribe(HirScribeKind::Nota, vec![floor]));
+    let bare = expr(HirExpressionKind::Output(HirOutputKind::Print, vec![floor]));
     assert_eq!(ctx.render(&bare), "nota x.floor()");
 }
 

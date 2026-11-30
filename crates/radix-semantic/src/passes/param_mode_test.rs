@@ -14,7 +14,7 @@ fn first_clausura_params(hir: &radix_hir::HirModule) -> &Vec<radix_hir::HirParam
     for stmt in &entry.statements {
         if let radix_hir::HirStatementKind::Local(local) = &stmt.kind
             && let Some(init) = &local.init
-            && let radix_hir::HirExpressionKind::Clausura(params, _, _, _) = &init.kind
+            && let radix_hir::HirExpressionKind::Closure(params, _, _, _) = &init.kind
         {
             return params;
         }
@@ -34,8 +34,8 @@ incipit {
     let hir = fixture.hir.as_ref().expect("hir");
     let params = first_clausura_params(hir);
     assert_eq!(params.len(), 4);
-    assert_eq!(params[0].mode, radix_hir::HirParamMode::De);
-    assert_eq!(params[1].mode, radix_hir::HirParamMode::In);
+    assert_eq!(params[0].mode, radix_hir::HirParamMode::Ref);
+    assert_eq!(params[1].mode, radix_hir::HirParamMode::Mut);
     assert_eq!(params[2].mode, radix_hir::HirParamMode::Owned);
     assert_eq!(params[3].mode, radix_hir::HirParamMode::Owned);
 
@@ -137,8 +137,8 @@ functio bump(varia numerus value) → vacuum {
         })
         .collect::<Vec<_>>();
     assert_eq!(functions.len(), 2);
-    assert_eq!(functions[0].params[0].mode, radix_hir::HirParamMode::De);
-    assert_eq!(functions[1].params[0].mode, radix_hir::HirParamMode::In);
+    assert_eq!(functions[0].params[0].mode, radix_hir::HirParamMode::Ref);
+    assert_eq!(functions[1].params[0].mode, radix_hir::HirParamMode::Mut);
     assert!(matches!(
         result.types.get(functions[0].params[0].ty),
         Type::Ref(SemanticMutability::Immutable, _)

@@ -210,7 +210,7 @@ struct FieldWalkAuthoredBodyCanonicalizer;
 impl HirVisitorMut for FieldWalkAuthoredBodyCanonicalizer {
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
         walk_expr_mut(self, expr);
-        if let HirExpressionKind::IteraCampi { authored_body, steps, .. } = &mut expr.kind
+        if let HirExpressionKind::ForFields { authored_body, steps, .. } = &mut expr.kind
             && !steps.is_empty()
         {
             let mut collector = FieldWalkMethodCollector::default();
@@ -235,7 +235,7 @@ impl HirVisitor for FieldWalkMethodCollector {
                 .entry((expr.span.start, expr.span.end))
                 .or_insert(*name);
         }
-        if let HirExpressionKind::IteraCampi { source, steps, .. } = &expr.kind {
+        if let HirExpressionKind::ForFields { source, steps, .. } = &expr.kind {
             // Skip `authored_body` (which is untyped and retains authored
             // spellings) so checked `steps` win for nested field walks.
             self.visit_expr(source);

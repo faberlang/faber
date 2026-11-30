@@ -257,7 +257,7 @@ fn visitor_does_not_count_block_ends_as_statements() {
     let entry = HirBlock {
         statements: vec![HirStatement {
             id: HirId(1),
-            kind: HirStatementKind::Tacet,
+            kind: HirStatementKind::Pass,
             span: Span::default(),
         }],
         expr: None,
@@ -291,7 +291,7 @@ fn visitor_does_not_count_block_ends_as_statements() {
 fn prefix_expression(inner_id: HirId) -> HirExpression {
     HirExpression {
         id: HirId(0),
-        kind: HirExpressionKind::Praefixum(Box::new(HirExpression {
+        kind: HirExpressionKind::Comptime(Box::new(HirExpression {
             id: inner_id,
             kind: HirExpressionKind::Literal(HirLiteral::Int(7)),
             ty: None,
@@ -319,7 +319,7 @@ fn mut_visitor_recurses_into_prefix_operand() {
     let mut expr = prefix_expression(HirId(5));
     let mut marker = ExprMarker;
     marker.visit_expr_mut(&mut expr);
-    let HirExpressionKind::Praefixum(inner) = &expr.kind else {
+    let HirExpressionKind::Comptime(inner) = &expr.kind else {
         panic!("expected praefixum");
     };
     let HirExpressionKind::Literal(HirLiteral::Int(n)) = &inner.kind else {
@@ -504,7 +504,7 @@ fn expr(id: u32, kind: HirExpressionKind) -> HirExpression {
 fn tail(id: u32) -> HirBlock {
     HirBlock::simple(
         Vec::new(),
-        Some(Box::new(expr(id, HirExpressionKind::Vacua))),
+        Some(Box::new(expr(id, HirExpressionKind::Empty))),
         Span::default(),
     )
 }
@@ -515,14 +515,14 @@ fn reduction_lockstep_terms_and_definitions_keep_authored_order() {
         0,
         HirExpressionKind::Reduction {
             op: crate::nodes::HirReductionOp::Sum,
-            source: Box::new(expr(1, HirExpressionKind::Vacua)),
+            source: Box::new(expr(1, HirExpressionKind::Empty)),
             lockstep: vec![
                 crate::nodes::HirReductionLockstep {
-                    source: expr(2, HirExpressionKind::Vacua),
+                    source: expr(2, HirExpressionKind::Empty),
                     binding: (DefId(14), Symbol(14)),
                 },
                 crate::nodes::HirReductionLockstep {
-                    source: expr(3, HirExpressionKind::Vacua),
+                    source: expr(3, HirExpressionKind::Empty),
                     binding: (DefId(15), Symbol(15)),
                 },
             ],
@@ -571,7 +571,7 @@ fn reduction_prelude_walks_raw_binder_and_ordered_locals_in_order() {
             def_id: DefId(def),
             name: Symbol(def),
             ty: None,
-            init: Some(expr(init, HirExpressionKind::Vacua)),
+            init: Some(expr(init, HirExpressionKind::Empty)),
             mutable: false,
             is_await: false,
             runtime_provided: false,
@@ -584,7 +584,7 @@ fn reduction_prelude_walks_raw_binder_and_ordered_locals_in_order() {
         0,
         HirExpressionKind::Reduction {
             op: HirReductionOp::Sum,
-            source: Box::new(expr(1, HirExpressionKind::Vacua)),
+            source: Box::new(expr(1, HirExpressionKind::Empty)),
             lockstep: Vec::new(),
             coordinates: Vec::new(),
             walk_coordinates: Vec::new(),
@@ -625,7 +625,7 @@ fn reduction_prelude_walks_raw_binder_and_ordered_locals_in_order() {
 
 #[test]
 fn visitor_walks_iteration_reduction_match_and_handler_in_semantic_order() {
-    use crate::nodes::{HirCasuArm, HirIteraMode, HirPattern, HirReductionOp};
+    use crate::nodes::{HirForMode, HirMatchArm, HirPattern, HirReductionOp};
 
     let tree = expr(
         0,
@@ -633,10 +633,10 @@ fn visitor_walks_iteration_reduction_match_and_handler_in_semantic_order() {
             vec![
                 expr(
                     1,
-                    HirExpressionKind::IteraRange {
+                    HirExpressionKind::ForRange {
                         ranges: vec![
-                            expr(2, HirExpressionKind::Vacua),
-                            expr(3, HirExpressionKind::Vacua),
+                            expr(2, HirExpressionKind::Empty),
+                            expr(3, HirExpressionKind::Empty),
                         ],
                         bindings: vec![(DefId(10), Symbol(10)), (DefId(11), Symbol(11))],
                         body: tail(4),
@@ -647,16 +647,16 @@ fn visitor_walks_iteration_reduction_match_and_handler_in_semantic_order() {
                     5,
                     HirExpressionKind::Reduction {
                         op: HirReductionOp::Sum,
-                        source: Box::new(expr(6, HirExpressionKind::Vacua)),
+                        source: Box::new(expr(6, HirExpressionKind::Empty)),
                         lockstep: Vec::new(),
                         coordinates: vec![(DefId(12), Symbol(12))],
                         walk_coordinates: Vec::new(),
-                        group: Some(Box::new(expr(7, HirExpressionKind::Vacua))),
+                        group: Some(Box::new(expr(7, HirExpressionKind::Empty))),
                         filum: true,
                         binding: Some((DefId(14), Symbol(14))),
                         filter: None,
                         body: Some(tail(8)),
-                        identity: Some(Box::new(expr(9, HirExpressionKind::Vacua))),
+                        identity: Some(Box::new(expr(9, HirExpressionKind::Empty))),
                         mutable: false,
                         prelude: Vec::new(),
                         raw_binding: None,
@@ -664,25 +664,25 @@ fn visitor_walks_iteration_reduction_match_and_handler_in_semantic_order() {
                 ),
                 expr(
                     10,
-                    HirExpressionKind::Discerne {
-                        scrutinees: vec![expr(11, HirExpressionKind::Vacua)],
+                    HirExpressionKind::Match {
+                        scrutinees: vec![expr(11, HirExpressionKind::Empty)],
                         arms: vec![
-                            HirCasuArm {
+                            HirMatchArm {
                                 patterns: vec![HirPattern::Alias(
                                     DefId(15),
                                     Symbol(15),
                                     Box::new(HirPattern::Binding(DefId(16), Symbol(16))),
                                 )],
-                                body: expr(12, HirExpressionKind::Vacua),
+                                body: expr(12, HirExpressionKind::Empty),
                                 span: Span::default(),
                             },
-                            HirCasuArm {
+                            HirMatchArm {
                                 patterns: vec![HirPattern::TypeTest {
                                     ty: radix_types::TypeId(0),
                                     candidate: None,
                                     binding: Some((DefId(17), Symbol(17))),
                                 }],
-                                body: expr(13, HirExpressionKind::Vacua),
+                                body: expr(13, HirExpressionKind::Empty),
                                 span: Span::default(),
                             },
                         ],
@@ -691,10 +691,10 @@ fn visitor_walks_iteration_reduction_match_and_handler_in_semantic_order() {
                 ),
                 expr(
                     14,
-                    HirExpressionKind::Si {
-                        cond: Box::new(expr(15, HirExpressionKind::Vacua)),
+                    HirExpressionKind::If {
+                        cond: Box::new(expr(15, HirExpressionKind::Empty)),
                         then_block: tail(16),
-                        then_catch: Some(Box::new(HirCape {
+                        then_catch: Some(Box::new(HirCatch {
                             binding_def_id: DefId(18),
                             binding_name: Symbol(18),
                             binding_ty: None,
@@ -708,7 +708,7 @@ fn visitor_walks_iteration_reduction_match_and_handler_in_semantic_order() {
                     19,
                     HirExpressionKind::Handled {
                         body: tail(20),
-                        catch: Box::new(HirCape {
+                        catch: Box::new(HirCatch {
                             binding_def_id: DefId(19),
                             binding_name: Symbol(19),
                             binding_ty: None,
@@ -719,24 +719,24 @@ fn visitor_walks_iteration_reduction_match_and_handler_in_semantic_order() {
                 ),
                 expr(
                     22,
-                    HirExpressionKind::Itera {
-                        mode: HirIteraMode::Ex,
+                    HirExpressionKind::For {
+                        mode: HirForMode::From,
                         coordinates: vec![(DefId(20), Symbol(20))],
                         filum: Some(21),
                         binding: DefId(22),
                         binding_name: Symbol(22),
                         binding_ty: None,
-                        iter: Box::new(expr(23, HirExpressionKind::Vacua)),
+                        iter: Box::new(expr(23, HirExpressionKind::Empty)),
                         body: tail(24),
                         mutable: false,
                     },
                 ),
                 expr(
                     25,
-                    HirExpressionKind::IteraLockstep {
+                    HirExpressionKind::ForLockstep {
                         sources: vec![
-                            expr(26, HirExpressionKind::Vacua),
-                            expr(27, HirExpressionKind::Vacua),
+                            expr(26, HirExpressionKind::Empty),
+                            expr(27, HirExpressionKind::Empty),
                         ],
                         coordinates: vec![(DefId(23), Symbol(23))],
                         bindings: vec![(DefId(24), Symbol(24)), (DefId(25), Symbol(25))],
@@ -749,9 +749,9 @@ fn visitor_walks_iteration_reduction_match_and_handler_in_semantic_order() {
                     HirExpressionKind::Scan {
                         op: HirReductionOp::Count,
                         total: crate::nodes::HirScanTotal::Inclusive,
-                        source: Box::new(expr(30, HirExpressionKind::Vacua)),
+                        source: Box::new(expr(30, HirExpressionKind::Empty)),
                         coordinates: vec![(DefId(26), Symbol(26))],
-                        group: Some(Box::new(expr(31, HirExpressionKind::Vacua))),
+                        group: Some(Box::new(expr(31, HirExpressionKind::Empty))),
                         group_domain: None,
                         order: crate::nodes::HirSortDirection::Ascending,
                         binding: (DefId(28), Symbol(28)),
@@ -763,7 +763,7 @@ fn visitor_walks_iteration_reduction_match_and_handler_in_semantic_order() {
                     HirExpressionKind::Sort {
                         direction: crate::nodes::HirSortDirection::Descending,
                         source_mode: crate::nodes::HirSortSource::Values,
-                        source: Box::new(expr(34, HirExpressionKind::Vacua)),
+                        source: Box::new(expr(34, HirExpressionKind::Empty)),
                         binding: Some((DefId(29), Symbol(29))),
                         body: Some(tail(35)),
                         mutable: false,
@@ -839,8 +839,7 @@ fn visitor_walks_iteration_reduction_match_and_handler_in_semantic_order() {
 #[test]
 fn visitor_walks_statement_children_and_object_keys_in_order() {
     use crate::nodes::{
-        HirCustodi, HirCustodiClause, HirIncDec, HirIncDecOp, HirLocal, HirObjectField,
-        HirObjectKey,
+        HirGuard, HirGuardClause, HirIncDec, HirIncDecOp, HirLocal, HirObjectField, HirObjectKey,
     };
 
     let block = HirBlock::simple(
@@ -851,7 +850,7 @@ fn visitor_walks_statement_children_and_object_keys_in_order() {
                     def_id: DefId(1),
                     name: Symbol(1),
                     ty: None,
-                    init: Some(expr(1, HirExpressionKind::Vacua)),
+                    init: Some(expr(1, HirExpressionKind::Empty)),
                     mutable: false,
                     is_await: false,
                     runtime_provided: false,
@@ -862,37 +861,37 @@ fn visitor_walks_statement_children_and_object_keys_in_order() {
             },
             HirStatement {
                 id: HirId(2),
-                kind: HirStatementKind::Redde(Some(expr(2, HirExpressionKind::Vacua))),
+                kind: HirStatementKind::Return(Some(expr(2, HirExpressionKind::Empty))),
                 span: Span::default(),
             },
             HirStatement {
                 id: HirId(3),
-                kind: HirStatementKind::Rumpe,
+                kind: HirStatementKind::Break,
                 span: Span::default(),
             },
             HirStatement {
                 id: HirId(4),
-                kind: HirStatementKind::Perge,
+                kind: HirStatementKind::Continue,
                 span: Span::default(),
             },
             HirStatement {
                 id: HirId(5),
-                kind: HirStatementKind::Tacet,
+                kind: HirStatementKind::Pass,
                 span: Span::default(),
             },
             HirStatement {
                 id: HirId(6),
                 kind: HirStatementKind::IncDec(HirIncDec {
-                    target: expr(3, HirExpressionKind::Vacua),
+                    target: expr(3, HirExpressionKind::Empty),
                     op: HirIncDecOp::Inc,
                 }),
                 span: Span::default(),
             },
             HirStatement {
                 id: HirId(7),
-                kind: HirStatementKind::Custodi(HirCustodi {
-                    clauses: vec![HirCustodiClause {
-                        cond: expr(4, HirExpressionKind::Vacua),
+                kind: HirStatementKind::Guard(HirGuard {
+                    clauses: vec![HirGuardClause {
+                        cond: expr(4, HirExpressionKind::Empty),
                         body: tail(5),
                         span: Span::default(),
                     }],
@@ -902,16 +901,16 @@ fn visitor_walks_statement_children_and_object_keys_in_order() {
         ],
         Some(Box::new(expr(
             6,
-            HirExpressionKind::Verte {
-                source: Box::new(expr(7, HirExpressionKind::Vacua)),
+            HirExpressionKind::Ascribe {
+                source: Box::new(expr(7, HirExpressionKind::Empty)),
                 target: radix_types::TypeId(0),
                 entries: Some(vec![
                     HirObjectField {
-                        key: HirObjectKey::Computed(expr(8, HirExpressionKind::Vacua)),
-                        value: Some(expr(9, HirExpressionKind::Vacua)),
+                        key: HirObjectKey::Computed(expr(8, HirExpressionKind::Empty)),
+                        value: Some(expr(9, HirExpressionKind::Empty)),
                     },
                     HirObjectField {
-                        key: HirObjectKey::Spread(expr(10, HirExpressionKind::Vacua)),
+                        key: HirObjectKey::Spread(expr(10, HirExpressionKind::Empty)),
                         value: None,
                     },
                 ]),
@@ -964,7 +963,7 @@ fn mutable_walker_edits_each_nested_aggregate_expression() {
                 ),
                 expr(
                     4,
-                    HirExpressionKind::Verte {
+                    HirExpressionKind::Ascribe {
                         source: Box::new(expr(5, HirExpressionKind::Literal(HirLiteral::Int(5)))),
                         target: radix_types::TypeId(0),
                         entries: Some(vec![HirObjectField {
@@ -995,7 +994,7 @@ fn optional_and_non_null_chain_arguments_are_walked_in_order() {
         name: None,
         spread: false,
         marker: Some(HirArgMarker::Copy),
-        expr: expr(id, HirExpressionKind::Vacua),
+        expr: expr(id, HirExpressionKind::Empty),
         span: Span::default(),
     };
     let chain = expr(
@@ -1005,14 +1004,14 @@ fn optional_and_non_null_chain_arguments_are_walked_in_order() {
                 expr(
                     1,
                     HirExpressionKind::OptionalChain(
-                        Box::new(expr(2, HirExpressionKind::Vacua)),
+                        Box::new(expr(2, HirExpressionKind::Empty)),
                         HirOptionalChainKind::Call(vec![arg(3), arg(4)]),
                     ),
                 ),
                 expr(
                     5,
                     HirExpressionKind::NonNull(
-                        Box::new(expr(6, HirExpressionKind::Vacua)),
+                        Box::new(expr(6, HirExpressionKind::Empty)),
                         HirNonNullKind::Call(vec![arg(7)]),
                     ),
                 ),
@@ -1043,7 +1042,7 @@ fn mutable_statement_walk_rewrites_return_and_guard_children() {
         vec![
             HirStatement {
                 id: HirId(0),
-                kind: HirStatementKind::Redde(Some(expr(
+                kind: HirStatementKind::Return(Some(expr(
                     1,
                     HirExpressionKind::Literal(HirLiteral::Int(1)),
                 ))),
@@ -1051,8 +1050,8 @@ fn mutable_statement_walk_rewrites_return_and_guard_children() {
             },
             HirStatement {
                 id: HirId(2),
-                kind: HirStatementKind::Custodi(crate::nodes::HirCustodi {
-                    clauses: vec![crate::nodes::HirCustodiClause {
+                kind: HirStatementKind::Guard(crate::nodes::HirGuard {
+                    clauses: vec![crate::nodes::HirGuardClause {
                         cond: expr(3, HirExpressionKind::Literal(HirLiteral::Int(3))),
                         body: tail(4),
                         span: Span::default(),
@@ -1075,7 +1074,7 @@ fn mutable_statement_walk_rewrites_return_and_guard_children() {
 
 #[test]
 fn shaped_conversion_carrier_walkers_visit_all_expression_children() {
-    use crate::nodes::{HirShapedConversio, HirShapedConversioAssign};
+    use crate::nodes::{HirShapedConversion, HirShapedConversionAssign};
     use radix_types::TypeId;
 
     fn literal(n: u64) -> Box<HirExpression> {
@@ -1095,14 +1094,14 @@ fn shaped_conversion_carrier_walkers_visit_all_expression_children() {
             walk_expr_mut(self, expr);
         }
     }
-    let mut conversion = HirShapedConversio {
+    let mut conversion = HirShapedConversion {
         source: literal(1),
         target_element: TypeId(0),
         params: vec![],
         recovery: Some(literal(2)),
         span: Span::default(),
     };
-    let mut assignment = HirShapedConversioAssign {
+    let mut assignment = HirShapedConversionAssign {
         target: literal(3),
         source: literal(4),
         params: vec![],

@@ -12,7 +12,7 @@ use crate::types::Type;
 use crate::{NumericWidth, Primitive};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
 use radix_hir::{
-    HirBinOp, HirConversioTarget, HirExpression, HirExpressionKind, HirStoreKind, HirStoreSite,
+    HirBinOp, HirConversionTarget, HirExpression, HirExpressionKind, HirStoreKind, HirStoreSite,
 };
 use radix_types::TypeId;
 
@@ -33,8 +33,8 @@ impl HirVisitor for Collector {
         if let HirExpressionKind::Binary(op, ..) = &expr.kind {
             self.binary_ops.push((*op, expr.ty));
         }
-        if let HirExpressionKind::Conversio {
-            target: HirConversioTarget::Type(target),
+        if let HirExpressionKind::Conversion {
+            target: HirConversionTarget::Type(target),
             implicit: Some(site),
             ..
         } = &expr.kind

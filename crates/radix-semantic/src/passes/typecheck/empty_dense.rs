@@ -159,7 +159,7 @@ impl TypeChecker<'_> {
         // synthesized receiver.
         let receiver = HirExpression {
             id: self.fresh_hir_id(),
-            kind: HirExpressionKind::Vacua,
+            kind: HirExpressionKind::Empty,
             ty: Some(claimed),
             span,
         };
@@ -212,7 +212,7 @@ impl TypeChecker<'_> {
             _ => return Err(()),
         };
         let source = self.synthesized_expr(source, span);
-        Ok(Some(HirExpressionKind::Verte {
+        Ok(Some(HirExpressionKind::Ascribe {
             source: Box::new(source),
             target: claimed,
             entries: None,

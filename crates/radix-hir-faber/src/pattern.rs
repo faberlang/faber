@@ -1,6 +1,6 @@
 //! Match-arm layout and recursive pattern spelling for Faber re-emission.
 //!
-//! The expression writer supplies ordered `HirCasuArm` values, a flag for witnessed `elige`
+//! The expression writer supplies ordered `HirMatchArm` values, a flag for witnessed `elige`
 //! syntax, and the module's name/import/presentation facts. This module writes braced arms
 //! and patterns; subject expressions and the enclosing match header belong to `expr`.
 //! Pattern arity, binding validity, and exhaustiveness must already be established upstream:
@@ -14,7 +14,7 @@
 use crate::surface::{KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
-use radix_hir::{DefId, HirCasuArm, HirExpression, HirExpressionKind, HirPattern};
+use radix_hir::{DefId, HirExpression, HirExpressionKind, HirMatchArm, HirPattern};
 use radix_lexer::{Symbol, TokenKind};
 use radix_semantic::TensorFamilyKind;
 
@@ -32,7 +32,7 @@ impl super::FaberCodegen<'_> {
     /// emitted just before the arm brace; this helper owns neither an outer brace nor subjects.
     pub(super) fn write_match_arms(
         &self,
-        arms: &[HirCasuArm],
+        arms: &[HirMatchArm],
         authored_elige: bool,
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,

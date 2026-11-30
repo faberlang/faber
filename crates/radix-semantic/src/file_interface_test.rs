@@ -608,7 +608,7 @@ fn file_interface_default_remaps_embedded_targets_and_text_slots() {
         id: HirId(1),
         ty: Some(array),
         span: Span::default(),
-        kind: HirExpressionKind::Verte {
+        kind: HirExpressionKind::Ascribe {
             source: Box::new(HirExpression {
                 id: HirId(2),
                 ty: Some(array),
@@ -638,7 +638,7 @@ fn file_interface_default_remaps_embedded_targets_and_text_slots() {
     let imported = snapshot
         .import(&mut target_types, &mut target_interner, &Resolver::new())
         .expect("import default");
-    let HirExpressionKind::Verte { source, target, .. } = imported.kind else {
+    let HirExpressionKind::Ascribe { source, target, .. } = imported.kind else {
         panic!("expected aggregate ascription");
     };
     assert_ne!(target, collision);

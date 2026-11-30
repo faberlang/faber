@@ -267,7 +267,7 @@ struct AdfirmaVisitor<'a, 'b> {
 
 impl HirVisitor for AdfirmaVisitor<'_, '_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if let HirExpressionKind::Adfirma(cond, _) = &expr.kind {
+        if let HirExpressionKind::Assert(cond, _) = &expr.kind {
             self.collector.ingest_assertion(cond);
         }
         walk_expr(self, expr);

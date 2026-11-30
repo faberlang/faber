@@ -3,7 +3,7 @@
 
 use super::branch_tails;
 use crate::{
-    HirBlock, HirCasuArm, HirExpression, HirExpressionKind, HirId, HirLiteral, HirPattern,
+    HirBlock, HirExpression, HirExpressionKind, HirId, HirLiteral, HirMatchArm, HirPattern,
 };
 use radix_lexer::Span;
 
@@ -32,7 +32,7 @@ fn block(tail: Option<HirExpression>) -> HirBlock {
 fn if_expression(id: u32, then_tail: u32, else_tail: Option<u32>) -> HirExpression {
     expr(
         id,
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             cond: Box::new(lit(900)),
             then_block: block(Some(lit(then_tail))),
             then_catch: None,
@@ -68,14 +68,14 @@ fn if_expression_without_else_yields_only_the_then_tail() {
 
 #[test]
 fn match_expression_yields_every_arm_body() {
-    let arm = |id: u32| HirCasuArm {
+    let arm = |id: u32| HirMatchArm {
         patterns: vec![HirPattern::Wildcard],
         body: lit(id),
         span: Span::default(),
     };
     let discerne = expr(
         1,
-        HirExpressionKind::Discerne {
+        HirExpressionKind::Match {
             scrutinees: vec![lit(900)],
             arms: vec![arm(2), arm(3), arm(4)],
             exhaustive: true,

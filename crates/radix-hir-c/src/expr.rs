@@ -42,7 +42,7 @@ use crate::leaf_routes;
 use crate::ty::{Elem, Inner, IntWidth, TensorElem, Ty, classify, int_width_of_bits, returns};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{
-    DefId, HirBinOp, HirConversioTarget, HirExpression, HirExpressionKind, HirLiteral,
+    DefId, HirBinOp, HirConversionTarget, HirExpression, HirExpressionKind, HirLiteral,
     HirStoreKind, HirStoreSite, HirUnOp,
 };
 use radix_types::BitsWidth;
@@ -371,17 +371,17 @@ impl Emitter<'_> {
                 self.binary(expr.id, *op, left, right, expr.ty)
             }
             HirExpressionKind::Unary(op, operand) => self.unary(*op, operand, expr.ty),
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 source,
-                target: HirConversioTarget::Type(slot),
+                target: HirConversionTarget::Type(slot),
                 implicit: Some(site),
                 route: None,
                 recovery: None,
                 ..
             } => self.implicit_store(source, *slot, site),
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 source,
-                target: HirConversioTarget::Type(target),
+                target: HirConversionTarget::Type(target),
                 params,
                 recovery,
                 route: None,
@@ -398,10 +398,10 @@ impl Emitter<'_> {
                     };
                 self.conversion(source, target, params, recovery.as_deref())
             }
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 source,
-                target: HirConversioTarget::Type(target),
-                route: Some(radix_hir::HirConversioRoute::Function { failable, .. }),
+                target: HirConversionTarget::Type(target),
+                route: Some(radix_hir::HirConversionRoute::Function { failable, .. }),
                 recovery,
                 ..
             } => {
@@ -411,11 +411,11 @@ impl Emitter<'_> {
                     Err(not_yet("registered conversion function"))
                 }
             }
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 source,
-                target: HirConversioTarget::Type(_),
+                target: HirConversionTarget::Type(_),
                 recovery,
-                route: Some(radix_hir::HirConversioRoute::Ordo { row, members }),
+                route: Some(radix_hir::HirConversionRoute::Enum { row, members }),
                 implicit: None,
                 ..
             } => self.ordo_conversion(source, *row, members, recovery.as_deref()),
@@ -424,7 +424,7 @@ impl Emitter<'_> {
             // that value; a statement form assigns it, handled in `stmt`. When
             // the place is an already-declared local (a nested `a ↤ (b ↤ x)`),
             // the store happens here and the expression yields the stored value.
-            HirExpressionKind::ConversioAssign {
+            HirExpressionKind::ConversionAssign {
                 target,
                 source,
                 recovery,
@@ -497,7 +497,7 @@ impl Emitter<'_> {
         expr: &HirExpression,
         literal: &HirLiteral,
     ) -> Result<Operand, CodegenError> {
-        if let HirLiteral::JsonValor(value) = literal
+        if let HirLiteral::JsonValue(value) = literal
             && let Some(Ty::Valor) = expr
                 .ty
                 .map(|ty| classify(self.type_view(), ty))
@@ -513,7 +513,7 @@ impl Emitter<'_> {
         }
         // `{ "k": v }` ascribed to a map is a JSON object: build the
         // map, not a dynamic value.
-        if let HirLiteral::JsonValor(value) = literal
+        if let HirLiteral::JsonValue(value) = literal
             && let Some(Ty::Map(k, v)) = expr
                 .ty
                 .map(|ty| classify(self.type_view(), ty))
@@ -617,14 +617,14 @@ impl Emitter<'_> {
     /// Statement control flow and error handling belong to `stmt.rs`.
     fn compound_expression(&mut self, expr: &HirExpression) -> Result<Operand, CodegenError> {
         match &expr.kind {
-            HirExpressionKind::Scriptum(template, args) => self.template(*template, args),
-            HirExpressionKind::Si {
+            HirExpressionKind::FormatCall(template, args) => self.template(*template, args),
+            HirExpressionKind::If {
                 cond,
                 then_block,
                 then_catch: None,
                 else_block: Some(else_block),
             } => self.conditional(expr, cond, then_block, else_block),
-            HirExpressionKind::Vacua => {
+            HirExpressionKind::Empty => {
                 match expr
                     .ty
                     .map(|ty| classify(self.type_view(), ty))
@@ -719,7 +719,7 @@ impl Emitter<'_> {
                     .map(|ty| classify(self.type_view(), ty))
                     .transpose()?
                 {
-                    if matches!(&index.kind, HirExpressionKind::Intervallum { .. }) {
+                    if matches!(&index.kind, HirExpressionKind::Range { .. }) {
                         let Some(Ty::Vector(result_element, result_width)) = expr
                             .ty
                             .map(|ty| classify(self.type_view(), ty))
@@ -812,7 +812,7 @@ impl Emitter<'_> {
                 }
                 self.construct(*def_id, &given, None)
             }
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 target,
                 entries: Some(entries),
                 ..
@@ -823,7 +823,7 @@ impl Emitter<'_> {
                 _ => Err(not_yet("object literal that is not a genus")),
             },
             // `value ∷ T`: the value, checked against the type it is given.
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 source,
                 target,
                 entries: None,
@@ -860,17 +860,17 @@ impl Emitter<'_> {
                     self.generic_call(callee, type_args, args)
                 }
             }
-            HirExpressionKind::Clausura(params, ret, _err, body) => {
+            HirExpressionKind::Closure(params, ret, _err, body) => {
                 self.closure(expr, params, *ret, body)
             }
             HirExpressionKind::CallDefault { body, default, .. } => {
                 self.call_default(body, default, expr)
             }
-            HirExpressionKind::Ad { route, opener } => self.ad_route(*route, opener.as_deref()),
+            HirExpressionKind::Route { route, opener } => self.ad_route(*route, opener.as_deref()),
             // A stored range value (`0 ‥ 6` as a value, not a loop header).
             // An implied head carries its ascending origin into the stored
             // carrier so a later stored walk never descends.
-            HirExpressionKind::Intervallum {
+            HirExpressionKind::Range {
                 start,
                 end,
                 step,
@@ -921,7 +921,7 @@ impl Emitter<'_> {
         // by its length; the ascription makes it growable.
         let literal = matches!(
             source.kind,
-            HirExpressionKind::Array(_) | HirExpressionKind::Vacua
+            HirExpressionKind::Array(_) | HirExpressionKind::Empty
         );
         let widen = literal && matches!(class, Ty::List(_)) && !self.is_fixed_list_type(target);
         let before = self.unbounded_literals;
@@ -1957,7 +1957,7 @@ impl Emitter<'_> {
         }
         matches!(
             &body.statements[0].kind,
-            radix_hir::HirStatementKind::Redde(Some(value))
+            radix_hir::HirStatementKind::Return(Some(value))
                 if matches!(
                     &value.kind,
                     HirExpressionKind::Path(returned_def_id) if *returned_def_id == parameter.def_id
@@ -3299,8 +3299,8 @@ impl Emitter<'_> {
             // `|de ad be ef|`: a byte-buffer literal. The front end already
             // validated the hex payload, so the bytes decode here and are
             // stored faithfully as a fresh byte list.
-            HirLiteral::Octeti(symbol) => self.bytes_literal(*symbol),
-            HirLiteral::JsonValor(_) => Err(not_yet("json literal")),
+            HirLiteral::Bytes(symbol) => self.bytes_literal(*symbol),
+            HirLiteral::JsonValue(_) => Err(not_yet("json literal")),
             HirLiteral::Regex(pattern, flags) => self.regex_literal(*pattern, *flags),
             // `null` against the `none` type: the only value, carried as a
             // dummy 0 that prints as the locale's none word.
@@ -3903,7 +3903,7 @@ impl Emitter<'_> {
         value: &HirExpression,
         range: &HirExpression,
     ) -> Result<Operand, CodegenError> {
-        let HirExpressionKind::Intervallum {
+        let HirExpressionKind::Range {
             start,
             end,
             step,
@@ -4788,10 +4788,10 @@ impl Emitter<'_> {
         else {
             return Err(not_yet("reduction outside the C range-sum subset"));
         };
-        let range_led = matches!(source.kind, HirExpressionKind::Intervallum { .. })
+        let range_led = matches!(source.kind, HirExpressionKind::Range { .. })
             || lockstep
                 .iter()
-                .any(|extra| matches!(extra.source.kind, HirExpressionKind::Intervallum { .. }));
+                .any(|extra| matches!(extra.source.kind, HirExpressionKind::Range { .. }));
         if !matches!(
             op,
             radix_hir::HirReductionOp::Sum
@@ -4817,7 +4817,7 @@ impl Emitter<'_> {
             Some(body) => Some(match (body.statements.as_slice(), body.expr.as_deref()) {
                 ([], Some(term)) => term,
                 ([statement], None) => match &statement.kind {
-                    radix_hir::HirStatementKind::Redde(Some(term)) => term,
+                    radix_hir::HirStatementKind::Return(Some(term)) => term,
                     _ => return Err(not_yet("range-sum term outside a single return")),
                 },
                 _ => return Err(not_yet("range-sum term outside a single return")),
@@ -5591,7 +5591,7 @@ pub(crate) fn construct_name(kind: &HirExpressionKind) -> &'static str {
     match kind {
         HirExpressionKind::Path(_) => "path",
         HirExpressionKind::Literal(_) => "literal",
-        HirExpressionKind::Vacua => "empty collection (vacua)",
+        HirExpressionKind::Empty => "empty collection (vacua)",
         HirExpressionKind::Binary(..) => "binary expression",
         HirExpressionKind::Unary(..) => "unary expression",
         HirExpressionKind::Call(..) => "call",
@@ -5602,45 +5602,45 @@ pub(crate) fn construct_name(kind: &HirExpressionKind) -> &'static str {
         HirExpressionKind::OptionalChain(..) => "optional chaining",
         HirExpressionKind::NonNull(..) => "non-null assertion",
         HirExpressionKind::Block(_) => "block expression",
-        HirExpressionKind::Si { .. } => "conditional",
-        HirExpressionKind::Discerne { .. } => "discerne or switch",
+        HirExpressionKind::If { .. } => "conditional",
+        HirExpressionKind::Match { .. } => "discerne or switch",
         HirExpressionKind::Loop(_) => "loop",
-        HirExpressionKind::Dum(..) => "while loop",
-        HirExpressionKind::Itera { .. } => "iteration loop",
-        HirExpressionKind::IteraLockstep { .. } => "lockstep iteration loop",
-        HirExpressionKind::IteraCampi { .. } => "concrete field walk iteration loop",
-        HirExpressionKind::IteraRange { .. } => "range-product iteration loop",
+        HirExpressionKind::While(..) => "while loop",
+        HirExpressionKind::For { .. } => "iteration loop",
+        HirExpressionKind::ForLockstep { .. } => "lockstep iteration loop",
+        HirExpressionKind::ForFields { .. } => "concrete field walk iteration loop",
+        HirExpressionKind::ForRange { .. } => "range-product iteration loop",
         HirExpressionKind::Reduction { .. } => "reduction",
         HirExpressionKind::CarriedReduction { .. } => "carried_reduce",
         HirExpressionKind::CarriedReduce { .. } => "carried_reduce",
         HirExpressionKind::Scan { .. } => "scan",
         HirExpressionKind::Sort { .. } => "sort expression",
-        HirExpressionKind::Intervallum { .. } => "range value",
+        HirExpressionKind::Range { .. } => "range value",
         HirExpressionKind::Assign(..) => "assignment",
-        HirExpressionKind::ConversioAssign { .. } => "conversion assignment",
+        HirExpressionKind::ConversionAssign { .. } => "conversion assignment",
         HirExpressionKind::Array(_) => "list literal",
         HirExpressionKind::Struct(..) => "genus literal",
         HirExpressionKind::Tuple(..) => "tuple",
-        HirExpressionKind::Scribe(..) => "print as a value",
-        HirExpressionKind::Scriptum(..) => "formatted text",
+        HirExpressionKind::Output(..) => "print as a value",
+        HirExpressionKind::FormatCall(..) => "formatted text",
         HirExpressionKind::ReadLine(_) => "input read",
-        HirExpressionKind::Praefixum(_) => "compile-time evaluation",
-        HirExpressionKind::Insere(_) => "file embed",
-        HirExpressionKind::Adfirma(..) => "assertion",
+        HirExpressionKind::Comptime(_) => "compile-time evaluation",
+        HirExpressionKind::Embed(_) => "file embed",
+        HirExpressionKind::Assert(..) => "assertion",
         HirExpressionKind::Panic(_) => "panic",
         HirExpressionKind::Throw(_) => "error channel throw",
         HirExpressionKind::Handled { .. } => "error channel handler",
         HirExpressionKind::Trap(_) => "error channel capture",
         HirExpressionKind::CallDefault { .. } => "error channel call default",
-        HirExpressionKind::Clausura(..) => "closure",
-        HirExpressionKind::Cede(_)
+        HirExpressionKind::Closure(..) => "closure",
+        HirExpressionKind::LegacySuspend(_)
         | HirExpressionKind::ReturnAwait(_)
         | HirExpressionKind::Await(_) => "await",
         HirExpressionKind::Yield(_) => "yield",
-        HirExpressionKind::Verte { .. } => "type ascription",
-        HirExpressionKind::Conversio { .. } => "value conversion",
+        HirExpressionKind::Ascribe { .. } => "type ascription",
+        HirExpressionKind::Conversion { .. } => "value conversion",
         HirExpressionKind::Widen { .. } => "integer widening",
-        HirExpressionKind::Ad { .. } => "stream route",
+        HirExpressionKind::Route { .. } => "stream route",
         HirExpressionKind::Ref(..) | HirExpressionKind::Deref(_) => "reference",
         HirExpressionKind::TypeCheck { .. } => "type test",
         HirExpressionKind::CopyInto { .. } => "copy-into statement",

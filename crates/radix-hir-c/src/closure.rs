@@ -139,7 +139,7 @@ struct CapturedLocals<'a> {
 impl HirVisitor for CapturedLocals<'_> {
     /// Collect one closure's captures, then keep walking so nested closures are seen too.
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if let HirExpressionKind::Clausura(params, _, _, body) = &expr.kind {
+        if let HirExpressionKind::Closure(params, _, _, body) = &expr.kind {
             let mut free = FreeVars::default();
             for param in params {
                 free.declared.insert(param.def_id);
@@ -422,10 +422,10 @@ impl Emitter<'_> {
             };
             let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Genus(_));
             match param.mode {
-                HirParamMode::Owned | HirParamMode::Ex => {}
-                HirParamMode::De if shared || pointee.is_some() || class == Ty::Text => {}
-                HirParamMode::In if shared || pointee.is_some() => {}
-                HirParamMode::De | HirParamMode::In | HirParamMode::Axis => {
+                HirParamMode::Owned | HirParamMode::From => {}
+                HirParamMode::Ref if shared || pointee.is_some() || class == Ty::Text => {}
+                HirParamMode::Mut if shared || pointee.is_some() => {}
+                HirParamMode::Ref | HirParamMode::Mut | HirParamMode::Axis => {
                     return Err(not_yet(
                         "parameter access marker on a scalar, own, or axis closure parameter",
                     ));
@@ -655,7 +655,7 @@ impl Emitter<'_> {
             let ends_in_return = block
                 .statements
                 .last()
-                .is_some_and(|statement| matches!(statement.kind, HirStatementKind::Redde(_)));
+                .is_some_and(|statement| matches!(statement.kind, HirStatementKind::Return(_)));
             if ret.is_some() && !ends_in_return {
                 self.support.need(crate::helpers::Helper::Trap);
                 out.push_str(&format!(

@@ -557,26 +557,27 @@ impl radix_hir::visit::HirVisitor for Ar2Facts {
         match &expr.kind {
             radix_hir::HirExpressionKind::Handled { body, .. } => {
                 self.handled += 1;
-                if block_contains_kind(body, |k| matches!(k, radix_hir::HirExpressionKind::Dum(..)))
-                {
+                if block_contains_kind(body, |k| {
+                    matches!(k, radix_hir::HirExpressionKind::While(..))
+                }) {
                     self.handled_wrapping_dum += 1;
                 }
                 if block_contains_kind(body, |k| {
-                    matches!(k, radix_hir::HirExpressionKind::Itera { .. })
+                    matches!(k, radix_hir::HirExpressionKind::For { .. })
                 }) {
                     self.handled_wrapping_itera += 1;
                 }
                 if !block_contains_kind(body, |k| {
                     matches!(
                         k,
-                        radix_hir::HirExpressionKind::Dum(..)
-                            | radix_hir::HirExpressionKind::Itera { .. }
+                        radix_hir::HirExpressionKind::While(..)
+                            | radix_hir::HirExpressionKind::For { .. }
                     )
                 }) {
                     self.handled_wrapping_block += 1;
                 }
             }
-            radix_hir::HirExpressionKind::Si { then_catch, .. } if then_catch.is_some() => {
+            radix_hir::HirExpressionKind::If { then_catch, .. } if then_catch.is_some() => {
                 self.si_then_catch += 1;
             }
             _ => {}
@@ -620,13 +621,13 @@ fn ar2_dum_and_itera_variants_carry_no_catch_field() {
     // per-iteration handler cannot be represented on the loop node itself.
     // This match fails to compile if either variant gains (or drops) a field.
     let _ = |kind: &radix_hir::HirExpressionKind| match kind {
-        radix_hir::HirExpressionKind::Dum(cond, block) => {
+        radix_hir::HirExpressionKind::While(cond, block) => {
             // Carrier-shape pin: the field really is Box<HirExpression>.
             #[allow(clippy::borrowed_box)]
             let _: &Box<radix_hir::HirExpression> = cond;
             let _: &radix_hir::HirBlock = block;
         }
-        radix_hir::HirExpressionKind::Itera {
+        radix_hir::HirExpressionKind::For {
             mode,
             coordinates: bindings,
             filum: None,
@@ -637,7 +638,7 @@ fn ar2_dum_and_itera_variants_carry_no_catch_field() {
             body,
             mutable: false,
         } => {
-            let _: &radix_hir::HirIteraMode = mode;
+            let _: &radix_hir::HirForMode = mode;
             let _: &Vec<(radix_hir::DefId, radix_lexer::Symbol)> = bindings;
             let _: &radix_hir::DefId = index_def;
             let _: &radix_lexer::Symbol = index_name;
@@ -1188,7 +1189,7 @@ fn first_source_bound_classifier_declines_a_non_literal_extent() {
     let unbounded = types.tensor_with_shape(element, parameter);
     let source = |ty| HirExpression {
         id: HirId(0),
-        kind: HirExpressionKind::Vacua,
+        kind: HirExpressionKind::Empty,
         ty: Some(ty),
         span: radix_lexer::Span::new(0, 1),
     };

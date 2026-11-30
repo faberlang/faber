@@ -91,7 +91,7 @@ fn folded_local_prunes_implied_range_from_live_hir_and_loads_in_fhir() {
     struct ImpliedRanges(usize);
     impl radix_hir::visit::HirVisitor for ImpliedRanges {
         fn visit_expr(&mut self, expr: &HirExpression) {
-            if matches!(&expr.kind, HirExpressionKind::Intervallum { implied_start: true, .. }) {
+            if matches!(&expr.kind, HirExpressionKind::Range { implied_start: true, .. }) {
                 self.0 += 1;
             }
             radix_hir::visit::walk_expr(self, expr);
@@ -202,7 +202,7 @@ fn faber_reemission_keeps_the_authored_local_body() {
     .expect("analysis");
     let inits = local_inits(&unit);
     let (_, init) = inits.iter().find(|(name, _)| name == "n").expect("local n");
-    assert!(matches!(init.kind, HirExpressionKind::Praefixum(_)));
+    assert!(matches!(init.kind, HirExpressionKind::Comptime(_)));
 }
 
 #[test]

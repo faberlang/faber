@@ -59,7 +59,7 @@ pub fn collect_ad_routes(hir: &HirModule, interner: &Interner, routes: &mut Vec<
     }
     impl HirVisitor for Collector<'_> {
         fn visit_expr(&mut self, expr: &HirExpression) {
-            if let HirExpressionKind::Ad { route, .. } = &expr.kind {
+            if let HirExpressionKind::Route { route, .. } = &expr.kind {
                 routes_push(self.routes, self.interner.resolve(*route));
             }
             walk_expr(self, expr);

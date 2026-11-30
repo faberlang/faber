@@ -1,6 +1,6 @@
 use super::derive_failable_defs;
 use crate::{
-    DefId, HirBlock, HirCape, HirExpression, HirExpressionKind, HirFunction, HirId, HirItem,
+    DefId, HirBlock, HirCatch, HirExpression, HirExpressionKind, HirFunction, HirId, HirItem,
     HirItemKind, HirLiteral, HirMethod, HirModule, HirReceiver, HirStatement, HirStatementKind,
 };
 use radix_lexer::{Interner, Span};
@@ -67,7 +67,7 @@ fn arm_attached_cape_contains_then_throw() {
     let span = Span::new(0, 0);
     let si = HirExpression {
         id: HirId(2),
-        kind: HirExpressionKind::Si {
+        kind: HirExpressionKind::If {
             cond: Box::new(HirExpression {
                 id: HirId(1),
                 kind: HirExpressionKind::Literal(HirLiteral::Bool(true)),
@@ -83,7 +83,7 @@ fn arm_attached_cape_contains_then_throw() {
                 None,
                 span,
             ),
-            then_catch: Some(Box::new(HirCape {
+            then_catch: Some(Box::new(HirCatch {
                 binding_def_id: DefId(3),
                 binding_name: interner.intern("err"),
                 binding_ty: None,

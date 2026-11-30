@@ -221,7 +221,7 @@ impl HirVisitor for LiveTuusCursorEscapeChecker<'_> {
             HirStatementKind::Expr(expr) => {
                 self.with_context(EscapeContext::Stmt, |checker| checker.visit_expr(expr));
             }
-            HirStatementKind::Redde(expr) => {
+            HirStatementKind::Return(expr) => {
                 if let Some(value) = expr {
                     self.with_context(EscapeContext::Return, |checker| checker.visit_expr(value));
                 }
@@ -274,7 +274,7 @@ impl HirVisitor for LiveTuusCursorEscapeChecker<'_> {
             // `↤` stores through the target place like ordinary assignment: a
             // live-cursor destination is a reassignment, and a live-cursor or
             // `tuus.cursor()` source copied into a non-path place is an escape.
-            HirExpressionKind::ConversioAssign {
+            HirExpressionKind::ConversionAssign {
                 target,
                 source,
                 recovery,
@@ -316,7 +316,7 @@ impl HirVisitor for LiveTuusCursorEscapeChecker<'_> {
                     });
                 }
             }
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 binding: def_id,
                 binding_name: name,
                 iter,
@@ -330,7 +330,7 @@ impl HirVisitor for LiveTuusCursorEscapeChecker<'_> {
                 });
                 self.visit_block(block);
             }
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 source, recovery, ..
             } => {
                 self.with_context(EscapeContext::Conversio, |checker| {
@@ -347,7 +347,7 @@ impl HirVisitor for LiveTuusCursorEscapeChecker<'_> {
                     });
                 }
             }
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 source, entries, ..
             } => {
                 self.visit_expr(source);
@@ -376,7 +376,7 @@ impl HirVisitor for LiveTuusCursorEscapeChecker<'_> {
                     });
                 }
             }
-            HirExpressionKind::Scribe(_, elements) | HirExpressionKind::Scriptum(_, elements) => {
+            HirExpressionKind::Output(_, elements) | HirExpressionKind::FormatCall(_, elements) => {
                 let child_context = match self.current_context() {
                     EscapeContext::Stmt => EscapeContext::Stmt,
                     _ => EscapeContext::Value,

@@ -28,9 +28,9 @@ impl FunctionBuilder<'_> {
         // Keep `in` mutable and `MutRef`: scalar borrow frames must not treat it as an owned value.
         let (mir_mode, mutable) = match mode {
             HirParamMode::Owned | HirParamMode::Axis => (MirParamMode::Owned, false),
-            HirParamMode::De => (MirParamMode::Ref, false),
-            HirParamMode::In => (MirParamMode::MutRef, true),
-            HirParamMode::Ex => (MirParamMode::Move, false),
+            HirParamMode::Ref => (MirParamMode::Ref, false),
+            HirParamMode::Mut => (MirParamMode::MutRef, true),
+            HirParamMode::From => (MirParamMode::Move, false),
         };
         self.storage
             .params

@@ -93,7 +93,7 @@ incipit { tacet }
         .statements
         .iter()
         .filter_map(|statement| match &statement.kind {
-            radix_hir::HirStatementKind::Redde(Some(expression)) => Some(expression),
+            radix_hir::HirStatementKind::Return(Some(expression)) => Some(expression),
             _ => None,
         });
     let mut saw_comparison = false;

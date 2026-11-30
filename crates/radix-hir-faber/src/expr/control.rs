@@ -9,8 +9,8 @@ use crate::surface::KeywordSurface;
 use radix_codegen_shared::{CodeWriter, CodegenError};
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::{
-    HirBlock, HirCape, HirCasuArm, HirExpression, HirExpressionKind, HirId, HirOwnerRef, HirParam,
-    HirScribeKind, HirTypeSite, HirTypeSlot,
+    HirBlock, HirCatch, HirExpression, HirExpressionKind, HirId, HirMatchArm, HirOutputKind,
+    HirOwnerRef, HirParam, HirTypeSite, HirTypeSlot,
 };
 use radix_lexer::{Symbol, TokenKind};
 use radix_types::{Type, TypeId};
@@ -21,7 +21,7 @@ pub(super) struct SiSpec<'a> {
     pub(super) expr_id: HirId,
     pub(super) cond: &'a HirExpression,
     pub(super) then_block: &'a HirBlock,
-    pub(super) then_catch: Option<&'a HirCape>,
+    pub(super) then_catch: Option<&'a HirCatch>,
     pub(super) else_block: Option<&'a HirBlock>,
 }
 
@@ -139,7 +139,7 @@ impl crate::FaberCodegen<'_> {
         &self,
         expr_id: HirId,
         scrutinees: &[HirExpression],
-        arms: &[HirCasuArm],
+        arms: &[HirMatchArm],
         exhaustive: bool,
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
@@ -184,7 +184,7 @@ impl crate::FaberCodegen<'_> {
     pub(super) fn write_handled_expr<S: KeywordSurface>(
         &self,
         body: &HirBlock,
-        catch: &HirCape,
+        catch: &HirCatch,
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
@@ -214,7 +214,7 @@ impl crate::FaberCodegen<'_> {
         loop_block: &HirBlock,
         body_stmts: &[radix_hir::HirStatement],
         cond: &HirExpression,
-        catch: &HirCape,
+        catch: &HirCatch,
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
@@ -245,7 +245,7 @@ impl crate::FaberCodegen<'_> {
     fn write_handled_fac_block<S: KeywordSurface>(
         &self,
         body: &HirBlock,
-        catch: &HirCape,
+        catch: &HirCatch,
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
@@ -276,7 +276,7 @@ impl crate::FaberCodegen<'_> {
     /// Emit the separator, optional continuation trivia, and `cape binding { ... }` clause.
     fn write_cape_clause<S: KeywordSurface>(
         &self,
-        catch: &HirCape,
+        catch: &HirCatch,
         newline_before_cape: bool,
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
@@ -313,14 +313,14 @@ impl crate::FaberCodegen<'_> {
     /// Whether the rendered form accepts an attached handler without a `fac` wrapper.
     fn accepts_attached_cape(&self, expr: &HirExpression) -> bool {
         match &expr.kind {
-            HirExpressionKind::Discerne { .. } => self
+            HirExpressionKind::Match { .. } => self
                 .presentation
                 .expr_surface
                 .has_flag(expr.id, ExprWitnessFlags::ELIGE_EXPR),
-            HirExpressionKind::Dum(..)
-            | HirExpressionKind::Itera { .. }
-            | HirExpressionKind::IteraRange { .. }
-            | HirExpressionKind::IteraLockstep { .. } => true,
+            HirExpressionKind::While(..)
+            | HirExpressionKind::For { .. }
+            | HirExpressionKind::ForRange { .. }
+            | HirExpressionKind::ForLockstep { .. } => true,
             _ => false,
         }
     }
@@ -441,16 +441,16 @@ impl crate::FaberCodegen<'_> {
     /// Emit an output statement expression (`nota`/`vide`/`mone`).
     pub(super) fn write_output_expr<S: KeywordSurface>(
         &self,
-        kind: HirScribeKind,
+        kind: HirOutputKind,
         args: &[HirExpression],
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
         writer.write(match kind {
-            HirScribeKind::Vide => env.surface.contextual_keyword(radix_lexer::KeywordId::Vide),
-            HirScribeKind::Mone => env.surface.contextual_keyword(radix_lexer::KeywordId::Mone),
+            HirOutputKind::Debug => env.surface.contextual_keyword(radix_lexer::KeywordId::Vide),
+            HirOutputKind::Warn => env.surface.contextual_keyword(radix_lexer::KeywordId::Mone),
             // `scribe` is an alias of `nota`; both canonicalize to nota.
-            HirScribeKind::Nota | HirScribeKind::Scribe => {
+            HirOutputKind::Print | HirOutputKind::Write => {
                 env.surface.contextual_keyword(radix_lexer::KeywordId::Nota)
             }
         });

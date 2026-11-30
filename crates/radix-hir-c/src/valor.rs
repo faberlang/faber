@@ -135,7 +135,7 @@ impl Emitter<'_> {
         use HirLiteral as L;
         self.support.need(Helper::Valor);
         let text = match literal {
-            L::JsonValor(value) => return self.valor_json_literal(value),
+            L::JsonValue(value) => return self.valor_json_literal(value),
             L::Int(value) => {
                 let Ok(value) = i64::try_from(*value) else {
                     // ruling: integers are capped at 64 bits (ruling 17)
@@ -173,7 +173,7 @@ impl Emitter<'_> {
             L::Nil => "faber_valor_nihil(faber_a)".to_owned(),
             // ruling: integers are capped at 64 bits (ruling 17)
             L::BigInt(_) => return Err(impossible("integer literal beyond u64")),
-            L::Octeti(_) => return Err(not_yet("byte buffer literal as valor")),
+            L::Bytes(_) => return Err(not_yet("byte buffer literal as valor")),
             L::Regex(..) => return Err(not_yet("regex literal as valor")),
         };
         Ok(Operand::new(text, Value::Valor).with_effect(true))

@@ -41,7 +41,7 @@ pub fn reject_unbounded_range_loop(hir: &HirModule, target: Target) -> Result<()
             if self.found {
                 return;
             }
-            if matches!(&expr.kind, HirExpressionKind::Itera { iter, .. } if radix_hir::is_unbounded_intervallum(iter))
+            if matches!(&expr.kind, HirExpressionKind::For { iter, .. } if radix_hir::is_unbounded_intervallum(iter))
             {
                 self.found = true;
                 return;

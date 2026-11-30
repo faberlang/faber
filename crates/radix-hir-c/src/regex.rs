@@ -66,7 +66,7 @@ impl Emitter<'_> {
             return Err(not_yet("regex method operand class"));
         }
         let closure = operation == MirCollectionOp::RegexReplace
-            && matches!(args[1].expr.kind, HirExpressionKind::Clausura(..));
+            && matches!(args[1].expr.kind, HirExpressionKind::Closure(..));
         if operation == MirCollectionOp::RegexReplace {
             if closure {
                 if !matches!(operands[2].value, Value::Func(_)) {

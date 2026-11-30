@@ -76,18 +76,18 @@ impl HirVisitor for DecisionPointCounter {
         match &expr.kind {
             // Conditional: +1 each; an attached error-channel catch (`then_catch`)
             // is its own decision point on the same node.
-            HirExpressionKind::Si { then_catch, .. } => {
+            HirExpressionKind::If { then_catch, .. } => {
                 self.0 += 1 + u32::from(then_catch.is_some());
             }
             // Match/value dispatch (+1 per match, never per arm), loops, scans,
             // short-circuit/coalesce operators, and error-handling forms: +1 each.
-            HirExpressionKind::Discerne { .. }
+            HirExpressionKind::Match { .. }
             | HirExpressionKind::Loop(_)
-            | HirExpressionKind::Dum(..)
-            | HirExpressionKind::Itera { .. }
-            | HirExpressionKind::IteraLockstep { .. }
-            | HirExpressionKind::IteraCampi { .. }
-            | HirExpressionKind::IteraRange { .. }
+            | HirExpressionKind::While(..)
+            | HirExpressionKind::For { .. }
+            | HirExpressionKind::ForLockstep { .. }
+            | HirExpressionKind::ForFields { .. }
+            | HirExpressionKind::ForRange { .. }
             | HirExpressionKind::Handled { .. }
             | HirExpressionKind::Trap(_)
             | HirExpressionKind::CallDefault { .. }
@@ -101,8 +101,8 @@ impl HirVisitor for DecisionPointCounter {
                 self.0 += u32::from(body.is_some()) + u32::from(identity.is_some());
             }
             // Conversion recovery tails: +1 only when the `⊥` fallback is present.
-            HirExpressionKind::ConversioAssign { recovery, .. }
-            | HirExpressionKind::Conversio { recovery, .. } => {
+            HirExpressionKind::ConversionAssign { recovery, .. }
+            | HirExpressionKind::Conversion { recovery, .. } => {
                 self.0 += u32::from(recovery.is_some());
             }
             _ => {}
@@ -114,7 +114,7 @@ impl HirVisitor for DecisionPointCounter {
         // Guard clauses: +1 per `custodi` clause. The score saturates rather than
         // panics: it is a lint metric, and any count past u32 is already far over
         // every threshold.
-        if let HirStatementKind::Custodi(custodi) = &stmt.kind {
+        if let HirStatementKind::Guard(custodi) = &stmt.kind {
             let clauses = u32::try_from(custodi.clauses.len()).unwrap_or(u32::MAX);
             self.0 = self.0.saturating_add(clauses);
         }

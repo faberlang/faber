@@ -232,7 +232,7 @@ impl HirVisitor for CaptureCollector {
             // Only the target is classified; the assigned value stays an
             // ordinary read.
             HirExpressionKind::Assign(target, _)
-            | HirExpressionKind::ConversioAssign { target, .. } => {
+            | HirExpressionKind::ConversionAssign { target, .. } => {
                 self.note_rebind(target);
             }
             // A `mut` argument is a store to its place: the callee's copy-out
@@ -253,7 +253,7 @@ impl HirVisitor for CaptureCollector {
             // The depth counter must bracket exactly the parameters and
             // body, so the closure is walked here and the default walk is
             // skipped by returning below.
-            HirExpressionKind::Clausura(params, _, _, body) => {
+            HirExpressionKind::Closure(params, _, _, body) => {
                 self.visit_closure(params, body);
                 return;
             }

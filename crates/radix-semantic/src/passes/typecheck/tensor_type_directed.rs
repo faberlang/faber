@@ -133,7 +133,7 @@ impl TypeChecker<'_> {
         // Recognize that internal shape despite removal of the receiver catalog
         // row. The pre-typed receiver also admits canonical `crea` from the empty
         // literal rewrite without reopening ordinary authored receiver calls.
-        let is_construct = matches!(receiver.kind, HirExpressionKind::Vacua)
+        let is_construct = matches!(receiver.kind, HirExpressionKind::Empty)
             && (method_name == crea_surface
                 || (method_name == radix_intrinsics::IntrinsicId::Create.canonical_key()
                     && receiver.ty.is_some()))

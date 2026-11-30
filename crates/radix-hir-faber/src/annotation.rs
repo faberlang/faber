@@ -301,7 +301,7 @@ impl super::FaberCodegen<'_> {
             }
             HirAnnotationValue::Int(n) => writer.write(&n.to_string()),
             HirAnnotationValue::Float(n) => writer.write(&self.format_float_literal(*n)),
-            HirAnnotationValue::Nihil => {
+            HirAnnotationValue::Nil => {
                 writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Nulla))
             }
             HirAnnotationValue::Type(ty) => {

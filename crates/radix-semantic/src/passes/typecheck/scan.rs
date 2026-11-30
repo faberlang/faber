@@ -461,8 +461,8 @@ fn scan_key_is_stored_boundary(key: &HirExpression) -> bool {
             | HirExpressionKind::Index(..)
             | HirExpressionKind::Call(..)
             | HirExpressionKind::MethodCall(..)
-            | HirExpressionKind::Verte { .. }
-            | HirExpressionKind::Conversio { .. }
+            | HirExpressionKind::Ascribe { .. }
+            | HirExpressionKind::Conversion { .. }
             | HirExpressionKind::Widen { .. }
     )
 }

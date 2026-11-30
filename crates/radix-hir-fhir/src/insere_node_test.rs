@@ -1,4 +1,4 @@
-//! `HirExpressionKind::Insere` on the FHIR wire (schema 25, st1 U4).
+//! `HirExpressionKind::Embed` on the FHIR wire (schema 25, st1 U4).
 //!
 //! The embed folds to a literal right after typecheck, so a successful
 //! analysis never serializes one; the variant is still a legal HIR shape and
@@ -16,7 +16,7 @@ fn insere_artifact(path: Symbol) -> crate::artifact::HirArtifact {
         Vec::new(),
         Some(Box::new(HirExpression {
             id: HirId(1),
-            kind: HirExpressionKind::Insere(path),
+            kind: HirExpressionKind::Embed(path),
             ty: None,
             span: Span::default(),
         })),
@@ -39,7 +39,7 @@ fn insere_node_round_trips_with_its_path() {
     let body = function.body.as_ref().expect("function body");
     let tail = body.expr.as_ref().expect("tail expression");
     assert!(
-        matches!(tail.kind, HirExpressionKind::Insere(Symbol(0))),
+        matches!(tail.kind, HirExpressionKind::Embed(Symbol(0))),
         "{:?}",
         tail.kind
     );

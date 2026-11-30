@@ -30,8 +30,8 @@ use crate::{Emitter, Local};
 use radix_codegen_shared::CodegenError;
 use radix_codegen_shared::names::prefixed_binding_name;
 use radix_hir::{
-    HirBlock, HirCape, HirCustodi, HirExpression, HirExpressionKind, HirIteraMode, HirLocal,
-    HirScribeKind, HirStatement, HirStatementKind,
+    HirBlock, HirCatch, HirExpression, HirExpressionKind, HirForMode, HirGuard, HirLocal,
+    HirOutputKind, HirStatement, HirStatementKind,
 };
 use radix_lexer::Symbol;
 use radix_types::{BitsWidth, Primitive, Type};
@@ -123,18 +123,18 @@ impl Emitter<'_> {
         match &statement.kind {
             HirStatementKind::Local(local) => self.local(out, local),
             HirStatementKind::Expr(expr) => self.expr_statement(out, expr),
-            HirStatementKind::Redde(value) => self.redde(out, value.as_ref()),
-            HirStatementKind::ReddeFilum(_) => Err(not_yet("return_thread_lowering_pending")),
+            HirStatementKind::Return(value) => self.redde(out, value.as_ref()),
+            HirStatementKind::ReturnThread(_) => Err(not_yet("return_thread_lowering_pending")),
             HirStatementKind::ReduceNext(_)
             | HirStatementKind::ReduceStop
-            | HirStatementKind::Siste => {
+            | HirStatementKind::UnsupportedReduceStop => {
                 Err(radix_codegen_shared::carried_reduce_target_unsupported_named("HirC"))
             }
-            HirStatementKind::Rumpe => self.loop_jump(out, "break;"),
-            HirStatementKind::Perge => self.loop_jump(out, "continue;"),
-            HirStatementKind::Tacet => Ok(()),
+            HirStatementKind::Break => self.loop_jump(out, "break;"),
+            HirStatementKind::Continue => self.loop_jump(out, "continue;"),
+            HirStatementKind::Pass => Ok(()),
             HirStatementKind::IncDec(inc_dec) => self.inc_dec(out, inc_dec),
-            HirStatementKind::Custodi(custodi) => self.custodi(out, custodi),
+            HirStatementKind::Guard(custodi) => self.custodi(out, custodi),
         }
     }
 
@@ -559,11 +559,11 @@ impl Emitter<'_> {
         }
         match &expr.kind {
             HirExpressionKind::Yield(value) => self.yield_statement(out, value),
-            HirExpressionKind::Scribe(kind, args) => self.print(out, *kind, args),
+            HirExpressionKind::Output(kind, args) => self.print(out, *kind, args),
             HirExpressionKind::Throw(value) => self.throw(out, value),
             HirExpressionKind::Call(..)
             | HirExpressionKind::MethodCall(..)
-            | HirExpressionKind::Conversio { .. } => {
+            | HirExpressionKind::Conversion { .. } => {
                 let value = self.expr(expr)?;
                 let line = if value.value == Value::Void {
                     format!("{};", value.text)
@@ -574,13 +574,13 @@ impl Emitter<'_> {
                 Ok(())
             }
             HirExpressionKind::Assign(place, value) => self.assign(out, place, value),
-            HirExpressionKind::ConversioAssign {
+            HirExpressionKind::ConversionAssign {
                 target,
                 source,
                 recovery,
                 params,
             } => self.conversion_statement(out, target, source, params, recovery.as_deref()),
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 cond,
                 then_block,
                 then_catch,
@@ -592,9 +592,9 @@ impl Emitter<'_> {
                 then_catch.as_deref(),
                 else_block.as_ref(),
             ),
-            HirExpressionKind::Dum(cond, body) => self.dum(out, cond, body),
-            HirExpressionKind::Itera {
-                mode: HirIteraMode::De,
+            HirExpressionKind::While(cond, body) => self.dum(out, cond, body),
+            HirExpressionKind::For {
+                mode: HirForMode::Ref,
                 filum: _,
                 binding,
                 binding_name,
@@ -603,8 +603,8 @@ impl Emitter<'_> {
                 mutable,
                 ..
             } => self.itera_de(out, (*binding, *binding_name), iter, body, *mutable),
-            HirExpressionKind::Itera {
-                mode: HirIteraMode::Ex,
+            HirExpressionKind::For {
+                mode: HirForMode::From,
                 coordinates,
                 // Kernel launch lowering is handled by the kernel/grid route; a stand-alone
                 // host lane loop first gets the shared conservative admission query.
@@ -628,8 +628,8 @@ impl Emitter<'_> {
                     *mutable,
                 )
             }
-            HirExpressionKind::Itera {
-                mode: HirIteraMode::Ab,
+            HirExpressionKind::For {
+                mode: HirForMode::Range,
                 coordinates,
                 filum: _,
                 binding,
@@ -641,7 +641,7 @@ impl Emitter<'_> {
             } if coordinates.is_empty() => {
                 self.range_loop(out, (*binding, *binding_name), iter, body, *mutable)
             }
-            HirExpressionKind::IteraRange {
+            HirExpressionKind::ForRange {
                 ranges,
                 bindings,
                 body,
@@ -650,14 +650,14 @@ impl Emitter<'_> {
                 let ranges: Vec<&HirExpression> = ranges.iter().collect();
                 self.range_product(out, &ranges, bindings, body, *mutable)
             }
-            HirExpressionKind::IteraLockstep {
+            HirExpressionKind::ForLockstep {
                 sources,
                 coordinates,
                 bindings,
                 body,
                 mutable,
             } => self.lockstep(out, sources, coordinates, bindings, body, *mutable),
-            HirExpressionKind::Discerne {
+            HirExpressionKind::Match {
                 scrutinees, arms, ..
             } => self.switch(out, scrutinees, arms),
             HirExpressionKind::Block(block) => self.plain_block(out, block),
@@ -674,7 +674,7 @@ impl Emitter<'_> {
                 self.line(out, &format!("faber_abort_dynamic({});", message.text));
                 Ok(())
             }
-            HirExpressionKind::Adfirma(cond, message) => {
+            HirExpressionKind::Assert(cond, message) => {
                 self.assertion(out, cond, message.as_deref())
             }
             other => Err(not_yet(construct_name(other))),
@@ -860,7 +860,7 @@ impl Emitter<'_> {
         &mut self,
         out: &mut String,
         body: &HirBlock,
-        catch: &HirCape,
+        catch: &HirCatch,
     ) -> Result<(), CodegenError> {
         let channel = format!("faber_c{}", self.temps);
         self.temps += 1;
@@ -903,7 +903,7 @@ impl Emitter<'_> {
     fn catch_binding(
         &mut self,
         out: &mut String,
-        catch: &HirCape,
+        catch: &HirCatch,
         channel: &str,
     ) -> Result<(), CodegenError> {
         let Some(ty) = catch.binding_ty else {
@@ -984,7 +984,7 @@ impl Emitter<'_> {
         let test = block.statements.split_last().and_then(|(last, rest)| {
             let HirStatementKind::Expr(HirExpression {
                 kind:
-                    HirExpressionKind::Si {
+                    HirExpressionKind::If {
                         cond,
                         then_block,
                         then_catch: None,
@@ -1002,7 +1002,7 @@ impl Emitter<'_> {
                 && matches!(
                     then_block.statements.as_slice(),
                     [HirStatement {
-                        kind: HirStatementKind::Rumpe,
+                        kind: HirStatementKind::Break,
                         ..
                     }]
                 );
@@ -2060,7 +2060,7 @@ impl Emitter<'_> {
         // the two walks.
         let mut range_led = false;
         for source in sources {
-            if matches!(source.kind, HirExpressionKind::Intervallum { .. })
+            if matches!(source.kind, HirExpressionKind::Range { .. })
                 || source
                     .ty
                     .map(|ty| classify(self.type_view(), ty))
@@ -2199,7 +2199,7 @@ impl Emitter<'_> {
     /// Each condition must be truth-valued; any early exit is emitted by its clause
     /// body, not synthesized here. Empty clauses emit nothing. This routine does not
     /// enforce that a guard precedes ordinary statements or that a clause exits.
-    fn custodi(&mut self, out: &mut String, custodi: &HirCustodi) -> Result<(), CodegenError> {
+    fn custodi(&mut self, out: &mut String, custodi: &HirGuard) -> Result<(), CodegenError> {
         for clause in &custodi.clauses {
             let test = self.condition(&clause.cond)?;
             self.line(out, &format!("if {test} {{"));
@@ -2218,7 +2218,7 @@ impl Emitter<'_> {
         out: &mut String,
         cond: &HirExpression,
         then_block: &HirBlock,
-        then_catch: Option<&HirCape>,
+        then_catch: Option<&HirCatch>,
         else_block: Option<&HirBlock>,
     ) -> Result<(), CodegenError> {
         let test = self.condition(cond)?;
@@ -2233,7 +2233,7 @@ impl Emitter<'_> {
                     true,
                     Some(HirExpression {
                         kind:
-                            HirExpressionKind::Si {
+                            HirExpressionKind::If {
                                 cond,
                                 then_block,
                                 then_catch,
@@ -2267,7 +2267,7 @@ impl Emitter<'_> {
         &mut self,
         out: &mut String,
         body: &HirBlock,
-        catch: Option<&HirCape>,
+        catch: Option<&HirCatch>,
     ) -> Result<(), CodegenError> {
         match catch {
             Some(catch) => self.handled(out, body, catch),
@@ -2391,7 +2391,7 @@ impl Emitter<'_> {
     fn print(
         &mut self,
         out: &mut String,
-        kind: HirScribeKind,
+        kind: HirOutputKind,
         args: &[HirExpression],
     ) -> Result<(), CodegenError> {
         if self.print_joins(args) {
@@ -2453,7 +2453,7 @@ impl Emitter<'_> {
     fn print_line(
         &mut self,
         out: &mut String,
-        kind: HirScribeKind,
+        kind: HirOutputKind,
         args: &[HirExpression],
     ) -> Result<(), CodegenError> {
         if args.iter().any(|arg| {
@@ -2602,8 +2602,8 @@ impl Emitter<'_> {
         // `debug` and `warn` write their line to standard error; `print` and
         // `write` to standard output.
         let call = match kind {
-            HirScribeKind::Vide | HirScribeKind::Mone => "fprintf(stderr, ",
-            HirScribeKind::Nota | HirScribeKind::Scribe => "printf(",
+            HirOutputKind::Debug | HirOutputKind::Warn => "fprintf(stderr, ",
+            HirOutputKind::Print | HirOutputKind::Write => "printf(",
         };
         let mut line = format!("{call}\"{}\\n\"", specs.join(" "));
         for value in values {

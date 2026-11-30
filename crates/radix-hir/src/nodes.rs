@@ -74,7 +74,7 @@ where
 /// This carrier is not an expression variant: it does not admit syntax or
 /// permit execution before lowering and typechecking support are in place.
 #[derive(Debug, Clone)]
-pub struct HirShapedConversio {
+pub struct HirShapedConversion {
     /// Aggregate operand.
     pub source: Box<HirExpression>,
     /// Scalar target element type, not an interval.
@@ -91,7 +91,7 @@ pub struct HirShapedConversio {
 ///
 /// This carrier is not an expression variant and cannot reach a backend.
 #[derive(Debug, Clone)]
-pub struct HirShapedConversioAssign {
+pub struct HirShapedConversionAssign {
     /// Destination place.
     pub target: Box<HirExpression>,
     /// Aggregate source.
@@ -367,11 +367,16 @@ impl HirAnnotation {
     /// family `ad` with one `route` string field.
     #[must_use]
     pub fn ad_route(&self, interner: &radix_lexer::Interner) -> Option<Symbol> {
-        if interner.resolve(self.family) != "ad" {
+        if radix_syntax::AnnotationFamily::from_symbol(self.family, interner)
+            != Some(radix_syntax::AnnotationFamily::Route)
+        {
             return None;
         }
         self.fields.iter().find_map(|field| match field.value {
-            HirAnnotationValue::String(route) if interner.resolve(field.name) == "route" => {
+            HirAnnotationValue::String(route)
+                if radix_syntax::AnnotationFieldKey::from_symbol(field.name, interner)
+                    == Some(radix_syntax::AnnotationFieldKey::Route) =>
+            {
                 Some(route)
             }
             _ => None,
@@ -386,13 +391,18 @@ impl HirAnnotation {
     /// field holding its Latin keyword identity.
     #[must_use]
     pub fn kernel_tier(&self, interner: &radix_lexer::Interner) -> radix_syntax::KernelTier {
-        if interner.resolve(self.family) != "nucleum" {
+        if radix_syntax::AnnotationFamily::from_symbol(self.family, interner)
+            != Some(radix_syntax::AnnotationFamily::Kernel)
+        {
             return radix_syntax::KernelTier::Default;
         }
         self.fields
             .iter()
             .find_map(|field| match field.value {
-                HirAnnotationValue::Symbol(identity) if interner.resolve(field.name) == "tier" => {
+                HirAnnotationValue::Symbol(identity)
+                    if radix_syntax::AnnotationFieldKey::from_symbol(field.name, interner)
+                        == Some(radix_syntax::AnnotationFieldKey::Tier) =>
+                {
                     radix_syntax::KernelTier::from_identity(interner.resolve(identity))
                 }
                 _ => None,
@@ -459,7 +469,7 @@ pub enum HirAnnotationValue {
     /// Floating constant from a validated annotation contract payload.
     Float(f64),
     /// Explicit `nihil` for optional contract fields.
-    Nihil,
+    Nil,
 }
 
 /// Function signature and optional lowered body.
@@ -566,13 +576,13 @@ pub struct HirTestBodyBoundary {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HirTestHookKind {
     /// Synchronous setup hook.
-    Praepara,
+    Setup,
     /// Asynchronous setup hook.
-    Praeparabit,
+    SetupAsync,
     /// Synchronous teardown hook.
-    Postpara,
+    Teardown,
     /// Asynchronous teardown hook.
-    Postparabit,
+    TeardownAsync,
 }
 
 /// Suite-scoped authored hook retained alongside semantic hook expansion.
@@ -598,34 +608,34 @@ pub struct HirTestHook {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HirTestModifier {
     /// Expected-failure marker; the proba runner owns its strict-xfail policy.
-    Erratur,
+    ExpectedFailure,
 
     /// Skip marker with the source reason/label.
-    Omitte(Symbol),
+    Skip(Symbol),
 
     /// Async/future marker with source payload.
-    Futurum(Symbol),
+    Future(Symbol),
 
     /// Run only this test.
-    Solum,
+    Only,
 
     /// Arbitrary tag used by test selection.
     Tag(Symbol),
 
     /// Timeout or duration-like modifier, stored as the parsed numeric value.
-    Temporis(i64),
+    Timeout(i64),
 
     /// Measurement/benchmark marker.
-    Metior,
+    Measure,
 
     /// Repeat-count modifier.
-    Repete(i64),
+    Repeat(i64),
 
     /// Allowed flake/failure tolerance marker.
-    Fragilis(i64),
+    Flaky(i64),
 
     /// Suite-scoped only marker.
-    SolumIn(Symbol),
+    OnlyIn(Symbol),
 }
 
 /// Generic parameter introduced by an item or callable signature.
@@ -681,7 +691,7 @@ pub enum HirTypeParamConstraint {
 
     /// Contract bounds written `T implet C<…> ∩ D<…>`: a type argument must
     /// implement every listed contract.
-    Implet(Vec<ContractRef>),
+    Implements(Vec<ContractRef>),
 
     /// Float parameters written `fractus F`: a type argument must be a float type.
     Float,
@@ -713,7 +723,7 @@ impl HirTypeParamConstraint {
             Self::Bits => Some(radix_syntax::NumericParamKind::Bits),
             Self::Word => Some(radix_syntax::NumericParamKind::Word),
             Self::Page => Some(radix_syntax::NumericParamKind::Page),
-            Self::Any | Self::OneOf(_) | Self::Implet(_) => None,
+            Self::Any | Self::OneOf(_) | Self::Implements(_) => None,
         }
     }
 }
@@ -745,7 +755,7 @@ impl HirTypeParam {
                 HirTypeParamConstraint::OneOf(allowed) => {
                     TypeParamConstraint::OneOf(allowed.clone())
                 }
-                HirTypeParamConstraint::Implet(bounds) => {
+                HirTypeParamConstraint::Implements(bounds) => {
                     TypeParamConstraint::Implements(bounds.clone())
                 }
                 HirTypeParamConstraint::Float => TypeParamConstraint::Float,
@@ -819,13 +829,13 @@ pub enum HirParamMode {
     Owned,
 
     /// `de`: shared reference parameter.
-    De,
+    Ref,
 
     /// `in`: mutable reference parameter.
-    In,
+    Mut,
 
     /// `ex`: explicit move parameter.
-    Ex,
+    From,
 
     /// `axis`: an owned number that names an axis. Passed by value like
     /// `Owned`; the marker word is signature presentation, not a type.
@@ -1056,7 +1066,7 @@ pub struct HirInterfaceMethod {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HirAvailability {
     /// Declaration exists in the source interface, but is not implemented yet.
-    Nondum {
+    NotYet {
         /// Target token such as `rs`, when the gate is target-specific.
         target: Option<Symbol>,
 
@@ -1218,37 +1228,37 @@ pub struct HirImportItem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HirBreakableKind {
     /// `fac { }` try body (not the `cape` handler).
-    Fac,
+    Do,
     /// `fac omnia { }` try body: the legacy spelling, with the same breakable
     /// semantics as `FacBatch`; the marker stays in HIR for re-emission and
     /// enables deferred delivery of recoverable kernel errors to the owning
     /// handler.
-    FacOmnia,
+    DoAll,
     /// `fac gregatim { }` (en `do batch`) try body: same delivery semantics as
     /// `FacOmnia`, while preserving the authored modifier for re-emission.
-    FacBatch,
+    DoBatch,
     /// Marker on the synthesized loop block of `fac omnia { } … dum cond`. It
     /// is **not** a breakable scope ([`HirBreakableKind::is_scope`] is false):
     /// host loop control remains ordinary `fac … dum`, while the marker keeps
     /// its authored form and per-iteration delivery information for the runner.
-    FacOmniaLoop,
+    DoAllLoop,
     /// Marker on the synthesized loop block of `fac gregatim { } … dum cond`.
-    /// Like [`HirBreakableKind::FacOmniaLoop`] it is not a breakable scope and
+    /// Like [`HirBreakableKind::DoAllLoop`] it is not a breakable scope and
     /// preserves per-iteration delivery with the batch spelling.
-    FacBatchLoop,
+    DoBatchLoop,
     /// `fac machina { }` (en `do device`) try body: a checked device-resident
     /// region. It is a breakable scope like `Fac` and lowers exactly as
     /// `FacOmnia` in V0.
-    FacMachina,
+    DoDevice,
     /// Marker on the synthesized loop block of `fac machina { } … dum cond`;
-    /// like [`HirBreakableKind::FacOmniaLoop`] it is not a breakable scope.
-    FacMachinaLoop,
+    /// like [`HirBreakableKind::DoAllLoop`] it is not a breakable scope.
+    DoDeviceLoop,
     /// `fac idonea` (en `do eligible`): active-execution permission for proved
     /// device variants, with regular `fac` fault delivery.
-    FacIdonea,
+    DoEligible,
     /// Body-only eligibility marker on a synthesized `fac … dum` loop.
     /// The trailing condition uses surrounding permission; this is not a scope.
-    FacIdoneaLoop,
+    DoEligibleLoop,
 }
 
 impl HirBreakableKind {
@@ -1258,7 +1268,7 @@ impl HirBreakableKind {
     pub fn is_scope(self) -> bool {
         !matches!(
             self,
-            Self::FacOmniaLoop | Self::FacBatchLoop | Self::FacMachinaLoop | Self::FacIdoneaLoop
+            Self::DoAllLoop | Self::DoBatchLoop | Self::DoDeviceLoop | Self::DoEligibleLoop
         )
     }
 
@@ -1267,11 +1277,11 @@ impl HirBreakableKind {
     #[must_use]
     pub const fn fac_modifier_id(self) -> Option<radix_lexer::KeywordId> {
         match self {
-            Self::Fac => None,
-            Self::FacOmnia | Self::FacOmniaLoop => Some(radix_lexer::KeywordId::Omnia),
-            Self::FacBatch | Self::FacBatchLoop => Some(radix_lexer::KeywordId::Gregatim),
-            Self::FacMachina | Self::FacMachinaLoop => Some(radix_lexer::KeywordId::Machina),
-            Self::FacIdonea | Self::FacIdoneaLoop => Some(radix_lexer::KeywordId::Idonea),
+            Self::Do => None,
+            Self::DoAll | Self::DoAllLoop => Some(radix_lexer::KeywordId::Omnia),
+            Self::DoBatch | Self::DoBatchLoop => Some(radix_lexer::KeywordId::Gregatim),
+            Self::DoDevice | Self::DoDeviceLoop => Some(radix_lexer::KeywordId::Machina),
+            Self::DoEligible | Self::DoEligibleLoop => Some(radix_lexer::KeywordId::Idonea),
         }
     }
 
@@ -1293,25 +1303,25 @@ impl HirBreakableKind {
     pub fn defers_faults(self) -> bool {
         matches!(
             self,
-            Self::FacOmnia
-                | Self::FacOmniaLoop
-                | Self::FacBatch
-                | Self::FacBatchLoop
-                | Self::FacMachina
-                | Self::FacMachinaLoop
+            Self::DoAll
+                | Self::DoAllLoop
+                | Self::DoBatch
+                | Self::DoBatchLoop
+                | Self::DoDevice
+                | Self::DoDeviceLoop
         )
     }
 
     /// Whether the block is a device region (`fac machina`).
     #[must_use]
     pub fn is_device_region(self) -> bool {
-        matches!(self, Self::FacMachina | Self::FacMachinaLoop)
+        matches!(self, Self::DoDevice | Self::DoDeviceLoop)
     }
 
     /// Whether this marks active eligibility permission (never fault deferral).
     #[must_use]
     pub fn is_eligibility_region(self) -> bool {
-        matches!(self, Self::FacIdonea | Self::FacIdoneaLoop)
+        matches!(self, Self::DoEligible | Self::DoEligibleLoop)
     }
 
     /// Whether the kind is one of the synthesized loop-block markers.
@@ -1378,7 +1388,7 @@ impl HirBlock {
         let HirStatementKind::Expr(expr) = &test.kind else {
             return None;
         };
-        let HirExpressionKind::Si {
+        let HirExpressionKind::If {
             cond,
             then_block,
             then_catch: None,
@@ -1397,7 +1407,7 @@ impl HirBlock {
             return None;
         };
         if then_block.expr.is_some()
-            || !matches!(then_block.statements.as_slice(), [only] if matches!(only.kind, HirStatementKind::Rumpe))
+            || !matches!(then_block.statements.as_slice(), [only] if matches!(only.kind, HirStatementKind::Break))
         {
             return None;
         }
@@ -1428,10 +1438,10 @@ pub enum HirStatementKind {
     Expr(HirExpression),
 
     /// Function return with optional value.
-    Redde(Option<HirExpression>),
+    Return(Option<HirExpression>),
 
     /// End the current lane iteration, without returning from the function.
-    ReddeFilum(Option<HirExpression>),
+    ReturnThread(Option<HirExpression>),
 
     /// Advance the innermost carried reduction with the next state value (`return v`).
     ReduceNext(HirExpression),
@@ -1439,36 +1449,36 @@ pub enum HirStatementKind {
     /// End the innermost carried reduction and yield its incoming state (`stop`).
     ReduceStop,
 
-    /// Stop the innermost carried reduction, preserving its incoming carry value.
-    Siste,
+    /// Legacy source-shape stop carrier; consumers reject it rather than lowering `ReduceStop`.
+    UnsupportedReduceStop,
 
     /// Loop break.
-    Rumpe,
+    Break,
 
     /// Loop continue.
-    Perge,
+    Continue,
 
     /// Explicit no-op.
-    Tacet,
+    Pass,
 
     /// Postfix increment/decrement statement (`place ↑` / `place ↓`).
     IncDec(HirIncDec),
 
     /// Source-ordered guard section (`custodi { si ... }`).
-    Custodi(HirCustodi),
+    Guard(HirGuard),
 }
 
 /// Guard section made of sequential early-exit clauses.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct HirCustodi {
+pub struct HirGuard {
     /// Guard clauses in authored order; downstream control flow decides how a
     /// taken guard exits the section.
-    pub clauses: Vec<HirCustodiClause>,
+    pub clauses: Vec<HirGuardClause>,
 }
 
 /// One `si` clause inside a `custodi` section.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct HirCustodiClause {
+pub struct HirGuardClause {
     /// Guard condition.
     pub cond: HirExpression,
 
@@ -1774,9 +1784,9 @@ impl HirLocal {
         };
         Some(HirExpression {
             id: HirId(u32::MAX - 1),
-            kind: HirExpressionKind::Conversio {
+            kind: HirExpressionKind::Conversion {
                 source: Box::new(awaited_expr),
-                target: HirConversioTarget::Type(slot),
+                target: HirConversionTarget::Type(slot),
                 params: Vec::new(),
                 recovery: None,
                 route: None,
@@ -1919,7 +1929,7 @@ pub enum HirArgMarker {
 /// as a normal definition so visitors and typecheck see the handler scope
 /// without special-case name resolution.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct HirCape {
+pub struct HirCatch {
     /// Definition introduced for the caught value.
     pub binding_def_id: DefId,
 
@@ -1965,7 +1975,7 @@ pub enum HirExpressionKind {
     Literal(HirLiteral),
 
     /// Contextual empty value: `vacua`.
-    Vacua,
+    Empty,
 
     /// Binary operator application; operands keep source order.
     Binary(HirBinOp, Box<HirExpression>, Box<HirExpression>),
@@ -2029,7 +2039,7 @@ pub enum HirExpressionKind {
     Block(HirBlock),
 
     /// Conditional expression or statement form.
-    Si {
+    If {
         /// Branch condition.
         cond: Box<HirExpression>,
 
@@ -2037,7 +2047,7 @@ pub enum HirExpressionKind {
         then_block: HirBlock,
 
         /// `cape` handler attached directly to the then arm, when authored.
-        then_catch: Option<Box<HirCape>>,
+        then_catch: Option<Box<HirCatch>>,
 
         /// `secus` body, when authored.
         else_block: Option<HirBlock>,
@@ -2049,13 +2059,13 @@ pub enum HirExpressionKind {
     /// exhaustiveness pass forbids catchall arms and requires a single enum
     /// scrutinee so every variant is named explicitly. `elige` always sets
     /// this to `false` (value dispatch has no variant set to enumerate).
-    Discerne {
+    Match {
         /// Subject expressions in source order; an arm's patterns match
         /// positions against this sequence.
         scrutinees: Vec<HirExpression>,
 
         /// Arms in source order.
-        arms: Vec<HirCasuArm>,
+        arms: Vec<HirMatchArm>,
 
         /// Source `omnia` marker (see the variant documentation above).
         exhaustive: bool,
@@ -2065,12 +2075,12 @@ pub enum HirExpressionKind {
     Loop(HirBlock),
 
     /// While loop (`dum cond { … }`): condition, then body.
-    Dum(Box<HirExpression>, HirBlock),
+    While(Box<HirExpression>, HirBlock),
 
     /// Iteration loop with coordinate and element bindings introduced by the loop head.
-    Itera {
+    For {
         /// Iteration source mode.
-        mode: HirIteraMode,
+        mode: HirForMode,
         /// Coordinate bindings from the optional `apud` clause.
         coordinates: Vec<(DefId, Symbol)>,
         /// Authored `thread lane` directive (`filum_clause`), carried as data,
@@ -2103,12 +2113,12 @@ pub enum HirExpressionKind {
 
     /// Lockstep `itera ex` walk over N >= 2 aligned collections.
     ///
-    /// N == 1 lowers through [`HirExpressionKind::Itera`] unchanged; this node
+    /// N == 1 lowers through [`HirExpressionKind::For`] unchanged; this node
     /// exists only for same-clause source and binder series. Typecheck requires
     /// exact equal-length evidence (or repeated use of one immutable binding),
     /// and MIR retains a defensive admission guard. The walk never truncates to
     /// the minimum length.
-    IteraLockstep {
+    ForLockstep {
         /// Aligned source expressions, one per binder.
         sources: Vec<HirExpression>,
         /// Coordinate binding from the optional shared `apud [i]` clause
@@ -2136,7 +2146,7 @@ pub enum HirExpressionKind {
     /// emitted body; zero-field walks retain the authored body. Which step runs
     /// first is decided by the producer for determinism only: no field order is
     /// promised, so a program may not depend on it.
-    IteraCampi {
+    ForFields {
         /// Subject expression whose record or genus fields are walked.
         source: Box<HirExpression>,
         /// `apud` binder receiving each field's spelling as text.
@@ -2156,14 +2166,14 @@ pub enum HirExpressionKind {
 
     /// Cartesian `itera ab` range-product walk over N >= 2 declared domains.
     ///
-    /// N == 1 lowers through [`HirExpressionKind::Itera`] unchanged. The
+    /// N == 1 lowers through [`HirExpressionKind::For`] unchanged. The
     /// ranges and binders keep source order: the first range is the
     /// outermost walk, later ranges nest inward (leftmost-outermost). Range
     /// expressions are lowered outside the binder scope, so an extent may
     /// not shadow a binder name (typecheck declines it). Unlike
-    /// [`HirExpressionKind::IteraLockstep`] this is a product, never a zip:
+    /// [`HirExpressionKind::ForLockstep`] this is a product, never a zip:
     /// no equal-length law applies and no `apud` clause is carried.
-    IteraRange {
+    ForRange {
         /// Range expressions, one per binder, in source order.
         ranges: Vec<HirExpression>,
         /// Bindings visible in the body, one per range, in source order.
@@ -2175,7 +2185,7 @@ pub enum HirExpressionKind {
     },
 
     /// Range (`intervallum`).
-    Intervallum {
+    Range {
         /// Inclusive lower endpoint.
         start: Box<HirExpression>,
 
@@ -2226,7 +2236,7 @@ pub enum HirExpressionKind {
     /// [`HirExpressionKind::Assign`]); typecheck resolves the destination type
     /// from the left place through the ordinary lvalue rules and records it on
     /// this node's `ty`.
-    ConversioAssign {
+    ConversionAssign {
         /// Destination place; typecheck resolves its type through the ordinary
         /// lvalue rules.
         target: Box<HirExpression>,
@@ -2237,7 +2247,7 @@ pub enum HirExpressionKind {
         /// Optional `⊥ fallback`, legal only on this form.
         recovery: Option<Box<HirExpression>>,
         /// `via HINT` of `a ↤ x via HINT ⊥ d`: the same hint symbols a
-        /// `↦ T via HINT` [`HirExpressionKind::Conversio`] carries in `params`
+        /// `↦ T via HINT` [`HirExpressionKind::Conversion`] carries in `params`
         /// (empty when no `via` is written).
         #[serde(default)]
         params: Vec<Symbol>,
@@ -2259,11 +2269,11 @@ pub enum HirExpressionKind {
     Tuple(Vec<HirExpression>, Option<Vec<TypeId>>),
 
     /// Diagnostic output expression: channel and arguments in source order.
-    Scribe(HirScribeKind, Vec<HirExpression>),
+    Output(HirOutputKind, Vec<HirExpression>),
 
     /// String interpolation (`scriptum`): the template with its `§` holes and
     /// the interpolated expressions in hole order.
-    Scriptum(Symbol, Vec<HirExpression>),
+    FormatCall(Symbol, Vec<HirExpression>),
 
     /// Read from the active input stream: `false` is the whole-input read
     /// (`lege`, en `read`), `true` the line-oriented read (`lineam`,
@@ -2272,17 +2282,17 @@ pub enum HirExpressionKind {
     ReadLine(bool),
 
     /// Compile-time evaluation marker (`praefixum`).
-    Praefixum(Box<HirExpression>),
+    Comptime(Box<HirExpression>),
 
     /// Build-time file embed (`insere "path"`) carrying the authored
     /// path. Legal only inside a compile-time initializer; its type comes
     /// from the slot it fills (`textus` or `octeti`). The post-typecheck
     /// `insere_fold` pass replaces it with the file's literal, so no backend
     /// ever sees this node.
-    Insere(Symbol),
+    Embed(Symbol),
 
     /// Assertion: condition plus optional message expression.
-    Adfirma(Box<HirExpression>, Option<Box<HirExpression>>),
+    Assert(Box<HirExpression>, Option<Box<HirExpression>>),
 
     /// Unrecoverable panic expression.
     Panic(Box<HirExpression>),
@@ -2296,7 +2306,7 @@ pub enum HirExpressionKind {
         body: HirBlock,
 
         /// The `cape` handler.
-        catch: Box<HirCape>,
+        catch: Box<HirCatch>,
     },
 
     /// Capture boundary (`capta { ... }`): reifies the error channel into a
@@ -2326,7 +2336,7 @@ pub enum HirExpressionKind {
 
     /// Closure: parameters, optional declared return type, optional declared
     /// `⇥` error type, and the body expression.
-    Clausura(
+    Closure(
         Vec<HirParam>,
         Option<TypeId>,
         Option<TypeId>,
@@ -2336,7 +2346,7 @@ pub enum HirExpressionKind {
     /// Legacy serialized/imported context-dependent `cede` carrier. New source
     /// lowers `cede value` as `Yield`, while awaited operations use `ReturnAwait`,
     /// `Await`, or await locals.
-    Cede(Box<HirExpression>),
+    LegacySuspend(Box<HirExpression>),
 
     /// Return-await (la `reddet`): await a promise and return its resolved value
     /// (fiet only).
@@ -2352,7 +2362,7 @@ pub enum HirExpressionKind {
     ///
     /// Typed constructors and object literals may still lower through this
     /// internal carrier so backends can reuse target-shaped aggregate logic.
-    Verte {
+    Ascribe {
         /// The ascribed expression.
         source: Box<HirExpression>,
 
@@ -2368,12 +2378,12 @@ pub enum HirExpressionKind {
     ///
     /// Unlike Verte (compile-time cast), this performs actual parsing/conversion
     /// and supports inline recovery values via `⊥`.
-    Conversio {
+    Conversion {
         /// The converted value.
         source: Box<HirExpression>,
 
-        /// What the value is converted to (see [`HirConversioTarget`]).
-        target: HirConversioTarget,
+        /// What the value is converted to (see [`HirConversionTarget`]).
+        target: HirConversionTarget,
 
         /// Codegen hint parameters (e.g., `i32`, `hex` in `↦ i32 via hex`).
         /// Stored as raw symbols because these are target-specific hints, not Faber types.
@@ -2387,7 +2397,7 @@ pub enum HirExpressionKind {
         /// function. `None` means the backend's own scalar/structural
         /// conversion rules decide the lowering.
         #[serde(deserialize_with = "required_option")]
-        route: Option<HirConversioRoute>,
+        route: Option<HirConversionRoute>,
 
         /// `Some` marks an **implicit store node** inserted by typecheck where
         /// an integer value lands in a narrower slot.
@@ -2420,7 +2430,7 @@ pub enum HirExpressionKind {
     },
 
     /// Expression-form stream `ad` (blockless, evaluates to `sermo`).
-    Ad {
+    Route {
         /// Authored route literal payload; constructing this node opens no
         /// request.
         route: Symbol,
@@ -2865,20 +2875,20 @@ impl HirReductionOp {
 
 /// Diagnostic output channel selected by source syntax.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum HirScribeKind {
+pub enum HirOutputKind {
     /// Informational output (`nota`).
-    Nota,
+    Print,
 
     /// Diagnostic/debug output (`vide`); backends that split streams route it
     /// to the error stream.
-    Vide,
+    Debug,
 
     /// Warning output (`mone`); routed to the error stream likewise.
-    Mone,
+    Warn,
 
     /// Ordinary output (`scribe`); an alias of `nota` that canonicalizes to
     /// `nota` on re-emission.
-    Scribe,
+    Write,
 }
 
 /// Array literal element, including spread syntax.
@@ -2961,20 +2971,20 @@ pub enum HirNonNullKind {
 
 /// Iteration source mode lowered from `itera` syntax.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum HirIteraMode {
+pub enum HirForMode {
     /// Iterate values from a collection.
-    Ex,
+    From,
 
     /// Iterate entries/keys from an object-like source.
-    De,
+    Ref,
 
     /// Iterate numeric ranges from an `ab` loop source.
-    Ab,
+    Range,
 }
 
 /// Target of a runtime `↦` conversion after lowering.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum HirConversioTarget {
+pub enum HirConversionTarget {
     /// Declared destination type (`↦ numerus`, `↦ lista<T>`, …).
     Type(TypeId),
 }
@@ -3047,15 +3057,15 @@ impl HirStoreSite {
 /// Carried on the expression so every backend lowers the same decision; the
 /// Faber re-emitter ignores it and keeps the authored `↦`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum HirConversioRoute {
+pub enum HirConversionRoute {
     /// Built-in `ordo` row. `members` lists every member in declaration
     /// order with its resolved discriminant.
-    Ordo {
+    Enum {
         /// Which direction the row converts.
-        row: HirOrdoRow,
+        row: HirEnumConversionRow,
 
         /// Every `ordo` member, in declaration order.
-        members: Vec<HirOrdoRouteMember>,
+        members: Vec<HirEnumConversionMember>,
     },
 
     /// Registered `@ conversio` function for the direct (source,
@@ -3065,8 +3075,8 @@ pub enum HirConversioRoute {
     Function { def_id: DefId, failable: bool },
 }
 
-impl HirConversioRoute {
-    /// The call a [`HirConversioRoute::Function`] route stands for:
+impl HirConversionRoute {
+    /// The call a [`HirConversionRoute::Function`] route stands for:
     /// `function(source)`, carrying the conversion expression's identity and
     /// result type. Backends emit it through their ordinary call path.
     #[must_use]
@@ -3103,19 +3113,19 @@ impl HirConversioRoute {
 
 /// Direction of a built-in `ordo` conversion row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum HirOrdoRow {
+pub enum HirEnumConversionRow {
     /// `Ordo ↦ numerus`: the member's discriminant. Infallible.
-    ToNumerus,
+    ToInt,
     /// `numerus ↦ Ordo`: the first member whose discriminant equals the
     /// value. Failable when no member matches.
-    FromNumerus,
+    FromInt,
     /// `Ordo ↦ textus`: the member name. Infallible.
-    ToTextus,
+    ToString,
 }
 
 /// One `ordo` member as a conversion row sees it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HirOrdoRouteMember {
+pub struct HirEnumConversionMember {
     /// Definition identity of the enum variant.
     pub variant: DefId,
 
@@ -3170,7 +3180,7 @@ pub fn unbounded_range_direction(end: &HirExpression) -> Option<HirUnboundedRang
 pub fn is_unbounded_intervallum(expr: &HirExpression) -> bool {
     matches!(
         &expr.kind,
-        HirExpressionKind::Intervallum { end, .. } if unbounded_range_direction(end).is_some()
+        HirExpressionKind::Range { end, .. } if unbounded_range_direction(end).is_some()
     )
 }
 
@@ -3222,11 +3232,11 @@ pub enum HirLiteral {
 
     /// Byte-literal payload as raw hex text and whitespace, not decoded
     /// bytes; semantic analysis validates the hex pairs.
-    Octeti(Symbol),
+    Bytes(Symbol),
     /// Compile-time JSON object literal typed `valor`. The payload is the parsed
     /// constant JSON tree carried straight from the AST; duplicate keys are
     /// rejected in the typecheck pass.
-    JsonValor(JsonValue),
+    JsonValue(JsonValue),
     /// Inline regex literal: the pattern body between slashes, plus a flags
     /// slot the surface syntax never fills (`None` from lowering; the slot
     /// exists for consumers that carry flags).
@@ -3409,7 +3419,7 @@ pub enum HirRefKind {
 /// Patterns introduce definitions and are therefore part of the HIR semantic
 /// surface, not parser-only syntax.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct HirCasuArm {
+pub struct HirMatchArm {
     /// Patterns this arm matches, in authored order.
     pub patterns: Vec<HirPattern>,
 
@@ -3479,7 +3489,7 @@ pub enum HirPatternFamily {
     Tensor,
 }
 
-/// One unrolled field step of an [`HirExpressionKind::IteraCampi`] walk.
+/// One unrolled field step of an [`HirExpressionKind::ForFields`] walk.
 ///
 /// The step owns a checked clone of the authored body whose local definition
 /// identities were remapped away from the authored body's, so every step is

@@ -45,11 +45,11 @@
 
 use super::control::CollectionIteraKind;
 use super::{
-    DefId, FunctionBuilder, HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirExpressionLoweringVisitor, HirId,
-    HirIteraMode, HirStatement, HirVisitor, LocalBinding, LoweringFailure, LoweringProbe, MirBinOp, MirCollectionOp,
-    MirConstant, MirError, MirFilumForm, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirPlace, MirPlaceBase,
-    MirProjection, MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirValueKind, NumericWidth, OpenBlock,
-    Primitive, Span, Symbol, Type, TypeId, TypeTable,
+    DefId, FunctionBuilder, HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirExpressionLoweringVisitor,
+    HirForMode, HirId, HirStatement, HirVisitor, LocalBinding, LoweringFailure, LoweringProbe, MirBinOp,
+    MirCollectionOp, MirConstant, MirError, MirFilumForm, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirPlace,
+    MirPlaceBase, MirProjection, MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirValueKind,
+    NumericWidth, OpenBlock, Primitive, Span, Symbol, Type, TypeId, TypeTable,
 };
 use radix_codegen_shared::lane_region::{LaneRegionError, grid_reduction_from_expr, select_lane_region};
 
@@ -240,7 +240,7 @@ impl FunctionBuilder<'_> {
         let returned = body
             .statements
             .iter()
-            .any(|statement| matches!(&statement.kind, HirStatementKind::Redde(Some(value)) if value.id == region.id));
+            .any(|statement| matches!(&statement.kind, HirStatementKind::Return(Some(value)) if value.id == region.id));
         returned
             && grid_reduction_from_expr(region)
                 .is_some_and(|reduction| matches!(&reduction.kind, HirExpressionKind::Reduction { group: None, .. }))
@@ -431,7 +431,7 @@ impl FunctionBuilder<'_> {
         span: Span,
     ) -> Option<Vec<MirOperand>> {
         let CollectionIteraKind::Shaped { rank, literal, matrix: false, .. } =
-            self.classify_collection_itera(source_ty, HirIteraMode::Ex, coordinate_count)
+            self.classify_collection_itera(source_ty, HirForMode::From, coordinate_count)
         else {
             self.errors.push(MirError::unsupported(
                 span,
@@ -495,7 +495,7 @@ impl FunctionBuilder<'_> {
         let span = expr.span;
         let iter_ty = iter.ty?;
         let CollectionIteraKind::Shaped { element, rank, literal, matrix: false } =
-            self.classify_collection_itera(iter_ty, HirIteraMode::Ex, coordinates.len())
+            self.classify_collection_itera(iter_ty, HirForMode::From, coordinates.len())
         else {
             self.errors.push(MirError::unsupported(
                 iter.span,
@@ -788,8 +788,7 @@ impl FunctionBuilder<'_> {
     /// Recognize a lane loop that is a matrix product; see [`Contraction`].
     pub(super) fn contraction<'h>(&self, expr: &'h HirExpression) -> Option<Contraction<'h>> {
         use radix_hir::{HirArrayElement, HirLiteral, HirRangeKind, HirReductionOp, HirStatementKind};
-        let HirExpressionKind::Itera { mode: HirIteraMode::Ex, coordinates, filum: Some(_), iter, body, .. } =
-            &expr.kind
+        let HirExpressionKind::For { mode: HirForMode::From, coordinates, filum: Some(_), iter, body, .. } = &expr.kind
         else {
             return None;
         };
@@ -848,14 +847,14 @@ impl FunctionBuilder<'_> {
         if !reduce_coordinates.is_empty() || term_body.expr.is_some() || term_body.statements.len() != 1 {
             return None;
         }
-        let HirExpressionKind::Intervallum { start, end, step: None, kind: HirRangeKind::Exclusive, .. } = &source.kind
+        let HirExpressionKind::Range { start, end, step: None, kind: HirRangeKind::Exclusive, .. } = &source.kind
         else {
             return None;
         };
         if !matches!(start.kind, HirExpressionKind::Literal(HirLiteral::Int(0))) {
             return None;
         }
-        let HirStatementKind::Redde(Some(term)) = &term_body.statements[0].kind else {
+        let HirStatementKind::Return(Some(term)) = &term_body.statements[0].kind else {
             return None;
         };
         let HirExpressionKind::Binary(HirBinOp::Mul, lhs, rhs) = &term.kind else {

@@ -17,7 +17,7 @@
 //! the first member on the reverse row.
 //!
 //! `None` delegates to the remaining conversion rules. A recognized row returns its
-//! result type and an optional `HirConversioRoute::Ordo`, which the caller writes onto
+//! result type and an optional `HirConversionRoute::Enum`, which the caller writes onto
 //! HIR for later HIR consumers or MIR lowering. Unsupported recovery or string/numeric
 //! combinations append a diagnostic and return `(error_type, None)`. Recovery checking
 //! and propagation checking can instead append diagnostics while a route is retained;
@@ -32,7 +32,10 @@ use super::{
     DefId, FxHashMap, HirExpression, HirItemKind, HirModule, Primitive, Symbol, Type, TypeChecker,
     TypeId,
 };
-use radix_hir::{HirConversioRoute, HirOrdoRouteMember, HirOrdoRow, HirOrdoValue, HirPresentation};
+use radix_hir::{
+    HirConversionRoute, HirEnumConversionMember, HirEnumConversionRow, HirEnumValuePresentation,
+    HirPresentation,
+};
 
 /// A numeric `ordo` row met a string-valued member: a member spelled as
 /// `= "text"` has no discriminant, so only the `textus` row applies.
@@ -58,7 +61,7 @@ pub struct OrdoMemberFact {
     /// Integers reset the sequence; an absent initializer takes the current counter,
     /// initially zero. A string has no numeric discriminant and does not advance it;
     /// this field alone does not establish numeric-row eligibility for the whole enum.
-    pub value: Option<HirOrdoValue>,
+    pub value: Option<HirEnumValuePresentation>,
 }
 
 impl TypeChecker<'_> {
@@ -158,26 +161,29 @@ impl TypeChecker<'_> {
         target_resolved: TypeId,
         recovery: Option<&mut HirExpression>,
         span: radix_lexer::Span,
-    ) -> Option<(TypeId, Option<HirConversioRoute>)> {
+    ) -> Option<(TypeId, Option<HirConversionRoute>)> {
         let (row, ordo) = if let Some(ordo) = self.ordo_def(source_ty) {
             if self.is_plain_number(target_resolved) {
-                (HirOrdoRow::ToNumerus, ordo)
+                (HirEnumConversionRow::ToInt, ordo)
             } else if self.is_plain_text(target_resolved) {
-                (HirOrdoRow::ToTextus, ordo)
+                (HirEnumConversionRow::ToString, ordo)
             } else {
                 return None;
             }
         } else if self.is_ordo_from_number(source_ty, target_resolved) {
-            (HirOrdoRow::FromNumerus, self.ordo_def(target_resolved)?)
+            (
+                HirEnumConversionRow::FromInt,
+                self.ordo_def(target_resolved)?,
+            )
         } else {
             return None;
         };
 
         match (row, recovery) {
-            (HirOrdoRow::FromNumerus, Some(recovery)) => {
+            (HirEnumConversionRow::FromInt, Some(recovery)) => {
                 self.note_conversion_recovery_checked(recovery, target_resolved);
             }
-            (HirOrdoRow::FromNumerus, None) => {
+            (HirEnumConversionRow::FromInt, None) => {
                 self.check_conversion_propagation_channel(source_ty, target_resolved, span);
             }
             (_, Some(_)) => {
@@ -193,7 +199,7 @@ impl TypeChecker<'_> {
         };
         Some((
             target_resolved,
-            Some(HirConversioRoute::Ordo { row, members }),
+            Some(HirConversionRoute::Enum { row, members }),
         ))
     }
 
@@ -206,7 +212,11 @@ impl TypeChecker<'_> {
     /// the vector so the first declared matching value wins. Explicit values and the
     /// wrapping next-value counter are resolved before duplicate suppression; a duplicate
     /// still controls the following implicit value. This helper emits no diagnostics.
-    fn ordo_route_members(&self, ordo: DefId, row: HirOrdoRow) -> Option<Vec<HirOrdoRouteMember>> {
+    fn ordo_route_members(
+        &self,
+        ordo: DefId,
+        row: HirEnumConversionRow,
+    ) -> Option<Vec<HirEnumConversionMember>> {
         let facts = self.ordo_members.get(&ordo)?;
         // The counter already denotes the next implicit value, initially zero. Strings
         // leave it untouched; numeric values advance with the implementation's i64 wrap.
@@ -214,13 +224,13 @@ impl TypeChecker<'_> {
         let mut members = Vec::with_capacity(facts.len());
         for fact in facts {
             let value = match fact.value {
-                Some(HirOrdoValue::String(_)) => {
-                    if row != HirOrdoRow::ToTextus {
+                Some(HirEnumValuePresentation::String(_)) => {
+                    if row != HirEnumConversionRow::ToString {
                         return None;
                     }
                     None
                 }
-                Some(HirOrdoValue::Integer(value)) => Some(value),
+                Some(HirEnumValuePresentation::Integer(value)) => Some(value),
                 None => Some(next),
             };
             if let Some(value) = value {
@@ -228,17 +238,17 @@ impl TypeChecker<'_> {
             }
             // `numerus ↦ Ordo` selects the first member with the value; a
             // later duplicate can never be chosen, so it carries no probe.
-            let value = if row == HirOrdoRow::FromNumerus
+            let value = if row == HirEnumConversionRow::FromInt
                 && value.is_some()
                 && members
                     .iter()
-                    .any(|member: &HirOrdoRouteMember| member.value == value)
+                    .any(|member: &HirEnumConversionMember| member.value == value)
             {
                 None
             } else {
                 value
             };
-            members.push(HirOrdoRouteMember {
+            members.push(HirEnumConversionMember {
                 variant: fact.variant,
                 name: fact.name,
                 value,

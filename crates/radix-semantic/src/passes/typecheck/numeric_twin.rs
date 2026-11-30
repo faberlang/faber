@@ -313,7 +313,7 @@ impl TypeChecker<'_> {
             return false;
         };
         let span = expr.span;
-        let kind = std::mem::replace(&mut expr.kind, HirExpressionKind::Vacua);
+        let kind = std::mem::replace(&mut expr.kind, HirExpressionKind::Empty);
         let HirExpressionKind::MethodCall(mut receiver, _, _, mut args, _) = kind else {
             // `numeric_twin_of` only accepts method calls; restore and decline.
             expr.kind = kind;

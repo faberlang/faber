@@ -479,11 +479,11 @@ impl HirVisitor for PurityChecker<'_> {
             && matches!(
                 &expr.kind,
                 HirExpressionKind::Loop(_)
-                    | HirExpressionKind::Dum(..)
-                    | HirExpressionKind::Itera { .. }
-                    | HirExpressionKind::IteraLockstep { .. }
-                    | HirExpressionKind::IteraCampi { .. }
-                    | HirExpressionKind::IteraRange { .. }
+                    | HirExpressionKind::While(..)
+                    | HirExpressionKind::For { .. }
+                    | HirExpressionKind::ForLockstep { .. }
+                    | HirExpressionKind::ForFields { .. }
+                    | HirExpressionKind::ForRange { .. }
                     | HirExpressionKind::Reduction { .. }
                     | HirExpressionKind::CarriedReduction { .. }
                     | HirExpressionKind::CarriedReduce { .. }
@@ -504,7 +504,7 @@ impl HirVisitor for PurityChecker<'_> {
             }
         }
 
-        if let HirExpressionKind::Clausura(params, _, _, body) = &expr.kind {
+        if let HirExpressionKind::Closure(params, _, _, body) = &expr.kind {
             let qualifiers = self.resolver.clausura_qualifiers(expr.id);
             let prev_pure = self.in_pure;
             self.in_pure = qualifiers.is_pure;
@@ -552,7 +552,7 @@ impl HirVisitor for PurityChecker<'_> {
                     self.readonly_aliases.insert(*root);
                 }
             }
-            HirExpressionKind::ConversioAssign { target, .. }
+            HirExpressionKind::ConversionAssign { target, .. }
             | HirExpressionKind::CopyInto { target, .. } => {
                 self.check_readonly_mutation(target, expr.span)
             }
@@ -577,19 +577,19 @@ impl HirVisitor for PurityChecker<'_> {
 
         if self.in_pure {
             match &expr.kind {
-                HirExpressionKind::Scribe(..)
+                HirExpressionKind::Output(..)
                 | HirExpressionKind::ReadLine(_)
-                | HirExpressionKind::Ad { .. } => {
+                | HirExpressionKind::Route { .. } => {
                     self.report(ISSUE_PURE_HOST_EFFECT_FORBIDDEN, expr.span);
                 }
-                HirExpressionKind::Cede(_)
+                HirExpressionKind::LegacySuspend(_)
                 | HirExpressionKind::Yield(_)
                 | HirExpressionKind::ReturnAwait(_)
                 | HirExpressionKind::Await(_) => {
                     self.report(ISSUE_PURE_ASYNC_FORBIDDEN, expr.span);
                 }
                 HirExpressionKind::Assign(target, _)
-                | HirExpressionKind::ConversioAssign { target, .. }
+                | HirExpressionKind::ConversionAssign { target, .. }
                 | HirExpressionKind::CopyInto { target, .. } => {
                     self.check_outer_capture_mutation(target, expr.span);
                 }

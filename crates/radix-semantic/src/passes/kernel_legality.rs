@@ -517,7 +517,8 @@ pub fn check_with_eligible_helpers_for_target(
             continue;
         };
         for param in &function.params {
-            if !(matches!(param.mode, radix_hir::HirParamMode::In) || types.is_mut_view(param.ty)) {
+            if !(matches!(param.mode, radix_hir::HirParamMode::Mut) || types.is_mut_view(param.ty))
+            {
                 continue;
             }
             if let Some(width) = super::kernel_legality_body::packed_tensor_width_under_bindings(

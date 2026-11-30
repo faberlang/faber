@@ -546,23 +546,23 @@ fn bodyless_range_with_step(op: &str, bound_value: i32, step_value: i32) -> Stri
     let S::Expr(loop_expr) = &statements[0].kind else {
         panic!("loop")
     };
-    let E::Itera { iter, .. } = &loop_expr.kind else {
+    let E::For { iter, .. } = &loop_expr.kind else {
         panic!("range loop")
     };
-    let E::Intervallum { step, .. } = &iter.kind else {
+    let E::Range { step, .. } = &iter.kind else {
         panic!("range")
     };
     let step = step.clone();
     let S::Expr(print) = &mut statements[1].kind else {
         panic!("print")
     };
-    let E::Scribe(_, args) = &mut print.kind else {
+    let E::Output(_, args) = &mut print.kind else {
         panic!("scribe")
     };
     let E::Reduction { source, .. } = &mut args[0].kind else {
         panic!("reduction")
     };
-    let E::Intervallum { step: target, .. } = &mut source.kind else {
+    let E::Range { step: target, .. } = &mut source.kind else {
         panic!("source")
     };
     *target = step;
@@ -647,7 +647,7 @@ fn range_extrema_refuse_walk_coordinates() {
     let S::Expr(print) = &mut hir.entry.as_mut().unwrap().statements[0].kind else {
         panic!("print")
     };
-    let E::Scribe(_, args) = &mut print.kind else {
+    let E::Output(_, args) = &mut print.kind else {
         panic!("scribe")
     };
     let E::Reduction {
@@ -693,7 +693,7 @@ fn range_reductions_refuse_nonrange_lockstep() {
     let S::Expr(print) = &mut hir.entry.as_mut().unwrap().statements[2].kind else {
         panic!("print")
     };
-    let E::Scribe(_, args) = &mut print.kind else {
+    let E::Output(_, args) = &mut print.kind else {
         panic!("scribe")
     };
     let E::Reduction {
@@ -721,14 +721,14 @@ fn range_reductions_refuse_nonrange_lockstep() {
     let S::Expr(bool_print) = &mut mixed_hir.entry.as_mut().unwrap().statements[1].kind else {
         panic!("boolean")
     };
-    let E::Scribe(_, bool_args) = &mut bool_print.kind else {
+    let E::Output(_, bool_args) = &mut bool_print.kind else {
         panic!("scribe")
     };
     let boolean = bool_args[0].clone();
     let S::Expr(list_print) = &mut mixed_hir.entry.as_mut().unwrap().statements[2].kind else {
         panic!("list reduction")
     };
-    let E::Scribe(_, list_args) = &mut list_print.kind else {
+    let E::Output(_, list_args) = &mut list_print.kind else {
         panic!("scribe")
     };
     let E::Reduction {
@@ -764,7 +764,7 @@ fn range_reductions_refuse_nonrange_lockstep() {
     let S::Expr(bare_print) = &mut bare_hir.entry.as_mut().unwrap().statements[1].kind else {
         panic!("range reduction")
     };
-    let E::Scribe(_, bare_args) = &mut bare_print.kind else {
+    let E::Output(_, bare_args) = &mut bare_print.kind else {
         panic!("scribe")
     };
     let E::Reduction {
@@ -827,7 +827,7 @@ fn implied_lockstep_reductions() {
         for range in std::iter::once(source.as_mut())
             .chain(lockstep.iter_mut().map(|extra| &mut extra.source))
         {
-            let E::Intervallum {
+            let E::Range {
                 start, end, kind, ..
             } = &mut range.kind
             else {
@@ -860,7 +860,7 @@ fn implied_lockstep_reductions() {
         let S::Expr(print) = &mut module.entry.as_mut().unwrap().statements[statement].kind else {
             panic!("print")
         };
-        let E::Scribe(_, args) = &mut print.kind else {
+        let E::Output(_, args) = &mut print.kind else {
             panic!("scribe")
         };
         &mut args[0]
@@ -874,7 +874,7 @@ fn implied_lockstep_reductions() {
         *current = value;
     }
     fn explicit_descending(range: &mut radix_hir::HirExpression) {
-        let radix_hir::HirExpressionKind::Intervallum {
+        let radix_hir::HirExpressionKind::Range {
             start,
             end,
             kind,
@@ -916,7 +916,7 @@ fn implied_lockstep_reductions() {
     else {
         panic!("reduction")
     };
-    let radix_hir::HirExpressionKind::Intervallum { end, .. } = &mut lockstep[0].source.kind else {
+    let radix_hir::HirExpressionKind::Range { end, .. } = &mut lockstep[0].source.kind else {
         panic!("range")
     };
     integer(end, 2);
@@ -938,11 +938,11 @@ fn implied_lockstep_reductions() {
     else {
         panic!("reduction")
     };
-    let radix_hir::HirExpressionKind::Intervallum { end, .. } = &mut source.kind else {
+    let radix_hir::HirExpressionKind::Range { end, .. } = &mut source.kind else {
         panic!("range")
     };
     integer(end, u64::MAX);
-    let radix_hir::HirExpressionKind::Intervallum { end, .. } = &mut lockstep[0].source.kind else {
+    let radix_hir::HirExpressionKind::Range { end, .. } = &mut lockstep[0].source.kind else {
         panic!("range")
     };
     integer(end, u64::MAX - 1);
@@ -964,15 +964,14 @@ fn implied_lockstep_reductions() {
     else {
         panic!("reduction")
     };
-    let radix_hir::HirExpressionKind::Intervallum { end, kind, .. } = &mut source.kind else {
+    let radix_hir::HirExpressionKind::Range { end, kind, .. } = &mut source.kind else {
         panic!("range")
     };
     integer(end, 1); // Empty primary axis must not hide the companion's invalid step.
     *kind = radix_hir::HirRangeKind::Exclusive;
     let mut step = (**end).clone();
     integer(&mut step, 0);
-    let radix_hir::HirExpressionKind::Intervallum { step: written, .. } =
-        &mut lockstep[0].source.kind
+    let radix_hir::HirExpressionKind::Range { step: written, .. } = &mut lockstep[0].source.kind
     else {
         panic!("range")
     };
@@ -991,7 +990,7 @@ fn implied_lockstep_reductions() {
         panic!("reduction")
     };
     let invalid = lockstep[0].clone();
-    let E::Intervallum {
+    let E::Range {
         start,
         end,
         step,
@@ -1022,11 +1021,11 @@ fn implied_lockstep_reductions() {
         panic!("reduction")
     };
     lockstep.push(lockstep[0].clone());
-    let E::Intervallum { end, .. } = &mut lockstep[0].source.kind else {
+    let E::Range { end, .. } = &mut lockstep[0].source.kind else {
         panic!("range")
     };
     integer(end, 2);
-    let E::Intervallum { end, step, .. } = &mut lockstep[1].source.kind else {
+    let E::Range { end, step, .. } = &mut lockstep[1].source.kind else {
         panic!("range")
     };
     let mut negative = (**end).clone();
@@ -1046,7 +1045,7 @@ fn implied_lockstep_reductions() {
         panic!("reduction")
     };
     lockstep.push(lockstep[0].clone());
-    let E::Intervallum { end, .. } = &mut lockstep[1].source.kind else {
+    let E::Range { end, .. } = &mut lockstep[1].source.kind else {
         panic!("range")
     };
     integer(end, 2);
@@ -1096,7 +1095,7 @@ fn implied_lockstep_reductions() {
         for range in std::iter::once(source.as_mut())
             .chain(lockstep.iter_mut().map(|extra| &mut extra.source))
         {
-            let radix_hir::HirExpressionKind::Intervallum {
+            let radix_hir::HirExpressionKind::Range {
                 start, end, kind, ..
             } = &mut range.kind
             else {
@@ -1217,7 +1216,7 @@ fn implied_lockstep_reduction_bounds_and_steps_evaluate_once() {
     let S::Expr(print) = &mut statements[2].kind else {
         panic!("print")
     };
-    let E::Scribe(_, args) = &mut print.kind else {
+    let E::Output(_, args) = &mut print.kind else {
         panic!("scribe")
     };
     let E::Reduction {
@@ -1229,7 +1228,7 @@ fn implied_lockstep_reduction_bounds_and_steps_evaluate_once() {
     for range in
         std::iter::once(source.as_mut()).chain(lockstep.iter_mut().map(|extra| &mut extra.source))
     {
-        let E::Intervallum {
+        let E::Range {
             end: bound,
             step: stride,
             ..
@@ -1330,7 +1329,7 @@ fn implied_bodyless_count_and_first_fold_the_walked_members() {
         let S::Expr(print) = &statements[3].kind else {
             panic!("print")
         };
-        let E::Scribe(_, args) = &print.kind else {
+        let E::Output(_, args) = &print.kind else {
             panic!("scribe")
         };
         args[0].ty.expect("optional maximum result")
@@ -1339,7 +1338,7 @@ fn implied_bodyless_count_and_first_fold_the_walked_members() {
         let S::Expr(print) = &mut statement.kind else {
             panic!("print")
         };
-        let E::Scribe(_, args) = &mut print.kind else {
+        let E::Output(_, args) = &mut print.kind else {
             panic!("scribe")
         };
         if index >= 3 {
@@ -1411,7 +1410,7 @@ fn implied_first_range_selects_members_and_evaluates_all_predicates() {
     let S::Expr(print) = &statements[0].kind else {
         panic!("print")
     };
-    let E::Scribe(_, args) = &print.kind else {
+    let E::Output(_, args) = &print.kind else {
         panic!("scribe")
     };
     let optional = args[0].ty;
@@ -1419,7 +1418,7 @@ fn implied_first_range_selects_members_and_evaluates_all_predicates() {
         let S::Expr(print) = &mut statement.kind else {
             panic!("print")
         };
-        let E::Scribe(_, args) = &mut print.kind else {
+        let E::Output(_, args) = &mut print.kind else {
             panic!("scribe")
         };
         args[0].ty = optional;
@@ -1451,7 +1450,7 @@ fn implied_first_range_selects_members_and_evaluates_all_predicates() {
     let S::Expr(print) = &mut trapping.entry.as_mut().unwrap().statements[0].kind else {
         panic!("print")
     };
-    let E::Scribe(_, args) = &mut print.kind else {
+    let E::Output(_, args) = &mut print.kind else {
         panic!("scribe")
     };
     let E::Reduction {
@@ -1463,7 +1462,7 @@ fn implied_first_range_selects_members_and_evaluates_all_predicates() {
     let S::Expr(other_print) = &analyzed.hir.entry.as_ref().unwrap().statements[1].kind else {
         panic!("second reduction")
     };
-    let E::Scribe(_, other_args) = &other_print.kind else {
+    let E::Output(_, other_args) = &other_print.kind else {
         panic!("scribe")
     };
     let E::Reduction {
@@ -1534,7 +1533,7 @@ fn reduction_with(
                 id: HirId(2),
                 ty: Some(range_ty),
                 span,
-                kind: HirExpressionKind::Intervallum {
+                kind: HirExpressionKind::Range {
                     start: Box::new(HirExpression {
                         id: HirId(3),
                         ty: Some(numerus),
@@ -1562,7 +1561,7 @@ fn reduction_with(
             body: Some(radix_hir::HirBlock {
                 statements: vec![HirStatement {
                     id: HirId(32),
-                    kind: HirStatementKind::Redde(Some(HirExpression {
+                    kind: HirStatementKind::Return(Some(HirExpression {
                         id: HirId(30),
                         ty: Some(numerus),
                         span,
@@ -1577,7 +1576,7 @@ fn reduction_with(
             prelude: match carried {
                 Some(CarriedField::Prelude) => vec![HirStatement {
                     id: HirId(99),
-                    kind: HirStatementKind::Tacet,
+                    kind: HirStatementKind::Pass,
                     span,
                 }],
                 _ => Vec::new(),

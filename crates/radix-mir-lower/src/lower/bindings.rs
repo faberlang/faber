@@ -103,7 +103,7 @@ impl FunctionBuilder<'_> {
         }
 
         if let Some(init) = &local.init {
-            if let HirExpressionKind::ConversioAssign { source, recovery, .. } = &init.kind {
+            if let HirExpressionKind::ConversionAssign { source, recovery, .. } = &init.kind {
                 // The conversion target is this new binding, not a resolvable self-reference;
                 // convert into its slot.
                 self.lower_conversio_assign_to_destination(
@@ -183,7 +183,7 @@ impl FunctionBuilder<'_> {
         let staging = self.push_temp(mir_ty, span);
         let staging_place = MirPlace::temp(staging);
         if let Some(init) = &local.init {
-            if let HirExpressionKind::ConversioAssign { source, recovery, .. } = &init.kind {
+            if let HirExpressionKind::ConversionAssign { source, recovery, .. } = &init.kind {
                 self.lower_conversio_assign_to_destination(
                     source,
                     recovery.as_deref(),
@@ -252,7 +252,7 @@ impl FunctionBuilder<'_> {
         self.storage
             .locals
             .push(MirLocalDecl { id, name: Some(konst.name), ty: mir_ty, mutable: false, span });
-        if let HirExpressionKind::ConversioAssign { source, recovery, .. } = &konst.value.kind {
+        if let HirExpressionKind::ConversionAssign { source, recovery, .. } = &konst.value.kind {
             // Typed `↤` initializer: the destination is the const binding just declared, so convert
             // the source to its declared type and store once.
             self.lower_conversio_assign_to_destination(
@@ -315,7 +315,7 @@ impl FunctionBuilder<'_> {
 fn extent_source_path(expr: &HirExpression) -> Option<DefId> {
     match &expr.kind {
         HirExpressionKind::Path(def_id) => Some(*def_id),
-        HirExpressionKind::Widen { operand, .. } | HirExpressionKind::Conversio { source: operand, .. } => {
+        HirExpressionKind::Widen { operand, .. } | HirExpressionKind::Conversion { source: operand, .. } => {
             extent_source_path(operand)
         }
         _ => None,

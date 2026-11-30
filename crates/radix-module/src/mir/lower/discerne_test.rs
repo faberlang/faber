@@ -442,7 +442,7 @@ fn range_itera_stops_when_bounds_fail_to_lower() {
         HirExpression { id: HirId(3), kind: HirExpressionKind::Literal(HirLiteral::Int(4)), ty: Some(numerus), span };
     let iter = HirExpression {
         id: HirId(4),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(unsupported_start),
             end: Box::new(end),
             step: None,
@@ -452,13 +452,13 @@ fn range_itera_stops_when_bounds_fail_to_lower() {
         ty: Some(numerus),
         span,
     };
-    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span };
+    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(vacuum), span };
     let body = HirBlock { statements: Vec::new(), expr: None, span, ..Default::default() };
 
     assert!(
         builder
             .lower_itera_expr(
-                crate::hir::HirIteraMode::Ab,
+                crate::hir::HirForMode::Range,
                 &[],
                 DefId(0),
                 Symbol(0),

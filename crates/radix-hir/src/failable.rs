@@ -223,7 +223,7 @@ impl HirVisitor for DependencyVisitor<'_> {
                 }
                 walk_expr(self, expr);
             }
-            HirExpressionKind::Ad { .. } => {
+            HirExpressionKind::Route { .. } => {
                 if !self.suppressed {
                     self.deps.direct_ad = true;
                 }
@@ -267,7 +267,7 @@ impl HirVisitor for DependencyVisitor<'_> {
                 self.with_suppressed(true, |visitor| visitor.visit_block(body));
                 self.visit_expr(default);
             }
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 cond,
                 then_block,
                 then_catch,

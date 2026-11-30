@@ -72,14 +72,14 @@ fn lower_contract_payload(value: &ContractPayloadValue) -> HirAnnotationValue {
         ContractPayloadValue::Int(n) => HirAnnotationValue::Int(*n),
         ContractPayloadValue::Float(n) => HirAnnotationValue::Float(*n),
         ContractPayloadValue::Bool(b) => HirAnnotationValue::Bool(*b),
-        ContractPayloadValue::Nihil => HirAnnotationValue::Nihil,
+        ContractPayloadValue::Nihil => HirAnnotationValue::Nil,
     }
 }
 
 /// Extract availability metadata from a normalized `nondum` annotation.
 ///
 /// `interner` must own the annotation's family, field-name, and payload symbols. Returns `None`
-/// only for another family. A matching family always yields `HirAvailability::Nondum`: absent
+/// only for another family. A matching family always yields `HirAvailability::NotYet`: absent
 /// or wrongly tagged `target` and `ratio` fields leave the corresponding options `None`.
 /// A target-less gate means unavailable on every target, not available by default; a missing
 /// reason means no explanatory text was supplied. Unknown fields are ignored, and the last
@@ -122,7 +122,7 @@ pub fn try_parse_nondum_annotation(
         }
     }
 
-    Some(HirAvailability::Nondum { target, reason })
+    Some(HirAvailability::NotYet { target, reason })
 }
 
 impl Lowerer<'_> {
@@ -1017,7 +1017,7 @@ impl Lowerer<'_> {
                 HirTypeParamConstraint::OneOf(existing) => existing.clone(),
                 // A closed type list and a contract or numeric-family bound use distinct
                 // constraint variants; reject the combination rather than overwrite the bound.
-                HirTypeParamConstraint::Implet(_)
+                HirTypeParamConstraint::Implements(_)
                 | HirTypeParamConstraint::Float
                 | HirTypeParamConstraint::Signed
                 | HirTypeParamConstraint::Unsigned

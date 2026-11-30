@@ -256,7 +256,7 @@ impl radix_hir::visit::HirVisitor for TypeSiteCollector {
     fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
         let previous = self.current_expr.replace(expr.id);
         match &expr.kind {
-            radix_hir::HirExpressionKind::Verte { target, .. } => {
+            radix_hir::HirExpressionKind::Ascribe { target, .. } => {
                 register_type_site(
                     &mut self.sites,
                     radix_hir::HirOwnerRef::Hir(expr.id),
@@ -279,8 +279,8 @@ impl radix_hir::visit::HirVisitor for TypeSiteCollector {
                     *target,
                 );
             }
-            radix_hir::HirExpressionKind::Conversio {
-                target: radix_hir::HirConversioTarget::Type(ty),
+            radix_hir::HirExpressionKind::Conversion {
+                target: radix_hir::HirConversionTarget::Type(ty),
                 ..
             } => {
                 register_type_site(
@@ -319,7 +319,7 @@ impl radix_hir::visit::HirVisitor for TypeSiteCollector {
                     );
                 }
             }
-            radix_hir::HirExpressionKind::Clausura(params, ret, err, _) => {
+            radix_hir::HirExpressionKind::Closure(params, ret, err, _) => {
                 for (ordinal, param) in params.iter().enumerate() {
                     register_type_site(
                         &mut self.sites,
@@ -346,7 +346,7 @@ impl radix_hir::visit::HirVisitor for TypeSiteCollector {
                 }
             }
             radix_hir::HirExpressionKind::MethodCall(receiver, ..)
-                if matches!(receiver.kind, radix_hir::HirExpressionKind::Vacua) =>
+                if matches!(receiver.kind, radix_hir::HirExpressionKind::Empty) =>
             {
                 // A tensor typed zero `Type {}` lowers to a `crea` call on a
                 // `vacua` receiver pre-typed with the claimed tensor type.

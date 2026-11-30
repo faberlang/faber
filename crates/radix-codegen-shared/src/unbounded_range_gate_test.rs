@@ -2,7 +2,7 @@
 
 use super::reject_unbounded_range_loop;
 use radix_hir::{
-    DefId, HirBlock, HirExpression, HirExpressionKind, HirId, HirIteraMode, HirLiteral, HirModule,
+    DefId, HirBlock, HirExpression, HirExpressionKind, HirForMode, HirId, HirLiteral, HirModule,
     HirRangeKind, HirStatement, HirStatementKind,
 };
 use radix_lexer::{Span, Symbol};
@@ -23,7 +23,7 @@ fn module_with_unbounded_loop() -> HirModule {
     };
     let iter = HirExpression {
         id: HirId(4),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(start),
             end: Box::new(end),
             step: None,
@@ -35,8 +35,8 @@ fn module_with_unbounded_loop() -> HirModule {
     };
     let loop_expr = HirExpression {
         id: HirId(5),
-        kind: HirExpressionKind::Itera {
-            mode: HirIteraMode::Ab,
+        kind: HirExpressionKind::For {
+            mode: HirForMode::Range,
             coordinates: Vec::new(),
             filum: None,
             binding: DefId(1),

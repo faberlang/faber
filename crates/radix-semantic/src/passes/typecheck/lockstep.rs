@@ -98,21 +98,21 @@ pub(super) fn check_lockstep_expr(
     // so a refused carrier does not prevent checking its corresponding binder.
     for source in sources.iter_mut() {
         let errors_before = checker.errors.len();
-        let source_ty = if matches!(source.kind, HirExpressionKind::Intervallum { .. }) {
+        let source_ty = if matches!(source.kind, HirExpressionKind::Range { .. }) {
             checker.check_expr_allowing_direct_intervallum_step(source)
         } else {
             checker.check_expr(source)
         };
         // An invalid source cannot establish a meaningful length comparison,
         // even if interval recovery produced a usable bound type.
-        if matches!(source.kind, HirExpressionKind::Intervallum { .. })
+        if matches!(source.kind, HirExpressionKind::Range { .. })
             && checker.errors.len() != errors_before
         {
             all_length_sources = false;
         }
         // Only direct interval heads are prepared here. An interval-valued
         // collection expression retains the existing carrier refusal.
-        if matches!(source.kind, HirExpressionKind::Intervallum { .. })
+        if matches!(source.kind, HirExpressionKind::Range { .. })
             && let Some(bound) = checker.intervallum_bound_type(source_ty)
         {
             all_tensor_sources = false;
@@ -169,7 +169,7 @@ pub(super) fn check_lockstep_expr(
                 // sources with no iteration surface. Other iterable carriers
                 // receive the lockstep-specific list requirement.
                 let errors_before = checker.errors.len();
-                checker.itera_element_type(dispatch_ty, radix_hir::HirIteraMode::Ex, source.span);
+                checker.itera_element_type(dispatch_ty, radix_hir::HirForMode::From, source.span);
                 if checker.errors.len() == errors_before {
                     checker.error_issue(
                         SemanticErrorKind::TypeMismatch,
@@ -270,7 +270,7 @@ pub(super) fn check_range_lockstep_lengths(
     let lengths: Vec<_> = sources
         .iter()
         .map(|source| {
-            if matches!(source.kind, HirExpressionKind::Intervallum { .. }) {
+            if matches!(source.kind, HirExpressionKind::Range { .. }) {
                 range_length(source)
             } else {
                 let ty = source.ty?;
@@ -308,7 +308,7 @@ pub(super) fn check_range_lockstep_lengths(
 
 /// Exact count for a literal interval, without assuming dynamic steps are valid.
 pub(super) fn range_length(source: &HirExpression) -> Option<u64> {
-    let HirExpressionKind::Intervallum {
+    let HirExpressionKind::Range {
         start,
         end,
         step,
@@ -452,7 +452,7 @@ fn adjacent_pair_slices(
             return None;
         };
         path(base)?;
-        let HirExpressionKind::Intervallum {
+        let HirExpressionKind::Range {
             start,
             end,
             step: None,

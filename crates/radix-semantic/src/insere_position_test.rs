@@ -62,8 +62,8 @@ impl HirVisitor for Scan<'_> {
             HirExpressionKind::Literal(HirLiteral::String(sym)) => {
                 self.out.texts.push(self.interner.resolve(*sym).to_owned());
             }
-            HirExpressionKind::Literal(HirLiteral::Octeti(_)) => self.out.bytes = true,
-            HirExpressionKind::Insere(_) => self.out.unfolded = true,
+            HirExpressionKind::Literal(HirLiteral::Bytes(_)) => self.out.bytes = true,
+            HirExpressionKind::Embed(_) => self.out.unfolded = true,
             _ => {}
         }
         walk_expr(self, expr);

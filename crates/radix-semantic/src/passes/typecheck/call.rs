@@ -149,12 +149,12 @@ const fn literal_template_rejection_issue(
 ) -> Option<&'static str> {
     match kind {
         HirExpressionKind::Literal(
-            HirLiteral::String(_) | HirLiteral::Ascii(_) | HirLiteral::Octeti(_),
+            HirLiteral::String(_) | HirLiteral::Ascii(_) | HirLiteral::Bytes(_),
         ) if has_explicit_type_args => Some(ISSUE_TEMPLATE_APPLICATION_TYPE_ARGS),
         HirExpressionKind::Literal(HirLiteral::Ascii(_)) => {
             Some(ISSUE_ASCII_LITERAL_TEMPLATE_APPLICATION)
         }
-        HirExpressionKind::Literal(HirLiteral::Octeti(_)) => {
+        HirExpressionKind::Literal(HirLiteral::Bytes(_)) => {
             Some(ISSUE_BYTES_LITERAL_TEMPLATE_APPLICATION)
         }
         _ => None,
@@ -291,7 +291,7 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
         args: &mut [HirCallArg],
     ) -> bool {
-        let Some(radix_hir::HirAvailability::Nondum { reason, .. }) =
+        let Some(radix_hir::HirAvailability::NotYet { reason, .. }) =
             self.nondum_for_target(availability)
         else {
             return false;
@@ -1061,7 +1061,7 @@ impl TypeChecker<'_> {
         }
         // Lowering seeds synthesized `crea` calls with the claimed tensor receiver type.
         // Rechecking the empty literal would instead constrain annotation shape holes to rank 0.
-        let receiver_ty = if matches!(receiver.kind, HirExpressionKind::Vacua)
+        let receiver_ty = if matches!(receiver.kind, HirExpressionKind::Empty)
             && let Some(claimed) = receiver.ty
         {
             claimed

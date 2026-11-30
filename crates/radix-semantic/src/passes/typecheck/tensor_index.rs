@@ -1204,7 +1204,7 @@ pub(super) fn classify_static_index_range(
     };
     if is_tensor
         && bounds.len() == 1
-        && let HirExpressionKind::Intervallum {
+        && let HirExpressionKind::Range {
             start,
             end,
             step: _,
@@ -1417,7 +1417,7 @@ pub(super) fn check_matrix_bracket_slot_list_index(
         let HirArrayElement::Expr(slot) = element else {
             continue;
         };
-        if let HirExpressionKind::Intervallum {
+        if let HirExpressionKind::Range {
             start,
             end,
             step,
@@ -1621,7 +1621,7 @@ pub(super) fn check_tensor_bracket_slot_list_index(
         let HirArrayElement::Expr(slot) = element else {
             continue;
         };
-        if let HirExpressionKind::Intervallum {
+        if let HirExpressionKind::Range {
             start,
             end,
             step,
@@ -1774,12 +1774,12 @@ fn static_shape_bounds(checker: &mut TypeChecker<'_>, shape: IndexId) -> Option<
 /// Whether a bracket index contains a range slot.
 fn index_contains_range(index: &HirExpression) -> bool {
     match &index.kind {
-        HirExpressionKind::Intervallum { .. } => true,
+        HirExpressionKind::Range { .. } => true,
         HirExpressionKind::Array(elements) => elements.iter().any(|element| {
             matches!(
                 element,
                 HirArrayElement::Expr(expr)
-                    if matches!(expr.kind, HirExpressionKind::Intervallum { ..})
+                    if matches!(expr.kind, HirExpressionKind::Range { ..})
             )
         }),
         _ => false,
@@ -1814,7 +1814,7 @@ fn kernel_slice_index_admitted(
             return false;
         };
         match &slot.kind {
-            HirExpressionKind::Intervallum {
+            HirExpressionKind::Range {
                 start, end, step, ..
             } => {
                 if static_signed_number_literal(start).is_none()
@@ -1869,7 +1869,7 @@ fn check_kernel_slice_slots(checker: &mut TypeChecker<'_>, shape: IndexId, index
             return;
         };
         let proven = match &slot.kind {
-            HirExpressionKind::Intervallum {
+            HirExpressionKind::Range {
                 start, end, step, ..
             } => {
                 static_signed_number_literal(start).is_some()
@@ -2010,7 +2010,7 @@ pub(super) fn check_tensor_bracket_range_index(
     shape: IndexId,
     index: &mut HirExpression,
 ) -> TypeId {
-    let HirExpressionKind::Intervallum {
+    let HirExpressionKind::Range {
         start,
         end,
         step,
@@ -2111,7 +2111,7 @@ pub(super) fn check_vector_bracket_range_index(
     width: IndexId,
     index: &mut HirExpression,
 ) -> TypeId {
-    let HirExpressionKind::Intervallum {
+    let HirExpressionKind::Range {
         start,
         end,
         step,

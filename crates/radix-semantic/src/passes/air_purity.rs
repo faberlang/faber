@@ -26,7 +26,7 @@ use super::typecheck::integer_range::const_int_value;
 use crate::{RadixLane, RadixLaneMetadata, SemanticError, SemanticErrorKind, TypeTable};
 use radix_hir::HirBinOp;
 use radix_hir::{
-    DefId, HirBlock, HirCallArg, HirCape, HirExpression, HirExpressionKind, HirFunction,
+    DefId, HirBlock, HirCallArg, HirCatch, HirExpression, HirExpressionKind, HirFunction,
     HirItemKind, HirLocal, HirModule, HirObjectField, HirObjectKey, HirStatement, HirStatementKind,
 };
 use radix_lexer::{Interner, Span, Symbol};
@@ -224,8 +224,8 @@ impl AirPurityChecker<'_> {
     fn check_stmt(&mut self, stmt: &HirStatement) {
         match &stmt.kind {
             HirStatementKind::Local(local) => self.check_local(local, stmt.span),
-            HirStatementKind::Redde(Some(expr)) => self.check_expr(expr),
-            HirStatementKind::Redde(None) => {}
+            HirStatementKind::Return(Some(expr)) => self.check_expr(expr),
+            HirStatementKind::Return(None) => {}
             HirStatementKind::Expr(expr) => {
                 // A region throw transfers control rather than discarding a value. Keep
                 // its statement admissible so `check_expr` can classify the throw using
@@ -237,19 +237,19 @@ impl AirPurityChecker<'_> {
                 }
                 self.check_expr(expr);
             }
-            HirStatementKind::Rumpe
-            | HirStatementKind::Perge
-            | HirStatementKind::ReddeFilum(_)
+            HirStatementKind::Break
+            | HirStatementKind::Continue
+            | HirStatementKind::ReturnThread(_)
             | HirStatementKind::ReduceNext(_)
             | HirStatementKind::ReduceStop
-            | HirStatementKind::Siste => {
+            | HirStatementKind::UnsupportedReduceStop => {
                 self.reject(stmt.span, "loop_control");
             }
-            HirStatementKind::Tacet => self.reject(stmt.span, "tacet"),
+            HirStatementKind::Pass => self.reject(stmt.span, "tacet"),
             HirStatementKind::IncDec(_) => {
                 self.reject(stmt.span, "inc_dec_mutation");
             }
-            HirStatementKind::Custodi(custodi) => {
+            HirStatementKind::Guard(custodi) => {
                 for clause in &custodi.clauses {
                     self.check_expr(&clause.cond);
                     self.check_block(&clause.body);
@@ -280,8 +280,8 @@ impl AirPurityChecker<'_> {
         match &expr.kind {
             HirExpressionKind::Path(_)
             | HirExpressionKind::Literal(_)
-            | HirExpressionKind::Insere(_)
-            | HirExpressionKind::Vacua
+            | HirExpressionKind::Embed(_)
+            | HirExpressionKind::Empty
             | HirExpressionKind::Error => {}
             HirExpressionKind::Widen { operand, .. } | HirExpressionKind::Unary(_, operand) => {
                 self.check_expr(operand);
@@ -300,7 +300,7 @@ impl AirPurityChecker<'_> {
             }
             // `↤` is a mutation of the target place too: AIR-lane purity
             // rejects it exactly like ordinary assignment.
-            HirExpressionKind::ConversioAssign {
+            HirExpressionKind::ConversionAssign {
                 target,
                 source,
                 recovery,
@@ -354,7 +354,7 @@ impl AirPurityChecker<'_> {
             }
             HirExpressionKind::Marked { expr: inner, .. } => self.check_expr(inner),
             HirExpressionKind::Block(block) => self.check_block(block),
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 cond,
                 then_block,
                 then_catch,
@@ -374,7 +374,7 @@ impl AirPurityChecker<'_> {
                     self.check_block(else_block);
                 }
             }
-            HirExpressionKind::Discerne {
+            HirExpressionKind::Match {
                 scrutinees, arms, ..
             } => {
                 for scrutinee in scrutinees {
@@ -388,12 +388,12 @@ impl AirPurityChecker<'_> {
                 self.reject(expr.span, "loop");
                 self.check_block(block);
             }
-            HirExpressionKind::Dum(cond, block) => {
+            HirExpressionKind::While(cond, block) => {
                 self.reject(expr.span, "dum_loop");
                 self.check_expr(cond);
                 self.check_block(block);
             }
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 iter: source,
                 body: block,
                 ..
@@ -402,14 +402,14 @@ impl AirPurityChecker<'_> {
                 self.check_expr(source);
                 self.check_block(block);
             }
-            HirExpressionKind::IteraLockstep { sources, body, .. } => {
+            HirExpressionKind::ForLockstep { sources, body, .. } => {
                 self.reject(expr.span, "itera_loop");
                 for source in sources {
                     self.check_expr(source);
                 }
                 self.check_block(body);
             }
-            HirExpressionKind::IteraCampi {
+            HirExpressionKind::ForFields {
                 source,
                 authored_body,
                 steps,
@@ -423,7 +423,7 @@ impl AirPurityChecker<'_> {
                     self.check_block(&step.body);
                 }
             }
-            HirExpressionKind::IteraRange { ranges, body, .. } => {
+            HirExpressionKind::ForRange { ranges, body, .. } => {
                 // Same AIR fail-closed stance as the other itera loops: the
                 // product is rejected as a loop effect while its ranges and
                 // body still walk for nested purity facts.
@@ -500,7 +500,7 @@ impl AirPurityChecker<'_> {
                     self.check_block(body);
                 }
             }
-            HirExpressionKind::Intervallum {
+            HirExpressionKind::Range {
                 start, end, step, ..
             } => {
                 self.check_expr(start);
@@ -525,19 +525,19 @@ impl AirPurityChecker<'_> {
                     self.check_expr(value);
                 }
             }
-            HirExpressionKind::Tuple(elements, _) | HirExpressionKind::Scriptum(_, elements) => {
+            HirExpressionKind::Tuple(elements, _) | HirExpressionKind::FormatCall(_, elements) => {
                 for element in elements {
                     self.check_expr(element);
                 }
             }
-            HirExpressionKind::Scribe(_, elements) => {
+            HirExpressionKind::Output(_, elements) => {
                 self.reject(expr.span, "diagnostic_output");
                 for element in elements {
                     self.check_expr(element);
                 }
             }
             HirExpressionKind::ReadLine(_) => self.reject(expr.span, "input_read"),
-            HirExpressionKind::Adfirma(cond, message) => {
+            HirExpressionKind::Assert(cond, message) => {
                 self.reject(expr.span, "runtime_assertion");
                 self.check_expr(cond);
                 if let Some(message) = message {
@@ -575,7 +575,7 @@ impl AirPurityChecker<'_> {
                 self.check_handler_region(body);
                 self.check_expr(default);
             }
-            HirExpressionKind::Clausura(params, _, _, body) => {
+            HirExpressionKind::Closure(params, _, _, body) => {
                 // Callback lifting has already replaced eligible capture-free combines.
                 // Any literal remaining here is outside that callback position or was
                 // not eligible, so general closure support must not be inferred.
@@ -587,14 +587,14 @@ impl AirPurityChecker<'_> {
                 }
                 self.check_expr(body);
             }
-            HirExpressionKind::Cede(value)
+            HirExpressionKind::LegacySuspend(value)
             | HirExpressionKind::ReturnAwait(value)
             | HirExpressionKind::Await(value)
             | HirExpressionKind::Yield(value) => {
                 self.reject(expr.span, "cede/await/yield");
                 self.check_expr(value);
             }
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 source, entries, ..
             } => {
                 self.check_expr(source);
@@ -604,7 +604,7 @@ impl AirPurityChecker<'_> {
                     }
                 }
             }
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 source,
                 target,
                 recovery,
@@ -643,7 +643,7 @@ impl AirPurityChecker<'_> {
                 self.reject(expr.span, "reference_place_op");
                 self.check_expr(operand);
             }
-            HirExpressionKind::Ad { opener, .. } => {
+            HirExpressionKind::Route { opener, .. } => {
                 self.reject(expr.span, "expression_ad");
                 if let Some(opener) = opener {
                     self.check_expr(opener);
@@ -653,8 +653,7 @@ impl AirPurityChecker<'_> {
                 self.reject(expr.span, "runtime_variant_check");
                 self.check_expr(inner);
             }
-            HirExpressionKind::Praefixum(inner)
-            | HirExpressionKind::Format { value: inner, .. } => {
+            HirExpressionKind::Comptime(inner) | HirExpressionKind::Format { value: inner, .. } => {
                 self.check_expr(inner);
             }
         }
@@ -748,7 +747,7 @@ impl AirPurityChecker<'_> {
     /// `outer_ty = None` imposes no value-type comparison. A direct throw statement in the
     /// recovery body also suppresses this comparison, but the catch walk still rejects it.
     /// Equality here is `TypeId` equality, not assignability; typechecking owns branch typing.
-    fn check_recovery(&mut self, cape: &HirCape, outer_ty: Option<TypeId>) {
+    fn check_recovery(&mut self, cape: &HirCatch, outer_ty: Option<TypeId>) {
         if !block_has_unconditional_throw(&cape.body)
             && let Some(outer) = outer_ty
             && self.normal_exit_type(&cape.body) != Some(outer)
@@ -776,7 +775,7 @@ impl AirPurityChecker<'_> {
                         return None;
                     }
                 }
-                HirStatementKind::Redde(Some(value)) => ty = value.ty,
+                HirStatementKind::Return(Some(value)) => ty = value.ty,
                 _ => {}
             }
         }
@@ -791,7 +790,7 @@ impl AirPurityChecker<'_> {
         match &expr.kind {
             HirExpressionKind::Throw(_) => None,
             HirExpressionKind::Block(block) => self.normal_exit_type(block),
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 then_block,
                 else_block,
                 ..
@@ -801,7 +800,7 @@ impl AirPurityChecker<'_> {
                     .flatten()
                     .find_map(|block| self.normal_exit_type(block))
             }
-            HirExpressionKind::Discerne { arms, .. } => arms
+            HirExpressionKind::Match { arms, .. } => arms
                 .iter()
                 .find_map(|arm| self.construct_exit_type(&arm.body)),
             _ => expr.ty,
@@ -828,9 +827,9 @@ impl AirPurityChecker<'_> {
     fn const_numeric_conversio(
         &self,
         source: &HirExpression,
-        target: &radix_hir::HirConversioTarget,
+        target: &radix_hir::HirConversionTarget,
     ) -> bool {
-        let radix_hir::HirConversioTarget::Type(ty) = target;
+        let radix_hir::HirConversionTarget::Type(ty) = target;
         let float = match self.types.get(*ty) {
             Type::Primitive(Primitive::Float) => true,
             Type::SizedNumeric(Primitive::Float, width) => !width.is_unbounded(),
@@ -990,8 +989,8 @@ fn block_has_unconditional_throw(block: &HirBlock) -> bool {
 fn is_control_expr_statement(expr: &HirExpression) -> bool {
     matches!(
         expr.kind,
-        HirExpressionKind::Si { .. }
-            | HirExpressionKind::Discerne { .. }
+        HirExpressionKind::If { .. }
+            | HirExpressionKind::Match { .. }
             | HirExpressionKind::Block(_)
             | HirExpressionKind::Handled { .. }
             | HirExpressionKind::Trap(_)

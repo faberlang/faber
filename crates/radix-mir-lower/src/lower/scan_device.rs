@@ -480,7 +480,7 @@ fn scan_device_term_type(body: &HirBlock) -> Option<MirType> {
     impl HirVisitor for Term {
         /// A return's expression is walked too, so nested returns can replace the recorded type.
         fn visit_stmt(&mut self, statement: &HirStatement) {
-            if let HirStatementKind::Redde(Some(value)) = &statement.kind {
+            if let HirStatementKind::Return(Some(value)) = &statement.kind {
                 self.0 = value.ty;
             }
             radix_hir::visit::walk_stmt(self, statement);
@@ -503,7 +503,7 @@ fn scan_device_term_is_total(body: &HirBlock) -> bool {
     impl HirVisitor for Escapes {
         /// Keep device admission aligned with the host rule, including escapes in inner loops.
         fn visit_stmt(&mut self, statement: &HirStatement) {
-            if matches!(statement.kind, HirStatementKind::Perge | HirStatementKind::Rumpe) {
+            if matches!(statement.kind, HirStatementKind::Continue | HirStatementKind::Break) {
                 self.0 = true;
             }
             radix_hir::visit::walk_stmt(self, statement);
@@ -513,7 +513,7 @@ fn scan_device_term_is_total(body: &HirBlock) -> bool {
         fn visit_expr(&mut self, expr: &HirExpression) {
             if matches!(
                 expr.kind,
-                HirExpressionKind::Scan { .. } | HirExpressionKind::Reduction { .. } | HirExpressionKind::Clausura(..)
+                HirExpressionKind::Scan { .. } | HirExpressionKind::Reduction { .. } | HirExpressionKind::Closure(..)
             ) {
                 return;
             }
@@ -528,9 +528,9 @@ fn scan_device_term_is_total(body: &HirBlock) -> bool {
         body.statements
             .iter()
             .any(|statement| match &statement.kind {
-                HirStatementKind::Redde(Some(_)) => true,
+                HirStatementKind::Return(Some(_)) => true,
                 HirStatementKind::Expr(expr) => match &expr.kind {
-                    HirExpressionKind::Si { then_block, else_block: Some(other), .. } => {
+                    HirExpressionKind::If { then_block, else_block: Some(other), .. } => {
                         returns(then_block) && returns(other)
                     }
                     HirExpressionKind::Block(inner) => returns(inner),

@@ -15,7 +15,7 @@ fn field_walks(result: &AnalyzedFixture) -> Vec<Vec<String>> {
     }
     impl HirVisitor for Walks<'_> {
         fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
-            if let HirExpressionKind::IteraCampi { steps, .. } = &expr.kind {
+            if let HirExpressionKind::ForFields { steps, .. } = &expr.kind {
                 self.found.push(
                     steps
                         .iter()
@@ -139,7 +139,7 @@ fn heterogeneous_genus_fields_keep_their_types_with_user_chosen_binders() {
     }
     impl HirVisitor for Steps {
         fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
-            if let HirExpressionKind::IteraCampi {
+            if let HirExpressionKind::ForFields {
                 value_binding,
                 steps,
                 ..
@@ -1135,8 +1135,8 @@ incipit {
 fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
     use crate::file_interface::InterfaceFieldWalkTemplate;
     use radix_hir::{
-        DefId, HirBlock, HirCallArg, HirCasuArm, HirConversioTarget, HirExpression,
-        HirExpressionKind, HirFunction, HirId, HirLiteral, HirLocal, HirLocalSize, HirNonNullKind,
+        DefId, HirBlock, HirCallArg, HirConversionTarget, HirExpression, HirExpressionKind,
+        HirFunction, HirId, HirLiteral, HirLocal, HirLocalSize, HirMatchArm, HirNonNullKind,
         HirOptionalChainKind, HirPattern, HirReductionOp, HirStatement, HirStatementKind,
     };
     use radix_lexer::{Interner, Span, Symbol};
@@ -1174,14 +1174,14 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
         ty: Some(num_ty),
         span,
     };
-    let pat_expr = expr(HirExpressionKind::Discerne {
+    let pat_expr = expr(HirExpressionKind::Match {
         scrutinees: vec![expr(HirExpressionKind::Path(DefId(1)))],
-        arms: vec![HirCasuArm {
+        arms: vec![HirMatchArm {
             patterns: vec![HirPattern::NegatedLiteral(HirLiteral::FloatText {
                 text: sym_neg_float,
                 value: 1.25,
             })],
-            body: expr(HirExpressionKind::Vacua),
+            body: expr(HirExpressionKind::Empty),
             span,
         }],
         exhaustive: false,
@@ -1198,9 +1198,9 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
             },
             HirStatement {
                 id: HirId(2),
-                kind: HirStatementKind::Expr(expr(HirExpressionKind::Conversio {
+                kind: HirStatementKind::Expr(expr(HirExpressionKind::Conversion {
                     source: Box::new(expr(HirExpressionKind::Path(DefId(1)))),
-                    target: HirConversioTarget::Type(txt_ty),
+                    target: HirConversionTarget::Type(txt_ty),
                     params: vec![sym_hint],
                     recovery: None,
                     route: None,
@@ -1210,7 +1210,7 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
             },
             HirStatement {
                 id: HirId(3),
-                kind: HirStatementKind::Expr(expr(HirExpressionKind::ConversioAssign {
+                kind: HirStatementKind::Expr(expr(HirExpressionKind::ConversionAssign {
                     target: Box::new(expr(HirExpressionKind::Path(DefId(1)))),
                     source: Box::new(expr(HirExpressionKind::Path(DefId(1)))),
                     recovery: None,
@@ -1258,7 +1258,7 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
             },
             HirStatement {
                 id: HirId(7),
-                kind: HirStatementKind::Expr(expr(HirExpressionKind::Ad {
+                kind: HirStatementKind::Expr(expr(HirExpressionKind::Route {
                     route: sym_route,
                     opener: None,
                 })),
@@ -1271,7 +1271,7 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
             },
             HirStatement {
                 id: HirId(9),
-                kind: HirStatementKind::Expr(expr(HirExpressionKind::IteraCampi {
+                kind: HirStatementKind::Expr(expr(HirExpressionKind::ForFields {
                     source: Box::new(expr(HirExpressionKind::Path(DefId(1)))),
                     name_binding: DefId(2),
                     name_binding_name: sym_k,
@@ -1303,7 +1303,7 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
                     body: Some(HirBlock {
                         statements: vec![HirStatement {
                             id: HirId(13),
-                            kind: HirStatementKind::Redde(Some(expr(HirExpressionKind::Path(
+                            kind: HirStatementKind::Return(Some(expr(HirExpressionKind::Path(
                                 DefId(5),
                             )))),
                             span,
@@ -1402,7 +1402,7 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
     }
     match &stmts[1].kind {
         HirStatementKind::Expr(e) => match &e.kind {
-            HirExpressionKind::Conversio { params, .. } => {
+            HirExpressionKind::Conversion { params, .. } => {
                 assert_eq!(resolve(params[0]), "hex");
             }
             other => panic!("unexpected {other:?}"),
@@ -1411,7 +1411,7 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
     }
     match &stmts[2].kind {
         HirStatementKind::Expr(e) => match &e.kind {
-            HirExpressionKind::ConversioAssign { params, .. } => {
+            HirExpressionKind::ConversionAssign { params, .. } => {
                 assert_eq!(resolve(params[0]), "trim");
             }
             other => panic!("unexpected {other:?}"),
@@ -1447,14 +1447,14 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
     }
     match &stmts[6].kind {
         HirStatementKind::Expr(e) => match &e.kind {
-            HirExpressionKind::Ad { route, .. } => assert_eq!(resolve(*route), "/route"),
+            HirExpressionKind::Route { route, .. } => assert_eq!(resolve(*route), "/route"),
             other => panic!("unexpected {other:?}"),
         },
         other => panic!("unexpected {other:?}"),
     }
     match &stmts[7].kind {
         HirStatementKind::Expr(e) => match &e.kind {
-            HirExpressionKind::Discerne { arms, .. } => match &arms[0].patterns[0] {
+            HirExpressionKind::Match { arms, .. } => match &arms[0].patterns[0] {
                 HirPattern::NegatedLiteral(HirLiteral::FloatText { text, .. }) => {
                     assert_eq!(resolve(*text), "1.25");
                 }
@@ -1466,7 +1466,7 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
     }
     match &stmts[8].kind {
         HirStatementKind::Expr(e) => match &e.kind {
-            HirExpressionKind::IteraCampi {
+            HirExpressionKind::ForFields {
                 name_binding_name,
                 value_binding_name,
                 ..
@@ -1640,7 +1640,7 @@ mod reduction_prelude_remap_test {
                 body: Some(HirBlock::simple(
                     vec![HirStatement {
                         id: HirId(7),
-                        kind: HirStatementKind::Redde(Some(path(body_def))),
+                        kind: HirStatementKind::Return(Some(path(body_def))),
                         span,
                     }],
                     None,

@@ -9,8 +9,8 @@ use super::FaberCodegen;
 use super::LocaleKeywordBridge;
 use crate::hir::DefId;
 use crate::hir::{
-    HirAnnotation, HirArrayElement, HirBinOp, HirBlock, HirCallArg, HirCasuArm, HirEnum, HirExpression,
-    HirExpressionKind, HirField, HirFunction, HirItem, HirItemKind, HirLiteral, HirMethod, HirModule, HirNonNullKind,
+    HirAnnotation, HirArrayElement, HirBinOp, HirBlock, HirCallArg, HirEnum, HirExpression, HirExpressionKind,
+    HirField, HirFunction, HirItem, HirItemKind, HirLiteral, HirMatchArm, HirMethod, HirModule, HirNonNullKind,
     HirObjectField, HirObjectKey, HirOptionalChainKind, HirParam, HirParamMode, HirPattern, HirReceiver, HirStatement,
     HirStatementKind, HirStruct, HirTestMetadata, HirTestModifier, HirUnOp, HirVariant, HirVariantField,
 };
@@ -62,7 +62,7 @@ fn emits_basic_function_and_entry() {
         body: Some(HirBlock {
             statements: vec![HirStatement {
                 id: crate::hir::HirId(2),
-                kind: HirStatementKind::Redde(Some(HirExpression {
+                kind: HirStatementKind::Return(Some(HirExpression {
                     id: crate::hir::HirId(3),
                     kind: HirExpressionKind::Literal(HirLiteral::String(name_text)),
                     ty: Some(textus),
@@ -387,7 +387,7 @@ fn emits_parameter_references_with_original_names() {
         body: Some(HirBlock {
             statements: vec![HirStatement {
                 id: crate::hir::HirId(2),
-                kind: HirStatementKind::Redde(Some(HirExpression {
+                kind: HirStatementKind::Return(Some(HirExpression {
                     id: crate::hir::HirId(3),
                     kind: HirExpressionKind::Path(DefId(100)),
                     ty: Some(numerus),
@@ -444,7 +444,7 @@ fn emits_if_elif_else_chain_with_then_return() {
 
     let expr = HirExpression {
         id: crate::hir::HirId(10),
-        kind: HirExpressionKind::Si {
+        kind: HirExpressionKind::If {
             cond: Box::new(HirExpression {
                 id: crate::hir::HirId(11),
                 kind: HirExpressionKind::Literal(HirLiteral::Bool(true)),
@@ -454,7 +454,7 @@ fn emits_if_elif_else_chain_with_then_return() {
             then_block: HirBlock {
                 statements: vec![HirStatement {
                     id: crate::hir::HirId(12),
-                    kind: HirStatementKind::Redde(Some(HirExpression {
+                    kind: HirStatementKind::Return(Some(HirExpression {
                         id: crate::hir::HirId(13),
                         kind: HirExpressionKind::Literal(HirLiteral::String(text_a)),
                         ty: Some(textus),
@@ -471,7 +471,7 @@ fn emits_if_elif_else_chain_with_then_return() {
                 statements: Vec::new(),
                 expr: Some(Box::new(HirExpression {
                     id: crate::hir::HirId(14),
-                    kind: HirExpressionKind::Si {
+                    kind: HirExpressionKind::If {
                         cond: Box::new(HirExpression {
                             id: crate::hir::HirId(15),
                             kind: HirExpressionKind::Literal(HirLiteral::Bool(false)),
@@ -481,7 +481,7 @@ fn emits_if_elif_else_chain_with_then_return() {
                         then_block: HirBlock {
                             statements: vec![HirStatement {
                                 id: crate::hir::HirId(16),
-                                kind: HirStatementKind::Redde(Some(HirExpression {
+                                kind: HirStatementKind::Return(Some(HirExpression {
                                     id: crate::hir::HirId(17),
                                     kind: HirExpressionKind::Literal(HirLiteral::String(text_b)),
                                     ty: Some(textus),
@@ -497,7 +497,7 @@ fn emits_if_elif_else_chain_with_then_return() {
                         else_block: Some(HirBlock {
                             statements: vec![HirStatement {
                                 id: crate::hir::HirId(18),
-                                kind: HirStatementKind::Redde(Some(HirExpression {
+                                kind: HirStatementKind::Return(Some(HirExpression {
                                     id: crate::hir::HirId(19),
                                     kind: HirExpressionKind::Literal(HirLiteral::String(text_f)),
                                     ty: Some(textus),
@@ -592,7 +592,7 @@ fn canonical_if_continuations_start_on_new_lines() {
         span: span(),
     };
     let tacet_block = |id| HirBlock {
-        statements: vec![HirStatement { id: crate::hir::HirId(id), kind: HirStatementKind::Tacet, span: span() }],
+        statements: vec![HirStatement { id: crate::hir::HirId(id), kind: HirStatementKind::Pass, span: span() }],
         expr: None,
         span: span(),
         ..Default::default()
@@ -600,7 +600,7 @@ fn canonical_if_continuations_start_on_new_lines() {
 
     let expr = HirExpression {
         id: crate::hir::HirId(10),
-        kind: HirExpressionKind::Si {
+        kind: HirExpressionKind::If {
             cond: Box::new(bool_expr(11, true)),
             then_block: tacet_block(12),
             then_catch: None,
@@ -608,7 +608,7 @@ fn canonical_if_continuations_start_on_new_lines() {
                 statements: Vec::new(),
                 expr: Some(Box::new(HirExpression {
                     id: crate::hir::HirId(13),
-                    kind: HirExpressionKind::Si {
+                    kind: HirExpressionKind::If {
                         cond: Box::new(bool_expr(14, false)),
                         then_block: tacet_block(15),
                         then_catch: None,
@@ -988,10 +988,10 @@ fn emits_local_and_control_statement_forms() {
                     }),
                     span: span(),
                 },
-                HirStatement { id: crate::hir::HirId(3), kind: HirStatementKind::Perge, span: span() },
-                HirStatement { id: crate::hir::HirId(4), kind: HirStatementKind::Rumpe, span: span() },
-                HirStatement { id: crate::hir::HirId(5), kind: HirStatementKind::Tacet, span: span() },
-                HirStatement { id: crate::hir::HirId(6), kind: HirStatementKind::Redde(None), span: span() },
+                HirStatement { id: crate::hir::HirId(3), kind: HirStatementKind::Continue, span: span() },
+                HirStatement { id: crate::hir::HirId(4), kind: HirStatementKind::Break, span: span() },
+                HirStatement { id: crate::hir::HirId(5), kind: HirStatementKind::Pass, span: span() },
+                HirStatement { id: crate::hir::HirId(6), kind: HirStatementKind::Return(None), span: span() },
             ],
             expr: None,
             span: span(),
@@ -1032,7 +1032,7 @@ fn emits_synthetic_test_functions_as_test_cases() {
                 id: crate::hir::HirId(1),
                 kind: HirStatementKind::Expr(HirExpression {
                     id: crate::hir::HirId(2),
-                    kind: HirExpressionKind::Adfirma(
+                    kind: HirExpressionKind::Assert(
                         Box::new(HirExpression {
                             id: crate::hir::HirId(3),
                             kind: HirExpressionKind::Literal(HirLiteral::Bool(true)),
@@ -1060,7 +1060,7 @@ fn emits_synthetic_test_functions_as_test_cases() {
         test: Some(HirTestMetadata {
             name,
             suite_path: vec![suite],
-            modifiers: vec![HirTestModifier::Omitte(blocked)],
+            modifiers: vec![HirTestModifier::Skip(blocked)],
             case_body: None,
             span: span(),
         }),
@@ -1101,7 +1101,7 @@ fn match_cases_do_not_emit_nested_blocks() {
         kind: HirExpressionKind::Block(HirBlock {
             statements: vec![HirStatement {
                 id: crate::hir::HirId(4),
-                kind: HirStatementKind::Redde(Some(HirExpression {
+                kind: HirStatementKind::Return(Some(HirExpression {
                     id: crate::hir::HirId(5),
                     kind: HirExpressionKind::Literal(HirLiteral::String(ok)),
                     ty: Some(textus),
@@ -1119,14 +1119,14 @@ fn match_cases_do_not_emit_nested_blocks() {
 
     let discerne = HirExpression {
         id: crate::hir::HirId(1),
-        kind: HirExpressionKind::Discerne {
+        kind: HirExpressionKind::Match {
             scrutinees: vec![HirExpression {
                 id: crate::hir::HirId(2),
                 kind: HirExpressionKind::Literal(HirLiteral::Int(200)),
                 ty: Some(numerus),
                 span: span(),
             }],
-            arms: vec![HirCasuArm {
+            arms: vec![HirMatchArm {
                 patterns: vec![HirPattern::Literal(HirLiteral::Int(200))],
                 body: arm_body,
                 span: span(),
@@ -1192,14 +1192,14 @@ fn match_patterns_preserve_bindings_aliases_and_variants() {
 
     let discerne = HirExpression {
         id: crate::hir::HirId(3),
-        kind: HirExpressionKind::Discerne {
+        kind: HirExpressionKind::Match {
             scrutinees: vec![HirExpression {
                 id: crate::hir::HirId(4),
                 kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
                 ty: Some(numerus),
                 span: span(),
             }],
-            arms: vec![HirCasuArm {
+            arms: vec![HirMatchArm {
                 patterns: vec![HirPattern::Alias(
                     DefId(4),
                     alias,
@@ -1256,7 +1256,7 @@ fn emits_object_literal_fields_from_rename_entries() {
 
     let expr = HirExpression {
         id: crate::hir::HirId(1),
-        kind: HirExpressionKind::Verte {
+        kind: HirExpressionKind::Ascribe {
             source: Box::new(HirExpression {
                 id: crate::hir::HirId(2),
                 kind: HirExpressionKind::Tuple(Vec::new(), None),
@@ -1326,7 +1326,7 @@ fn reshape_capture_with_spread_params_falls_back_to_struct_literal() {
 
     let expr = HirExpression {
         id: crate::hir::HirId(1),
-        kind: HirExpressionKind::Verte {
+        kind: HirExpressionKind::Ascribe {
             source: Box::new(HirExpression {
                 id: crate::hir::HirId(2),
                 kind: HirExpressionKind::Tuple(Vec::new(), None),
@@ -1453,7 +1453,7 @@ fn emits_async_posture_word_from_hir() {
         body: Some(HirBlock {
             statements: vec![HirStatement {
                 id: crate::hir::HirId(1),
-                kind: HirStatementKind::Redde(None),
+                kind: HirStatementKind::Return(None),
                 span: span(),
             }],
             expr: None,
@@ -1811,7 +1811,7 @@ fn re_emits_self_as_self_keyword_not_type_name() {
             body: Some(HirBlock {
                 statements: vec![HirStatement {
                     id: crate::hir::HirId(1),
-                    kind: HirStatementKind::Redde(Some(HirExpression {
+                    kind: HirStatementKind::Return(Some(HirExpression {
                         id: crate::hir::HirId(2),
                         kind: HirExpressionKind::Path(ray_def),
                         ty: None,

@@ -99,7 +99,7 @@ impl CallScan {
     /// walk's maps; this does not resolve arbitrary assignments, parameters, or returned closures.
     fn invoke_closure(&mut self, expression: &HirExpression) {
         match &expression.kind {
-            HirExpressionKind::Clausura(_, _, _, body) => self.visit_expr(body),
+            HirExpressionKind::Closure(_, _, _, body) => self.visit_expr(body),
             HirExpressionKind::Path(id)
                 if self.visited_closures.insert((*id, self.active))
                     && let Some(body) = self.closures.get(id).cloned() =>
@@ -131,7 +131,7 @@ impl HirVisitor for CallScan {
         // initializer shapes below supply bodies; the ordinary walk still visits other effects.
         if let Some(init) = &local.init {
             let body = match &init.kind {
-                HirExpressionKind::Clausura(_, _, _, body) => Some(body.clone()),
+                HirExpressionKind::Closure(_, _, _, body) => Some(body.clone()),
                 HirExpressionKind::Path(id) => self.closures.get(id).cloned(),
                 _ => None,
             };
@@ -195,7 +195,7 @@ impl HirVisitor for CallScan {
                 walk_expr(self, expr);
             }
             // Closure creation does not itself execute its body.
-            HirExpressionKind::Clausura(..) => {}
+            HirExpressionKind::Closure(..) => {}
             _ => walk_expr(self, expr),
         }
     }

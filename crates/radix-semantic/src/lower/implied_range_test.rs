@@ -17,10 +17,10 @@ fn only_implied_range_nodes_carry_the_flag() {
             let HirStatementKind::Expr(expression) = &statement.kind else {
                 panic!("expected loop expression");
             };
-            let HirExpressionKind::Itera { iter, .. } = &expression.kind else {
+            let HirExpressionKind::For { iter, .. } = &expression.kind else {
                 panic!("expected loop expression HIR");
             };
-            let HirExpressionKind::Intervallum { implied_start, .. } = &iter.kind else {
+            let HirExpressionKind::Range { implied_start, .. } = &iter.kind else {
                 panic!("expected interval HIR");
             };
             *implied_start
@@ -41,7 +41,7 @@ fn implied_reduction_ranges_are_flagged_with_and_without_bodies() {
     struct Ranges(Vec<(HirRangeKind, bool)>);
     impl HirVisitor for Ranges {
         fn visit_expr(&mut self, expr: &HirExpression) {
-            if let HirExpressionKind::Intervallum {
+            if let HirExpressionKind::Range {
                 start,
                 kind,
                 implied_start,
@@ -77,10 +77,10 @@ fn implied_loop_with_negative_bound_and_step_keeps_its_node_flag() {
         let HirStatementKind::Expr(expression) = &statement.kind else {
             panic!("expected loop expression");
         };
-        let HirExpressionKind::Itera { iter, .. } = &expression.kind else {
+        let HirExpressionKind::For { iter, .. } = &expression.kind else {
             panic!("expected loop HIR");
         };
-        let HirExpressionKind::Intervallum {
+        let HirExpressionKind::Range {
             start,
             end,
             step,

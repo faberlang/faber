@@ -60,14 +60,14 @@ fn sort_body_return_type(body: &HirBlock) -> Option<TypeId> {
 
     impl radix_hir::visit::HirVisitor for ReturnType {
         fn visit_expr(&mut self, expr: &HirExpression) {
-            if !matches!(expr.kind, HirExpressionKind::Clausura(..)) {
+            if !matches!(expr.kind, HirExpressionKind::Closure(..)) {
                 radix_hir::visit::walk_expr(self, expr);
             }
         }
 
         fn visit_stmt(&mut self, statement: &HirStatement) {
             if self.0.is_none()
-                && let HirStatementKind::Redde(Some(value)) = &statement.kind
+                && let HirStatementKind::Return(Some(value)) = &statement.kind
             {
                 self.0 = value.ty;
             }
@@ -473,7 +473,7 @@ impl Emitter<'_> {
         let Value::List(elem) = list.value else {
             return Err(not_yet("index access on a value that is not a list"));
         };
-        if matches!(index.kind, HirExpressionKind::Intervallum { .. }) {
+        if matches!(index.kind, HirExpressionKind::Range { .. }) {
             if matches!(elem, Elem::Tensor(_)) {
                 return Err(not_yet("list window on a list of tensors"));
             }
@@ -551,7 +551,7 @@ impl Emitter<'_> {
         elem: Elem,
         index: &HirExpression,
     ) -> Result<Operand, CodegenError> {
-        let HirExpressionKind::Intervallum {
+        let HirExpressionKind::Range {
             start,
             end,
             step,

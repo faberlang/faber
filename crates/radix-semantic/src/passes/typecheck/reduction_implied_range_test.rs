@@ -21,7 +21,7 @@ fn range(end: i64, kind: HirRangeKind, implied_start: bool) -> HirExpression {
             lit
         }
     }
-    expr(HirExpressionKind::Intervallum {
+    expr(HirExpressionKind::Range {
         start: Box::new(integer(0)),
         end: Box::new(integer(end)),
         step: None,
@@ -112,7 +112,7 @@ fn range_lockstep_checks_sources_and_binder_scope() {
                 vec![HirStatement {
                     id: HirId(20),
                     span: Span::default(),
-                    kind: HirStatementKind::Redde(Some(expr(HirExpressionKind::Path(extra)))),
+                    kind: HirStatementKind::Return(Some(expr(HirExpressionKind::Path(extra)))),
                 }],
                 None,
                 Span::default(),
@@ -188,7 +188,7 @@ fn range_lockstep_checks_sources_and_binder_scope() {
     let HirExpressionKind::Reduction { source, .. } = &mut broken.kind else {
         panic!()
     };
-    let HirExpressionKind::Intervallum { end, .. } = &mut source.kind else {
+    let HirExpressionKind::Range { end, .. } = &mut source.kind else {
         panic!()
     };
     **end = expr(HirExpressionKind::Literal(HirLiteral::Bool(true)));
@@ -222,7 +222,7 @@ fn range_lockstep_reduction_length_diagnostics_have_stable_identity_and_argument
     use radix_target::Target;
 
     fn range_from(start: HirExpression, end: HirExpression, kind: HirRangeKind) -> HirExpression {
-        expr(HirExpressionKind::Intervallum {
+        expr(HirExpressionKind::Range {
             start: Box::new(start),
             end: Box::new(end),
             step: None,
@@ -258,7 +258,7 @@ fn range_lockstep_reduction_length_diagnostics_have_stable_identity_and_argument
                 vec![HirStatement {
                     id: HirId(21),
                     span: radix_lexer::Span::default(),
-                    kind: HirStatementKind::Redde(Some(expr(HirExpressionKind::Path(DefId(911))))),
+                    kind: HirStatementKind::Return(Some(expr(HirExpressionKind::Path(DefId(911))))),
                 }],
                 None,
                 radix_lexer::Span::default(),
@@ -399,7 +399,7 @@ fn range_lockstep_reduction_length_diagnostics_have_stable_identity_and_argument
     for dynamic_first in [true, false] {
         checker.errors.clear();
         let mut dynamic_range = range(0, HirRangeKind::Inclusive, true);
-        let HirExpressionKind::Intervallum { end, .. } = &mut dynamic_range.kind else {
+        let HirExpressionKind::Range { end, .. } = &mut dynamic_range.kind else {
             panic!()
         };
         **end = expr(HirExpressionKind::Path(DefId(900)));
@@ -479,7 +479,7 @@ fn range_lockstep_extra_binder_proves_index_and_does_not_escape() {
             vec![HirStatement {
                 id: HirId(100),
                 span: Span::default(),
-                kind: HirStatementKind::Redde(Some(index)),
+                kind: HirStatementKind::Return(Some(index)),
             }],
             None,
             Span::default(),
@@ -507,7 +507,7 @@ fn range_lockstep_extra_binder_proves_index_and_does_not_escape() {
         panic!()
     };
     lockstep[0].source = range(0, HirRangeKind::Exclusive, false);
-    let HirExpressionKind::Intervallum { start, .. } = &mut lockstep[0].source.kind else {
+    let HirExpressionKind::Range { start, .. } = &mut lockstep[0].source.kind else {
         panic!()
     };
     **start = expr(HirExpressionKind::Literal(HirLiteral::Int(4)));

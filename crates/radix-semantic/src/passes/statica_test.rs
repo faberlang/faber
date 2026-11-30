@@ -442,7 +442,7 @@ fn const_set_conversion_from_constant_list_is_admitted() {
     );
     assert!(matches!(
         konst.value.kind,
-        HirExpressionKind::Conversio { .. }
+        HirExpressionKind::Conversion { .. }
     ));
 }
 
@@ -454,7 +454,7 @@ fn const_set_direct_destination_typed_list_is_admitted() {
     );
     assert!(matches!(
         konst.value.kind,
-        HirExpressionKind::Conversio { .. }
+        HirExpressionKind::Conversion { .. }
     ));
 }
 
@@ -464,7 +464,7 @@ fn const_set_folds_constant_elements_and_keeps_authored() {
         "fixum textus PRAE = \"ab\"\nfixum copia<textus> NOMINA = [PRAE + \"cd\", \"ef\"] ↦ copia<textus>\n",
         "NOMINA",
     );
-    let HirExpressionKind::Conversio { source, .. } = &konst.value.kind else {
+    let HirExpressionKind::Conversion { source, .. } = &konst.value.kind else {
         panic!("expected conversion, got {:?}", konst.value.kind);
     };
     let HirExpressionKind::Array(elements) = &source.kind else {

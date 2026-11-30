@@ -50,7 +50,7 @@ impl HirVisitor for SortKeyType {
         // Return value expressions can themselves contain selector returns;
         // the type checker visits those before recording the enclosing return.
         radix_hir::visit::walk_stmt(self, stmt);
-        if let HirStatementKind::Redde(Some(value)) = &stmt.kind {
+        if let HirStatementKind::Return(Some(value)) = &stmt.kind {
             // Inferred-return checking starts with the first selector return;
             // later returns must not simply replace that type.
             if self.ty.is_none() {
@@ -66,7 +66,7 @@ impl HirVisitor for SortKeyType {
     }
 
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if matches!(expr.kind, HirExpressionKind::Clausura(..)) {
+        if matches!(expr.kind, HirExpressionKind::Closure(..)) {
             return;
         }
         let body = match &expr.kind {
@@ -1074,7 +1074,7 @@ impl FunctionBuilder<'_> {
                 };
                 let closure = HirExpression {
                     id: expr.id,
-                    kind: HirExpressionKind::Clausura(
+                    kind: HirExpressionKind::Closure(
                         vec![radix_hir::HirParam {
                             def_id: binding.0,
                             name: binding.1,

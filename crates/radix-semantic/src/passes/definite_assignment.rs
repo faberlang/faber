@@ -38,8 +38,8 @@ use crate::{Resolver, SemanticError, SemanticErrorKind, TypeTable};
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
-    DefId, HirBlock, HirCape, HirCasuArm, HirExpression, HirExpressionKind, HirFunction, HirItem,
-    HirItemKind, HirLocal, HirModule, HirParam, HirParamMode, HirPattern, HirStatement,
+    DefId, HirBlock, HirCatch, HirExpression, HirExpressionKind, HirFunction, HirItem, HirItemKind,
+    HirLocal, HirMatchArm, HirModule, HirParam, HirParamMode, HirPattern, HirStatement,
     HirStatementKind,
 };
 use radix_lexer::{Interner, Symbol};
@@ -204,8 +204,8 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         // Writable `In` parameters and exclusive-value types bypass this restriction. Explicit `De`
         // references leave through-write rejection to borrow checking; other non-exclusive modes
         // permit callee-local rebinding but are added to write_once to refuse writes through them.
-        if !matches!(param.mode, HirParamMode::In) && !self.types.is_exclusive_value(param.ty) {
-            if matches!(param.mode, HirParamMode::De) {
+        if !matches!(param.mode, HirParamMode::Mut) && !self.types.is_exclusive_value(param.ty) {
+            if matches!(param.mode, HirParamMode::Ref) {
                 self.repointable.insert(param.def_id);
             } else {
                 self.write_once.insert(param.def_id);
@@ -235,21 +235,21 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         match &stmt.kind {
             HirStatementKind::Local(local) => self.check_local(local),
             HirStatementKind::Expr(expr) => self.visit_expr(expr),
-            HirStatementKind::Redde(value) | HirStatementKind::ReddeFilum(value) => {
+            HirStatementKind::Return(value) | HirStatementKind::ReturnThread(value) => {
                 if let Some(expr) = value {
                     self.visit_expr(expr);
                 }
             }
             HirStatementKind::ReduceNext(expr) => self.visit_expr(expr),
             HirStatementKind::ReduceStop
-            | HirStatementKind::Siste
-            | HirStatementKind::Rumpe
-            | HirStatementKind::Perge
-            | HirStatementKind::Tacet => {}
+            | HirStatementKind::UnsupportedReduceStop
+            | HirStatementKind::Break
+            | HirStatementKind::Continue
+            | HirStatementKind::Pass => {}
             HirStatementKind::IncDec(inc_dec) => self.op_assign(&inc_dec.target),
             // Each guard body is optional for this analysis, even if it terminates at runtime.
             // Later clauses inherit the join rather than only the paths that reached them.
-            HirStatementKind::Custodi(custodi) => {
+            HirStatementKind::Guard(custodi) => {
                 for clause in &custodi.clauses {
                     self.visit_expr(&clause.cond);
                     // Guard success and the skipped clause must start from the same state. Moving
@@ -474,14 +474,14 @@ impl<'a> DefiniteAssignmentChecker<'a> {
     }
 
     /// A caught error is initialized by handler entry, not by an authored initializer.
-    fn check_cape(&mut self, cape: &HirCape) {
+    fn check_cape(&mut self, cape: &HirCatch) {
         self.track_binding(cape.binding_def_id);
         self.mark_assigned(cape.binding_def_id);
         self.check_block(&cape.body);
     }
 
     /// A throw may enter the handler before or after any protected assignment.
-    fn check_handled(&mut self, body: &HirBlock, catch: &HirCape) {
+    fn check_handled(&mut self, body: &HirBlock, catch: &HirCatch) {
         let incoming = self.states.clone();
         self.visit_block(body);
         let normal = std::mem::take(&mut self.states);
@@ -496,7 +496,7 @@ impl<'a> DefiniteAssignmentChecker<'a> {
     }
 
     /// Analyze one branch after making its pattern-bound inputs available.
-    fn check_casu_arm(&mut self, arm: &HirCasuArm) {
+    fn check_casu_arm(&mut self, arm: &HirMatchArm) {
         self.assign_pattern_bindings(&arm.patterns);
         self.visit_expr(&arm.body);
     }
@@ -595,7 +595,7 @@ fn block_exits(
     variants: &FxHashMap<DefId, Vec<DefId>>,
 ) -> bool {
     block.statements.iter().any(|stmt| match &stmt.kind {
-        HirStatementKind::Redde(_) | HirStatementKind::Rumpe | HirStatementKind::Perge => true,
+        HirStatementKind::Return(_) | HirStatementKind::Break | HirStatementKind::Continue => true,
         HirStatementKind::Expr(expr) => expr_exits(expr, types, variants),
         _ => false,
     }) || block
@@ -615,7 +615,7 @@ fn expr_exits(
         HirExpressionKind::Handled { body, catch } => {
             block_exits(body, types, variants) && block_exits(&catch.body, types, variants)
         }
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             then_block,
             then_catch,
             else_block,
@@ -640,8 +640,10 @@ fn expr_exits(
             }
             None => !contains_rumpe_block(body),
         },
-        HirExpressionKind::Dum(cond, body) => is_literal_true(cond) && !contains_rumpe_block(body),
-        HirExpressionKind::Discerne {
+        HirExpressionKind::While(cond, body) => {
+            is_literal_true(cond) && !contains_rumpe_block(body)
+        }
+        HirExpressionKind::Match {
             scrutinees, arms, ..
         } => {
             discerne_definitely_covered(scrutinees, arms, types, variants)
@@ -684,7 +686,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
             }
             // `↤` stores exactly like ordinary `←`: the source (and its `⊥`
             // recovery) are reads, then the target binding is assigned.
-            HirExpressionKind::ConversioAssign {
+            HirExpressionKind::ConversionAssign {
                 target,
                 source,
                 recovery,
@@ -697,7 +699,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 self.assign_binding(target);
             }
 
-            HirExpressionKind::Discerne {
+            HirExpressionKind::Match {
                 scrutinees, arms, ..
             } => {
                 for scrutinee in scrutinees {
@@ -715,7 +717,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
             // a skipped iteration, so this is not a proof of initialization after a zero-trip loop.
             // These overrides register value binders, not the coordinate/thread IDs that the shared
             // walker would report through visit_def; those IDs remain untracked by read_binding.
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 binding,
                 iter,
                 body: block,
@@ -733,7 +735,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 self.mark_assigned(*binding);
                 self.visit_block(block);
             }
-            HirExpressionKind::IteraLockstep {
+            HirExpressionKind::ForLockstep {
                 sources,
                 bindings,
                 body,
@@ -752,7 +754,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 }
                 self.visit_block(body);
             }
-            HirExpressionKind::IteraCampi {
+            HirExpressionKind::ForFields {
                 source,
                 name_binding,
                 value_binding,
@@ -771,7 +773,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                     self.visit_block(&step.body);
                 }
             }
-            HirExpressionKind::IteraRange {
+            HirExpressionKind::ForRange {
                 ranges,
                 bindings,
                 body,
@@ -872,7 +874,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                     self.visit_block(body);
                 }
             }
-            HirExpressionKind::Clausura(params, _, _, body) => {
+            HirExpressionKind::Closure(params, _, _, body) => {
                 // Closure writes must not initialize outer slots when the closure is merely
                 // constructed. Captured IDs are untracked in this fresh state and their reads are
                 // ignored; only closure parameters and locals receive initialization checks.
@@ -889,7 +891,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 self.sponte_slots = saved_sponte;
             }
             HirExpressionKind::Handled { body, catch } => self.check_handled(body, catch),
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 cond,
                 then_block,
                 then_catch,
@@ -929,7 +931,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
         }
     }
 
-    fn visit_cape(&mut self, cape: &HirCape) {
+    fn visit_cape(&mut self, cape: &HirCatch) {
         self.check_cape(cape);
     }
 }

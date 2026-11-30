@@ -88,7 +88,7 @@ fn presentation_free_range_callers() {
     let S::Expr(outer) = &mut analyzed.hir.entry.as_mut().unwrap().statements[1].kind else {
         panic!("outer loop")
     };
-    let E::Itera {
+    let E::For {
         binding,
         binding_name,
         iter,
@@ -101,7 +101,7 @@ fn presentation_free_range_callers() {
     let S::Expr(inner) = &body.statements[0].kind else {
         panic!("inner loop")
     };
-    let E::Itera {
+    let E::For {
         binding: b,
         binding_name: n,
         iter: inner_iter,
@@ -113,12 +113,12 @@ fn presentation_free_range_callers() {
     };
     let mut ranges = vec![(**iter).clone(), (**inner_iter).clone()];
     for range in &mut ranges {
-        let E::Intervallum { implied_start, .. } = &mut range.kind else {
+        let E::Range { implied_start, .. } = &mut range.kind else {
             panic!("range")
         };
         *implied_start = true;
     }
-    outer.kind = E::IteraRange {
+    outer.kind = E::ForRange {
         ranges,
         bindings: vec![(*binding, *binding_name), (*b, *n)],
         body: inner_body.clone(),
@@ -149,23 +149,23 @@ fn implied_stepped_reduction_hir_traps_on_empty_walk() {
     let S::Expr(loop_expr) = &statements[0].kind else {
         panic!("loop")
     };
-    let E::Itera { iter, .. } = &loop_expr.kind else {
+    let E::For { iter, .. } = &loop_expr.kind else {
         panic!("walk")
     };
-    let E::Intervallum { step, .. } = &iter.kind else {
+    let E::Range { step, .. } = &iter.kind else {
         panic!("range")
     };
     let step = step.clone();
     let S::Expr(print) = &mut statements[1].kind else {
         panic!("print")
     };
-    let E::Scribe(_, args) = &mut print.kind else {
+    let E::Output(_, args) = &mut print.kind else {
         panic!("scribe")
     };
     let E::Reduction { source, .. } = &mut args[0].kind else {
         panic!("reduction")
     };
-    let E::Intervallum { step: target, .. } = &mut source.kind else {
+    let E::Range { step: target, .. } = &mut source.kind else {
         panic!("source")
     };
     *target = step;
@@ -225,24 +225,24 @@ fn presentation_free_first_empty_range_evaluates_and_checks_step() {
         let S::Expr(loop_expr) = &statements[0].kind else {
             panic!("loop")
         };
-        let E::Itera { iter, .. } = &loop_expr.kind else {
+        let E::For { iter, .. } = &loop_expr.kind else {
             panic!("walk")
         };
-        let E::Intervallum { step, .. } = &iter.kind else {
+        let E::Range { step, .. } = &iter.kind else {
             panic!("range")
         };
         let step = step.clone();
         let S::Expr(print) = &statements[1].kind else {
             panic!("print")
         };
-        let E::Scribe(_, args) = &print.kind else {
+        let E::Output(_, args) = &print.kind else {
             panic!("scribe")
         };
         let optional = args[0].ty;
         let S::Expr(print) = &mut statements[2].kind else {
             panic!("print")
         };
-        let E::Scribe(_, args) = &mut print.kind else {
+        let E::Output(_, args) = &mut print.kind else {
             panic!("scribe")
         };
         args[0].ty = optional;
@@ -250,7 +250,7 @@ fn presentation_free_first_empty_range_evaluates_and_checks_step() {
             panic!("reduction")
         };
         *op = HirReductionOp::First;
-        let E::Intervallum { step: target, .. } = &mut source.kind else {
+        let E::Range { step: target, .. } = &mut source.kind else {
             panic!("source")
         };
         *target = step;
@@ -329,7 +329,7 @@ fn direct_lockstep_error(
         id: HirId(40),
         kind: S::Expr(HirExpression {
             id: HirId(41),
-            kind: E::IteraLockstep {
+            kind: E::ForLockstep {
                 sources,
                 coordinates,
                 bindings,
@@ -474,7 +474,7 @@ fn direct_range_source(numerus: radix_types::TypeId) -> HirExpression {
     };
     HirExpression {
         id: HirId(52),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(literal(0, HirId(53))),
             end: Box::new(literal(2, HirId(54))),
             step: None,
@@ -736,7 +736,7 @@ fn lockstep_from_nested(source: &str) -> Result<String, CodegenError> {
     let S::Expr(outer) = &mut statement.kind else {
         panic!("outer statement")
     };
-    let E::Itera {
+    let E::For {
         binding,
         binding_name,
         iter,
@@ -749,7 +749,7 @@ fn lockstep_from_nested(source: &str) -> Result<String, CodegenError> {
     let S::Expr(inner) = &body.statements[0].kind else {
         panic!("inner statement")
     };
-    let E::Itera {
+    let E::For {
         binding: b,
         binding_name: n,
         iter: inner_iter,
@@ -759,7 +759,7 @@ fn lockstep_from_nested(source: &str) -> Result<String, CodegenError> {
     else {
         panic!("inner loop")
     };
-    outer.kind = E::IteraLockstep {
+    outer.kind = E::ForLockstep {
         sources: vec![(**iter).clone(), (**inner_iter).clone()],
         bindings: vec![(*binding, *binding_name), (*b, *n)],
         coordinates: vec![],
@@ -838,7 +838,7 @@ fn product_from_nested(source: &str) -> String {
     let S::Expr(outer) = &mut analyzed.hir.entry.as_mut().unwrap().statements[0].kind else {
         panic!("outer statement")
     };
-    let E::Itera {
+    let E::For {
         binding,
         binding_name,
         iter,
@@ -851,7 +851,7 @@ fn product_from_nested(source: &str) -> String {
     let S::Expr(inner) = &body.statements[0].kind else {
         panic!("inner statement")
     };
-    let E::Itera {
+    let E::For {
         binding: b,
         binding_name: n,
         iter: inner_iter,
@@ -861,7 +861,7 @@ fn product_from_nested(source: &str) -> String {
     else {
         panic!("inner loop")
     };
-    outer.kind = E::IteraRange {
+    outer.kind = E::ForRange {
         ranges: vec![(**iter).clone(), (**inner_iter).clone()],
         bindings: vec![(*binding, *binding_name), (*b, *n)],
         body: inner_body.clone(),

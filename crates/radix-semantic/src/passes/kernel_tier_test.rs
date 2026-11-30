@@ -233,7 +233,7 @@ main {{ }}
                 .statements
                 .iter()
                 .find_map(|statement| match &statement.kind {
-                    radix_hir::HirStatementKind::Redde(Some(expression)) => Some(expression),
+                    radix_hir::HirStatementKind::Return(Some(expression)) => Some(expression),
                     _ => None,
                 })
                 .expect("return");

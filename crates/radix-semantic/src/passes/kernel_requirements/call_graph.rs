@@ -97,7 +97,7 @@ fn kernel_constant_argument(
         }
         HirExpressionKind::Path(def_id) => const_values.get(def_id).copied(),
         HirExpressionKind::Field(object, member) => imported_int_const(resolver, object, *member),
-        HirExpressionKind::Conversio {
+        HirExpressionKind::Conversion {
             source,
             implicit: Some(_),
             ..

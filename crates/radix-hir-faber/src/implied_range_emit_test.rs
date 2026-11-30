@@ -4,8 +4,8 @@ use super::*;
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
-    DefId, HirBlock, HirExpression, HirExpressionKind, HirId, HirIteraMode, HirLiteral,
-    HirRangeKind, HirReductionOp, HirStatement, HirStatementKind,
+    DefId, HirBlock, HirExpression, HirExpressionKind, HirForMode, HirId, HirLiteral, HirRangeKind,
+    HirReductionOp, HirStatement, HirStatementKind,
 };
 use radix_lexer::{Interner, Span, Symbol, TokenKind};
 use radix_types::TypeTable;
@@ -47,7 +47,7 @@ impl KeywordSurface for EnglishSurface {
 fn range(id: u32, inclusive: bool, name: DefId, implied_start: bool) -> HirExpression {
     HirExpression {
         id: HirId(id),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(HirExpression {
                 id: HirId(id + 1),
                 kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
@@ -76,8 +76,8 @@ fn range(id: u32, inclusive: bool, name: DefId, implied_start: bool) -> HirExpre
 fn loop_expr(id: u32, source: HirExpression, name: Symbol) -> HirExpression {
     HirExpression {
         id: HirId(id),
-        kind: HirExpressionKind::Itera {
-            mode: HirIteraMode::Ab,
+        kind: HirExpressionKind::For {
+            mode: HirForMode::Range,
             coordinates: Vec::new(),
             filum: None,
             binding: DefId(2),
@@ -117,8 +117,8 @@ fn threaded_loop_expr(
 ) -> HirExpression {
     HirExpression {
         id: HirId(id),
-        kind: HirExpressionKind::Itera {
-            mode: HirIteraMode::Ab,
+        kind: HirExpressionKind::For {
+            mode: HirForMode::Range,
             coordinates,
             filum: Some(lane_domain),
             binding: DefId(id + 1),
@@ -241,8 +241,8 @@ fn same_lane_rank2_first_clause_still_emits_one_comma_head() {
     let col = interner.intern("col");
     let inner = HirExpression {
         id: HirId(20),
-        kind: HirExpressionKind::Itera {
-            mode: radix_hir::HirIteraMode::Ex,
+        kind: HirExpressionKind::For {
+            mode: radix_hir::HirForMode::From,
             coordinates: vec![(DefId(6), j)],
             filum: Some(5),
             binding: DefId(7),
@@ -262,8 +262,8 @@ fn same_lane_rank2_first_clause_still_emits_one_comma_head() {
     };
     let outer = HirExpression {
         id: HirId(22),
-        kind: HirExpressionKind::Itera {
-            mode: radix_hir::HirIteraMode::Ex,
+        kind: HirExpressionKind::For {
+            mode: radix_hir::HirForMode::From,
             coordinates: vec![(DefId(3), r), (DefId(4), c)],
             filum: Some(5),
             binding: DefId(5),
@@ -473,8 +473,8 @@ fn range_coord_witness_emits_at_clause_and_omits_synthesized_local() {
     };
     let expr = HirExpression {
         id: HirId(20),
-        kind: HirExpressionKind::Itera {
-            mode: HirIteraMode::Ab,
+        kind: HirExpressionKind::For {
+            mode: HirForMode::Range,
             coordinates: Vec::new(),
             filum: None,
             binding: DefId(2),
@@ -543,8 +543,8 @@ fn same_lane_range_coord_comma_head_emits_combined_at_and_omits_locals() {
     };
     let inner = HirExpression {
         id: HirId(20),
-        kind: HirExpressionKind::Itera {
-            mode: HirIteraMode::Ab,
+        kind: HirExpressionKind::For {
+            mode: HirForMode::Range,
             coordinates: Vec::new(),
             filum: Some(7),
             binding: DefId(4),
@@ -579,8 +579,8 @@ fn same_lane_range_coord_comma_head_emits_combined_at_and_omits_locals() {
     };
     let outer = HirExpression {
         id: HirId(30),
-        kind: HirExpressionKind::Itera {
-            mode: HirIteraMode::Ab,
+        kind: HirExpressionKind::For {
+            mode: HirForMode::Range,
             coordinates: Vec::new(),
             filum: Some(7),
             binding: DefId(3),
@@ -675,7 +675,7 @@ fn implied_range_groups_bounds_for_the_head_grammar() {
     };
     let with_bounds = |op| {
         let mut source = range(10, false, DefId(1), true);
-        if let HirExpressionKind::Intervallum { end, step, .. } = &mut source.kind {
+        if let HirExpressionKind::Range { end, step, .. } = &mut source.kind {
             *end = Box::new(binary(op));
             *step = Some(Box::new(binary(op)));
         }
@@ -780,7 +780,7 @@ fn unbounded_loops_preserve_shorthand_and_explicit_start_forms() {
         };
         HirExpression {
             id: HirId(42),
-            kind: HirExpressionKind::Intervallum {
+            kind: HirExpressionKind::Range {
                 start: Box::new(lit_int(43, start)),
                 end: Box::new(end),
                 step: step.map(|s| Box::new(lit_int(44, s))),
@@ -815,7 +815,7 @@ fn unbounded_loops_preserve_shorthand_and_explicit_start_forms() {
         kind: HirExpressionKind::Loop(HirBlock::simple(
             vec![HirStatement {
                 id: HirId(55),
-                kind: HirStatementKind::Rumpe,
+                kind: HirStatementKind::Break,
                 span: Span::default(),
             }],
             None,

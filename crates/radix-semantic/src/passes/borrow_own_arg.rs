@@ -357,7 +357,7 @@ pub(super) fn block_diverges(block: &HirBlock) -> bool {
         && block.statements.last().is_some_and(|stmt| {
             matches!(
                 stmt.kind,
-                HirStatementKind::Redde(_) | HirStatementKind::Rumpe | HirStatementKind::Perge
+                HirStatementKind::Return(_) | HirStatementKind::Break | HirStatementKind::Continue
             )
         })
 }
@@ -389,8 +389,8 @@ impl HirVisitor for LeaveFinder {
     /// Treat a return at any loop depth as an exit, but count breaks only at depth zero.
     fn visit_stmt(&mut self, stmt: &radix_hir::HirStatement) {
         let leaves = match stmt.kind {
-            HirStatementKind::Redde(_) => true,
-            HirStatementKind::Rumpe => self.loop_depth == 0,
+            HirStatementKind::Return(_) => true,
+            HirStatementKind::Break => self.loop_depth == 0,
             _ => false,
         };
         if leaves {
@@ -403,13 +403,13 @@ impl HirVisitor for LeaveFinder {
     /// Exclude closure returns and keep nested-loop breaks from suppressing an outer-loop error.
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
-            HirExpressionKind::Clausura(..) => {}
+            HirExpressionKind::Closure(..) => {}
             HirExpressionKind::Loop(_)
-            | HirExpressionKind::Dum(..)
-            | HirExpressionKind::Itera { .. }
-            | HirExpressionKind::IteraLockstep { .. }
-            | HirExpressionKind::IteraCampi { .. }
-            | HirExpressionKind::IteraRange { .. } => {
+            | HirExpressionKind::While(..)
+            | HirExpressionKind::For { .. }
+            | HirExpressionKind::ForLockstep { .. }
+            | HirExpressionKind::ForFields { .. }
+            | HirExpressionKind::ForRange { .. } => {
                 self.loop_depth += 1;
                 walk_expr(self, expr);
                 self.loop_depth -= 1;

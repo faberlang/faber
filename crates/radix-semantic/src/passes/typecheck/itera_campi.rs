@@ -227,7 +227,7 @@ fn prune_field_walk_matches(
 
     impl HirVisitorMut for MatchPruner<'_, '_> {
         fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
-            if let HirExpressionKind::Discerne {
+            if let HirExpressionKind::Match {
                 scrutinees, arms, ..
             } = &mut expr.kind
                 && scrutinees.len() == 1
@@ -373,11 +373,11 @@ fn literal_matches_type(
             matches!(lit, radix_hir::HirLiteral::Ascii(_))
         }
         Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => {
-            matches!(lit, radix_hir::HirLiteral::Octeti(_))
+            matches!(lit, radix_hir::HirLiteral::Bytes(_))
         }
         Type::Primitive(Primitive::Regex) => matches!(lit, radix_hir::HirLiteral::Regex(..)),
         Type::Primitive(Primitive::Json) | Type::Primitive(Primitive::Value) => {
-            matches!(lit, radix_hir::HirLiteral::JsonValor(_))
+            matches!(lit, radix_hir::HirLiteral::JsonValue(_))
         }
         Type::Primitive(Primitive::Int | Primitive::Float)
         | Type::SizedNumeric(..)
@@ -483,7 +483,7 @@ impl HirVisitorMut for DefRewriter<'_> {
         expr.id = self.next_id();
         match &mut expr.kind {
             HirExpressionKind::Path(def_id) => self.def(def_id),
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 coordinates,
                 binding,
                 ..
@@ -491,7 +491,7 @@ impl HirVisitorMut for DefRewriter<'_> {
                 self.defs(coordinates);
                 self.def(binding);
             }
-            HirExpressionKind::IteraLockstep {
+            HirExpressionKind::ForLockstep {
                 coordinates,
                 bindings,
                 ..
@@ -499,8 +499,8 @@ impl HirVisitorMut for DefRewriter<'_> {
                 self.defs(coordinates);
                 self.defs(bindings);
             }
-            HirExpressionKind::IteraRange { bindings, .. } => self.defs(bindings),
-            HirExpressionKind::IteraCampi {
+            HirExpressionKind::ForRange { bindings, .. } => self.defs(bindings),
+            HirExpressionKind::ForFields {
                 name_binding,
                 value_binding,
                 ..
@@ -567,7 +567,7 @@ impl HirVisitorMut for DefRewriter<'_> {
         }
     }
 
-    fn visit_cape_mut(&mut self, cape: &mut HirCape) {
+    fn visit_cape_mut(&mut self, cape: &mut HirCatch) {
         self.def(&mut cape.binding_def_id);
         self.visit_block_mut(&mut cape.body);
     }

@@ -7,8 +7,8 @@ use crate::surface::{KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
-    DefId, HirBlock, HirCallArg, HirCasuArm, HirExpression, HirExpressionKind, HirFieldStep, HirId,
-    HirLiteral, HirPattern, HirStatement, HirStatementKind,
+    DefId, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirFieldStep, HirId, HirLiteral,
+    HirMatchArm, HirPattern, HirStatement, HirStatementKind,
 };
 use radix_lexer::{Interner, Span, Symbol, TokenKind};
 use radix_types::{Primitive, TypeTable};
@@ -61,7 +61,7 @@ fn make_arm(
     rows_span: Span,
     call_span: Span,
     arg_expr: HirExpression,
-) -> HirCasuArm {
+) -> HirMatchArm {
     let receiver = HirExpression {
         id: HirId(id_base + 1),
         kind: HirExpressionKind::Path(rows_def),
@@ -86,7 +86,7 @@ fn make_arm(
         ty: None,
         span: call_span,
     };
-    HirCasuArm {
+    HirMatchArm {
         patterns: vec![HirPattern::TypeTest {
             ty,
             candidate: None,
@@ -184,7 +184,7 @@ fn multi_arm_match_in_itera_campi_preserves_all_arms_when_step_body_is_pruned() 
             id: HirId(31),
             kind: HirStatementKind::Expr(HirExpression {
                 id: HirId(32),
-                kind: HirExpressionKind::Discerne {
+                kind: HirExpressionKind::Match {
                     scrutinees: vec![HirExpression {
                         id: HirId(33),
                         kind: HirExpressionKind::Path(item_def),
@@ -242,13 +242,13 @@ fn multi_arm_match_in_itera_campi_preserves_all_arms_when_step_body_is_pruned() 
         },
     );
 
-    let step_block = |id_base: u32, arm: HirCasuArm| -> Box<HirBlock> {
+    let step_block = |id_base: u32, arm: HirMatchArm| -> Box<HirBlock> {
         Box::new(HirBlock {
             statements: vec![HirStatement {
                 id: HirId(id_base + 1),
                 kind: HirStatementKind::Expr(HirExpression {
                     id: HirId(id_base + 2),
-                    kind: HirExpressionKind::Discerne {
+                    kind: HirExpressionKind::Match {
                         scrutinees: vec![HirExpression {
                             id: HirId(id_base + 3),
                             kind: HirExpressionKind::Path(item_def),
@@ -272,7 +272,7 @@ fn multi_arm_match_in_itera_campi_preserves_all_arms_when_step_body_is_pruned() 
 
     let itera = HirExpression {
         id: HirId(40),
-        kind: HirExpressionKind::IteraCampi {
+        kind: HirExpressionKind::ForFields {
             source: Box::new(HirExpression {
                 id: HirId(41),
                 kind: HirExpressionKind::Path(display_def),

@@ -29,7 +29,7 @@ fn helper_call(helper: DefId) -> HirExpression {
 }
 
 fn closure(body: HirExpression) -> HirExpression {
-    expression(HirExpressionKind::Clausura(Vec::new(), None, None, Box::new(body)))
+    expression(HirExpressionKind::Closure(Vec::new(), None, None, Box::new(body)))
 }
 
 fn method(receiver: HirExpression, args: Vec<HirExpression>) -> HirExpression {
@@ -62,7 +62,7 @@ fn block(expressions: Vec<HirExpression>, eligible: bool) -> HirExpression {
             .into_iter()
             .map(|expr| HirStatement { id: HirId(0), kind: HirStatementKind::Expr(expr), span: Span::default() })
             .collect(),
-        breakable: eligible.then_some(HirBreakableKind::FacIdonea),
+        breakable: eligible.then_some(HirBreakableKind::DoEligible),
         ..Default::default()
     }))
 }

@@ -113,7 +113,7 @@ impl Fold<'_> {
             }
             Some(Primitive::Bytes) => {
                 let payload = self.interner.intern(&octeti_literal_payload(bytes));
-                Ok(HirLiteral::Octeti(payload))
+                Ok(HirLiteral::Bytes(payload))
             }
             _ => Err(ISSUE_TYPE_REQUIRED),
         }
@@ -160,7 +160,7 @@ impl HirVisitorMut for Fold<'_> {
         // and compile-time forms are materialized too. Replacement is safe here:
         // an `Insere` itself has no children whose effects could be discarded.
         walk_expr_mut(self, expr);
-        let HirExpressionKind::Insere(path) = expr.kind else {
+        let HirExpressionKind::Embed(path) = expr.kind else {
             return;
         };
         match self.literal_for(path, expr.ty) {

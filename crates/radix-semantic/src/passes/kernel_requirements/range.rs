@@ -537,7 +537,7 @@ pub(super) fn mutated_bindings_in_loop(
         fn visit_expr(&mut self, expr: &HirExpression) {
             match &expr.kind {
                 HirExpressionKind::Assign(target, _)
-                | HirExpressionKind::ConversioAssign { target, .. } => {
+                | HirExpressionKind::ConversionAssign { target, .. } => {
                     self.record_target(target);
                 }
                 HirExpressionKind::Call(_, _, args, _)

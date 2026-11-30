@@ -1370,14 +1370,14 @@ fn modular_tensor_initializer_and_return_wrap_instead_of_trapping() {
     };
     let modular_tensor = analyzed.types.tensor_with_shape(modular, shape);
     expr.ty = Some(modular_tensor);
-    if let radix_hir::HirExpressionKind::Conversio {
+    if let radix_hir::HirExpressionKind::Conversion {
         source: inner,
         target,
         ..
     } = &mut expr.kind
     {
         inner.ty = Some(modular_tensor);
-        *target = radix_hir::HirConversioTarget::Type(modular_tensor);
+        *target = radix_hir::HirConversionTarget::Type(modular_tensor);
     }
     local.ty = Some(modular_tensor);
 

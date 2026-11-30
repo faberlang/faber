@@ -12,7 +12,7 @@ struct CapeBindingCollector {
 }
 
 impl HirVisitor for CapeBindingCollector {
-    fn visit_cape(&mut self, cape: &radix_hir::HirCape) {
+    fn visit_cape(&mut self, cape: &radix_hir::HirCatch) {
         self.tys.push(cape.binding_ty);
         walk_cape(self, cape);
     }

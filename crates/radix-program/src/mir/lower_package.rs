@@ -1628,7 +1628,7 @@ fn transplant_expr(
         HirExpressionKind::Literal(literal) => {
             HirExpressionKind::Literal(transplant_literal(literal, source_interner, entry_interner))
         }
-        HirExpressionKind::Vacua => HirExpressionKind::Vacua,
+        HirExpressionKind::Empty => HirExpressionKind::Empty,
         HirExpressionKind::Binary(op, lhs, rhs) => HirExpressionKind::Binary(
             *op,
             Box::new(transplant_expr(
@@ -1729,7 +1729,7 @@ fn transplant_expr(
             });
             HirExpressionKind::Tuple(transplanted, type_args)
         }
-        HirExpressionKind::Scriptum(template, items) => {
+        HirExpressionKind::FormatCall(template, items) => {
             let mut transplanted = Vec::with_capacity(items.len());
             for item in items {
                 transplanted.push(transplant_expr(
@@ -1743,12 +1743,12 @@ fn transplant_expr(
                     const_path_rewrites,
                 )?);
             }
-            HirExpressionKind::Scriptum(
+            HirExpressionKind::FormatCall(
                 remap_payload_symbol(*template, source_interner, entry_interner),
                 transplanted,
             )
         }
-        HirExpressionKind::Scribe(kind, items) => {
+        HirExpressionKind::Output(kind, items) => {
             let mut transplanted = Vec::with_capacity(items.len());
             for item in items {
                 transplanted.push(transplant_expr(
@@ -1762,14 +1762,14 @@ fn transplant_expr(
                     const_path_rewrites,
                 )?);
             }
-            HirExpressionKind::Scribe(*kind, transplanted)
+            HirExpressionKind::Output(*kind, transplanted)
         }
         // Static type ascription (`∷`): the source expression and the target
         // type both travel. Const data members across library boundaries use
         // this shape for typed literals (`sit f32 GELU_ALPHA ← (0.79… ∷
         // f32)`), so the transplant must carry it through the entry's
         // top-level-const seam instead of failing closed.
-        HirExpressionKind::Verte {
+        HirExpressionKind::Ascribe {
             source,
             target,
             entries,
@@ -1857,7 +1857,7 @@ fn transplant_expr(
                 }
                 None => None,
             };
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 source,
                 target,
                 entries,
@@ -1869,7 +1869,7 @@ fn transplant_expr(
         // (type or clamp range), the codegen hint symbols, and the optional
         // inline recovery all travel; cross-analysis definitions inside them
         // still fail closed through the recursive transplant below.
-        HirExpressionKind::Conversio {
+        HirExpressionKind::Conversion {
             route,
             source,
             target,
@@ -1896,9 +1896,9 @@ fn transplant_expr(
                 nominal,
                 const_path_rewrites,
             )?);
-            let radix_module::hir::HirConversioTarget::Type(ty) = target;
+            let radix_module::hir::HirConversionTarget::Type(ty) = target;
             let target =
-                radix_module::hir::HirConversioTarget::Type(import_semantic_type_with_nominal(
+                radix_module::hir::HirConversionTarget::Type(import_semantic_type_with_nominal(
                     source_types,
                     entry_types,
                     *ty,
@@ -1930,7 +1930,7 @@ fn transplant_expr(
                         .map(|slot| remap_symbol(slot, source_interner, entry_interner)),
                     ..site
                 });
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 route: None,
                 source,
                 target,
@@ -1990,7 +1990,7 @@ fn transplant_literal(
             source_interner,
             entry_interner,
         )),
-        HirLiteral::Octeti(symbol) => HirLiteral::Octeti(remap_payload_symbol(
+        HirLiteral::Bytes(symbol) => HirLiteral::Bytes(remap_payload_symbol(
             *symbol,
             source_interner,
             entry_interner,
@@ -2013,7 +2013,7 @@ fn transplant_literal(
             value: *value,
             text: remap_symbol(*text, source_interner, entry_interner),
         },
-        HirLiteral::JsonValor(value) => HirLiteral::JsonValor(value.clone()),
+        HirLiteral::JsonValue(value) => HirLiteral::JsonValue(value.clone()),
         HirLiteral::Bool(value) => HirLiteral::Bool(*value),
         HirLiteral::Nil => HirLiteral::Nil,
     }

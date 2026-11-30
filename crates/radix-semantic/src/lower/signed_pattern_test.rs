@@ -18,7 +18,7 @@ fn entry_match_patterns(source: &str) -> Vec<HirPattern> {
     let entry = hir.entry.as_ref().expect("entry block");
     for stmt in &entry.statements {
         if let HirStatementKind::Expr(expr) = &stmt.kind
-            && let HirExpressionKind::Discerne { arms, .. } = &expr.kind
+            && let HirExpressionKind::Match { arms, .. } = &expr.kind
         {
             return arms.iter().flat_map(|arm| arm.patterns.clone()).collect();
         }

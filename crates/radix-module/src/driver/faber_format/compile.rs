@@ -523,7 +523,7 @@ fn imported_contract_spellings(
 
         // The default type-parameter walker does not expose these contract refs as names.
         fn visit_type_param(&mut self, type_param: &radix_hir::HirTypeParam) {
-            if let radix_hir::HirTypeParamConstraint::Implet(contracts) = &type_param.constraint {
+            if let radix_hir::HirTypeParamConstraint::Implements(contracts) = &type_param.constraint {
                 self.add_contracts(contracts);
             }
             self.visit_def(type_param.def_id, type_param.name);
@@ -979,7 +979,7 @@ struct StructuralOwnerIndex<'a> {
 
 /// Recognize the record-remainder construction synthesized for a destructuring rest binding.
 fn is_synthesized_record_rest(expr: &HirExpression) -> bool {
-    let HirExpressionKind::Verte { source, entries: Some(_), .. } = &expr.kind else {
+    let HirExpressionKind::Ascribe { source, entries: Some(_), .. } = &expr.kind else {
         return false;
     };
     matches!(&source.kind, HirExpressionKind::Tuple(elements, _) if elements.is_empty())
@@ -1124,7 +1124,7 @@ impl HirVisitor for StructuralOwnerIndex<'_> {
 
     /// Number closures within their enclosing frame and isolate the closure's own bindings.
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if let HirExpressionKind::Clausura(..) = &expr.kind {
+        if let HirExpressionKind::Closure(..) = &expr.kind {
             let parent = self.current_function_path();
             let ordinal = self.functions.last_mut().map_or(0, |frame| {
                 let ordinal = frame.closures;
@@ -1159,11 +1159,11 @@ impl HirVisitor for StructuralOwnerIndex<'_> {
     fn visit_local(&mut self, local: &crate::hir::HirLocal) {
         if let Some(init) = &local.init {
             self.init_bindings.insert(init.id, local.def_id);
-            if let HirExpressionKind::Verte { target, entries: Some(_), .. } = &init.kind {
+            if let HirExpressionKind::Ascribe { target, entries: Some(_), .. } = &init.kind {
                 self.record_inits.insert(init.id, *target);
             }
             if is_synthesized_record_rest(init) {
-                if let HirExpressionKind::Verte { target, .. } = &init.kind {
+                if let HirExpressionKind::Ascribe { target, .. } = &init.kind {
                     self.rest_sites.insert(local.def_id, *target);
                     self.rest_inits.insert(local.def_id, init.id);
                 }

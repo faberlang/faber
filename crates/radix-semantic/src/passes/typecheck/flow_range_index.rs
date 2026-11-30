@@ -170,7 +170,7 @@ impl TypeChecker<'_> {
 
     /// Whether the index is a window or other non-scalar value.
     fn is_range_valued(&self, index: &HirExpression) -> bool {
-        matches!(index.kind, HirExpressionKind::Intervallum { .. }) || !self.is_integer_expr(index)
+        matches!(index.kind, HirExpressionKind::Range { .. }) || !self.is_integer_expr(index)
     }
 
     /// Match scalar or plain coordinate-list syntax to the resolved axis list, without flattening.
@@ -208,7 +208,7 @@ impl TypeChecker<'_> {
             return false;
         }
         components.iter().zip(&axes).all(|(component, axis)| {
-            !matches!(component.kind, HirExpressionKind::Intervallum { .. })
+            !matches!(component.kind, HirExpressionKind::Range { .. })
                 && axis
                     .as_ref()
                     .is_some_and(|bound| self.component_proven(component, bound))

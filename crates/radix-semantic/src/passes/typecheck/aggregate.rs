@@ -336,7 +336,7 @@ impl TypeChecker<'_> {
             }
             let scalar_text = self.expr_handoff.mark_chorda_scalar_closure_param && idx == 0;
             let mutable =
-                matches!(param.mode, HirParamMode::In) || self.types.is_exclusive_value(param.ty);
+                matches!(param.mode, HirParamMode::Mut) || self.types.is_exclusive_value(param.ty);
             if !mutable {
                 self.read_only_param_roots.insert(param.def_id);
             }

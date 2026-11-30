@@ -30,10 +30,10 @@
 //! semantic prerequisites and rejection gates.
 
 use crate::nodes::{
-    DefId, HirAnnotation, HirAnnotationValue, HirArrayElement, HirBlock, HirCallArg, HirCape,
-    HirCasuArm, HirExpression, HirExpressionKind, HirField, HirFunction, HirImportItem, HirItem,
-    HirItemKind, HirLocal, HirMethod, HirModule, HirNonNullKind, HirObjectField, HirObjectKey,
-    HirOptionalChainKind, HirParam, HirPattern, HirShapedConversio, HirShapedConversioAssign,
+    DefId, HirAnnotation, HirAnnotationValue, HirArrayElement, HirBlock, HirCallArg, HirCatch,
+    HirExpression, HirExpressionKind, HirField, HirFunction, HirImportItem, HirItem, HirItemKind,
+    HirLocal, HirMatchArm, HirMethod, HirModule, HirNonNullKind, HirObjectField, HirObjectKey,
+    HirOptionalChainKind, HirParam, HirPattern, HirShapedConversion, HirShapedConversionAssign,
     HirStatement, HirStatementKind, HirTypeParam, HirVariant,
 };
 use radix_lexer::Symbol;
@@ -140,12 +140,12 @@ pub trait HirVisitor: Sized {
     }
 
     /// Visit an error-handler binding and body through [`walk_cape`].
-    fn visit_cape(&mut self, cape: &HirCape) {
+    fn visit_cape(&mut self, cape: &HirCatch) {
         walk_cape(self, cape);
     }
 
     /// Visit a match arm through [`walk_casu_arm`].
-    fn visit_casu_arm(&mut self, arm: &HirCasuArm) {
+    fn visit_casu_arm(&mut self, arm: &HirMatchArm) {
         walk_casu_arm(self, arm);
     }
 
@@ -347,19 +347,19 @@ pub fn walk_stmt<V: HirVisitor>(visitor: &mut V, stmt: &HirStatement) {
     match &stmt.kind {
         HirStatementKind::Local(local) => visitor.visit_local(local),
         HirStatementKind::Expr(expr) => visitor.visit_expr(expr),
-        HirStatementKind::Redde(value) | HirStatementKind::ReddeFilum(value) => {
+        HirStatementKind::Return(value) | HirStatementKind::ReturnThread(value) => {
             if let Some(expr) = value {
                 visitor.visit_expr(expr);
             }
         }
         HirStatementKind::ReduceNext(expr) => visitor.visit_expr(expr),
-        HirStatementKind::Rumpe
-        | HirStatementKind::Perge
-        | HirStatementKind::Tacet
+        HirStatementKind::Break
+        | HirStatementKind::Continue
+        | HirStatementKind::Pass
         | HirStatementKind::ReduceStop
-        | HirStatementKind::Siste => {}
+        | HirStatementKind::UnsupportedReduceStop => {}
         HirStatementKind::IncDec(inc_dec) => visitor.visit_expr(&inc_dec.target),
-        HirStatementKind::Custodi(custodi) => {
+        HirStatementKind::Guard(custodi) => {
             for clause in &custodi.clauses {
                 visitor.visit_expr(&clause.cond);
                 visitor.visit_block(&clause.body);
@@ -403,11 +403,11 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
     match &expr.kind {
         HirExpressionKind::Path(_)
         | HirExpressionKind::Literal(_)
-        | HirExpressionKind::Insere(_)
-        | HirExpressionKind::Vacua
+        | HirExpressionKind::Embed(_)
+        | HirExpressionKind::Empty
         | HirExpressionKind::ReadLine(_)
         | HirExpressionKind::Error => {}
-        HirExpressionKind::Praefixum(inner) => visitor.visit_expr(inner),
+        HirExpressionKind::Comptime(inner) => visitor.visit_expr(inner),
         HirExpressionKind::Format { value, .. } => visitor.visit_expr(value),
         HirExpressionKind::CopyInto { target, value } => {
             visitor.visit_expr(target);
@@ -421,7 +421,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             visitor.visit_expr(lhs);
             visitor.visit_expr(rhs);
         }
-        HirExpressionKind::ConversioAssign {
+        HirExpressionKind::ConversionAssign {
             target,
             source,
             recovery,
@@ -435,7 +435,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
         }
         HirExpressionKind::Unary(_, operand)
         | HirExpressionKind::Widen { operand, .. }
-        | HirExpressionKind::Cede(operand)
+        | HirExpressionKind::LegacySuspend(operand)
         | HirExpressionKind::ReturnAwait(operand)
         | HirExpressionKind::Await(operand)
         | HirExpressionKind::Yield(operand)
@@ -479,7 +479,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
         HirExpressionKind::Block(block) | HirExpressionKind::Loop(block) => {
             visitor.visit_block(block);
         }
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             cond,
             then_block,
             then_catch,
@@ -494,7 +494,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
                 visitor.visit_block(else_block);
             }
         }
-        HirExpressionKind::Discerne {
+        HirExpressionKind::Match {
             scrutinees, arms, ..
         } => {
             for scrutinee in scrutinees {
@@ -504,11 +504,11 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
                 visitor.visit_casu_arm(arm);
             }
         }
-        HirExpressionKind::Dum(cond, block) => {
+        HirExpressionKind::While(cond, block) => {
             visitor.visit_expr(cond);
             visitor.visit_block(block);
         }
-        HirExpressionKind::Itera {
+        HirExpressionKind::For {
             coordinates,
             binding: def_id,
             binding_name: name,
@@ -525,7 +525,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             visitor.visit_expr(iter);
             visitor.visit_block(block);
         }
-        HirExpressionKind::IteraLockstep {
+        HirExpressionKind::ForLockstep {
             sources,
             coordinates,
             bindings,
@@ -543,7 +543,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             }
             visitor.visit_block(body);
         }
-        HirExpressionKind::IteraCampi {
+        HirExpressionKind::ForFields {
             source,
             name_binding,
             name_binding_name,
@@ -560,7 +560,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
                 visitor.visit_block(&step.body);
             }
         }
-        HirExpressionKind::IteraRange {
+        HirExpressionKind::ForRange {
             ranges,
             bindings,
             body,
@@ -669,7 +669,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
                 visitor.visit_block(body);
             }
         }
-        HirExpressionKind::Intervallum {
+        HirExpressionKind::Range {
             start, end, step, ..
         } => {
             visitor.visit_expr(start);
@@ -694,13 +694,13 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             }
         }
         HirExpressionKind::Tuple(elements, _)
-        | HirExpressionKind::Scribe(_, elements)
-        | HirExpressionKind::Scriptum(_, elements) => {
+        | HirExpressionKind::Output(_, elements)
+        | HirExpressionKind::FormatCall(_, elements) => {
             for element in elements {
                 visitor.visit_expr(element);
             }
         }
-        HirExpressionKind::Adfirma(cond, message) => {
+        HirExpressionKind::Assert(cond, message) => {
             visitor.visit_expr(cond);
             if let Some(message) = message {
                 visitor.visit_expr(message);
@@ -717,13 +717,13 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             visitor.visit_block(body);
             visitor.visit_expr(default);
         }
-        HirExpressionKind::Clausura(params, _, _, body) => {
+        HirExpressionKind::Closure(params, _, _, body) => {
             for param in params {
                 visitor.visit_param(param);
             }
             visitor.visit_expr(body);
         }
-        HirExpressionKind::Verte {
+        HirExpressionKind::Ascribe {
             source, entries, ..
         } => {
             visitor.visit_expr(source);
@@ -733,7 +733,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
                 }
             }
         }
-        HirExpressionKind::Conversio {
+        HirExpressionKind::Conversion {
             source, recovery, ..
         } => {
             visitor.visit_expr(source);
@@ -741,7 +741,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
                 visitor.visit_expr(recovery);
             }
         }
-        HirExpressionKind::Ad { opener, .. } => {
+        HirExpressionKind::Route { opener, .. } => {
             if let Some(opener) = opener {
                 visitor.visit_expr(opener);
             }
@@ -750,7 +750,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
 }
 
 /// Visit the expression children of an unattached shaped conversion carrier.
-pub fn walk_shaped_conversion<V: HirVisitor>(visitor: &mut V, conversion: &HirShapedConversio) {
+pub fn walk_shaped_conversion<V: HirVisitor>(visitor: &mut V, conversion: &HirShapedConversion) {
     visitor.visit_expr(&conversion.source);
     if let Some(recovery) = &conversion.recovery {
         visitor.visit_expr(recovery);
@@ -760,7 +760,7 @@ pub fn walk_shaped_conversion<V: HirVisitor>(visitor: &mut V, conversion: &HirSh
 /// Visit the expression children of an unattached shaped assignment carrier.
 pub fn walk_shaped_conversion_assign<V: HirVisitor>(
     visitor: &mut V,
-    assignment: &HirShapedConversioAssign,
+    assignment: &HirShapedConversionAssign,
 ) {
     visitor.visit_expr(&assignment.target);
     visitor.visit_expr(&assignment.source);
@@ -772,7 +772,7 @@ pub fn walk_shaped_conversion_assign<V: HirVisitor>(
 /// Mutably visit the expression children of an unattached shaped conversion carrier.
 pub fn walk_shaped_conversion_mut<V: HirVisitorMut>(
     visitor: &mut V,
-    conversion: &mut HirShapedConversio,
+    conversion: &mut HirShapedConversion,
 ) {
     visitor.visit_expr_mut(&mut conversion.source);
     if let Some(recovery) = &mut conversion.recovery {
@@ -783,7 +783,7 @@ pub fn walk_shaped_conversion_mut<V: HirVisitorMut>(
 /// Mutably visit the expression children of an unattached shaped assignment carrier.
 pub fn walk_shaped_conversion_assign_mut<V: HirVisitorMut>(
     visitor: &mut V,
-    assignment: &mut HirShapedConversioAssign,
+    assignment: &mut HirShapedConversionAssign,
 ) {
     visitor.visit_expr_mut(&mut assignment.target);
     visitor.visit_expr_mut(&mut assignment.source);
@@ -795,7 +795,7 @@ pub fn walk_shaped_conversion_assign_mut<V: HirVisitorMut>(
 /// Report an error-handler binding before visiting its body block.
 ///
 /// Binding type metadata is not traversed, and no scope-exit event is emitted.
-pub fn walk_cape<V: HirVisitor>(visitor: &mut V, cape: &HirCape) {
+pub fn walk_cape<V: HirVisitor>(visitor: &mut V, cape: &HirCatch) {
     visitor.visit_def(cape.binding_def_id, cape.binding_name);
     visitor.visit_block(&cape.body);
 }
@@ -804,7 +804,7 @@ pub fn walk_cape<V: HirVisitor>(visitor: &mut V, cape: &HirCape) {
 ///
 /// Empty patterns add no callbacks. This does not decide whether an arm matches
 /// or establish a lexical scope for bindings reported by its patterns.
-pub fn walk_casu_arm<V: HirVisitor>(visitor: &mut V, arm: &HirCasuArm) {
+pub fn walk_casu_arm<V: HirVisitor>(visitor: &mut V, arm: &HirMatchArm) {
     for pattern in &arm.patterns {
         visitor.visit_pattern(pattern);
     }
@@ -993,12 +993,12 @@ pub trait HirVisitorMut: Sized {
     }
 
     /// Visit a mutable error-handler binding and body through [`walk_cape_mut`].
-    fn visit_cape_mut(&mut self, cape: &mut HirCape) {
+    fn visit_cape_mut(&mut self, cape: &mut HirCatch) {
         walk_cape_mut(self, cape);
     }
 
     /// Visit a mutable match arm through [`walk_casu_arm_mut`].
-    fn visit_casu_arm_mut(&mut self, arm: &mut HirCasuArm) {
+    fn visit_casu_arm_mut(&mut self, arm: &mut HirMatchArm) {
         walk_casu_arm_mut(self, arm);
     }
 
@@ -1189,19 +1189,19 @@ pub fn walk_stmt_mut<V: HirVisitorMut>(visitor: &mut V, stmt: &mut HirStatement)
     match &mut stmt.kind {
         HirStatementKind::Local(local) => visitor.visit_local_mut(local),
         HirStatementKind::Expr(expr) => visitor.visit_expr_mut(expr),
-        HirStatementKind::Redde(value) | HirStatementKind::ReddeFilum(value) => {
+        HirStatementKind::Return(value) | HirStatementKind::ReturnThread(value) => {
             if let Some(expr) = value {
                 visitor.visit_expr_mut(expr);
             }
         }
         HirStatementKind::ReduceNext(expr) => visitor.visit_expr_mut(expr),
-        HirStatementKind::Rumpe
-        | HirStatementKind::Perge
-        | HirStatementKind::Tacet
+        HirStatementKind::Break
+        | HirStatementKind::Continue
+        | HirStatementKind::Pass
         | HirStatementKind::ReduceStop
-        | HirStatementKind::Siste => {}
+        | HirStatementKind::UnsupportedReduceStop => {}
         HirStatementKind::IncDec(inc_dec) => visitor.visit_expr_mut(&mut inc_dec.target),
-        HirStatementKind::Custodi(custodi) => {
+        HirStatementKind::Guard(custodi) => {
             for clause in &mut custodi.clauses {
                 visitor.visit_expr_mut(&mut clause.cond);
                 visitor.visit_block_mut(&mut clause.body);
@@ -1233,11 +1233,11 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
     match &mut expr.kind {
         HirExpressionKind::Path(_)
         | HirExpressionKind::Literal(_)
-        | HirExpressionKind::Insere(_)
-        | HirExpressionKind::Vacua
+        | HirExpressionKind::Embed(_)
+        | HirExpressionKind::Empty
         | HirExpressionKind::ReadLine(_)
         | HirExpressionKind::Error => {}
-        HirExpressionKind::Praefixum(inner) => visitor.visit_expr_mut(inner),
+        HirExpressionKind::Comptime(inner) => visitor.visit_expr_mut(inner),
         HirExpressionKind::Format { value, .. } => visitor.visit_expr_mut(value),
         HirExpressionKind::CopyInto { target, value } => {
             visitor.visit_expr_mut(target);
@@ -1251,7 +1251,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             visitor.visit_expr_mut(lhs);
             visitor.visit_expr_mut(rhs);
         }
-        HirExpressionKind::ConversioAssign {
+        HirExpressionKind::ConversionAssign {
             target,
             source,
             recovery,
@@ -1265,7 +1265,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
         }
         HirExpressionKind::Unary(_, operand)
         | HirExpressionKind::Widen { operand, .. }
-        | HirExpressionKind::Cede(operand)
+        | HirExpressionKind::LegacySuspend(operand)
         | HirExpressionKind::ReturnAwait(operand)
         | HirExpressionKind::Await(operand)
         | HirExpressionKind::Yield(operand)
@@ -1309,7 +1309,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
         HirExpressionKind::Block(block) | HirExpressionKind::Loop(block) => {
             visitor.visit_block_mut(block);
         }
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             cond,
             then_block,
             then_catch,
@@ -1324,7 +1324,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
                 visitor.visit_block_mut(else_block);
             }
         }
-        HirExpressionKind::Discerne {
+        HirExpressionKind::Match {
             scrutinees, arms, ..
         } => {
             for scrutinee in scrutinees {
@@ -1334,11 +1334,11 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
                 visitor.visit_casu_arm_mut(arm);
             }
         }
-        HirExpressionKind::Dum(cond, block) => {
+        HirExpressionKind::While(cond, block) => {
             visitor.visit_expr_mut(cond);
             visitor.visit_block_mut(block);
         }
-        HirExpressionKind::Itera {
+        HirExpressionKind::For {
             coordinates,
             binding: def_id,
             binding_name: name,
@@ -1355,7 +1355,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             visitor.visit_expr_mut(iter);
             visitor.visit_block_mut(block);
         }
-        HirExpressionKind::IteraLockstep {
+        HirExpressionKind::ForLockstep {
             sources,
             coordinates,
             bindings,
@@ -1373,7 +1373,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             }
             visitor.visit_block_mut(body);
         }
-        HirExpressionKind::IteraCampi {
+        HirExpressionKind::ForFields {
             source,
             name_binding,
             name_binding_name,
@@ -1390,7 +1390,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
                 visitor.visit_block_mut(&mut step.body);
             }
         }
-        HirExpressionKind::IteraRange {
+        HirExpressionKind::ForRange {
             ranges,
             bindings,
             body,
@@ -1499,7 +1499,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
                 visitor.visit_block_mut(body);
             }
         }
-        HirExpressionKind::Intervallum {
+        HirExpressionKind::Range {
             start, end, step, ..
         } => {
             visitor.visit_expr_mut(start);
@@ -1524,13 +1524,13 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             }
         }
         HirExpressionKind::Tuple(elements, _)
-        | HirExpressionKind::Scribe(_, elements)
-        | HirExpressionKind::Scriptum(_, elements) => {
+        | HirExpressionKind::Output(_, elements)
+        | HirExpressionKind::FormatCall(_, elements) => {
             for element in elements {
                 visitor.visit_expr_mut(element);
             }
         }
-        HirExpressionKind::Adfirma(cond, message) => {
+        HirExpressionKind::Assert(cond, message) => {
             visitor.visit_expr_mut(cond);
             if let Some(message) = message {
                 visitor.visit_expr_mut(message);
@@ -1547,13 +1547,13 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             visitor.visit_block_mut(body);
             visitor.visit_expr_mut(default);
         }
-        HirExpressionKind::Clausura(params, _, _, body) => {
+        HirExpressionKind::Closure(params, _, _, body) => {
             for param in params {
                 visitor.visit_param_mut(param);
             }
             visitor.visit_expr_mut(body);
         }
-        HirExpressionKind::Verte {
+        HirExpressionKind::Ascribe {
             source, entries, ..
         } => {
             visitor.visit_expr_mut(source);
@@ -1563,7 +1563,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
                 }
             }
         }
-        HirExpressionKind::Conversio {
+        HirExpressionKind::Conversion {
             source, recovery, ..
         } => {
             visitor.visit_expr_mut(source);
@@ -1571,7 +1571,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
                 visitor.visit_expr_mut(recovery);
             }
         }
-        HirExpressionKind::Ad { opener, .. } => {
+        HirExpressionKind::Route { opener, .. } => {
             if let Some(opener) = opener {
                 visitor.visit_expr_mut(opener);
             }
@@ -1583,7 +1583,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
 ///
 /// Matches [`walk_cape`]; binding type metadata is not traversed and there is
 /// no paired scope-exit notification.
-pub fn walk_cape_mut<V: HirVisitorMut>(visitor: &mut V, cape: &mut HirCape) {
+pub fn walk_cape_mut<V: HirVisitorMut>(visitor: &mut V, cape: &mut HirCatch) {
     visitor.visit_def(cape.binding_def_id, cape.binding_name);
     visitor.visit_block_mut(&mut cape.body);
 }
@@ -1592,7 +1592,7 @@ pub fn walk_cape_mut<V: HirVisitorMut>(visitor: &mut V, cape: &mut HirCape) {
 ///
 /// Matches [`walk_casu_arm`]. Empty patterns add no callbacks; binding scope
 /// and match reachability remain the consumer's responsibility.
-pub fn walk_casu_arm_mut<V: HirVisitorMut>(visitor: &mut V, arm: &mut HirCasuArm) {
+pub fn walk_casu_arm_mut<V: HirVisitorMut>(visitor: &mut V, arm: &mut HirMatchArm) {
     for pattern in &mut arm.patterns {
         visitor.visit_pattern_mut(pattern);
     }

@@ -1895,10 +1895,10 @@ fn fhir_range_facts(unit: &crate::driver::AnalyzedModule) -> Vec<FhirRangeFacts>
 
     impl radix_hir::visit::HirVisitor for Ranges {
         fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
-            if matches!(&expr.kind, radix_hir::HirExpressionKind::IteraLockstep { .. }) {
+            if matches!(&expr.kind, radix_hir::HirExpressionKind::ForLockstep { .. }) {
                 self.locksteps += 1;
             }
-            if let radix_hir::HirExpressionKind::Intervallum { start, end, step, kind, implied_start } = &expr.kind {
+            if let radix_hir::HirExpressionKind::Range { start, end, step, kind, implied_start } = &expr.kind {
                 self.facts.push(FhirRangeFacts {
                     kind: *kind,
                     implied_start: *implied_start,

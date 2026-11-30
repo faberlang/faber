@@ -233,7 +233,7 @@ fn admitted_constructor_shapes_are_fresh() {
         },
         HirExpression {
             id: HirId(3),
-            kind: HirExpressionKind::Verte {
+            kind: HirExpressionKind::Ascribe {
                 source: Box::new(HirExpression {
                     id: HirId(4),
                     kind: HirExpressionKind::Tuple(Vec::new(), None),

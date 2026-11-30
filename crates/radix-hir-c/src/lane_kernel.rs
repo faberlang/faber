@@ -24,7 +24,7 @@ use radix_codegen_shared::host_lane::{HostLanePlan, host_lane_plan};
 use radix_codegen_shared::names::prefixed_binding_name;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_stmt};
 use radix_hir::{
-    DefId, HirArrayElement, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirIteraMode,
+    DefId, HirArrayElement, HirBlock, HirExpression, HirExpressionKind, HirForMode, HirFunction,
     HirLiteral, HirLocal, HirStatement, HirStatementKind, HirUnOp,
 };
 use std::fmt::Write as _;
@@ -154,7 +154,7 @@ pub(crate) fn lane_slice_slots(
         let HirArrayElement::Expr(slot) = slot else {
             return None;
         };
-        if let HirExpressionKind::Intervallum { start, step, .. } = &slot.kind {
+        if let HirExpressionKind::Range { start, step, .. } = &slot.kind {
             ranged = true;
             let start = literal_int(start)?;
             let step = match step.as_deref() {
@@ -192,7 +192,7 @@ fn lane_loop(statement: &HirStatement) -> bool {
     matches!(
         &statement.kind,
         HirStatementKind::Expr(expr)
-            if matches!(&expr.kind, HirExpressionKind::Itera { mode: HirIteraMode::Ex, filum: Some(_), .. })
+            if matches!(&expr.kind, HirExpressionKind::For { mode: HirForMode::From, filum: Some(_), .. })
     )
 }
 
@@ -211,7 +211,7 @@ pub(crate) fn lane_shape(function: &HirFunction) -> Result<LaneShape<'_>, &'stat
     let Some(HirStatementKind::Expr(expr)) = sole_loop.map(|statement| &statement.kind) else {
         let has_lane = body.statements.iter().any(lane_loop)
             || body.expr.as_ref().is_some_and(|expr| {
-                matches!(&expr.kind, HirExpressionKind::Itera { filum: Some(_), .. })
+                matches!(&expr.kind, HirExpressionKind::For { filum: Some(_), .. })
             });
         return Err(if has_lane {
             LANE_STATEMENTS_REFUSAL
@@ -219,7 +219,7 @@ pub(crate) fn lane_shape(function: &HirFunction) -> Result<LaneShape<'_>, &'stat
             GRID_PLAN_REFUSAL
         });
     };
-    let HirExpressionKind::Itera {
+    let HirExpressionKind::For {
         coordinates,
         binding,
         binding_name,
@@ -268,7 +268,7 @@ fn lane_local_carrier(class: Ty) -> bool {
 fn lane_vector_index_is_static(index: &HirExpression) -> bool {
     match &index.kind {
         HirExpressionKind::Literal(HirLiteral::Int(_)) => true,
-        HirExpressionKind::Intervallum {
+        HirExpressionKind::Range {
             start, end, step, ..
         } => {
             is_literal_vector_bound(start)
@@ -416,13 +416,13 @@ impl HirVisitor for LaneFacts<'_> {
         }
         match &statement.kind {
             HirStatementKind::Local(_) => {}
-            HirStatementKind::Redde(_)
-            | HirStatementKind::ReddeFilum(_)
-            | HirStatementKind::Custodi(_) => {
+            HirStatementKind::Return(_)
+            | HirStatementKind::ReturnThread(_)
+            | HirStatementKind::Guard(_) => {
                 self.refuse(LANE_RETURN_REFUSAL);
                 return;
             }
-            HirStatementKind::Rumpe | HirStatementKind::Perge => {
+            HirStatementKind::Break | HirStatementKind::Continue => {
                 self.refuse(LANE_EXIT_REFUSAL);
                 return;
             }
@@ -466,11 +466,11 @@ impl HirVisitor for LaneFacts<'_> {
                     _ => self.refuse(LANE_BODY_REFUSAL),
                 }
             }
-            E::Block(_) | E::Dum(..) | E::Loop(_) => {}
-            E::Si {
+            E::Block(_) | E::While(..) | E::Loop(_) => {}
+            E::If {
                 then_catch: None, ..
             } => {}
-            E::Si {
+            E::If {
                 then_catch: Some(_),
                 ..
             } => {
@@ -537,7 +537,7 @@ impl HirVisitor for LaneFacts<'_> {
             | E::Trap(_)
             | E::CallDefault { .. }
             | E::Panic(_)
-            | E::Adfirma(..) => {
+            | E::Assert(..) => {
                 self.refuse(LANE_THROW_REFUSAL);
                 return;
             }
@@ -545,7 +545,7 @@ impl HirVisitor for LaneFacts<'_> {
                 self.refuse(LANE_CALL_REFUSAL);
                 return;
             }
-            E::Intervallum { .. } => {
+            E::Range { .. } => {
                 self.refuse(if self.coordinate_depth > 0 {
                     LANE_WINDOW_REFUSAL
                 } else {
@@ -553,7 +553,7 @@ impl HirVisitor for LaneFacts<'_> {
                 });
                 return;
             }
-            E::Conversio {
+            E::Conversion {
                 source, recovery, ..
             } => {
                 // Numeric vectors are inline values. Walk an array conversion's elements
@@ -584,18 +584,18 @@ impl HirVisitor for LaneFacts<'_> {
                     return;
                 }
             }
-            E::Widen { .. } | E::Verte { .. } => {}
+            E::Widen { .. } | E::Ascribe { .. } => {}
             // A plain range loop over evaluated bounds nests inside a lane: it runs
             // whole in one chunk. Every other loop kind keeps the nested-loop refusal.
-            E::Itera {
-                mode: HirIteraMode::Ab,
+            E::For {
+                mode: HirForMode::Range,
                 filum: None,
                 coordinates,
                 iter,
                 body,
                 ..
             } if coordinates.is_empty() => {
-                let E::Intervallum {
+                let E::Range {
                     start, end, step, ..
                 } = &iter.kind
                 else {
@@ -610,14 +610,11 @@ impl HirVisitor for LaneFacts<'_> {
                 self.visit_block(body);
                 return;
             }
-            E::Itera { .. }
-            | E::IteraRange { .. }
-            | E::IteraLockstep { .. }
-            | E::Reduction { .. } => {
+            E::For { .. } | E::ForRange { .. } | E::ForLockstep { .. } | E::Reduction { .. } => {
                 self.refuse(LANE_NESTED_LOOP_REFUSAL);
                 return;
             }
-            E::Scriptum(..) => {
+            E::FormatCall(..) => {
                 if !expr
                     .ty
                     .map(|ty| classify(self.types, ty).is_ok_and(|class| class == Ty::Text))
@@ -630,9 +627,9 @@ impl HirVisitor for LaneFacts<'_> {
             E::Array(_)
             | E::Tuple(..)
             | E::Struct(..)
-            | E::Vacua
-            | E::Scribe(..)
-            | E::Clausura(..) => {
+            | E::Empty
+            | E::Output(..)
+            | E::Closure(..) => {
                 self.refuse(LANE_BODY_REFUSAL);
                 return;
             }
@@ -673,10 +670,10 @@ impl HirVisitor for ScalarHelperFacts<'_> {
         }
         if matches!(
             statement.kind,
-            HirStatementKind::ReddeFilum(_)
-                | HirStatementKind::Custodi(_)
-                | HirStatementKind::Rumpe
-                | HirStatementKind::Perge
+            HirStatementKind::ReturnThread(_)
+                | HirStatementKind::Guard(_)
+                | HirStatementKind::Break
+                | HirStatementKind::Continue
         ) {
             self.reason = Some(LANE_RETURN_REFUSAL);
             return;
@@ -710,12 +707,12 @@ impl HirVisitor for ScalarHelperFacts<'_> {
                     return;
                 }
             }
-            E::Block(_) | E::Dum(..) | E::Loop(_) => {}
-            E::Si {
+            E::Block(_) | E::While(..) | E::Loop(_) => {}
+            E::If {
                 then_catch: None, ..
             } => {}
             E::Throw(_) => {}
-            E::Conversio { .. } => {
+            E::Conversion { .. } => {
                 if !expr
                     .ty
                     .map(|ty| classify(self.types, ty).is_ok_and(lane_scalar_local_carrier))
@@ -725,19 +722,16 @@ impl HirVisitor for ScalarHelperFacts<'_> {
                     return;
                 }
             }
-            E::Widen { .. } | E::Verte { .. } => {}
+            E::Widen { .. } | E::Ascribe { .. } => {}
             E::Scan { .. } => {
                 self.reason = Some(LANE_SCAN_REFUSAL);
                 return;
             }
-            E::Itera { .. }
-            | E::IteraRange { .. }
-            | E::IteraLockstep { .. }
-            | E::Reduction { .. } => {
+            E::For { .. } | E::ForRange { .. } | E::ForLockstep { .. } | E::Reduction { .. } => {
                 self.reason = Some(LANE_NESTED_LOOP_REFUSAL);
                 return;
             }
-            E::Scriptum(..) => {
+            E::FormatCall(..) => {
                 if !expr
                     .ty
                     .map(|ty| classify(self.types, ty).is_ok_and(|class| class == Ty::Text))
@@ -750,9 +744,9 @@ impl HirVisitor for ScalarHelperFacts<'_> {
             E::Array(_)
             | E::Tuple(..)
             | E::Struct(..)
-            | E::Vacua
-            | E::Scribe(..)
-            | E::Clausura(..) => {
+            | E::Empty
+            | E::Output(..)
+            | E::Closure(..) => {
                 self.reason = Some(LANE_BODY_REFUSAL);
                 return;
             }
@@ -892,8 +886,8 @@ impl Emitter<'_> {
         else {
             return Ok(false);
         };
-        let HirExpressionKind::Itera {
-            mode: HirIteraMode::Ex,
+        let HirExpressionKind::For {
+            mode: HirForMode::From,
             filum: Some(_),
             coordinates,
             binding,

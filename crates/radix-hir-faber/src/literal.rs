@@ -182,12 +182,12 @@ impl super::FaberCodegen<'_> {
                 writer.write(self.interner.resolve(*sym));
                 writer.write("'");
             }
-            HirLiteral::Octeti(sym) => {
+            HirLiteral::Bytes(sym) => {
                 writer.write("|");
                 writer.write(self.interner.resolve(*sym));
                 writer.write("|");
             }
-            HirLiteral::JsonValor(value) => {
+            HirLiteral::JsonValue(value) => {
                 self.write_json_value(value, writer);
             }
             HirLiteral::Regex(pattern, _flags) => {

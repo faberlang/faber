@@ -230,10 +230,10 @@ impl TypeChecker<'_> {
                 {
                     root(checker, base)
                 }
-                HirExpressionKind::Verte { source, .. } => root(checker, source),
+                HirExpressionKind::Ascribe { source, .. } => root(checker, source),
                 HirExpressionKind::Block(_)
-                | HirExpressionKind::Si { .. }
-                | HirExpressionKind::Discerne { .. } => radix_hir::tails::branch_tails(expr)
+                | HirExpressionKind::If { .. }
+                | HirExpressionKind::Match { .. } => radix_hir::tails::branch_tails(expr)
                     .into_iter()
                     .find_map(|tail| root(checker, tail)),
                 HirExpressionKind::Binary(radix_hir::HirBinOp::Coalesce, left, right) => {
@@ -1091,7 +1091,7 @@ impl TypeChecker<'_> {
             }
             if matches!(
                 expr.kind,
-                HirExpressionKind::Conversio { implicit: None, .. }
+                HirExpressionKind::Conversion { implicit: None, .. }
             ) && self.types.equals(ty_peeled, target)
             {
                 return None;
@@ -1664,9 +1664,9 @@ impl TypeChecker<'_> {
             span: expr.span,
         };
         expr.id = self.fresh_hir_id();
-        expr.kind = HirExpressionKind::Conversio {
+        expr.kind = HirExpressionKind::Conversion {
             source: Box::new(source),
-            target: HirConversioTarget::Type(target),
+            target: HirConversionTarget::Type(target),
             params: Vec::new(),
             recovery: None,
             route: None,

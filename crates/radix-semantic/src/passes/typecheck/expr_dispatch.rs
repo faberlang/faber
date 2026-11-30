@@ -76,8 +76,8 @@ impl TypeChecker<'_> {
             }
             // The refusal is already named; typing the node as its slot keeps
             // the follow-on store checks from piling mismatches on top of it.
-            HirExpressionKind::Vacua if empty_refused => expected.unwrap_or(self.error_type),
-            HirExpressionKind::Vacua => self.check_vacua(expected, expr.span),
+            HirExpressionKind::Empty if empty_refused => expected.unwrap_or(self.error_type),
+            HirExpressionKind::Empty => self.check_vacua(expected, expr.span),
             HirExpressionKind::Binary(op, lhs, rhs)
                 if matches!(
                     *op,
@@ -184,7 +184,7 @@ impl TypeChecker<'_> {
                 self.check_non_null(object, chain, expr.span)
             }
             HirExpressionKind::Block(block) => self.check_block(block, expected),
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 cond,
                 then_block,
                 then_catch,
@@ -196,19 +196,19 @@ impl TypeChecker<'_> {
                 else_block.as_mut(),
                 expected,
             ),
-            HirExpressionKind::Discerne {
+            HirExpressionKind::Match {
                 scrutinees, arms, ..
             } => self.check_match(scrutinees, arms, expected),
             HirExpressionKind::Loop(block) => {
                 self.check_loop_block(block);
                 self.vacuum_type()
             }
-            HirExpressionKind::Dum(cond, block) => {
+            HirExpressionKind::While(cond, block) => {
                 self.check_condition(cond);
                 self.check_dum_block(cond, block);
                 self.vacuum_type()
             }
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 mode,
                 coordinates: coordinate_bindings,
                 binding,
@@ -231,7 +231,7 @@ impl TypeChecker<'_> {
                 block,
                 &mut field_walk,
             ),
-            HirExpressionKind::IteraLockstep {
+            HirExpressionKind::ForLockstep {
                 sources,
                 coordinates,
                 bindings,
@@ -286,7 +286,7 @@ impl TypeChecker<'_> {
                     ty
                 }
             }
-            HirExpressionKind::IteraRange {
+            HirExpressionKind::ForRange {
                 ranges,
                 bindings,
                 body,
@@ -320,7 +320,7 @@ impl TypeChecker<'_> {
                     ty
                 }
             }
-            HirExpressionKind::IteraCampi {
+            HirExpressionKind::ForFields {
                 source,
                 authored_body,
                 steps,
@@ -414,7 +414,7 @@ impl TypeChecker<'_> {
                 body,
                 expr.span,
             ),
-            HirExpressionKind::Intervallum {
+            HirExpressionKind::Range {
                 start,
                 end,
                 step,
@@ -449,7 +449,7 @@ impl TypeChecker<'_> {
                 }
                 ty
             }
-            HirExpressionKind::ConversioAssign {
+            HirExpressionKind::ConversionAssign {
                 target,
                 source,
                 recovery,
@@ -463,7 +463,7 @@ impl TypeChecker<'_> {
             ),
             HirExpressionKind::Array(elements) => self.check_array(elements, expr.span, expected),
             HirExpressionKind::Struct(def_id, fields) => self.check_struct_literal(*def_id, fields),
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 source,
                 target,
                 entries,
@@ -534,16 +534,16 @@ impl TypeChecker<'_> {
             }
             // An implicit store node is the checker's own output; re-checking
             // it re-derives the slot type and never re-runs `↦` admission.
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 source,
-                target: HirConversioTarget::Type(slot),
+                target: HirConversionTarget::Type(slot),
                 implicit: Some(_),
                 ..
             } => {
                 self.check_expr(source);
                 *slot
             }
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 route,
                 source,
                 target,
@@ -561,13 +561,13 @@ impl TypeChecker<'_> {
             HirExpressionKind::Tuple(items, type_args) => {
                 self.check_tuple(items, type_args.as_ref(), expected)
             }
-            HirExpressionKind::Scribe(_, items) => {
+            HirExpressionKind::Output(_, items) => {
                 for item in items {
                     self.check_expr(item);
                 }
                 self.vacuum_type()
             }
-            HirExpressionKind::Scriptum(_template, args) => {
+            HirExpressionKind::FormatCall(_template, args) => {
                 for arg in args {
                     self.check_expr(arg);
                 }
@@ -577,7 +577,7 @@ impl TypeChecker<'_> {
                 let text = self.text_type();
                 self.types.option(text)
             }
-            HirExpressionKind::Adfirma(cond, message) => {
+            HirExpressionKind::Assert(cond, message) => {
                 let cond_ty = self.check_expr(cond);
                 let bool_ty = self.bool_type();
                 self.unify_assign_issue(
@@ -605,10 +605,10 @@ impl TypeChecker<'_> {
                 default,
                 err_ty,
             } => self.check_call_default(body, default, err_ty, expected, store, expr.span),
-            HirExpressionKind::Clausura(params, ret, err, body) => {
+            HirExpressionKind::Closure(params, ret, err, body) => {
                 self.check_closure(expr.id, params, ret.as_mut(), err.as_mut(), body, expected)
             }
-            HirExpressionKind::Cede(inner) => {
+            HirExpressionKind::LegacySuspend(inner) => {
                 self.check_expr(inner);
                 self.error_issue(
                     SemanticErrorKind::LoweringError,
@@ -673,7 +673,7 @@ impl TypeChecker<'_> {
                 self.types.reference(mutability, inner_ty)
             }
             HirExpressionKind::Deref(inner) => self.check_deref(inner, expr.span),
-            HirExpressionKind::Ad { route, opener } => {
+            HirExpressionKind::Route { route, opener } => {
                 self.check_ad_expr(*route, opener.as_deref_mut(), expr.span)
             }
             HirExpressionKind::TypeCheck {
@@ -691,8 +691,8 @@ impl TypeChecker<'_> {
                 self.check_expr(operand);
                 *to
             }
-            HirExpressionKind::Praefixum(inner) => self.check_praefixum(inner, expected),
-            HirExpressionKind::Insere(path) => {
+            HirExpressionKind::Comptime(inner) => self.check_praefixum(inner, expected),
+            HirExpressionKind::Embed(path) => {
                 super::insere::check_insere(self, *path, expected, expr.span)
             }
             HirExpressionKind::Sort {

@@ -769,7 +769,7 @@ fn bounded_hir_function_and_method_result_tails_in_both_modes() {
         };
         let body = func.body.as_mut().unwrap();
         let statement = body.statements.pop().unwrap();
-        let HirStatementKind::Redde(Some(expr)) = statement.kind else {
+        let HirStatementKind::Return(Some(expr)) = statement.kind else {
             panic!("expected return")
         };
         body.expr = Some(Box::new(expr));
@@ -824,7 +824,7 @@ fn bounded_hir_inferred_function_and_method_result_tails_in_both_modes() {
         func.ret_ty = None;
         let body = func.body.as_mut().unwrap();
         let statement = body.statements.pop().unwrap();
-        let HirStatementKind::Redde(Some(expr)) = statement.kind else {
+        let HirStatementKind::Return(Some(expr)) = statement.kind else {
             panic!("expected return")
         };
         body.expr = Some(Box::new(expr));
@@ -887,13 +887,13 @@ fn bounded_hir_nested_statement_tail_is_not_a_return() {
         })
         .unwrap();
     let body = func.body.as_mut().unwrap();
-    let HirStatementKind::Redde(Some(expr)) = body.statements.pop().unwrap().kind else {
+    let HirStatementKind::Return(Some(expr)) = body.statements.pop().unwrap().kind else {
         panic!("expected return")
     };
     let HirStatementKind::Expr(if_expr) = &mut body.statements[0].kind else {
         panic!("expected if")
     };
-    let HirExpressionKind::Si { then_block, .. } = &mut if_expr.kind else {
+    let HirExpressionKind::If { then_block, .. } = &mut if_expr.kind else {
         panic!("expected conditional")
     };
     then_block.expr = Some(Box::new(expr));
@@ -972,7 +972,7 @@ fn bounded_nonnull_call_returns_are_fresh_in_both_modes() {
             continue;
         }
         let body = func.body.as_mut().unwrap();
-        let HirStatementKind::Redde(Some(expr)) = body.statements.pop().unwrap().kind else {
+        let HirStatementKind::Return(Some(expr)) = body.statements.pop().unwrap().kind else {
             panic!("expected return")
         };
         body.expr = Some(Box::new(expr));

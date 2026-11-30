@@ -261,7 +261,7 @@ fn panic_extra(i32 n) → i32 {
     let HirStatementKind::Expr(expr) = &mut function.body.as_mut().unwrap().statements[0].kind else {
         panic!("if statement")
     };
-    let HirExpressionKind::Si { then_block, .. } = &mut expr.kind else {
+    let HirExpressionKind::If { then_block, .. } = &mut expr.kind else {
         panic!("if expression")
     };
     let HirStatementKind::Expr(throw) = then_block.statements.remove(0).kind else {
@@ -368,7 +368,7 @@ fn nullable_fallthrough_and_sealed_returns_lower_without_errors() {
             if explicit {
                 body.statements.push(HirStatement {
                     id: HirId(1),
-                    kind: HirStatementKind::Redde(Some(HirExpression {
+                    kind: HirStatementKind::Return(Some(HirExpression {
                         id: HirId(2),
                         kind: HirExpressionKind::Literal(HirLiteral::Nil),
                         ty: Some(ty),

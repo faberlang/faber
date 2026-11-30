@@ -15,10 +15,10 @@ use crate::SemanticError;
 use crate::catalog_semantic::semantic_spec;
 use crate::test_support::{args_have_no_legacy_message, test_span};
 use radix_hir::{
-    DefId, HirBinOp, HirBlock, HirCape, HirCasuArm, HirConversioTarget, HirCustodi,
-    HirCustodiClause, HirExpression, HirExpressionKind, HirFunction, HirId, HirItem, HirItemKind,
-    HirIteraMode, HirLiteral, HirModule, HirNonNullKind, HirOptionalChainKind, HirPattern,
-    HirReductionOp, HirStatement, HirStatementKind,
+    DefId, HirBinOp, HirBlock, HirCatch, HirConversionTarget, HirExpression, HirExpressionKind,
+    HirForMode, HirFunction, HirGuard, HirGuardClause, HirId, HirItem, HirItemKind, HirLiteral,
+    HirMatchArm, HirModule, HirNonNullKind, HirOptionalChainKind, HirPattern, HirReductionOp,
+    HirStatement, HirStatementKind,
 };
 use radix_lexer::{Interner, Symbol};
 use radix_syntax::CallablePosture;
@@ -50,7 +50,7 @@ fn block(exprs: Vec<HirExpression>) -> HirBlock {
     for value in exprs {
         statements.push(HirStatement {
             id: HirId(0),
-            kind: HirStatementKind::Redde(Some(value)),
+            kind: HirStatementKind::Return(Some(value)),
             span: test_span(),
         });
     }
@@ -140,7 +140,7 @@ fn find_complexity_warning(findings: &[SemanticError]) -> &SemanticError {
 fn if_branches(count: usize) -> Vec<HirExpression> {
     (0..count)
         .map(|_| {
-            expr(HirExpressionKind::Si {
+            expr(HirExpressionKind::If {
                 cond: boxed(HirExpressionKind::Literal(HirLiteral::Bool(true))),
                 then_block: block(vec![]),
                 then_catch: None,
@@ -170,7 +170,7 @@ fn base_score_is_one_for_plain_body() {
 #[test]
 fn row_conditional_if_counts_one_each() {
     let si = || {
-        expr(HirExpressionKind::Si {
+        expr(HirExpressionKind::If {
             cond: boxed(HirExpressionKind::Literal(HirLiteral::Bool(true))),
             then_block: block(vec![]),
             then_catch: None,
@@ -180,7 +180,7 @@ fn row_conditional_if_counts_one_each() {
     assert_eq!(score(vec![si()]), 2, "one si: base 1 + 1");
 
     // Each `else if` link is its own `Si` nested in the else block.
-    let linked = expr(HirExpressionKind::Si {
+    let linked = expr(HirExpressionKind::If {
         cond: boxed(HirExpressionKind::Literal(HirLiteral::Bool(true))),
         then_block: block(vec![]),
         then_catch: None,
@@ -191,13 +191,13 @@ fn row_conditional_if_counts_one_each() {
 
 #[test]
 fn row_match_counts_one_per_match_not_per_arm() {
-    let arm = || HirCasuArm {
+    let arm = || HirMatchArm {
         patterns: vec![HirPattern::Wildcard],
         body: lit(),
         span: test_span(),
     };
     let discerne = |arms: usize| {
-        expr(HirExpressionKind::Discerne {
+        expr(HirExpressionKind::Match {
             scrutinees: vec![lit()],
             arms: (0..arms).map(|_| arm()).collect(),
             exhaustive: false,
@@ -221,7 +221,7 @@ fn row_loops_count_one_each() {
         "Loop"
     );
     assert_eq!(
-        score(vec![expr(HirExpressionKind::Dum(
+        score(vec![expr(HirExpressionKind::While(
             boxed(HirExpressionKind::Literal(HirLiteral::Bool(true))),
             body_block.clone()
         ))]),
@@ -229,8 +229,8 @@ fn row_loops_count_one_each() {
         "Dum"
     );
     assert_eq!(
-        score(vec![expr(HirExpressionKind::Itera {
-            mode: HirIteraMode::Ex,
+        score(vec![expr(HirExpressionKind::For {
+            mode: HirForMode::From,
             coordinates: Vec::new(),
             binding: DefId(1),
             binding_name: Symbol(1),
@@ -244,7 +244,7 @@ fn row_loops_count_one_each() {
         "Itera"
     );
     assert_eq!(
-        score(vec![expr(HirExpressionKind::IteraLockstep {
+        score(vec![expr(HirExpressionKind::ForLockstep {
             sources: vec![lit(), lit()],
             coordinates: Vec::new(),
             bindings: vec![(DefId(1), Symbol(1)), (DefId(2), Symbol(2))],
@@ -255,7 +255,7 @@ fn row_loops_count_one_each() {
         "IteraLockstep"
     );
     assert_eq!(
-        score(vec![expr(HirExpressionKind::IteraRange {
+        score(vec![expr(HirExpressionKind::ForRange {
             ranges: vec![lit(), lit()],
             bindings: vec![(DefId(1), Symbol(1)), (DefId(2), Symbol(2))],
             body: body_block.clone(),
@@ -304,7 +304,7 @@ fn row_coalesce_fallback_counts_one_each() {
 
 #[test]
 fn row_error_channel_catches_count() {
-    let cape = || HirCape {
+    let cape = || HirCatch {
         binding_def_id: DefId(2),
         binding_name: Symbol(2),
         binding_ty: None,
@@ -320,7 +320,7 @@ fn row_error_channel_catches_count() {
         "fac … cape"
     );
     assert_eq!(
-        score(vec![expr(HirExpressionKind::Si {
+        score(vec![expr(HirExpressionKind::If {
             cond: boxed(HirExpressionKind::Literal(HirLiteral::Bool(true))),
             then_block: block(vec![]),
             then_catch: Some(Box::new(cape())),
@@ -342,7 +342,7 @@ fn row_trap_capture_boundary_counts() {
 
 #[test]
 fn row_custodi_clauses_count_one_each() {
-    let clause = || HirCustodiClause {
+    let clause = || HirGuardClause {
         cond: expr(HirExpressionKind::Literal(HirLiteral::Bool(true))),
         body: block(vec![]),
         span: test_span(),
@@ -351,7 +351,7 @@ fn row_custodi_clauses_count_one_each() {
         expr(HirExpressionKind::Block(HirBlock {
             statements: vec![HirStatement {
                 id: HirId(0),
-                kind: HirStatementKind::Custodi(HirCustodi {
+                kind: HirStatementKind::Guard(HirGuard {
                     clauses: (0..n).map(|_| clause()).collect(),
                 }),
                 span: test_span(),
@@ -370,7 +370,7 @@ fn row_conversion_assign_recovery_counts_when_present() {
     let target = || boxed(HirExpressionKind::Path(DefId(3)));
     let source = || boxed(HirExpressionKind::Literal(HirLiteral::Int(1)));
     assert_eq!(
-        score(vec![expr(HirExpressionKind::ConversioAssign {
+        score(vec![expr(HirExpressionKind::ConversionAssign {
             target: target(),
             source: source(),
             recovery: None,
@@ -380,7 +380,7 @@ fn row_conversion_assign_recovery_counts_when_present() {
         "no ⊥ fallback: 0"
     );
     assert_eq!(
-        score(vec![expr(HirExpressionKind::ConversioAssign {
+        score(vec![expr(HirExpressionKind::ConversionAssign {
             target: target(),
             source: source(),
             recovery: Some(source()),
@@ -394,10 +394,10 @@ fn row_conversion_assign_recovery_counts_when_present() {
 #[test]
 fn row_conversion_expression_recovery_counts_when_present() {
     let conv = |recovery: Option<Box<HirExpression>>| {
-        expr(HirExpressionKind::Conversio {
+        expr(HirExpressionKind::Conversion {
             route: None,
             source: boxed(HirExpressionKind::Literal(HirLiteral::Int(1))),
-            target: HirConversioTarget::Type(radix_types::TypeId(1)),
+            target: HirConversionTarget::Type(radix_types::TypeId(1)),
             params: Vec::new(),
             recovery,
             implicit: None,
@@ -493,12 +493,12 @@ fn row_loop_jumps_break_continue_do_not_count() {
     let mut body = block(vec![]);
     body.statements.push(HirStatement {
         id: HirId(0),
-        kind: HirStatementKind::Rumpe,
+        kind: HirStatementKind::Break,
         span: test_span(),
     });
     body.statements.push(HirStatement {
         id: HirId(0),
-        kind: HirStatementKind::Perge,
+        kind: HirStatementKind::Continue,
         span: test_span(),
     });
     assert_eq!(
@@ -569,11 +569,11 @@ fn row_everything_else_does_not_count() {
             selected_arguments: Vec::new(),
         }),
         // output and input
-        expr(HirExpressionKind::Scribe(
-            radix_hir::HirScribeKind::Nota,
+        expr(HirExpressionKind::Output(
+            radix_hir::HirOutputKind::Print,
             vec![lit()],
         )),
-        expr(HirExpressionKind::Scriptum(Symbol(2), vec![lit()])),
+        expr(HirExpressionKind::FormatCall(Symbol(2), vec![lit()])),
         expr(HirExpressionKind::ReadLine(true)),
         // aggregates and plain structure
         expr(HirExpressionKind::Array(vec![
@@ -589,10 +589,10 @@ fn row_everything_else_does_not_count() {
             boxed(HirExpressionKind::Literal(HirLiteral::Int(0))),
         )),
         // markers, assertions, panics
-        expr(HirExpressionKind::Praefixum(boxed(
+        expr(HirExpressionKind::Comptime(boxed(
             HirExpressionKind::Literal(HirLiteral::Int(1)),
         ))),
-        expr(HirExpressionKind::Adfirma(
+        expr(HirExpressionKind::Assert(
             boxed(HirExpressionKind::Literal(HirLiteral::Bool(true))),
             None,
         )),
@@ -603,9 +603,9 @@ fn row_everything_else_does_not_count() {
             HirLiteral::Int(1),
         )))),
         // async/generator carriers
-        expr(HirExpressionKind::Cede(boxed(HirExpressionKind::Literal(
-            HirLiteral::Int(1),
-        )))),
+        expr(HirExpressionKind::LegacySuspend(boxed(
+            HirExpressionKind::Literal(HirLiteral::Int(1)),
+        ))),
         expr(HirExpressionKind::ReturnAwait(boxed(
             HirExpressionKind::Literal(HirLiteral::Int(1)),
         ))),
@@ -623,11 +623,11 @@ fn row_everything_else_does_not_count() {
 
 #[test]
 fn closures_fold_into_the_parent_score() {
-    let closure = expr(HirExpressionKind::Clausura(
+    let closure = expr(HirExpressionKind::Closure(
         Vec::new(),
         None,
         None,
-        boxed(HirExpressionKind::Si {
+        boxed(HirExpressionKind::If {
             cond: boxed(HirExpressionKind::Literal(HirLiteral::Bool(true))),
             then_block: block(vec![]),
             then_catch: None,
@@ -666,13 +666,13 @@ fn bodyless_functions_are_skipped() {
 fn over_budget_function_warns_with_identity() {
     // Score 3: base + si + dum.
     let body = block(vec![
-        expr(HirExpressionKind::Si {
+        expr(HirExpressionKind::If {
             cond: boxed(HirExpressionKind::Literal(HirLiteral::Bool(true))),
             then_block: block(vec![]),
             then_catch: None,
             else_block: None,
         }),
-        expr(HirExpressionKind::Dum(
+        expr(HirExpressionKind::While(
             boxed(HirExpressionKind::Literal(HirLiteral::Bool(false))),
             block(vec![]),
         )),

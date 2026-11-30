@@ -531,7 +531,7 @@ struct AdCounter {
 impl HirVisitor for AdCounter {
     /// Count an outer `Ad` and its opener independently; one may contain another.
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if matches!(&expr.kind, HirExpressionKind::Ad { .. }) {
+        if matches!(&expr.kind, HirExpressionKind::Route { .. }) {
             self.count += 1;
         }
         walk_expr(self, expr);

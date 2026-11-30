@@ -25,7 +25,7 @@ fn returned_expr(fixture: &AnalyzedFixture) -> HirExpression {
         .iter()
         .rev()
         .find_map(|stmt| match &stmt.kind {
-            HirStatementKind::Redde(Some(expr)) => Some(expr.clone()),
+            HirStatementKind::Return(Some(expr)) => Some(expr.clone()),
             _ => None,
         })
         .expect("return expression")
@@ -71,7 +71,7 @@ fn radical_sqrt_lowers_to_method_twin() {
     assert!(
         !presentation
             .exprs
-            .has_mark(expr.id, radix_hir::HirExprMarkKind::RadicalQuarta),
+            .has_mark(expr.id, radix_hir::HirExprMarkKind::FourthRoot),
         "√ is not the fourth-root glyph"
     );
 }
@@ -91,7 +91,7 @@ fn radical_cbrt_lowers_to_cubica_twin() {
     assert!(
         !presentation
             .exprs
-            .has_mark(expr.id, radix_hir::HirExprMarkKind::RadicalQuarta),
+            .has_mark(expr.id, radix_hir::HirExprMarkKind::FourthRoot),
         "∛ is not the fourth-root glyph"
     );
 }
@@ -106,13 +106,13 @@ fn radical_fourth_lowers_to_nested_sqrt() {
     assert!(
         presentation
             .exprs
-            .has_mark(outer.id, radix_hir::HirExprMarkKind::RadicalQuarta),
+            .has_mark(outer.id, radix_hir::HirExprMarkKind::FourthRoot),
         "the outer ∜ id is recorded"
     );
     assert!(
         !presentation
             .exprs
-            .has_mark(inner.id, radix_hir::HirExprMarkKind::RadicalQuarta),
+            .has_mark(inner.id, radix_hir::HirExprMarkKind::FourthRoot),
         "the synthesized inner twin is not the authored glyph"
     );
     assert!(
@@ -164,7 +164,7 @@ fn absolute_word_on_an_integer_keeps_the_integer_method() {
     let fixture = analyze_ok_la("functio f(i32 x) → i32 {\n    redde abs x\n}");
     let expr = returned_expr(&fixture);
     let call = match &expr.kind {
-        HirExpressionKind::Conversio { source, .. } => source.as_ref(),
+        HirExpressionKind::Conversion { source, .. } => source.as_ref(),
         _ => &expr,
     };
     assert_method_twin(&fixture, call, "abs");

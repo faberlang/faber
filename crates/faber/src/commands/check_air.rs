@@ -19,7 +19,7 @@
 
 use radix::module::hir::visit::{HirVisitor, walk_expr};
 use radix::module::hir::{
-    DefId, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirItemKind, HirIteraMode,
+    DefId, HirBlock, HirExpression, HirExpressionKind, HirForMode, HirFunction, HirItemKind,
 };
 use radix::module::lexer::Span;
 use radix::module::semantic::passes::{air_purity, air_unroll};
@@ -607,8 +607,8 @@ struct IteraAbFinder(bool);
 
 impl HirVisitor for IteraAbFinder {
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if let HirExpressionKind::Itera {
-            mode: HirIteraMode::Ab,
+        if let HirExpressionKind::For {
+            mode: HirForMode::Range,
             ..
         } = &expr.kind
         {

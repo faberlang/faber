@@ -9,7 +9,7 @@ fn ad_module(interner: &mut Interner, route: &str) -> HirModule {
     let route = interner.intern(route);
     let expression = HirExpression {
         id: HirId(1),
-        kind: HirExpressionKind::Ad {
+        kind: HirExpressionKind::Route {
             route,
             opener: None,
         },

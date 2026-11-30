@@ -103,7 +103,7 @@ impl FunctionBuilder<'_> {
         };
         // A written range is walked by the range loop; the checker refused every clause a
         // range cannot carry (coordinates, groups, lanes, positional operators).
-        if matches!(source.kind, radix_hir::HirExpressionKind::Intervallum { .. }) {
+        if matches!(source.kind, radix_hir::HirExpressionKind::Range { .. }) {
             return self.lower_range_reduction_expr(op, source, binding, filter, body, identity, conversion, expr);
         }
         // A grouped reduction a device runs as a whole-grid collective.
@@ -279,7 +279,7 @@ impl FunctionBuilder<'_> {
             struct TermType(Option<TypeId>);
             impl HirVisitor for TermType {
                 fn visit_stmt(&mut self, stmt: &HirStatement) {
-                    if let HirStatementKind::Redde(Some(value)) = &stmt.kind {
+                    if let HirStatementKind::Return(Some(value)) = &stmt.kind {
                         self.0 = value.ty;
                     }
                     radix_hir::visit::walk_stmt(self, stmt);
@@ -628,8 +628,7 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         use radix_hir::HirReductionOp as Op;
-        let radix_hir::HirExpressionKind::Intervallum { start, end, step, kind, implied_start, .. } = &source.kind
-        else {
+        let radix_hir::HirExpressionKind::Range { start, end, step, kind, implied_start, .. } = &source.kind else {
             return None;
         };
         let (binding, name) = match (binding, body) {
@@ -653,7 +652,7 @@ impl FunctionBuilder<'_> {
             struct TermType(Option<TypeId>);
             impl HirVisitor for TermType {
                 fn visit_stmt(&mut self, stmt: &HirStatement) {
-                    if let HirStatementKind::Redde(Some(value)) = &stmt.kind {
+                    if let HirStatementKind::Return(Some(value)) = &stmt.kind {
                         self.0 = value.ty;
                     }
                     radix_hir::visit::walk_stmt(self, stmt);

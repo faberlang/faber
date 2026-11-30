@@ -5,16 +5,16 @@
 
 use crate::test_support::{analyze_ok_la, analyze_source_la, assert_rejects_with_issue_la, issue};
 use radix_hir::visit::{HirVisitor, walk_expr};
-use radix_hir::{HirConversioRoute, HirExpression, HirExpressionKind};
+use radix_hir::{HirConversionRoute, HirExpression, HirExpressionKind};
 
 #[derive(Default)]
 struct RouteCollector {
-    routes: Vec<HirConversioRoute>,
+    routes: Vec<HirConversionRoute>,
 }
 
 impl HirVisitor for RouteCollector {
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if let HirExpressionKind::Conversio {
+        if let HirExpressionKind::Conversion {
             route: Some(route), ..
         } = &expr.kind
         {
@@ -28,7 +28,7 @@ fn function_route_failable(source: &str) -> bool {
     let result = analyze_ok_la(source);
     let mut collector = RouteCollector::default();
     collector.visit_program(result.hir.as_ref().expect("hir"));
-    let [HirConversioRoute::Function { failable, .. }] = collector.routes.as_slice() else {
+    let [HirConversionRoute::Function { failable, .. }] = collector.routes.as_slice() else {
         panic!("expected one function route, got {:?}", collector.routes);
     };
     *failable

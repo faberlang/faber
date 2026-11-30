@@ -367,11 +367,11 @@ pub(super) fn block_always_diverges(block: &HirBlock) -> bool {
         return true;
     }
     block.statements.iter().any(|stmt| match &stmt.kind {
-        HirStatementKind::Redde(_)
-        | HirStatementKind::ReddeFilum(_)
+        HirStatementKind::Return(_)
+        | HirStatementKind::ReturnThread(_)
         | HirStatementKind::ReduceNext(_)
         | HirStatementKind::ReduceStop
-        | HirStatementKind::Siste => true,
+        | HirStatementKind::UnsupportedReduceStop => true,
         HirStatementKind::Expr(expr) => expr_always_diverges(expr),
         _ => false,
     })
@@ -381,7 +381,7 @@ fn expr_always_diverges(expr: &HirExpression) -> bool {
     match &expr.kind {
         HirExpressionKind::Throw(_) | HirExpressionKind::Panic(_) => true,
         HirExpressionKind::Block(block) => block_always_diverges(block),
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             then_block,
             else_block: Some(else_block),
             ..

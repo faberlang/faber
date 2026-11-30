@@ -176,8 +176,8 @@ use radix_syntax::{
 /// to `Owned` (owned-by-callee), the same mode an unmarked parameter takes.
 pub(super) fn type_mode_hir_param_mode(mode: TypeMode) -> HirParamMode {
     match mode {
-        TypeMode::Ref => HirParamMode::De,
-        TypeMode::Mut => HirParamMode::In,
+        TypeMode::Ref => HirParamMode::Ref,
+        TypeMode::Mut => HirParamMode::Mut,
         TypeMode::Own | TypeMode::Copy => HirParamMode::Owned,
     }
 }
@@ -1241,10 +1241,10 @@ impl<'a> Lowerer<'a> {
             .map(|setup| HirTestHook {
                 suite_path: combined_suite_path.clone(),
                 kind: match setup.kind {
-                    TestHookKind::Setup => HirTestHookKind::Praepara,
-                    TestHookKind::SetupAsync => HirTestHookKind::Praeparabit,
-                    TestHookKind::Teardown => HirTestHookKind::Postpara,
-                    TestHookKind::TeardownAsync => HirTestHookKind::Postparabit,
+                    TestHookKind::Setup => HirTestHookKind::Setup,
+                    TestHookKind::SetupAsync => HirTestHookKind::SetupAsync,
+                    TestHookKind::Teardown => HirTestHookKind::Teardown,
+                    TestHookKind::TeardownAsync => HirTestHookKind::TeardownAsync,
                 },
                 all: setup.all,
                 body: self.lower_block(&setup.body),
@@ -1382,16 +1382,16 @@ impl<'a> Lowerer<'a> {
     /// Preserve test-selection metadata without interpreting harness policy.
     fn lower_test_modifier(modifier: &TestModifier) -> HirTestModifier {
         match modifier {
-            TestModifier::ExpectedFailure => HirTestModifier::Erratur,
-            TestModifier::Skip(reason) => HirTestModifier::Omitte(*reason),
-            TestModifier::Future(reason) => HirTestModifier::Futurum(*reason),
-            TestModifier::Only => HirTestModifier::Solum,
+            TestModifier::ExpectedFailure => HirTestModifier::ExpectedFailure,
+            TestModifier::Skip(reason) => HirTestModifier::Skip(*reason),
+            TestModifier::Future(reason) => HirTestModifier::Future(*reason),
+            TestModifier::Only => HirTestModifier::Only,
             TestModifier::Tag(tag) => HirTestModifier::Tag(*tag),
-            TestModifier::Timeout(n) => HirTestModifier::Temporis(*n),
-            TestModifier::Measure => HirTestModifier::Metior,
-            TestModifier::Repeat(n) => HirTestModifier::Repete(*n),
-            TestModifier::Flaky(n) => HirTestModifier::Fragilis(*n),
-            TestModifier::OnlyIn(env) => HirTestModifier::SolumIn(*env),
+            TestModifier::Timeout(n) => HirTestModifier::Timeout(*n),
+            TestModifier::Measure => HirTestModifier::Measure,
+            TestModifier::Repeat(n) => HirTestModifier::Repeat(*n),
+            TestModifier::Flaky(n) => HirTestModifier::Flaky(*n),
+            TestModifier::OnlyIn(env) => HirTestModifier::OnlyIn(*env),
         }
     }
 

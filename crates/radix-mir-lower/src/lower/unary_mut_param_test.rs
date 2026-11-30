@@ -23,7 +23,7 @@ fn negation_reads_mut_scalar_params_with_their_numeric_type() {
 
     for (numeric_ty, marked_ty) in cases {
         let mut builder = FunctionBuilder::new(&types);
-        builder.add_param(PARAM, name, marked_ty, HirParamMode::In, Span::default());
+        builder.add_param(PARAM, name, marked_ty, HirParamMode::Mut, Span::default());
         let entry = builder.fresh_block(Span::default());
         builder.switch_to(entry);
         let parameter = builder.storage.params[0].local;

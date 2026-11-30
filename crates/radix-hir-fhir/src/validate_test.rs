@@ -106,7 +106,7 @@ fn decode_accepts_intervallum_child_hir_ids() {
         Vec::new(),
         Some(Box::new(HirExpression {
             id: HirId(1),
-            kind: HirExpressionKind::Intervallum {
+            kind: HirExpressionKind::Range {
                 start: Box::new(lit(2, 0)),
                 end: Box::new(lit(3, 10)),
                 step: Some(Box::new(lit(4, 1))),
@@ -133,7 +133,7 @@ fn decode_accepts_def_sites_inside_parameter_default() {
 
     let closure = HirExpression {
         id: HirId(1),
-        kind: HirExpressionKind::Clausura(
+        kind: HirExpressionKind::Closure(
             vec![HirParam {
                 def_id: DefId(USER_DEF_ID_BASE + 2),
                 name: Symbol(1),
@@ -320,11 +320,11 @@ fn range_product_artifact(bindings: Vec<(DefId, Symbol)>) -> crate::artifact::Hi
     ];
     let product = HirExpression {
         id: HirId(1),
-        kind: HirExpressionKind::IteraRange {
+        kind: HirExpressionKind::ForRange {
             ranges: vec![
                 HirExpression {
                     id: HirId(2),
-                    kind: HirExpressionKind::Intervallum {
+                    kind: HirExpressionKind::Range {
                         start: Box::new(lit(3, 0)),
                         end: Box::new(lit(4, 2)),
                         step: None,
@@ -336,7 +336,7 @@ fn range_product_artifact(bindings: Vec<(DefId, Symbol)>) -> crate::artifact::Hi
                 },
                 HirExpression {
                     id: HirId(5),
-                    kind: HirExpressionKind::Intervallum {
+                    kind: HirExpressionKind::Range {
                         start: Box::new(lit(6, 0)),
                         end: Box::new(lit(7, 3)),
                         step: None,
@@ -402,7 +402,7 @@ fn itera_range_product_passes_referential_integrity() {
     let HirStatementKind::Expr(expr) = &body.statements[0].kind else {
         panic!("expected product expr statement");
     };
-    let HirExpressionKind::IteraRange {
+    let HirExpressionKind::ForRange {
         ranges,
         bindings,
         body,
@@ -432,10 +432,10 @@ fn itera_range_dangling_range_def_fails_closed() {
     let HirStatementKind::Expr(product) = &mut body.statements[0].kind else {
         panic!("expected product expr statement");
     };
-    let HirExpressionKind::IteraRange { ranges, .. } = &mut product.kind else {
+    let HirExpressionKind::ForRange { ranges, .. } = &mut product.kind else {
         panic!("expected IteraRange product");
     };
-    let HirExpressionKind::Intervallum { end, .. } = &mut ranges[1].kind else {
+    let HirExpressionKind::Range { end, .. } = &mut ranges[1].kind else {
         panic!("expected intervallum range axis");
     };
     **end = HirExpression {
@@ -1702,7 +1702,7 @@ fn closure_parameter_hole_type_slot_loads() {
     let param_def = DefId(USER_DEF_ID_BASE + 2);
     let closure = HirExpression {
         id: HirId(1),
-        kind: HirExpressionKind::Clausura(
+        kind: HirExpressionKind::Closure(
             vec![HirParam {
                 def_id: param_def,
                 name: Symbol(1),
@@ -1817,7 +1817,7 @@ fn family_pattern_before_type_test_does_not_claim_pattern_type_site() {
             id: HirId(5),
             kind: HirStatementKind::Expr(HirExpression {
                 id: HirId(1),
-                kind: HirExpressionKind::Discerne {
+                kind: HirExpressionKind::Match {
                     scrutinees: vec![HirExpression {
                         id: HirId(4),
                         kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
@@ -1825,7 +1825,7 @@ fn family_pattern_before_type_test_does_not_claim_pattern_type_site() {
                         span: Span::default(),
                     }],
                     arms: vec![
-                        radix_hir::HirCasuArm {
+                        radix_hir::HirMatchArm {
                             patterns: vec![radix_hir::HirPattern::Family {
                                 family: radix_hir::HirPatternFamily::Record,
                                 binding: None,
@@ -1834,7 +1834,7 @@ fn family_pattern_before_type_test_does_not_claim_pattern_type_site() {
                             body: lit(2, 0),
                             span: Span::default(),
                         },
-                        radix_hir::HirCasuArm {
+                        radix_hir::HirMatchArm {
                             patterns: vec![radix_hir::HirPattern::TypeTest {
                                 ty: authored_ty,
                                 candidate: None,
@@ -2074,9 +2074,9 @@ fn inferred_constructor_ascription_site_is_registered() {
         artifact.types = types.snapshot();
         let conversion_expr = HirExpression {
             id: HirId(1),
-            kind: HirExpressionKind::Conversio {
+            kind: HirExpressionKind::Conversion {
                 source: Box::new(lit(2, 0)),
-                target: radix_hir::HirConversioTarget::Type(target),
+                target: radix_hir::HirConversionTarget::Type(target),
                 params: Vec::new(),
                 recovery: None,
                 route: None,

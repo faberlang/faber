@@ -1447,14 +1447,14 @@ fn missing_store_contract_fields_are_not_silently_defaulted() {
     };
     let expression = HirExpression {
         id: HirId(2),
-        kind: HirExpressionKind::Conversio {
+        kind: HirExpressionKind::Conversion {
             source: Box::new(HirExpression {
                 id: HirId(3),
                 kind: HirExpressionKind::Literal(HirLiteral::Int(300)),
                 ty: None,
                 span: Span::default(),
             }),
-            target: radix_hir::HirConversioTarget::Type(radix_types::TypeId(0)),
+            target: radix_hir::HirConversionTarget::Type(radix_types::TypeId(0)),
             params: Vec::new(),
             recovery: None,
             route: None,
@@ -1596,4 +1596,40 @@ fn type_identities_round_trip_with_english_wire_tags() {
     );
     check(radix_types::GenericParamSort::Policy, "Policy");
     assert!(SCHEMA_VERSION >= 108);
+}
+
+#[test]
+fn hir_legacy_and_supported_carriers_keep_distinct_wire_tags() {
+    fn check<T: serde::Serialize + serde::de::DeserializeOwned + std::fmt::Debug + PartialEq>(
+        value: T,
+        tag: &str,
+    ) {
+        let mut bytes = Vec::new();
+        value
+            .serialize(Serializer { out: &mut bytes })
+            .expect("encode");
+        let encoded = parse(&bytes);
+        assert_eq!(get(&encoded, &["tag"]), Some(&Value::Str(tag.into())));
+        assert_eq!(T::deserialize(encoded).expect("decode"), value);
+    }
+    check(radix_hir::HirStatementKind::ReduceStop, "ReduceStop");
+    check(
+        radix_hir::HirStatementKind::UnsupportedReduceStop,
+        "UnsupportedReduceStop",
+    );
+    let value = radix_hir::HirExpression {
+        id: radix_hir::HirId(0),
+        kind: radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::Nil),
+        ty: None,
+        span: radix_lexer::Span::default(),
+    };
+    check(
+        radix_hir::HirExpressionKind::LegacySuspend(Box::new(value.clone())),
+        "LegacySuspend",
+    );
+    check(
+        radix_hir::HirExpressionKind::Yield(Box::new(value)),
+        "Yield",
+    );
+    assert!(SCHEMA_VERSION >= 109);
 }

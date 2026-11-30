@@ -38,14 +38,13 @@
 
 use super::{
     AnalyzedProgram, AnalyzedProgramNode, BTreeMap, BTreeSet, DataMemberLink, DefId, Diagnostic,
-    HashMap, HashSet, HirBlock, HirCallArg, HirCape, HirCasuArm, HirConst, HirExpression,
-    HirExpressionKind, HirItemKind, HirObjectField, HirOptionalChainKind, HirStatement,
-    HirStatementKind, ImportResolution, Interner, LibraryImportBinding, LibraryInterfaceCache,
-    LibraryLinkTarget, LibraryResolver, MethodCallTargets, NamespaceCallTargets,
-    NamespaceDataMemberTargets, NamespaceExports, PACKAGE_MIR_SYNTHETIC_DEF_BASE,
-    PackageMirConsumer, PackageMirLinks, Path, PathBuf, Primitive, Resolver, SourceRewrites,
-    Symbol, Type, TypeId, TypeTable, library_cached_analysis, library_cached_file_interface,
-    resolve_import,
+    HashMap, HashSet, HirBlock, HirCallArg, HirCatch, HirConst, HirExpression, HirExpressionKind,
+    HirItemKind, HirMatchArm, HirObjectField, HirOptionalChainKind, HirStatement, HirStatementKind,
+    ImportResolution, Interner, LibraryImportBinding, LibraryInterfaceCache, LibraryLinkTarget,
+    LibraryResolver, MethodCallTargets, NamespaceCallTargets, NamespaceDataMemberTargets,
+    NamespaceExports, PACKAGE_MIR_SYNTHETIC_DEF_BASE, PackageMirConsumer, PackageMirLinks, Path,
+    PathBuf, Primitive, Resolver, SourceRewrites, Symbol, Type, TypeId, TypeTable,
+    library_cached_analysis, library_cached_file_interface, resolve_import,
 };
 use radix_module::hir::visit::{
     HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut, walk_program_mut,
@@ -1837,8 +1836,8 @@ pub(super) fn rewrite_stmt(
             }
         }
         HirStatementKind::Expr(expr)
-        | HirStatementKind::Redde(Some(expr))
-        | HirStatementKind::ReddeFilum(Some(expr))
+        | HirStatementKind::Return(Some(expr))
+        | HirStatementKind::ReturnThread(Some(expr))
         | HirStatementKind::ReduceNext(expr) => {
             rewrite_expr(
                 unit_path,
@@ -1859,7 +1858,7 @@ pub(super) fn rewrite_stmt(
             namespaces,
             diagnostics,
         ),
-        HirStatementKind::Custodi(custodi) => {
+        HirStatementKind::Guard(custodi) => {
             for clause in &mut custodi.clauses {
                 rewrite_expr(
                     unit_path,
@@ -1881,13 +1880,13 @@ pub(super) fn rewrite_stmt(
                 );
             }
         }
-        HirStatementKind::Redde(None)
-        | HirStatementKind::ReddeFilum(None)
+        HirStatementKind::Return(None)
+        | HirStatementKind::ReturnThread(None)
         | HirStatementKind::ReduceStop
-        | HirStatementKind::Siste
-        | HirStatementKind::Rumpe
-        | HirStatementKind::Perge
-        | HirStatementKind::Tacet => {}
+        | HirStatementKind::UnsupportedReduceStop
+        | HirStatementKind::Break
+        | HirStatementKind::Continue
+        | HirStatementKind::Pass => {}
     }
 }
 
@@ -1965,7 +1964,7 @@ pub(super) fn rewrite_expr(
                 diagnostics,
             );
         }
-        HirExpressionKind::ConversioAssign {
+        HirExpressionKind::ConversionAssign {
             target,
             source,
             recovery,
@@ -2002,13 +2001,13 @@ pub(super) fn rewrite_expr(
             }
         }
         HirExpressionKind::Unary(_, inner)
-        | HirExpressionKind::Cede(inner)
+        | HirExpressionKind::LegacySuspend(inner)
         | HirExpressionKind::ReturnAwait(inner)
         | HirExpressionKind::Await(inner)
         | HirExpressionKind::Yield(inner)
         | HirExpressionKind::Panic(inner)
         | HirExpressionKind::Throw(inner)
-        | HirExpressionKind::Praefixum(inner)
+        | HirExpressionKind::Comptime(inner)
         | HirExpressionKind::Format { value: inner, .. }
         | HirExpressionKind::Marked { expr: inner, .. } => rewrite_expr(
             unit_path,
@@ -2213,7 +2212,7 @@ pub(super) fn rewrite_expr(
                 diagnostics,
             );
         }
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             cond,
             then_block,
             then_catch,
@@ -2260,7 +2259,7 @@ pub(super) fn rewrite_expr(
                 );
             }
         }
-        HirExpressionKind::Discerne {
+        HirExpressionKind::Match {
             scrutinees, arms, ..
         } => {
             for scrutinee in scrutinees {
@@ -2286,7 +2285,7 @@ pub(super) fn rewrite_expr(
                 );
             }
         }
-        HirExpressionKind::Dum(cond, block) => {
+        HirExpressionKind::While(cond, block) => {
             rewrite_expr(
                 unit_path,
                 cond,
@@ -2306,7 +2305,7 @@ pub(super) fn rewrite_expr(
                 diagnostics,
             );
         }
-        HirExpressionKind::Itera {
+        HirExpressionKind::For {
             iter: iterable,
             body: block,
             ..
@@ -2330,7 +2329,7 @@ pub(super) fn rewrite_expr(
                 diagnostics,
             );
         }
-        HirExpressionKind::IteraLockstep { sources, body, .. } => {
+        HirExpressionKind::ForLockstep { sources, body, .. } => {
             for source in sources {
                 rewrite_expr(
                     unit_path,
@@ -2352,7 +2351,7 @@ pub(super) fn rewrite_expr(
                 diagnostics,
             );
         }
-        HirExpressionKind::IteraCampi {
+        HirExpressionKind::ForFields {
             source,
             authored_body,
             steps,
@@ -2390,7 +2389,7 @@ pub(super) fn rewrite_expr(
         }
         // Every Cartesian range extent can contain a linked call, just like the loop body. This
         // traversal adds no equal-length policy: range products are not lockstep iteration.
-        HirExpressionKind::IteraRange { ranges, body, .. } => {
+        HirExpressionKind::ForRange { ranges, body, .. } => {
             for range in ranges {
                 rewrite_expr(
                     unit_path,
@@ -2560,7 +2559,7 @@ pub(super) fn rewrite_expr(
                 );
             }
         }
-        HirExpressionKind::Intervallum {
+        HirExpressionKind::Range {
             start, end, step, ..
         } => {
             rewrite_expr(
@@ -2626,8 +2625,8 @@ pub(super) fn rewrite_expr(
             }
         }
         HirExpressionKind::Tuple(items, _)
-        | HirExpressionKind::Scribe(_, items)
-        | HirExpressionKind::Scriptum(_, items) => {
+        | HirExpressionKind::Output(_, items)
+        | HirExpressionKind::FormatCall(_, items) => {
             for item in items {
                 rewrite_expr(
                     unit_path,
@@ -2640,7 +2639,7 @@ pub(super) fn rewrite_expr(
                 );
             }
         }
-        HirExpressionKind::Adfirma(cond, message) => {
+        HirExpressionKind::Assert(cond, message) => {
             rewrite_expr(
                 unit_path,
                 cond,
@@ -2712,7 +2711,7 @@ pub(super) fn rewrite_expr(
                 diagnostics,
             );
         }
-        HirExpressionKind::Clausura(_, _, _, body) => rewrite_expr(
+        HirExpressionKind::Closure(_, _, _, body) => rewrite_expr(
             unit_path,
             body,
             interner,
@@ -2721,7 +2720,7 @@ pub(super) fn rewrite_expr(
             namespaces,
             diagnostics,
         ),
-        HirExpressionKind::Verte {
+        HirExpressionKind::Ascribe {
             source, entries, ..
         } => {
             rewrite_expr(
@@ -2747,7 +2746,7 @@ pub(super) fn rewrite_expr(
                 }
             }
         }
-        HirExpressionKind::Conversio {
+        HirExpressionKind::Conversion {
             source, recovery, ..
         } => {
             rewrite_expr(
@@ -2771,7 +2770,7 @@ pub(super) fn rewrite_expr(
                 );
             }
         }
-        HirExpressionKind::Ad { opener, .. } => {
+        HirExpressionKind::Route { opener, .. } => {
             if let Some(opener) = opener {
                 rewrite_expr(
                     unit_path,
@@ -2826,8 +2825,8 @@ pub(super) fn rewrite_expr(
         }
         HirExpressionKind::Path(_)
         | HirExpressionKind::Literal(_)
-        | HirExpressionKind::Insere(_)
-        | HirExpressionKind::Vacua
+        | HirExpressionKind::Embed(_)
+        | HirExpressionKind::Empty
         | HirExpressionKind::ReadLine(_)
         | HirExpressionKind::Error => {}
     }
@@ -3527,7 +3526,7 @@ pub(super) fn rewrite_call_args(
 /// whole-analysis pass; diagnostics from nested namespace calls append to the supplied sink.
 pub(super) fn rewrite_cape(
     unit_path: &Path,
-    cape: &mut HirCape,
+    cape: &mut HirCatch,
     interner: &Interner,
     targets: &NamespaceCallTargets,
     data_member_targets: &NamespaceDataMemberTargets,
@@ -3551,7 +3550,7 @@ pub(super) fn rewrite_cape(
 /// the shared diagnostic sink; this traversal does not test whether the arm can execute.
 pub(super) fn rewrite_casu_arm(
     unit_path: &Path,
-    arm: &mut HirCasuArm,
+    arm: &mut HirMatchArm,
     interner: &Interner,
     targets: &NamespaceCallTargets,
     data_member_targets: &NamespaceDataMemberTargets,

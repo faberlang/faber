@@ -228,7 +228,7 @@ fn contains_iteration(block: &radix_hir::HirBlock) -> bool {
     struct Find(bool);
     impl HirVisitor for Find {
         fn visit_expr(&mut self, expr: &HirExpression) {
-            if matches!(expr.kind, HirExpressionKind::Itera { .. }) {
+            if matches!(expr.kind, HirExpressionKind::For { .. }) {
                 self.0 = true;
             }
             walk_expr(self, expr);
@@ -321,7 +321,7 @@ incipit {
 
 #[test]
 fn conversio_params_rewrite_in_both_forms() {
-    use radix_hir::HirConversioTarget;
+    use radix_hir::HirConversionTarget;
     use radix_types::GenericPolicyArg::{Param, Policy};
 
     let mut interner = Interner::new();
@@ -341,9 +341,9 @@ fn conversio_params_rewrite_in_both_forms() {
         span: Span::default(),
     };
     let mut conversion = HirExpression {
-        kind: HirExpressionKind::Conversio {
+        kind: HirExpressionKind::Conversion {
             source: Box::new(literal()),
-            target: HirConversioTarget::Type(target_ty),
+            target: HirConversionTarget::Type(target_ty),
             params: vec![marked_v, hex, missing],
             recovery: None,
             route: None,
@@ -352,7 +352,7 @@ fn conversio_params_rewrite_in_both_forms() {
         ..literal()
     };
     let mut assignment = HirExpression {
-        kind: HirExpressionKind::ConversioAssign {
+        kind: HirExpressionKind::ConversionAssign {
             target: Box::new(literal()),
             source: Box::new(literal()),
             params: vec![marked_w],
@@ -376,9 +376,9 @@ fn conversio_params_rewrite_in_both_forms() {
     rewriter.visit_expr_mut(&mut conversion);
     rewriter.visit_expr_mut(&mut assignment);
     let mut concrete = HirExpression {
-        kind: HirExpressionKind::Conversio {
+        kind: HirExpressionKind::Conversion {
             source: Box::new(literal()),
-            target: HirConversioTarget::Type(target_ty),
+            target: HirConversionTarget::Type(target_ty),
             params: vec![hex],
             recovery: None,
             route: None,
@@ -387,11 +387,11 @@ fn conversio_params_rewrite_in_both_forms() {
         ..literal()
     };
     rewriter.visit_expr_mut(&mut concrete);
-    let HirExpressionKind::Conversio { params, .. } = conversion.kind else {
+    let HirExpressionKind::Conversion { params, .. } = conversion.kind else {
         panic!()
     };
     assert_eq!(params, vec![hex, hex, missing]);
-    let HirExpressionKind::ConversioAssign { params, .. } = assignment.kind else {
+    let HirExpressionKind::ConversionAssign { params, .. } = assignment.kind else {
         panic!()
     };
     assert_eq!(params, vec![marked_v]); // substitutions are simultaneous, not recursive
@@ -399,7 +399,7 @@ fn conversio_params_rewrite_in_both_forms() {
     // A later specialization resolves the forwarded parameter, rather than
     // recursively applying both bindings in the first instance.
     let mut forwarded = HirExpression {
-        kind: HirExpressionKind::ConversioAssign {
+        kind: HirExpressionKind::ConversionAssign {
             target: Box::new(literal()),
             source: Box::new(literal()),
             params,
@@ -408,7 +408,7 @@ fn conversio_params_rewrite_in_both_forms() {
         ..literal()
     };
     rewriter.visit_expr_mut(&mut forwarded);
-    let HirExpressionKind::ConversioAssign { params, .. } = forwarded.kind else {
+    let HirExpressionKind::ConversionAssign { params, .. } = forwarded.kind else {
         panic!()
     };
     assert_eq!(params, vec![hex]);

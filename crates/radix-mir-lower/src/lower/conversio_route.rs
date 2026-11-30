@@ -1,6 +1,6 @@
 //! Lower conversion routes already selected by semantic typechecking.
 //!
-//! `expr.rs` sends `Conversio` expressions here when they carry a `HirConversioRoute`:
+//! `expr.rs` sends `Conversio` expressions here when they carry a `HirConversionRoute`:
 //! either an `ordo` member table or a registered conversion function. Intrinsic conversions
 //! without a route belong to `runtime.rs`; this module never resolves a conversion pair.
 //!
@@ -27,7 +27,7 @@
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for lowering
 use super::*;
-use radix_hir::{HirConversioRoute, HirOrdoRouteMember, HirOrdoRow};
+use radix_hir::{HirConversionRoute, HirEnumConversionMember, HirEnumConversionRow};
 
 impl FunctionBuilder<'_> {
     /// Emit the analyzed member-table or function route for one conversion site.
@@ -46,16 +46,16 @@ impl FunctionBuilder<'_> {
     pub(super) fn lower_conversio_route(
         &mut self,
         source: &HirExpression,
-        route: &HirConversioRoute,
+        route: &HirConversionRoute,
         recovery: Option<&HirExpression>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         match route {
-            HirConversioRoute::Ordo { row, members } => {
+            HirConversionRoute::Enum { row, members } => {
                 self.lower_ordo_conversio(source, *row, members, recovery, expr)
             }
-            HirConversioRoute::Function { def_id, failable } => {
-                let call = HirConversioRoute::function_call(*def_id, source, expr);
+            HirConversionRoute::Function { def_id, failable } => {
+                let call = HirConversionRoute::function_call(*def_id, source, expr);
                 match (failable, recovery) {
                     (true, Some(recovery)) => self.lower_recovered_conversio_call(*def_id, &call, recovery, expr),
                     // Infallible, or failable propagating through the call's
@@ -75,8 +75,8 @@ impl FunctionBuilder<'_> {
     fn lower_ordo_conversio(
         &mut self,
         source: &HirExpression,
-        row: HirOrdoRow,
-        members: &[HirOrdoRouteMember],
+        row: HirEnumConversionRow,
+        members: &[HirEnumConversionMember],
         recovery: Option<&HirExpression>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
@@ -92,15 +92,15 @@ impl FunctionBuilder<'_> {
 
         for member in members {
             let (probe, written) = match row {
-                HirOrdoRow::ToNumerus => (
+                HirEnumConversionRow::ToInt => (
                     self.unit_variant_operand(member.variant, source_ty, span),
                     MirOperand::Constant(MirConstant::Int(member.value?)),
                 ),
-                HirOrdoRow::ToTextus => (
+                HirEnumConversionRow::ToString => (
                     self.unit_variant_operand(member.variant, source_ty, span),
                     MirOperand::Constant(MirConstant::String(member.name)),
                 ),
-                HirOrdoRow::FromNumerus => {
+                HirEnumConversionRow::FromInt => {
                     let Some(discriminant) = member.value else {
                         continue;
                     };
@@ -126,12 +126,12 @@ impl FunctionBuilder<'_> {
         }
 
         match (row, recovery) {
-            (HirOrdoRow::FromNumerus, Some(recovery)) => {
+            (HirEnumConversionRow::FromInt, Some(recovery)) => {
                 let fallback = self.lower_expr_value(recovery)?;
                 self.assign(result.clone(), fallback, result_ty, span);
                 reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), span);
             }
-            (HirOrdoRow::FromNumerus, None) => self.fail_ordo_conversio(span),
+            (HirEnumConversionRow::FromInt, None) => self.fail_ordo_conversio(span),
             // The analyzed table covers the enum domain; a miss is not a recoverable
             // conversion failure in these two directions.
             _ => {

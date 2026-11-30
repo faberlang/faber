@@ -101,7 +101,7 @@ fn bytes_embed_folds_to_raw_bytes() {
         config,
         "LOGO",
     );
-    let HirExpressionKind::Literal(HirLiteral::Octeti(sym)) = value.kind else {
+    let HirExpressionKind::Literal(HirLiteral::Bytes(sym)) = value.kind else {
         panic!("expected octeti literal, got {:?}", value.kind);
     };
     assert_eq!(interner.resolve(sym), "00ff10");

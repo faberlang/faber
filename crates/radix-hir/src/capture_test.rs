@@ -50,7 +50,7 @@ fn block_with_closure_body(locals: &[DefId], body: HirExpression) -> HirBlock {
     }
     let closure = expression(
         2,
-        HirExpressionKind::Clausura(Vec::new(), None, None, Box::new(body)),
+        HirExpressionKind::Closure(Vec::new(), None, None, Box::new(body)),
     );
     statements.push(HirStatement {
         id: HirId(4),

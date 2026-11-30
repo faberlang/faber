@@ -5,7 +5,7 @@ use super::test_support::{self, analyze_ok_la, assert_accepts_la, assert_rejects
 use crate::types::Type;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
 use radix_hir::{
-    HirConversioTarget, HirExpression, HirExpressionKind, HirLiteral, HirStoreKind, HirStoreSite,
+    HirConversionTarget, HirExpression, HirExpressionKind, HirLiteral, HirStoreKind, HirStoreSite,
 };
 use radix_types::{NumericWidth, Primitive};
 
@@ -21,8 +21,8 @@ struct Probe {
 
 impl HirVisitor for Probe {
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if let HirExpressionKind::Conversio {
-            target: HirConversioTarget::Type(_),
+        if let HirExpressionKind::Conversion {
+            target: HirConversionTarget::Type(_),
             implicit: Some(site),
             ..
         } = &expr.kind

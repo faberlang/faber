@@ -4,7 +4,7 @@
 //! distinguishing authored `elige` switches. The HIR, `TypeTable`, enum variant map, and optional
 //! name sources must come from the same analysis. Typechecking owns pattern compatibility and
 //! arity; this pass checks `omnia`, single-subject duplicate/reachability rules, and missing
-//! coverage. `HirCasuArm` has no guards. The pattern-matrix computation lives in `coverage.rs`;
+//! coverage. `HirMatchArm` has no guards. The pattern-matrix computation lives in `coverage.rs`;
 //! this module owns admission policy, diagnostic severity, and witness spelling.
 //!
 //! `collect_all_enum_variants` combines local declarations with resolver-owned imported and builtin
@@ -30,7 +30,7 @@ use crate::{
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
-    DefId, HirCasuArm, HirExpression, HirExpressionKind, HirId, HirItemKind, HirModule, HirPattern,
+    DefId, HirExpression, HirExpressionKind, HirId, HirItemKind, HirMatchArm, HirModule, HirPattern,
 };
 use radix_lexer::Interner;
 
@@ -165,7 +165,7 @@ impl HirVisitor for ExhaustiveChecker<'_> {
     }
 
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if let HirExpressionKind::Discerne {
+        if let HirExpressionKind::Match {
             scrutinees,
             arms,
             exhaustive,
@@ -276,7 +276,7 @@ fn is_value_subject(ty: TypeId, types: &TypeTable) -> bool {
 /// attempt general pattern usefulness or payload overlap, and run only for a typed single subject.
 fn check_match(
     scrutinees: &[HirExpression],
-    arms: &[HirCasuArm],
+    arms: &[HirMatchArm],
     exhaustive: bool,
     types: &TypeTable,
     names: Option<&CoverageNames<'_>>,
@@ -385,7 +385,7 @@ fn check_match(
 /// after this helper rejects a shape. The caller must provide a nonempty scrutinee list.
 fn check_omnia_contract(
     scrutinees: &[HirExpression],
-    arms: &[HirCasuArm],
+    arms: &[HirMatchArm],
     types: &TypeTable,
     errors: &mut Vec<SemanticError>,
 ) -> bool {
@@ -512,7 +512,7 @@ pub fn enum_def_from_type(ty: TypeId, types: &TypeTable) -> Option<DefId> {
 /// May panic if a referenced type ID is outside `types`; recursive type wrappers must terminate.
 pub fn discerne_definitely_covered(
     scrutinees: &[HirExpression],
-    arms: &[HirCasuArm],
+    arms: &[HirMatchArm],
     types: &TypeTable,
     enum_variants: &FxHashMap<DefId, Vec<DefId>>,
 ) -> bool {
@@ -534,7 +534,7 @@ pub fn discerne_definitely_covered(
 /// combination, not a list of all uncovered constructors.
 fn check_coverage(
     scrutinees: &[HirExpression],
-    arms: &[HirCasuArm],
+    arms: &[HirMatchArm],
     is_elige: bool,
     types: &TypeTable,
     enum_variants: &FxHashMap<DefId, Vec<DefId>>,

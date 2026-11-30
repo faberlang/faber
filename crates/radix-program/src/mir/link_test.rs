@@ -394,7 +394,7 @@ fn namespace_rewrite_walks_optional_non_null_and_conditional_payloads() {
     };
     let mut expression = HirExpression {
         id: radix_module::hir::HirId(5),
-        kind: HirExpressionKind::Si {
+        kind: HirExpressionKind::If {
             cond: Box::new(path_expr(DefId(85))),
             then_block: HirBlock::simple(vec![], Some(Box::new(optional)), Span::default()),
             then_catch: None,
@@ -419,7 +419,7 @@ fn namespace_rewrite_walks_optional_non_null_and_conditional_payloads() {
     );
     assert!(diagnostics.is_empty());
 
-    let HirExpressionKind::Si {
+    let HirExpressionKind::If {
         then_block,
         else_block: Some(else_block),
         ..
@@ -476,7 +476,7 @@ fn handled_with_calls(
         id: radix_module::hir::HirId(0),
         kind: HirExpressionKind::Handled {
             body: HirBlock::simple(statements, None, Span::default()),
-            catch: Box::new(HirCape {
+            catch: Box::new(HirCatch {
                 binding_def_id: DefId(90),
                 binding_name: binding,
                 binding_ty,

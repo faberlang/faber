@@ -26,7 +26,7 @@ fn range(
     kind: HirRangeKind,
     step: Option<i64>,
 ) -> HirExpression {
-    expr(HirExpressionKind::Intervallum {
+    expr(HirExpressionKind::Range {
         start: Box::new(integer(0)),
         end: Box::new(end),
         step: step.map(|n| Box::new(integer(n))),
@@ -166,7 +166,7 @@ fn range_count_declines_invalid_steps_and_overlarge_counts() {
 fn range_lockstep_length_large_step_and_descending_neighbor() {
     let max = || expr(HirExpressionKind::Literal(HirLiteral::Int(u64::MAX)));
     let make = |start, end| {
-        expr(HirExpressionKind::Intervallum {
+        expr(HirExpressionKind::Range {
             start: Box::new(start),
             end: Box::new(end),
             step: Some(Box::new(max())),
@@ -184,7 +184,7 @@ fn invalid_range_lockstep_sources_are_checked_without_spurious_length_errors() {
     let mut types = crate::TypeTable::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let mut first = range(integer(3), true, HirRangeKind::Exclusive, None);
-    let HirExpressionKind::Intervallum { step, .. } = &mut first.kind else {
+    let HirExpressionKind::Range { step, .. } = &mut first.kind else {
         unreachable!()
     };
     *step = Some(Box::new(expr(HirExpressionKind::Literal(

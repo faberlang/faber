@@ -397,7 +397,7 @@ fn register_form(
             register_family(types, operand.ty)
                 .map(|family| (family, spelling.to_owned(), Operands::Single))
         }
-        HirExpressionKind::Si { cond, .. } => register_family(types, cond.ty)
+        HirExpressionKind::If { cond, .. } => register_family(types, cond.ty)
             .map(|family| (family, "✓ ✗".to_owned(), Operands::Single)),
         HirExpressionKind::MethodCall(receiver, name, _, args, _)
             if matches!(interner.resolve(*name), "maximus" | "minimus") =>
@@ -574,7 +574,7 @@ fn plain_lift_label(
                 HirUnOp::BitNot => None,
             }
         }
-        HirExpressionKind::Si { cond, .. } => {
+        HirExpressionKind::If { cond, .. } => {
             tensor_element(types, cond.ty)?;
             tensor("✓ ✗".to_owned())
         }

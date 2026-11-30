@@ -159,14 +159,14 @@ functio count() → numerus {
         .iter()
         .find_map(|stmt| match &stmt.kind {
             radix_hir::HirStatementKind::Expr(expr)
-                if matches!(expr.kind, radix_hir::HirExpressionKind::Itera { .. }) =>
+                if matches!(expr.kind, radix_hir::HirExpressionKind::For { .. }) =>
             {
                 Some(expr)
             }
             _ => None,
         })
         .expect("itera expression");
-    let radix_hir::HirExpressionKind::Itera {
+    let radix_hir::HirExpressionKind::For {
         mode,
         coordinates,
         binding,
@@ -176,7 +176,7 @@ functio count() → numerus {
     else {
         unreachable!();
     };
-    assert_eq!(*mode, radix_hir::HirIteraMode::Ab);
+    assert_eq!(*mode, radix_hir::HirForMode::Range);
     assert!(coordinates.is_empty(), "range Itera coordinates must clear");
     assert_eq!(witness.expr, loop_expr.id);
     let first_stmt = loop_body.statements.first().expect("synthesized local");
@@ -621,7 +621,7 @@ functio inner_de(lista<numerus> xs) → vacuum {
         let radix_hir::HirStatementKind::Expr(outer_expr) = &mut body.statements[0].kind else {
             panic!("expected outer loop expr");
         };
-        let radix_hir::HirExpressionKind::Itera {
+        let radix_hir::HirExpressionKind::For {
             mode: outer_mode,
             body: outer_body,
             ..
@@ -630,20 +630,20 @@ functio inner_de(lista<numerus> xs) → vacuum {
             panic!("expected outer Itera");
         };
         if flip_outer {
-            *outer_mode = radix_hir::HirIteraMode::De;
+            *outer_mode = radix_hir::HirForMode::Ref;
         } else {
             let radix_hir::HirStatementKind::Expr(inner_expr) =
                 &mut outer_body.statements.last_mut().expect("inner stmt").kind
             else {
                 panic!("expected inner loop expr");
             };
-            let radix_hir::HirExpressionKind::Itera {
+            let radix_hir::HirExpressionKind::For {
                 mode: inner_mode, ..
             } = &mut inner_expr.kind
             else {
                 panic!("expected inner Itera");
             };
-            *inner_mode = radix_hir::HirIteraMode::De;
+            *inner_mode = radix_hir::HirForMode::Ref;
         }
         let config = crate::PassConfig::for_checking();
         let mut shape_obligations = crate::ShapeObligationTable::default();
@@ -760,7 +760,7 @@ functio outer_j_three_coords(tensor<i32, [2, 3]> grid) → i32 {
         let radix_hir::HirStatementKind::Expr(outer_loop) = &body.statements[2].kind else {
             panic!("expected outer loop");
         };
-        let radix_hir::HirExpressionKind::Itera {
+        let radix_hir::HirExpressionKind::For {
             body: outer_body, ..
         } = &outer_loop.kind
         else {
@@ -771,7 +771,7 @@ functio outer_j_three_coords(tensor<i32, [2, 3]> grid) → i32 {
         else {
             panic!("expected inner loop expr");
         };
-        let radix_hir::HirExpressionKind::Itera {
+        let radix_hir::HirExpressionKind::For {
             iter: inner_iter,
             body: inner_body,
             ..
@@ -779,7 +779,7 @@ functio outer_j_three_coords(tensor<i32, [2, 3]> grid) → i32 {
         else {
             panic!("expected inner Itera");
         };
-        let radix_hir::HirExpressionKind::Intervallum { end, .. } = &inner_iter.kind else {
+        let radix_hir::HirExpressionKind::Range { end, .. } = &inner_iter.kind else {
             panic!("expected inner range intervallum");
         };
         let radix_hir::HirExpressionKind::Path(end_def) = end.kind else {

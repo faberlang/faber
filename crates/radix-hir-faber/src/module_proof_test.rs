@@ -38,7 +38,7 @@ fn legacy_cede_module() -> HirModule {
                 id: HirId(1),
                 kind: HirStatementKind::Expr(HirExpression {
                     id: HirId(2),
-                    kind: HirExpressionKind::Cede(Box::new(HirExpression {
+                    kind: HirExpressionKind::LegacySuspend(Box::new(HirExpression {
                         id: HirId(3),
                         kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
                         ty: None,
@@ -76,7 +76,7 @@ fn generate_lifecycle_retains_config_and_replaces_presentation_atomically() {
     let mut pres1 = empty_presentation();
     pres1
         .exprs
-        .mark(HirId(42), radix_hir::HirExprMarkKind::GuardSi);
+        .mark(HirId(42), radix_hir::HirExprMarkKind::GuardIf);
     pres1
         .decls
         .mark(DefId(43), radix_hir::HirDefMarkKind::KernelHead);

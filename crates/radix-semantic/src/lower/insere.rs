@@ -23,7 +23,7 @@
 use super::Lowerer;
 use crate::SemanticErrorKind;
 use radix_diagnostics::DiagnosticArg;
-use radix_hir::{HirExpression, HirExpressionKind, HirId, HirInsere};
+use radix_hir::{HirEmbed, HirExpression, HirExpressionKind, HirId};
 use radix_syntax::{EmbedExpr, Expr, ExprKind};
 
 impl Lowerer<'_> {
@@ -108,10 +108,10 @@ impl Lowerer<'_> {
             );
             return HirExpressionKind::Error;
         }
-        self.presentation.exprs.push_insere(HirInsere {
+        self.presentation.exprs.push_insere(HirEmbed {
             expr: id,
             path: insere.path,
         });
-        HirExpressionKind::Insere(insere.path)
+        HirExpressionKind::Embed(insere.path)
     }
 }

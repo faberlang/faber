@@ -78,7 +78,7 @@ impl BorrowChecker<'_> {
                 *record,
                 fields.iter().map(|(name, value)| (*name, value)).collect(),
             )),
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 target,
                 entries: Some(entries),
                 ..
@@ -220,7 +220,7 @@ impl BorrowChecker<'_> {
                 })();
                 WrapperPlaces::Resolved(combined)
             }
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 then_block,
                 else_block,
                 ..
@@ -295,12 +295,12 @@ impl BorrowChecker<'_> {
     fn fresh_record_value_places(&self, value: &HirExpression) -> Option<Vec<PlaceKey>> {
         match &value.kind {
             HirExpressionKind::Struct(..)
-            | HirExpressionKind::Verte { .. }
+            | HirExpressionKind::Ascribe { .. }
             | HirExpressionKind::Array(_)
             | HirExpressionKind::Tuple(_, _)
             | HirExpressionKind::Call(..)
             | HirExpressionKind::MethodCall(..) => Some(Vec::new()),
-            HirExpressionKind::Conversio { source, .. }
+            HirExpressionKind::Conversion { source, .. }
                 if self.has_tensor_value_type(value) && !self.has_tensor_value_type(source) =>
             {
                 Some(Vec::new())

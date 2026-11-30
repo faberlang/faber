@@ -896,7 +896,7 @@ impl HirVisitorMut for TypeChecker<'_> {
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
         self.finalize_expr_type(&mut expr.ty, expr.span);
         self.finalize_empty_list_type(expr);
-        if let HirExpressionKind::Itera { binding_ty, .. } = &mut expr.kind {
+        if let HirExpressionKind::For { binding_ty, .. } = &mut expr.kind {
             self.resolve_optional_type(binding_ty);
         }
         if let HirExpressionKind::CarriedReduce { state_ty, .. } = &mut expr.kind {
@@ -905,7 +905,7 @@ impl HirVisitorMut for TypeChecker<'_> {
         // Closure parameters may be inferred solely from an expected signature, including
         // builtin parameter types with no source name. Write those solutions into the HIR
         // parameter slots as well as the expression type consumed by lowering.
-        if let HirExpressionKind::Clausura(params, ..) = &mut expr.kind {
+        if let HirExpressionKind::Closure(params, ..) = &mut expr.kind {
             for param in params {
                 self.finalize_param_type(param);
             }
@@ -915,7 +915,7 @@ impl HirVisitorMut for TypeChecker<'_> {
     }
 
     /// Canonicalize handler binding types derived from failable control flow.
-    fn visit_cape_mut(&mut self, cape: &mut HirCape) {
+    fn visit_cape_mut(&mut self, cape: &mut HirCatch) {
         self.resolve_optional_type(&mut cape.binding_ty);
 
         radix_hir::visit::walk_cape_mut(self, cape);

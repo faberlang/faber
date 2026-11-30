@@ -173,8 +173,8 @@ impl FunctionBuilder<'_> {
                 kind: radix_hir::HirStatementKind::Local(local), ..
             }] if binding.is_some_and(|(id, _)| local.def_id == *id)
             && matches!(&local.init, Some(HirExpression {
-                kind: HirExpressionKind::Conversio {
-                    source, target: radix_hir::HirConversioTarget::Type(target),
+                kind: HirExpressionKind::Conversion {
+                    source, target: radix_hir::HirConversionTarget::Type(target),
                     params, recovery: None, route: None, implicit: None,
                 }, ..
             }) if params.is_empty()

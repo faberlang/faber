@@ -16,8 +16,8 @@ mod tests;
 /// The expressions that supply the value of a branching `expr`.
 ///
 /// A [`HirExpressionKind::Block`] yields its tail expression, if any. An
-/// [`HirExpressionKind::Si`] yields its then tail, then its else tail when an
-/// `else` block exists. A [`HirExpressionKind::Discerne`] yields every arm
+/// [`HirExpressionKind::If`] yields its then tail, then its else tail when an
+/// `else` block exists. A [`HirExpressionKind::Match`] yields every arm
 /// body. Every other expression yields nothing. The enumeration is one level
 /// deep: a tail that is itself branching is returned as that tail, and the
 /// caller recurses.
@@ -33,7 +33,7 @@ pub fn branch_tails(expr: &HirExpression) -> Vec<&HirExpression> {
     // analysis and codegen decisions keep sharing one enumeration.
     match &expr.kind {
         HirExpressionKind::Block(block) => block.expr.as_deref().into_iter().collect(),
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             then_block,
             else_block,
             ..
@@ -43,7 +43,7 @@ pub fn branch_tails(expr: &HirExpression) -> Vec<&HirExpression> {
             .into_iter()
             .chain(else_block.iter().filter_map(|block| block.expr.as_deref()))
             .collect(),
-        HirExpressionKind::Discerne { arms, .. } => arms.iter().map(|arm| &arm.body).collect(),
+        HirExpressionKind::Match { arms, .. } => arms.iter().map(|arm| &arm.body).collect(),
         _ => Vec::new(),
     }
 }

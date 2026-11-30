@@ -1081,7 +1081,7 @@ impl TypeChecker<'_> {
                 .method_value_range(receiver, *name, args, ty)
                 .or_else(leaf),
             HirExpressionKind::Block(block) => self.block_value_range(block).or_else(leaf),
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 then_block,
                 else_block,
                 ..
@@ -1089,7 +1089,7 @@ impl TypeChecker<'_> {
                 let branches = std::iter::once(then_block).chain(else_block.as_ref());
                 Self::hull_of(branches.map(|block| self.block_value_range(block))).or_else(leaf)
             }
-            HirExpressionKind::Discerne { arms, .. } => {
+            HirExpressionKind::Match { arms, .. } => {
                 Self::hull_of(arms.iter().map(|arm| self.value_range(&arm.body, None)))
                     .or_else(leaf)
             }

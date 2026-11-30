@@ -141,7 +141,7 @@ fn literal_int(id: u32, value: u64) -> HirExpression {
 fn redde_stmt(id: u32, expr_id: u32, value: u64) -> HirStatement {
     HirStatement {
         id: HirId(id),
-        kind: HirStatementKind::Redde(Some(literal_int(expr_id, value))),
+        kind: HirStatementKind::Return(Some(literal_int(expr_id, value))),
         span: span(),
     }
 }
@@ -335,7 +335,7 @@ fn si_stmt(
         id: HirId(stmt_id),
         kind: HirStatementKind::Expr(HirExpression {
             id: HirId(expr_id),
-            kind: HirExpressionKind::Si {
+            kind: HirExpressionKind::If {
                 cond: Box::new(literal_int(cond_id, cond_value)),
                 then_block,
                 then_catch: None,
@@ -385,7 +385,7 @@ fn si_else_stmt(
         id: HirId(stmt_id),
         kind: HirStatementKind::Expr(HirExpression {
             id: HirId(expr_id),
-            kind: HirExpressionKind::Si {
+            kind: HirExpressionKind::If {
                 cond: Box::new(literal_int(cond_id, cond_value)),
                 then_block,
                 then_catch: None,

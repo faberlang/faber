@@ -289,7 +289,7 @@ impl Emitter<'_> {
         }
         let mut held = Vec::with_capacity(sources.len());
         for (source, _) in sources {
-            let is_range = matches!(source.kind, HirExpressionKind::Intervallum { .. })
+            let is_range = matches!(source.kind, HirExpressionKind::Range { .. })
                 || source
                     .ty
                     .map(|ty| classify(self.type_view(), ty))
@@ -621,7 +621,7 @@ impl Emitter<'_> {
         body: &HirBlock,
         mutable: bool,
     ) -> Result<(), CodegenError> {
-        if let HirExpressionKind::Intervallum {
+        if let HirExpressionKind::Range {
             start, end, step, ..
         } = &iter.kind
             && let Some(direction) = radix_hir::unbounded_range_direction(end)
@@ -964,10 +964,10 @@ impl Emitter<'_> {
         out: &mut String,
         range: &HirExpression,
     ) -> Result<Axis, CodegenError> {
-        if !matches!(&range.kind, HirExpressionKind::Intervallum { .. }) {
+        if !matches!(&range.kind, HirExpressionKind::Range { .. }) {
             return self.stored_range_axis(out, range);
         }
-        let HirExpressionKind::Intervallum {
+        let HirExpressionKind::Range {
             start,
             end,
             step,

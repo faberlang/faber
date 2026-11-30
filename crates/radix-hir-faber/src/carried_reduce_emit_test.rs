@@ -4,7 +4,7 @@ use super::*;
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
-    DefId, HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirId, HirIteraMode, HirLiteral,
+    DefId, HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirForMode, HirId, HirLiteral,
     HirRangeKind, HirStatement, HirStatementKind,
 };
 use radix_lexer::{Interner, Span, TokenKind};
@@ -112,7 +112,7 @@ fn stop_then_next_body(cond_def: DefId, next_def: DefId) -> HirBlock {
         id: HirId(102),
         kind: HirStatementKind::Expr(HirExpression {
             id: HirId(103),
-            kind: HirExpressionKind::Si {
+            kind: HirExpressionKind::If {
                 cond: Box::new(HirExpression {
                     id: HirId(104),
                     kind: HirExpressionKind::Binary(
@@ -156,8 +156,8 @@ fn lockstep_and_comma_nest_with_at_and_stop_emit_en_and_la() {
 
     let inner = HirExpression {
         id: HirId(20),
-        kind: HirExpressionKind::Itera {
-            mode: HirIteraMode::Ex,
+        kind: HirExpressionKind::For {
+            mode: HirForMode::From,
             coordinates: vec![(DefId(6), j)],
             filum: None,
             binding: DefId(9),
@@ -172,7 +172,7 @@ fn lockstep_and_comma_nest_with_at_and_stop_emit_en_and_la() {
     };
     let outer = HirExpression {
         id: HirId(10),
-        kind: HirExpressionKind::IteraLockstep {
+        kind: HirExpressionKind::ForLockstep {
             sources: vec![path_expr(11, DefId(1)), path_expr(12, DefId(2))],
             coordinates: vec![(DefId(5), i)],
             bindings: vec![(DefId(7), x), (DefId(8), hole)],
@@ -243,7 +243,7 @@ fn name_hole_only_binders_are_omitted_and_implied_range_and_ref_preserve_forms()
 
     let implied_range = HirExpression {
         id: HirId(30),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(int_expr(31, 0)),
             end: Box::new(int_expr(32, 4)),
             step: Some(Box::new(int_expr(33, 2))),
@@ -262,8 +262,8 @@ fn name_hole_only_binders_are_omitted_and_implied_range_and_ref_preserve_forms()
             levels: 1,
             nest: Box::new(HirExpression {
                 id: HirId(42),
-                kind: HirExpressionKind::Itera {
-                    mode: HirIteraMode::Ab,
+                kind: HirExpressionKind::For {
+                    mode: HirForMode::Range,
                     coordinates: Vec::new(),
                     filum: None,
                     binding: DefId(3),
@@ -298,8 +298,8 @@ fn name_hole_only_binders_are_omitted_and_implied_range_and_ref_preserve_forms()
             levels: 1,
             nest: Box::new(HirExpression {
                 id: HirId(52),
-                kind: HirExpressionKind::Itera {
-                    mode: HirIteraMode::De,
+                kind: HirExpressionKind::For {
+                    mode: HirForMode::Ref,
                     coordinates: Vec::new(),
                     filum: None,
                     binding: DefId(4),
@@ -384,8 +384,8 @@ fn leading_body_destructure_of_non_loop_subject_stays_in_body() {
             levels: 1,
             nest: Box::new(HirExpression {
                 id: HirId(204),
-                kind: HirExpressionKind::Itera {
-                    mode: HirIteraMode::Ex,
+                kind: HirExpressionKind::For {
+                    mode: HirForMode::From,
                     coordinates: Vec::new(),
                     filum: None,
                     binding: DefId(3),

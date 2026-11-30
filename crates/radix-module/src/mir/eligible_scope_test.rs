@@ -523,7 +523,7 @@ main {{
     let HirStatementKind::Expr(region) = &body.statements[0].kind else {
         panic!("tensor helper starts with a lane loop")
     };
-    assert!(matches!(region.kind, HirExpressionKind::Itera { filum: Some(_), .. }));
+    assert!(matches!(region.kind, HirExpressionKind::For { filum: Some(_), .. }));
     let region_span = region.span;
     let postlude_span = Span::new(body.span.end - 1, body.span.end);
     body.statements.push(HirStatement {

@@ -333,7 +333,7 @@ impl FunctionBuilder<'_> {
         expected_return: MirType,
         expected_params: usize,
     ) -> Option<MirCallee> {
-        let HirExpressionKind::Clausura(params, ret_ty, err_ty, body) = &closure.kind else {
+        let HirExpressionKind::Closure(params, ret_ty, err_ty, body) = &closure.kind else {
             let Some(mut callback_ty) = closure.ty else {
                 self.errors
                     .push(MirError::missing_type(closure.span, "collection callback"));

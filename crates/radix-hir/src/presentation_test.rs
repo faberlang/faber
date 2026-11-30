@@ -193,7 +193,7 @@ fn visitor_does_not_count_structural_ends_as_statements() {
     let block = HirBlock {
         statements: vec![HirStatement {
             id: HirId(0),
-            kind: HirStatementKind::Tacet,
+            kind: HirStatementKind::Pass,
             span: make_span(0),
         }],
         expr: None,
@@ -235,10 +235,10 @@ fn latin_tacet_is_the_only_hir_no_op_statement() {
     // An explicit source no-op remains an ordinary statement kind.
     let tacet = HirStatement {
         id: HirId(0),
-        kind: HirStatementKind::Tacet,
+        kind: HirStatementKind::Pass,
         span: make_span(0),
     };
-    assert!(matches!(tacet.kind, HirStatementKind::Tacet));
+    assert!(matches!(tacet.kind, HirStatementKind::Pass));
 }
 
 /// Trivia is presentation metadata stored on the sidecar, not an expression

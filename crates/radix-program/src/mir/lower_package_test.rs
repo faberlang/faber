@@ -76,10 +76,10 @@ fn transplant_reinterns_text_and_keeps_nested_shapes() {
 
     let scriptum = hir_expr(
         4,
-        HirExpressionKind::Scriptum(template, vec![string.clone()]),
+        HirExpressionKind::FormatCall(template, vec![string.clone()]),
     );
     let out = transplant(&scriptum, &source, &mut entry, &none).expect("scriptum transplants");
-    let HirExpressionKind::Scriptum(symbol, items) = &out.kind else {
+    let HirExpressionKind::FormatCall(symbol, items) = &out.kind else {
         panic!("scriptum")
     };
     assert_eq!(entry.resolve(*symbol), "tpl");
@@ -87,11 +87,11 @@ fn transplant_reinterns_text_and_keeps_nested_shapes() {
 
     let scribe = hir_expr(
         5,
-        HirExpressionKind::Scribe(radix_module::hir::HirScribeKind::Nota, vec![string]),
+        HirExpressionKind::Output(radix_module::hir::HirOutputKind::Print, vec![string]),
     );
     let out = transplant(&scribe, &source, &mut entry, &none).expect("scribe transplants");
     assert!(
-        matches!(out.kind, HirExpressionKind::Scribe(radix_module::hir::HirScribeKind::Nota, ref items)
+        matches!(out.kind, HirExpressionKind::Output(radix_module::hir::HirOutputKind::Print, ref items)
         if items.len() == 1)
     );
 }
@@ -110,7 +110,7 @@ fn transplant_carries_static_ascription_with_object_entries() {
     let one = hir_expr(1, HirExpressionKind::Literal(HirLiteral::Int(1)));
     let verte = hir_expr(
         9,
-        HirExpressionKind::Verte {
+        HirExpressionKind::Ascribe {
             source: Box::new(one.clone()),
             target,
             entries: Some(vec![
@@ -134,7 +134,7 @@ fn transplant_carries_static_ascription_with_object_entries() {
         },
     );
     let out = transplant(&verte, &source, &mut entry, &HashMap::new()).expect("verte transplants");
-    let HirExpressionKind::Verte {
+    let HirExpressionKind::Ascribe {
         entries: Some(fields),
         ..
     } = &out.kind
@@ -151,7 +151,7 @@ fn transplant_carries_static_ascription_with_object_entries() {
     // Without entries the ascription stays a plain typed conversion.
     let bare = hir_expr(
         10,
-        HirExpressionKind::Verte {
+        HirExpressionKind::Ascribe {
             source: Box::new(one),
             target,
             entries: None,
@@ -160,13 +160,13 @@ fn transplant_carries_static_ascription_with_object_entries() {
     let out = transplant(&bare, &source, &mut entry, &HashMap::new()).expect("bare verte");
     assert!(matches!(
         out.kind,
-        HirExpressionKind::Verte { entries: None, .. }
+        HirExpressionKind::Ascribe { entries: None, .. }
     ));
 }
 
 #[test]
 fn transplant_carries_runtime_conversion_and_refuses_routed_ones() {
-    use radix_module::hir::HirConversioTarget;
+    use radix_module::hir::HirConversionTarget;
     let mut source = Interner::new();
     let _pad = source.intern("padding");
     let hint = source.intern("hex");
@@ -181,10 +181,10 @@ fn transplant_carries_runtime_conversion_and_refuses_routed_ones() {
         inferred_from: None,
         inferred_text: None,
     };
-    let conversion = |target: HirConversioTarget, recovery: Option<Box<HirExpression>>| {
+    let conversion = |target: HirConversionTarget, recovery: Option<Box<HirExpression>>| {
         hir_expr(
             2,
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 route: None,
                 source: Box::new(one.clone()),
                 target,
@@ -196,11 +196,11 @@ fn transplant_carries_runtime_conversion_and_refuses_routed_ones() {
     };
 
     let typed = conversion(
-        HirConversioTarget::Type(target),
+        HirConversionTarget::Type(target),
         Some(Box::new(one.clone())),
     );
     let out = transplant(&typed, &source, &mut entry, &HashMap::new()).expect("typed conversion");
-    let HirExpressionKind::Conversio {
+    let HirExpressionKind::Conversion {
         route,
         params,
         recovery,
@@ -220,8 +220,8 @@ fn transplant_carries_runtime_conversion_and_refuses_routed_ones() {
 
     // A routed conversion names definitions of the source analysis.
     let mut routed = typed;
-    if let HirExpressionKind::Conversio { route, .. } = &mut routed.kind {
-        *route = Some(radix_module::hir::HirConversioRoute::Function {
+    if let HirExpressionKind::Conversion { route, .. } = &mut routed.kind {
+        *route = Some(radix_module::hir::HirConversionRoute::Function {
             def_id: DefId(3),
             failable: false,
         });
@@ -255,7 +255,7 @@ fn transplant_admits_only_linked_const_paths_and_closed_shapes() {
     let read = hir_expr(5, HirExpressionKind::ReadLine(true));
     assert!(transplant(&read, &source, &mut entry, &rewrites).is_err());
 
-    let vacua = hir_expr(6, HirExpressionKind::Vacua);
+    let vacua = hir_expr(6, HirExpressionKind::Empty);
     assert!(transplant(&vacua, &source, &mut entry, &rewrites).is_ok());
     let binary = hir_expr(
         7,
@@ -282,7 +282,7 @@ fn transplant_refuses_range_initializers_whole() {
     for implied_start in [true, false] {
         let range = hir_expr(
             13,
-            HirExpressionKind::Intervallum {
+            HirExpressionKind::Range {
                 start: Box::new(zero.clone()),
                 end: Box::new(end.clone()),
                 step: None,
@@ -310,7 +310,7 @@ fn transplant_literal_remaps_every_text_carrying_literal() {
     let name = |literal: HirLiteral, entry: &mut Interner| match transplant_literal(
         &literal, &source, entry,
     ) {
-        HirLiteral::Ascii(s) | HirLiteral::Octeti(s) => entry.resolve(s).to_owned(),
+        HirLiteral::Ascii(s) | HirLiteral::Bytes(s) => entry.resolve(s).to_owned(),
         HirLiteral::FloatText { text, value } => format!("{}:{value}", entry.resolve(text)),
         HirLiteral::Regex(p, f) => format!(
             "{}/{}",
@@ -320,7 +320,7 @@ fn transplant_literal_remaps_every_text_carrying_literal() {
         other => format!("{other:?}"),
     };
     assert_eq!(name(HirLiteral::Ascii(text), &mut entry), "txt");
-    assert_eq!(name(HirLiteral::Octeti(text), &mut entry), "txt");
+    assert_eq!(name(HirLiteral::Bytes(text), &mut entry), "txt");
     assert_eq!(
         name(HirLiteral::Regex(text, Some(flags)), &mut entry),
         "txt/gi"

@@ -229,7 +229,7 @@ functio caller(f32 x) → f32 { redde leaf(x) }
         panic!("caller")
     };
     let param = caller.params[0].def_id;
-    let HirStatementKind::Redde(Some(expr)) =
+    let HirStatementKind::Return(Some(expr)) =
         &mut caller.body.as_mut().expect("body").statements[0].kind
     else {
         panic!("return")
@@ -381,7 +381,7 @@ fn kernel_eligibility_unknown_direct_edge_is_retained() {
         panic!("function")
     };
     let body = function.body.as_mut().expect("body");
-    let HirStatementKind::Redde(Some(expr)) = &mut body.statements[0].kind else {
+    let HirStatementKind::Return(Some(expr)) = &mut body.statements[0].kind else {
         panic!("return")
     };
     let arg = expr.clone();
@@ -412,7 +412,7 @@ fn kernel_eligibility_unknown_direct_edge_is_retained() {
 
 #[test]
 fn kernel_eligibility_graph_includes_handlers_traps_and_defaults() {
-    use radix_hir::{HirBlock, HirCape, HirExpression};
+    use radix_hir::{HirBlock, HirCatch, HirExpression};
     use radix_lexer::Span;
     let source = "functio leaf(f32 x) → f32 { redde x }
 functio caller(f32 x) → f32 { redde leaf(x) }";
@@ -430,7 +430,7 @@ functio caller(f32 x) → f32 { redde leaf(x) }";
             panic!("caller")
         };
         let original_body = function.body.clone().expect("body");
-        let HirStatementKind::Redde(Some(call)) = &original_body.statements[0].kind else {
+        let HirStatementKind::Return(Some(call)) = &original_body.statements[0].kind else {
             panic!("call")
         };
         let call = call.clone();
@@ -440,7 +440,7 @@ functio caller(f32 x) → f32 { redde leaf(x) }";
             "handler" => {
                 replacement.kind = HirExpressionKind::Handled {
                     body: empty.clone(),
-                    catch: Box::new(HirCape {
+                    catch: Box::new(HirCatch {
                         binding_def_id: radix_hir::DefId(900_000),
                         binding_name: function.params[0].name,
                         binding_ty: None,

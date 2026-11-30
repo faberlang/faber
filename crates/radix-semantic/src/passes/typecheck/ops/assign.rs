@@ -18,7 +18,7 @@ use crate::passes::typecheck::intrinsics::ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLU
 use crate::passes::typecheck::store::StoreSite;
 use crate::{Primitive, SemanticErrorKind, Type, TypeId};
 use handroll::FxHashSet;
-use radix_hir::{HirConversioTarget, HirExpression, HirExpressionKind};
+use radix_hir::{HirConversionTarget, HirExpression, HirExpressionKind};
 use radix_lexer::{Span, Symbol};
 
 impl TypeChecker<'_> {
@@ -257,7 +257,7 @@ impl TypeChecker<'_> {
             self.check_expr(source);
             return self.error_type;
         }
-        let mut conversion_target = HirConversioTarget::Type(target_ty);
+        let mut conversion_target = HirConversionTarget::Type(target_ty);
         let mut route = None;
         let result_ty = self.check_conversion(
             source,
@@ -271,7 +271,7 @@ impl TypeChecker<'_> {
         // fails closed here instead of reaching emission unrouted. Write
         // `target ← source ↦ T` instead.
         // This route gate does not reject registered conversion functions.
-        if matches!(route, Some(radix_hir::HirConversioRoute::Ordo { .. }))
+        if matches!(route, Some(radix_hir::HirConversionRoute::Enum { .. }))
             && result_ty != self.error_type
         {
             self.invalid_conversion(ISSUE_CONVERSION_ASSIGN_ROUTE_UNSUPPORTED, span);

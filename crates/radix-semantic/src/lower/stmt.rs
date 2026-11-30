@@ -43,7 +43,7 @@
 use super::{BodyFrame, HirBlock, HirExpression, HirStatement, HirStatementKind, Lowerer, pattern};
 use crate::SemanticErrorKind;
 use radix_diagnostics::DiagnosticArg;
-use radix_hir::{HirCasuArm, HirExpressionKind, HirLiteral, HirPattern, HirScribeKind};
+use radix_hir::{HirExpressionKind, HirLiteral, HirMatchArm, HirOutputKind, HirPattern};
 use radix_lexer::Span;
 use radix_syntax::{Stmt, StmtKind};
 
@@ -222,19 +222,19 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
         StmtKind::Return(ret) => lowerer.lower_redde(ret),
         StmtKind::ReturnThread(ret) => {
             let value = ret.value.as_deref().map(|value| lowerer.lower_expr(value));
-            HirStatementKind::ReddeFilum(value)
+            HirStatementKind::ReturnThread(value)
         }
         StmtKind::Break(rumpe) => lowerer.lower_rumpe(rumpe.span),
         StmtKind::Continue(perge) => lowerer.lower_perge(perge.span),
         StmtKind::Throw(iace_stmt) => lowerer.lower_iace(iace_stmt),
         StmtKind::Panic(mori_stmt) => lowerer.lower_mori(mori_stmt),
-        StmtKind::Pass(_) => HirStatementKind::Tacet,
+        StmtKind::Pass(_) => HirStatementKind::Pass,
         StmtKind::Stop => lowerer.lower_siste(span),
         // `reddet f` returns the awaited future; `tacebit f` awaits it to
         // completion and discards the value, so it stays a plain expression.
         StmtKind::ReturnAwait(stmt) => {
             let future = lowerer.lower_expr(&stmt.future);
-            HirStatementKind::Redde(Some(HirExpression {
+            HirStatementKind::Return(Some(HirExpression {
                 id: lowerer.next_hir_id(),
                 kind: HirExpressionKind::ReturnAwait(Box::new(future)),
                 ty: None,
@@ -845,7 +845,7 @@ impl Lowerer<'_> {
         };
         Some(HirExpression {
             id: self.next_hir_id(),
-            kind: HirExpressionKind::Verte {
+            kind: HirExpressionKind::Ascribe {
                 source: Box::new(source),
                 target,
                 entries: Some(entries),
@@ -1246,7 +1246,7 @@ impl Lowerer<'_> {
         self.body_frames.pop();
         let dum = HirExpression {
             id: self.next_hir_id(),
-            kind: HirExpressionKind::Dum(Box::new(cond), body),
+            kind: HirExpressionKind::While(Box::new(cond), body),
             ty: None,
             span: self.current_span,
         };
@@ -1428,7 +1428,7 @@ impl Lowerer<'_> {
             };
             let if_expr = HirExpression {
                 id: self.next_hir_id(),
-                kind: HirExpressionKind::Si {
+                kind: HirExpressionKind::If {
                     cond: Box::new(cond),
                     then_block: lowered,
                     then_catch: None,
@@ -1463,7 +1463,7 @@ impl Lowerer<'_> {
         let span = lowered.span;
         let if_expr = HirExpression {
             id: self.next_hir_id(),
-            kind: HirExpressionKind::Si {
+            kind: HirExpressionKind::If {
                 cond: Box::new(cond),
                 then_block: lowered,
                 then_catch: None,
@@ -1557,7 +1557,7 @@ impl Lowerer<'_> {
             if !flat_coords.is_empty()
                 && matches!(
                     expr.kind,
-                    HirExpressionKind::Itera { .. } | HirExpressionKind::IteraLockstep { .. }
+                    HirExpressionKind::For { .. } | HirExpressionKind::ForLockstep { .. }
                 )
             {
                 self.comma_head_coords.insert(
@@ -1598,9 +1598,9 @@ impl Lowerer<'_> {
             return self.lower_lockstep_itera(iter_stmt);
         }
         let mode = match clause.mode {
-            radix_syntax::ForMode::From => radix_hir::HirIteraMode::Ex,
-            radix_syntax::ForMode::Ref => radix_hir::HirIteraMode::De,
-            radix_syntax::ForMode::Range => radix_hir::HirIteraMode::Ab,
+            radix_syntax::ForMode::From => radix_hir::HirForMode::From,
+            radix_syntax::ForMode::Ref => radix_hir::HirForMode::Ref,
+            radix_syntax::ForMode::Range => radix_hir::HirForMode::Range,
         };
 
         let binding = self.next_def_id();
@@ -1674,7 +1674,7 @@ impl Lowerer<'_> {
         );
         let expr = HirExpression {
             id: self.next_hir_id(),
-            kind: HirExpressionKind::Itera {
+            kind: HirExpressionKind::For {
                 mode,
                 coordinates: coordinate_bindings,
                 filum: iter_stmt.filum.map(|_| self.next_lane_domain()),
@@ -1874,13 +1874,13 @@ impl Lowerer<'_> {
             body.statements.splice(0..0, head_locals);
             self.pop_scope();
             let mode = match clause.mode {
-                radix_syntax::ForMode::From => radix_hir::HirIteraMode::Ex,
-                radix_syntax::ForMode::Ref => radix_hir::HirIteraMode::De,
-                radix_syntax::ForMode::Range => radix_hir::HirIteraMode::Ab,
+                radix_syntax::ForMode::From => radix_hir::HirForMode::From,
+                radix_syntax::ForMode::Ref => radix_hir::HirForMode::Ref,
+                radix_syntax::ForMode::Range => radix_hir::HirForMode::Range,
             };
             return HirExpression {
                 id: self.next_hir_id(),
-                kind: HirExpressionKind::Itera {
+                kind: HirExpressionKind::For {
                     mode,
                     coordinates: coordinate_bindings,
                     filum: lane,
@@ -1948,7 +1948,7 @@ impl Lowerer<'_> {
             self.pop_scope();
             return HirExpression {
                 id: self.next_hir_id(),
-                kind: HirExpressionKind::IteraRange {
+                kind: HirExpressionKind::ForRange {
                     ranges,
                     bindings: lowered_bindings,
                     body,
@@ -2006,7 +2006,7 @@ impl Lowerer<'_> {
         self.pop_scope();
         HirExpression {
             id: self.next_hir_id(),
-            kind: HirExpressionKind::IteraLockstep {
+            kind: HirExpressionKind::ForLockstep {
                 sources,
                 coordinates: coordinate_bindings,
                 bindings: lowered_bindings,
@@ -2088,7 +2088,7 @@ impl Lowerer<'_> {
         self.pop_scope();
         let expr = HirExpression {
             id: self.next_hir_id(),
-            kind: HirExpressionKind::IteraLockstep {
+            kind: HirExpressionKind::ForLockstep {
                 sources,
                 coordinates: coordinate_bindings,
                 bindings,
@@ -2247,7 +2247,7 @@ impl Lowerer<'_> {
         self.pop_scope();
         let expr = HirExpression {
             id: self.next_hir_id(),
-            kind: HirExpressionKind::IteraRange {
+            kind: HirExpressionKind::ForRange {
                 ranges,
                 bindings,
                 body,
@@ -2278,7 +2278,7 @@ impl Lowerer<'_> {
                                 vec![DiagnosticArg::new("issue", "reducta_carry_bare_return")],
                                 self.current_span,
                             );
-                            HirStatementKind::Tacet
+                            HirStatementKind::Pass
                         }
                     };
                 }
@@ -2286,7 +2286,7 @@ impl Lowerer<'_> {
             }
         }
         let value = ret.value.as_ref().map(|e| self.lower_expr(e));
-        HirStatementKind::Redde(value)
+        HirStatementKind::Return(value)
     }
 
     /// Lower `siste` (`stop`) against the active control-flow frames.
@@ -2301,7 +2301,7 @@ impl Lowerer<'_> {
                         vec![DiagnosticArg::new("issue", "reducta_stop_in_closure")],
                         span,
                     );
-                    return HirStatementKind::Tacet;
+                    return HirStatementKind::Pass;
                 }
                 BodyFrame::Filum => {
                     self.push_error(
@@ -2309,7 +2309,7 @@ impl Lowerer<'_> {
                         vec![DiagnosticArg::new("issue", "reducta_stop_in_filum")],
                         span,
                     );
-                    return HirStatementKind::Tacet;
+                    return HirStatementKind::Pass;
                 }
             }
         }
@@ -2318,7 +2318,7 @@ impl Lowerer<'_> {
             vec![DiagnosticArg::new("issue", "reducta_stop_outside_carried")],
             span,
         );
-        HirStatementKind::Tacet
+        HirStatementKind::Pass
     }
 
     /// Lower `rumpe` (`break`), refusing breaks that target a carried reduction.
@@ -2329,9 +2329,9 @@ impl Lowerer<'_> {
                 vec![DiagnosticArg::new("issue", "reducta_carry_break_refused")],
                 span,
             );
-            return HirStatementKind::Tacet;
+            return HirStatementKind::Pass;
         }
-        HirStatementKind::Rumpe
+        HirStatementKind::Break
     }
 
     /// Lower `perge` (`continue`), refusing continues that target a carried reduction.
@@ -2339,7 +2339,7 @@ impl Lowerer<'_> {
         for frame in self.body_frames.iter().rev() {
             match frame {
                 BodyFrame::Breakable => {}
-                BodyFrame::Loop | BodyFrame::Filum => return HirStatementKind::Perge,
+                BodyFrame::Loop | BodyFrame::Filum => return HirStatementKind::Continue,
                 BodyFrame::Carried => {
                     self.push_error(
                         SemanticErrorKind::TypeMismatch,
@@ -2349,12 +2349,12 @@ impl Lowerer<'_> {
                         )],
                         span,
                     );
-                    return HirStatementKind::Tacet;
+                    return HirStatementKind::Pass;
                 }
                 BodyFrame::Closure | BodyFrame::TermBody => break,
             }
         }
-        HirStatementKind::Perge
+        HirStatementKind::Continue
     }
 
     /// Lower recoverable `iace` as a throw expression statement.
@@ -2386,7 +2386,7 @@ impl Lowerer<'_> {
         let cond = self.lower_expr(&stmt.cond);
         HirStatementKind::Expr(HirExpression {
             id: self.next_hir_id(),
-            kind: HirExpressionKind::Adfirma(
+            kind: HirExpressionKind::Assert(
                 Box::new(cond),
                 stmt.message
                     .as_ref()
@@ -2451,10 +2451,10 @@ impl Lowerer<'_> {
         let guard_id = self.next_hir_id();
         self.presentation
             .exprs
-            .mark(guard_id, radix_hir::HirExprMarkKind::GuardSi);
+            .mark(guard_id, radix_hir::HirExprMarkKind::GuardIf);
         HirStatementKind::Expr(HirExpression {
             id: guard_id,
-            kind: HirExpressionKind::Si {
+            kind: HirExpressionKind::If {
                 cond: Box::new(cond),
                 then_block,
                 then_catch: None,
@@ -2471,14 +2471,14 @@ impl Lowerer<'_> {
     fn lower_scribe(&mut self, stmt: &radix_syntax::OutputStmt) -> HirStatementKind {
         let args = stmt.args.iter().map(|arg| self.lower_expr(arg)).collect();
         let kind = match stmt.kind {
-            radix_syntax::OutputKind::Print => HirScribeKind::Nota,
-            radix_syntax::OutputKind::Debug => HirScribeKind::Vide,
-            radix_syntax::OutputKind::Warn => HirScribeKind::Mone,
-            radix_syntax::OutputKind::Write => HirScribeKind::Scribe,
+            radix_syntax::OutputKind::Print => HirOutputKind::Print,
+            radix_syntax::OutputKind::Debug => HirOutputKind::Debug,
+            radix_syntax::OutputKind::Warn => HirOutputKind::Warn,
+            radix_syntax::OutputKind::Write => HirOutputKind::Write,
         };
         HirStatementKind::Expr(HirExpression {
             id: self.next_hir_id(),
-            kind: HirExpressionKind::Scribe(kind, args),
+            kind: HirExpressionKind::Output(kind, args),
             ty: None,
             span: self.current_span,
         })
@@ -2566,14 +2566,14 @@ impl Lowerer<'_> {
         let clauses = stmt
             .clauses
             .iter()
-            .map(|clause| radix_hir::HirCustodiClause {
+            .map(|clause| radix_hir::HirGuardClause {
                 cond: self.lower_expr(&clause.cond),
                 body: self.lower_ergo_body(&clause.body),
                 span: clause.span,
             })
             .collect();
 
-        HirStatementKind::Custodi(radix_hir::HirCustodi { clauses })
+        HirStatementKind::Guard(radix_hir::HirGuard { clauses })
     }
 
     /// Put the block/loop/handler expression built by `lower_fac_expr` in statement position.
@@ -2599,7 +2599,7 @@ impl Lowerer<'_> {
 
             let block = self.lower_ergo_body(&case.body);
             let body = self.expr_from_block(block, case.span);
-            arms.push(HirCasuArm {
+            arms.push(HirMatchArm {
                 patterns: vec![pattern],
                 body,
                 span: case.span,
@@ -2609,7 +2609,7 @@ impl Lowerer<'_> {
         if let Some(default) = &elige_stmt.default {
             let block = self.lower_ergo_body(&default.body);
             let body = self.expr_from_block(block, default.span);
-            arms.push(HirCasuArm {
+            arms.push(HirMatchArm {
                 patterns: vec![HirPattern::Wildcard],
                 body,
                 span: default.span,
@@ -2618,7 +2618,7 @@ impl Lowerer<'_> {
 
         let expr = HirExpression {
             id: self.next_hir_id(),
-            kind: HirExpressionKind::Discerne {
+            kind: HirExpressionKind::Match {
                 scrutinees: vec![scrutinee],
                 arms,
                 exhaustive: false,
@@ -2633,7 +2633,7 @@ impl Lowerer<'_> {
         // expression in a fresh node, but emission matches the inner id.
         self.presentation
             .exprs
-            .mark(expr.id, radix_hir::HirExprMarkKind::EligeExpr);
+            .mark(expr.id, radix_hir::HirExprMarkKind::SwitchExpression);
         let expr = self.with_optional_catch(elige_stmt.catch.as_ref(), expr);
 
         HirStatementKind::Expr(expr)
@@ -2819,7 +2819,7 @@ impl Lowerer<'_> {
 
             let block = self.lower_ergo_body(&arm.body);
             let body = self.expr_from_block(block, arm.span);
-            arms.push(HirCasuArm {
+            arms.push(HirMatchArm {
                 patterns,
                 body,
                 span: arm.span,
@@ -2833,7 +2833,7 @@ impl Lowerer<'_> {
             // The default arm matches every subject: one wildcard per
             // scrutinee, at least one so the malformed zero-subject node
             // still carries a matching arm.
-            arms.push(HirCasuArm {
+            arms.push(HirMatchArm {
                 patterns: (0..scrutinees.len().max(1))
                     .map(|_| HirPattern::Wildcard)
                     .collect(),
@@ -2844,7 +2844,7 @@ impl Lowerer<'_> {
 
         let expr = HirExpression {
             id: self.next_hir_id(),
-            kind: HirExpressionKind::Discerne {
+            kind: HirExpressionKind::Match {
                 scrutinees,
                 arms,
                 exhaustive: discerne_stmt.exhaustive,
@@ -2877,7 +2877,7 @@ impl Lowerer<'_> {
 
         HirExpression {
             id: self.next_hir_id(),
-            kind: HirExpressionKind::Si {
+            kind: HirExpressionKind::If {
                 cond: Box::new(cond),
                 then_block,
                 then_catch,
@@ -3014,7 +3014,7 @@ impl Lowerer<'_> {
     /// body's nested lexical scope but cannot leak into the protected expression
     /// or following code. `binding_ty: None` defers the caught error type to
     /// typecheck. The handler retains `catch.span` and any body diagnostics.
-    fn lower_cape_clause(&mut self, catch: &radix_syntax::CatchClause) -> radix_hir::HirCape {
+    fn lower_cape_clause(&mut self, catch: &radix_syntax::CatchClause) -> radix_hir::HirCatch {
         self.push_scope();
         let catch_def_id = self.next_def_id();
         self.bind_local(catch.binding.name, catch_def_id);
@@ -3031,7 +3031,7 @@ impl Lowerer<'_> {
                 trivia,
             );
         }
-        radix_hir::HirCape {
+        radix_hir::HirCatch {
             binding_def_id: catch_def_id,
             binding_name: catch.binding.name,
             binding_ty: None,
@@ -3043,7 +3043,7 @@ impl Lowerer<'_> {
     /// Lift an expression to a block tail and pair it with an already-lowered catch.
     /// The outer handled node takes `current_span` at this call, which can have
     /// changed while lowering the handler; the original body keeps its own span.
-    fn handled_expr(&mut self, body: HirExpression, catch: radix_hir::HirCape) -> HirExpression {
+    fn handled_expr(&mut self, body: HirExpression, catch: radix_hir::HirCatch) -> HirExpression {
         let span = self.current_span;
         let body = self.block_from_expr(body);
         self.handled_block_expr(body, catch, span)
@@ -3073,7 +3073,7 @@ impl Lowerer<'_> {
     fn handled_block_expr(
         &mut self,
         body: HirBlock,
-        catch: radix_hir::HirCape,
+        catch: radix_hir::HirCatch,
         span: Span,
     ) -> HirExpression {
         HirExpression {
@@ -3117,11 +3117,11 @@ impl Lowerer<'_> {
         let mut block = self.lower_block(&stmt.body);
         self.body_frames.pop();
         block.breakable = Some(match stmt.modifier {
-            radix_syntax::DoModifier::All => radix_hir::HirBreakableKind::FacOmnia,
-            radix_syntax::DoModifier::Batch => radix_hir::HirBreakableKind::FacBatch,
-            radix_syntax::DoModifier::Device => radix_hir::HirBreakableKind::FacMachina,
-            radix_syntax::DoModifier::Eligible => radix_hir::HirBreakableKind::FacIdonea,
-            radix_syntax::DoModifier::None => radix_hir::HirBreakableKind::Fac,
+            radix_syntax::DoModifier::All => radix_hir::HirBreakableKind::DoAll,
+            radix_syntax::DoModifier::Batch => radix_hir::HirBreakableKind::DoBatch,
+            radix_syntax::DoModifier::Device => radix_hir::HirBreakableKind::DoDevice,
+            radix_syntax::DoModifier::Eligible => radix_hir::HirBreakableKind::DoEligible,
+            radix_syntax::DoModifier::None => radix_hir::HirBreakableKind::Do,
         });
         let expr = if let Some(cond) = &stmt.while_ {
             let cond = self.lower_expr(cond);
@@ -3134,7 +3134,7 @@ impl Lowerer<'_> {
             };
             let break_stmt = HirStatement {
                 id: self.next_hir_id(),
-                kind: HirStatementKind::Rumpe,
+                kind: HirStatementKind::Break,
                 span: cond.span,
             };
             // The authored `fac` body boundary owns one structural end already
@@ -3149,7 +3149,7 @@ impl Lowerer<'_> {
                         id: self.next_hir_id(),
                         kind: HirStatementKind::Expr(HirExpression {
                             id: self.next_hir_id(),
-                            kind: HirExpressionKind::Si {
+                            kind: HirExpressionKind::If {
                                 cond: Box::new(negate_cond),
                                 then_block: HirBlock::simple(vec![break_stmt], None, cond.span),
                                 then_catch: None,
@@ -3170,16 +3170,16 @@ impl Lowerer<'_> {
             // no additional tag: `Loop` already provides its control-flow boundary.
             match stmt.modifier {
                 radix_syntax::DoModifier::All => {
-                    loop_block.breakable = Some(radix_hir::HirBreakableKind::FacOmniaLoop);
+                    loop_block.breakable = Some(radix_hir::HirBreakableKind::DoAllLoop);
                 }
                 radix_syntax::DoModifier::Batch => {
-                    loop_block.breakable = Some(radix_hir::HirBreakableKind::FacBatchLoop);
+                    loop_block.breakable = Some(radix_hir::HirBreakableKind::DoBatchLoop);
                 }
                 radix_syntax::DoModifier::Device => {
-                    loop_block.breakable = Some(radix_hir::HirBreakableKind::FacMachinaLoop);
+                    loop_block.breakable = Some(radix_hir::HirBreakableKind::DoDeviceLoop);
                 }
                 radix_syntax::DoModifier::Eligible => {
-                    loop_block.breakable = Some(radix_hir::HirBreakableKind::FacIdoneaLoop);
+                    loop_block.breakable = Some(radix_hir::HirBreakableKind::DoEligibleLoop);
                 }
                 radix_syntax::DoModifier::None => {}
             }

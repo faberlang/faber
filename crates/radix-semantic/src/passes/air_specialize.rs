@@ -1513,8 +1513,8 @@ impl HirVisitorMut for InstanceRewriter<'_> {
             }
             // EDGE: a `↦` target (including an implicit store node's slot) names the
             // template's parameters too; the instance converts to the concrete witness.
-            HirExpressionKind::Conversio {
-                target: radix_hir::HirConversioTarget::Type(target),
+            HirExpressionKind::Conversion {
+                target: radix_hir::HirConversionTarget::Type(target),
                 params,
                 ..
             } => {
@@ -1533,7 +1533,7 @@ impl HirVisitorMut for InstanceRewriter<'_> {
                 }
                 self.substitute_conversio_params(params);
             }
-            HirExpressionKind::ConversioAssign { params, .. } => {
+            HirExpressionKind::ConversionAssign { params, .. } => {
                 if params.iter().any(|param| {
                     radix_types::parse_explicit_policy(self.interner.resolve(*param)).is_some()
                 }) {

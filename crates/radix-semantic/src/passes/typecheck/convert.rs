@@ -758,7 +758,7 @@ fn ascii_pack_digit_count(value: u128, radix: u32) -> u64 {
 /// negative/unrepresentable bounds, overflow, or non-literal bounds yield
 /// `None`. The indexed base's bounds and actual live length are not checked.
 fn static_exclusive_range_len(index: &HirExpression) -> Option<usize> {
-    let HirExpressionKind::Intervallum {
+    let HirExpressionKind::Range {
         start, end, kind, ..
     } = &index.kind
     else {
@@ -909,10 +909,10 @@ impl TypeChecker<'_> {
     pub fn check_conversion(
         &mut self,
         source: &mut HirExpression,
-        target: &mut HirConversioTarget,
+        target: &mut HirConversionTarget,
         params: &[Symbol],
         mut recovery: Option<&mut HirExpression>,
-        route: &mut Option<radix_hir::HirConversioRoute>,
+        route: &mut Option<radix_hir::HirConversionRoute>,
         span: radix_lexer::Span,
     ) -> TypeId {
         *route = None;
@@ -925,7 +925,7 @@ impl TypeChecker<'_> {
         } else {
             self.check_expr(source)
         };
-        let HirConversioTarget::Type(target) = target;
+        let HirConversionTarget::Type(target) = target;
         let target_resolved = self.resolve_inferred_type(*target);
         let (target_marker, target_payload) = self.types.peel_access_marker(target_resolved);
         if target_marker.is_some() && self.is_byte_view_payload(target_payload) {
@@ -1142,7 +1142,7 @@ impl TypeChecker<'_> {
 
         let faber_served = matches!(
             &source.kind,
-            HirExpressionKind::Ad { route, .. } if self.ad_routes.contains_key(route)
+            HirExpressionKind::Route { route, .. } if self.ad_routes.contains_key(route)
         );
         if let Some(result_ty) = self.check_sermo_materialize_conversion(
             source_ty,
@@ -1473,7 +1473,7 @@ impl TypeChecker<'_> {
                     self.check_registered_row_channel(channel, span);
                 }
             }
-            *route = Some(radix_hir::HirConversioRoute::Function {
+            *route = Some(radix_hir::HirConversionRoute::Function {
                 def_id: fn_id,
                 failable: channel.is_some(),
             });
@@ -2225,7 +2225,7 @@ impl TypeChecker<'_> {
     /// `lo‥hi` / `lo…hi` index. Unknown length is a runtime check.
     fn static_bytes_window_len(&self, source: &HirExpression) -> Option<usize> {
         match &source.kind {
-            HirExpressionKind::Literal(HirLiteral::Octeti(sym)) => {
+            HirExpressionKind::Literal(HirLiteral::Bytes(sym)) => {
                 let raw = self.interned_literal_payload(*sym)?;
                 radix_lexer::byte_literal::decode_hex_bytes(raw)
                     .ok()

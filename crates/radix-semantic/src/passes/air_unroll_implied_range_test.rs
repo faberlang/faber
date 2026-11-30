@@ -20,7 +20,7 @@ fn range(end: i64, kind: HirRangeKind, implied_start: bool, step: Option<i64>) -
             lit
         }
     }
-    expr(HirExpressionKind::Intervallum {
+    expr(HirExpressionKind::Range {
         start: Box::new(integer(0)),
         end: Box::new(integer(end)),
         step: step.map(|n| Box::new(integer(n))),

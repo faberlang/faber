@@ -9,7 +9,7 @@ struct Closures(Vec<TypeId>);
 
 impl HirVisitor for Closures {
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if matches!(expr.kind, HirExpressionKind::Clausura(..)) {
+        if matches!(expr.kind, HirExpressionKind::Closure(..)) {
             self.0.push(expr.ty.expect("typed closure"));
         }
         walk_expr(self, expr);

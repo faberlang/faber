@@ -548,15 +548,15 @@ impl Evaluator<'_> {
             HirExpressionKind::Field(object, member) => self
                 .imported_value(object, *member)
                 .ok_or(Fault::at(ISSUE_NOT_CONSTANT, expr.span))?,
-            HirExpressionKind::Praefixum(_) => return Err(Fault::at(ISSUE_DEFERRED, expr.span)),
+            HirExpressionKind::Comptime(_) => return Err(Fault::at(ISSUE_DEFERRED, expr.span)),
             // An implicit store node (a narrowing into the static's slot), or
             // an explicit/desugared list-to-static-tensor (`[...] ↦ tensor<T, [N]>`)
             // or list-to-set (`[...] ↦ set<T>` / destination-typed `[...]`)
             // conversion: the exact source value must evaluate as a constant and
             // fit the target slot.
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 source,
-                target: radix_hir::HirConversioTarget::Type(target),
+                target: radix_hir::HirConversionTarget::Type(target),
                 route: None,
                 recovery: None,
                 implicit,
@@ -602,7 +602,7 @@ impl Evaluator<'_> {
                 }
                 Value::Opaque
             }
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 source, entries, ..
             } => {
                 self.eval(source, interner)?;
@@ -893,10 +893,10 @@ impl Rewriter<'_> {
                     changed |= self.rewrite(inner, interner);
                 }
             }
-            HirExpressionKind::Conversio { source, .. } => {
+            HirExpressionKind::Conversion { source, .. } => {
                 changed |= self.rewrite(source, interner);
             }
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 source, entries, ..
             } => {
                 changed |= self.rewrite(source, interner);

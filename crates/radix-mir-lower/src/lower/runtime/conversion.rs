@@ -803,7 +803,7 @@ impl FunctionBuilder<'_> {
     /// Ordinary source operands pass through; the typed coordinate temp makes the conversion's
     /// source contract agree with an otherwise integer-valued coordinate binder.
     pub(super) fn lower_conversio_source(&mut self, source: &HirExpression, target: TypeId) -> Option<MirOperand> {
-        if let HirExpressionKind::Literal(HirLiteral::JsonValor(value)) = &source.kind
+        if let HirExpressionKind::Literal(HirLiteral::JsonValue(value)) = &source.kind
             && matches!(self.normalized_type(target), Type::Primitive(Primitive::Value))
         {
             return self.lower_json_value_literal(value, Some(target), source.span);
@@ -885,7 +885,7 @@ impl FunctionBuilder<'_> {
         if matches!(
             (&source.kind, self.normalized_type(target)),
             (
-                HirExpressionKind::Literal(HirLiteral::JsonValor(_)),
+                HirExpressionKind::Literal(HirLiteral::JsonValue(_)),
                 Type::Primitive(Primitive::Value)
             )
         ) {

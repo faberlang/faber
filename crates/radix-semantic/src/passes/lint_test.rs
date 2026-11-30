@@ -394,7 +394,7 @@ fn mutable_local_warns_after_method_call(
                         ty: Some(receiver_ty),
                         init: Some(HirExpression {
                             id: radix_hir::HirId(2),
-                            kind: HirExpressionKind::Vacua,
+                            kind: HirExpressionKind::Empty,
                             ty: Some(receiver_ty),
                             span: test_span(),
                         }),
@@ -542,7 +542,7 @@ fn warns_on_unreachable_code() {
             statements: vec![
                 HirStatement {
                     id: radix_hir::HirId(1),
-                    kind: HirStatementKind::Redde(Some(lit_expr())),
+                    kind: HirStatementKind::Return(Some(lit_expr())),
                     span: test_span(),
                 },
                 HirStatement {
@@ -729,7 +729,7 @@ fn warns_on_unnecessary_cast() {
                 id: radix_hir::HirId(1),
                 kind: HirStatementKind::Expr(HirExpression {
                     id: radix_hir::HirId(2),
-                    kind: HirExpressionKind::Verte {
+                    kind: HirExpressionKind::Ascribe {
                         source: Box::new(HirExpression {
                             id: radix_hir::HirId(3),
                             kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
@@ -776,7 +776,7 @@ fn warns_on_unnecessary_cast_through_alias() {
                 id: radix_hir::HirId(1),
                 kind: HirStatementKind::Expr(HirExpression {
                     id: radix_hir::HirId(2),
-                    kind: HirExpressionKind::Verte {
+                    kind: HirExpressionKind::Ascribe {
                         source: Box::new(HirExpression {
                             id: radix_hir::HirId(3),
                             kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
@@ -820,7 +820,7 @@ fn no_warning_on_cast_with_entries() {
                 id: radix_hir::HirId(1),
                 kind: HirStatementKind::Expr(HirExpression {
                     id: radix_hir::HirId(2),
-                    kind: HirExpressionKind::Verte {
+                    kind: HirExpressionKind::Ascribe {
                         source: Box::new(HirExpression {
                             id: radix_hir::HirId(3),
                             kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
@@ -869,7 +869,7 @@ fn warns_on_unreachable_after_break() {
         statements: vec![
             HirStatement {
                 id: radix_hir::HirId(1),
-                kind: HirStatementKind::Rumpe,
+                kind: HirStatementKind::Break,
                 span: test_span(),
             },
             HirStatement {

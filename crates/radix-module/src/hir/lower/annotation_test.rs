@@ -31,7 +31,7 @@ fn test_try_parse_unstable_annotation_positive() {
     let result = try_parse_nondum_annotation(&annotation, &interner);
     assert!(result.is_some());
     match result {
-        Some(HirAvailability::Nondum { target, reason }) => {
+        Some(HirAvailability::NotYet { target, reason }) => {
             assert_eq!(target, Some(target_sym));
             assert_eq!(reason, Some(reason_str));
         }

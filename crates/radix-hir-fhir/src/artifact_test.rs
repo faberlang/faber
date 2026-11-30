@@ -29,7 +29,7 @@ fn test_hook_presentation_round_trips_through_fhir_validation() {
         .test_hooks
         .push(radix_hir::HirTestHook {
             suite_path: vec![radix_lexer::Symbol(1)],
-            kind: radix_hir::HirTestHookKind::Postparabit,
+            kind: radix_hir::HirTestHookKind::TeardownAsync,
             all: true,
             body: radix_hir::HirBlock::default(),
             span: Span::default(),
@@ -86,7 +86,7 @@ fn reduction_node_round_trips_through_fhir_validation() {
             body: Some(HirBlock::simple(
                 vec![HirStatement {
                     id: HirId(12),
-                    kind: HirStatementKind::Redde(Some(HirExpression {
+                    kind: HirStatementKind::Return(Some(HirExpression {
                         id: HirId(13),
                         kind: HirExpressionKind::Path(radix_types::DefId(46)),
                         ty: Some(number_type),
@@ -194,7 +194,7 @@ fn reduction_node_round_trips_through_fhir_validation() {
     local.def_id = radix_types::DefId(146);
     local.init.as_mut().unwrap().id = HirId(22);
     local.init.as_mut().unwrap().kind = HirExpressionKind::Path(radix_types::DefId(147));
-    let HirStatementKind::Redde(Some(value)) = &mut body.as_mut().unwrap().statements[0].kind
+    let HirStatementKind::Return(Some(value)) = &mut body.as_mut().unwrap().statements[0].kind
     else {
         unreachable!()
     };
@@ -298,7 +298,7 @@ fn reduction_node_round_trips_through_fhir_validation() {
         .test_hooks
         .push(radix_hir::HirTestHook {
             suite_path: vec![radix_lexer::Symbol(1)],
-            kind: radix_hir::HirTestHookKind::Postparabit,
+            kind: radix_hir::HirTestHookKind::TeardownAsync,
             all: true,
             body: hook_body,
             span: Span::default(),
@@ -479,7 +479,7 @@ fn reduction_prelude_witness_covers_round_trips_and_malformed_wire() {
                 body: Some(HirBlock::simple(
                     vec![HirStatement {
                         id: HirId(12),
-                        kind: HirStatementKind::Redde(Some(HirExpression {
+                        kind: HirStatementKind::Return(Some(HirExpression {
                             id: HirId(13),
                             kind: HirExpressionKind::Path(DefId(46)),
                             ty: Some(number_type),
@@ -949,11 +949,14 @@ fn capability_provenance_round_trips_through_postcard() {
 #[test]
 fn eligibility_markers_round_trip_without_fault_deferral() {
     use radix_hir::{HirBlock, HirBreakableKind, HirItemKind};
-    for kind in [HirBreakableKind::FacIdonea, HirBreakableKind::FacIdoneaLoop] {
+    for kind in [
+        HirBreakableKind::DoEligible,
+        HirBreakableKind::DoEligibleLoop,
+    ] {
         assert!(kind.is_eligibility_region());
         assert!(!kind.defers_faults());
         assert!(!kind.is_device_region());
-        assert_eq!(kind.is_scope(), kind == HirBreakableKind::FacIdonea);
+        assert_eq!(kind.is_scope(), kind == HirBreakableKind::DoEligible);
         let mut artifact = stub_artifact();
         let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
             panic!("function")
@@ -966,8 +969,8 @@ fn eligibility_markers_round_trip_without_fault_deferral() {
         assert_eq!(artifact, decoded);
     }
     const { assert!(SCHEMA_VERSION >= 62) };
-    assert!(radix_hir::HirBreakableKind::FacOmnia.defers_faults());
-    assert!(radix_hir::HirBreakableKind::FacMachina.defers_faults());
+    assert!(radix_hir::HirBreakableKind::DoAll.defers_faults());
+    assert!(radix_hir::HirBreakableKind::DoDevice.defers_faults());
 }
 
 #[test]

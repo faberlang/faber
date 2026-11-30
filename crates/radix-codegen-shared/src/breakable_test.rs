@@ -13,7 +13,7 @@ fn breakable_block(statements: Vec<HirStatement>) -> HirBlock {
         statements,
         expr: None,
         span: Span::new(0, 0),
-        breakable: Some(HirBreakableKind::Fac),
+        breakable: Some(HirBreakableKind::Do),
         end: None,
     }
 }
@@ -31,7 +31,7 @@ fn plain_block(statements: Vec<HirStatement>) -> HirBlock {
 fn break_statement() -> HirStatement {
     HirStatement {
         id: HirId(1),
-        kind: HirStatementKind::Rumpe,
+        kind: HirStatementKind::Break,
         span: Span::new(0, 0),
     }
 }
@@ -39,7 +39,7 @@ fn break_statement() -> HirStatement {
 fn continue_statement() -> HirStatement {
     HirStatement {
         id: HirId(2),
-        kind: HirStatementKind::Perge,
+        kind: HirStatementKind::Continue,
         span: Span::new(0, 0),
     }
 }
@@ -92,7 +92,7 @@ fn non_breakable_block_is_not_breakable() {
 fn return_in_breakable_block_no_fallthrough() {
     let return_stmt = HirStatement {
         id: HirId(3),
-        kind: HirStatementKind::Redde(Some(HirExpression {
+        kind: HirStatementKind::Return(Some(HirExpression {
             id: HirId(4),
             kind: HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0)),
             ty: None,

@@ -214,9 +214,9 @@ impl InstanceConstantStoreChecker<'_> {
     }
 
     fn check_bits_conversion_inner(&mut self, expr: &HirExpression) {
-        let HirExpressionKind::Conversio {
+        let HirExpressionKind::Conversion {
             source,
-            target: radix_hir::HirConversioTarget::Type(target),
+            target: radix_hir::HirConversionTarget::Type(target),
             params,
             implicit: None,
             ..
@@ -288,9 +288,9 @@ impl InstanceConstantStoreChecker<'_> {
 
     /// Re-check width-dependent `word W` conversions on concrete `wN` instances.
     fn check_words_conversion(&mut self, expr: &HirExpression) {
-        let HirExpressionKind::Conversio {
+        let HirExpressionKind::Conversion {
             source,
-            target: radix_hir::HirConversioTarget::Type(target),
+            target: radix_hir::HirConversionTarget::Type(target),
             params,
             implicit: None,
             ..
@@ -434,9 +434,9 @@ impl InstanceConstantStoreChecker<'_> {
 
     /// Re-check width-dependent `page P` conversions on concrete `pN` instances.
     fn check_pages_conversion(&mut self, expr: &HirExpression) {
-        let HirExpressionKind::Conversio {
+        let HirExpressionKind::Conversion {
             source,
-            target: radix_hir::HirConversioTarget::Type(target),
+            target: radix_hir::HirConversionTarget::Type(target),
             params,
             implicit: None,
             ..
@@ -627,9 +627,9 @@ impl HirVisitor for InstanceConstantStoreChecker<'_> {
         }
         self.check_bits_literal(expr);
         self.check_bits_conversion(expr);
-        if let HirExpressionKind::Conversio {
+        if let HirExpressionKind::Conversion {
             source,
-            target: radix_hir::HirConversioTarget::Type(target),
+            target: radix_hir::HirConversionTarget::Type(target),
             implicit: Some(_),
             ..
         } = &expr.kind

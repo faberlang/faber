@@ -43,9 +43,9 @@ use crate::{
 };
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::{
-    DefId, HirArrayElement, HirAvailability, HirBinOp, HirBlock, HirCape, HirCasuArm,
-    HirConversioTarget, HirExpression, HirExpressionKind, HirFunction, HirId, HirItem, HirItemKind,
-    HirLiteral, HirLocal, HirModule, HirObjectField, HirObjectKey, HirParam, HirParamMode,
+    DefId, HirArrayElement, HirAvailability, HirBinOp, HirBlock, HirCatch, HirConversionTarget,
+    HirExpression, HirExpressionKind, HirFunction, HirId, HirItem, HirItemKind, HirLiteral,
+    HirLocal, HirMatchArm, HirModule, HirObjectField, HirObjectKey, HirParam, HirParamMode,
     HirPattern, HirPatternFamily, HirPresentation, HirStatement, HirStatementKind, HirStruct,
     HirTypeForm, HirTypeFormArg, HirTypeParam,
 };
@@ -1660,9 +1660,9 @@ impl TypeChecker<'_> {
 fn param_mode_from_hir(mode: HirParamMode) -> SemanticParamMode {
     match mode {
         HirParamMode::Owned | HirParamMode::Axis => SemanticParamMode::Owned,
-        HirParamMode::De => SemanticParamMode::Ref,
-        HirParamMode::In => SemanticParamMode::MutRef,
-        HirParamMode::Ex => SemanticParamMode::Move,
+        HirParamMode::Ref => SemanticParamMode::Ref,
+        HirParamMode::Mut => SemanticParamMode::MutRef,
+        HirParamMode::From => SemanticParamMode::Move,
     }
 }
 

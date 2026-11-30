@@ -95,7 +95,7 @@ fn bytes_embed_reads_raw_bytes() {
         b"fixum lista<b8> LOGO = insere \"logo.bin\"\nincipit {\n    nota \"ok\"\n}\n",
     );
     let unit = analyze_file(&main).unwrap_or_else(|d| panic!("analysis failed: {d:?}"));
-    let HirLiteral::Octeti(sym) = static_literal(&unit, "LOGO") else {
+    let HirLiteral::Bytes(sym) = static_literal(&unit, "LOGO") else {
         panic!("expected octeti literal");
     };
     assert_eq!(unit.interner.resolve(sym), "895000ff");

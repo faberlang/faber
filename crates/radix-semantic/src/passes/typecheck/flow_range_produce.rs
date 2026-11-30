@@ -146,9 +146,9 @@ fn peel_implicit_integer_path(mut expr: &HirExpression) -> Option<DefId> {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => return Some(*def_id),
             HirExpressionKind::Widen { operand, .. } => expr = operand,
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 source,
-                target: radix_hir::HirConversioTarget::Type(_),
+                target: radix_hir::HirConversionTarget::Type(_),
                 implicit: Some(_),
                 ..
             } => expr = source,
@@ -536,9 +536,9 @@ impl TypeChecker<'_> {
             // keeps the value; a lossless `inf` widening always keeps it. A
             // modular or saturating slot reduces, so it carries no source fact.
             HirExpressionKind::Widen { operand, .. } => self.range_of_expr(operand),
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 source,
-                target: radix_hir::HirConversioTarget::Type(slot),
+                target: radix_hir::HirConversionTarget::Type(slot),
                 implicit: Some(_),
                 ..
             } if self.is_plain_integer(*slot) => self.range_of_expr(source),
@@ -547,9 +547,9 @@ impl TypeChecker<'_> {
             // so join it with the successful range rather than letting the source's
             // proof incorrectly describe the fallback. Custom conversion routes and
             // `via` hints have no value-preservation contract here.
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 source,
-                target: radix_hir::HirConversioTarget::Type(slot),
+                target: radix_hir::HirConversionTarget::Type(slot),
                 params,
                 recovery,
                 route: None,
@@ -742,7 +742,7 @@ impl TypeChecker<'_> {
             if !self.is_refinable_subject(subject) {
                 return None;
             }
-            let HirExpressionKind::Intervallum {
+            let HirExpressionKind::Range {
                 start,
                 end,
                 step,
@@ -832,7 +832,7 @@ impl TypeChecker<'_> {
     /// ascends unconditionally, so only its ascending interval survives and a
     /// proven-empty bound leaves no fact behind.
     fn range_loop_interval(&self, iter: &HirExpression) -> Option<IntRange> {
-        let HirExpressionKind::Intervallum {
+        let HirExpressionKind::Range {
             start,
             end,
             kind,

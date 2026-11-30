@@ -120,7 +120,7 @@ fn closure_emits_purity_from_its_function_signature() {
     let interner = Interner::new();
     let closure = HirExpression {
         id: HirId(1),
-        kind: HirExpressionKind::Clausura(
+        kind: HirExpressionKind::Closure(
             Vec::new(),
             Some(int),
             None,

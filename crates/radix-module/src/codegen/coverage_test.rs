@@ -216,7 +216,7 @@ fn go_rejects_call_with_stable_slug() {
     let route = interner.intern("runtime:test");
     let ad_expr = HirExpression {
         id: HirId(1),
-        kind: HirExpressionKind::Ad { route, opener: None },
+        kind: HirExpressionKind::Route { route, opener: None },
         ty: None,
         span: Span::default(),
     };

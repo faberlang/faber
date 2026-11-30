@@ -526,7 +526,7 @@ fn conversion_registry_builtin_shadow_conflict_reports_dual_spans() {
 use super::TypeChecker;
 use crate::scope::ConversionPair;
 use crate::{FuncSig, ParamType, Primitive, Resolver, SemanticParamMode, TypeId, TypeTable};
-use radix_hir::{DefId, HirConversioTarget, HirExpression, HirExpressionKind, HirId, HirLiteral};
+use radix_hir::{DefId, HirConversionTarget, HirExpression, HirExpressionKind, HirId, HirLiteral};
 use radix_lexer::{Interner, Span, Symbol};
 use radix_target::Target;
 
@@ -861,7 +861,7 @@ fn bare_arrow_through_registered_row_composes_declared_channel() {
     checker.body.error_sink = Some(super::ErrorSink::Function(number));
 
     let mut source = text_literal_expr(1);
-    let mut target = HirConversioTarget::Type(number);
+    let mut target = HirConversionTarget::Type(number);
     let result = checker.check_conversion(
         &mut source,
         &mut target,
@@ -904,7 +904,7 @@ fn bare_arrow_through_registered_row_accepts_assignable_declared_channel() {
     checker.body.error_sink = Some(super::ErrorSink::Function(number));
 
     let mut source = text_literal_expr(1);
-    let mut target = HirConversioTarget::Type(number);
+    let mut target = HirConversionTarget::Type(number);
     let result = checker.check_conversion(
         &mut source,
         &mut target,
@@ -941,7 +941,7 @@ fn inline_recovery_stays_target_typed() {
 
     // Target-typed recovery: `⊥ 0` (number) admits, despite the declared channel.
     let mut source = text_literal_expr(1);
-    let mut target = HirConversioTarget::Type(number);
+    let mut target = HirConversionTarget::Type(number);
     let mut recovery = int_literal_expr(2, 0);
     let result = checker.check_conversion(
         &mut source,
@@ -961,7 +961,7 @@ fn inline_recovery_stays_target_typed() {
     // Channel-typed recovery would be the wrong seam: `⊥ verum` (bivalens) is
     // rejected against the number target.
     let mut source = text_literal_expr(3);
-    let mut target = HirConversioTarget::Type(number);
+    let mut target = HirConversionTarget::Type(number);
     let mut recovery = bool_literal_expr(4, true);
     checker.check_conversion(
         &mut source,

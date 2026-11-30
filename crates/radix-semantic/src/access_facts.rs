@@ -27,9 +27,8 @@ use crate::{AccessMarker, Type, TypeTable};
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_stmt};
 use radix_hir::{
-    DefId, HirArrayElement, HirBlock, HirCallArg, HirCasuArm, HirCustodi, HirExpression,
-    HirExpressionKind, HirFunction, HirId, HirItemKind, HirLocal, HirModule, HirStatement,
-    HirStatementKind,
+    DefId, HirArrayElement, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirFunction,
+    HirGuard, HirId, HirItemKind, HirLocal, HirMatchArm, HirModule, HirStatement, HirStatementKind,
 };
 use radix_lexer::Span;
 
@@ -276,7 +275,7 @@ fn classify_initializer(expr: &HirExpression) -> AccessFact {
         }
         HirExpressionKind::Struct(_, _)
         | HirExpressionKind::Tuple(_, _)
-        | HirExpressionKind::Verte {
+        | HirExpressionKind::Ascribe {
             entries: Some(_), ..
         } => AccessFact::Fresh,
         _ => AccessFact::Unknown,
@@ -963,7 +962,7 @@ impl<'a> DeadSourceAnalyzer<'a> {
         &mut self,
         cond: &HirExpression,
         then_block: &HirBlock,
-        then_catch: Option<&radix_hir::HirCape>,
+        then_catch: Option<&radix_hir::HirCatch>,
         else_block: Option<&HirBlock>,
     ) {
         self.visit_expr(cond);
@@ -1012,7 +1011,7 @@ impl<'a> DeadSourceAnalyzer<'a> {
         self.visit_expr(init);
     }
 
-    fn visit_custodi_stmt(&mut self, custodi: &HirCustodi) {
+    fn visit_custodi_stmt(&mut self, custodi: &HirGuard) {
         // Guard clauses run conditionally, so their bodies suppress fact
         // recording while retaining flow updates.
         for clause in &custodi.clauses {
@@ -1065,7 +1064,7 @@ impl<'a> DeadSourceAnalyzer<'a> {
     /// as a suppressed branch, and the per-binding outcomes join like a
     /// conditional — dead on all arms stays dead, otherwise live or
     /// maybe-dead. A match with no arms keeps the baseline state.
-    fn visit_discerne(&mut self, scrutinees: &[HirExpression], arms: &[HirCasuArm]) {
+    fn visit_discerne(&mut self, scrutinees: &[HirExpression], arms: &[HirMatchArm]) {
         for scrutinee in scrutinees {
             self.visit_expr(scrutinee);
         }
@@ -1096,9 +1095,9 @@ fn function_params(function: &HirFunction) -> Vec<radix_types::ParamType> {
                 radix_hir::HirParamMode::Owned | radix_hir::HirParamMode::Axis => {
                     radix_types::SemanticParamMode::Owned
                 }
-                radix_hir::HirParamMode::De => radix_types::SemanticParamMode::Ref,
-                radix_hir::HirParamMode::In => radix_types::SemanticParamMode::MutRef,
-                radix_hir::HirParamMode::Ex => radix_types::SemanticParamMode::Move,
+                radix_hir::HirParamMode::Ref => radix_types::SemanticParamMode::Ref,
+                radix_hir::HirParamMode::Mut => radix_types::SemanticParamMode::MutRef,
+                radix_hir::HirParamMode::From => radix_types::SemanticParamMode::Move,
             },
             optional: param.optional,
             sponte: param.sponte,
@@ -1131,20 +1130,20 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
     fn visit_stmt(&mut self, statement: &HirStatement) {
         match &statement.kind {
             HirStatementKind::Local(local) => self.visit_local_stmt(statement.span, local),
-            HirStatementKind::Redde(value) => {
+            HirStatementKind::Return(value) => {
                 if let Some(value) = value {
                     self.visit_expr(value);
                 }
             }
-            HirStatementKind::Custodi(custodi) => self.visit_custodi_stmt(custodi),
+            HirStatementKind::Guard(custodi) => self.visit_custodi_stmt(custodi),
             HirStatementKind::Expr(_)
-            | HirStatementKind::ReddeFilum(_)
+            | HirStatementKind::ReturnThread(_)
             | HirStatementKind::ReduceNext(_)
             | HirStatementKind::ReduceStop
-            | HirStatementKind::Siste
-            | HirStatementKind::Rumpe
-            | HirStatementKind::Perge
-            | HirStatementKind::Tacet
+            | HirStatementKind::UnsupportedReduceStop
+            | HirStatementKind::Break
+            | HirStatementKind::Continue
+            | HirStatementKind::Pass
             | HirStatementKind::IncDec(_) => walk_stmt(self, statement),
         }
     }
@@ -1154,13 +1153,13 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
             HirExpressionKind::Path(def_id) => self.flow.mark_path_used(*def_id),
             HirExpressionKind::Call(callee, _, args, _) => self.visit_call_expr(callee, args),
             HirExpressionKind::Assign(target, value) => self.visit_assign_expr(target, value),
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 cond,
                 then_block,
                 then_catch,
                 else_block,
             } => self.visit_if(cond, then_block, then_catch.as_deref(), else_block.as_ref()),
-            HirExpressionKind::Discerne {
+            HirExpressionKind::Match {
                 scrutinees, arms, ..
             } => self.visit_discerne(scrutinees, arms),
             HirExpressionKind::Block(block) => self.visit_block(block),
@@ -1170,13 +1169,13 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
                 // an assertion that every loop can execute zero times.
                 self.with_loop_body(|this| this.visit_block(block));
             }
-            HirExpressionKind::Dum(cond, block) => {
+            HirExpressionKind::While(cond, block) => {
                 // `dum` has the same shape as a loop: condition first, body
                 // possibly never taken.
                 self.visit_expr(cond);
                 self.with_loop_body(|this| this.visit_block(block));
             }
-            HirExpressionKind::Itera {
+            HirExpressionKind::For {
                 iter, body: block, ..
             } => {
                 // The iterated collection is a definite use; the body may not
@@ -1192,7 +1191,7 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
                     |this| this.visit_block(&catch.body),
                 );
             }
-            HirExpressionKind::Clausura(_, _, _, body) => {
+            HirExpressionKind::Closure(_, _, _, body) => {
                 self.with_closure_body(|this| this.visit_expr(body));
             }
             _ => walk_expr(self, expr),

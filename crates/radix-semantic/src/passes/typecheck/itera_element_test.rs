@@ -22,7 +22,7 @@ fn iteration_source_type(unit: &test_support::AnalyzedFixture) -> Option<radix_t
             HirStatementKind::Expr(expr) => Some(expr),
             _ => None,
         })?;
-    let HirExpressionKind::Itera { iter, .. } = &expr.kind else {
+    let HirExpressionKind::For { iter, .. } = &expr.kind else {
         return None;
     };
     Some(unit.types.get(iter.ty?).clone())

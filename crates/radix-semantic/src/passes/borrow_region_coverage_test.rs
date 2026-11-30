@@ -122,16 +122,16 @@ impl HirVisitor for StatementSites {
         let construct = match &statement.kind {
             HirStatementKind::Local(_) => "local",
             HirStatementKind::Expr(_) => "expr",
-            HirStatementKind::Redde(_) => "redde",
-            HirStatementKind::ReddeFilum(_) => "redde-filum",
+            HirStatementKind::Return(_) => "redde",
+            HirStatementKind::ReturnThread(_) => "redde-filum",
             HirStatementKind::ReduceNext(_) => "reduce-next",
             HirStatementKind::ReduceStop => "reduce-stop",
-            HirStatementKind::Siste => "siste",
-            HirStatementKind::Rumpe => "rumpe",
-            HirStatementKind::Perge => "perge",
-            HirStatementKind::Tacet => "tacet",
+            HirStatementKind::UnsupportedReduceStop => "siste",
+            HirStatementKind::Break => "rumpe",
+            HirStatementKind::Continue => "perge",
+            HirStatementKind::Pass => "tacet",
             HirStatementKind::IncDec(_) => "inc-dec",
-            HirStatementKind::Custodi(_) => "custodi",
+            HirStatementKind::Guard(_) => "custodi",
         };
         self.sites.push((statement.id, construct));
         visit::walk_stmt(self, statement);

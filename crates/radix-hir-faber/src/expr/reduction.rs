@@ -13,8 +13,8 @@ use crate::surface::KeywordSurface;
 use radix_codegen_shared::{CodeWriter, CodegenError};
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::{
-    DefId, HirBlock, HirExpression, HirExpressionKind, HirId, HirIteraMode, HirLocal,
-    HirReductionOp, HirScanTotal, HirSortDirection, HirSortSource, HirStatementKind,
+    DefId, HirBlock, HirExpression, HirExpressionKind, HirForMode, HirId, HirLocal, HirReductionOp,
+    HirScanTotal, HirSortDirection, HirSortSource, HirStatementKind,
 };
 use radix_lexer::{Symbol, TokenKind};
 
@@ -45,7 +45,7 @@ struct BinderBodyClause<'a> {
 enum CarriedLevelSource<'a> {
     /// Ordinary single-source `from` / `ref` / `range` (or implied-range) clause.
     Single {
-        mode: HirIteraMode,
+        mode: HirForMode,
         iter: &'a HirExpression,
     },
     /// Lockstep `from s0 and s1 ...` series.
@@ -235,7 +235,7 @@ impl crate::FaberCodegen<'_> {
                 return None;
             }
             let init = local.init.as_ref()?;
-            let HirExpressionKind::Conversio {
+            let HirExpressionKind::Conversion {
                 source,
                 implicit: None,
                 ..
@@ -411,7 +411,7 @@ impl crate::FaberCodegen<'_> {
                 return None;
             }
             let init = local.init.as_ref()?;
-            matches!(init.kind, HirExpressionKind::Conversio { .. }).then_some((local, init))
+            matches!(init.kind, HirExpressionKind::Conversion { .. }).then_some((local, init))
         })
     }
 
@@ -444,7 +444,7 @@ impl crate::FaberCodegen<'_> {
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        let HirExpressionKind::Conversio {
+        let HirExpressionKind::Conversion {
             target,
             params,
             recovery,
@@ -593,8 +593,8 @@ impl crate::FaberCodegen<'_> {
         is_leaf: bool,
     ) -> Option<CollectedStep<'a>> {
         match &current.kind {
-            HirExpressionKind::Itera { .. } => self.collect_carried_itera_step(current, is_leaf),
-            HirExpressionKind::IteraLockstep {
+            HirExpressionKind::For { .. } => self.collect_carried_itera_step(current, is_leaf),
+            HirExpressionKind::ForLockstep {
                 sources,
                 coordinates,
                 bindings,
@@ -613,7 +613,7 @@ impl crate::FaberCodegen<'_> {
                     .then(|| single_nested_loop_expr(body, 0))
                     .flatten(),
             }),
-            HirExpressionKind::IteraRange {
+            HirExpressionKind::ForRange {
                 ranges,
                 bindings,
                 body,
@@ -631,7 +631,7 @@ impl crate::FaberCodegen<'_> {
                     .then(|| single_nested_loop_expr(body, 0))
                     .flatten(),
             }),
-            HirExpressionKind::IteraCampi {
+            HirExpressionKind::ForFields {
                 source,
                 name_binding,
                 name_binding_name,
@@ -651,7 +651,7 @@ impl crate::FaberCodegen<'_> {
                 Some(CollectedStep {
                     level: CarriedReduceLevel {
                         source: CarriedLevelSource::Single {
-                            mode: HirIteraMode::Ex,
+                            mode: HirForMode::From,
                             iter: source,
                         },
                         coordinates: vec![(*name_binding, *name_binding_name)],
@@ -674,7 +674,7 @@ impl crate::FaberCodegen<'_> {
         current: &'a HirExpression,
         is_leaf: bool,
     ) -> Option<CollectedStep<'a>> {
-        let HirExpressionKind::Itera {
+        let HirExpressionKind::For {
             mode,
             coordinates,
             binding,

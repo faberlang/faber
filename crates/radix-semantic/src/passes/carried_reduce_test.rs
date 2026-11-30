@@ -103,7 +103,7 @@ functio plica(lista<numerus> xs, lista<numerus> ys) → numerus {
         fn visit_expr(&mut self, expr: &HirExpression) {
             if let HirExpressionKind::CarriedReduce { nest, .. } = &expr.kind {
                 self.carried += 1;
-                if let HirExpressionKind::IteraLockstep { sources, .. } = &nest.kind {
+                if let HirExpressionKind::ForLockstep { sources, .. } = &nest.kind {
                     self.lockstep_in_carried = true;
                     self.lockstep_sources = Some(sources.len());
                 }
@@ -209,10 +209,10 @@ functio plica() → numerus {
         fn visit_expr(&mut self, expr: &HirExpression) {
             if let HirExpressionKind::CarriedReduce { nest, .. } = &expr.kind {
                 self.carried += 1;
-                if let HirExpressionKind::IteraLockstep { sources, .. } = &nest.kind {
+                if let HirExpressionKind::ForLockstep { sources, .. } = &nest.kind {
                     self.range_lockstep_in_carried = sources
                         .iter()
-                        .all(|source| matches!(source.kind, HirExpressionKind::Intervallum { .. }));
+                        .all(|source| matches!(source.kind, HirExpressionKind::Range { .. }));
                     self.lockstep_sources = Some(sources.len());
                 }
             }
@@ -945,7 +945,7 @@ fn reducta_binder_conversio_does_not_capture_synthetic_name() {
         let HirStatementKind::Local(local) = &prelude[0].kind else {
             panic!("conversion local")
         };
-        let HirExpressionKind::Conversio {
+        let HirExpressionKind::Conversion {
             recovery: Some(recovery),
             ..
         } = &local.init.as_ref().unwrap().kind

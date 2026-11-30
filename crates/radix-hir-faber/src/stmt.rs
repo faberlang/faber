@@ -21,7 +21,7 @@ use crate::surface::KeywordSurface;
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
-    DefId, HirBlock, HirCape, HirExpression, HirExpressionKind, HirId, HirLiteral, HirLocal,
+    DefId, HirBlock, HirCatch, HirExpression, HirExpressionKind, HirId, HirLiteral, HirLocal,
     HirOwnerRef, HirStatement, HirStatementKind, HirTypeSite, HirTypeSlot,
 };
 use radix_lexer::{Symbol, TokenKind};
@@ -74,7 +74,7 @@ impl super::FaberCodegen<'_> {
             return None;
         }
         match &block.statements[0].kind {
-            HirStatementKind::Redde(Some(expr)) | HirStatementKind::ReduceNext(expr) => Some(expr),
+            HirStatementKind::Return(Some(expr)) | HirStatementKind::ReduceNext(expr) => Some(expr),
             _ => None,
         }
     }
@@ -132,7 +132,7 @@ impl super::FaberCodegen<'_> {
         }
 
         let expr = block.expr.as_ref()?;
-        if let HirExpressionKind::Si {
+        if let HirExpressionKind::If {
             cond,
             then_block,
             then_catch: None,
@@ -159,7 +159,7 @@ impl super::FaberCodegen<'_> {
         &self,
         cond: &HirExpression,
         then_block: &HirBlock,
-        catch: Option<&HirCape>,
+        catch: Option<&HirCatch>,
         else_block: Option<&HirBlock>,
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
@@ -211,7 +211,7 @@ impl super::FaberCodegen<'_> {
     /// Write an arm-attached `cape` clause on its own line after the arm body.
     fn write_arm_cape(
         &self,
-        catch: &HirCape,
+        catch: &HirCatch,
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
@@ -251,14 +251,14 @@ impl super::FaberCodegen<'_> {
     ) -> Option<(
         &'a HirExpression,
         &'a HirBlock,
-        Option<&'a HirCape>,
+        Option<&'a HirCatch>,
         Option<&'a HirBlock>,
     )> {
         if !block.statements.is_empty() {
             return None;
         }
         let expr = block.expr.as_ref()?;
-        if let HirExpressionKind::Si {
+        if let HirExpressionKind::If {
             cond,
             then_block,
             then_catch,
@@ -280,7 +280,7 @@ impl super::FaberCodegen<'_> {
     /// and from an authored `secus { fac { … } cape … }` (a statement, not a
     /// tail). `None` means one of these structural checks failed; the wrapper's trivia is
     /// not part of the probe.
-    fn as_secus_arm_catch<'a>(&self, block: &'a HirBlock) -> Option<(&'a HirBlock, &'a HirCape)> {
+    fn as_secus_arm_catch<'a>(&self, block: &'a HirBlock) -> Option<(&'a HirBlock, &'a HirCatch)> {
         if !block.statements.is_empty() {
             return None;
         }
@@ -613,17 +613,17 @@ impl super::FaberCodegen<'_> {
     /// this probe; only standalone effect statements receive the forced separators.
     fn is_block_statement(stmt: &HirStatement) -> bool {
         match &stmt.kind {
-            HirStatementKind::Custodi(_) => true,
+            HirStatementKind::Guard(_) => true,
             HirStatementKind::Expr(expr) => matches!(
                 &expr.kind,
                 HirExpressionKind::Block(_)
-                    | HirExpressionKind::Si { .. }
-                    | HirExpressionKind::Discerne { .. }
+                    | HirExpressionKind::If { .. }
+                    | HirExpressionKind::Match { .. }
                     | HirExpressionKind::Loop(_)
-                    | HirExpressionKind::Dum(..)
-                    | HirExpressionKind::Itera { .. }
-                    | HirExpressionKind::IteraLockstep { .. }
-                    | HirExpressionKind::IteraRange { .. }
+                    | HirExpressionKind::While(..)
+                    | HirExpressionKind::For { .. }
+                    | HirExpressionKind::ForLockstep { .. }
+                    | HirExpressionKind::ForRange { .. }
                     | HirExpressionKind::Handled { .. }
             ),
             _ => false,
@@ -658,7 +658,7 @@ impl super::FaberCodegen<'_> {
     /// Emit a catch-link comment run; the caller has already ended the protected block line.
     pub(super) fn write_cape_continuation_trivia(
         &self,
-        catch: &radix_hir::HirCape,
+        catch: &radix_hir::HirCatch,
         writer: &mut CodeWriter,
     ) -> bool {
         let Some(trivia) = self
@@ -866,7 +866,7 @@ impl super::FaberCodegen<'_> {
                 self.write_expr(expr, names, surface, writer);
                 writer.newline();
             }
-            HirStatementKind::Redde(value) => {
+            HirStatementKind::Return(value) => {
                 if let Some(HirExpression {
                     kind: HirExpressionKind::ReturnAwait(future),
                     ..
@@ -887,7 +887,7 @@ impl super::FaberCodegen<'_> {
                 }
                 writer.newline();
             }
-            HirStatementKind::ReddeFilum(value) => {
+            HirStatementKind::ReturnThread(value) => {
                 writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Redde));
                 writer.write(" ");
                 writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Filum));
@@ -903,7 +903,7 @@ impl super::FaberCodegen<'_> {
                 self.write_expr(value, names, surface, writer);
                 writer.newline();
             }
-            HirStatementKind::Siste => {
+            HirStatementKind::UnsupportedReduceStop => {
                 self.record_type_emission_error(
                     radix_codegen_shared::carried_reduce_target_unsupported_named("HirFaber"),
                 );
@@ -911,13 +911,13 @@ impl super::FaberCodegen<'_> {
             HirStatementKind::ReduceStop => {
                 writer.writeln(surface.contextual_keyword(radix_lexer::KeywordId::Siste));
             }
-            HirStatementKind::Rumpe => {
+            HirStatementKind::Break => {
                 writer.writeln(surface.contextual_keyword(radix_lexer::KeywordId::Rumpe));
             }
-            HirStatementKind::Perge => {
+            HirStatementKind::Continue => {
                 writer.writeln(surface.contextual_keyword(radix_lexer::KeywordId::Perge));
             }
-            HirStatementKind::Tacet => {
+            HirStatementKind::Pass => {
                 writer.writeln(surface.contextual_keyword(radix_lexer::KeywordId::Tacet));
             }
             HirStatementKind::IncDec(inc_dec) => {
@@ -928,7 +928,7 @@ impl super::FaberCodegen<'_> {
                 });
                 writer.newline();
             }
-            HirStatementKind::Custodi(custodi) => {
+            HirStatementKind::Guard(custodi) => {
                 writer.write(surface.keyword(TokenKind::Custodi));
                 writer.writeln(" {");
                 writer.indented(|writer| {
@@ -1058,11 +1058,9 @@ impl super::FaberCodegen<'_> {
             // Exclusive `copy`/`own` bindings put the mode on the value side:
             // keeping it on both the type and initializer would duplicate the marker.
             // Conversion assignment owns its own value spelling and is excluded.
-            if local
-                .init
-                .as_ref()
-                .is_some_and(|init| !matches!(init.kind, HirExpressionKind::ConversioAssign { .. }))
-                && let Some(marker) = self.exclusive_binding_marker(ty)
+            if local.init.as_ref().is_some_and(|init| {
+                !matches!(init.kind, HirExpressionKind::ConversionAssign { .. })
+            }) && let Some(marker) = self.exclusive_binding_marker(ty)
             {
                 let word = surface.keyword(marker);
                 if let Some(rest) = rendered.strip_prefix(&format!("{word} ")) {
@@ -1092,7 +1090,7 @@ impl super::FaberCodegen<'_> {
         }
         writer.write(&self.symbol_to_string(local.name));
         if let Some(init) = &local.init {
-            if let HirExpressionKind::ConversioAssign {
+            if let HirExpressionKind::ConversionAssign {
                 source,
                 recovery,
                 params,

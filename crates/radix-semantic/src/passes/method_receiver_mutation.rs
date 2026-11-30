@@ -164,7 +164,7 @@ impl HirVisitor for SelfWriteScan<'_> {
         }
         match &expr.kind {
             HirExpressionKind::Assign(target, _)
-            | HirExpressionKind::ConversioAssign { target, .. }
+            | HirExpressionKind::ConversionAssign { target, .. }
                 if self.rooted_at_self(target) =>
             {
                 self.found = true;

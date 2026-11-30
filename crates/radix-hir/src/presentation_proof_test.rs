@@ -24,12 +24,12 @@
 
 use crate::{
     DefId, HirAuthoredTypeUse, HirAxisMethod, HirAxisSugar, HirBlockEnd, HirDefMarkKind,
-    HirDestructureBinding, HirDestructurePattern, HirDiscardAwait, HirDiscardBinding,
+    HirDestructureBinding, HirDestructurePattern, HirDiscardAwait, HirDiscardBinding, HirEmbed,
     HirEntryPresentation, HirExprMarkKind, HirFunctionModifierBinding, HirFunctionModifierKind,
-    HirId, HirInsere, HirOwnerRef, HirPresentation, HirRangeCoordinate, HirRegion,
-    HirScanBinderConversion, HirSourceAnchorId, HirTemplateHoles, HirTrivia, HirTriviaAttachment,
-    HirTriviaError, HirTriviaOwner, HirTriviaOwnerKind, HirTupleLabelAccess, HirTypeForm,
-    HirTypeFormHead, HirTypeSite, HirTypeSlot,
+    HirId, HirOwnerRef, HirPresentation, HirRangeCoordinate, HirRegion, HirScanBinderConversion,
+    HirSourceAnchorId, HirTemplateHoles, HirTrivia, HirTriviaAttachment, HirTriviaError,
+    HirTriviaOwner, HirTriviaOwnerKind, HirTupleLabelAccess, HirTypeForm, HirTypeFormHead,
+    HirTypeSite, HirTypeSlot,
 };
 use handroll::FxHashSet;
 use radix_lexer::{Span, Symbol};
@@ -101,11 +101,11 @@ fn owner_kind_tag(kind: &HirTriviaOwnerKind) -> u8 {
 
 fn expr_mark_tag(kind: HirExprMarkKind) -> u8 {
     match kind {
-        HirExprMarkKind::GuardSi => 0,
-        HirExprMarkKind::EligeExpr => 1,
+        HirExprMarkKind::GuardIf => 0,
+        HirExprMarkKind::SwitchExpression => 1,
         HirExprMarkKind::Glyph => 2,
         HirExprMarkKind::CoalesceEach => 3,
-        HirExprMarkKind::RadicalQuarta => 4,
+        HirExprMarkKind::FourthRoot => 4,
         HirExprMarkKind::NumericTwin => 5,
         HirExprMarkKind::EmptyDense => 6,
         HirExprMarkKind::InferredConstructor => 7,
@@ -165,7 +165,7 @@ fn state_key(p: &HirPresentation) -> StateKey {
         .iter()
         .map(|payload| match payload {
             crate::HirExprPayload::TupleLabel(a) => (a.expr_id.0, 0),
-            crate::HirExprPayload::Insere(i) => (i.expr.0, 1),
+            crate::HirExprPayload::Embed(i) => (i.expr.0, 1),
             crate::HirExprPayload::TemplateHoles(h) => (h.expr.0, 2),
         })
         .collect();
@@ -481,14 +481,14 @@ fn apply_action(p: &mut HirPresentation, action: Action) -> Result<(), HirTrivia
             doc: Vec::new(),
         }),
         Action::RecordSemanticWitnesses => {
-            if !p.exprs.has_mark(HirId(1), HirExprMarkKind::GuardSi) {
-                p.exprs.mark(HirId(1), HirExprMarkKind::GuardSi);
+            if !p.exprs.has_mark(HirId(1), HirExprMarkKind::GuardIf) {
+                p.exprs.mark(HirId(1), HirExprMarkKind::GuardIf);
                 p.exprs.mark(HirId(2), HirExprMarkKind::Glyph);
                 p.exprs.push_tuple_label(HirTupleLabelAccess {
                     expr_id: HirId(1),
                     label: Symbol(2),
                 });
-                p.exprs.push_insere(HirInsere {
+                p.exprs.push_insere(HirEmbed {
                     expr: HirId(2),
                     path: Symbol(3),
                 });
@@ -534,7 +534,7 @@ fn apply_action(p: &mut HirPresentation, action: Action) -> Result<(), HirTrivia
                     .function_modifiers
                     .push(HirFunctionModifierBinding {
                         local: DefId(1),
-                        kind: HirFunctionModifierKind::Errata,
+                        kind: HirFunctionModifierKind::Errors,
                     });
                 p.decls.mark(DefId(1), HirDefMarkKind::AwaitAssignment);
                 p.decls.mark(DefId(2), HirDefMarkKind::CompileTimeLocal);

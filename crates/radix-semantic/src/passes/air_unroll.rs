@@ -47,8 +47,8 @@ use radix_hir::visit::{
     walk_stmt, walk_stmt_mut,
 };
 use radix_hir::{
-    DefId, HirArrayElement, HirAuthoredTypeUse, HirBinOp, HirBlock, HirConversioTarget,
-    HirExpression, HirExpressionKind, HirFunction, HirId, HirItemKind, HirIteraMode, HirLiteral,
+    DefId, HirArrayElement, HirAuthoredTypeUse, HirBinOp, HirBlock, HirConversionTarget,
+    HirExpression, HirExpressionKind, HirForMode, HirFunction, HirId, HirItemKind, HirLiteral,
     HirLocal, HirModule, HirOwnerRef, HirParam, HirPresentation, HirRangeKind, HirStatement,
     HirStatementKind, HirTypeSite, HirTypeSlot, HirUnOp,
 };
@@ -533,8 +533,8 @@ fn rewrite_nested_stmt(
             }
         }
         HirStatementKind::Expr(expr)
-        | HirStatementKind::Redde(Some(expr))
-        | HirStatementKind::ReddeFilum(Some(expr))
+        | HirStatementKind::Return(Some(expr))
+        | HirStatementKind::ReturnThread(Some(expr))
         | HirStatementKind::ReduceNext(expr) => {
             rewrite_nested_expr(
                 presentation,
@@ -551,7 +551,7 @@ fn rewrite_nested_stmt(
                 multiplicity,
             );
         }
-        HirStatementKind::Custodi(custodi) => {
+        HirStatementKind::Guard(custodi) => {
             for clause in &mut custodi.clauses {
                 rewrite_nested_expr(
                     presentation,
@@ -583,13 +583,13 @@ fn rewrite_nested_stmt(
                 );
             }
         }
-        HirStatementKind::Redde(None)
-        | HirStatementKind::ReddeFilum(None)
+        HirStatementKind::Return(None)
+        | HirStatementKind::ReturnThread(None)
         | HirStatementKind::ReduceStop
-        | HirStatementKind::Siste
-        | HirStatementKind::Rumpe
-        | HirStatementKind::Perge
-        | HirStatementKind::Tacet
+        | HirStatementKind::UnsupportedReduceStop
+        | HirStatementKind::Break
+        | HirStatementKind::Continue
+        | HirStatementKind::Pass
         | HirStatementKind::IncDec(_) => {}
     }
 }
@@ -629,7 +629,7 @@ fn rewrite_nested_expr(
             emitted_lanes,
             multiplicity,
         ),
-        HirExpressionKind::Si {
+        HirExpressionKind::If {
             cond,
             then_block,
             then_catch,
@@ -696,7 +696,7 @@ fn rewrite_nested_expr(
                 );
             }
         }
-        HirExpressionKind::Discerne {
+        HirExpressionKind::Match {
             scrutinees, arms, ..
         } => {
             for scrutinee in scrutinees {
@@ -732,7 +732,7 @@ fn rewrite_nested_expr(
                 );
             }
         }
-        HirExpressionKind::Loop(block) | HirExpressionKind::Itera { body: block, .. } => {
+        HirExpressionKind::Loop(block) | HirExpressionKind::For { body: block, .. } => {
             rewrite_block(
                 presentation,
                 block,
@@ -748,7 +748,7 @@ fn rewrite_nested_expr(
                 multiplicity,
             );
         }
-        HirExpressionKind::Dum(cond, block) => {
+        HirExpressionKind::While(cond, block) => {
             rewrite_nested_expr(
                 presentation,
                 cond,
@@ -810,10 +810,10 @@ fn rewrite_nested_expr(
         }
         HirExpressionKind::Unary(_, operand)
         | HirExpressionKind::Field(operand, _)
-        | HirExpressionKind::Praefixum(operand)
+        | HirExpressionKind::Comptime(operand)
         | HirExpressionKind::Ref(_, operand)
         | HirExpressionKind::Deref(operand)
-        | HirExpressionKind::Cede(operand)
+        | HirExpressionKind::LegacySuspend(operand)
         | HirExpressionKind::ReturnAwait(operand)
         | HirExpressionKind::Await(operand)
         | HirExpressionKind::Yield(operand)
@@ -1002,15 +1002,15 @@ fn static_length(
         HirExpressionKind::Literal(HirLiteral::String(sym) | HirLiteral::Ascii(sym)) => {
             Some(interner.resolve(*sym).len())
         }
-        HirExpressionKind::Literal(HirLiteral::Octeti(sym)) => {
+        HirExpressionKind::Literal(HirLiteral::Bytes(sym)) => {
             radix_lexer::byte_literal::decode_hex_bytes(interner.resolve(*sym))
                 .ok()
                 .map(|bytes| bytes.len())
         }
         HirExpressionKind::Path(def_id) => facts.get(def_id).copied(),
-        HirExpressionKind::Conversio {
+        HirExpressionKind::Conversion {
             source,
-            target: HirConversioTarget::Type(target),
+            target: HirConversionTarget::Type(target),
             ..
         } => {
             let length = static_length(source, interner, facts, types)?;
@@ -1020,7 +1020,7 @@ fn static_length(
                 Some(length)
             }
         }
-        HirExpressionKind::Verte { source, .. } => static_length(source, interner, facts, types),
+        HirExpressionKind::Ascribe { source, .. } => static_length(source, interner, facts, types),
         _ => None,
     }
 }
@@ -1154,7 +1154,7 @@ fn classify_itera_expr(
     // `IteraRange` product (like `IteraLockstep`) has no AIR recipe: it
     // returns `None` here and stays fail-closed — the product never
     // unrolls, whatever its body shape.
-    let HirExpressionKind::Itera {
+    let HirExpressionKind::For {
         mode,
         coordinates,
         binding: index_def,
@@ -1166,7 +1166,7 @@ fn classify_itera_expr(
         return None;
     };
     match mode {
-        HirIteraMode::Ab => Some(classify_ab_loop(
+        HirForMode::Range => Some(classify_ab_loop(
             expr.span,
             *index_def,
             source,
@@ -1179,7 +1179,7 @@ fn classify_itera_expr(
             emitted_lanes,
             multiplicity,
         )),
-        HirIteraMode::Ex => Some(classify_ex_loop(
+        HirForMode::From => Some(classify_ex_loop(
             expr.span,
             *index_def,
             coordinates,
@@ -1195,7 +1195,7 @@ fn classify_itera_expr(
             emitted_lanes,
             multiplicity,
         )),
-        HirIteraMode::De => Some(UnrollPlan::Decline {
+        HirForMode::Ref => Some(UnrollPlan::Decline {
             span: expr.span,
             causa: REASON_NOT_CONCRETE,
         }),
@@ -1662,7 +1662,7 @@ pub(crate) fn first_source_is_bounded(source: &HirExpression, types: &TypeTable)
 /// `UNROLL_BUDGET + 2` values), enough for classification to decline without allocating in
 /// proportion to an arbitrary source range. No general constant folder is consulted.
 fn concrete_range_values(source: &HirExpression) -> Option<Vec<i64>> {
-    let HirExpressionKind::Intervallum {
+    let HirExpressionKind::Range {
         start,
         end,
         step,
@@ -1795,7 +1795,7 @@ fn collect_straight_assigns(block: &HirBlock, assigned: &mut FxHashSet<DefId>) {
             }
             // A directly nested loop splices straight-line lanes into this block, so its
             // assignments must join the outer accumulator chain rather than stay mutable.
-            if let HirExpressionKind::Itera { body, .. } = &expr.kind {
+            if let HirExpressionKind::For { body, .. } = &expr.kind {
                 collect_straight_assigns(body, assigned);
             }
         }
@@ -1862,15 +1862,15 @@ impl BodyDecline<'_> {
                     self.scan_expr(init, false);
                 }
             }
-            HirStatementKind::Redde(_)
-            | HirStatementKind::ReddeFilum(_)
+            HirStatementKind::Return(_)
+            | HirStatementKind::ReturnThread(_)
             | HirStatementKind::ReduceNext(_)
             | HirStatementKind::ReduceStop
-            | HirStatementKind::Siste
-            | HirStatementKind::Rumpe
-            | HirStatementKind::Perge
-            | HirStatementKind::Custodi(_) => self.reject(REASON_UNSUPPORTED_CONTROL),
-            HirStatementKind::Tacet | HirStatementKind::IncDec(_) => self.reject(REASON_IMPURE),
+            | HirStatementKind::UnsupportedReduceStop
+            | HirStatementKind::Break
+            | HirStatementKind::Continue
+            | HirStatementKind::Guard(_) => self.reject(REASON_UNSUPPORTED_CONTROL),
+            HirStatementKind::Pass | HirStatementKind::IncDec(_) => self.reject(REASON_IMPURE),
             HirStatementKind::Expr(expr) => self.scan_expr(expr, true),
         }
     }
@@ -1884,7 +1884,7 @@ impl BodyDecline<'_> {
     fn scan_expr(&mut self, expr: &HirExpression, as_statement: bool) {
         match &expr.kind {
             HirExpressionKind::Assign(lhs, rhs) => self.scan_assign(lhs, rhs),
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 cond,
                 then_block,
                 then_catch,
@@ -1912,11 +1912,11 @@ impl BodyDecline<'_> {
             // accounts for its enclosing copy count and can refuse the whole nest. A nested
             // loop under control flow cannot join a straight-line accumulator chain. Product
             // and lockstep forms have no recipe and receive no exemption here.
-            HirExpressionKind::Itera { .. } if self.at_loop_body_root && as_statement => {}
+            HirExpressionKind::For { .. } if self.at_loop_body_root && as_statement => {}
             HirExpressionKind::Loop(_)
-            | HirExpressionKind::Dum(_, _)
-            | HirExpressionKind::Discerne { .. }
-            | HirExpressionKind::Itera { .. } => self.reject(REASON_UNSUPPORTED_CONTROL),
+            | HirExpressionKind::While(_, _)
+            | HirExpressionKind::Match { .. }
+            | HirExpressionKind::For { .. } => self.reject(REASON_UNSUPPORTED_CONTROL),
             HirExpressionKind::Call(callee, _, args, _) => {
                 if !super::air_purity::is_air_callable_expr(
                     callee,
@@ -1962,17 +1962,17 @@ impl BodyDecline<'_> {
                     self.scan_expr(&arg.expr, false);
                 }
             }
-            HirExpressionKind::Scribe(_, _)
+            HirExpressionKind::Output(_, _)
             | HirExpressionKind::ReadLine(_)
-            | HirExpressionKind::Adfirma(_, _)
-            | HirExpressionKind::Clausura(..)
-            | HirExpressionKind::Conversio { .. }
-            | HirExpressionKind::ConversioAssign { .. }
+            | HirExpressionKind::Assert(_, _)
+            | HirExpressionKind::Closure(..)
+            | HirExpressionKind::Conversion { .. }
+            | HirExpressionKind::ConversionAssign { .. }
             | HirExpressionKind::Ref(_, _)
             | HirExpressionKind::Deref(_)
-            | HirExpressionKind::Ad { .. }
+            | HirExpressionKind::Route { .. }
             | HirExpressionKind::TypeCheck { .. }
-            | HirExpressionKind::Cede(_)
+            | HirExpressionKind::LegacySuspend(_)
             | HirExpressionKind::ReturnAwait(_)
             | HirExpressionKind::Await(_)
             | HirExpressionKind::Yield(_)
@@ -1986,7 +1986,7 @@ impl BodyDecline<'_> {
             _ if as_statement
                 && !matches!(
                     expr.kind,
-                    HirExpressionKind::Si { .. }
+                    HirExpressionKind::If { .. }
                         | HirExpressionKind::Block(_)
                         | HirExpressionKind::Assign(_, _)
                 ) =>
@@ -2641,10 +2641,10 @@ impl MaskCollector<'_> {
                     }
                 }
             }
-            HirStatementKind::Expr(expr) | HirStatementKind::Redde(Some(expr)) => {
+            HirStatementKind::Expr(expr) | HirStatementKind::Return(Some(expr)) => {
                 self.scan_expr(expr);
             }
-            HirStatementKind::Custodi(custodi) => {
+            HirStatementKind::Guard(custodi) => {
                 for clause in &custodi.clauses {
                     self.scan_expr(&clause.cond);
                     self.scan_block(&clause.body);
@@ -2711,7 +2711,7 @@ impl MaskCollector<'_> {
                 self.scan_expr(rhs);
                 self.note_data(lhs);
             }
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 cond,
                 then_block,
                 else_block,
@@ -2724,10 +2724,10 @@ impl MaskCollector<'_> {
                 }
             }
             HirExpressionKind::Block(block) => self.scan_block(block),
-            HirExpressionKind::Loop(block) | HirExpressionKind::Itera { body: block, .. } => {
+            HirExpressionKind::Loop(block) | HirExpressionKind::For { body: block, .. } => {
                 self.scan_block(block);
             }
-            HirExpressionKind::Dum(cond, block) => {
+            HirExpressionKind::While(cond, block) => {
                 self.scan_expr(cond);
                 self.scan_block(block);
             }
@@ -2740,15 +2740,15 @@ impl MaskCollector<'_> {
             }
             HirExpressionKind::Unary(_, operand)
             | HirExpressionKind::Field(operand, _)
-            | HirExpressionKind::Praefixum(operand) => self.scan_expr(operand),
+            | HirExpressionKind::Comptime(operand) => self.scan_expr(operand),
             HirExpressionKind::Index(operand, index) => {
                 self.scan_expr(operand);
                 self.scan_expr(index);
             }
             // WHY: `air_purity` descends through casts and conversions, so a
             // `divisa` or fill hidden under one still reaches the lane.
-            HirExpressionKind::Verte { source, .. } => self.scan_expr(source),
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Ascribe { source, .. } => self.scan_expr(source),
+            HirExpressionKind::Conversion {
                 source, recovery, ..
             } => {
                 self.scan_expr(source);
@@ -2765,7 +2765,7 @@ impl MaskCollector<'_> {
                     self.scan_expr(argument);
                 }
             }
-            HirExpressionKind::Ad {
+            HirExpressionKind::Route {
                 opener: Some(opener),
                 ..
             } => self.scan_expr(opener),
@@ -2941,7 +2941,8 @@ impl RuntimeLenGuard {
     /// Inspect expression/return statements and tails, but not local initializers.
     fn scan_block(&mut self, block: &HirBlock) {
         for stmt in &block.statements {
-            if let HirStatementKind::Expr(expr) | HirStatementKind::Redde(Some(expr)) = &stmt.kind {
+            if let HirStatementKind::Expr(expr) | HirStatementKind::Return(Some(expr)) = &stmt.kind
+            {
                 self.scan_expr(expr);
             }
         }
@@ -2953,7 +2954,7 @@ impl RuntimeLenGuard {
     /// Search the listed containers for `Si` conditions matching the mixed-foldability heuristic.
     fn scan_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 cond,
                 then_block,
                 else_block,

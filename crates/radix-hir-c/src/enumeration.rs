@@ -31,7 +31,7 @@ use crate::helpers::Helper;
 use crate::names::Namer;
 use crate::ty::{Ty, classify};
 use radix_codegen_shared::CodegenError;
-use radix_hir::{DefId, HirEnum, HirExpression, HirOrdoRouteMember, HirOrdoRow};
+use radix_hir::{DefId, HirEnum, HirEnumConversionMember, HirEnumConversionRow, HirExpression};
 use radix_lexer::Symbol;
 use std::fmt::Write as _;
 
@@ -540,8 +540,8 @@ impl Emitter<'_> {
     pub(crate) fn ordo_conversion(
         &mut self,
         source: &HirExpression,
-        row: HirOrdoRow,
-        members: &[HirOrdoRouteMember],
+        row: HirEnumConversionRow,
+        members: &[HirEnumConversionMember],
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
         let value = self.expr(source)?;
@@ -550,13 +550,16 @@ impl Emitter<'_> {
         self.temps += 1;
         let held = format!("faber_v{n}");
         match (row, value.value) {
-            (HirOrdoRow::ToNumerus | HirOrdoRow::ToTextus, Value::Genus(def_id)) => {
+            (
+                HirEnumConversionRow::ToInt | HirEnumConversionRow::ToString,
+                Value::Genus(def_id),
+            ) => {
                 let c_name = self
                     .genera
                     .get(&def_id)
                     .map(|genus| genus.c_name.clone())
                     .ok_or_else(|| unsupported("enumeration outside the program"))?;
-                let text = matches!(row, HirOrdoRow::ToTextus);
+                let text = matches!(row, HirEnumConversionRow::ToString);
                 let mut arms = Vec::with_capacity(members.len());
                 for (position, member) in members.iter().enumerate() {
                     let result = if text {
@@ -585,7 +588,7 @@ impl Emitter<'_> {
                 );
                 Ok(Operand::new(body, form).with_effect(effect))
             }
-            (HirOrdoRow::FromNumerus, Value::Int | Value::Exact) => {
+            (HirEnumConversionRow::FromInt, Value::Int | Value::Exact) => {
                 let mut effect = effect;
                 let mut chain = if let Some(recovery) = recovery {
                     let fallback = self.expr(recovery)?;

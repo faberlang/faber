@@ -38,7 +38,7 @@ fn carried_reduce_lowers_inline_fold_without_closure_and_releases_on_stop() {
 
     let range = HirExpression {
         id: HirId(10),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(int_lit(11, 0, numerus)),
             end: Box::new(int_lit(12, 5, numerus)),
             step: None,
@@ -74,7 +74,7 @@ fn carried_reduce_lowers_inline_fold_without_closure_and_releases_on_stop() {
                 id: HirId(14),
                 kind: HirStatementKind::Expr(HirExpression {
                     id: HirId(15),
-                    kind: HirExpressionKind::Si {
+                    kind: HirExpressionKind::If {
                         cond: Box::new(HirExpression {
                             id: HirId(16),
                             kind: HirExpressionKind::Binary(
@@ -138,8 +138,8 @@ fn carried_reduce_lowers_inline_fold_without_closure_and_releases_on_stop() {
 
     let nest = HirExpression {
         id: HirId(30),
-        kind: HirExpressionKind::Itera {
-            mode: HirIteraMode::Ab,
+        kind: HirExpressionKind::For {
+            mode: HirForMode::Range,
             coordinates: Vec::new(),
             filum: None,
             binding: item_def,
@@ -239,7 +239,7 @@ fn carried_reduce_joined_range_lockstep_head_refuses_before_bounds_evaluate() {
 
     let source = |end: u64, id: u32, literal: u32| HirExpression {
         id: HirId(id),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(int_lit(literal, 0, numerus)),
             end: Box::new(int_lit(literal + 1, end, numerus)),
             step: None,
@@ -251,7 +251,7 @@ fn carried_reduce_joined_range_lockstep_head_refuses_before_bounds_evaluate() {
     };
     let nest = HirExpression {
         id: HirId(830),
-        kind: HirExpressionKind::IteraLockstep {
+        kind: HirExpressionKind::ForLockstep {
             sources: vec![source(4, 831, 900), source(3, 832, 910)],
             coordinates: Vec::new(),
             bindings: vec![(first_def, Symbol(31)), (second_def, Symbol(32))],
@@ -362,7 +362,7 @@ fn carried_reduce_device_fold_builder_handles_range_and_stop() {
         let carry = DefId(801);
         let range = HirExpression {
             id: HirId(801),
-            kind: HirExpressionKind::Intervallum {
+            kind: HirExpressionKind::Range {
                 start: Box::new(int_lit(802, 0, numerus)),
                 end: Box::new(int_lit(803, 3, numerus)),
                 step: None,
@@ -374,8 +374,8 @@ fn carried_reduce_device_fold_builder_handles_range_and_stop() {
         };
         let nest = HirExpression {
             id: HirId(804),
-            kind: HirExpressionKind::Itera {
-                mode: HirIteraMode::Ab,
+            kind: HirExpressionKind::For {
+                mode: HirForMode::Range,
                 coordinates: Vec::new(),
                 filum: None,
                 binding: DefId(802),
@@ -494,7 +494,7 @@ fn carried_reduce_device_fold_builder_handles_lockstep() {
     let carry = DefId(903);
     let nest = HirExpression {
         id: HirId(904),
-        kind: HirExpressionKind::IteraLockstep {
+        kind: HirExpressionKind::ForLockstep {
             sources,
             coordinates: vec![],
             bindings: vec![(DefId(905), Symbol(905)), (DefId(906), Symbol(906))],
@@ -627,7 +627,7 @@ fn carried_reduce_device_fold_builder_rejects_nonfinal_nested_loop() {
     let vacuum = types.primitive(Primitive::Void);
     let range = || HirExpression {
         id: HirId(960),
-        kind: HirExpressionKind::Intervallum {
+        kind: HirExpressionKind::Range {
             start: Box::new(int_lit(961, 0, numerus)),
             end: Box::new(int_lit(962, 2, numerus)),
             step: None,
@@ -639,8 +639,8 @@ fn carried_reduce_device_fold_builder_rejects_nonfinal_nested_loop() {
     };
     let make_loop = |id, body| HirExpression {
         id: HirId(id),
-        kind: HirExpressionKind::Itera {
-            mode: HirIteraMode::Ab,
+        kind: HirExpressionKind::For {
+            mode: HirForMode::Range,
             coordinates: vec![],
             filum: None,
             binding: DefId(id),
@@ -659,7 +659,7 @@ fn carried_reduce_device_fold_builder_rejects_nonfinal_nested_loop() {
         HirBlock::simple(
             vec![
                 HirStatement { id: HirId(965), kind: HirStatementKind::Expr(inner), span: Span::default() },
-                HirStatement { id: HirId(966), kind: HirStatementKind::Tacet, span: Span::default() },
+                HirStatement { id: HirId(966), kind: HirStatementKind::Pass, span: Span::default() },
             ],
             None,
             Span::default(),
@@ -697,7 +697,7 @@ fn carried_reduce_nested_loop_lookup_accepts_final_expression_after_prelude() {
     let numerus = types.primitive(Primitive::Int);
     let block = HirBlock::simple(
         vec![
-            HirStatement { id: HirId(970), kind: HirStatementKind::Tacet, span: Span::default() },
+            HirStatement { id: HirId(970), kind: HirStatementKind::Pass, span: Span::default() },
             HirStatement {
                 id: HirId(971),
                 kind: HirStatementKind::Expr(int_lit(972, 1, numerus)),
@@ -718,7 +718,11 @@ fn source_shaped_carried_stop_is_refused_by_name() {
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
-    builder.visit_stmt(&HirStatement { id: HirId(1), kind: HirStatementKind::Siste, span: Span::default() });
+    builder.visit_stmt(&HirStatement {
+        id: HirId(1),
+        kind: HirStatementKind::UnsupportedReduceStop,
+        span: Span::default(),
+    });
     assert!(
         builder
             .errors

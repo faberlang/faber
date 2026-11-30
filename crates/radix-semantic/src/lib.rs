@@ -1192,7 +1192,7 @@ pub fn analyze_with_cli(
         let elige_ids = lowered
             .presentation
             .exprs
-            .ids_with_mark(radix_hir::HirExprMarkKind::EligeExpr)
+            .ids_with_mark(radix_hir::HirExprMarkKind::SwitchExpression)
             .collect();
         if let Err(e) =
             passes::exhaustive::check(&hir, &types, &enum_variants, &elige_ids, Some(&names))

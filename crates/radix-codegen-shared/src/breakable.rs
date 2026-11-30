@@ -105,7 +105,7 @@ pub fn is_breakable(block: &HirBlock) -> bool {
 #[must_use]
 pub fn block_is_immediate_rumpe(block: &HirBlock) -> bool {
     block.statements.len() == 1
-        && matches!(block.statements[0].kind, HirStatementKind::Rumpe)
+        && matches!(block.statements[0].kind, HirStatementKind::Break)
         && block.expr.is_none()
 }
 
@@ -124,7 +124,7 @@ pub fn block_contains_rumpe(block: &HirBlock) -> bool {
             if self.found {
                 return;
             }
-            if matches!(stmt.kind, HirStatementKind::Rumpe) {
+            if matches!(stmt.kind, HirStatementKind::Break) {
                 self.found = true;
                 return;
             }
@@ -220,7 +220,7 @@ fn perge_sites(statements: &[HirStatement], tail: Option<&HirExpression>) -> Vec
 
     impl HirVisitor for PergeSites {
         fn visit_stmt(&mut self, stmt: &HirStatement) {
-            if matches!(stmt.kind, HirStatementKind::Perge) {
+            if matches!(stmt.kind, HirStatementKind::Continue) {
                 self.sites.push(stmt.id);
                 return;
             }
@@ -244,16 +244,16 @@ fn perge_sites(statements: &[HirStatement], tail: Option<&HirExpression>) -> Vec
             if matches!(
                 expr.kind,
                 HirExpressionKind::Loop(_)
-                    | HirExpressionKind::Dum(..)
-                    | HirExpressionKind::Itera { .. }
-                    | HirExpressionKind::IteraLockstep { .. }
-                    | HirExpressionKind::IteraCampi { .. }
-                    | HirExpressionKind::IteraRange { .. }
+                    | HirExpressionKind::While(..)
+                    | HirExpressionKind::For { .. }
+                    | HirExpressionKind::ForLockstep { .. }
+                    | HirExpressionKind::ForFields { .. }
+                    | HirExpressionKind::ForRange { .. }
                     | HirExpressionKind::Reduction { .. }
                     | HirExpressionKind::CarriedReduce { .. }
                     | HirExpressionKind::Scan { .. }
-                    | HirExpressionKind::Ad { .. }
-                    | HirExpressionKind::Clausura(..)
+                    | HirExpressionKind::Route { .. }
+                    | HirExpressionKind::Closure(..)
             ) {
                 return;
             }
@@ -418,7 +418,7 @@ pub fn block_needs_fallthrough_break(block: &HirBlock) -> bool {
     if block
         .statements
         .iter()
-        .any(|stmt| matches!(stmt.kind, HirStatementKind::Redde(Some(_))))
+        .any(|stmt| matches!(stmt.kind, HirStatementKind::Return(Some(_))))
     {
         return false;
     }

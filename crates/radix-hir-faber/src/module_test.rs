@@ -81,7 +81,7 @@ fn emit_rejects_legacy_context_dependent_cede_hir() {
                 id: HirId(1),
                 kind: HirStatementKind::Expr(HirExpression {
                     id: HirId(2),
-                    kind: HirExpressionKind::Cede(Box::new(literal_int(
+                    kind: HirExpressionKind::LegacySuspend(Box::new(literal_int(
                         3,
                         1,
                         Span { start: 15, end: 16 },
@@ -112,4 +112,35 @@ fn emit_rejects_legacy_context_dependent_cede_hir() {
         "missing legacy cede issue arg: {:?}",
         err.args
     );
+}
+
+#[test]
+fn emit_accepts_current_yield_hir() {
+    let span = Span::default();
+    let hir = HirModule {
+        items: Vec::new(),
+        entry: Some(HirBlock::simple(
+            vec![HirStatement {
+                id: HirId(1),
+                kind: HirStatementKind::Expr(HirExpression {
+                    id: HirId(2),
+                    kind: HirExpressionKind::Yield(Box::new(literal_int(3, 1, span))),
+                    ty: None,
+                    span,
+                }),
+                span,
+            }],
+            None,
+            span,
+        )),
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let types = TypeTable::new();
+    let interner = Interner::new();
+    let output = FaberCodegen::new(&types, &interner)
+        .generate(&hir, &empty_presentation(), &TestSurface)
+        .expect("current yield is supported");
+    assert!(output.code.contains("keyword 1"), "{}", output.code);
 }

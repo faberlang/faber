@@ -136,7 +136,7 @@ impl InterfaceUnavailable {
         availability
             .iter()
             .map(
-                |radix_hir::HirAvailability::Nondum { target, reason }| Self {
+                |radix_hir::HirAvailability::NotYet { target, reason }| Self {
                     target: target.map(|symbol| interner.resolve(symbol).to_owned()),
                     reason: reason.map(|symbol| interner.resolve(symbol).to_owned()),
                 },

@@ -255,7 +255,11 @@ fn unsupported_range_expr(numerus: crate::semantic::TypeId, span: crate::lexer::
     };
     HirExpression {
         id: HirId(first_id),
-        kind: HirExpressionKind::Verte { source: Box::new(literal(1, 5)), target: numerus, entries: Some(Vec::new()) },
+        kind: HirExpressionKind::Ascribe {
+            source: Box::new(literal(1, 5)),
+            target: numerus,
+            entries: Some(Vec::new()),
+        },
         ty: Some(numerus),
         span,
     }
@@ -1689,7 +1693,7 @@ fn mir_rejects_map_construction_without_object_entries() {
     let map = types.intern(Type::Map(textus, numerus));
     let span = Span::default();
     let source = HirExpression { id: HirId(0), kind: HirExpressionKind::Array(Vec::new()), ty: Some(array), span };
-    let expr = HirExpression { id: HirId(1), kind: HirExpressionKind::Vacua, ty: Some(map), span };
+    let expr = HirExpression { id: HirId(1), kind: HirExpressionKind::Empty, ty: Some(map), span };
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(span);
     builder.switch_to(entry);
@@ -3176,7 +3180,7 @@ fn collection_callback_errors_do_not_publish_synthetic_functions() {
     let callback_body = unsupported_range_expr(numerus, span, 1);
     let closure = HirExpression {
         id: HirId(4),
-        kind: HirExpressionKind::Clausura(
+        kind: HirExpressionKind::Closure(
             vec![HirParam {
                 def_id: DefId(1),
                 name: Symbol(1),
@@ -3194,7 +3198,7 @@ fn collection_callback_errors_do_not_publish_synthetic_functions() {
         ty: None,
         span,
     };
-    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Vacua, ty: Some(list), span };
+    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(list), span };
 
     assert!(builder.lower_mappata(&receiver, &closure, &expr).is_none());
     assert_eq!(builder.take_synthetic_functions().len(), 0);
@@ -3261,7 +3265,7 @@ fn function_builder_hir_visitor_lowers_statement_blocks() {
     let block = HirBlock {
         statements: vec![HirStatement {
             id: HirId(0),
-            kind: HirStatementKind::Redde(Some(HirExpression {
+            kind: HirStatementKind::Return(Some(HirExpression {
                 id: HirId(1),
                 kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
                 ty: Some(numerus),

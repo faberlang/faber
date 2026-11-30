@@ -4,7 +4,7 @@
 //! not rewrite the loop, prove runtime bounds, choose a worker count, or authorize an emitter.
 
 use radix_hir::{
-    DefId, HirBlock, HirExpression, HirExpressionKind, HirIteraMode, HirLiteral, HirStatement,
+    DefId, HirBlock, HirExpression, HirExpressionKind, HirForMode, HirLiteral, HirStatement,
     HirStatementKind,
 };
 use radix_intrinsics::{IntrinsicMirKind, lookup_method_for_type_id};
@@ -70,8 +70,8 @@ pub fn host_lane_plan(
     types: &TypeTable,
     interner: &Interner,
 ) -> HostLanePlan {
-    let HirExpressionKind::Itera {
-        mode: HirIteraMode::Ex,
+    let HirExpressionKind::For {
+        mode: HirForMode::From,
         filum: Some(_),
         coordinates,
         binding,
@@ -192,8 +192,8 @@ pub fn host_lane_copy_candidate(
     loop_expr: &HirExpression,
     types: &TypeTable,
 ) -> Option<HostLaneCopy> {
-    let HirExpressionKind::Itera {
-        mode: HirIteraMode::Ex,
+    let HirExpressionKind::For {
+        mode: HirForMode::From,
         filum: Some(_),
         coordinates,
         binding,
@@ -310,18 +310,18 @@ impl ScanState<'_> {
                 true
             }
             HirStatementKind::Expr(expr) => self.expression(expr),
-            HirStatementKind::Tacet => true,
+            HirStatementKind::Pass => true,
             // A carried reduction's Siste marker is never host-lane body material: the
             // walk has no per-statement admission yet.
-            HirStatementKind::ReddeFilum(_)
-            | HirStatementKind::Redde(_)
+            HirStatementKind::ReturnThread(_)
+            | HirStatementKind::Return(_)
             | HirStatementKind::ReduceNext(_)
             | HirStatementKind::ReduceStop
-            | HirStatementKind::Siste
-            | HirStatementKind::Rumpe
-            | HirStatementKind::Perge
+            | HirStatementKind::UnsupportedReduceStop
+            | HirStatementKind::Break
+            | HirStatementKind::Continue
             | HirStatementKind::IncDec(_)
-            | HirStatementKind::Custodi(_) => self.refuse(HostLaneReason::UnsupportedBody),
+            | HirStatementKind::Guard(_) => self.refuse(HostLaneReason::UnsupportedBody),
         }
     }
 
@@ -338,11 +338,11 @@ impl ScanState<'_> {
                 | HirLiteral::Bool(_)
                 | HirLiteral::Nil,
             )
-            | HirExpressionKind::Vacua => true,
+            | HirExpressionKind::Empty => true,
             HirExpressionKind::Literal(
                 HirLiteral::String(_)
-                | HirLiteral::Octeti(_)
-                | HirLiteral::JsonValor(_)
+                | HirLiteral::Bytes(_)
+                | HirLiteral::JsonValue(_)
                 | HirLiteral::Regex(..),
             ) => self.refuse(HostLaneReason::Allocation),
             HirExpressionKind::Literal(_) => self.refuse(HostLaneReason::UnsupportedBody),
@@ -379,7 +379,7 @@ impl ScanState<'_> {
                 }
                 self.expression(operand)
             }
-            HirExpressionKind::Conversio {
+            HirExpressionKind::Conversion {
                 source,
                 params,
                 recovery,
@@ -442,8 +442,8 @@ impl ScanState<'_> {
                     self.refuse(HostLaneReason::NonLaneLinearStore)
                 }
             }
-            HirExpressionKind::Itera {
-                mode: HirIteraMode::Ab,
+            HirExpressionKind::For {
+                mode: HirForMode::Range,
                 filum: None,
                 coordinates,
                 binding,
@@ -459,7 +459,7 @@ impl ScanState<'_> {
                 self.locals.extend(coordinates.iter().map(|(id, _)| *id));
                 self.block(body)
             }
-            HirExpressionKind::IteraRange {
+            HirExpressionKind::ForRange {
                 ranges,
                 bindings,
                 body,
@@ -505,18 +505,18 @@ impl ScanState<'_> {
             HirExpressionKind::Array(_)
             | HirExpressionKind::Struct(..)
             | HirExpressionKind::Tuple(..)
-            | HirExpressionKind::Verte { .. }
-            | HirExpressionKind::Ad { .. }
-            | HirExpressionKind::Clausura(..)
-            | HirExpressionKind::Scriptum(..) => self.refuse(HostLaneReason::Allocation),
+            | HirExpressionKind::Ascribe { .. }
+            | HirExpressionKind::Route { .. }
+            | HirExpressionKind::Closure(..)
+            | HirExpressionKind::FormatCall(..) => self.refuse(HostLaneReason::Allocation),
             HirExpressionKind::Throw(_)
             | HirExpressionKind::Panic(_)
             | HirExpressionKind::Handled { .. }
             | HirExpressionKind::Trap(_)
             | HirExpressionKind::CallDefault { .. } => self.refuse(HostLaneReason::ThrowOrCatch),
-            HirExpressionKind::Scribe(..)
+            HirExpressionKind::Output(..)
             | HirExpressionKind::ReadLine(_)
-            | HirExpressionKind::Insere(_)
+            | HirExpressionKind::Embed(_)
             | HirExpressionKind::SinkInto { .. }
             | HirExpressionKind::CopyInto { .. } => self.refuse(HostLaneReason::EffectfulOperation),
             // A carried reduction is a pending form with no host-lane walk yet; refuse it by
@@ -530,7 +530,7 @@ impl ScanState<'_> {
 
     fn counted_source(&mut self, expr: &HirExpression) -> bool {
         match &expr.kind {
-            HirExpressionKind::Intervallum {
+            HirExpressionKind::Range {
                 start, end, step, ..
             } => {
                 self.expression(start)

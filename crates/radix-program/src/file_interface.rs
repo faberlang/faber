@@ -1119,9 +1119,9 @@ fn snapshot_const(
 fn param_mode(mode: HirParamMode) -> SemanticParamMode {
     match mode {
         HirParamMode::Owned | HirParamMode::Axis => SemanticParamMode::Owned,
-        HirParamMode::De => SemanticParamMode::Ref,
-        HirParamMode::In => SemanticParamMode::MutRef,
-        HirParamMode::Ex => SemanticParamMode::Move,
+        HirParamMode::Ref => SemanticParamMode::Ref,
+        HirParamMode::Mut => SemanticParamMode::MutRef,
+        HirParamMode::From => SemanticParamMode::Move,
     }
 }
 

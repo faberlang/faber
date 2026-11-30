@@ -108,7 +108,7 @@ fn collect_method_names(expr: &HirExpression, interner: &crate::lexer::Interner,
             collect_method_names(index, interner, out);
         }
         HirExpressionKind::Block(block) => collect_block_methods(block, interner, out),
-        HirExpressionKind::Si { cond, then_block, then_catch, else_block } => {
+        HirExpressionKind::If { cond, then_block, then_catch, else_block } => {
             collect_method_names(cond, interner, out);
             collect_block_methods(then_block, interner, out);
             if let Some(catch) = then_catch {
@@ -126,7 +126,7 @@ fn collect_block_methods(block: &crate::hir::HirBlock, interner: &crate::lexer::
     for statement in &block.statements {
         match &statement.kind {
             HirStatementKind::Expr(expr) => collect_method_names(expr, interner, out),
-            HirStatementKind::Redde(Some(expr)) => collect_method_names(expr, interner, out),
+            HirStatementKind::Return(Some(expr)) => collect_method_names(expr, interner, out),
             HirStatementKind::Local(local) => {
                 if let Some(init) = &local.init {
                     collect_method_names(init, interner, out);

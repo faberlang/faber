@@ -286,7 +286,7 @@ fn expression_item_lists_emit_between_only() {
 
     let json = HirExpression {
         id: radix_hir::HirId(4),
-        kind: HirExpressionKind::Literal(radix_hir::HirLiteral::JsonValor(JsonValue::Object(
+        kind: HirExpressionKind::Literal(radix_hir::HirLiteral::JsonValue(JsonValue::Object(
             vec![
                 JsonMember {
                     key_span: span(),
@@ -311,7 +311,7 @@ fn expression_item_lists_emit_between_only() {
     let json_array =
         HirExpression {
             id: radix_hir::HirId(5),
-            kind: HirExpressionKind::Literal(radix_hir::HirLiteral::JsonValor(JsonValue::Array(
+            kind: HirExpressionKind::Literal(radix_hir::HirLiteral::JsonValue(JsonValue::Array(
                 vec![JsonValue::Int(1), JsonValue::Int(2), JsonValue::Int(3)],
             ))),
             ty: None,
@@ -391,7 +391,7 @@ fn expression_item_lists_emit_between_only() {
     ];
     let closure = HirExpression {
         id: radix_hir::HirId(16),
-        kind: HirExpressionKind::Clausura(
+        kind: HirExpressionKind::Closure(
             closure_params,
             Some(types.primitive(Primitive::Int)),
             None,
@@ -406,7 +406,7 @@ fn expression_item_lists_emit_between_only() {
     );
     let single_closure = HirExpression {
         id: radix_hir::HirId(17),
-        kind: HirExpressionKind::Clausura(
+        kind: HirExpressionKind::Closure(
             vec![HirParam {
                 def_id: DefId(52),
                 name: interner.intern("only"),
@@ -445,8 +445,8 @@ fn expression_item_lists_emit_between_only() {
 
     let scribe = HirExpression {
         id: radix_hir::HirId(9),
-        kind: HirExpressionKind::Scribe(
-            radix_hir::HirScribeKind::Nota,
+        kind: HirExpressionKind::Output(
+            radix_hir::HirOutputKind::Print,
             vec![int(&interner, 1), int(&interner, 2), int(&interner, 3)],
         ),
         ty: None,
@@ -459,7 +459,7 @@ fn expression_item_lists_emit_between_only() {
 
     let template = HirExpression {
         id: radix_hir::HirId(10),
-        kind: HirExpressionKind::Scriptum(
+        kind: HirExpressionKind::FormatCall(
             interner.intern("message"),
             vec![int(&interner, 1), int(&interner, 2)],
         ),
@@ -513,7 +513,7 @@ fn expression_item_lists_emit_between_only() {
 
     let discerne = HirExpression {
         id: radix_hir::HirId(13),
-        kind: HirExpressionKind::Discerne {
+        kind: HirExpressionKind::Match {
             scrutinees: vec![int(&interner, 1), int(&interner, 2), int(&interner, 3)],
             arms: Vec::new(),
             exhaustive: false,
@@ -653,9 +653,9 @@ fn match_separators_and_alternatives_use_the_output_locale() {
     let types = TypeTable::new();
     let expr = HirExpression {
         id: radix_hir::HirId(1),
-        kind: HirExpressionKind::Discerne {
+        kind: HirExpressionKind::Match {
             scrutinees: vec![int(&interner, 1), int(&interner, 2)],
-            arms: vec![radix_hir::HirCasuArm {
+            arms: vec![radix_hir::HirMatchArm {
                 patterns: vec![
                     radix_hir::HirPattern::Or(vec![
                         radix_hir::HirPattern::Wildcard,

@@ -99,7 +99,7 @@ fn source_root(
         HirExpressionKind::NonNull(inner, _)
         | HirExpressionKind::Deref(inner)
         | HirExpressionKind::Ref(_, inner)
-        | HirExpressionKind::Verte {
+        | HirExpressionKind::Ascribe {
             source: inner,
             entries: None,
             ..

@@ -24,24 +24,24 @@ fn collect_carried_innermost_loop_ids(expr: &HirExpression, levels: usize, out: 
     if levels == 1 {
         if matches!(
             expr.kind,
-            HirExpressionKind::Itera { .. }
-                | HirExpressionKind::IteraLockstep { .. }
-                | HirExpressionKind::IteraRange { .. }
-                | HirExpressionKind::IteraCampi { .. }
+            HirExpressionKind::For { .. }
+                | HirExpressionKind::ForLockstep { .. }
+                | HirExpressionKind::ForRange { .. }
+                | HirExpressionKind::ForFields { .. }
         ) {
             out.push(expr.id);
         }
         return;
     }
     match &expr.kind {
-        HirExpressionKind::Itera { body, .. }
-        | HirExpressionKind::IteraLockstep { body, .. }
-        | HirExpressionKind::IteraRange { body, .. } => {
+        HirExpressionKind::For { body, .. }
+        | HirExpressionKind::ForLockstep { body, .. }
+        | HirExpressionKind::ForRange { body, .. } => {
             if let Some(next) = last_expr_stmt(body) {
                 collect_carried_innermost_loop_ids(next, levels - 1, out);
             }
         }
-        HirExpressionKind::IteraCampi { authored_body, steps, .. } => {
+        HirExpressionKind::ForFields { authored_body, steps, .. } => {
             if steps.is_empty() {
                 if let Some(next) = last_expr_stmt(authored_body) {
                     collect_carried_innermost_loop_ids(next, levels - 1, out);

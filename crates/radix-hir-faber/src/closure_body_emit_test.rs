@@ -78,7 +78,7 @@ fn render_with_parameter_types(
             span: Span::new(0, 0),
         })
         .collect();
-    let closure = expr(HirExpressionKind::Clausura(
+    let closure = expr(HirExpressionKind::Closure(
         params,
         None,
         None,
@@ -132,11 +132,11 @@ fn parsed_body(code: &str, arity: usize) -> ClosureBody {
 #[test]
 fn fac_closure_blocks_keep_compact_form_and_marker() {
     for (kind, marker) in [
-        (HirBreakableKind::Fac, "∴ fac {"),
-        (HirBreakableKind::FacOmnia, "∴ fac omnia {"),
-        (HirBreakableKind::FacBatch, "∴ fac gregatim {"),
-        (HirBreakableKind::FacMachina, "∴ fac machina {"),
-        (HirBreakableKind::FacIdonea, "∴ fac idonea {"),
+        (HirBreakableKind::Do, "∴ fac {"),
+        (HirBreakableKind::DoAll, "∴ fac omnia {"),
+        (HirBreakableKind::DoBatch, "∴ fac gregatim {"),
+        (HirBreakableKind::DoDevice, "∴ fac machina {"),
+        (HirBreakableKind::DoEligible, "∴ fac idonea {"),
     ] {
         let code = render(0, block_body(Some(kind)));
         assert!(code.starts_with("() ") && code.contains(marker), "{code}");
@@ -144,10 +144,10 @@ fn fac_closure_blocks_keep_compact_form_and_marker() {
             panic!("expected explicit fac body: {code}");
         };
         let expected = match kind {
-            HirBreakableKind::FacOmnia => radix_syntax::DoModifier::All,
-            HirBreakableKind::FacBatch => radix_syntax::DoModifier::Batch,
-            HirBreakableKind::FacMachina => radix_syntax::DoModifier::Device,
-            HirBreakableKind::FacIdonea => radix_syntax::DoModifier::Eligible,
+            HirBreakableKind::DoAll => radix_syntax::DoModifier::All,
+            HirBreakableKind::DoBatch => radix_syntax::DoModifier::Batch,
+            HirBreakableKind::DoDevice => radix_syntax::DoModifier::Device,
+            HirBreakableKind::DoEligible => radix_syntax::DoModifier::Eligible,
             _ => radix_syntax::DoModifier::None,
         };
         assert_eq!(fac.modifier, expected, "{code}");

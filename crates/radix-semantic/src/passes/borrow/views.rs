@@ -112,7 +112,7 @@ impl BorrowChecker<'_> {
             {
                 self.is_tensor_view(left) || self.is_tensor_view(right)
             }
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 then_block,
                 else_block,
                 ..
@@ -136,8 +136,8 @@ impl BorrowChecker<'_> {
                     .is_some_and(|expr| self.is_tensor_view(expr))
                     || self.is_tensor_view(default)
             }
-            HirExpressionKind::Verte { source, .. }
-            | HirExpressionKind::Conversio { source, .. }
+            HirExpressionKind::Ascribe { source, .. }
+            | HirExpressionKind::Conversion { source, .. }
                 if self.has_tensor_value_type(expr) =>
             {
                 self.is_tensor_view(source)
@@ -162,7 +162,7 @@ impl BorrowChecker<'_> {
             HirExpressionKind::Struct(_, fields) => fields
                 .iter()
                 .any(|(_, value)| self.stores_tensor_view(value)),
-            HirExpressionKind::Verte {
+            HirExpressionKind::Ascribe {
                 entries: Some(entries),
                 ..
             } => entries.iter().any(|entry| {
@@ -206,7 +206,7 @@ impl BorrowChecker<'_> {
                 roots.extend(self.tensor_view_origins(right));
                 roots
             }
-            HirExpressionKind::Si {
+            HirExpressionKind::If {
                 then_block,
                 else_block,
                 ..
@@ -230,8 +230,8 @@ impl BorrowChecker<'_> {
                 roots.extend(self.tensor_view_origins(default));
                 roots
             }
-            HirExpressionKind::Verte { source, .. }
-            | HirExpressionKind::Conversio { source, .. } => self.tensor_view_origins(source),
+            HirExpressionKind::Ascribe { source, .. }
+            | HirExpressionKind::Conversion { source, .. } => self.tensor_view_origins(source),
             _ => FxHashSet::default(),
         }
     }

@@ -143,7 +143,7 @@ impl<'u> LiteralBuilder<'u> {
             }
             (Type::Primitive(Primitive::Bytes), Value::Octeti(bytes)) => {
                 let payload = self.unit.interner.intern(&octeti_literal_payload(bytes));
-                Ok(self.literal(HirLiteral::Octeti(payload), ty))
+                Ok(self.literal(HirLiteral::Bytes(payload), ty))
             }
             (Type::Option(_) | Type::Union(_), Value::Nil) => Ok(self.literal(HirLiteral::Nil, ty)),
             // Runtime option payloads are unwrapped values, not HIR wrapper constructors.
@@ -215,7 +215,7 @@ impl<'u> LiteralBuilder<'u> {
         let unit_ty = self.unit.types.intern(Type::Tuple(Vec::new()));
         let placeholder = self.node(HirExpressionKind::Tuple(Vec::new(), None), unit_ty);
         self.node(
-            HirExpressionKind::Verte { source: Box::new(placeholder), target: ty, entries: Some(entries) },
+            HirExpressionKind::Ascribe { source: Box::new(placeholder), target: ty, entries: Some(entries) },
             ty,
         )
     }

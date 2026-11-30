@@ -9,7 +9,7 @@
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
 use super::*;
-use radix_hir::HirIteraMode;
+use radix_hir::HirForMode;
 use radix_lexer::Span;
 
 use super::expr::ISSUE_CURSOR_ITERATION_REQUIRES_EX;
@@ -51,10 +51,10 @@ impl TypeChecker<'_> {
     pub(super) fn itera_element_type(
         &mut self,
         dispatch_ty: TypeId,
-        mode: HirIteraMode,
+        mode: HirForMode,
         span: Span,
     ) -> TypeId {
-        let ex = matches!(mode, HirIteraMode::Ex);
+        let ex = matches!(mode, HirForMode::From);
         match self.types.get(dispatch_ty).clone() {
             // Recovery: the source already carries a diagnostic.
             Type::Error => self.error_type,
@@ -117,7 +117,7 @@ impl TypeChecker<'_> {
             // or tuple-valued, and the keyed cases above must preserve those types.
             // Index iteration has a numeric binding type even for sources whose
             // index walk is not currently represented in MIR lowering.
-            ref kind if matches!(mode, HirIteraMode::De) && is_iterable_kind(kind) => {
+            ref kind if matches!(mode, HirForMode::Ref) && is_iterable_kind(kind) => {
                 self.number_type()
             }
             _ => {
