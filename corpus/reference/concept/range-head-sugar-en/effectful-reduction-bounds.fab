@@ -37,6 +37,9 @@ main {
         print k
         return k
     }
+    print reduce via sum exclusive lower_bound(), reduce via sum exclusive negative()
+    print reduce via sum from lower_bound() ‥ upper_bound() step stride(), reduce via sum exclusive lower_bound()
+    print reduce via sum exclusive 0, reduce via sum inclusive negative()
 }
 
 +++ text stdout
@@ -52,3 +55,13 @@ start
 1
 2
 3
+start
+negative
+3 0
+start
+end
+step
+start
+6 3
+negative
+0 0
