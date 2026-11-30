@@ -1455,6 +1455,30 @@ fn vector_methods_outside_norm_and_length_keep_their_refusal() {
 }
 
 #[test]
+fn tensor_materialize_copies_and_keeps_source_independent() {
+    let body = "main {
+    mut tf32[2] value ← empty
+    value.fill(2.0)
+    let tf32[2] copied ← value.materialize()
+    value.fill(7.0)
+    print copied.flatten()
+    print value.flatten()
+}";
+    assert_eq!(crate::test_support::run_c(body), "[2.0, 2.0]\n[7.0, 7.0]\n");
+}
+
+#[test]
+fn tensor_materialize_temporary_and_dropped_result() {
+    let body = "main {
+    mut tf32[2] value ← empty
+    value.fill(3.0)
+    value.materialize()
+    print value.materialize().materialize().flatten()
+}";
+    assert_eq!(crate::test_support::run_c(body), "[3.0, 3.0]\n");
+}
+
+#[test]
 fn whole_tensor_binderless_float_extrema() {
     let body = "fn peak_or<size N>(tensor<f32, [N]> xs) → f32 {\n    return reduce via max from xs coalesce (-7.0)\n}\nfn low_or<size N>(tensor<f32, [N]> xs) → f32 {\n    return reduce via min from xs coalesce 9.0\n}\nmain {\n    let tensor<f32, [3]> values ← [1.0, 4.0, -2.0] ↦ tensor<f32, [3]>\n    let tensor<f32, [0]> none ← empty\n    print peak_or(values)\n    print low_or(values)\n    print peak_or(none)\n    print low_or(none)\n}";
     assert_eq!(crate::test_support::run_c(body), "4.0\n-2.0\n-7.0\n9.0\n");

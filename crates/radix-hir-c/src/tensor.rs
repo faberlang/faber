@@ -4,8 +4,8 @@
 //! rank and shape queries, full-coordinate reads and writes, checked `accipe`/`ponde`,
 //! `reple`, flatten, iteration, float-family elementwise arithmetic and rank-two matmul,
 //! integer-element arithmetic under the store-time range rule, unary float math and integer
-//! absolute value, elementwise extrema, materialized rank-two transpose, and the
-//! whole-tensor reductions `summa` (exact float and checked integer), `mean`, and `norm`
+//! absolute value, elementwise extrema, materialized rank-two transpose and materialize, and
+//! the whole-tensor reductions `summa` (exact float and checked integer), `mean`, and `norm`
 //! use that carrier; extrema, `forma`, slices, axis reductions, and other tensor methods
 //! remain named refusals.
 
@@ -1083,7 +1083,8 @@ impl Emitter<'_> {
     /// Lower the catalogued count, shape, `accipe`, `ponde`, `reple`, flatten, and rank-two transpose methods.
     /// Elementwise float math and integer absolute value are supported; the whole-tensor
     /// reductions `summa`, `mean`, and `norm` lower through per-family helpers.
-    /// Extrema and other unsupported methods retain refusals.
+    /// Materialize copies the dense carrier into independent storage. Extrema and other
+    /// unsupported methods retain refusals.
     pub(crate) fn tensor_method(
         &mut self,
         receiver: &HirExpression,
@@ -1198,6 +1199,36 @@ impl Emitter<'_> {
                     );
                     Ok(Operand::new(text, Value::Tensor(elem)).with_effect(effect))
                 }
+            }
+            IntrinsicMirKind::Collection(MirCollectionOp::TensorMaterialize) if args.is_empty() => {
+                let marker = elem.marker();
+                let source = format!("faber_t{}", self.temps);
+                self.temps += 1;
+                let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
+                self.support.need(Helper::Trap);
+                if result_dropped {
+                    return Ok(Operand::new(
+                        format!(
+                            "(__extension__ ({{ faber_tensor_{marker} {source} = ({}); \
+                             if ({source}.storage == NULL) faber_trap(\"tensor materialize missing storage\"); \
+                             if ({release}u) {{ faber_tensor_{marker}_release(&{source}); }} (void)0; }}))",
+                            tensor.text
+                        ),
+                        Value::Void,
+                    ).with_effect(tensor.effect));
+                }
+                let out = format!("faber_t{}", self.temps);
+                self.temps += 1;
+                let text = format!(
+                    "(__extension__ ({{ faber_tensor_{marker} {source} = ({}); \
+                     if ({source}.storage == NULL) faber_trap(\"tensor materialize missing storage\"); \
+                     faber_tensor_{marker} {out} = faber_tensor_{marker}_from(\
+                     (int64_t){source}.storage->data_length, {source}.storage->data, \
+                     (int64_t){source}.storage->rank, {source}.storage->shape); \
+                     if ({release}u) {{ faber_tensor_{marker}_release(&{source}); }} {out}; }}))",
+                    tensor.text
+                );
+                Ok(Operand::new(text, Value::Tensor(elem)).with_effect(tensor.effect))
             }
             IntrinsicMirKind::Collection(MirCollectionOp::TensorTranspose) if args.is_empty() => {
                 self.support.need(Helper::TensorTranspose(elem.family()));
@@ -2857,7 +2888,9 @@ pub(crate) fn is_fresh_tensor(
                     if matches!(
                         entry.mir_kind,
                         IntrinsicMirKind::Collection(
-                            MirCollectionOp::TensorTranspose | MirCollectionOp::TensorMath(_)
+                            MirCollectionOp::TensorTranspose
+                                | MirCollectionOp::TensorMaterialize
+                                | MirCollectionOp::TensorMath(_)
                         )
                     ) {
                         return true;
