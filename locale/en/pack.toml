@@ -4410,6 +4410,10 @@ help = "write `x.softmax<{via} causal>()`"
 message = "sort direction policy must be `asc` or `desc`"
 help = "use `<via asc>` or `<via desc>`"
 
+[diagnostics.SEM011.issues.scatter_policy_invalid]
+message = "scatter policy must be `sum`, `product`, `max`, or `min`"
+help = "omit the policy for overwrite, or use `<via sum>`, `<via product>`, `<via max>`, or `<via min>`"
+
 [diagnostics.SEM011.issues.rope_policy_invalid]
 message = "rope layout policy must be `{interleaved}` or `{half}`"
 help = "write `x.rope<{magnitudo} dim, {via} {interleaved}>` or `x.rope<{magnitudo} dim, {via} {half}>`"

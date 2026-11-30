@@ -3950,6 +3950,10 @@ help = "write `x.softmax<{via} causal>()`"
 message = "consilium ordinis sit `ascendens` aut `descendens`"
 help = "scribe `<via ascendens>` aut `<via descendens>`"
 
+[diagnostics.SEM011.issues.scatter_policy_invalid]
+message = "consilium scatter sit `sum`, `product`, `max`, aut `min`"
+help = "consilium omitte ad superscribendum, aut utere `<via sum>`, `<via product>`, `<via max>`, aut `<via min>`"
+
 [diagnostics.SEM011.issues.rope_policy_invalid]
 message = "rope layout policy must be `{interleaved}` or `{half}`"
 help = "write `x.rope<{magnitudo} dim, {via} {interleaved}>` or `x.rope<{magnitudo} dim, {via} {half}>`"

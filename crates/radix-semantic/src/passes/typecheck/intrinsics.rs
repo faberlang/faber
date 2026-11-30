@@ -492,6 +492,7 @@ pub(super) fn is_float_same_as_receiver_method(
 fn tensor_policy_invalid_issue(method: &str) -> &'static str {
     match method {
         "rope" => "rope_policy_invalid",
+        "scatter" => "scatter_policy_invalid",
         "attention" => "attention_policy_unknown",
         _ => "softmax_policy_invalid",
     }

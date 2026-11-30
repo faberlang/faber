@@ -15,6 +15,11 @@ fn staged_attention_policy_has_its_own_issue_without_source_admission() {
     }
     assert_eq!(tensor_policy_invalid_issue("rope"), "rope_policy_invalid");
     assert_eq!(
+        tensor_policy_invalid_issue("scatter"),
+        "scatter_policy_invalid"
+    );
+    assert!(lookup_method(IntrinsicReceiver::Tensor, "scatter", 3).is_none());
+    assert_eq!(
         tensor_policy_invalid_issue("softmax"),
         "softmax_policy_invalid"
     );
