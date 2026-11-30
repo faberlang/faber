@@ -118,6 +118,7 @@ mod optional;
 mod params;
 mod path;
 mod resource_scope;
+mod state;
 mod zero_value;
 
 use context::{LoweringContextMaps, function_param_map, struct_field_map};
@@ -133,6 +134,10 @@ pub use package_instantiate::{
 };
 use runtime::SyntheticHelperKey;
 use runtime_size_carrier::ensure_runtime_scalar_parameter_indices;
+use state::{
+    CallableSignatureFacts, ClosureLoweringState, ControlScopeState, DeviceBodyState, FunctionStorage,
+    LoweringAuxState, PatternBindingMode, ReturnTarget, SyntheticBodyOutput,
+};
 /// Portable tensor-policy carriers defined in `tensor_edge`, re-exported for package linking.
 // Keep these public paths stable; sibling modules also use the private converter imports below.
 pub use tensor_edge::{
@@ -1702,6 +1707,37 @@ struct DiagnosticSymbols {
     rounding_hints: [Symbol; 4],
 }
 
+impl DiagnosticSymbols {
+    /// Placeholder sentinel symbols (`Symbol(0)`) for detached `FunctionBuilderContext::empty`.
+    const fn empty() -> Self {
+        Self {
+            format_templates: [Symbol(0); 3],
+            separator: Symbol(0),
+            nihil: Symbol(0),
+            lockstep_length_mismatch: Symbol(0),
+            ordo_no_member: Symbol(0),
+            potentia_negative_exponent: Symbol(0),
+            numerus_division_failed: Symbol(0),
+            modulus_division_failed: Symbol(0),
+            numerus_overflow: Symbol(0),
+            negative_shift_count: Symbol(0),
+            range_step_not_positive: Symbol(0),
+            map_changed_size: Symbol(0),
+            ponde_invalid_index: Symbol(0),
+            accipe_invalid_index: Symbol(0),
+            at_out_of_range: Symbol(0),
+            slice_out_of_range: Symbol(0),
+            take_out_of_range: Symbol(0),
+            take_last_out_of_range: Symbol(0),
+            drop_out_of_range: Symbol(0),
+            ranged_push_past_maximum: Symbol(0),
+            ranged_remove_below_minimum: Symbol(0),
+            bounded_push_past_capacity: Symbol(0),
+            rounding_hints: [Symbol(0); 4],
+        }
+    }
+}
+
 /// Whole-module coordinator; owns emitted functions/errors while borrowing lowering-owned arenas.
 struct MirLowerer<'a> {
     unit: AnalyzedModuleApplicationView<'a>,
@@ -1849,9 +1885,9 @@ impl CallableLoweringTarget<'_> {
 /// Constructed internally by `MirLowerer`, not an independently validated semantic snapshot.
 pub struct BodyLoweringContext<'maps, 'unit> {
     context_maps: &'maps LoweringContextMaps<'unit>,
-    struct_fields: Arc<FxHashMap<DefId, Vec<&'unit HirField>>>,
-    struct_field_types: Arc<FxHashMap<DefId, FxHashMap<radix_lexer::Symbol, MirType>>>,
-    function_params: Arc<FxHashMap<DefId, Vec<context::CallableParamMeta<'unit>>>>,
+    body_tables: Arc<BodyDeclarationTables<'unit>>,
+    shapes: Arc<ShapeLoweringFacts>,
+    tensor_edge_policies: Arc<radix_hir::TensorEdgePolicyTable>,
     empty_textus: Symbol,
     diagnostics: DiagnosticSymbols,
 }
@@ -1861,16 +1897,24 @@ impl<'a> MirLowerer<'a> {
     /// then resolve concrete callback placeholders once source function IDs exist.
     fn lower(&mut self) {
         let context_maps = LoweringContextMaps::collect(self.unit);
-        let struct_fields = Arc::new(struct_field_map(self.unit));
-        let struct_field_types = Arc::new(context_maps.validation.struct_fields.clone());
-        self.struct_field_types = Some(Arc::clone(&struct_field_types));
+        let struct_fields = struct_field_map(self.unit);
+        let struct_field_types = context_maps.validation.struct_fields.clone();
+        self.struct_field_types = Some(Arc::new(struct_field_types.clone()));
         self.struct_type_params = context_maps.validation.struct_type_params.clone();
-        let function_params = Arc::new(function_param_map(self.unit));
-        let body_ctx = BodyLoweringContext {
-            context_maps: &context_maps,
-            struct_fields,
+        let function_params = function_param_map(self.unit);
+        let body_tables = Arc::new(BodyDeclarationTables {
+            structs: struct_fields,
             struct_field_types,
             function_params,
+            imported_function_params: Arc::clone(&self.options.imported_function_params),
+        });
+        let shapes = Arc::new(ShapeLoweringFacts::from_obligations(self.unit.shape_obligations));
+        let tensor_edge_policies = Arc::new(self.unit.tensor_edge_policies.clone());
+        let body_ctx = BodyLoweringContext {
+            context_maps: &context_maps,
+            body_tables,
+            shapes,
+            tensor_edge_policies,
             empty_textus: self.empty_textus,
             diagnostics: self.diagnostics,
         };
@@ -2363,11 +2407,13 @@ impl<'a> MirLowerer<'a> {
         let prelaunch_error_ty = plan.has_throw.then_some(error_ty).flatten();
         let context = self.builder_context(body_ctx);
         let function_shape_relations = context
-            .shape_functions
+            .shapes
+            .functions
             .get(&def_id)
             .cloned()
             .unwrap_or_default();
         let function_size_bindings = context
+            .shapes
             .function_size_bindings
             .get(&def_id)
             .cloned()
@@ -2377,21 +2423,22 @@ impl<'a> MirLowerer<'a> {
         let vacuum = self.types.primitive(Primitive::Vacuum);
         let mut builder =
             FunctionBuilder::for_function(self.types, prelaunch_error_ty, context, prelaunch_id, None, None);
-        builder.declared_return = Some(MirType::semantic(vacuum));
-        builder.function_shape_relations = function_shape_relations;
-        builder.formal_parameter_offset = formal_parameter_offset;
-        builder.size_params = size_param_names(&callable.type_params);
-        builder.numeric_params = numeric_param_names(&callable.type_params);
+        builder.signature.declared_return = Some(MirType::semantic(vacuum));
+        builder.signature.function_shape_relations = function_shape_relations;
+        builder.signature.formal_parameter_offset = formal_parameter_offset;
+        builder.signature.size_params = size_param_names(&callable.type_params);
+        builder.signature.numeric_params = numeric_param_names(&callable.type_params);
         for binding in function_size_bindings {
             if let Some(parameter) = callable.type_params.get(binding.parameter as usize)
                 && !parameter.is_typus()
             {
                 builder
+                    .signature
                     .size_param_sources
                     .insert(parameter.def_id, binding.witness);
             }
         }
-        builder.bound_methods = self.bound_method_targets(&callable.type_params);
+        builder.signature.bound_methods = self.bound_method_targets(&callable.type_params);
         let prelaunch_mode = |mode: HirParamMode| match mode {
             HirParamMode::In => HirParamMode::De,
             other => other,
@@ -2411,7 +2458,7 @@ impl<'a> MirLowerer<'a> {
         }
         let prelaunch_block =
             HirBlock { statements: plan.statements, expr: None, span: plan.span, breakable: None, end: None };
-        builder.shared_bindings = radix_hir::capture::CaptureFacts::for_block(&prelaunch_block).shared;
+        builder.closures.shared_bindings = radix_hir::capture::CaptureFacts::for_block(&prelaunch_block).shared;
         let entry = builder.fresh_block(prelaunch_block.span);
         builder.switch_to(entry);
         builder.emit_copy_param_entries();
@@ -2431,8 +2478,8 @@ impl<'a> MirLowerer<'a> {
                 id: prelaunch_id,
                 source: None,
                 name: None,
-                params: builder.params,
-                locals: builder.locals,
+                params: builder.storage.params,
+                locals: builder.storage.locals,
                 temps: builder.temps,
                 blocks,
                 return_ty: MirType::semantic(vacuum),
@@ -2447,32 +2494,28 @@ impl<'a> MirLowerer<'a> {
         prelaunch_id
     }
 
-    /// Clone shared maps into a body context, then install this analysis's shape, policy, and route
-    /// facts.
+    /// Assemble a body context by cloning shared module-level `Arc` handles and options.
     fn builder_context(&self, body_ctx: &BodyLoweringContext<'_, 'a>) -> FunctionBuilderContext<'a> {
-        let mut context = body_ctx.context_maps.builder_context(
+        let cli = CliLoweringContext {
+            parsed_record_fields_by_type: Arc::clone(&self.options.cli_parsed_record_fields_by_type),
+            record_fields_by_type: Arc::clone(&self.options.cli_record_fields_by_type),
+            adapter_mode: CliAdapterMode::from_active(self.options.cli_adapter_active),
+        };
+        let tensor_edges = TensorEdgeLoweringContext {
+            policies: Arc::clone(&body_ctx.tensor_edge_policies),
+            pending_limes: Arc::clone(&self.pending_tensor_limes),
+        };
+        body_ctx.context_maps.builder_context(
             self.interner,
             body_ctx.empty_textus,
             body_ctx.diagnostics,
-            Arc::clone(&body_ctx.struct_fields),
-            Arc::clone(&body_ctx.struct_field_types),
-            Arc::clone(&body_ctx.function_params),
-            Arc::clone(&self.options.imported_function_params),
-            Arc::clone(&self.options.cli_parsed_record_fields_by_type),
-            Arc::clone(&self.options.cli_record_fields_by_type),
-            self.options.cli_adapter_active,
-        );
-        context.shape_calls = Arc::new(self.unit.shape_obligations.calls.clone());
-        context.shape_functions = Arc::new(self.unit.shape_obligations.functions.clone());
-        context.call_size_bindings = Arc::new(self.unit.shape_obligations.call_size_bindings.clone());
-        context.shape_stores = Arc::new(self.unit.shape_obligations.stores.clone());
-        context.proven_indexes = Arc::new(self.unit.shape_obligations.proven_indexes.clone());
-        context.function_size_bindings = Arc::new(self.unit.shape_obligations.function_size_bindings.clone());
-        context.tensor_edge_policies = Arc::new(self.unit.tensor_edge_policies.clone());
-        context.pending_tensor_limes = Arc::clone(&self.pending_tensor_limes);
-        context.kernel_lowering = self.options.kernel_lowering;
-        context.range_guard_i64_edges = self.options.range_guard_i64_edges == RangeGuardI64Edges::Guard;
-        context
+            Arc::clone(&body_ctx.body_tables),
+            Arc::clone(&body_ctx.shapes),
+            tensor_edges,
+            cli,
+            self.options.kernel_lowering,
+            self.options.range_guard_i64_edges,
+        )
     }
 
     /// Bind parameters before visiting the body: methods prepend a receiver; functions may add CLI
@@ -2485,11 +2528,13 @@ impl<'a> MirLowerer<'a> {
     ) -> CallableLoweringParts {
         let context = self.builder_context(body_ctx);
         let function_shape_relations = context
-            .shape_functions
+            .shapes
+            .functions
             .get(&config.def_id)
             .cloned()
             .unwrap_or_default();
         let function_size_bindings = context
+            .shapes
             .function_size_bindings
             .get(&config.def_id)
             .cloned()
@@ -2506,24 +2551,26 @@ impl<'a> MirLowerer<'a> {
             config.device_role,
             shader_stage,
         );
-        builder.air_coordinates = self.unit.radix_lanes.lane_for(config.def_id) == Some(radix_semantic::RadixLane::Air);
-        builder.declared_return = Some(MirType::semantic(config.declared_return_ty));
-        builder.kernel_slice_aliases_admitted = config.kernel_slice_aliases_admitted;
-        builder.function_shape_relations = function_shape_relations;
-        builder.formal_parameter_offset = formal_parameter_offset;
-        builder.size_params = size_param_names(&callable.type_params);
-        builder.numeric_params = numeric_param_names(&callable.type_params);
+        builder.device.air_coordinates =
+            self.unit.radix_lanes.lane_for(config.def_id) == Some(radix_semantic::RadixLane::Air);
+        builder.signature.declared_return = Some(MirType::semantic(config.declared_return_ty));
+        builder.device.kernel_slice_aliases_admitted = config.kernel_slice_aliases_admitted;
+        builder.signature.function_shape_relations = function_shape_relations;
+        builder.signature.formal_parameter_offset = formal_parameter_offset;
+        builder.signature.size_params = size_param_names(&callable.type_params);
+        builder.signature.numeric_params = numeric_param_names(&callable.type_params);
         let size_type_params = &callable.type_params;
         for binding in function_size_bindings {
             if let Some(parameter) = size_type_params.get(binding.parameter as usize)
                 && !parameter.is_typus()
             {
                 builder
+                    .signature
                     .size_param_sources
                     .insert(parameter.def_id, binding.witness);
             }
         }
-        builder.bound_methods = self.bound_method_targets(&callable.type_params);
+        builder.signature.bound_methods = self.bound_method_targets(&callable.type_params);
         let mut lane_form_failed = false;
         let (body, cli_args) = match &config.target {
             CallableLoweringTarget::Function(function) => {
@@ -2571,12 +2618,15 @@ impl<'a> MirLowerer<'a> {
         let synthetics = builder.take_synthetic_functions();
         let closure_environments = builder.take_closure_environments();
         let device_function_metadata = builder.take_device_function_metadata();
-        let lane_domain_local = builder.lane_region.and_then(|region| region.source_local);
-        let lane_domain_field = builder.lane_region.and_then(|region| region.source_field);
-        let returned_grid_reduction = builder.lane_region.is_some() && builder.returned_grid_reduction;
+        let lane_domain_local = builder.device.lane.and_then(|region| region.source_local);
+        let lane_domain_field = builder.device.lane.and_then(|region| region.source_field);
+        let returned_grid_reduction = builder
+            .device
+            .lane
+            .is_some_and(|region| region.returned_grid_reduction);
         CallableLoweringParts {
-            params: builder.params,
-            locals: builder.locals,
+            params: builder.storage.params,
+            locals: builder.storage.locals,
             temps: builder.temps,
             blocks,
             errors: builder.errors,
@@ -2612,7 +2662,7 @@ impl<'a> MirLowerer<'a> {
         let parent_function_id = MirFunctionId(self.functions.len() as u32);
         let (locals, temps, blocks, errors, synthetics, closure_environments, device_function_metadata) = {
             let mut builder = FunctionBuilder::for_function(self.types, None, context, parent_function_id, None, None);
-            builder.shared_bindings = radix_hir::capture::CaptureFacts::for_block(entry).shared;
+            builder.closures.shared_bindings = radix_hir::capture::CaptureFacts::for_block(entry).shared;
             let entry_block = builder.fresh_block(entry.span);
             builder.switch_to(entry_block);
             let mut consts_lowered = true;
@@ -2652,7 +2702,7 @@ impl<'a> MirLowerer<'a> {
             let closure_environments = builder.take_closure_environments();
             let device_function_metadata = builder.take_device_function_metadata();
             (
-                builder.locals,
+                builder.storage.locals,
                 builder.temps,
                 blocks,
                 builder.errors,
@@ -3036,137 +3086,148 @@ struct CallableParamLowerMeta<'a> {
     default: Option<&'a HirExpression>,
 }
 
-/// Semantic maps and runtime symbols read by a function builder.
-///
-/// Production context comes from `LoweringContextMaps` for the same analyzed module. Arc-backed
-/// maps avoid repeating collection per body; source references retain the input lifetime. Nested
-/// builders also share the mutex-protected pending tensor-policy callback queue.
-pub struct FunctionBuilderContext<'a> {
-    interner: Option<&'a Interner>,
-    empty_textus: Symbol,
-    diagnostic_format_templates: [Symbol; 3],
-    diagnostic_separator: Symbol,
-    diagnostic_nihil: Symbol,
-    /// Lockstep `itera ex` runtime admission message: the fail-closed equal-length guard's panic
-    /// text.
-    diagnostic_lockstep_length_mismatch: Symbol,
-    /// Failed `numerus ↦ Ordo` payload text.
-    diagnostic_ordo_no_member: Symbol,
-    diagnostic_potentia_negative_exponent: Symbol,
-    diagnostic_numerus_division_failed: Symbol,
-    diagnostic_modulus_division_failed: Symbol,
-    diagnostic_numerus_overflow: Symbol,
-    diagnostic_negative_shift_count: Symbol,
-    diagnostic_range_step_not_positive: Symbol,
-    diagnostic_map_changed_size: Symbol,
-    diagnostic_ponde_invalid_index: Symbol,
-    diagnostic_accipe_invalid_index: Symbol,
-    diagnostic_at_out_of_range: Symbol,
-    /// The list `slice` fault payload template.
-    diagnostic_slice_out_of_range: Symbol,
-    /// The list `take` fault payload template.
-    diagnostic_take_out_of_range: Symbol,
-    /// The list `take_last` fault payload template.
-    diagnostic_take_last_out_of_range: Symbol,
-    /// The list `drop` fault payload template.
-    diagnostic_drop_out_of_range: Symbol,
-    diagnostic_ranged_push_past_maximum: Symbol,
-    diagnostic_ranged_remove_below_minimum: Symbol,
-    diagnostic_bounded_push_past_capacity: Symbol,
-    diagnostic_rounding_hints: [Symbol; 4],
-    /// A `⇥` kernel exists in the unit: handled blocks emit the device fault-delivery markers.
-    fault_delivery: bool,
-    function_errors: Arc<FxHashMap<DefId, MirType>>,
-    literal_return_functions: Arc<FxHashSet<DefId>>,
-    function_async: Arc<FxHashMap<DefId, bool>>,
-    function_generator: Arc<FxHashMap<DefId, bool>>,
-    function_access_params: Arc<FxHashMap<DefId, Vec<Option<TypeId>>>>,
-    function_params: Arc<FxHashMap<DefId, Vec<context::CallableParamMeta<'a>>>>,
-    imported_function_params: Arc<FxHashMap<DefId, Vec<ImportedCallableParam>>>,
-    tensor_edge_policies: Arc<radix_hir::TensorEdgePolicyTable>,
-    pending_tensor_limes: Arc<Mutex<Vec<PendingTensorLimes>>>,
-    shape_calls: Arc<FxHashMap<radix_hir::HirId, Vec<ShapeRelation>>>,
-    shape_functions: Arc<FxHashMap<DefId, Vec<ShapeRelation>>>,
-    call_size_bindings: Arc<FxHashMap<radix_hir::HirId, Vec<RuntimeSizeBinding>>>,
-    shape_stores: Arc<FxHashMap<radix_hir::HirId, Vec<ShapeRelation>>>,
-    /// Index accesses the checker proved in range: lowered as [`MirProjection::ProvenIndex`].
-    /// Absent means checked.
-    proven_indexes: Arc<FxHashSet<radix_hir::HirId>>,
-    function_size_bindings: Arc<FxHashMap<DefId, Vec<RuntimeSizeBinding>>>,
-    structs: Arc<FxHashMap<DefId, Vec<&'a HirField>>>,
-    /// Producer-side defaults for imported class fields.
-    imported_struct_defaults: Arc<FxHashMap<DefId, Vec<(Symbol, HirExpression)>>>,
+/// Per-module declaration tables shared by every body context through one `Arc`.
+#[derive(Clone, Default)]
+pub(in crate::lower) struct BodyDeclarationTables<'a> {
+    pub(in crate::lower) structs: FxHashMap<DefId, Vec<&'a HirField>>,
     /// Field-name → `MirType` metadata for EVERY struct the analysis knows (local + imported
     /// file-interface structs). Local structs are also in `structs`; imported structs exist
     /// only here. Aggregate materialization falls back to this map for zero-init of imported
     /// struct-typed values.
-    struct_field_types: Arc<FxHashMap<DefId, FxHashMap<radix_lexer::Symbol, MirType>>>,
-    variant_parents: Arc<FxHashMap<DefId, DefId>>,
-    /// Enum declaration → ordered variant defs (local + imported file-interface enums). The
-    /// no-initializer `varia` zero-init picks the first variant.
-    enum_variants: Arc<FxHashMap<DefId, Vec<DefId>>>,
-    /// Generic parameter names by struct definition, used to instantiate fields during resource
-    /// ownership classification.
-    struct_type_params: Arc<FxHashMap<DefId, Vec<Symbol>>>,
-    /// (enum declaration, variant name) → variant def for compiler-synthesized arms that resolve
-    /// a variant by name (the `capta` boundary's `returned`/`thrown` wraps).
-    enum_variant_by_name: Arc<FxHashMap<(DefId, Symbol), DefId>>,
-    enum_type_params: Arc<FxHashMap<DefId, Vec<Symbol>>>,
-    /// Variant definition to payload names in declaration order; an empty list denotes a unit
-    /// variant. A missing key is missing metadata, not a unit variant; `variant_payload` diagnoses
-    /// that omission.
-    pub variant_fields: Arc<FxHashMap<DefId, Vec<radix_lexer::Symbol>>>,
-    variant_field_tys: Arc<FxHashMap<DefId, FxHashMap<radix_lexer::Symbol, MirType>>>,
-    /// Registry conversion rows keyed by ordered pair `(source → destination)`: the coherence
-    /// registry's user rows. The failable-call recovery path uses these to re-select the registered
-    /// function when a package rewrite dropped the call-site conversion.
-    conversion_rows: Arc<FxHashMap<ConversionPair, DefId>>,
-    sermo_def: Option<DefId>,
-    meus_def: Option<DefId>,
-    tuus_def: Option<DefId>,
-    scrinium_def: Option<DefId>,
-    top_level_consts: Arc<FxHashMap<DefId, &'a HirConst>>,
-    /// Static (`generis`) genus fields by `(struct, field)`: a read through the type name inlines
-    /// the field's initializer.
-    static_fields: Arc<FxHashMap<(DefId, Symbol), &'a HirField>>,
-    /// Static (`generis`) fields of imported genus exports by `(struct, field)`: the interface's
-    /// folded initializer, inlined by a `module.Tab.Z` read.
-    imported_static_fields: Arc<FxHashMap<(DefId, Symbol), HirExpression>>,
-    imported_constants: Arc<FxHashMap<(DefId, Symbol), InterfaceConstValue>>,
-    imported_constant_bindings: Arc<FxHashMap<DefId, InterfaceConstValue>>,
-    provider_imports: Arc<FxHashMap<DefId, ProviderImport>>,
-    imported_type_members: Arc<FxHashMap<(DefId, Symbol), MirType>>,
-    method_targets: Arc<FxHashMap<(DefId, Symbol), MethodTarget>>,
-    creo_hooks: Arc<FxHashMap<DefId, DefId>>,
-    interface_implementors: Arc<FxHashMap<DefId, Vec<(DefId, TypeId)>>>,
-    imported_method_providers: Arc<FxHashMap<(DefId, Symbol), ImportedMethodProvider>>,
-    gpu_builtins: Arc<FxHashMap<DefId, MirKernelBuiltin>>,
-    cli_parsed_record_fields_by_type: Arc<FxHashMap<TypeId, Vec<MirRuntimeRecordField>>>,
+    pub(in crate::lower) struct_field_types: FxHashMap<DefId, FxHashMap<radix_lexer::Symbol, MirType>>,
+    pub(in crate::lower) function_params: FxHashMap<DefId, Vec<context::CallableParamMeta<'a>>>,
+    pub(in crate::lower) imported_function_params: Arc<FxHashMap<DefId, Vec<ImportedCallableParam>>>,
+}
+
+/// Pre-analyzed shape obligations and proven-index facts shared across all bodies in a module.
+#[derive(Clone, Default)]
+pub(in crate::lower) struct ShapeLoweringFacts {
+    pub(in crate::lower) calls: FxHashMap<radix_hir::HirId, Vec<ShapeRelation>>,
+    pub(in crate::lower) functions: FxHashMap<DefId, Vec<ShapeRelation>>,
+    pub(in crate::lower) call_size_bindings: FxHashMap<radix_hir::HirId, Vec<RuntimeSizeBinding>>,
+    pub(in crate::lower) stores: FxHashMap<radix_hir::HirId, Vec<ShapeRelation>>,
+    /// Index accesses the checker proved in range: lowered as [`MirProjection::ProvenIndex`].
+    /// Absent means checked.
+    pub(in crate::lower) proven_indexes: FxHashSet<radix_hir::HirId>,
+    pub(in crate::lower) function_size_bindings: FxHashMap<DefId, Vec<RuntimeSizeBinding>>,
+}
+
+impl ShapeLoweringFacts {
+    fn from_obligations(obligations: &radix_semantic::ShapeObligationTable) -> Self {
+        Self {
+            calls: obligations.calls.clone(),
+            functions: obligations.functions.clone(),
+            call_size_bindings: obligations.call_size_bindings.clone(),
+            stores: obligations.stores.clone(),
+            proven_indexes: obligations.proven_indexes.clone(),
+            function_size_bindings: obligations.function_size_bindings.clone(),
+        }
+    }
+}
+
+/// Tensor-edge policy lookup and shared pending callback queue for custom `limes` handlers.
+#[derive(Clone)]
+pub(in crate::lower) struct TensorEdgeLoweringContext {
+    pub(in crate::lower) policies: Arc<radix_hir::TensorEdgePolicyTable>,
+    pub(in crate::lower) pending_limes: Arc<Mutex<Vec<PendingTensorLimes>>>,
+}
+
+impl Default for TensorEdgeLoweringContext {
+    fn default() -> Self {
+        Self {
+            policies: Arc::new(radix_hir::TensorEdgePolicyTable::default()),
+            pending_limes: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+}
+
+/// Whether CLI record construction reads temps filled by an active caller adapter or uses
+/// descriptor defaults.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::lower) enum CliAdapterMode {
+    #[default]
+    Inactive,
+    Active,
+}
+
+impl CliAdapterMode {
+    const fn from_active(active: bool) -> Self {
+        if active { Self::Active } else { Self::Inactive }
+    }
+
+    pub(in crate::lower) const fn is_active(self) -> bool {
+        matches!(self, Self::Active)
+    }
+}
+
+/// Descriptor-derived and runtime-parsed CLI record metadata for `argumenta` lowering.
+#[derive(Clone, Default)]
+pub(in crate::lower) struct CliLoweringContext {
+    pub(in crate::lower) parsed_record_fields_by_type: Arc<FxHashMap<TypeId, Vec<MirRuntimeRecordField>>>,
     /// Descriptor-derived CLI record fields keyed by `argumenta` record type; the shared
     /// default-path fallback when the caller supplied no parsed runtime fields for a CLI record
     /// local.
-    cli_record_fields_by_type: Arc<FxHashMap<TypeId, Vec<MirRuntimeRecordField>>>,
-    /// Build CLI records from temps filled by the caller's adapter before record construction;
-    /// compile-time field values are only shape placeholders.
-    cli_adapter_active: bool,
+    pub(in crate::lower) record_fields_by_type: Arc<FxHashMap<TypeId, Vec<MirRuntimeRecordField>>>,
+    pub(in crate::lower) adapter_mode: CliAdapterMode,
+}
+
+/// Semantic maps and runtime symbols read by a function builder.
+///
+/// Production context comes from `LoweringContextMaps` for the same analyzed module. Arc-backed
+/// sub-tables avoid repeating collection per body; source references retain the input lifetime.
+/// Nested builders also share the mutex-protected pending tensor-policy callback queue.
+#[derive(Clone)]
+pub struct FunctionBuilderContext<'a> {
+    interner: Option<&'a Interner>,
+    empty_textus: Symbol,
+    diagnostics: DiagnosticSymbols,
+    frozen: Arc<context::FrozenDeclarationMaps<'a>>,
+    /// Variant definition to payload names in declaration order; an empty list denotes a unit
+    /// variant. A missing key is missing metadata, not a unit variant; `variant_payload` diagnoses
+    /// that omission. Kept directly on the context to preserve its public test seam.
+    pub variant_fields: Arc<FxHashMap<DefId, Vec<radix_lexer::Symbol>>>,
+    body_tables: Arc<BodyDeclarationTables<'a>>,
+    shapes: Arc<ShapeLoweringFacts>,
+    tensor_edges: TensorEdgeLoweringContext,
+    cli: CliLoweringContext,
     /// How kernels lower for this lowering call (see [`KernelLowering`]).
     kernel_lowering: KernelLowering,
     /// Whether the range-walk increment guard may materialize the default
     /// `numerus` carrier's `i64` edge constants (see
     /// [`MirLoweringOptions::range_guard_i64_edges`]).
-    range_guard_i64_edges: bool,
+    range_guard_i64_edges: RangeGuardI64Edges,
 }
 
 impl<'a> FunctionBuilderContext<'a> {
     /// Snapshot optional/default triples before call lowering mutably borrows the builder to
     /// evaluate defaults; borrowed source expressions remain valid for the analysis lifetime.
     fn callable_param_lower_meta(&self, callee: DefId) -> Option<Vec<CallableParamLowerMeta<'a>>> {
-        self.function_params.get(&callee).map(|params| {
+        self.body_tables.function_params.get(&callee).map(|params| {
             params
                 .iter()
                 .map(|param| CallableParamLowerMeta { ty: param.ty, optional: param.optional, default: param.default })
                 .collect()
         })
+    }
+
+    /// Whether the range-walk increment guard materializes default `i64` edge constants.
+    fn uses_range_guard_i64_edges(&self) -> bool {
+        self.range_guard_i64_edges == RangeGuardI64Edges::Guard
+    }
+
+    #[cfg(test)]
+    fn frozen_mut(&mut self) -> &mut context::FrozenDeclarationMaps<'a> {
+        Arc::make_mut(&mut self.frozen)
+    }
+
+    #[cfg(test)]
+    fn body_tables_mut(&mut self) -> &mut BodyDeclarationTables<'a> {
+        Arc::make_mut(&mut self.body_tables)
+    }
+
+    #[cfg(test)]
+    fn shapes_mut(&mut self) -> &mut ShapeLoweringFacts {
+        Arc::make_mut(&mut self.shapes)
     }
 
     /// Construct metadata-free context for isolated builder use.
@@ -3179,77 +3240,15 @@ impl<'a> FunctionBuilderContext<'a> {
         Self {
             interner: None,
             empty_textus: Symbol(0),
-            diagnostic_format_templates: [Symbol(0); 3],
-            diagnostic_separator: Symbol(0),
-            diagnostic_nihil: Symbol(0),
-            diagnostic_lockstep_length_mismatch: Symbol(0),
-            diagnostic_ordo_no_member: Symbol(0),
-            diagnostic_potentia_negative_exponent: Symbol(0),
-            diagnostic_numerus_division_failed: Symbol(0),
-            diagnostic_modulus_division_failed: Symbol(0),
-            diagnostic_numerus_overflow: Symbol(0),
-            diagnostic_negative_shift_count: Symbol(0),
-            diagnostic_range_step_not_positive: Symbol(0),
-            diagnostic_map_changed_size: Symbol(0),
-            diagnostic_ponde_invalid_index: Symbol(0),
-            diagnostic_accipe_invalid_index: Symbol(0),
-            diagnostic_at_out_of_range: Symbol(0),
-            diagnostic_slice_out_of_range: Symbol(0),
-            diagnostic_take_out_of_range: Symbol(0),
-            diagnostic_take_last_out_of_range: Symbol(0),
-            diagnostic_drop_out_of_range: Symbol(0),
-            diagnostic_ranged_push_past_maximum: Symbol(0),
-            diagnostic_ranged_remove_below_minimum: Symbol(0),
-            diagnostic_bounded_push_past_capacity: Symbol(0),
-            diagnostic_rounding_hints: [Symbol(0); 4],
-            fault_delivery: false,
-            function_errors: Arc::new(FxHashMap::default()),
-            literal_return_functions: Arc::new(FxHashSet::default()),
-            function_async: Arc::new(FxHashMap::default()),
-            function_generator: Arc::new(FxHashMap::default()),
-            function_access_params: Arc::new(FxHashMap::default()),
-            function_params: Arc::new(FxHashMap::default()),
-            imported_function_params: Arc::new(FxHashMap::default()),
-            tensor_edge_policies: Arc::new(radix_hir::TensorEdgePolicyTable::default()),
-            pending_tensor_limes: Arc::new(Mutex::new(Vec::new())),
-            shape_calls: Arc::new(FxHashMap::default()),
-            shape_functions: Arc::new(FxHashMap::default()),
-            call_size_bindings: Arc::new(FxHashMap::default()),
-            shape_stores: Arc::new(FxHashMap::default()),
-            proven_indexes: Arc::new(FxHashSet::default()),
-            function_size_bindings: Arc::new(FxHashMap::default()),
-            structs: Arc::new(FxHashMap::default()),
-            imported_struct_defaults: Arc::new(FxHashMap::default()),
-            struct_field_types: Arc::new(FxHashMap::default()),
-            variant_parents: Arc::new(FxHashMap::default()),
-            enum_variants: Arc::new(FxHashMap::default()),
-            struct_type_params: Arc::new(FxHashMap::default()),
-            enum_variant_by_name: Arc::new(FxHashMap::default()),
-            enum_type_params: Arc::new(FxHashMap::default()),
+            diagnostics: DiagnosticSymbols::empty(),
+            frozen: Arc::new(context::FrozenDeclarationMaps::default()),
             variant_fields: Arc::new(FxHashMap::default()),
-            variant_field_tys: Arc::new(FxHashMap::default()),
-            conversion_rows: Arc::new(FxHashMap::default()),
-            sermo_def: None,
-            meus_def: None,
-            tuus_def: None,
-            scrinium_def: None,
-            top_level_consts: Arc::new(FxHashMap::default()),
-            static_fields: Arc::new(FxHashMap::default()),
-            imported_static_fields: Arc::new(FxHashMap::default()),
-            imported_constants: Arc::new(FxHashMap::default()),
-            imported_constant_bindings: Arc::new(FxHashMap::default()),
-            provider_imports: Arc::new(FxHashMap::default()),
-            imported_type_members: Arc::new(FxHashMap::default()),
-            method_targets: Arc::new(FxHashMap::default()),
-            creo_hooks: Arc::new(FxHashMap::default()),
-            interface_implementors: Arc::new(FxHashMap::default()),
-            imported_method_providers: Arc::new(FxHashMap::default()),
-            gpu_builtins: Arc::new(FxHashMap::default()),
-            cli_parsed_record_fields_by_type: Arc::new(FxHashMap::default()),
-            cli_record_fields_by_type: Arc::new(FxHashMap::default()),
-            cli_adapter_active: false,
+            body_tables: Arc::new(BodyDeclarationTables::default()),
+            shapes: Arc::new(ShapeLoweringFacts::default()),
+            tensor_edges: TensorEdgeLoweringContext::default(),
+            cli: CliLoweringContext::default(),
             kernel_lowering: KernelLowering::Device,
-            range_guard_i64_edges: true,
+            range_guard_i64_edges: RangeGuardI64Edges::Guard,
         }
     }
 }
@@ -3276,7 +3275,7 @@ impl HirVisitor for TopLevelConstCollector<'_> {
 
 /// One record tensor element an assignment target reaches through: the receiver and coordinate list
 /// it was read with, and the decoded copy the target's field store mutates (see
-/// `FunctionBuilder::element_writebacks`).
+/// `ControlScopeState::writebacks`).
 pub(crate) struct ElementWriteback {
     receiver: MirOperand,
     index: MirOperand,
@@ -3306,161 +3305,41 @@ pub(super) struct PendingWitnessArg {
     span: Span,
 }
 
-/// Argument-lowering frame for one call. Frames nest because an argument can contain a call.
-#[derive(Debug, Clone, Default)]
-pub(super) struct WitnessCallFrame {
-    /// Stores deferred while lowering this call's arguments.
-    pending: Vec<PendingWitnessArg>,
-    /// Argument position currently being lowered, zero-based.
-    current: u32,
-    /// Whether the argument list is still being lowered; a completed frame awaits its drain.
-    in_progress: bool,
-}
-
 /// Mutable storage and control-flow construction for one function.
 ///
-/// Typed HIR and context must agree with `types`. `current == None` means no emission frontier;
-/// `switch_to` selects an unfinished block. Emission after sealing records an error. Lowering can
-/// leave partial storage/CFG on failure: reject `errors` and validate completed MIR before
-/// execution. IDs are dense construction-local slots; never remove or reorder storage/blocks.
-/// Allocation assumes local/temp/block counts fit `u32` and the value counter does not overflow.
-/// Type/index IDs and symbols must be in bounds; arena access can panic on malformed input.
+/// Typed HIR and context must agree with `types`. `storage.frontier.current() == None` means no
+/// emission frontier; `switch_to` selects an unfinished block. Emission after sealing records an
+/// error. Lowering can leave partial storage/CFG on failure: reject `errors` and validate completed
+/// MIR before execution. IDs are dense construction-local slots; never remove or reorder
+/// storage/blocks. Allocation assumes local/temp/block counts fit `u32` and the value counter does
+/// not overflow. Type/index IDs and symbols must be in bounds; arena access can panic on malformed
+/// input.
 ///
 /// Expression lowering uses `None` both for failure and intentional divergence. A returned operand
 /// likewise does not prove the frontier is open. The whole-module coordinator, rather than this
 /// construction API, owns final diagnostic rejection and the validation token.
 pub struct FunctionBuilder<'a> {
     types: &'a TypeTable,
-    error_ty: Option<MirType>,
-    /// Declared return type in MIR storage form (access wrappers peeled), used to reconcile
-    /// transparent return spellings; `None` in detached builder tests.
-    declared_return: Option<MirType>,
     /// Companion semantic facts and runtime symbols for this body; replacements must describe the
     /// same arenas and definitions. Empty context supports only metadata-independent construction.
     pub context: FunctionBuilderContext<'a>,
     /// Definition-to-local bindings established by declaration/parameter lowering. Entries may
     /// refer to deferred, uninitialized storage and are not a definite-assignment proof.
     pub bindings: FxHashMap<DefId, LocalBinding>,
-    /// Kernel-local tensor range slices, keyed by binding. A slice is an alias:
-    /// it has no local storage, and an access composes into its base's address.
-    device_slice_views: FxHashMap<DefId, place::DeviceSliceView>,
-    /// While lowering `casu A aut B`, every alternative binds the same `DefId`s: payload bindings
-    /// reuse the local an earlier alternative made.
-    shared_pattern_bindings: bool,
-    params: Vec<MirParam>,
-    locals: Vec<MirLocalDecl>,
     /// Function-local temporary declarations; append-only allocation uses vector positions as IDs.
     pub temps: Vec<MirTemp>,
     /// Dense block storage; preserve positions while any block ID is in use.
     pub blocks: Vec<OpenBlock>,
-    current: Option<MirBlockId>,
-    /// The block that received the most recent terminator. A body that ends in `mori` leaves this
-    /// as the diverging block even when the block was created before the body began.
-    last_terminated: Option<MirBlockId>,
-    breakables: Vec<BreakableContext>,
-    carried_reduces: Vec<CarriedReduceContext>,
-    reduction_fold: Option<ReductionFoldContext>,
-    /// Active `reducta via summa … filum` term capture: a valued `redde` inside the captured term
-    /// body stores the term value into `term_result` and exits the body — the statements land in
-    /// the thread plan entry, not the kernel's inline flow.
-    filum_capture: Option<FilumCapture>,
-    handlers: Vec<HandlerContext>,
-    /// Lexical resource scopes open in this body, innermost last. Blocks push one scope; normal
-    /// exits release it, error/return edges leave it for the handler records or run-time frame
-    /// teardown.
-    resource_scopes: Vec<ResourceScope>,
-    /// Per-body memo for owned-resource classification; reused across locals and temporaries.
-    resource_type_cache: FxHashMap<TypeId, bool>,
-    /// Reusable DFS stack set paired with the resource-type memo.
-    resource_type_visiting: FxHashSet<TypeId>,
-    /// Handled blocks open now that carry device markers; empty unless the unit declares a `⇥`
-    /// kernel.
-    device_blocks: Vec<DeviceBlockContext>,
-    /// Authored active-execution permission, independent of fault ownership.
-    eligibility_scopes: Vec<EligibilityScopeContext>,
-    /// Active `capta` trap boundaries; `TrapContext` carries the destination and cleanup depth.
-    traps: Vec<TrapContext>,
-    /// Monotonic DFS order shared by handler and trap pushes, so `innermost_capture` picks the
-    /// lexically innermost boundary.
-    capture_depth: usize,
-    materializing_consts: FxHashSet<DefId>,
-    /// `object!` method receivers lowered inside the call being lowered: `(storage place, asserted
-    /// payload temp, storage type)`. A receiver write lands on the payload temp, so a mutating call
-    /// stores the payload back into the storage afterwards (`lower_method_call`).
-    asserted_receivers: Vec<(MirPlace, MirPlace, MirType)>,
     /// Accumulated construction failures; nonempty disqualifies the body from success. Clearing
     /// this vector does not repair partial MIR or undo a failed operation.
     pub errors: Vec<MirError>,
-    next_value: u32,
-    synthetic_functions: Vec<MirFunction>,
-    /// Synthesized check helpers keyed by signature: byte-identical helpers are emitted once per
-    /// lowering instead of once per call site.
-    synthetic_helpers: FxHashMap<SyntheticHelperKey, MirFunctionId>,
-    closure_environments: Vec<MirClosureEnvironment>,
-    device_function_metadata: MirDeviceFunctionMetadataMap,
-    closure_temp_callees: FxHashMap<MirTempId, MirClosureCallee>,
-    closure_local_callees: FxHashMap<MirLocalId, MirClosureCallee>,
-    captured_bindings: FxHashMap<DefId, MirPlace>,
-    captured_binding_metadata: FxHashMap<DefId, (Symbol, MirType)>,
-    /// While an assignment target is lowered: the record tensor elements the target's place reaches
-    /// through. A record row decodes to a fresh value on every read, so a store into one of its
-    /// fields lands in that copy and the store of the whole element back into the tensor finishes
-    /// the write. `None` outside an assignment target.
-    element_writebacks: Option<Vec<ElementWriteback>>,
-    /// Class constants whose initializers are being lowered inline, innermost last. A constant
-    /// that reaches itself through its own initializer is refused instead of recursing forever.
-    static_field_stack: Vec<(DefId, Symbol)>,
-    /// `var` locals of this body that closures capture and that are rebound somewhere: their
-    /// storage is a shared cell because unmarked closures share the enclosing scope.
-    shared_bindings: FxHashSet<DefId>,
-    /// In-scope shared bindings → the place holding the cell itself (the declaring local, or a
-    /// closure-environment capture slot). Paths read and write the content through
-    /// `captured_bindings` (`cell.SharedCell`); nested closures capture the cell from here.
-    shared_cells: FxHashMap<DefId, MirPlace>,
-    /// Enclosing callable's `magnitudo` parameters, def → name. A body path to one of these defs
-    /// lowers to the symbolic size operand, never a runtime local.
-    size_params: FxHashMap<DefId, Symbol>,
-    /// Numeric-constrained generic parameters (`float F`, `signed I`, `unsigned U`, `bits B`) of
-    /// the enclosing callable, which are always scalar values.
-    numeric_params: FxHashMap<Symbol, radix_syntax::NumericParamKind>,
-    /// Immutable locals that directly preserve a size parameter's extent value.
-    size_parameter_aliases: FxHashMap<DefId, DefId>,
-    /// Size parameters known positive while lowering a lane body over a domain
-    /// carrying that extent.
-    lane_positive_size_params: FxHashSet<DefId>,
-    /// Enclosing callable's contract-bound methods, keyed by `(type parameter, method)`: the
-    /// contract method a `T` receiver call targets until monomorphization picks the witness's own
-    /// method.
-    bound_methods: FxHashMap<(Symbol, Symbol), DefId>,
-    parent_function_id: MirFunctionId,
-    device_role: Option<MirDeviceRole>,
-    /// The checker admitted kernel slice aliases only for source bodies with this entry context.
-    kernel_slice_aliases_admitted: bool,
-    /// AIR's shape-derived coordinate carrier takes precedence over the portable kernel carrier, as
-    /// it does during semantic checking.
-    air_coordinates: bool,
-    /// Execution stage, or `None` for an unstaged body; distinct from device role.
-    pub shader_stage: Option<MirKernelShaderStage>,
-    /// `copy` parameters: `(param local, owned duplicate local, type, span)`. The body binds the
-    /// duplicate; entry emits the deep copy.
-    copy_param_entries: Vec<(MirLocalId, MirLocalId, MirType, Span)>,
-    function_shape_relations: Vec<ShapeRelation>,
-    formal_parameter_offset: u32,
-    size_param_sources: FxHashMap<DefId, IndexId>,
-    /// Per-call frames for witness-ended argument stores; innermost last. A frame drains at its
-    /// call's shape check, after every argument has been evaluated.
-    witness_call_frames: Vec<WitnessCallFrame>,
-    /// The pre-scanned top-level `thread lane` region of a device kernel body.
-    lane_region: Option<lane_form::LaneRegion>,
-    /// Whether that region is the whole-grid reduction this body returns as its result.
-    returned_grid_reduction: bool,
-    /// Least values that enclosing `si` conditions prove for immutable bindings
-    /// while their then-blocks lower; range lowering reads them as bound facts.
-    guard_floors: Vec<(DefId, i128)>,
-    /// Greatest values that enclosing shaped-loop coordinate bounds prove for
-    /// coordinate bindings while their bodies lower; range lowering reads them
-    /// as bound facts.
-    guard_ceilings: Vec<(DefId, i128)>,
+    storage: FunctionStorage,
+    signature: CallableSignatureFacts,
+    scopes: ControlScopeState,
+    device: DeviceBodyState,
+    closures: ClosureLoweringState,
+    synthetics: SyntheticBodyOutput,
+    aux: LoweringAuxState,
 }
 
 impl<'a> FunctionBuilder<'a> {
@@ -3484,72 +3363,25 @@ impl<'a> FunctionBuilder<'a> {
     ) -> Self {
         Self {
             types,
-            error_ty,
-            declared_return: None,
             context,
             bindings: FxHashMap::default(),
-            device_slice_views: FxHashMap::default(),
-            shared_pattern_bindings: false,
-            params: Vec::new(),
-            locals: Vec::new(),
             temps: Vec::new(),
             blocks: Vec::new(),
-            current: None,
-            last_terminated: None,
-            breakables: Vec::new(),
-            carried_reduces: Vec::new(),
-            reduction_fold: None,
-            filum_capture: None,
-            handlers: Vec::new(),
-            resource_scopes: Vec::new(),
-            resource_type_cache: FxHashMap::default(),
-            resource_type_visiting: FxHashSet::default(),
-            device_blocks: Vec::new(),
-            eligibility_scopes: Vec::new(),
-            traps: Vec::new(),
-            capture_depth: 0,
-            materializing_consts: FxHashSet::default(),
-            asserted_receivers: Vec::new(),
             errors: Vec::new(),
-            next_value: 0,
-            synthetic_functions: Vec::new(),
-            synthetic_helpers: FxHashMap::default(),
-            closure_environments: Vec::new(),
-            device_function_metadata: MirDeviceFunctionMetadataMap::default(),
-            closure_temp_callees: FxHashMap::default(),
-            closure_local_callees: FxHashMap::default(),
-            captured_bindings: FxHashMap::default(),
-            captured_binding_metadata: FxHashMap::default(),
-            element_writebacks: None,
-            static_field_stack: Vec::new(),
-            shared_bindings: FxHashSet::default(),
-            shared_cells: FxHashMap::default(),
-            size_params: FxHashMap::default(),
-            numeric_params: FxHashMap::default(),
-            size_parameter_aliases: FxHashMap::default(),
-            lane_positive_size_params: FxHashSet::default(),
-            bound_methods: FxHashMap::default(),
-            parent_function_id,
-            device_role,
-            kernel_slice_aliases_admitted: false,
-            air_coordinates: false,
-            shader_stage,
-            copy_param_entries: Vec::new(),
-            function_shape_relations: Vec::new(),
-            formal_parameter_offset: 0,
-            size_param_sources: FxHashMap::default(),
-            witness_call_frames: Vec::new(),
-            lane_region: None,
-            returned_grid_reduction: false,
-            guard_floors: Vec::new(),
-            guard_ceilings: Vec::new(),
+            storage: FunctionStorage::default(),
+            signature: CallableSignatureFacts::new(error_ty, parent_function_id),
+            scopes: ControlScopeState::default(),
+            device: DeviceBodyState::new(device_role, shader_stage),
+            closures: ClosureLoweringState::default(),
+            synthetics: SyntheticBodyOutput::default(),
+            aux: LoweringAuxState::default(),
         }
     }
 
     /// Whether this body lowers in the device-translatable form: it is a device function and the
     /// route does not ask for host kernel lowering.
     fn is_device_lowering(&self) -> bool {
-        self.device_role.is_some() && self.context.kernel_lowering == KernelLowering::Device
+        self.device.role.is_some() && self.context.kernel_lowering == KernelLowering::Device
     }
 
     /// Whether this body is a kernel entry lowered in device-translatable form.
@@ -3559,7 +3391,7 @@ impl<'a> FunctionBuilder<'a> {
     /// matching the checker's refusal outside an entry rather than turning it into an unchecked
     /// alias.
     fn is_device_kernel_entry_lowering(&self) -> bool {
-        self.kernel_slice_aliases_admitted && self.is_device_lowering()
+        self.device.kernel_slice_aliases_admitted && self.is_device_lowering()
     }
 
     /// Whether the route lowers kernels as ordinary host functions. Unlike `is_device_lowering`,
@@ -3573,10 +3405,11 @@ impl<'a> FunctionBuilder<'a> {
     /// first axis). `None` means the parameter has no value at the use site.
     fn size_param_source(&self, symbol: Symbol) -> Option<IndexId> {
         let def_id = self
+            .signature
             .size_params
             .iter()
             .find_map(|(def_id, name)| (*name == symbol).then_some(*def_id))?;
-        self.size_param_sources.get(&def_id).copied()
+        self.signature.size_param_sources.get(&def_id).copied()
     }
 
     /// Start an argument-lowering frame, discarding completed frames whose call never drained.
@@ -3584,9 +3417,8 @@ impl<'a> FunctionBuilder<'a> {
     /// A completed frame is inert for conversions (see [`Self::active_witness_call_frame`]) and
     /// is dropped here so a route without a shape check does not accumulate one per call.
     pub(super) fn begin_witness_call_frame(&mut self) {
-        self.discard_completed_witness_call_frames_from(0);
-        self.witness_call_frames
-            .push(WitnessCallFrame { pending: Vec::new(), current: 0, in_progress: true });
+        let undrained = self.scopes.witness_calls.begin_frame();
+        self.record_undrained_witness_args(undrained);
     }
 
     /// Drop completed frames at or above `start`, refusing a deferred store no shape check bound.
@@ -3595,20 +3427,8 @@ impl<'a> FunctionBuilder<'a> {
     /// callee's generic end, so the store must refuse by name rather than pass unchecked. A frame
     /// completed above an in-progress frame belongs to such a returned call.
     pub(super) fn discard_completed_witness_call_frames_from(&mut self, start: usize) {
-        let mut index = self.witness_call_frames.len();
-        while index > start {
-            index -= 1;
-            if self.witness_call_frames[index].in_progress {
-                continue;
-            }
-            let frame = self.witness_call_frames.remove(index);
-            for entry in frame.pending {
-                self.errors.push(MirError::not_yet(
-                    entry.span,
-                    "runtime witness store argument reached no call shape check",
-                ));
-            }
-        }
+        let undrained = self.scopes.witness_calls.discard_completed_from(start);
+        self.record_undrained_witness_args(undrained);
     }
 
     /// Mark the innermost frame complete without dropping its pending stores.
@@ -3616,30 +3436,27 @@ impl<'a> FunctionBuilder<'a> {
     /// Frames completed above it belong to calls whose lowering already returned without a shape
     /// check, so they can never drain and are dropped here.
     pub(super) fn end_witness_call_frame(&mut self) {
-        let Some(frame) = self.active_witness_call_frame() else {
-            return;
-        };
-        self.discard_completed_witness_call_frames_from(frame + 1);
-        self.witness_call_frames[frame].in_progress = false;
+        let undrained = self.scopes.witness_calls.end_frame();
+        self.record_undrained_witness_args(undrained);
+    }
+
+    fn record_undrained_witness_args(&mut self, undrained: Vec<PendingWitnessArg>) {
+        for entry in undrained {
+            self.errors.push(MirError::not_yet(
+                entry.span,
+                "runtime witness store argument reached no call shape check",
+            ));
+        }
     }
 
     /// The innermost frame still lowering arguments; completed frames awaiting a drain are inert.
     pub(super) fn active_witness_call_frame(&self) -> Option<usize> {
-        self.witness_call_frames
-            .iter()
-            .rposition(|frame| frame.in_progress)
+        self.scopes.witness_calls.active_frame_index()
     }
 
     /// Record the argument position the innermost in-progress frame is lowering.
     pub(super) fn set_witness_call_argument(&mut self, ordinal: u32) {
-        if let Some(frame) = self
-            .witness_call_frames
-            .iter_mut()
-            .rev()
-            .find(|frame| frame.in_progress)
-        {
-            frame.current = ordinal;
-        }
+        self.scopes.witness_calls.set_argument(ordinal);
     }
 
     /// Whether `target` has an inclusive end naming a size parameter this body cannot resolve.
@@ -3653,7 +3470,11 @@ impl<'a> FunctionBuilder<'a> {
     /// Whether `index` reaches a [`IndexExpr::Param`] outside this body's size parameters.
     fn index_names_unresolved_size_param(&self, index: IndexId) -> bool {
         match self.types.get_index(index) {
-            IndexExpr::Param(symbol) => !self.size_params.iter().any(|(_, name)| name == symbol),
+            IndexExpr::Param(symbol) => !self
+                .signature
+                .size_params
+                .iter()
+                .any(|(_, name)| name == symbol),
             IndexExpr::Affine { base, .. } => self.index_names_unresolved_size_param(*base),
             IndexExpr::Divide { numerator, .. } => self.index_names_unresolved_size_param(*numerator),
             _ => false,
@@ -3693,14 +3514,7 @@ impl<'a> FunctionBuilder<'a> {
     /// active `cape` handler), marking that an error wrap block will target the trap join. `None`
     /// keeps the existing handler / propagation routing.
     fn take_innermost_trap(&mut self) -> Option<TrapContext> {
-        let handler_depth = self.handlers.last().map_or(0, |handler| handler.depth);
-        let trap = self.traps.last_mut()?;
-        if trap.depth <= handler_depth {
-            return None;
-        }
-        let snapshot = trap.clone();
-        trap.error_paths = true;
-        Some(snapshot)
+        self.scopes.take_innermost_trap()
     }
 
     /// Ordinary callable body path without descriptor-backed CLI arguments.
@@ -3712,7 +3526,7 @@ impl<'a> FunctionBuilder<'a> {
     /// before body control flow. Add a fall-through return only if the frontier remains open, then
     /// drain blocks.
     fn lower_body_with_cli_args(&mut self, body: &HirBlock, cli_args: Option<&radix_hir::HirParam>) -> Vec<MirBlock> {
-        self.shared_bindings = radix_hir::capture::CaptureFacts::for_block(body).shared;
+        self.closures.shared_bindings = radix_hir::capture::CaptureFacts::for_block(body).shared;
         let entry = self.fresh_block(body.span);
         self.switch_to(entry);
         // Entry checks precede body effects; their diagnostic state, not a return value, determines
@@ -3728,6 +3542,7 @@ impl<'a> FunctionBuilder<'a> {
         // result word, so the return edge must supply the declared type's nil.
         if self.current_is_open()
             && self
+                .signature
                 .declared_return
                 .is_some_and(|ty| self.returns_optional_nil(ty.semantic_id()))
         {

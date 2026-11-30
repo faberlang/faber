@@ -26,7 +26,7 @@ fn negation_reads_mut_scalar_params_with_their_numeric_type() {
         builder.add_param(PARAM, name, marked_ty, HirParamMode::In, Span::default());
         let entry = builder.fresh_block(Span::default());
         builder.switch_to(entry);
-        let parameter = builder.params[0].local;
+        let parameter = builder.storage.params[0].local;
         let operand = HirExpression {
             id: HirId(1),
             kind: HirExpressionKind::Path(PARAM),

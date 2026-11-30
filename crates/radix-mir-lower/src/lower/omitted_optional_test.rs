@@ -37,11 +37,8 @@ impl Fixture {
             }],
         );
         let mut builder = FunctionBuilder::new(&self.types);
-        builder.context = FunctionBuilderContext {
-            interner: Some(&self.interner),
-            function_params: Arc::new(function_params),
-            ..FunctionBuilderContext::empty()
-        };
+        builder.context.interner = Some(&self.interner);
+        builder.context.body_tables_mut().function_params = function_params;
         builder
     }
 }
@@ -104,11 +101,8 @@ fn omitted_generic_optional_tensor_argument_instantiates_to_call_site_shape() {
         ],
     );
     let mut builder = FunctionBuilder::new(&types);
-    builder.context = FunctionBuilderContext {
-        interner: Some(&interner),
-        function_params: Arc::new(function_params),
-        ..FunctionBuilderContext::empty()
-    };
+    builder.context.interner = Some(&interner);
+    builder.context.body_tables_mut().function_params = function_params;
 
     let arg_expr = HirExpression {
         id: radix_hir::HirId(1),
@@ -172,11 +166,8 @@ fn omitted_generic_nullable_optional_tensor_falls_back_to_nil_when_concrete_opti
         ],
     );
     let mut builder = FunctionBuilder::new(&types);
-    builder.context = FunctionBuilderContext {
-        interner: Some(&interner),
-        function_params: Arc::new(function_params),
-        ..FunctionBuilderContext::empty()
-    };
+    builder.context.interner = Some(&interner);
+    builder.context.body_tables_mut().function_params = function_params;
 
     let arg_expr = HirExpression {
         id: radix_hir::HirId(1),

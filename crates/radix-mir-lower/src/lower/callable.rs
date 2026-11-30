@@ -125,7 +125,7 @@ impl FunctionBuilder<'_> {
             expr.span,
         );
         if let MirOperand::Temp(temp) = operand {
-            self.closure_temp_callees.insert(temp, closure);
+            self.closures.temp_callees.insert(temp, closure);
         }
         Some(operand)
     }
@@ -158,8 +158,16 @@ impl FunctionBuilder<'_> {
     /// The reserved synthetic ID must fit `u32`; unchecked ID addition can panic
     /// in overflow-checked builds when the range is exhausted.
     pub(super) fn lower_function_value(&mut self, def_id: DefId, expr: &HirExpression) -> Option<MirOperand> {
-        if !self.context.function_params.contains_key(&def_id)
-            && !self.context.imported_function_params.contains_key(&def_id)
+        if !self
+            .context
+            .body_tables
+            .function_params
+            .contains_key(&def_id)
+            && !self
+                .context
+                .body_tables
+                .imported_function_params
+                .contains_key(&def_id)
         {
             return None;
         }
@@ -186,13 +194,13 @@ impl FunctionBuilder<'_> {
             clippy::cast_possible_truncation,
             reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
         )]
-        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
+        let id = MirFunctionId(self.signature.parent_function_id.0 + 1 + self.synthetics.functions.len() as u32);
         let mut nested = FunctionBuilder::for_function(
             self.types,
             error_ty,
             Self::clone_context(&self.context),
             id,
-            self.device_role,
+            self.device.role,
             None,
         );
         let mut args = Vec::with_capacity(signature.params.len());
@@ -212,9 +220,11 @@ impl FunctionBuilder<'_> {
                 radix_types::SemanticParamMode::Move => (MirParamMode::Move, false),
             };
             nested
+                .storage
                 .params
                 .push(MirParam { local, name: None, ty, mode, span });
             nested
+                .storage
                 .locals
                 .push(MirLocalDecl { id: local, name: None, ty, mutable, span });
             args.push(MirOperand::Place(MirPlace::local(local)));
@@ -238,12 +248,12 @@ impl FunctionBuilder<'_> {
         if nested_error_count > 0 {
             return None;
         }
-        self.synthetic_functions.push(MirFunction {
+        self.synthetics.functions.push(MirFunction {
             id,
             source: None,
             name: None,
-            params: nested.params,
-            locals: nested.locals,
+            params: nested.storage.params,
+            locals: nested.storage.locals,
             temps: nested.temps,
             blocks,
             return_ty,
@@ -442,14 +452,14 @@ impl FunctionBuilder<'_> {
             clippy::cast_possible_truncation,
             reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
         )]
-        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
+        let id = MirFunctionId(self.signature.parent_function_id.0 + 1 + self.synthetics.functions.len() as u32);
         let environment_id = MirClosureEnvironmentId(id.0);
         let mut nested = FunctionBuilder::for_function(
             self.types,
             err_ty.map(MirType::semantic),
             Self::clone_context(&self.context),
             id,
-            self.device_role,
+            self.device.role,
             None,
         );
         if !captures.is_empty() {
@@ -472,18 +482,20 @@ impl FunctionBuilder<'_> {
                         content.projections.push(MirProjection::SharedCell);
                         // Preserve the cell for captures by deeper closures, but
                         // make body reads/writes address its content, not the cell.
-                        nested.shared_cells.insert(capture.source, slot);
+                        nested.closures.shared_cells.insert(capture.source, slot);
                         content
                     }
                 };
                 nested
+                    .closures
                     .captured_bindings
                     .insert(capture.source, binding_place);
                 nested
+                    .closures
                     .captured_binding_metadata
                     .insert(capture.source, (capture.name, capture.ty));
             }
-            self.closure_environments.push(MirClosureEnvironment {
+            self.closures.environments.push(MirClosureEnvironment {
                 id: environment_id,
                 function: id,
                 value_ty,
@@ -497,7 +509,7 @@ impl FunctionBuilder<'_> {
         let blocks = if let HirExpressionKind::Block(block) = &body.kind {
             nested.lower_body(block)
         } else {
-            nested.shared_bindings = radix_hir::capture::CaptureFacts::for_expr(body).shared;
+            nested.closures.shared_bindings = radix_hir::capture::CaptureFacts::for_expr(body).shared;
             let entry = nested.fresh_block(body.span);
             nested.switch_to(entry);
             nested.emit_copy_param_entries();
@@ -522,12 +534,12 @@ impl FunctionBuilder<'_> {
 
         // Publishing the outer synthetic first preserves the ID range assumed
         // by deeper builders. Transfer their environment/device facts with them.
-        self.synthetic_functions.push(MirFunction {
+        self.synthetics.functions.push(MirFunction {
             id,
             source: None,
             name: None,
-            params: nested.params,
-            locals: nested.locals,
+            params: nested.storage.params,
+            locals: nested.storage.locals,
             temps: nested.temps,
             blocks,
             return_ty: ret_ty.map_or(return_ty, MirType::semantic),
@@ -537,9 +549,9 @@ impl FunctionBuilder<'_> {
             shader_stage: None,
             span,
         });
-        self.synthetic_functions.extend(nested_synthetics);
-        self.closure_environments.extend(nested_environments);
-        self.device_function_metadata.extend(nested_metadata);
+        self.synthetics.functions.extend(nested_synthetics);
+        self.closures.environments.extend(nested_environments);
+        self.synthetics.device_metadata.extend(nested_metadata);
         Some(id)
     }
 
@@ -648,81 +660,7 @@ impl FunctionBuilder<'_> {
     /// channels and handler/trap stacks are not inherited: the nested builder
     /// receives its own error type at construction.
     pub(super) fn clone_context<'a>(context: &'a FunctionBuilderContext<'a>) -> FunctionBuilderContext<'a> {
-        FunctionBuilderContext {
-            interner: context.interner,
-            empty_textus: context.empty_textus,
-            diagnostic_format_templates: context.diagnostic_format_templates,
-            diagnostic_separator: context.diagnostic_separator,
-            diagnostic_nihil: context.diagnostic_nihil,
-            diagnostic_lockstep_length_mismatch: context.diagnostic_lockstep_length_mismatch,
-            diagnostic_ordo_no_member: context.diagnostic_ordo_no_member,
-            diagnostic_potentia_negative_exponent: context.diagnostic_potentia_negative_exponent,
-            diagnostic_numerus_division_failed: context.diagnostic_numerus_division_failed,
-            diagnostic_modulus_division_failed: context.diagnostic_modulus_division_failed,
-            diagnostic_numerus_overflow: context.diagnostic_numerus_overflow,
-            diagnostic_negative_shift_count: context.diagnostic_negative_shift_count,
-            diagnostic_range_step_not_positive: context.diagnostic_range_step_not_positive,
-            diagnostic_map_changed_size: context.diagnostic_map_changed_size,
-            diagnostic_ponde_invalid_index: context.diagnostic_ponde_invalid_index,
-            diagnostic_accipe_invalid_index: context.diagnostic_accipe_invalid_index,
-            diagnostic_at_out_of_range: context.diagnostic_at_out_of_range,
-            diagnostic_slice_out_of_range: context.diagnostic_slice_out_of_range,
-            diagnostic_take_out_of_range: context.diagnostic_take_out_of_range,
-            diagnostic_take_last_out_of_range: context.diagnostic_take_last_out_of_range,
-            diagnostic_drop_out_of_range: context.diagnostic_drop_out_of_range,
-            diagnostic_ranged_push_past_maximum: context.diagnostic_ranged_push_past_maximum,
-            diagnostic_ranged_remove_below_minimum: context.diagnostic_ranged_remove_below_minimum,
-            diagnostic_bounded_push_past_capacity: context.diagnostic_bounded_push_past_capacity,
-            diagnostic_rounding_hints: context.diagnostic_rounding_hints,
-            fault_delivery: context.fault_delivery,
-            function_errors: Arc::clone(&context.function_errors),
-            literal_return_functions: Arc::clone(&context.literal_return_functions),
-            function_params: Arc::clone(&context.function_params),
-            imported_function_params: Arc::clone(&context.imported_function_params),
-            tensor_edge_policies: Arc::clone(&context.tensor_edge_policies),
-            pending_tensor_limes: Arc::clone(&context.pending_tensor_limes),
-            shape_calls: Arc::clone(&context.shape_calls),
-            shape_functions: Arc::clone(&context.shape_functions),
-            call_size_bindings: Arc::clone(&context.call_size_bindings),
-            shape_stores: Arc::clone(&context.shape_stores),
-            proven_indexes: Arc::clone(&context.proven_indexes),
-            function_size_bindings: Arc::clone(&context.function_size_bindings),
-            function_async: Arc::clone(&context.function_async),
-            function_generator: Arc::clone(&context.function_generator),
-            function_access_params: Arc::clone(&context.function_access_params),
-            structs: Arc::clone(&context.structs),
-            imported_struct_defaults: Arc::clone(&context.imported_struct_defaults),
-            struct_field_types: Arc::clone(&context.struct_field_types),
-            struct_type_params: Arc::clone(&context.struct_type_params),
-            variant_parents: Arc::clone(&context.variant_parents),
-            enum_variants: Arc::clone(&context.enum_variants),
-            enum_variant_by_name: Arc::clone(&context.enum_variant_by_name),
-            enum_type_params: Arc::clone(&context.enum_type_params),
-            variant_fields: Arc::clone(&context.variant_fields),
-            variant_field_tys: Arc::clone(&context.variant_field_tys),
-            conversion_rows: Arc::clone(&context.conversion_rows),
-            sermo_def: context.sermo_def,
-            meus_def: context.meus_def,
-            tuus_def: context.tuus_def,
-            scrinium_def: context.scrinium_def,
-            top_level_consts: Arc::clone(&context.top_level_consts),
-            static_fields: Arc::clone(&context.static_fields),
-            imported_static_fields: Arc::clone(&context.imported_static_fields),
-            imported_constants: Arc::clone(&context.imported_constants),
-            imported_constant_bindings: Arc::clone(&context.imported_constant_bindings),
-            provider_imports: Arc::clone(&context.provider_imports),
-            imported_type_members: Arc::clone(&context.imported_type_members),
-            method_targets: Arc::clone(&context.method_targets),
-            creo_hooks: Arc::clone(&context.creo_hooks),
-            interface_implementors: Arc::clone(&context.interface_implementors),
-            imported_method_providers: Arc::clone(&context.imported_method_providers),
-            gpu_builtins: Arc::clone(&context.gpu_builtins),
-            cli_parsed_record_fields_by_type: Arc::clone(&context.cli_parsed_record_fields_by_type),
-            cli_record_fields_by_type: Arc::clone(&context.cli_record_fields_by_type),
-            cli_adapter_active: context.cli_adapter_active,
-            kernel_lowering: context.kernel_lowering,
-            range_guard_i64_edges: context.range_guard_i64_edges,
-        }
+        context.clone()
     }
 
     /// Collect referenced outer bindings, excluding the supplied definition IDs.
@@ -794,7 +732,8 @@ impl FunctionBuilder<'_> {
     /// environment-record type; consumers need the environment descriptor too.
     fn add_hidden_closure_environment_local(&mut self, ty: MirType, span: Span) -> MirLocalId {
         let id = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id, name: None, ty, mutable: false, span });
         id
     }
@@ -809,10 +748,10 @@ impl FunctionBuilder<'_> {
     pub(super) fn closure_callee_for_operand(&self, operand: &MirOperand) -> Option<MirClosureCallee> {
         match operand {
             MirOperand::Place(place) if place.projections.is_empty() => match place.base {
-                MirPlaceBase::Local(local) => self.closure_local_callees.get(&local).cloned(),
-                MirPlaceBase::Temp(temp) => self.closure_temp_callees.get(&temp).cloned(),
+                MirPlaceBase::Local(local) => self.closures.local_callees.get(&local).cloned(),
+                MirPlaceBase::Temp(temp) => self.closures.temp_callees.get(&temp).cloned(),
             },
-            MirOperand::Temp(temp) => self.closure_temp_callees.get(temp).cloned(),
+            MirOperand::Temp(temp) => self.closures.temp_callees.get(temp).cloned(),
             _ => None,
         }
     }
@@ -823,7 +762,7 @@ impl FunctionBuilder<'_> {
     /// or composition. An empty map means no facts are pending; it is not a claim
     /// that every synthetic function has a device role. Repeated drains are empty.
     pub(super) fn take_device_function_metadata(&mut self) -> MirDeviceFunctionMetadataMap {
-        std::mem::take(&mut self.device_function_metadata)
+        std::mem::take(&mut self.synthetics.device_metadata)
     }
 }
 
@@ -881,6 +820,7 @@ impl ClosureCaptureCollector<'_, '_> {
             .iter()
             .find(|(_, binding)| {
                 self.parent
+                    .storage
                     .locals
                     .iter()
                     .any(|local| local.id == binding.local && local.name == Some(name))
@@ -888,6 +828,7 @@ impl ClosureCaptureCollector<'_, '_> {
             .map(|(def_id, _)| *def_id)
             .or_else(|| {
                 self.parent
+                    .closures
                     .captured_binding_metadata
                     .iter()
                     .find(|(_, (captured, _))| *captured == name)
@@ -906,8 +847,8 @@ impl ClosureCaptureCollector<'_, '_> {
         // A shared binding is captured as its cell, so the closure and the
         // enclosing scope alias one storage location.
         let capture = if let (Some(cell), Some((name, ty))) = (
-            self.parent.shared_cells.get(&def_id),
-            self.parent.captured_binding_metadata.get(&def_id),
+            self.parent.closures.shared_cells.get(&def_id),
+            self.parent.closures.captured_binding_metadata.get(&def_id),
         ) {
             Some(MirClosureCapture {
                 source: def_id,
@@ -917,8 +858,8 @@ impl ClosureCaptureCollector<'_, '_> {
                 mode: MirCaptureMode::Shared,
             })
         } else if let (Some(source_place), Some((name, ty))) = (
-            self.parent.captured_bindings.get(&def_id),
-            self.parent.captured_binding_metadata.get(&def_id),
+            self.parent.closures.captured_bindings.get(&def_id),
+            self.parent.closures.captured_binding_metadata.get(&def_id),
         ) {
             // Inherited captures already address the parent's environment. Reuse that
             // place as the source; the child's descriptor will name its own slot.
@@ -937,6 +878,7 @@ impl ClosureCaptureCollector<'_, '_> {
                 .and_then(|binding| {
                     let local = self
                         .parent
+                        .storage
                         .locals
                         .iter()
                         .find(|local| local.id == binding.local)?;

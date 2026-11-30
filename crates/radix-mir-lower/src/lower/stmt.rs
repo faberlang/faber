@@ -47,7 +47,7 @@ impl HirVisitor for FunctionBuilder<'_> {
             return;
         }
 
-        let resource_depth = self.resource_scopes.len();
+        let resource_depth = self.scopes.resource_scopes.len();
         self.begin_resource_scope();
 
         for stmt in &block.statements {
@@ -66,7 +66,7 @@ impl HirVisitor for FunctionBuilder<'_> {
         }
         if self.current_is_open() {
             self.release_inner_resource_scopes(resource_depth, block.span);
-        } else if !self.handlers.is_empty() || !self.traps.is_empty() {
+        } else if self.scopes.has_active_capture() {
             // Preserve this block's scopes for edge-specific handler/trap cleanup.
         } else {
             // A sealed exit cannot accept release statements here. Discard only scopes introduced
@@ -108,52 +108,55 @@ impl HirVisitor for FunctionBuilder<'_> {
             }
             HirStatementKind::Expr(expr) => self.visit_expr(expr),
             HirStatementKind::Redde(Some(expr)) => {
-                // Inline scan and reduction terms reuse `redde` to yield a term value. Capture
-                // redirection takes precedence over an enclosing reduction fold so the term cannot
-                // accidentally update the outer accumulator or return from the containing function.
-                if let Some(capture) = self.filum_capture {
-                    let Some(value) = self.lower_expr_value(expr) else {
-                        return;
-                    };
-                    self.assign(MirPlace::local(capture.term_result), value, capture.ty, stmt.span);
-                    // The enclosing collective installs this continuation alongside the capture.
-                    // Never substitute a function return if that construction context is missing.
-                    match self
-                        .breakables
-                        .last()
-                        .and_then(|context| context.perge_target)
-                    {
-                        Some(exit_target) => {
-                            self.emit_eligibility_exits_to(self.breakables.len(), stmt.span);
-                            self.terminate_current(MirTerminatorKind::Goto(exit_target), stmt.span);
+                // Inline scan and reduction terms reuse `redde` to yield a term value.
+                // `ReturnTarget` makes `FilumCapture` and `ReductionFold` mutually exclusive.
+                match &self.scopes.return_target {
+                    super::ReturnTarget::FilumCapture(capture) => {
+                        let capture = *capture;
+                        let Some(value) = self.lower_expr_value(expr) else {
+                            return;
+                        };
+                        self.assign(MirPlace::local(capture.term_result), value, capture.ty, stmt.span);
+                        // The enclosing collective installs this continuation alongside the capture.
+                        // Never substitute a function return if that construction context is missing.
+                        match self
+                            .scopes
+                            .breakables
+                            .last()
+                            .and_then(|context| context.perge_target)
+                        {
+                            Some(exit_target) => {
+                                self.emit_eligibility_exits_to(self.scopes.breakables.len(), stmt.span);
+                                self.terminate_current(MirTerminatorKind::Goto(exit_target), stmt.span);
+                            }
+                            None => self
+                                .errors
+                                .push(MirError::unsupported(stmt.span, "filum redde outside its captured term body")),
                         }
-                        None => self
-                            .errors
-                            .push(MirError::unsupported(stmt.span, "filum redde outside its captured term body")),
                     }
-                    return;
-                }
-                if self.reduction_fold.is_some() {
-                    let Some(value) = self.lower_expr_value(expr) else {
-                        return;
-                    };
-                    self.fold_reduction_value(value, stmt.span);
-                    if let Some(target) = self.breakables.last().and_then(|c| c.perge_target) {
-                        self.emit_eligibility_exits_to(self.breakables.len(), stmt.span);
-                        self.terminate_open_current(MirTerminatorKind::Goto(target), stmt.span);
+                    super::ReturnTarget::ReductionFold(_) => {
+                        let Some(value) = self.lower_expr_value(expr) else {
+                            return;
+                        };
+                        self.fold_reduction_value(value, stmt.span);
+                        if let Some(target) = self.scopes.breakables.last().and_then(|c| c.perge_target) {
+                            self.emit_eligibility_exits_to(self.scopes.breakables.len(), stmt.span);
+                            self.terminate_open_current(MirTerminatorKind::Goto(target), stmt.span);
+                        }
                     }
-                    return;
-                }
-                // The declared return boundary uses this expression's HIR identity to find shape
-                // obligations. Term-yield paths above are not calls to that boundary.
-                if let Some(value) = self.lower_return_expr(expr) {
-                    self.emit_function_return_shape_check(expr.id.0, value.clone(), stmt.span);
-                    self.emit_device_exits_to(0, stmt.span);
-                    self.terminate_current(MirTerminatorKind::Return(Some(value)), stmt.span);
+                    super::ReturnTarget::Function => {
+                        // The declared return boundary uses this expression's HIR identity to find
+                        // shape obligations. Term-yield paths above are not calls to that boundary.
+                        if let Some(value) = self.lower_return_expr(expr) {
+                            self.emit_function_return_shape_check(expr.id.0, value.clone(), stmt.span);
+                            self.emit_device_exits_to(0, stmt.span);
+                            self.terminate_current(MirTerminatorKind::Return(Some(value)), stmt.span);
+                        }
+                    }
                 }
             }
             HirStatementKind::Redde(None) => {
-                if self.filum_capture.is_some() {
+                if self.scopes.return_target.filum_capture().is_some() {
                     self.errors
                         .push(MirError::unsupported(stmt.span, "filum reduction redde without a term value"));
                     return;

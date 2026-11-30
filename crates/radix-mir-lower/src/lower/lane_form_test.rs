@@ -180,12 +180,13 @@ fn grid_store_route_refuses_carried_fields_through_the_fallback_and_specializes_
     for (prelude, raw_binding) in carried_fields() {
         let reduction = fixture.reduction(prelude, raw_binding);
         let mut builder = fixture.bound_builder();
-        builder.lane_region = Some(LaneRegion {
+        builder.device.lane = Some(LaneRegion {
             id: reduction.id,
             lane: MirLocalId(100),
             coordinate_locals: None,
             source_local: None,
             source_field: None,
+            returned_grid_reduction: false,
         });
         let lowered =
             builder.visit_conversio_expr(&reduction, fixture.result_ty, &[], None, Some(store_site()), &reduction);
@@ -203,12 +204,13 @@ fn grid_store_route_refuses_carried_fields_through_the_fallback_and_specializes_
     // Control: the same typed route with nothing carried lowers the grid node.
     let reduction = fixture.reduction(Vec::new(), None);
     let mut builder = fixture.bound_builder();
-    builder.lane_region = Some(LaneRegion {
+    builder.device.lane = Some(LaneRegion {
         id: reduction.id,
         lane: MirLocalId(100),
         coordinate_locals: None,
         source_local: None,
         source_field: None,
+        returned_grid_reduction: false,
     });
     let lowered =
         builder.visit_conversio_expr(&reduction, fixture.result_ty, &[], None, Some(store_site()), &reduction);
@@ -399,7 +401,7 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
         // The enclosing route: the decline must fall through the ordinary loop walk
         // to exactly one named refusal from the nested reduction's gate.
         let mut builder = FunctionBuilder::new(&types);
-        builder.device_role = Some(radix_mir::MirDeviceRole::Kernel);
+        builder.device.role = Some(radix_mir::MirDeviceRole::Kernel);
         builder.add_test_binding(y, MirType::semantic(y_ty), false);
         let entry = builder.fresh_block(span);
         builder.switch_to(entry);
@@ -436,7 +438,7 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
     // The recognizer's match hands `lower_contraction` the product, and the
     // copy `y ⇇ x ⋅ w` must lower with the operands bound and no error.
     let mut builder = FunctionBuilder::new(&types);
-    builder.device_role = Some(radix_mir::MirDeviceRole::Kernel);
+    builder.device.role = Some(radix_mir::MirDeviceRole::Kernel);
     builder.add_test_binding(y, MirType::semantic(y_ty), false);
     builder.add_test_binding(w, MirType::semantic(w_ty), false);
     builder.add_test_binding(x, MirType::semantic(x_ty), false);

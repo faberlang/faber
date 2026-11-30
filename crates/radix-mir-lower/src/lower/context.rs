@@ -8,13 +8,14 @@
 //! consumer-local definitions in the provider band. Collection does not remap
 //! producer identities or repeat resolution/typechecking.
 //!
-//! `LoweringContextMaps::collect` records package targets before visiting declarations,
-//! supplements them with resolver-owned imported interfaces, then moves body-facing
-//! maps into shared `Arc`s. Builders receive immutable snapshots; borrowed constants,
-//! fields, and parameter defaults remain tied to the analyzed HIR even when the map
-//! collector is dropped. Imported initializers are owned, already-remapped interface
-//! expressions. Field and variant vectors preserve declaration/interface order where
-//! hash maps cannot; imported nominal enumeration itself has no ordering guarantee.
+//! `LoweringContextMaps::collect` drives a private `LoweringContextCollector` that records
+//! package targets before visiting declarations, supplements them with resolver-owned imported
+//! interfaces, and then consumes the collector to freeze body-facing maps into one shared
+//! `Arc<FrozenDeclarationMaps>`. Builders receive immutable snapshots; borrowed constants,
+//! fields, and parameter defaults remain tied to the analyzed HIR even when the collector is
+//! gone. Imported initializers are owned, already-remapped interface expressions. Field and
+//! variant vectors preserve declaration/interface order where hash maps cannot; imported nominal
+//! enumeration itself has no ordering guarantee.
 //!
 //! Collection returns data, not a validation proof or diagnostics. Absent return types
 //! omit signature entries; missing optional metadata stays absent rather than being
@@ -72,168 +73,182 @@ pub(super) struct CallableParamMeta<'a> {
     pub default: Option<&'a HirExpression>,
 }
 
-/// Immutable snapshot of the body-facing collection maps.
+/// Runtime channel struct definitions recognized during declaration collection.
 ///
-/// `collect` moves each completed map here with `mem::take`; the corresponding
-/// scratch maps in `LoweringContextMaps` are empty afterward. `builder_context`
-/// clones these `Arc`s, not their contents, so per-body setup does not copy every
-/// declaration. HIR references inside the maps still borrow the analyzed unit.
-struct FrozenMaps<'a> {
-    /// Whether a local kernel or recorded imported device export has an error exit;
-    /// handled-block lowering uses this to enable device fault markers.
-    fault_delivery: bool,
-    /// Callable definition → alternate-exit type; absent entries have no recorded error channel.
-    function_errors: Arc<FxHashMap<DefId, MirType>>,
-    /// Local zero-argument functions whose sole statement returns a same-typed float literal.
-    literal_return_functions: Arc<FxHashSet<DefId>>,
-    /// Local callable definition → async posture, including explicit `false` entries.
-    function_async: Arc<FxHashMap<DefId, bool>>,
-    /// Local callable definition → generator posture, including explicit `false` entries.
-    function_generator: Arc<FxHashMap<DefId, bool>>,
-    /// Callable definition → per-ABI-parameter payload type for parameters carrying an access
-    /// marker (`ref`, `mut`, `copy`, `own`). Absent definitions have no access-marked parameters.
-    function_access_params: Arc<FxHashMap<DefId, Vec<Option<TypeId>>>>,
-    /// Variant definition → owning enum, for both local and imported declarations.
-    variant_parents: Arc<FxHashMap<DefId, DefId>>,
-    /// Enum definition → variant definitions in declaration/interface order.
-    enum_variants: Arc<FxHashMap<DefId, Vec<DefId>>>,
-    /// Struct definition → generic parameter symbols in declaration/interface order.
-    struct_type_params: Arc<FxHashMap<DefId, Vec<Symbol>>>,
-    /// (Enum definition, variant symbol) → variant definition for named lookup.
-    enum_variant_by_name: Arc<FxHashMap<(DefId, Symbol), DefId>>,
-    /// Local enum definition → generic parameter symbols in declaration order.
-    enum_type_params: Arc<FxHashMap<DefId, Vec<Symbol>>>,
-    /// Variant definition → ordered payload names, common fields before variant fields.
-    variant_fields: Arc<FxHashMap<DefId, Vec<Symbol>>>,
-    /// Variant definition → payload types by field name; order is stored separately.
-    variant_field_tys: Arc<FxHashMap<DefId, FxHashMap<Symbol, MirType>>>,
-    /// Ordered conversion pair → resolver-selected user conversion function.
-    conversion_rows: Arc<FxHashMap<ConversionPair, DefId>>,
-    /// Constant definition → borrowed declaration, retaining its initializer for inlining.
-    top_level_consts: Arc<FxHashMap<DefId, &'a HirConst>>,
-    /// Const-member (`fixum`) genus fields keyed by `(struct, field)`; a read through
-    /// the type name inlines the field's folded initializer.
-    static_fields: Arc<FxHashMap<(DefId, Symbol), &'a HirField>>,
-    /// Const-member (`fixum`) fields of imported genus exports by `(struct, field)`:
-    /// the interface's folded initializer, inlined by a `module.Tab.Z` read.
-    imported_static_fields: Arc<FxHashMap<(DefId, Symbol), HirExpression>>,
-    /// Folded scalar, text, or list values of imported constants by (module binding, member):
-    /// a single-file `module.NAME` read inlines the interface's value.
-    imported_constants: Arc<FxHashMap<(DefId, Symbol), InterfaceConstValue>>,
-    /// Folded constants bound directly by a selective import, keyed by its local definition.
-    imported_constant_bindings: Arc<FxHashMap<DefId, InterfaceConstValue>>,
-    /// Imported struct → field defaults in interface order. Expressions are owned
-    /// consumer-local copies, not references into the producer's HIR or arenas.
-    imported_struct_defaults: Arc<FxHashMap<DefId, Vec<(Symbol, HirExpression)>>>,
-    /// Import-item definition → provider route and any package-resolved call targets.
-    provider_imports: Arc<FxHashMap<DefId, ProviderImport>>,
-    /// (Import-item definition, exported type name) → imported semantic type.
-    imported_type_members: Arc<FxHashMap<(DefId, Symbol), MirType>>,
-    /// (Owner definition, method name) → direct method target, including imported aliases.
-    method_targets: Arc<FxHashMap<(DefId, Symbol), MethodTarget>>,
-    /// Struct definition → its local post-construction `creo` method, when declared.
-    creo_hooks: Arc<FxHashMap<DefId, DefId>>,
-    /// Contract definition → ordered, reachable (struct definition, receiver type) cases.
-    interface_implementors: Arc<FxHashMap<DefId, Vec<(DefId, TypeId)>>>,
-    /// (Imported struct, method name) → provider fallback with the canonical method name.
-    imported_method_providers: Arc<FxHashMap<(DefId, Symbol), ImportedMethodProvider>>,
-    /// Analyzed binding definition → kernel builtin; duplicate definitions keep the last value.
-    gpu_builtins: Arc<FxHashMap<DefId, MirKernelBuiltin>>,
+/// `sermo`, `meus`, and `tuus` are native opaque channel resources; `scrinium` remains a regular
+/// frame struct. Absent definitions simply match nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct ChannelStructDefs {
+    pub(super) sermo: Option<DefId>,
+    pub(super) meus: Option<DefId>,
+    pub(super) tuus: Option<DefId>,
+    pub(super) scrinium: Option<DefId>,
 }
 
-/// Declaration facts collected before any function body needs cross-item lookups.
+impl ChannelStructDefs {
+    /// Whether `def` is one of the three native conversation/ownership resource definitions.
+    pub(super) fn is_native_resource(self, def: DefId) -> bool {
+        Some(def) == self.sermo || Some(def) == self.meus || Some(def) == self.tuus
+    }
+}
+
+/// Package product and module path active during declaration collection.
 ///
-/// Construct through `collect` using a coherent analyzed view. During collection,
-/// mutable maps accumulate declarations; on return, body-facing maps live in
-/// `frozen`, while validation and package-identity metadata remain owned here.
-/// Callers must use `builder_context` rather than read the emptied scratch maps.
+/// Own-function external identities require both a product name and non-empty canonical module
+/// segments; `canonical_segments` enforces that rule in one place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PackageIdentity {
+    product: String,
+    module_segments: Vec<String>,
+}
+
+impl PackageIdentity {
+    fn canonical_segments(&self) -> Option<(&str, &[String])> {
+        (!self.module_segments.is_empty()).then_some((self.product.as_str(), self.module_segments.as_slice()))
+    }
+}
+
+/// Callable posture, error channels, literal-return tags, and access-marker metadata.
+#[derive(Clone, Default)]
+pub(super) struct CallableDeclarationMaps {
+    /// Whether a local kernel or recorded imported device export has an error exit;
+    /// handled-block lowering uses this to enable device fault markers.
+    pub(super) fault_delivery: bool,
+    /// Callable definition → alternate-exit type; absent entries have no recorded error channel.
+    pub(super) function_errors: FxHashMap<DefId, MirType>,
+    /// Local zero-argument functions whose sole statement returns a same-typed float literal.
+    pub(super) literal_return_functions: FxHashSet<DefId>,
+    /// Local callable definition → async posture, including explicit `false` entries.
+    pub(super) function_async: FxHashMap<DefId, bool>,
+    /// Local callable definition → generator posture, including explicit `false` entries.
+    pub(super) function_generator: FxHashMap<DefId, bool>,
+    /// Callable definition → per-ABI-parameter payload type for parameters carrying an access
+    /// marker (`ref`, `mut`, `copy`, `own`). Absent definitions have no access-marked parameters.
+    pub(super) function_access_params: FxHashMap<DefId, Vec<Option<TypeId>>>,
+}
+
+/// Enum and variant metadata shared across body lowering.
+#[derive(Clone, Default)]
+pub(super) struct EnumDeclarationMaps {
+    /// Variant definition → owning enum, for both local and imported declarations.
+    pub(super) variant_parents: FxHashMap<DefId, DefId>,
+    /// Enum definition → variant definitions in declaration/interface order.
+    pub(super) enum_variants: FxHashMap<DefId, Vec<DefId>>,
+    /// (Enum definition, variant symbol) → variant definition for named lookup.
+    pub(super) enum_variant_by_name: FxHashMap<(DefId, Symbol), DefId>,
+    /// Local enum definition → generic parameter symbols in declaration order.
+    pub(super) enum_type_params: FxHashMap<DefId, Vec<Symbol>>,
+    /// Variant definition → payload types by field name; order is stored in `variant_fields`.
+    pub(super) variant_field_tys: FxHashMap<DefId, FxHashMap<Symbol, MirType>>,
+}
+
+/// Struct, method, hook, contract-implementor, and user-conversion dispatch maps.
+#[derive(Clone, Default)]
+pub(super) struct DispatchDeclarationMaps {
+    /// Struct definition → generic parameter symbols in declaration/interface order.
+    pub(super) struct_type_params: FxHashMap<DefId, Vec<Symbol>>,
+    /// Ordered conversion pair → resolver-selected user conversion function.
+    pub(super) conversion_rows: FxHashMap<ConversionPair, DefId>,
+    /// (Owner definition, method name) → direct method target, including imported aliases.
+    pub(super) method_targets: FxHashMap<(DefId, Symbol), MethodTarget>,
+    /// Struct definition → its local post-construction `creo` method, when declared.
+    pub(super) creo_hooks: FxHashMap<DefId, DefId>,
+    /// Contract definition → ordered, reachable (struct definition, receiver type) cases.
+    pub(super) interface_implementors: FxHashMap<DefId, Vec<(DefId, TypeId)>>,
+}
+
+/// Local and imported constant, static-field, and struct-default lookup tables.
+#[derive(Clone, Default)]
+pub(super) struct ConstDeclarationMaps<'a> {
+    /// Constant definition → borrowed declaration, retaining its initializer for inlining.
+    pub(super) top_level_consts: FxHashMap<DefId, &'a HirConst>,
+    /// Const-member (`fixum`) genus fields keyed by `(struct, field)`; a read through
+    /// the type name inlines the field's folded initializer.
+    pub(super) static_fields: FxHashMap<(DefId, Symbol), &'a HirField>,
+    /// Const-member (`fixum`) fields of imported genus exports by `(struct, field)`:
+    /// the interface's folded initializer, inlined by a `module.Tab.Z` read.
+    pub(super) imported_static_fields: FxHashMap<(DefId, Symbol), HirExpression>,
+    /// Folded scalar, text, or list values of imported constants by (module binding, member):
+    /// a single-file `module.NAME` read inlines the interface's value.
+    pub(super) imported_constants: FxHashMap<(DefId, Symbol), InterfaceConstValue>,
+    /// Folded constants bound directly by a selective import, keyed by its local definition.
+    pub(super) imported_constant_bindings: FxHashMap<DefId, InterfaceConstValue>,
+    /// Imported struct → field defaults in interface order. Expressions are owned
+    /// consumer-local copies, not references into the producer's HIR or arenas.
+    pub(super) imported_struct_defaults: FxHashMap<DefId, Vec<(Symbol, HirExpression)>>,
+}
+
+/// Provider import routes, imported nominal members, and GPU builtin binding facts.
+#[derive(Clone, Default)]
+pub(super) struct ImportDeclarationMaps {
+    /// Import-item definition → provider route and any package-resolved call targets.
+    pub(super) provider_imports: FxHashMap<DefId, ProviderImport>,
+    /// (Import-item definition, exported type name) → imported semantic type.
+    pub(super) imported_type_members: FxHashMap<(DefId, Symbol), MirType>,
+    /// (Imported struct, method name) → provider fallback with the canonical method name.
+    pub(super) imported_method_providers: FxHashMap<(DefId, Symbol), ImportedMethodProvider>,
+    /// Analyzed binding definition → kernel builtin; duplicate definitions keep the last value.
+    pub(super) gpu_builtins: FxHashMap<DefId, MirKernelBuiltin>,
+}
+
+/// Immutable snapshot of all body-facing declaration maps produced by `LoweringContextMaps::collect`.
+///
+/// Shared across every `FunctionBuilderContext` in the module through one `Arc`, so per-body setup
+/// clones a single pointer instead of two dozen individual maps. `variant_fields` stays an `Arc`
+/// so `FunctionBuilderContext::variant_fields` can share it in O(1) while preserving its public
+/// test seam.
+#[derive(Clone, Default)]
+pub(super) struct FrozenDeclarationMaps<'a> {
+    pub(super) callables: CallableDeclarationMaps,
+    pub(super) enums: EnumDeclarationMaps,
+    /// Variant definition → ordered payload names, common fields before variant fields.
+    pub(super) variant_fields: Arc<FxHashMap<DefId, Vec<Symbol>>>,
+    pub(super) dispatch: DispatchDeclarationMaps,
+    pub(super) consts: ConstDeclarationMaps<'a>,
+    pub(super) imports: ImportDeclarationMaps,
+    pub(super) channels: ChannelStructDefs,
+}
+
+/// Private mutable collection phase consumed by `LoweringContextMaps::collect`.
+///
+/// Separating the collector from `LoweringContextMaps` makes emptied post-freeze scratch maps
+/// unrepresentable: once `freeze` consumes the collector by value, only the immutable snapshot,
+/// imported-device routes, and validation seed remain.
+struct LoweringContextCollector<'a> {
+    interner: &'a Interner,
+    callables: CallableDeclarationMaps,
+    enums: EnumDeclarationMaps,
+    variant_fields: FxHashMap<DefId, Vec<Symbol>>,
+    dispatch: DispatchDeclarationMaps,
+    consts: ConstDeclarationMaps<'a>,
+    imports: ImportDeclarationMaps,
+    channels: ChannelStructDefs,
+    package: Option<PackageIdentity>,
+    /// Import-item definition → (exported function name → synthetic external definition).
+    package_file_interface_exports: FxHashMap<DefId, FxHashMap<Symbol, DefId>>,
+    /// Imported-device routes by import-item definition.
+    imported_device_routes: FxHashMap<DefId, Vec<ImportedDeviceRoute>>,
+    /// Analyzed builtin binding facts, folded into `imports.gpu_builtins` when frozen.
+    gpu_builtins: Vec<(DefId, radix_mir::MirKernelBuiltin)>,
+    validation: MirValidationContext<'a>,
+}
+
+/// Frozen declaration facts collected before any function body needs cross-item lookups.
+///
+/// Construct through `collect` using a coherent analyzed view. Body-facing maps live behind
+/// `frozen` (shared with every `FunctionBuilderContext` via one `Arc`), while validation and
+/// imported-device routes remain owned here.
 ///
 /// The validation context is only a declaration-level seed: it initially borrows
 /// analyzed types and symbols and has no computed layouts or closure environments.
 /// The parent lowerer completes it before validating a finished MIR program.
 pub struct LoweringContextMaps<'a> {
-    /// Analyzed interner used to resolve annotation, import, and declaration names.
-    interner: &'a Interner,
-    /// Set by failable local kernels or failable exports in recorded device interfaces.
-    fault_delivery: bool,
-    /// Callable definition → error type; normal-only or unrecorded callables have no entry.
-    function_errors: FxHashMap<DefId, MirType>,
-    /// Local function/method async flags; imported targets are not enrolled here.
-    function_async: FxHashMap<DefId, bool>,
-    /// Local function/method generator flags; imported targets are not enrolled here.
-    function_generator: FxHashMap<DefId, bool>,
-    /// Variant definition → parent enum; copied into validation as well as builder maps.
-    variant_parents: FxHashMap<DefId, DefId>,
-    /// Enum declaration → ordered variant defs (local + imported file-interface
-    /// enums). Zero-init of a no-initializer enum-typed local picks the first
-    /// variant; `variant_parents` only knows the reverse direction.
-    enum_variants: FxHashMap<DefId, Vec<DefId>>,
-    /// (enum declaration, variant name) → variant def. Compiler-synthesized
-    /// arms (the `capta` boundary's `thrown { error }` wrap) resolve the
-    /// builtin enum's variants by name, exactly as authored patterns do.
-    enum_variant_by_name: FxHashMap<(DefId, Symbol), DefId>,
-    /// Local enum → declared generic parameters, with an empty vector for nongeneric enums.
-    enum_type_params: FxHashMap<DefId, Vec<Symbol>>,
-    /// Variant → ordered payload symbols, common fields first; empty for payload-free variants.
-    variant_fields: FxHashMap<DefId, Vec<Symbol>>,
-    /// Variant → field-name/type lookup accompanying the ordered payload symbols.
-    variant_field_tys: FxHashMap<DefId, FxHashMap<Symbol, MirType>>,
-    /// User conversion functions keyed by ordered (source, destination) type pair.
-    /// Resolver registry rows, not destination-enum shape, select the callable.
-    conversion_rows: FxHashMap<ConversionPair, DefId>,
-    /// Local struct named `sermo`, used by channel intrinsics; `None` if not encountered.
-    sermo_def: Option<DefId>,
-    /// Local struct named `meus`, used by channel send intrinsics; `None` if absent.
-    meus_def: Option<DefId>,
-    /// Local struct named `tuus`, used by channel receive intrinsics; `None` if absent.
-    tuus_def: Option<DefId>,
-    /// Local struct named `scrinium`, used for channel frames; `None` if absent.
-    scrinium_def: Option<DefId>,
-    /// Local constant declarations borrowed for expression inlining, keyed by definition.
-    top_level_consts: FxHashMap<DefId, &'a HirConst>,
-    /// Local static field nodes by (struct, field), kept separate from instance-field maps.
-    static_fields: FxHashMap<(DefId, Symbol), &'a HirField>,
-    /// Imported const-field initializers by (struct, field); only fields with defaults appear.
-    imported_static_fields: FxHashMap<(DefId, Symbol), HirExpression>,
-    /// Folded values for observed (module binding, constant member) reads in this HIR.
-    imported_constants: FxHashMap<(DefId, Symbol), InterfaceConstValue>,
-    /// Folded constants introduced as local names by selective imports.
-    imported_constant_bindings: FxHashMap<DefId, InterfaceConstValue>,
-    /// Import-item definition → raw provider route plus any resolved package targets.
-    provider_imports: FxHashMap<DefId, ProviderImport>,
-    /// (Import-item definition, type member) → resolver-known nominal type for qualified tests.
-    imported_type_members: FxHashMap<(DefId, Symbol), MirType>,
-    /// Imported nominal methods by canonical and surface names, used if no direct target exists.
-    imported_method_providers: FxHashMap<(DefId, Symbol), ImportedMethodProvider>,
-    /// Imported struct → owned, consumer-local field defaults in interface order.
-    /// No entry means no initializers were supplied, not that construction is invalid.
-    imported_struct_defaults: FxHashMap<DefId, Vec<(Symbol, HirExpression)>>,
-    /// Import-item definition → (exported function name → synthetic external definition).
-    /// Only nongeneric exports of recognized relative package imports are recorded;
-    /// an empty map means no such targets, not that the provider route is invalid.
-    package_file_interface_exports: FxHashMap<DefId, FxHashMap<Symbol, DefId>>,
+    /// Immutable body-facing declaration snapshot shared with every `FunctionBuilderContext`.
+    frozen: Arc<FrozenDeclarationMaps<'a>>,
     /// Imported-device routes by import-item definition: role, launch visibility,
     /// provider identity, and body channel for later package composition. Collection
     /// preserves a missing body channel; it does not grant execution permission.
     imported_device_routes: FxHashMap<DefId, Vec<ImportedDeviceRoute>>,
-    /// Current package product; `None` means the caller supplied no package identities.
-    package_product: Option<String>,
-    /// Current module's canonical path segments. Empty without package identities or
-    /// when the supplied path is empty; own-function external identities then stay absent.
-    package_module_segments: Vec<String>,
-    /// (Struct definition, method symbol) → direct local or package-imported method definition.
-    method_targets: FxHashMap<(DefId, Symbol), MethodTarget>,
-    /// Genus → its `creo` post-construction hook method. Typed construction
-    /// calls the hook once the fields are initialized.
-    creo_hooks: FxHashMap<DefId, DefId>,
-    /// Contract → (struct definition, receiver type) cases for type-test dispatch.
-    /// Local cases retain declaration order; eligible package-imported nongeneric
-    /// cases are appended, with repeated imported cases suppressed.
-    interface_implementors: FxHashMap<DefId, Vec<(DefId, TypeId)>>,
-    /// Analyzed builtin binding facts, converted from a vector to a lookup map when frozen.
-    gpu_builtins: Vec<(DefId, radix_mir::MirKernelBuiltin)>,
-    /// Shared body-facing snapshot, populated only after all collection passes finish.
-    frozen: FrozenMaps<'a>,
     /// Declaration metadata for MIR validation, not yet a complete execution context.
     /// The caller supplies final types, layouts, symbols, closures, and display facts.
     pub(super) validation: MirValidationContext<'a>,
@@ -263,72 +278,80 @@ impl<'a> LoweringContextMaps<'a> {
     /// aliases in unspecified order, so no canonical alias spelling is selected for
     /// display names here. Ordered field/variant vectors retain their own order.
     /// Collection neither emits diagnostics nor certifies that the resulting MIR
-    /// will pass validation. Body-facing scratch maps are drained into `frozen` on
-    /// return; the validation seed and package-route tables remain owned by `Self`.
+    /// will pass validation.
     pub(super) fn collect(unit: AnalyzedModuleApplicationView<'a>) -> Self {
-        let mut maps = Self {
+        let mut collector = LoweringContextCollector::new(unit);
+        // Provider imports copy resolved function targets during the HIR visit;
+        // package identities must therefore exist before that visit begins.
+        collector.record_package_import_identities(unit);
+        collector.visit_program(unit.hir);
+        collector.record_conversion_rows(unit);
+        for item in unit.libraries.items.values() {
+            collector.record_library_item_identity(item);
+        }
+        // Imported declarations have resolver-owned interfaces, not local HIR
+        // items. Add them before freezing so all bodies see the same nominal facts.
+        collector.record_imported_struct_items(unit);
+        collector.record_imported_type_members(unit);
+        collector.record_imported_constants(unit);
+        collector.record_imported_enum_items(unit);
+        collector.record_top_level_consts_and_static_fields(unit);
+        collector.freeze(unit)
+    }
+
+    /// Assemble a body context by sharing the frozen declaration maps through one `Arc`.
+    ///
+    /// Use only after `collect`. The supplied interner must preserve the analyzed
+    /// symbols and include `empty_textus` and all diagnostic symbols. Field/type,
+    /// parameter, imported-callable, shape, policy, and CLI tables must use the same
+    /// identity namespaces.
+    ///
+    /// The result owns its shared-map references and does not borrow `self`, but
+    /// retains `'a` borrows of analyzed HIR and the supplied interner. The collector
+    /// may be dropped independently; the borrowed input must remain alive for `'a`.
+    pub(super) fn builder_context(
+        &self,
+        interner: &'a Interner,
+        empty_textus: radix_lexer::Symbol,
+        diagnostics: DiagnosticSymbols,
+        body_tables: Arc<super::BodyDeclarationTables<'a>>,
+        shapes: Arc<super::ShapeLoweringFacts>,
+        tensor_edges: super::TensorEdgeLoweringContext,
+        cli: super::CliLoweringContext,
+        kernel_lowering: KernelLowering,
+        range_guard_i64_edges: RangeGuardI64Edges,
+    ) -> FunctionBuilderContext<'a> {
+        FunctionBuilderContext {
+            interner: Some(interner),
+            empty_textus,
+            diagnostics,
+            frozen: Arc::clone(&self.frozen),
+            variant_fields: Arc::clone(&self.frozen.variant_fields),
+            body_tables,
+            shapes,
+            tensor_edges,
+            cli,
+            kernel_lowering,
+            range_guard_i64_edges,
+        }
+    }
+}
+
+impl<'a> LoweringContextCollector<'a> {
+    fn new(unit: AnalyzedModuleApplicationView<'a>) -> Self {
+        Self {
             interner: unit.interner,
-            fault_delivery: false,
-            function_errors: FxHashMap::default(),
-            function_async: FxHashMap::default(),
-            function_generator: FxHashMap::default(),
-            variant_parents: FxHashMap::default(),
-            enum_variants: FxHashMap::default(),
-            enum_variant_by_name: FxHashMap::default(),
-            enum_type_params: FxHashMap::default(),
+            callables: CallableDeclarationMaps::default(),
+            enums: EnumDeclarationMaps::default(),
             variant_fields: FxHashMap::default(),
-            variant_field_tys: FxHashMap::default(),
-            conversion_rows: FxHashMap::default(),
-            sermo_def: None,
-            meus_def: None,
-            tuus_def: None,
-            scrinium_def: None,
-            top_level_consts: FxHashMap::default(),
-            static_fields: FxHashMap::default(),
-            imported_static_fields: FxHashMap::default(),
-            imported_constants: FxHashMap::default(),
-            imported_constant_bindings: FxHashMap::default(),
-            provider_imports: FxHashMap::default(),
-            imported_type_members: FxHashMap::default(),
-            imported_method_providers: FxHashMap::default(),
-            imported_struct_defaults: FxHashMap::default(),
+            dispatch: DispatchDeclarationMaps::default(),
+            consts: ConstDeclarationMaps::default(),
+            imports: ImportDeclarationMaps::default(),
+            channels: ChannelStructDefs::default(),
+            package: None,
             package_file_interface_exports: FxHashMap::default(),
             imported_device_routes: FxHashMap::default(),
-            package_product: None,
-            package_module_segments: Vec::new(),
-            method_targets: FxHashMap::default(),
-            creo_hooks: FxHashMap::default(),
-            interface_implementors: FxHashMap::default(),
             gpu_builtins: unit.gpu_builtins.to_vec(),
-            frozen: FrozenMaps {
-                fault_delivery: false,
-                function_errors: Arc::new(FxHashMap::default()),
-                literal_return_functions: Arc::new(FxHashSet::default()),
-                function_async: Arc::new(FxHashMap::default()),
-                function_generator: Arc::new(FxHashMap::default()),
-                function_access_params: Arc::new(FxHashMap::default()),
-                variant_parents: Arc::new(FxHashMap::default()),
-                enum_variants: Arc::new(FxHashMap::default()),
-                struct_type_params: Arc::new(FxHashMap::default()),
-                enum_variant_by_name: Arc::new(FxHashMap::default()),
-                enum_type_params: Arc::new(FxHashMap::default()),
-                variant_fields: Arc::new(FxHashMap::default()),
-                variant_field_tys: Arc::new(FxHashMap::default()),
-                conversion_rows: Arc::new(FxHashMap::default()),
-                top_level_consts: Arc::new(FxHashMap::default()),
-                static_fields: Arc::new(FxHashMap::default()),
-                imported_static_fields: Arc::new(FxHashMap::default()),
-                imported_constants: Arc::new(FxHashMap::default()),
-                imported_constant_bindings: Arc::new(FxHashMap::default()),
-                imported_struct_defaults: Arc::new(FxHashMap::default()),
-                provider_imports: Arc::new(FxHashMap::default()),
-                imported_type_members: Arc::new(FxHashMap::default()),
-                method_targets: Arc::new(FxHashMap::default()),
-                creo_hooks: Arc::new(FxHashMap::default()),
-                interface_implementors: Arc::new(FxHashMap::default()),
-                imported_method_providers: Arc::new(FxHashMap::default()),
-                gpu_builtins: Arc::new(FxHashMap::default()),
-            },
             validation: MirValidationContext {
                 // Interim borrow of the analyzed unit's arena; the lowering
                 // entry point replaces it with the lowering-owned extension
@@ -370,41 +393,43 @@ impl<'a> LoweringContextMaps<'a> {
                 closure_environments: FxHashMap::default(),
                 ad_routes: FxHashMap::default(),
             },
-        };
-        // Provider imports copy resolved function targets during the HIR visit;
-        // package identities must therefore exist before that visit begins.
-        maps.record_package_import_identities(unit);
-        maps.visit_program(unit.hir);
-        maps.record_conversion_rows(unit);
-        for item in unit.libraries.items.values() {
-            maps.record_library_item_identity(item);
         }
-        // Imported declarations have resolver-owned interfaces, not local HIR
-        // items. Add them before freezing so all bodies see the same nominal facts.
-        maps.record_imported_struct_items(unit);
-        maps.record_imported_type_members(unit);
-        maps.record_imported_constants(unit);
-        maps.record_imported_enum_items(unit);
+    }
+
+    fn record_top_level_consts_and_static_fields(&mut self, unit: AnalyzedModuleApplicationView<'a>) {
         for item in &unit.hir.items {
             match &item.kind {
                 HirItemKind::Constant(konst) => {
-                    maps.top_level_consts.insert(item.def_id, konst);
+                    self.consts.top_level_consts.insert(item.def_id, konst);
                 }
                 HirItemKind::Struct(strukt) => {
                     for field in strukt.fields.iter().filter(|field| field.is_static()) {
-                        maps.static_fields.insert((item.def_id, field.name), field);
+                        self.consts
+                            .static_fields
+                            .insert((item.def_id, field.name), field);
                     }
                 }
-                _ => {}
+                HirItemKind::Function(_)
+                | HirItemKind::Enum(_)
+                | HirItemKind::Interface(_)
+                | HirItemKind::TypeAlias(_)
+                | HirItemKind::Import(_)
+                | HirItemKind::Schema(_) => {}
             }
         }
+    }
+
+    fn collect_function_access_params(
+        &self,
+        unit: AnalyzedModuleApplicationView<'a>,
+    ) -> FxHashMap<DefId, Vec<Option<TypeId>>> {
         let mut function_access_params = FxHashMap::default();
-        for (def_id, signature) in &maps.validation.functions {
+        for (def_id, signature) in &self.validation.functions {
             let markers: Vec<Option<TypeId>> = signature
                 .params
                 .iter()
                 .map(|param| {
-                    let (marker, payload) = maps
+                    let (marker, payload) = self
                         .validation
                         .types
                         .peel_access_marker(param.ty.semantic_id());
@@ -420,7 +445,7 @@ impl<'a> LoweringContextMaps<'a> {
                 for method in &interface.methods {
                     let markers: Vec<Option<TypeId>> = std::iter::once(None)
                         .chain(method.params.iter().map(|param| {
-                            let (marker, payload) = maps.validation.types.peel_access_marker(param.ty);
+                            let (marker, payload) = self.validation.types.peel_access_marker(param.ty);
                             marker.map(|_| payload)
                         }))
                         .collect();
@@ -432,10 +457,11 @@ impl<'a> LoweringContextMaps<'a> {
                 }
             }
         }
-        // No declaration writes may follow this handoff: builders only read
-        // `frozen`, and subsequent writes to the emptied scratch maps would be lost.
-        let literal_return_functions = unit
-            .hir
+        function_access_params
+    }
+
+    fn collect_literal_return_functions(unit: AnalyzedModuleApplicationView<'a>) -> FxHashSet<DefId> {
+        unit.hir
             .items
             .iter()
             .filter_map(|item| {
@@ -474,147 +500,28 @@ impl<'a> LoweringContextMaps<'a> {
                     ))
                 .then_some(item.def_id)
             })
-            .collect();
-        maps.frozen = FrozenMaps {
-            fault_delivery: maps.fault_delivery,
-            function_errors: Arc::new(core::mem::take(&mut maps.function_errors)),
-            literal_return_functions: Arc::new(literal_return_functions),
-            function_async: Arc::new(core::mem::take(&mut maps.function_async)),
-            function_generator: Arc::new(core::mem::take(&mut maps.function_generator)),
-            function_access_params: Arc::new(function_access_params),
-            variant_parents: Arc::new(core::mem::take(&mut maps.variant_parents)),
-            enum_variants: Arc::new(core::mem::take(&mut maps.enum_variants)),
-            struct_type_params: Arc::new(maps.validation.struct_type_params.clone()),
-            enum_variant_by_name: Arc::new(core::mem::take(&mut maps.enum_variant_by_name)),
-            enum_type_params: Arc::new(core::mem::take(&mut maps.enum_type_params)),
-            variant_fields: Arc::new(core::mem::take(&mut maps.variant_fields)),
-            variant_field_tys: Arc::new(core::mem::take(&mut maps.variant_field_tys)),
-            conversion_rows: Arc::new(core::mem::take(&mut maps.conversion_rows)),
-            top_level_consts: Arc::new(core::mem::take(&mut maps.top_level_consts)),
-            static_fields: Arc::new(core::mem::take(&mut maps.static_fields)),
-            imported_static_fields: Arc::new(core::mem::take(&mut maps.imported_static_fields)),
-            imported_constants: Arc::new(core::mem::take(&mut maps.imported_constants)),
-            imported_constant_bindings: Arc::new(core::mem::take(&mut maps.imported_constant_bindings)),
-            imported_struct_defaults: Arc::new(core::mem::take(&mut maps.imported_struct_defaults)),
-            provider_imports: Arc::new(core::mem::take(&mut maps.provider_imports)),
-            imported_type_members: Arc::new(core::mem::take(&mut maps.imported_type_members)),
-            method_targets: Arc::new(core::mem::take(&mut maps.method_targets)),
-            creo_hooks: Arc::new(core::mem::take(&mut maps.creo_hooks)),
-            interface_implementors: Arc::new(core::mem::take(&mut maps.interface_implementors)),
-            imported_method_providers: Arc::new(core::mem::take(&mut maps.imported_method_providers)),
-            gpu_builtins: Arc::new(
-                core::mem::take(&mut maps.gpu_builtins)
-                    .into_iter()
-                    .collect::<FxHashMap<DefId, MirKernelBuiltin>>(),
-            ),
-        };
-        maps
+            .collect()
     }
 
-    /// Assemble a body context by sharing the frozen declaration maps through `Arc`.
-    ///
-    /// Use only after `collect`. The supplied interner must preserve the analyzed
-    /// symbols and include `empty_textus` and all diagnostic symbols. Field/type,
-    /// parameter, imported-callable, and CLI tables must use the same identity
-    /// namespaces; empty tables mean no corresponding declarations or adapter facts.
-    /// `cli_adapter_active` selects whether CLI adapter lowering is in progress.
-    ///
-    /// The result owns its shared-map references and does not borrow `self`, but
-    /// retains `'a` borrows of analyzed HIR and the supplied interner. The collector
-    /// may be dropped independently; the borrowed input must remain alive for `'a`.
-    /// Shape/index facts and tensor policies initially default to empty, the tensor
-    /// work queue is fresh, kernel lowering defaults to device mode, and i64 range
-    /// edge guards are enabled. The parent `MirLowerer::builder_context` replaces
-    /// these with analyzed facts, its shared queue, and the requested options before
-    /// lowering a body. This assembly performs no validation or diagnostic emission.
-    pub(super) fn builder_context(
-        &self,
-        interner: &'a Interner,
-        empty_textus: radix_lexer::Symbol,
-        diagnostics: DiagnosticSymbols,
-        structs: Arc<FxHashMap<DefId, Vec<&'a HirField>>>,
-        struct_field_types: Arc<FxHashMap<DefId, FxHashMap<radix_lexer::Symbol, MirType>>>,
-        function_params: Arc<FxHashMap<DefId, Vec<CallableParamMeta<'a>>>>,
-        imported_function_params: Arc<FxHashMap<DefId, Vec<super::ImportedCallableParam>>>,
-        cli_parsed_record_fields_by_type: Arc<FxHashMap<radix_types::TypeId, Vec<MirRuntimeRecordField>>>,
-        cli_record_fields_by_type: Arc<FxHashMap<radix_types::TypeId, Vec<MirRuntimeRecordField>>>,
-        cli_adapter_active: bool,
-    ) -> FunctionBuilderContext<'a> {
-        FunctionBuilderContext {
-            interner: Some(interner),
-            empty_textus,
-            diagnostic_format_templates: diagnostics.format_templates,
-            diagnostic_separator: diagnostics.separator,
-            diagnostic_nihil: diagnostics.nihil,
-            diagnostic_lockstep_length_mismatch: diagnostics.lockstep_length_mismatch,
-            diagnostic_ordo_no_member: diagnostics.ordo_no_member,
-            diagnostic_potentia_negative_exponent: diagnostics.potentia_negative_exponent,
-            diagnostic_numerus_division_failed: diagnostics.numerus_division_failed,
-            diagnostic_modulus_division_failed: diagnostics.modulus_division_failed,
-            diagnostic_numerus_overflow: diagnostics.numerus_overflow,
-            diagnostic_negative_shift_count: diagnostics.negative_shift_count,
-            diagnostic_range_step_not_positive: diagnostics.range_step_not_positive,
-            diagnostic_map_changed_size: diagnostics.map_changed_size,
-            diagnostic_ponde_invalid_index: diagnostics.ponde_invalid_index,
-            diagnostic_accipe_invalid_index: diagnostics.accipe_invalid_index,
-            diagnostic_at_out_of_range: diagnostics.at_out_of_range,
-            diagnostic_slice_out_of_range: diagnostics.slice_out_of_range,
-            diagnostic_take_out_of_range: diagnostics.take_out_of_range,
-            diagnostic_take_last_out_of_range: diagnostics.take_last_out_of_range,
-            diagnostic_drop_out_of_range: diagnostics.drop_out_of_range,
-            diagnostic_ranged_push_past_maximum: diagnostics.ranged_push_past_maximum,
-            diagnostic_ranged_remove_below_minimum: diagnostics.ranged_remove_below_minimum,
-            diagnostic_bounded_push_past_capacity: diagnostics.bounded_push_past_capacity,
-            diagnostic_rounding_hints: diagnostics.rounding_hints,
-            fault_delivery: self.frozen.fault_delivery,
-            function_errors: Arc::clone(&self.frozen.function_errors),
-            function_async: Arc::clone(&self.frozen.function_async),
-            function_generator: Arc::clone(&self.frozen.function_generator),
-            function_access_params: Arc::clone(&self.frozen.function_access_params),
-            function_params,
-            imported_function_params,
-            tensor_edge_policies: Arc::new(radix_hir::TensorEdgePolicyTable::default()),
-            pending_tensor_limes: Arc::new(std::sync::Mutex::new(Vec::new())),
-            shape_calls: Arc::new(FxHashMap::default()),
-            shape_functions: Arc::new(FxHashMap::default()),
-            call_size_bindings: Arc::new(FxHashMap::default()),
-            shape_stores: Arc::new(FxHashMap::default()),
-            proven_indexes: Arc::new(FxHashSet::default()),
-            function_size_bindings: Arc::new(FxHashMap::default()),
-            structs,
-            struct_field_types,
-            imported_struct_defaults: Arc::clone(&self.frozen.imported_struct_defaults),
-            variant_parents: Arc::clone(&self.frozen.variant_parents),
-            enum_variants: Arc::clone(&self.frozen.enum_variants),
-            struct_type_params: Arc::clone(&self.frozen.struct_type_params),
-            enum_variant_by_name: Arc::clone(&self.frozen.enum_variant_by_name),
-            enum_type_params: Arc::clone(&self.frozen.enum_type_params),
-            variant_fields: Arc::clone(&self.frozen.variant_fields),
-            variant_field_tys: Arc::clone(&self.frozen.variant_field_tys),
-            conversion_rows: Arc::clone(&self.frozen.conversion_rows),
-            sermo_def: self.sermo_def,
-            meus_def: self.meus_def,
-            tuus_def: self.tuus_def,
-            scrinium_def: self.scrinium_def,
-            literal_return_functions: Arc::clone(&self.frozen.literal_return_functions),
-            top_level_consts: Arc::clone(&self.frozen.top_level_consts),
-            static_fields: Arc::clone(&self.frozen.static_fields),
-            imported_static_fields: Arc::clone(&self.frozen.imported_static_fields),
-            imported_constants: Arc::clone(&self.frozen.imported_constants),
-            imported_constant_bindings: Arc::clone(&self.frozen.imported_constant_bindings),
-            provider_imports: Arc::clone(&self.frozen.provider_imports),
-            imported_type_members: Arc::clone(&self.frozen.imported_type_members),
-            method_targets: Arc::clone(&self.frozen.method_targets),
-            creo_hooks: Arc::clone(&self.frozen.creo_hooks),
-            interface_implementors: Arc::clone(&self.frozen.interface_implementors),
-            imported_method_providers: Arc::clone(&self.frozen.imported_method_providers),
-            gpu_builtins: Arc::clone(&self.frozen.gpu_builtins),
-            cli_parsed_record_fields_by_type,
-            cli_record_fields_by_type,
-            cli_adapter_active,
-            kernel_lowering: KernelLowering::Device,
-            range_guard_i64_edges: true,
-        }
+    /// Consume the mutable collector and produce the immutable `LoweringContextMaps`.
+    fn freeze(mut self, unit: AnalyzedModuleApplicationView<'a>) -> LoweringContextMaps<'a> {
+        self.callables.function_access_params = self.collect_function_access_params(unit);
+        self.callables.literal_return_functions = Self::collect_literal_return_functions(unit);
+        self.dispatch
+            .struct_type_params
+            .clone_from(&self.validation.struct_type_params);
+        self.imports.gpu_builtins = self.gpu_builtins.into_iter().collect();
+
+        let frozen = Arc::new(FrozenDeclarationMaps {
+            callables: self.callables,
+            enums: self.enums,
+            variant_fields: Arc::new(self.variant_fields),
+            dispatch: self.dispatch,
+            consts: self.consts,
+            imports: self.imports,
+            channels: self.channels,
+        });
+        LoweringContextMaps { frozen, imported_device_routes: self.imported_device_routes, validation: self.validation }
     }
 
     /// Record local callable posture, plus a signature when a return type exists.
@@ -624,13 +531,17 @@ impl<'a> LoweringContextMaps<'a> {
     /// Package-aware functions also receive external identities when the current
     /// module path is nonempty, so callers and definitions can name the same symbol.
     fn record_function_item(&mut self, def_id: DefId, function: &HirFunction) {
-        self.function_async.insert(def_id, function.is_async);
-        self.function_generator
+        self.callables
+            .function_async
+            .insert(def_id, function.is_async);
+        self.callables
+            .function_generator
             .insert(def_id, function.is_generator);
         if let Some(err_ty) = function.err_ty {
-            self.function_errors
+            self.callables
+                .function_errors
                 .insert(def_id, MirType::semantic(err_ty));
-            self.fault_delivery |= function.is_kernel;
+            self.callables.fault_delivery |= function.is_kernel;
         }
         if let Some(return_ty) = function.ret_ty {
             let return_ty = if function.is_async && function.is_generator {
@@ -662,14 +573,16 @@ impl<'a> LoweringContextMaps<'a> {
         }
         // Cross-module calls and their defining module must agree on a
         // canonical symbol even though their definition IDs are module-local.
-        if let Some(product) = &self.package_product
-            && !self.package_module_segments.is_empty()
+        if let Some((product, module_segments)) = self
+            .package
+            .as_ref()
+            .and_then(PackageIdentity::canonical_segments)
         {
             self.validation.external_function_identities.insert(
                 def_id,
                 MirExternalFunctionIdentity::new(
-                    product.clone(),
-                    self.package_module_segments.clone(),
+                    product.to_owned(),
+                    module_segments.to_vec(),
                     self.interner.resolve(function.name),
                 ),
             );
@@ -707,22 +620,22 @@ impl<'a> LoweringContextMaps<'a> {
         // ordinary aggregate storage; `scrinium` remains a normal frame struct.
         match self.interner.resolve(strukt.name) {
             "sermo" => {
-                self.sermo_def = Some(def_id);
+                self.channels.sermo = Some(def_id);
                 self.validation.sermo_def = Some(def_id);
                 self.validation.opaque_structs.insert(def_id);
             }
             "meus" => {
-                self.meus_def = Some(def_id);
+                self.channels.meus = Some(def_id);
                 self.validation.meus_def = Some(def_id);
                 self.validation.opaque_structs.insert(def_id);
             }
             "tuus" => {
-                self.tuus_def = Some(def_id);
+                self.channels.tuus = Some(def_id);
                 self.validation.tuus_def = Some(def_id);
                 self.validation.opaque_structs.insert(def_id);
             }
             "scrinium" => {
-                self.scrinium_def = Some(def_id);
+                self.channels.scrinium = Some(def_id);
             }
             _ => {}
         }
@@ -794,7 +707,8 @@ impl<'a> LoweringContextMaps<'a> {
                     .entry(def_id)
                     .or_default()
                     .insert(contract.contract);
-                self.interface_implementors
+                self.dispatch
+                    .interface_implementors
                     .entry(contract.contract)
                     .or_default()
                     .push((def_id, receiver_ty));
@@ -830,7 +744,7 @@ impl<'a> LoweringContextMaps<'a> {
             // in this unit).
             if let Some(params) = unit.resolver.imported_enum_type_params(enum_def) {
                 let params = params.to_vec();
-                self.enum_type_params.insert(enum_def, params.clone());
+                self.enums.enum_type_params.insert(enum_def, params.clone());
                 self.validation.enum_type_params.insert(enum_def, params);
             }
             let enum_name = self
@@ -843,10 +757,13 @@ impl<'a> LoweringContextMaps<'a> {
                 .iter()
                 .map(|variant| variant.def_id)
                 .collect::<Vec<_>>();
-            self.enum_variants.insert(enum_def, variant_defs.clone());
+            self.enums
+                .enum_variants
+                .insert(enum_def, variant_defs.clone());
             self.validation.enum_variants.insert(enum_def, variant_defs);
             for variant in &variants {
-                self.enum_variant_by_name
+                self.enums
+                    .enum_variant_by_name
                     .insert((enum_def, variant.name), variant.def_id);
             }
             let commune = unit
@@ -856,7 +773,7 @@ impl<'a> LoweringContextMaps<'a> {
                 .map(|field| (field.name, field.ty))
                 .collect::<Vec<_>>();
             for variant in &variants {
-                self.variant_parents.insert(variant.def_id, enum_def);
+                self.enums.variant_parents.insert(variant.def_id, enum_def);
                 self.validation
                     .variant_parents
                     .insert(variant.def_id, enum_def);
@@ -879,7 +796,8 @@ impl<'a> LoweringContextMaps<'a> {
                 for field in &variant.fields {
                     fields.insert(field.name, MirType::semantic(field.ty));
                 }
-                self.variant_field_tys
+                self.enums
+                    .variant_field_tys
                     .insert(variant.def_id, fields.clone());
                 self.validation
                     .variant_fields
@@ -911,7 +829,8 @@ impl<'a> LoweringContextMaps<'a> {
                 fields.insert(field.name, MirType::semantic(field.ty));
                 if let Some(init) = field.init {
                     if field.modifier == Some(radix_syntax::FieldModifier::Const) {
-                        self.imported_static_fields
+                        self.consts
+                            .imported_static_fields
                             .insert((def_id, field.name), init.clone());
                     }
                     defaults.push((field.name, init));
@@ -944,7 +863,9 @@ impl<'a> LoweringContextMaps<'a> {
                 .mutable_struct_fields
                 .insert(def_id, mutable_fields);
             if !defaults.is_empty() {
-                self.imported_struct_defaults.insert(def_id, defaults);
+                self.consts
+                    .imported_struct_defaults
+                    .insert(def_id, defaults);
             }
         }
 
@@ -962,15 +883,22 @@ impl<'a> LoweringContextMaps<'a> {
             };
             for import_item in &import.items {
                 let binding = import_item.alias.unwrap_or(import_item.name);
-                let Some(provider) = self.provider_imports.get(&import_item.def_id).cloned() else {
+                let Some(provider) = self
+                    .imports
+                    .provider_imports
+                    .get(&import_item.def_id)
+                    .cloned()
+                else {
                     continue;
                 };
                 for (def_id, _, methods, _) in unit.resolver.imported_file_structs_for_namespace(binding) {
                     for method in methods {
                         let target = ImportedMethodProvider { provider: provider.clone(), canonical_name: method.name };
-                        self.imported_method_providers
+                        self.imports
+                            .imported_method_providers
                             .insert((def_id, method.name), target.clone());
-                        self.imported_method_providers
+                        self.imports
+                            .imported_method_providers
                             .insert((def_id, method.surface_name), target);
                     }
                 }
@@ -1016,14 +944,20 @@ impl<'a> LoweringContextMaps<'a> {
                             continue;
                         };
                         let target = MethodTarget { def_id: target_def };
-                        self.method_targets.insert((owner_def, method.name), target);
-                        self.method_targets
+                        self.dispatch
+                            .method_targets
+                            .insert((owner_def, method.name), target);
+                        self.dispatch
+                            .method_targets
                             .insert((owner_def, method.surface_name), target);
                         let (return_ty, error_ty) =
                             imported_method_call_signature(self.validation.types.as_table(), &method.sig);
-                        self.function_async.insert(target_def, method.sig.is_async);
+                        self.callables
+                            .function_async
+                            .insert(target_def, method.sig.is_async);
                         if let Some(err_ty) = error_ty {
-                            self.function_errors
+                            self.callables
+                                .function_errors
                                 .insert(target_def, MirType::semantic(err_ty));
                         }
                         self.validation.method_defs.insert(target_def);
@@ -1117,6 +1051,7 @@ impl<'a> LoweringContextMaps<'a> {
                     }
                     for contract in declared {
                         let implementors = self
+                            .dispatch
                             .interface_implementors
                             .entry(contract.contract)
                             .or_default();
@@ -1146,12 +1081,15 @@ impl<'a> LoweringContextMaps<'a> {
         module_segments: &[String],
     ) {
         let target = MethodTarget { def_id: method.def_id };
-        self.method_targets
+        self.dispatch
+            .method_targets
             .insert((owner_def_id, method.name), target);
-        self.method_targets
+        self.dispatch
+            .method_targets
             .insert((owner_def_id, method.surface_name), target);
         if let Some(err_ty) = method.sig.err {
-            self.function_errors
+            self.callables
+                .function_errors
                 .insert(method.def_id, MirType::semantic(err_ty));
         }
         self.validation.method_defs.insert(method.def_id);
@@ -1192,7 +1130,8 @@ impl<'a> LoweringContextMaps<'a> {
                     let Some(ty) = unit.resolver.namespace_file_type(namespace, export.member) else {
                         continue;
                     };
-                    self.imported_type_members
+                    self.imports
+                        .imported_type_members
                         .insert((import_item.def_id, export.member), MirType::semantic(ty));
                 }
             }
@@ -1236,7 +1175,7 @@ impl<'a> LoweringContextMaps<'a> {
         }
         let mut reads = Reads { unit, found: FxHashMap::default() };
         radix_hir::visit::walk_program(&mut reads, unit.hir);
-        self.imported_constants = reads.found;
+        self.consts.imported_constants = reads.found;
         for item in &unit.hir.items {
             let HirItemKind::Import(import) = &item.kind else {
                 continue;
@@ -1249,7 +1188,8 @@ impl<'a> LoweringContextMaps<'a> {
                     .resolver
                     .namespace_file_const_value_canonical(import.path, binding.name)
                 {
-                    self.imported_constant_bindings
+                    self.consts
+                        .imported_constant_bindings
                         .insert(binding.def_id, value.clone());
                 }
             }
@@ -1265,29 +1205,35 @@ impl<'a> LoweringContextMaps<'a> {
     /// Async/generator posture and alternate exits are still recorded, and a
     /// method named `creo` becomes the owner's hook.
     fn record_method_item(&mut self, owner_def_id: DefId, owner_name: Symbol, receiver_ty: TypeId, method: &HirMethod) {
-        self.function_async
+        self.callables
+            .function_async
             .insert(method.def_id, method.func.is_async);
-        self.function_generator
+        self.callables
+            .function_generator
             .insert(method.def_id, method.func.is_generator);
-        self.method_targets
+        self.dispatch
+            .method_targets
             .insert((owner_def_id, method.func.name), MethodTarget { def_id: method.def_id });
         if self.interner.resolve(method.func.name) == "creo" {
-            self.creo_hooks.insert(owner_def_id, method.def_id);
+            self.dispatch.creo_hooks.insert(owner_def_id, method.def_id);
         }
         if let Some(err_ty) = method.func.err_ty {
-            self.function_errors
+            self.callables
+                .function_errors
                 .insert(method.def_id, MirType::semantic(err_ty));
-            self.fault_delivery |= method.func.is_kernel;
+            self.callables.fault_delivery |= method.func.is_kernel;
         }
         self.validation.method_defs.insert(method.def_id);
-        if let Some(product) = &self.package_product
-            && !self.package_module_segments.is_empty()
+        if let Some((product, module_segments)) = self
+            .package
+            .as_ref()
+            .and_then(PackageIdentity::canonical_segments)
         {
             self.validation.external_function_identities.insert(
                 method.def_id,
                 MirExternalFunctionIdentity::new(
-                    product.clone(),
-                    self.package_module_segments.clone(),
+                    product.to_owned(),
+                    module_segments.to_vec(),
                     format!(
                         "{}.{}",
                         self.interner.resolve(owner_name),
@@ -1319,7 +1265,10 @@ impl<'a> LoweringContextMaps<'a> {
     fn record_conversion_rows(&mut self, unit: AnalyzedModuleApplicationView<'_>) {
         for row in unit.resolver.conversion_rows() {
             if let Some(fn_def_id) = row.fn_def_id {
-                self.conversion_rows.entry(row.pair).or_insert(fn_def_id);
+                self.dispatch
+                    .conversion_rows
+                    .entry(row.pair)
+                    .or_insert(fn_def_id);
             }
         }
     }
@@ -1335,7 +1284,8 @@ impl<'a> LoweringContextMaps<'a> {
             .iter()
             .map(|param| param.name)
             .collect::<Vec<_>>();
-        self.enum_type_params
+        self.enums
+            .enum_type_params
             .insert(enum_def_id, enum_type_params.clone());
         self.validation
             .enum_type_params
@@ -1348,14 +1298,19 @@ impl<'a> LoweringContextMaps<'a> {
         for (position, variant) in variants.iter().enumerate() {
             self.validation.variant_positions.insert(*variant, position);
         }
-        self.enum_variants.insert(enum_def_id, variants.clone());
+        self.enums
+            .enum_variants
+            .insert(enum_def_id, variants.clone());
         self.validation.enum_variants.insert(enum_def_id, variants);
         for variant in &enum_item.variants {
-            self.enum_variant_by_name
+            self.enums
+                .enum_variant_by_name
                 .insert((enum_def_id, variant.name), variant.def_id);
         }
         for variant in &enum_item.variants {
-            self.variant_parents.insert(variant.def_id, enum_def_id);
+            self.enums
+                .variant_parents
+                .insert(variant.def_id, enum_def_id);
             self.validation
                 .variant_parents
                 .insert(variant.def_id, enum_def_id);
@@ -1383,7 +1338,8 @@ impl<'a> LoweringContextMaps<'a> {
             for field in enum_item.commune_fields.iter().chain(variant.fields.iter()) {
                 fields.insert(field.name, MirType::semantic(field.ty));
             }
-            self.variant_field_tys
+            self.enums
+                .variant_field_tys
                 .insert(variant.def_id, fields.clone());
             self.validation
                 .variant_fields
@@ -1409,7 +1365,7 @@ impl<'a> LoweringContextMaps<'a> {
             } else {
                 MirProviderKind::Package
             };
-            self.provider_imports.insert(
+            self.imports.provider_imports.insert(
                 import_item.def_id,
                 ProviderImport {
                     kind,
@@ -1446,9 +1402,10 @@ impl<'a> LoweringContextMaps<'a> {
         let Some(package_identities) = unit.package_import_identities else {
             return;
         };
-        self.package_product = Some(package_identities.product.clone());
-        self.package_module_segments
-            .clone_from(&package_identities.module_segments);
+        self.package = Some(PackageIdentity {
+            product: package_identities.product.clone(),
+            module_segments: package_identities.module_segments.clone(),
+        });
         self.validation.package_product = Some(package_identities.product.clone());
         if package_identities.imports.is_empty() {
             return;
@@ -1507,7 +1464,8 @@ impl<'a> LoweringContextMaps<'a> {
                         // their interface error channel in the same lookup used
                         // by direct-call lowering, so they emit `TryCall` just
                         // like local failable definitions.
-                        self.function_errors
+                        self.callables
+                            .function_errors
                             .insert(def_id, MirType::semantic(error_ty));
                     }
                     self.validation.external_function_identities.insert(
@@ -1532,7 +1490,7 @@ impl<'a> LoweringContextMaps<'a> {
                     .device_interfaces
                     .get(self.interner.resolve(binding))
                 {
-                    self.fault_delivery |= ImportedDeviceRoute::interface_has_failable_kernel(interface);
+                    self.callables.fault_delivery |= ImportedDeviceRoute::interface_has_failable_kernel(interface);
                     let routes =
                         ImportedDeviceRoute::from_interface(&package_identities.product, target_segments, interface);
                     if !routes.is_empty() {
@@ -1700,7 +1658,12 @@ pub(super) fn function_param_map(
                     );
                 }
             }
-            _ => {}
+            HirItemKind::Enum(_)
+            | HirItemKind::Interface(_)
+            | HirItemKind::TypeAlias(_)
+            | HirItemKind::Import(_)
+            | HirItemKind::Schema(_)
+            | HirItemKind::Constant(_) => {}
         }
     }
     params
@@ -1733,7 +1696,7 @@ pub(super) fn struct_field_map(unit: AnalyzedModuleApplicationView<'_>) -> FxHas
     structs
 }
 
-impl HirVisitor for LoweringContextMaps<'_> {
+impl HirVisitor for LoweringContextCollector<'_> {
     /// Collect item declarations without recursively visiting their executable bodies.
     ///
     /// Struct recording handles methods explicitly. Constants/static initializers
@@ -1763,3 +1726,7 @@ impl HirVisitor for LoweringContextMaps<'_> {
 #[cfg(test)]
 #[path = "context_test.rs"]
 mod context_tests;
+
+#[cfg(test)]
+#[path = "context_proof_test.rs"]
+mod context_proof_tests;

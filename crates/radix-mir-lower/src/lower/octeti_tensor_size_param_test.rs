@@ -41,9 +41,12 @@ impl Fixture {
     fn builder(&self, witnessed: bool) -> FunctionBuilder<'_> {
         let mut builder = FunctionBuilder::new(&self.types);
         let size_def = DefId(1);
-        builder.size_params.insert(size_def, SIZE_NAME);
+        builder.signature.size_params.insert(size_def, SIZE_NAME);
         if witnessed {
-            builder.size_param_sources.insert(size_def, self.witness);
+            builder
+                .signature
+                .size_param_sources
+                .insert(size_def, self.witness);
         }
         builder.add_param(DefId(2), PROTO_NAME, self.proto, HirParamMode::Owned, Span::default());
         builder

@@ -54,13 +54,11 @@ impl Fixture {
         let mut method_targets = FxHashMap::default();
         method_targets.insert((SINKER, self.sink), MethodTarget { def_id: SINKER_SINK });
         let mut builder = FunctionBuilder::new(&self.types);
-        builder.context = FunctionBuilderContext {
-            interner: Some(&self.interner),
-            function_errors: Arc::new(function_errors),
-            method_targets: Arc::new(method_targets),
-            meus_def: send_view.then_some(MEUS),
-            ..FunctionBuilderContext::empty()
-        };
+        builder.context.interner = Some(&self.interner);
+        let frozen = builder.context.frozen_mut();
+        frozen.callables.function_errors = function_errors;
+        frozen.dispatch.method_targets = method_targets;
+        frozen.channels.meus = send_view.then_some(MEUS);
         builder.add_param(RECEIVER, RECEIVER_NAME, receiver_ty, HirParamMode::Owned, Span::default());
         let entry = builder.fresh_block(Span::default());
         builder.switch_to(entry);

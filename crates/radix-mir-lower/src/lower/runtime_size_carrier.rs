@@ -47,10 +47,14 @@ impl super::FunctionBuilder<'_> {
     /// inference without a declared carrier remains fail-closed.
     pub(super) fn add_missing_size_carrier_params(&mut self, params: &[HirTypeParam], span: Span) {
         for parameter in params.iter().filter(|parameter| !parameter.is_typus()) {
-            if self.size_param_sources.contains_key(&parameter.def_id) {
+            if self
+                .signature
+                .size_param_sources
+                .contains_key(&parameter.def_id)
+            {
                 continue;
             }
-            let Ok(ordinal) = u32::try_from(self.params.len()) else {
+            let Ok(ordinal) = u32::try_from(self.storage.params.len()) else {
                 self.errors.push(super::MirError::validation(
                     span,
                     "generic size carrier parameter ordinal overflow",
@@ -78,13 +82,21 @@ impl super::FunctionBuilder<'_> {
             };
             let local = self.next_local_id();
             let ty = MirType::semantic(self.types.primitive(Primitive::Numerus));
-            self.params
-                .push(MirParam { local, name: Some(parameter.name), ty, mode: MirParamMode::Owned, span });
-            self.locals
+            self.storage.params.push(MirParam {
+                local,
+                name: Some(parameter.name),
+                ty,
+                mode: MirParamMode::Owned,
+                span,
+            });
+            self.storage
+                .locals
                 .push(MirLocalDecl { id: local, name: Some(parameter.name), ty, mutable: false, span });
             self.bindings
                 .insert(parameter.def_id, super::LocalBinding { local, ty });
-            self.size_param_sources.insert(parameter.def_id, shape);
+            self.signature
+                .size_param_sources
+                .insert(parameter.def_id, shape);
         }
     }
 }

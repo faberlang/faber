@@ -9,13 +9,13 @@ use super::{
 impl FunctionBuilder<'_> {
     /// Open the lexical resource scope of one HIR block.
     pub(super) fn begin_resource_scope(&mut self) {
-        self.resource_scopes.push(ResourceScope::default());
+        self.scopes.begin_resource_scope();
     }
 
     /// Current lexical resource-scope depth. Handler and loop-control edges rebalance to the depth
     /// they captured on entry.
     pub(super) fn resource_scope_depth(&self) -> usize {
-        self.resource_scopes.len()
+        self.scopes.resource_scope_depth()
     }
 
     /// Record owned-resource locals in the innermost lexical scope and active handler, avoiding
@@ -31,16 +31,7 @@ impl FunctionBuilder<'_> {
         if !self.mir_type_bears_resource(ty) {
             return;
         }
-        if let Some(scope) = self.resource_scopes.last_mut()
-            && !scope.locals.contains(&local)
-        {
-            scope.locals.push(local);
-        }
-        if let Some(handler) = self.handlers.last_mut()
-            && !handler.resource_locals.contains(&local)
-        {
-            handler.resource_locals.push(local);
-        }
+        self.scopes.record_resource_local(local);
     }
 
     /// Record resource-bearing temps with lexical and error cleanup owners at allocation time.
@@ -48,24 +39,12 @@ impl FunctionBuilder<'_> {
         if !self.mir_type_bears_resource(ty) {
             return;
         }
-        if let Some(scope) = self.resource_scopes.last_mut()
-            && !scope.temps.contains(&temp)
-        {
-            scope.temps.push(temp);
-        }
-        if let Some(handler) = self.handlers.last_mut()
-            && !handler.resource_temps.contains(&temp)
-        {
-            handler.resource_temps.push(temp);
-        }
+        self.scopes.record_resource_temp(temp);
     }
 
     /// Release exited scopes deeper than `depth`, innermost first, for nonlocal control edges.
     pub(super) fn release_inner_resource_scopes(&mut self, depth: usize, span: Span) {
-        while self.resource_scopes.len() > depth {
-            let Some(scope) = self.resource_scopes.pop() else {
-                break;
-            };
+        for scope in self.scopes.pop_inner_resource_scopes(depth) {
             self.emit_scope_release(&scope, span);
         }
     }
@@ -73,22 +52,15 @@ impl FunctionBuilder<'_> {
     /// Emit releases for scopes exited by an alternate edge while preserving the builder's normal
     /// path stack. Trap error blocks are separate CFG paths, so they must not pop lexical state.
     pub(super) fn emit_inner_resource_scope_releases(&mut self, depth: usize, span: Span) {
-        let scopes = self
-            .resource_scopes
-            .get(depth..)
-            .unwrap_or_default()
-            .to_vec();
-        for scope in scopes.iter().rev() {
-            self.emit_scope_release(scope, span);
+        for scope in self.scopes.peek_inner_resource_scopes(depth) {
+            self.emit_scope_release(&scope, span);
         }
     }
 
     /// Rebalance the scope stack to `depth` without emitting releases: the handler's own records
     /// already cover these resources on the catch edge.
     pub(super) fn drop_inner_resource_scopes(&mut self, depth: usize) {
-        while self.resource_scopes.len() > depth {
-            self.resource_scopes.pop();
-        }
+        self.scopes.drop_inner_resource_scopes(depth);
     }
 
     /// Emit releases only on an open frontier: temps first, then locals, reversing allocation order
@@ -149,10 +121,10 @@ impl FunctionBuilder<'_> {
     /// reuses classifications for repeated locals/temps and shared type subgraphs; the separate DFS
     /// set terminates recursive nominal walks.
     pub(super) fn mir_type_bears_resource(&mut self, ty: MirType) -> bool {
-        let mut visiting = std::mem::take(&mut self.resource_type_visiting);
+        let mut visiting = std::mem::take(&mut self.aux.resource_type_visiting);
         let bears = self.type_id_bears_resource(ty.semantic_id(), &mut visiting);
         visiting.clear();
-        self.resource_type_visiting = visiting;
+        self.aux.resource_type_visiting = visiting;
         bears
     }
 
@@ -160,7 +132,7 @@ impl FunctionBuilder<'_> {
     /// unresolved generic field fails open: an unnecessary release is a runtime no-op, while
     /// returning false could leak a resource hidden behind incomplete metadata.
     pub(super) fn type_id_bears_resource(&mut self, ty: TypeId, visiting: &mut FxHashSet<TypeId>) -> bool {
-        if let Some(bears) = self.resource_type_cache.get(&ty) {
+        if let Some(bears) = self.aux.resource_type_cache.get(&ty) {
             return *bears;
         }
         // Recursive nominal cycles are conservatively resource-bearing. This also makes the answer
@@ -175,14 +147,14 @@ impl FunctionBuilder<'_> {
             Type::Struct(def) => {
                 if self.is_native_resource_def(def) {
                     true
-                } else if let Some(fields) = self.context.struct_field_types.get(&def) {
+                } else if let Some(fields) = self.context.body_tables.struct_field_types.get(&def) {
                     let fields = fields.values().copied().collect();
                     self.resource_fields_bear_resource(fields, None, &[], visiting)
                 } else {
                     true
                 }
             }
-            Type::Enum(def) => match self.context.enum_variants.get(&def).cloned() {
+            Type::Enum(def) => match self.context.frozen.enums.enum_variants.get(&def).cloned() {
                 Some(variants) => match self.enum_storage_field_types(&variants) {
                     Some(fields) => self.resource_fields_bear_resource(fields, None, &[], visiting),
                     None => true,
@@ -195,13 +167,19 @@ impl FunctionBuilder<'_> {
                     Type::Struct(def) => {
                         let fields = self
                             .context
+                            .body_tables
                             .struct_field_types
                             .get(&def)
                             .map(|fields| fields.values().copied().collect());
                         match fields {
                             Some(fields) => self.resource_fields_bear_resource(
                                 fields,
-                                self.context.struct_type_params.get(&def).cloned(),
+                                self.context
+                                    .frozen
+                                    .dispatch
+                                    .struct_type_params
+                                    .get(&def)
+                                    .cloned(),
                                 &args,
                                 visiting,
                             ),
@@ -209,12 +187,17 @@ impl FunctionBuilder<'_> {
                         }
                     }
                     Type::Enum(def) => {
-                        let variants = self.context.enum_variants.get(&def).cloned();
+                        let variants = self.context.frozen.enums.enum_variants.get(&def).cloned();
                         match variants {
                             Some(variants) => match self.enum_storage_field_types(&variants) {
                                 Some(fields) => self.resource_fields_bear_resource(
                                     fields,
-                                    self.context.enum_type_params.get(&def).cloned(),
+                                    self.context
+                                        .frozen
+                                        .enums
+                                        .enum_type_params
+                                        .get(&def)
+                                        .cloned(),
                                     &args,
                                     visiting,
                                 ),
@@ -261,7 +244,7 @@ impl FunctionBuilder<'_> {
                 .any(|field| self.type_id_bears_resource(field, visiting)),
             // Numeric-constrained generic parameters (`float F`, `signed I`, `unsigned U`) are
             // always scalar primitives, never resource-bearing aggregates.
-            Type::Param(sym) if self.numeric_params.contains_key(&sym) => false,
+            Type::Param(sym) if self.signature.numeric_params.contains_key(&sym) => false,
             // Generic parameters, opaque interfaces, and unresolved recovery types may carry a
             // resource at runtime; prefer a harmless extra release to a hidden resource leak.
             Type::Param(_)
@@ -274,7 +257,7 @@ impl FunctionBuilder<'_> {
         };
 
         visiting.remove(&ty);
-        self.resource_type_cache.insert(ty, bears);
+        self.aux.resource_type_cache.insert(ty, bears);
         bears
     }
 
@@ -284,7 +267,15 @@ impl FunctionBuilder<'_> {
         for variant in variants {
             let names = self.context.variant_fields.get(variant)?;
             for name in names {
-                fields.push(*self.context.variant_field_tys.get(variant)?.get(name)?);
+                fields.push(
+                    *self
+                        .context
+                        .frozen
+                        .enums
+                        .variant_field_tys
+                        .get(variant)?
+                        .get(name)?,
+                );
             }
         }
         Some(fields)
@@ -328,6 +319,6 @@ impl FunctionBuilder<'_> {
     /// Recognize the analyzed native conversation/ownership definitions, never their spellings.
     /// Missing definitions match nothing.
     pub(super) fn is_native_resource_def(&self, def: DefId) -> bool {
-        Some(def) == self.context.sermo_def || Some(def) == self.context.meus_def || Some(def) == self.context.tuus_def
+        self.context.frozen.channels.is_native_resource(def)
     }
 }

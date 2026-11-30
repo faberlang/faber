@@ -28,10 +28,10 @@
 //! no file I/O or process launch. `lower.rs` validates the assembled program before consumer access.
 use super::expr::HirExpressionLoweringVisitor;
 use super::{
-    BreakableContext, FilumCapture, FunctionBuilder, HirBlock, HirExpression, HirExpressionKind, HirStatement,
-    HirStatementKind, LocalBinding, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirCollectionOp,
-    MirConstant, MirError, MirIntrinsic, MirLocalDecl, MirOperand, MirPlace, MirTerminatorKind, MirType, Primitive,
-    ReductionBucket, ReductionFoldContext, Span, Type, TypeId, TypeTable,
+    FilumCapture, FunctionBuilder, HirBlock, HirExpression, HirExpressionKind, HirStatement, HirStatementKind,
+    LocalBinding, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirCollectionOp, MirConstant,
+    MirError, MirIntrinsic, MirLocalDecl, MirOperand, MirPlace, MirTerminatorKind, MirType, Primitive, ReductionBucket,
+    ReductionFoldContext, Span, Type, TypeId, TypeTable,
 };
 use radix_hir::visit::HirVisitor;
 use radix_hir::{HirReductionOp, HirScanTotal, HirSortDirection};
@@ -192,14 +192,19 @@ impl FunctionBuilder<'_> {
         let mut locals = Vec::new();
         for (id, name) in coordinates {
             let local = self.next_local_id();
-            self.locals
-                .push(MirLocalDecl { id: local, name: Some(*name), ty: coordinate_ty, mutable: true, span });
+            self.storage.locals.push(MirLocalDecl {
+                id: local,
+                name: Some(*name),
+                ty: coordinate_ty,
+                mutable: true,
+                span,
+            });
             self.bindings
                 .insert(*id, LocalBinding { local, ty: coordinate_ty });
             locals.push(local);
         }
         let element_local = self.next_local_id();
-        self.locals.push(MirLocalDecl {
+        self.storage.locals.push(MirLocalDecl {
             id: element_local,
             name: Some(binding.1),
             ty: MirType::semantic(element),
@@ -211,7 +216,8 @@ impl FunctionBuilder<'_> {
         // Only redirected value returns in `stmt.rs` initialize the term-result local. The
         // structural totality gate admits its later read without seeding a default term value.
         let term_local = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id: term_local, name: None, ty: term_ty, mutable: true, span });
         // Extrema have no neutral prefix here. `seen` lets the shared fold take the first term
         // instead of treating the initialized zero score as an observed value.
@@ -327,23 +333,14 @@ impl FunctionBuilder<'_> {
             span,
         );
         self.assign(MirPlace::local(element_local), loaded, MirType::semantic(element), span);
-        // A term's `redde` must rejoin this loop, never return from the enclosing function.
-        let old_capture = self
-            .filum_capture
-            .replace(FilumCapture { term_result: term_local, ty: term_ty });
-        // Isolate the term's return from an enclosing reduction's return scope.
-        let old_fold = self.reduction_fold.take();
-        self.breakables.push(BreakableContext {
-            perge_target: Some(yielded),
-            rumpe_target: after,
-            rumpe_used: false,
-            resource_depth: self.resource_scopes.len(),
-            hir_id: None,
+        // A term's `redde` must rejoin this loop, never return from the enclosing function or
+        // leak into an enclosing reduction fold.
+        self.with_breakable(Some(yielded), after, None, |builder| {
+            builder.with_return_target(
+                super::ReturnTarget::FilumCapture(FilumCapture { term_result: term_local, ty: term_ty }),
+                |builder| builder.visit_block(body),
+            );
         });
-        self.visit_block(body);
-        self.breakables.pop();
-        self.filum_capture = old_capture;
-        self.reduction_fold = old_fold;
         self.terminate_open_current(MirTerminatorKind::Goto(yielded), span);
         self.switch_to(yielded);
         // Evaluate the key after the term, with its coordinate and element bindings still live.

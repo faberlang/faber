@@ -21,8 +21,8 @@ impl FunctionBuilder<'_> {
         let Some(receiver_ty) = receiver.ty else {
             return false;
         };
-        self.device_role.is_none()
-            && (!self.handlers.is_empty() || !self.traps.is_empty() || self.error_ty.is_some())
+        self.device.role.is_none()
+            && (!self.scopes.handlers.is_empty() || !self.scopes.traps.is_empty() || self.signature.error_ty.is_some())
             && matches!(
                 self.types.get(self.method_receiver_payload_id(receiver_ty)),
                 Type::BoundedArray { .. } | Type::BoundedQueue { .. } | Type::BoundedStack { .. }
@@ -34,7 +34,7 @@ impl FunctionBuilder<'_> {
     /// Unbounded-above append, other operations/receivers, and device bodies keep the bare
     /// operation.
     pub(super) fn ranged_list_limit(&self, receiver: &HirExpression, op: MirCollectionOp) -> Option<u64> {
-        if self.device_role.is_some() {
+        if self.device.role.is_some() {
             return None;
         }
         let Type::RangedArray { min, max, .. } = self
@@ -68,7 +68,7 @@ impl FunctionBuilder<'_> {
         span: Span,
     ) -> MirFunctionId {
         let key = SyntheticHelperKey::RangedList { op, receiver_ty, item_ty, limit, return_ty, error_ty };
-        if let Some(&id) = self.synthetic_helpers.get(&key) {
+        if let Some(&id) = self.synthetics.helpers.get(&key) {
             return id;
         }
         let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
@@ -77,13 +77,13 @@ impl FunctionBuilder<'_> {
             clippy::cast_possible_truncation,
             reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
         )]
-        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
+        let id = MirFunctionId(self.signature.parent_function_id.0 + 1 + self.synthetics.functions.len() as u32);
         let mut nested = FunctionBuilder::for_function(
             self.types,
             Some(error_ty),
             Self::clone_context(&self.context),
             id,
-            self.device_role,
+            self.device.role,
             None,
         );
         let mut locals = Vec::with_capacity(2);
@@ -92,9 +92,11 @@ impl FunctionBuilder<'_> {
         for (ty, mode) in params {
             let local = nested.next_local_id();
             nested
+                .storage
                 .params
                 .push(MirParam { local, name: None, ty, mode, span });
             nested
+                .storage
                 .locals
                 .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span });
             locals.push(local);
@@ -139,9 +141,9 @@ impl FunctionBuilder<'_> {
 
         nested.switch_to(fail);
         let message = if is_push {
-            nested.context.diagnostic_ranged_push_past_maximum
+            nested.context.diagnostics.ranged_push_past_maximum
         } else {
-            nested.context.diagnostic_ranged_remove_below_minimum
+            nested.context.diagnostics.ranged_remove_below_minimum
         };
         nested.terminate_current(
             MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::String(message))),
@@ -150,14 +152,14 @@ impl FunctionBuilder<'_> {
 
         let id = Self::finish_synthetic_function(
             &mut self.errors,
-            &mut self.synthetic_functions,
+            &mut self.synthetics.functions,
             id,
             nested,
             return_ty,
             error_ty,
             span,
         );
-        self.synthetic_helpers.insert(key, id);
+        self.synthetics.helpers.insert(key, id);
         id
     }
 
@@ -173,20 +175,20 @@ impl FunctionBuilder<'_> {
         span: Span,
     ) -> MirFunctionId {
         let key = SyntheticHelperKey::BoundedAppend { receiver_ty, item_ty, return_ty, error_ty };
-        if let Some(&id) = self.synthetic_helpers.get(&key) {
+        if let Some(&id) = self.synthetics.helpers.get(&key) {
             return id;
         }
         #[expect(
             clippy::cast_possible_truncation,
             reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
         )]
-        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
+        let id = MirFunctionId(self.signature.parent_function_id.0 + 1 + self.synthetics.functions.len() as u32);
         let mut nested = FunctionBuilder::for_function(
             self.types,
             Some(error_ty),
             Self::clone_context(&self.context),
             id,
-            self.device_role,
+            self.device.role,
             None,
         );
         let bounded_capacity = match self.types.get(receiver_ty.semantic_id()) {
@@ -202,9 +204,11 @@ impl FunctionBuilder<'_> {
         for (ty, mode) in [(receiver_ty, MirParamMode::MutRef), (item_ty, MirParamMode::Owned)] {
             let local = nested.next_local_id();
             nested
+                .storage
                 .params
                 .push(MirParam { local, name: None, ty, mode, span });
             nested
+                .storage
                 .locals
                 .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span });
             locals.push(local);
@@ -252,18 +256,18 @@ impl FunctionBuilder<'_> {
         nested.switch_to(fail);
         nested.terminate_current(
             MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::String(
-                nested.context.diagnostic_bounded_push_past_capacity,
+                nested.context.diagnostics.bounded_push_past_capacity,
             ))),
             span,
         );
         let blocks = nested.finish_blocks();
         self.errors.extend(nested.errors);
-        self.synthetic_functions.push(MirFunction {
+        self.synthetics.functions.push(MirFunction {
             id,
             source: None,
             name: None,
-            params: nested.params,
-            locals: nested.locals,
+            params: nested.storage.params,
+            locals: nested.storage.locals,
             temps: nested.temps,
             blocks,
             return_ty,
@@ -273,7 +277,7 @@ impl FunctionBuilder<'_> {
             shader_stage: None,
             span,
         });
-        self.synthetic_helpers.insert(key, id);
+        self.synthetics.helpers.insert(key, id);
         id
     }
 
@@ -284,7 +288,7 @@ impl FunctionBuilder<'_> {
         method_name: &str,
         args: &[HirCallArg],
     ) -> bool {
-        self.device_role.is_none() && self.is_failable_tensor_method(receiver, method_name, args)
+        self.device.role.is_none() && self.is_failable_tensor_method(receiver, method_name, args)
     }
 
     /// Classify a registry-marked failable method unless its literal index is statically in bounds.
@@ -447,7 +451,7 @@ impl FunctionBuilder<'_> {
         span: Span,
     ) -> MirFunctionId {
         let key = SyntheticHelperKey::CheckedAt { keyed, params: param_tys, return_ty, error_ty };
-        if let Some(&id) = self.synthetic_helpers.get(&key) {
+        if let Some(&id) = self.synthetics.helpers.get(&key) {
             return id;
         }
         let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
@@ -456,13 +460,13 @@ impl FunctionBuilder<'_> {
             clippy::cast_possible_truncation,
             reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
         )]
-        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
+        let id = MirFunctionId(self.signature.parent_function_id.0 + 1 + self.synthetics.functions.len() as u32);
         let mut nested = FunctionBuilder::for_function(
             self.types,
             Some(error_ty),
             Self::clone_context(&self.context),
             id,
-            self.device_role,
+            self.device.role,
             None,
         );
         let mut locals = Vec::with_capacity(2);
@@ -472,9 +476,11 @@ impl FunctionBuilder<'_> {
         {
             let local = nested.next_local_id();
             nested
+                .storage
                 .params
                 .push(MirParam { local, name: None, ty, mode, span });
             nested
+                .storage
                 .locals
                 .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span });
             locals.push(local);
@@ -534,19 +540,19 @@ impl FunctionBuilder<'_> {
         nested.terminate_current(MirTerminatorKind::Return(Some(element)), span);
 
         nested.switch_to(fail);
-        let message = MirOperand::Constant(MirConstant::String(nested.context.diagnostic_at_out_of_range));
+        let message = MirOperand::Constant(MirConstant::String(nested.context.diagnostics.at_out_of_range));
         nested.terminate_current(MirTerminatorKind::ReturnError(message), span);
 
         let id = Self::finish_synthetic_function(
             &mut self.errors,
-            &mut self.synthetic_functions,
+            &mut self.synthetics.functions,
             id,
             nested,
             return_ty,
             error_ty,
             span,
         );
-        self.synthetic_helpers.insert(key, id);
+        self.synthetics.helpers.insert(key, id);
         id
     }
 
@@ -601,7 +607,7 @@ impl FunctionBuilder<'_> {
             return None;
         }
         let key = SyntheticHelperKey::CheckedTensorSlice { params: param_tys.to_vec(), return_ty, error_ty };
-        if let Some(&id) = self.synthetic_helpers.get(&key) {
+        if let Some(&id) = self.synthetics.helpers.get(&key) {
             return Some(id);
         }
         let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
@@ -610,19 +616,19 @@ impl FunctionBuilder<'_> {
             clippy::cast_possible_truncation,
             reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
         )]
-        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
+        let id = MirFunctionId(self.signature.parent_function_id.0 + 1 + self.synthetics.functions.len() as u32);
         let mut nested = FunctionBuilder::for_function(
             self.types,
             Some(error_ty),
             Self::clone_context(&self.context),
             id,
-            self.device_role,
+            self.device.role,
             None,
         );
         let mut locals = Vec::with_capacity(param_tys.len());
         for (position, ty) in param_tys.iter().copied().enumerate() {
             let local = nested.next_local_id();
-            nested.params.push(MirParam {
+            nested.storage.params.push(MirParam {
                 local,
                 name: None,
                 ty,
@@ -634,6 +640,7 @@ impl FunctionBuilder<'_> {
                 span,
             });
             nested
+                .storage
                 .locals
                 .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span });
             locals.push(local);
@@ -671,7 +678,7 @@ impl FunctionBuilder<'_> {
         nested.terminate_current(MirTerminatorKind::Return(Some(sliced)), span);
         nested.switch_to(fail);
         let payload = nested.runtime_call_value(
-            MirIntrinsic::FormatString { template: nested.context.diagnostic_slice_out_of_range },
+            MirIntrinsic::FormatString { template: nested.context.diagnostics.slice_out_of_range },
             vec![start, end, axis],
             error_ty,
             span,
@@ -679,14 +686,14 @@ impl FunctionBuilder<'_> {
         nested.terminate_current(MirTerminatorKind::ReturnError(payload), span);
         let id = Self::finish_synthetic_function(
             &mut self.errors,
-            &mut self.synthetic_functions,
+            &mut self.synthetics.functions,
             id,
             nested,
             return_ty,
             error_ty,
             span,
         );
-        self.synthetic_helpers.insert(key, id);
+        self.synthetics.helpers.insert(key, id);
         Some(id)
     }
 
@@ -708,7 +715,7 @@ impl FunctionBuilder<'_> {
         span: Span,
     ) -> MirFunctionId {
         let key = SyntheticHelperKey::CheckedTrim { op, params: param_tys.to_vec(), return_ty, error_ty };
-        if let Some(&id) = self.synthetic_helpers.get(&key) {
+        if let Some(&id) = self.synthetics.helpers.get(&key) {
             return id;
         }
         let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
@@ -717,13 +724,13 @@ impl FunctionBuilder<'_> {
             clippy::cast_possible_truncation,
             reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
         )]
-        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
+        let id = MirFunctionId(self.signature.parent_function_id.0 + 1 + self.synthetics.functions.len() as u32);
         let mut nested = FunctionBuilder::for_function(
             self.types,
             Some(error_ty),
             Self::clone_context(&self.context),
             id,
-            self.device_role,
+            self.device.role,
             None,
         );
         let mut locals = Vec::with_capacity(param_tys.len());
@@ -735,9 +742,11 @@ impl FunctionBuilder<'_> {
             };
             let local = nested.next_local_id();
             nested
+                .storage
                 .params
                 .push(MirParam { local, name: None, ty, mode, span });
             nested
+                .storage
                 .locals
                 .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span });
             locals.push(local);
@@ -797,13 +806,13 @@ impl FunctionBuilder<'_> {
 
         nested.switch_to(fail);
         let template = if op == MirCollectionOp::Take {
-            nested.context.diagnostic_take_out_of_range
+            nested.context.diagnostics.take_out_of_range
         } else if op == MirCollectionOp::TakeLast {
-            nested.context.diagnostic_take_last_out_of_range
+            nested.context.diagnostics.take_last_out_of_range
         } else if op == MirCollectionOp::DropFirst {
-            nested.context.diagnostic_drop_out_of_range
+            nested.context.diagnostics.drop_out_of_range
         } else {
-            nested.context.diagnostic_slice_out_of_range
+            nested.context.diagnostics.slice_out_of_range
         };
         let mut payload = bounds;
         payload.push(length);
@@ -812,14 +821,14 @@ impl FunctionBuilder<'_> {
 
         Self::finish_synthetic_function(
             &mut self.errors,
-            &mut self.synthetic_functions,
+            &mut self.synthetics.functions,
             id,
             nested,
             return_ty,
             error_ty,
             span,
         );
-        self.synthetic_helpers.insert(key, id);
+        self.synthetics.helpers.insert(key, id);
         id
     }
 
@@ -841,7 +850,7 @@ impl FunctionBuilder<'_> {
         span: Span,
     ) -> Option<MirFunctionId> {
         let key = SyntheticHelperKey::CheckedTensor { op, params: param_tys.to_vec(), return_ty, error_ty };
-        if let Some(&id) = self.synthetic_helpers.get(&key) {
+        if let Some(&id) = self.synthetics.helpers.get(&key) {
             return Some(id);
         }
         let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
@@ -856,13 +865,13 @@ impl FunctionBuilder<'_> {
             clippy::cast_possible_truncation,
             reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
         )]
-        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
+        let id = MirFunctionId(self.signature.parent_function_id.0 + 1 + self.synthetics.functions.len() as u32);
         let mut nested = FunctionBuilder::for_function(
             self.types,
             Some(error_ty),
             Self::clone_context(&self.context),
             id,
-            self.device_role,
+            self.device.role,
             None,
         );
         let receiver_mode = if op == MirCollectionOp::TensorSet {
@@ -876,15 +885,18 @@ impl FunctionBuilder<'_> {
         for (&ty, mode) in param_tys.iter().zip(modes) {
             let local = nested.next_local_id();
             nested
+                .storage
                 .params
                 .push(MirParam { local, name: None, ty, mode, span });
             nested
+                .storage
                 .locals
                 .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span });
             locals.push(local);
         }
         let axis = nested.next_local_id();
         nested
+            .storage
             .locals
             .push(MirLocalDecl { id: axis, name: None, ty: numerus, mutable: true, span });
         let receiver = MirOperand::Place(MirPlace::local(locals[0]));
@@ -932,14 +944,14 @@ impl FunctionBuilder<'_> {
 
         let id = Self::finish_synthetic_function(
             &mut self.errors,
-            &mut self.synthetic_functions,
+            &mut self.synthetics.functions,
             id,
             nested,
             return_ty,
             error_ty,
             span,
         );
-        self.synthetic_helpers.insert(key, id);
+        self.synthetics.helpers.insert(key, id);
         Some(id)
     }
 
@@ -962,8 +974,8 @@ impl FunctionBuilder<'_> {
             id,
             source: None,
             name: None,
-            params: nested.params,
-            locals: nested.locals,
+            params: nested.storage.params,
+            locals: nested.storage.locals,
             temps: nested.temps,
             blocks,
             return_ty,
@@ -1131,9 +1143,9 @@ fn emit_checked_tensor_helper_result(
 
     nested.switch_to(fail);
     let invalid_index = if op == MirCollectionOp::TensorSet {
-        nested.context.diagnostic_ponde_invalid_index
+        nested.context.diagnostics.ponde_invalid_index
     } else {
-        nested.context.diagnostic_accipe_invalid_index
+        nested.context.diagnostics.accipe_invalid_index
     };
     let message = MirOperand::Constant(MirConstant::String(invalid_index));
     nested.terminate_current(MirTerminatorKind::ReturnError(message), span);

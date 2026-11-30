@@ -45,11 +45,11 @@
 
 use super::control::CollectionIteraKind;
 use super::{
-    BreakableContext, DefId, FunctionBuilder, HirBinOp, HirBlock, HirExpression, HirExpressionKind,
-    HirExpressionLoweringVisitor, HirId, HirIteraMode, HirVisitor, LocalBinding, LoweringFailure, LoweringProbe,
-    MirBinOp, MirCollectionOp, MirConstant, MirError, MirFilumForm, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand,
-    MirPlace, MirPlaceBase, MirProjection, MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirValueKind,
-    NumericWidth, OpenBlock, Primitive, Span, Symbol, Type, TypeId, TypeTable,
+    DefId, FunctionBuilder, HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirExpressionLoweringVisitor, HirId,
+    HirIteraMode, HirVisitor, LocalBinding, LoweringFailure, LoweringProbe, MirBinOp, MirCollectionOp, MirConstant,
+    MirError, MirFilumForm, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirPlace, MirPlaceBase, MirProjection,
+    MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirValueKind, NumericWidth, OpenBlock, Primitive, Span,
+    Symbol, Type, TypeId, TypeTable,
 };
 use radix_codegen_shared::lane_region::{LaneRegionError, grid_reduction_from_expr, select_lane_region};
 
@@ -135,6 +135,8 @@ pub(super) struct LaneRegion {
     pub source_local: Option<MirLocalId>,
     /// Field on `source_local` when the lane loop iterates a tensor field of a class parameter.
     pub source_field: Option<Symbol>,
+    /// Whether this region is the whole-grid reduction the enclosing body returns as its result.
+    pub returned_grid_reduction: bool,
 }
 
 impl FunctionBuilder<'_> {
@@ -200,11 +202,16 @@ impl FunctionBuilder<'_> {
         // `thread lane` is a directive, not a binding: the lowering names the lane parameter
         // itself, and no source name reads the lane.
         self.add_unbound_lane_param(lane_ty, first.span);
-        self.lane_region =
-            Some(LaneRegion { id: first.id, lane, coordinate_locals: None, source_local: None, source_field: None });
         // Record that this body's grid result is a whole-grid reduction, so a device call body can
         // be lowered for the callers that cannot use that grid.
-        self.returned_grid_reduction = returned_reduction;
+        self.device.lane = Some(LaneRegion {
+            id: first.id,
+            lane,
+            coordinate_locals: None,
+            source_local: None,
+            source_field: None,
+            returned_grid_reduction: returned_reduction,
+        });
     }
 
     /// Whether the body returns `region` and `region` is an ungrouped `thread lane` reduction.
@@ -250,7 +257,7 @@ impl FunctionBuilder<'_> {
     /// Returns false before selection or for an inner expression with only a matching span.
     /// The caller must supply an expression from the same analyzed HIR identity namespace.
     pub(super) fn is_lane_region(&self, expr: &HirExpression) -> bool {
-        self.lane_region.is_some_and(|region| region.id == expr.id)
+        self.device.lane.is_some_and(|region| region.id == expr.id)
     }
 
     /// Lower a recognized grid reduction directly in an implicit store conversion's result type.
@@ -458,7 +465,7 @@ impl FunctionBuilder<'_> {
         body: &HirBlock,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let region = self.lane_region?;
+        let region = self.device.lane?;
         let span = expr.span;
         let iter_ty = iter.ty?;
         let CollectionIteraKind::Shaped { element, rank, literal, matrix: false } =
@@ -499,7 +506,7 @@ impl FunctionBuilder<'_> {
             _ => (None, None),
         };
         {
-            let lane_region = self.lane_region.as_mut()?;
+            let lane_region = self.device.lane.as_mut()?;
             lane_region.source_local = source_local;
             lane_region.source_field = source_field;
         }
@@ -552,7 +559,7 @@ impl FunctionBuilder<'_> {
         let coordinate_start = self.next_local_id();
         for (axis, (def_id, coordinate_name)) in coordinates.iter().enumerate() {
             let local = self.next_local_id();
-            self.locals.push(MirLocalDecl {
+            self.storage.locals.push(MirLocalDecl {
                 id: local,
                 name: Some(*coordinate_name),
                 ty: numerus,
@@ -566,21 +573,26 @@ impl FunctionBuilder<'_> {
         }
 
         let coordinate_end = self.next_local_id();
-        self.lane_region.as_mut()?.coordinate_locals = Some((coordinate_start, coordinate_end));
+        self.device.lane.as_mut()?.coordinate_locals = Some((coordinate_start, coordinate_end));
 
         // The flat lane is already checked against the full domain, so its element read needs
         // only a linear projection. Rebuilding a coordinate-array tensor get would reintroduce
         // host/runtime machinery into the device body.
         let element_local = self.next_local_id();
-        self.locals
-            .push(MirLocalDecl { id: element_local, name: Some(name), ty: element_ty, mutable: true, span });
+        self.storage.locals.push(MirLocalDecl {
+            id: element_local,
+            name: Some(name),
+            ty: element_ty,
+            mutable: true,
+            span,
+        });
         self.bindings
             .insert(binding, LocalBinding { local: element_local, ty: element_ty });
         let mut read = tensor;
         read.projections.push(MirProjection::Index(lane));
         self.assign(MirPlace::local(element_local), MirOperand::Place(read), element_ty, span);
 
-        let previous_positive_params = self.lane_positive_size_params.clone();
+        let mut extra_positive_params = Vec::new();
         let shape = match self.normalized_type(iter_ty) {
             Type::Tensor(_, shape) => Some(*shape),
             _ => None,
@@ -592,8 +604,9 @@ impl FunctionBuilder<'_> {
             };
             for dimension in dimensions {
                 if let radix_types::IndexExpr::Param(name) = self.types.get_index(dimension) {
-                    self.lane_positive_size_params.extend(
-                        self.size_params
+                    extra_positive_params.extend(
+                        self.signature
+                            .size_params
                             .iter()
                             .filter_map(|(def_id, parameter)| (parameter == name).then_some(*def_id)),
                     );
@@ -603,25 +616,22 @@ impl FunctionBuilder<'_> {
 
         // Break and continue both finish this invocation's single iteration. A normal fallthrough
         // joins them; there is no back-edge that would run another lane on the same invocation.
-        self.breakables.push(BreakableContext {
-            perge_target: Some(done_id),
-            rumpe_target: done_id,
-            rumpe_used: false,
-            resource_depth: self.resource_scopes.len(),
-            hir_id: None,
-        });
-        let ceilings = self.guard_ceilings.len();
+        let ceilings = self.aux.guard_ceilings.len();
         for (axis, (def_id, _)) in coordinates.iter().enumerate() {
             if let MirOperand::Constant(MirConstant::Int(bound)) = &extents[axis]
                 && *bound > 0
             {
-                self.guard_ceilings.push((*def_id, i128::from(*bound) - 1));
+                self.aux
+                    .guard_ceilings
+                    .push((*def_id, i128::from(*bound) - 1));
             }
         }
-        self.visit_block(body);
-        self.guard_ceilings.truncate(ceilings);
-        self.lane_positive_size_params = previous_positive_params;
-        self.breakables.pop();
+        self.with_lane_positive_size_params(extra_positive_params, |builder| {
+            builder.with_breakable(Some(done_id), done_id, None, |builder| {
+                builder.visit_block(body);
+            });
+        });
+        self.aux.guard_ceilings.truncate(ceilings);
         self.terminate_open_current(MirTerminatorKind::Goto(done_id), span);
         self.switch_to(done_id);
         Some(MirOperand::Constant(MirConstant::Unit))
@@ -888,7 +898,7 @@ impl FunctionBuilder<'_> {
                 end_value == inner_extent
             }
             (HirExpressionKind::Path(def), radix_types::IndexExpr::Param(name)) => {
-                self.size_params.get(def) == Some(name)
+                self.signature.size_params.get(def) == Some(name)
             }
             _ => false,
         };

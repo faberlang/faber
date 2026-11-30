@@ -42,9 +42,10 @@ impl FunctionBuilder<'_> {
         span: Span,
         callee: Option<DefId>,
     ) -> Option<()> {
-        let relations = self.context.shape_calls.get(&site).cloned();
+        let relations = self.context.shapes.calls.get(&site).cloned();
         let bindings = self
             .context
+            .shapes
             .call_size_bindings
             .get(&site)
             .cloned()
@@ -75,7 +76,8 @@ impl FunctionBuilder<'_> {
     ) -> Option<()> {
         let relations = self
             .context
-            .shape_stores
+            .shapes
+            .stores
             .get(&expression)
             .cloned()
             .unwrap_or_default();
@@ -98,7 +100,7 @@ impl FunctionBuilder<'_> {
     /// Empty relations succeed without emission; shape-lowering failures diagnose and return
     /// `None`.
     pub(in crate::lower) fn emit_function_entry_shape_check(&mut self, span: Span) -> Option<()> {
-        let relations = self.function_shape_relations.clone();
+        let relations = self.signature.function_shape_relations.clone();
         self.emit_shape_check(&relations, &[], ShapeRelationBoundary::FunctionEntry, &[], None, 0, span)
     }
 
@@ -112,7 +114,7 @@ impl FunctionBuilder<'_> {
         value: MirOperand,
         span: Span,
     ) -> Option<()> {
-        let relations = self.function_shape_relations.clone();
+        let relations = self.signature.function_shape_relations.clone();
         let expression_value = (expression, value);
         self.emit_shape_check(
             &relations,
@@ -269,7 +271,11 @@ impl FunctionBuilder<'_> {
                     );
                 }
 
-                let known_size_parameter = self.size_params.iter().any(|(_, name)| *name == symbol);
+                let known_size_parameter = self
+                    .signature
+                    .size_params
+                    .iter()
+                    .any(|(_, name)| *name == symbol);
                 if !known_size_parameter {
                     return Err("runtime shape relation retains an unbound generic dimension".to_owned());
                 }
@@ -310,9 +316,10 @@ impl FunctionBuilder<'_> {
     ) -> Result<MirShapeExpr, String> {
         let formal_operand = |this: &Self, parameter: u32| -> Result<MirOperand, String> {
             let ordinal = parameter
-                .checked_add(this.formal_parameter_offset)
+                .checked_add(this.signature.formal_parameter_offset)
                 .ok_or_else(|| "runtime shape formal parameter ordinal overflow".to_owned())?;
             let param = this
+                .storage
                 .params
                 .get(
                     usize::try_from(ordinal)
@@ -516,8 +523,13 @@ impl FunctionBuilder<'_> {
         let Type::Struct(def_id) = self.types.get(*base) else {
             return None;
         };
-        let params = self.context.struct_type_params.get(def_id)?;
-        let fields = self.context.struct_field_types.get(def_id)?;
+        let params = self
+            .context
+            .frozen
+            .dispatch
+            .struct_type_params
+            .get(def_id)?;
+        let fields = self.context.body_tables.struct_field_types.get(def_id)?;
         let mut candidates = Vec::new();
         for (parameter, argument) in params.iter().zip(args) {
             if !matches!(argument, AppliedArg::Size(_)) {
@@ -536,7 +548,7 @@ impl FunctionBuilder<'_> {
     ///
     /// `None` means this builder cannot provide the binding; no expression is re-evaluated.
     pub(super) fn runtime_shape_binding_operand(&self, binding: DefId) -> Option<MirOperand> {
-        if let Some(place) = self.captured_bindings.get(&binding) {
+        if let Some(place) = self.closures.captured_bindings.get(&binding) {
             Some(MirOperand::Place(place.clone()))
         } else {
             self.bindings

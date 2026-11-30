@@ -165,7 +165,14 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         let span = expr.span;
         let result_ty = self.expr_ty(expr)?;
-        let Some(error_ty) = self.context.function_errors.get(&function).copied() else {
+        let Some(error_ty) = self
+            .context
+            .frozen
+            .callables
+            .function_errors
+            .get(&function)
+            .copied()
+        else {
             self.errors
                 .push(MirError::unsupported(span, "failable conversio function without an error type"));
             return None;
@@ -174,22 +181,16 @@ impl FunctionBuilder<'_> {
         let handler_id = self.fresh_block(span);
         let join_id = self.fresh_block(span);
         let handler_local = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id: handler_local, name: None, ty: error_ty, mutable: false, span });
 
         let resource_depth = self.resource_scope_depth();
-        self.capture_depth += 1;
-        self.handlers.push(HandlerContext {
-            error_place: MirPlace::local(handler_local),
-            error_ty,
-            error_block: handler_id,
-            resource_locals: Vec::new(),
-            resource_temps: Vec::new(),
-            depth: self.capture_depth,
-        });
+        self.scopes
+            .push_handler(MirPlace::local(handler_local), error_ty, handler_id);
         let value = self.lower_expr_value(call);
         // Recovery belongs to the surrounding capture scope, not to the handler it replaces.
-        self.handlers.pop();
+        self.scopes.pop_handler();
         let mut reaches_join = false;
         if let Some(value) = value
             && self.current_is_open()
@@ -230,7 +231,7 @@ impl FunctionBuilder<'_> {
     /// applies. It does not panic in the compiler. The symbol was interned during lowering
     /// setup, so this helper needs no mutable interner or diagnostic rendering.
     fn fail_ordo_conversio(&mut self, span: Span) {
-        let message = MirOperand::Constant(MirConstant::String(self.context.diagnostic_ordo_no_member));
+        let message = MirOperand::Constant(MirConstant::String(self.context.diagnostics.ordo_no_member));
         self.fail_with_textus(message, span);
     }
 
@@ -254,7 +255,7 @@ impl FunctionBuilder<'_> {
             self.terminate_current(MirTerminatorKind::Goto(trap.join_block), span);
             return;
         }
-        if let Some(handler) = self.handlers.last().cloned() {
+        if let Some(handler) = self.scopes.handlers.last().cloned() {
             if !self.handler_accepts_error(&handler, textus, span) {
                 return;
             }
@@ -262,7 +263,7 @@ impl FunctionBuilder<'_> {
             self.terminate_current(MirTerminatorKind::Goto(handler.error_block), span);
             return;
         }
-        if self.error_ty.is_some() {
+        if self.signature.error_ty.is_some() {
             self.terminate_current(MirTerminatorKind::ReturnError(message), span);
             return;
         }

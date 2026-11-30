@@ -16,11 +16,9 @@ fn expression_axis_of_a_generic_record_uses_its_tensor_field_carrier() {
     let field_ty = types.intern(Type::Tensor(fractus, parameter_extent));
 
     let mut builder = FunctionBuilder::new(&types);
-    builder.context.struct_type_params = Arc::new(FxHashMap::from_iter([(STRUCT, vec![SIZE])]));
-    builder.context.struct_field_types = Arc::new(FxHashMap::from_iter([(
-        STRUCT,
-        FxHashMap::from_iter([(FIELD, MirType::semantic(field_ty))]),
-    )]));
+    builder.context.frozen_mut().dispatch.struct_type_params = FxHashMap::from_iter([(STRUCT, vec![SIZE])]);
+    builder.context.body_tables_mut().struct_field_types =
+        FxHashMap::from_iter([(STRUCT, FxHashMap::from_iter([(FIELD, MirType::semantic(field_ty))]))]);
     builder
         .temps
         .push(MirTemp { id: MirTempId(0), ty: MirType::semantic(applied), span: Span::default() });

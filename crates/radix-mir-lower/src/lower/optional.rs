@@ -21,6 +21,8 @@ impl FunctionBuilder<'_> {
             && let HirExpressionKind::Path(import_def) = &object.kind
             && let Some(target_ty) = self
                 .context
+                .frozen
+                .imports
                 .imported_type_members
                 .get(&(*import_def, *member))
                 .copied()

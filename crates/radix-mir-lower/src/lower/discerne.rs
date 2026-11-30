@@ -240,7 +240,7 @@ impl FunctionBuilder<'_> {
             scrutinees,
             arms,
             self.types,
-            &self.context.enum_variants,
+            &self.context.frozen.enums.enum_variants,
         )
     }
 
@@ -345,7 +345,7 @@ impl FunctionBuilder<'_> {
             if self.discerne_is_total(std::slice::from_ref(scrutinee), arms) {
                 // Every member is matched by an arm above, so the last probe's
                 // else edge is dead; it must not reach the join.
-                if let Some(current) = self.current {
+                if let Some(current) = self.storage.frontier.current() {
                     self.seal_unreachable(current, expr.span);
                 }
             } else {
@@ -376,7 +376,8 @@ impl FunctionBuilder<'_> {
     ) {
         let binding_ty = MirType::semantic(bound_ty);
         let local = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id: local, name: Some(name), ty: binding_ty, mutable: false, span });
         self.bindings
             .insert(def_id, LocalBinding { local, ty: binding_ty });
@@ -494,7 +495,7 @@ impl FunctionBuilder<'_> {
         if let Some((body, span)) = default_body {
             self.lower_expr_value(body);
             reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), span);
-        } else if let Some(current) = self.current {
+        } else if let Some(current) = self.storage.frontier.current() {
             self.seal_unreachable(current, expr.span);
         }
 
@@ -601,7 +602,7 @@ impl FunctionBuilder<'_> {
         if let Some((body, span)) = default_body {
             self.lower_expr_value(body);
             reaches_join |= self.terminate_open_current(MirTerminatorKind::Goto(join_id), span);
-        } else if let Some(current) = self.current {
+        } else if let Some(current) = self.storage.frontier.current() {
             if self.discerne_is_total(scrutinees, arms) {
                 self.seal_unreachable(current, expr.span);
             } else {
@@ -810,7 +811,14 @@ impl FunctionBuilder<'_> {
                 .push(MirError::unsupported(span, "variant payload pattern is missing field metadata"));
             return None;
         };
-        let Some(field_tys) = self.context.variant_field_tys.get(&variant).cloned() else {
+        let Some(field_tys) = self
+            .context
+            .frozen
+            .enums
+            .variant_field_tys
+            .get(&variant)
+            .cloned()
+        else {
             self.errors
                 .push(MirError::missing_type(span, "variant payload pattern fields"));
             return None;
@@ -864,8 +872,8 @@ impl FunctionBuilder<'_> {
         if !type_contains_param(self.types, field_ty.semantic_id()) {
             return Some(field_ty);
         }
-        let parent = *self.context.variant_parents.get(&variant)?;
-        let params = self.context.enum_type_params.get(&parent)?;
+        let parent = *self.context.frozen.enums.variant_parents.get(&variant)?;
+        let params = self.context.frozen.enums.enum_type_params.get(&parent)?;
         let mut scrutinee_type_id = scrutinee_ty.semantic_id();
         while let Type::Alias(_, inner) = self.types.get(scrutinee_type_id) {
             scrutinee_type_id = *inner;
@@ -908,13 +916,14 @@ impl FunctionBuilder<'_> {
     /// rechecking the supplied type/name. Otherwise a fresh immutable local replaces that
     /// mapping. Semantic analysis must establish compatible alternative bindings.
     fn pattern_binding_local(&mut self, def_id: DefId, name: Symbol, ty: MirType, span: Span) -> MirLocalId {
-        if self.shared_pattern_bindings
+        if self.scopes.pattern_binding_mode.is_shared()
             && let Some(existing) = self.bindings.get(&def_id)
         {
             return existing.local;
         }
         let local = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id: local, name: Some(name), ty, mutable: false, span });
         self.bindings.insert(def_id, LocalBinding { local, ty });
         local

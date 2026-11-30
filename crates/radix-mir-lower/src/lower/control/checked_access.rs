@@ -5,8 +5,7 @@ use super::{
     CollectionIteraKind, FunctionBuilder, HirArrayElement, HirBinOp, HirBlock, HirExpression, HirExpressionKind,
     HirExpressionLoweringVisitor, HirIteraMode, HirStatementKind, LoweringFailure, LoweringProbe, MirAggregateFields,
     MirAggregateItem, MirAggregateKind, MirBinOp, MirCollectionOp, MirConstant, MirError, MirIntrinsic, MirOperand,
-    MirPlace, MirProjection, MirTerminatorKind, MirType, MirValueKind, Primitive, Span, TrapCarrier, TrapContext, Type,
-    TypeId,
+    MirPlace, MirProjection, MirTerminatorKind, MirType, MirValueKind, Primitive, Span, TrapCarrier, Type, TypeId,
 };
 
 impl FunctionBuilder<'_> {
@@ -25,7 +24,7 @@ impl FunctionBuilder<'_> {
         err_ty: Option<TypeId>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        if self.device_role.is_some() {
+        if self.device.role.is_some() {
             return self.lower_kernel_call_default(body, default, expr);
         }
         let ty = self.expr_ty(expr)?;
@@ -42,15 +41,12 @@ impl FunctionBuilder<'_> {
         let join = self.fresh_block(span);
         let resource_depth = self.resource_scope_depth();
 
-        self.capture_depth += 1;
-        let trap = TrapContext {
-            destination: MirPlace::temp(error_temp),
-            join_block: fail_block,
-            error_paths: false,
-            depth: self.capture_depth,
-            carrier: TrapCarrier::RawError,
+        let trap = self.scopes.next_trap_context(
+            MirPlace::temp(error_temp),
+            fail_block,
+            TrapCarrier::RawError,
             resource_depth,
-        };
+        );
         let (_, trap) = self.with_trap(trap, |builder| {
             builder.lower_block_to_destination_in_resource_scope(body, destination.clone(), ty, span)
         });
@@ -168,9 +164,9 @@ impl FunctionBuilder<'_> {
             self.assign(destination.clone(), MirOperand::Place(read), ty, span);
         } else {
             // The explicit branch already checked bounds; do not create a second fault site.
-            let channel = self.error_ty.take();
+            let channel = self.signature.error_ty.take();
             self.lower_block_to_destination(body, destination.clone(), ty, span);
-            self.error_ty = channel;
+            self.signature.error_ty = channel;
         }
         self.terminate_open_current(MirTerminatorKind::Goto(join), span);
 
@@ -239,11 +235,13 @@ impl FunctionBuilder<'_> {
     fn kernel_power_operand_is_total(&self, operand: &HirExpression) -> bool {
         match &operand.kind {
             HirExpressionKind::Literal(_) => true,
-            HirExpressionKind::Path(id) => self.bindings.contains_key(id) || self.captured_bindings.contains_key(id),
+            HirExpressionKind::Path(id) => {
+                self.bindings.contains_key(id) || self.closures.captured_bindings.contains_key(id)
+            }
             HirExpressionKind::Call(callee, type_args, args, conversion)
                 if type_args.is_empty() && args.is_empty() && conversion.is_none() =>
             {
-                matches!(&callee.kind, HirExpressionKind::Path(id) if self.context.literal_return_functions.contains(id))
+                matches!(&callee.kind, HirExpressionKind::Path(id) if self.context.frozen.callables.literal_return_functions.contains(id))
             }
             HirExpressionKind::Binary(op, lhs, rhs)
                 if matches!(
@@ -368,10 +366,10 @@ impl FunctionBuilder<'_> {
         expr_ty: MirType,
         span: Span,
     ) -> LoweringProbe<MirOperand> {
-        if self.device_role.is_none() || !self.handlers.is_empty() || !self.traps.is_empty() {
+        if self.device.role.is_none() || !self.scopes.handlers.is_empty() || !self.scopes.traps.is_empty() {
             return None;
         }
-        let channel = self.error_ty?;
+        let channel = self.signature.error_ty?;
         if !matches!(self.types.get(channel.semantic_id()), Type::Primitive(Primitive::Textus)) {
             return None;
         }
@@ -452,9 +450,9 @@ impl FunctionBuilder<'_> {
         );
         self.switch_to(fail_block);
         let text = if is_set {
-            self.context.diagnostic_ponde_invalid_index
+            self.context.diagnostics.ponde_invalid_index
         } else {
-            self.context.diagnostic_accipe_invalid_index
+            self.context.diagnostics.accipe_invalid_index
         };
         self.terminate_current(
             MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::String(text))),

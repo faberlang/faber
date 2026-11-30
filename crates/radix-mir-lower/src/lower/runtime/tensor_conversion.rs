@@ -28,8 +28,8 @@ impl FunctionBuilder<'_> {
     /// Symbolic/runtime shapes stay in the caller so finalization can see their shape-size
     /// operands; device bodies likewise retain the bare operation.
     pub(super) fn tensor_from_flat_is_handled(&self, target: TypeId) -> bool {
-        self.device_role.is_none()
-            && (!self.handlers.is_empty() || !self.traps.is_empty() || self.error_ty.is_some())
+        self.device.role.is_none()
+            && (!self.scopes.handlers.is_empty() || !self.scopes.traps.is_empty() || self.signature.error_ty.is_some())
             && matches!(
                 resolve_lista_to_tensor_shape(target, self.types),
                 Some(ListaToTensorShape::Literal(_))
@@ -68,29 +68,31 @@ impl FunctionBuilder<'_> {
         span: Span,
     ) -> MirFunctionId {
         let key = SyntheticHelperKey::TensorFromFlat { flat_ty, shape_ty, return_ty, error_ty };
-        if let Some(&id) = self.synthetic_helpers.get(&key) {
+        if let Some(&id) = self.synthetics.helpers.get(&key) {
             return id;
         }
         #[expect(
             clippy::cast_possible_truncation,
             reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
         )]
-        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
+        let id = MirFunctionId(self.signature.parent_function_id.0 + 1 + self.synthetics.functions.len() as u32);
         let mut nested = FunctionBuilder::for_function(
             self.types,
             Some(error_ty),
             Self::clone_context(&self.context),
             id,
-            self.device_role,
+            self.device.role,
             None,
         );
         let mut locals = Vec::with_capacity(2);
         for ty in [flat_ty, shape_ty] {
             let local = nested.next_local_id();
             nested
+                .storage
                 .params
                 .push(MirParam { local, name: None, ty, mode: MirParamMode::Owned, span });
             nested
+                .storage
                 .locals
                 .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span });
             locals.push(local);
@@ -116,14 +118,14 @@ impl FunctionBuilder<'_> {
         nested.terminate_current(MirTerminatorKind::Return(Some(tensor)), span);
         let id = Self::finish_synthetic_function(
             &mut self.errors,
-            &mut self.synthetic_functions,
+            &mut self.synthetics.functions,
             id,
             nested,
             return_ty,
             error_ty,
             span,
         );
-        self.synthetic_helpers.insert(key, id);
+        self.synthetics.helpers.insert(key, id);
         id
     }
 
@@ -448,7 +450,7 @@ impl FunctionBuilder<'_> {
                                 Some(MirOperand::Constant(MirConstant::Int(i64::try_from(*value).ok()?)))
                             }
                             IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(binding)) => {
-                                if let Some(place) = self.captured_bindings.get(binding) {
+                                if let Some(place) = self.closures.captured_bindings.get(binding) {
                                     Some(MirOperand::Place(place.clone()))
                                 } else {
                                     self.bindings

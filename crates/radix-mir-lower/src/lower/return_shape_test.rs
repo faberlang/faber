@@ -350,7 +350,7 @@ fn nullable_fallthrough_and_sealed_returns_lower_without_errors() {
     ] {
         for explicit in [false, true] {
             let mut builder = FunctionBuilder::new(&types);
-            builder.declared_return = Some(MirType::semantic(ty));
+            builder.signature.declared_return = Some(MirType::semantic(ty));
             let mut body = HirBlock::default();
             if explicit {
                 body.statements.push(HirStatement {

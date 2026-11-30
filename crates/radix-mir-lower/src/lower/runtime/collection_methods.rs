@@ -75,7 +75,8 @@ impl FunctionBuilder<'_> {
         }
         let Some(policy) = self
             .context
-            .tensor_edge_policies
+            .tensor_edges
+            .policies
             .calls
             .get(&expr.id)
             .copied()
@@ -122,9 +123,9 @@ impl FunctionBuilder<'_> {
                 ));
                 return None;
             };
-            if let Ok(mut queue) = self.context.pending_tensor_limes.lock() {
+            if let Ok(mut queue) = self.context.tensor_edges.pending_limes.lock() {
                 queue.push(super::PendingTensorLimes {
-                    function: self.parent_function_id,
+                    function: self.signature.parent_function_id,
                     destination,
                     dispatch,
                     span: expr.span,
@@ -535,7 +536,7 @@ impl FunctionBuilder<'_> {
     /// Keep the composed host activation in binary64 until its declared tensor result is stored.
     /// Kernel/device bodies retain their per-operation element-width rounding contract.
     fn tensor_silu_work_type(&self, tensor_ty: MirType) -> MirType {
-        if self.shader_stage.is_some() || self.device_role.is_some() {
+        if self.device.shader_stage.is_some() || self.device.role.is_some() {
             return tensor_ty;
         }
         let Type::Tensor(element, shape) = self.types.get(tensor_ty.semantic_id()) else {

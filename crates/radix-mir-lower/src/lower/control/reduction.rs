@@ -116,7 +116,7 @@ impl FunctionBuilder<'_> {
         if filum && self.is_device_lowering() && (group.is_none() || grouped_grid_op) {
             let form = if self.is_lane_region(expr) {
                 MirFilumForm::Grid
-            } else if self.lane_region.is_some() {
+            } else if self.device.lane.is_some() {
                 MirFilumForm::Nested
             } else {
                 MirFilumForm::Declared
@@ -435,69 +435,72 @@ impl FunctionBuilder<'_> {
         } else {
             None
         };
-        let mut coordinate_locals = Vec::new();
-        let saved_bindings = self.bindings.clone();
-        for axis in 0..rank {
-            let local = self.next_local_id();
-            self.locals.push(MirLocalDecl {
-                id: local,
-                name: coordinates.get(axis).map(|(_, name)| *name),
-                ty: integer,
+        let after = self.fresh_block(expr.span);
+        let lowered = self.with_bindings_snapshot(|builder| {
+            let mut coordinate_locals = Vec::new();
+            for axis in 0..rank {
+                let local = builder.next_local_id();
+                builder.storage.locals.push(MirLocalDecl {
+                    id: local,
+                    name: coordinates.get(axis).map(|(_, name)| *name),
+                    ty: integer,
+                    mutable: true,
+                    span: expr.span,
+                });
+                if let Some((id, _)) = coordinates.get(axis) {
+                    builder
+                        .bindings
+                        .insert(*id, LocalBinding { local, ty: integer });
+                }
+                coordinate_locals.push(local);
+            }
+            let element_local = builder.next_local_id();
+            builder.storage.locals.push(MirLocalDecl {
+                id: element_local,
+                name: binding.map(|(_, name)| *name),
+                ty: MirType::semantic(element),
                 mutable: true,
                 span: expr.span,
             });
-            if let Some((id, _)) = coordinates.get(axis) {
-                self.bindings
-                    .insert(*id, LocalBinding { local, ty: integer });
+            if let Some((id, _)) = binding {
+                builder
+                    .bindings
+                    .insert(*id, LocalBinding { local: element_local, ty: MirType::semantic(element) });
             }
-            coordinate_locals.push(local);
-        }
-        let element_local = self.next_local_id();
-        self.locals.push(MirLocalDecl {
-            id: element_local,
-            name: binding.map(|(_, name)| *name),
-            ty: MirType::semantic(element),
-            mutable: true,
-            span: expr.span,
+            let fold = ReductionFoldContext {
+                op,
+                term_ty,
+                accumulator_ty,
+                buckets: buckets.clone(),
+                coordinates: grouped_arg_axis
+                    .and_then(|axis| coordinate_locals.get(axis).copied())
+                    .map_or_else(|| coordinate_locals.clone(), |coordinate| vec![coordinate]),
+                coordinate_ty: integer,
+                group: group.cloned(),
+                group_dims: group_dims.clone(),
+                error_tensor,
+                dynamic_output: dynamic_output.clone(),
+                element: Some(element_local),
+            };
+            builder.with_return_target(super::super::ReturnTarget::ReductionFold(Box::new(fold)), |builder| {
+                builder.lower_reduction_axis(
+                    &source_place,
+                    &bounds,
+                    &coordinate_locals,
+                    element_local,
+                    element,
+                    matrix,
+                    dimensions.as_deref(),
+                    filter,
+                    body,
+                    0,
+                    after,
+                    expr.span,
+                )
+            })
         });
-        if let Some((id, _)) = binding {
-            self.bindings
-                .insert(*id, LocalBinding { local: element_local, ty: MirType::semantic(element) });
-        }
-        let fold = ReductionFoldContext {
-            op,
-            term_ty,
-            accumulator_ty,
-            buckets: buckets.clone(),
-            coordinates: grouped_arg_axis
-                .and_then(|axis| coordinate_locals.get(axis).copied())
-                .map_or_else(|| coordinate_locals.clone(), |coordinate| vec![coordinate]),
-            coordinate_ty: integer,
-            group: group.cloned(),
-            group_dims: group_dims.clone(),
-            error_tensor,
-            dynamic_output: dynamic_output.clone(),
-            element: Some(element_local),
-        };
-        let previous = self.reduction_fold.replace(fold);
-        let after = self.fresh_block(expr.span);
-        self.lower_reduction_axis(
-            &source_place,
-            &bounds,
-            &coordinate_locals,
-            element_local,
-            element,
-            matrix,
-            dimensions.as_deref(),
-            filter,
-            body,
-            0,
-            after,
-            expr.span,
-        )?;
+        lowered?;
         self.switch_to(after);
-        self.reduction_fold = previous;
-        self.bindings = saved_bindings;
         if group.is_some() {
             if let Some(output) = dynamic_output {
                 return Some(output);
@@ -697,24 +700,24 @@ impl FunctionBuilder<'_> {
             dynamic_output: None,
             element: None,
         };
-        let previous = self.reduction_fold.replace(fold);
-        let lowered = self.lower_range_itera(&RangeIteraLowering {
-            binding,
-            name,
-            mutable: false,
-            start,
-            end,
-            step: step.as_deref(),
-            identity,
-            implied_start: *implied_start,
-            kind: *kind,
-            filter,
-            body,
-            fold_counter: body.is_none(),
-            hir_id: None,
-            span: expr.span,
+        let lowered = self.with_return_target(super::super::ReturnTarget::ReductionFold(Box::new(fold)), |builder| {
+            builder.lower_range_itera(&RangeIteraLowering {
+                binding,
+                name,
+                mutable: false,
+                start,
+                end,
+                step: step.as_deref(),
+                identity,
+                implied_start: *implied_start,
+                kind: *kind,
+                filter,
+                body,
+                fold_counter: body.is_none(),
+                hir_id: None,
+                span: expr.span,
+            })
         });
-        self.reduction_fold = previous;
         let identity = lowered?.identity;
         if matches!(op, Op::Max | Op::Min | Op::First) {
             if let Some(identity) = identity {
@@ -904,7 +907,12 @@ impl FunctionBuilder<'_> {
             return None;
         }
         let coordinate = coordinates[axis];
-        let integer = self.locals.iter().find(|local| local.id == coordinate)?.ty;
+        let integer = self
+            .storage
+            .locals
+            .iter()
+            .find(|local| local.id == coordinate)?
+            .ty;
         let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
         self.assign(
             MirPlace::local(coordinate),
@@ -1040,11 +1048,11 @@ impl FunctionBuilder<'_> {
                 );
                 self.switch_to(body_eval);
             }
-            self.breakables.push(BreakableContext {
+            self.scopes.breakables.push(BreakableContext {
                 perge_target: Some(increment),
                 rumpe_target: after,
                 rumpe_used: false,
-                resource_depth: self.resource_scopes.len(),
+                resource_depth: self.scopes.resource_scopes.len(),
                 hir_id: None,
             });
             if let Some(body) = body {
@@ -1052,7 +1060,7 @@ impl FunctionBuilder<'_> {
             } else {
                 self.fold_reduction_value(MirOperand::Place(MirPlace::local(element_local)), span);
             }
-            self.breakables.pop();
+            self.scopes.breakables.pop();
             self.terminate_open_current(MirTerminatorKind::Goto(increment), span);
         }
         self.switch_to(increment);
@@ -1106,7 +1114,7 @@ impl FunctionBuilder<'_> {
     /// Does not emit the iteration continuation; `stmt.rs` supplies that edge.
     /// Failures accumulate or return early without rolling back emitted key probes.
     pub(in crate::lower) fn fold_reduction_value(&mut self, value: MirOperand, span: Span) {
-        let Some(fold) = self.reduction_fold.clone() else {
+        let Some(fold) = self.scopes.return_target.reduction_fold().cloned() else {
             return;
         };
         if let Some(group) = &fold.group {

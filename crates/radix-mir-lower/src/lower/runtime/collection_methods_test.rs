@@ -20,7 +20,7 @@ fn builder(types: &TypeTable, tensor_ty: TypeId, kernel: bool) -> FunctionBuilde
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
     if kernel {
-        builder.shader_stage = Some(MirKernelShaderStage::Compute);
+        builder.device.shader_stage = Some(MirKernelShaderStage::Compute);
     }
     builder
 }

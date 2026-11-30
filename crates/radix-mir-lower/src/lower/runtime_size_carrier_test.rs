@@ -32,6 +32,7 @@ fn only_unwitnessed_size_parameters_get_hidden_scalar_formals() {
         Span::default(),
     );
     builder
+        .signature
         .size_param_sources
         .insert(radix_hir::DefId(1), source_witness);
 
@@ -39,19 +40,31 @@ fn only_unwitnessed_size_parameters_get_hidden_scalar_formals() {
 
     assert!(builder.errors.is_empty(), "hidden carrier construction should succeed");
     assert_eq!(
-        builder.params.len(),
+        builder.storage.params.len(),
         2,
         "the witnessed N keeps its authored axis; only K is hidden"
     );
-    assert_eq!(builder.params[1].name, Some(Symbol(2)));
+    assert_eq!(builder.storage.params[1].name, Some(Symbol(2)));
     assert_eq!(
         builder
             .bindings
             .get(&radix_hir::DefId(2))
             .map(|binding| binding.local),
-        Some(builder.params[1].local),
+        Some(builder.storage.params[1].local),
         "the source-level size parameter reads its hidden scalar formal"
     );
-    assert_eq!(builder.size_param_sources.get(&radix_hir::DefId(1)), Some(&source_witness));
-    assert_eq!(builder.size_param_sources.get(&radix_hir::DefId(2)), Some(&hidden_witness));
+    assert_eq!(
+        builder
+            .signature
+            .size_param_sources
+            .get(&radix_hir::DefId(1)),
+        Some(&source_witness)
+    );
+    assert_eq!(
+        builder
+            .signature
+            .size_param_sources
+            .get(&radix_hir::DefId(2)),
+        Some(&hidden_witness)
+    );
 }

@@ -41,7 +41,7 @@ fn literal_list_to_tensor_propagates_on_declared_error_channel_without_handler()
 
     // Function with declared `⇥ textus` error channel and no inner `fac`/`cape` handler or trap.
     let mut builder = FunctionBuilder::new(&types);
-    builder.error_ty = Some(MirType::semantic(textus_ty));
+    builder.signature.error_ty = Some(MirType::semantic(textus_ty));
     builder.add_param(SOURCE_DEF, SOURCE_NAME, flat_ty, HirParamMode::Owned, Span::default());
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
@@ -57,9 +57,9 @@ fn literal_list_to_tensor_propagates_on_declared_error_channel_without_handler()
     builder.terminate_current(MirTerminatorKind::Return(Some(lowered)), Span::default());
 
     assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
-    assert_eq!(builder.synthetic_functions.len(), 1, "expected one TensorFromFlat helper");
+    assert_eq!(builder.synthetics.functions.len(), 1, "expected one TensorFromFlat helper");
     assert_eq!(
-        builder.synthetic_functions[0].error_ty,
+        builder.synthetics.functions[0].error_ty,
         Some(MirType::semantic(textus_ty)),
         "helper must declare textus error channel"
     );
@@ -103,7 +103,7 @@ fn literal_list_to_tensor_without_error_channel_or_handler_stays_direct() {
     builder.terminate_current(MirTerminatorKind::Return(Some(lowered)), Span::default());
 
     assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
-    assert!(builder.synthetic_functions.is_empty());
+    assert!(builder.synthetics.functions.is_empty());
     let has_direct_tensor_from_flat = builder.blocks.iter().any(|block| {
         block.statements.iter().any(|stmt| {
             matches!(

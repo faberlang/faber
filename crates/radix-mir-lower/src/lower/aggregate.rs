@@ -377,7 +377,14 @@ impl FunctionBuilder<'_> {
     /// the definition; this emits a destination-less call and does not check
     /// the hook's signature or alternate-exit behavior locally.
     pub(super) fn call_creo_hook(&mut self, def_id: DefId, constructed: &MirOperand, span: Span) {
-        let Some(hook) = self.context.creo_hooks.get(&def_id).copied() else {
+        let Some(hook) = self
+            .context
+            .frozen
+            .dispatch
+            .creo_hooks
+            .get(&def_id)
+            .copied()
+        else {
             return;
         };
         self.append_stmt(MirStatement {
@@ -578,7 +585,9 @@ impl FunctionBuilder<'_> {
                                 .ty
                                 .is_some_and(|result_ty| self.types.equals(result_ty, source_ty))
                         }
-                        Type::Struct(variant_def) => self.context.variant_parents.get(variant_def) == Some(enum_def),
+                        Type::Struct(variant_def) => {
+                            self.context.frozen.enums.variant_parents.get(variant_def) == Some(enum_def)
+                        }
                         _ => false,
                     })
                 {
@@ -611,7 +620,13 @@ impl FunctionBuilder<'_> {
                     ));
                     return None;
                 };
-                if !self.context.variant_parents.contains_key(def_id) {
+                if !self
+                    .context
+                    .frozen
+                    .enums
+                    .variant_parents
+                    .contains_key(def_id)
+                {
                     self.errors.push(MirError::unsupported(
                         expr.span,
                         "enum construction from non-variant call before aggregate MIR lowering",
@@ -1053,25 +1068,26 @@ impl FunctionBuilder<'_> {
             fields.push(MirNamedOperand { name: *name, value: self.lower_expr_value(value)? });
         }
         let base = self.lower_projectable_place(source)?;
-        let names: Vec<(radix_lexer::Symbol, TypeId)> = if let Some(field_defs) = self.context.structs.get(&def_id) {
-            field_defs
-                .iter()
-                .map(|field| (field.name, field.ty))
-                .collect()
-        } else if let Some(field_types) = self.context.struct_field_types.get(&def_id) {
-            let mut names: Vec<_> = field_types
-                .iter()
-                .map(|(name, ty)| (*name, ty.semantic_id()))
-                .collect();
-            names.sort_by_key(|(name, _)| name.0);
-            names
-        } else {
-            self.errors.push(MirError::unsupported(
-                source.span,
-                "copy-with-changes source of a genus without field metadata",
-            ));
-            return None;
-        };
+        let names: Vec<(radix_lexer::Symbol, TypeId)> =
+            if let Some(field_defs) = self.context.body_tables.structs.get(&def_id) {
+                field_defs
+                    .iter()
+                    .map(|field| (field.name, field.ty))
+                    .collect()
+            } else if let Some(field_types) = self.context.body_tables.struct_field_types.get(&def_id) {
+                let mut names: Vec<_> = field_types
+                    .iter()
+                    .map(|(name, ty)| (*name, ty.semantic_id()))
+                    .collect();
+                names.sort_by_key(|(name, _)| name.0);
+                names
+            } else {
+                self.errors.push(MirError::unsupported(
+                    source.span,
+                    "copy-with-changes source of a genus without field metadata",
+                ));
+                return None;
+            };
         for (name, ty) in names {
             if supplied.contains(&name) {
                 continue;
@@ -1142,7 +1158,7 @@ impl FunctionBuilder<'_> {
             fields.push(MirNamedOperand { name: *name, value: self.lower_expr_value(value)? });
         }
 
-        if let Some(field_defs) = self.context.structs.get(&def_id).cloned() {
+        if let Some(field_defs) = self.context.body_tables.structs.get(&def_id).cloned() {
             for field in field_defs {
                 if supplied.contains(&field.name) {
                     continue;
@@ -1164,7 +1180,14 @@ impl FunctionBuilder<'_> {
                 fields.push(MirNamedOperand { name: field.name, value });
             }
         } else if matches!(fill, StructFieldFill::Construction) {
-            if let Some(defaults) = self.context.imported_struct_defaults.get(&def_id).cloned() {
+            if let Some(defaults) = self
+                .context
+                .frozen
+                .consts
+                .imported_struct_defaults
+                .get(&def_id)
+                .cloned()
+            {
                 for (name, init) in defaults {
                     if supplied.contains(&name) {
                         continue;
@@ -1177,7 +1200,13 @@ impl FunctionBuilder<'_> {
             // Named fields carry identity independently of vector position. This
             // path has only a field-type map, unlike the ordered local declarations.
             // Fill every known field so an imported zero is not a hollow aggregate.
-            if let Some(field_types) = self.context.struct_field_types.get(&def_id).cloned() {
+            if let Some(field_types) = self
+                .context
+                .body_tables
+                .struct_field_types
+                .get(&def_id)
+                .cloned()
+            {
                 for (name, ty) in field_types {
                     if supplied.contains(&name) {
                         continue;

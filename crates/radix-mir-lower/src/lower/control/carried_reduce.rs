@@ -115,8 +115,13 @@ impl FunctionBuilder<'_> {
         }
 
         let state_local = self.next_local_id();
-        self.locals
-            .push(MirLocalDecl { id: state_local, name: Some(carry.1), ty: state_ty, mutable: true, span });
+        self.storage.locals.push(MirLocalDecl {
+            id: state_local,
+            name: Some(carry.1),
+            ty: state_ty,
+            mutable: true,
+            span,
+        });
         self.lower_carried_state_store(init, MirPlace::local(state_local), state_ty, span)?;
         if !self.current_is_open() {
             return None;
@@ -126,10 +131,10 @@ impl FunctionBuilder<'_> {
         self.record_resource_local(carry.0);
 
         let exit_block = self.fresh_block(span);
-        let entry_breakables_len = self.breakables.len();
-        let entry_resource_depth = self.resource_scopes.len();
+        let entry_breakables_len = self.scopes.breakables.len();
+        let entry_resource_depth = self.scopes.resource_scopes.len();
 
-        self.carried_reduces.push(CarriedReduceContext {
+        self.scopes.carried_reduces.push(CarriedReduceContext {
             state_local,
             state_ty,
             exit_block,
@@ -139,7 +144,7 @@ impl FunctionBuilder<'_> {
             stop_used: false,
         });
         let nest_result = self.lower_expr_value(nest);
-        let context = self.carried_reduces.pop();
+        let context = self.scopes.carried_reduces.pop();
         nest_result?;
         let Some(context) = context else {
             self.errors.push(MirError::validation(
@@ -161,12 +166,12 @@ impl FunctionBuilder<'_> {
     /// Lower `ReduceNext(value)`: store the next carried state, release inner scopes down to the
     /// innermost nest loop, and jump to that loop's `perge_target`.
     pub(in crate::lower) fn lower_reduce_next(&mut self, value: &HirExpression, span: Span) {
-        let Some(frame) = self.carried_reduces.last().cloned() else {
+        let Some(frame) = self.scopes.carried_reduces.last().cloned() else {
             self.errors
                 .push(MirError::unsupported(span, "reduce next outside a carried reduction"));
             return;
         };
-        let Some(loop_index) = self.breakables.iter().rposition(|ctx| {
+        let Some(loop_index) = self.scopes.breakables.iter().rposition(|ctx| {
             ctx.hir_id
                 .is_some_and(|id| frame.innermost_loop_ids.contains(&id))
         }) else {
@@ -176,7 +181,7 @@ impl FunctionBuilder<'_> {
             ));
             return;
         };
-        let loop_ctx = self.breakables[loop_index];
+        let loop_ctx = self.scopes.breakables[loop_index];
         let Some(perge_target) = loop_ctx.perge_target else {
             self.errors
                 .push(MirError::validation(span, "carried reduction loop has no continue target"));
@@ -203,7 +208,7 @@ impl FunctionBuilder<'_> {
     /// Lower `ReduceStop`: release scopes opened inside the active carried reduction and jump to
     /// its exit block, keeping the last accepted state in the state slot.
     pub(in crate::lower) fn lower_reduce_stop(&mut self, span: Span) {
-        let Some(frame) = self.carried_reduces.last_mut() else {
+        let Some(frame) = self.scopes.carried_reduces.last_mut() else {
             self.errors
                 .push(MirError::unsupported(span, "reduce stop outside a carried reduction"));
             return;
@@ -229,7 +234,7 @@ impl FunctionBuilder<'_> {
         state_ty: MirType,
         span: Span,
     ) -> Option<()> {
-        if self.context.shape_stores.contains_key(&value.id)
+        if self.context.shapes.stores.contains_key(&value.id)
             && !matches!(value.kind, HirExpressionKind::Call(..) | HirExpressionKind::MethodCall(..))
         {
             let operand = self.lower_expr_value(value)?;

@@ -22,6 +22,7 @@ fn operand_ty(builder: &FunctionBuilder, operand: &MirOperand) -> MirType {
         MirOperand::Place(place) => match &place.base {
             MirPlaceBase::Local(id) => {
                 builder
+                    .storage
                     .locals
                     .iter()
                     .find(|local| &local.id == id)
@@ -68,7 +69,7 @@ fn device_kernel_u8_plus_i32_lowers_both_operands_as_i32() {
     let u8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
     let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
     let mut builder = FunctionBuilder::new(&types);
-    builder.device_role = Some(MirDeviceRole::Kernel);
+    builder.device.role = Some(MirDeviceRole::Kernel);
     builder.context.kernel_lowering = KernelLowering::Device;
     builder.add_test_binding(DefId(1), MirType::semantic(u8_ty), false);
     builder.add_test_binding(DefId(2), MirType::semantic(i32_ty), false);
@@ -110,7 +111,7 @@ fn host_lowering_keeps_written_operand_types() {
     let u8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
     let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
     let mut builder = FunctionBuilder::new(&types);
-    builder.device_role = None;
+    builder.device.role = None;
     builder.add_test_binding(DefId(1), MirType::semantic(u8_ty), false);
     builder.add_test_binding(DefId(2), MirType::semantic(i32_ty), false);
     let entry = builder.fresh_block(Span::default());

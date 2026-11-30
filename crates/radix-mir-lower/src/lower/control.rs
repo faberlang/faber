@@ -488,7 +488,7 @@ impl FunctionBuilder<'_> {
     /// Missing type/width facts disable widening; other shader stages never use it.
     fn needs_vec3_to_vec4_widen(&self, dest_ty: MirType, expr: &HirExpression) -> bool {
         if !matches!(
-            self.shader_stage,
+            self.device.shader_stage,
             Some(MirKernelShaderStage::Vertex | MirKernelShaderStage::Fragment)
         ) {
             return false;
@@ -841,26 +841,26 @@ impl FunctionBuilder<'_> {
         self.terminate_current(MirTerminatorKind::Goto(body_id), expr.span);
         self.switch_to(body_id);
         let Some((body, test, cond)) = block.fac_dum_parts() else {
-            self.breakables.push(BreakableContext {
+            self.scopes.breakables.push(BreakableContext {
                 perge_target: Some(body_id),
                 rumpe_target: after_id,
                 rumpe_used: false,
-                resource_depth: self.resource_scopes.len(),
+                resource_depth: self.scopes.resource_scopes.len(),
                 hir_id: None,
             });
             self.visit_block(block);
-            self.breakables.pop();
+            self.scopes.breakables.pop();
             self.terminate_open_current(MirTerminatorKind::Goto(body_id), expr.span);
             self.switch_to(after_id);
             return Some(MirOperand::Constant(MirConstant::Unit));
         };
 
         let test_id = self.fresh_block(test.span);
-        self.breakables.push(BreakableContext {
+        self.scopes.breakables.push(BreakableContext {
             perge_target: Some(test_id),
             rumpe_target: after_id,
             rumpe_used: false,
-            resource_depth: self.resource_scopes.len(),
+            resource_depth: self.scopes.resource_scopes.len(),
             hir_id: None,
         });
         let eligibility = self.open_eligibility_scope(block, expr.span);
@@ -872,6 +872,7 @@ impl FunctionBuilder<'_> {
         }
         // Snapshot user breaks before lowering the synthesized test break.
         let body_rumpe_used = self
+            .scopes
             .breakables
             .last()
             .is_some_and(|context| context.rumpe_used);
@@ -881,13 +882,13 @@ impl FunctionBuilder<'_> {
         if block
             .breakable
             .is_some_and(radix_hir::HirBreakableKind::defers_faults)
-            && self.context.fault_delivery
+            && self.context.frozen.callables.fault_delivery
         {
             // Deferred loop faults synchronize at the back edge.
             self.emit_device_marker(radix_mir::MirDeviceBlockOp::Deliver { sync: true }, Vec::new(), test.span);
         }
         self.visit_stmt(test);
-        self.breakables.pop();
+        self.scopes.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(body_id), expr.span);
         if hir_cond_is_literal_true(cond) && !body_rumpe_used {
             self.seal_unreachable(after_id, expr.span);
@@ -919,16 +920,20 @@ impl FunctionBuilder<'_> {
             cond.span,
         );
 
-        self.breakables.push(BreakableContext {
+        self.scopes.breakables.push(BreakableContext {
             perge_target: Some(cond_id),
             rumpe_target: after_id,
             rumpe_used: false,
-            resource_depth: self.resource_scopes.len(),
+            resource_depth: self.scopes.resource_scopes.len(),
             hir_id: None,
         });
         self.switch_to(body_id);
         self.visit_block(body);
-        let loop_rumpe_used = self.breakables.pop().is_some_and(|ctx| ctx.rumpe_used);
+        let loop_rumpe_used = self
+            .scopes
+            .breakables
+            .pop()
+            .is_some_and(|ctx| ctx.rumpe_used);
         self.terminate_open_current(MirTerminatorKind::Goto(cond_id), span);
 
         // Keep the structural false edge, but exclude implicit returns from the dead exit.
@@ -976,7 +981,7 @@ impl FunctionBuilder<'_> {
     /// Marks that exit live before terminating the current block; absent context
     /// records an unsupported error rather than guessing a target.
     pub(super) fn lower_rumpe(&mut self, span: Span) {
-        let Some(context) = self.breakables.last_mut() else {
+        let Some(context) = self.scopes.breakables.last_mut() else {
             self.errors
                 .push(MirError::unsupported(span, "rumpe without an enclosing breakable block"));
             return;
@@ -984,7 +989,7 @@ impl FunctionBuilder<'_> {
         context.rumpe_used = true;
         let target = context.rumpe_target;
         let resource_depth = context.resource_depth;
-        let target_len = self.breakables.len();
+        let target_len = self.scopes.breakables.len();
         // Break releases scopes opened inside its target, not scopes retained by the loop.
         self.emit_inner_resource_scope_releases(resource_depth, span);
         self.emit_device_exits_to(target_len, span);
@@ -997,7 +1002,7 @@ impl FunctionBuilder<'_> {
     /// the resource depth to retain. The target may be a test, increment, or body head.
     /// Missing contexts/targets record unsupported errors without emitting a jump.
     pub(super) fn lower_perge(&mut self, span: Span) {
-        let Some(context) = self.breakables.last().copied() else {
+        let Some(context) = self.scopes.breakables.last().copied() else {
             self.errors
                 .push(MirError::unsupported(span, "perge without an active loop"));
             return;
@@ -1007,11 +1012,11 @@ impl FunctionBuilder<'_> {
                 .push(MirError::unsupported(span, "perge outside a loop"));
             return;
         };
-        let mut loop_index = self.breakables.len() - 1;
-        while loop_index > 0 && self.breakables[loop_index - 1].perge_target == Some(perge_target) {
+        let mut loop_index = self.scopes.breakables.len() - 1;
+        while loop_index > 0 && self.scopes.breakables[loop_index - 1].perge_target == Some(perge_target) {
             loop_index -= 1;
         }
-        let resource_depth = self.breakables[loop_index].resource_depth;
+        let resource_depth = self.scopes.breakables[loop_index].resource_depth;
         self.emit_inner_resource_scope_releases(resource_depth, span);
         self.emit_device_exits_to(loop_index + 1, span);
         self.emit_eligibility_exits_to(loop_index + 1, span);
@@ -1033,17 +1038,21 @@ impl FunctionBuilder<'_> {
 
         // Keep the predecessor active while lowering the body. Break exits this block;
         // continue passes through to an enclosing loop, if any.
-        let perge_target = self.breakables.last().and_then(|outer| outer.perge_target);
-        let resource_depth = self.resource_scopes.len();
+        let perge_target = self
+            .scopes
+            .breakables
+            .last()
+            .and_then(|outer| outer.perge_target);
+        let resource_depth = self.scopes.resource_scopes.len();
         let context =
             BreakableContext { perge_target, rumpe_target: exit_id, rumpe_used: false, resource_depth, hir_id: None };
-        self.breakables.push(context);
+        self.scopes.breakables.push(context);
         let eligibility = self.open_eligibility_scope(block, span);
         self.begin_resource_scope();
         self.visit_block_statements(block);
         if self.current_is_open() {
             self.release_inner_resource_scopes(resource_depth, span);
-        } else if !self.handlers.is_empty() || !self.traps.is_empty() {
+        } else if !self.scopes.handlers.is_empty() || !self.scopes.traps.is_empty() {
             // Capture/handler edges own cleanup of the scopes preserved on this path.
         } else {
             // Return/frame teardown owns releases; discard only this block's lexical records.
@@ -1052,7 +1061,7 @@ impl FunctionBuilder<'_> {
         self.close_eligibility_scope(eligibility, span);
         // Read back the context so `rumpe_used` includes breaks seen while visiting
         // the body. An entry-time copy would miss those updates after nested scopes.
-        let Some(context) = self.breakables.pop() else {
+        let Some(context) = self.scopes.breakables.pop() else {
             return;
         };
         let body_reaches = self.terminate_open_current(MirTerminatorKind::Goto(exit_id), span);

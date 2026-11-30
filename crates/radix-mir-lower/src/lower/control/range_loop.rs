@@ -29,7 +29,7 @@ impl FunctionBuilder<'_> {
         let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
 
         let index = self.next_local_id();
-        self.locals.push(MirLocalDecl {
+        self.storage.locals.push(MirLocalDecl {
             id: index,
             name: if range.mutable { None } else { range.name },
             ty: index_ty,
@@ -52,11 +52,21 @@ impl FunctionBuilder<'_> {
         };
 
         let end_local = self.next_local_id();
-        self.locals
-            .push(MirLocalDecl { id: end_local, name: None, ty: index_ty, mutable: false, span: range.span });
+        self.storage.locals.push(MirLocalDecl {
+            id: end_local,
+            name: None,
+            ty: index_ty,
+            mutable: false,
+            span: range.span,
+        });
         let step_local = self.next_local_id();
-        self.locals
-            .push(MirLocalDecl { id: step_local, name: None, ty: index_ty, mutable: false, span: range.span });
+        self.storage.locals.push(MirLocalDecl {
+            id: step_local,
+            name: None,
+            ty: index_ty,
+            mutable: false,
+            span: range.span,
+        });
 
         // The start may terminate (for example through an error-channel exit); never
         // append evaluation of the remaining source or identity to that closed path.
@@ -152,63 +162,55 @@ impl FunctionBuilder<'_> {
             range.span,
         );
 
-        self.breakables.push(BreakableContext {
-            perge_target: Some(increment_id),
-            rumpe_target: after_id,
-            rumpe_used: false,
-            resource_depth: self.resource_scopes.len(),
-            hir_id: range.hir_id,
-        });
-        self.switch_to(body_id);
-        let previous_element = self.reduction_fold.as_ref().and_then(|fold| fold.element);
-        if let Some(fold) = &mut self.reduction_fold {
-            if fold.op == radix_hir::HirReductionOp::First && fold.element.is_none() {
-                fold.element = Some(index);
-            }
-        }
-        match (binder, range.body) {
-            (Some(binder), Some(body)) => {
-                self.copy_range_binder(binder, index, index_ty, range.span);
-                if let Some(filter) = range.filter {
-                    let cond = self.lower_expr_value(filter)?;
-                    if self.current_is_open() {
-                        let body_eval_id = self.fresh_block(body.span);
-                        self.terminate_current(
-                            MirTerminatorKind::Branch {
-                                condition: cond,
-                                then_block: body_eval_id,
-                                else_block: increment_id,
-                            },
-                            filter.span,
-                        );
-                        self.switch_to(body_eval_id);
+        let (lowered_body, _) = self.with_breakable(Some(increment_id), after_id, range.hir_id, |builder| {
+            builder.switch_to(body_id);
+            builder.with_first_reduction_element(index, |builder| match (binder, range.body) {
+                (Some(binder), Some(body)) => {
+                    builder.copy_range_binder(binder, index, index_ty, range.span);
+                    if let Some(filter) = range.filter {
+                        let cond = builder.lower_expr_value(filter)?;
+                        if builder.current_is_open() {
+                            let body_eval_id = builder.fresh_block(body.span);
+                            builder.terminate_current(
+                                MirTerminatorKind::Branch {
+                                    condition: cond,
+                                    then_block: body_eval_id,
+                                    else_block: increment_id,
+                                },
+                                filter.span,
+                            );
+                            builder.switch_to(body_eval_id);
+                        }
                     }
+                    if builder.current_is_open() {
+                        builder.visit_block(body);
+                    }
+                    Some(())
                 }
-                if self.current_is_open() {
-                    self.visit_block(body);
+                (None, None) if range.fold_counter => {
+                    let value = if builder
+                        .scopes
+                        .return_target
+                        .reduction_fold()
+                        .is_some_and(|fold| {
+                            matches!(fold.op, radix_hir::HirReductionOp::First | radix_hir::HirReductionOp::Count)
+                        }) {
+                        MirOperand::Constant(MirConstant::Bool(true))
+                    } else {
+                        MirOperand::Place(MirPlace::local(index))
+                    };
+                    builder.fold_reduction_value(value, range.span);
+                    Some(())
                 }
-            }
-            (None, None) if range.fold_counter => {
-                let value = if self.reduction_fold.as_ref().is_some_and(|fold| {
-                    matches!(fold.op, radix_hir::HirReductionOp::First | radix_hir::HirReductionOp::Count)
-                }) {
-                    MirOperand::Constant(MirConstant::Bool(true))
-                } else {
-                    MirOperand::Place(MirPlace::local(index))
-                };
-                self.fold_reduction_value(value, range.span);
-            }
-            _ => {
-                self.errors
-                    .push(MirError::unsupported(range.span, "range walk without a body"));
-                self.breakables.pop();
-                return None;
-            }
-        }
-        if let Some(fold) = &mut self.reduction_fold {
-            fold.element = previous_element;
-        }
-        self.breakables.pop();
+                _ => {
+                    builder
+                        .errors
+                        .push(MirError::unsupported(range.span, "range walk without a body"));
+                    None
+                }
+            })
+        });
+        lowered_body?;
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), range.span);
 
         self.switch_to(increment_id);
@@ -250,7 +252,7 @@ impl FunctionBuilder<'_> {
         let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
 
         let index = self.next_local_id();
-        self.locals.push(MirLocalDecl {
+        self.storage.locals.push(MirLocalDecl {
             id: index,
             name: if range.mutable { None } else { range.name },
             ty: index_ty,
@@ -280,7 +282,7 @@ impl FunctionBuilder<'_> {
         let step_operand = match range.step {
             Some(step_expr) => {
                 let step_local = self.next_local_id();
-                self.locals.push(MirLocalDecl {
+                self.storage.locals.push(MirLocalDecl {
                     id: step_local,
                     name: None,
                     ty: index_ty,
@@ -308,7 +310,7 @@ impl FunctionBuilder<'_> {
                     );
                     self.switch_to(trap_id);
                     let message =
-                        MirOperand::Constant(MirConstant::String(self.context.diagnostic_range_step_not_positive));
+                        MirOperand::Constant(MirConstant::String(self.context.diagnostics.range_step_not_positive));
                     let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
                     self.append_stmt(MirStatement {
                         kind: MirStatementKind::RuntimeCall {
@@ -338,11 +340,11 @@ impl FunctionBuilder<'_> {
         let after_id = self.fresh_block(range.span);
         self.terminate_current(MirTerminatorKind::Goto(body_id), range.span);
 
-        self.breakables.push(BreakableContext {
+        self.scopes.breakables.push(BreakableContext {
             perge_target: Some(increment_id),
             rumpe_target: after_id,
             rumpe_used: false,
-            resource_depth: self.resource_scopes.len(),
+            resource_depth: self.scopes.resource_scopes.len(),
             hir_id: range.hir_id,
         });
         self.switch_to(body_id);
@@ -363,7 +365,11 @@ impl FunctionBuilder<'_> {
         if self.current_is_open() {
             self.visit_block(body);
         }
-        let loop_rumpe_used = self.breakables.pop().is_some_and(|ctx| ctx.rumpe_used);
+        let loop_rumpe_used = self
+            .scopes
+            .breakables
+            .pop()
+            .is_some_and(|ctx| ctx.rumpe_used);
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), range.span);
 
         self.switch_to(increment_id);
@@ -452,7 +458,7 @@ impl FunctionBuilder<'_> {
             let index_ty = coordinate_type(body, *binding)
                 .map_or_else(|| self.range_index_ty(&[Some(*start), Some(*end), *step]), MirType::semantic);
             let index = self.next_local_id();
-            self.locals.push(MirLocalDecl {
+            self.storage.locals.push(MirLocalDecl {
                 id: index,
                 name: (!mutable).then_some(*name),
                 ty: index_ty,
@@ -464,13 +470,16 @@ impl FunctionBuilder<'_> {
                 .insert(*binding, LocalBinding { local: binder, ty: index_ty });
             // Reset from saved extents on each pass; never re-evaluate bound expressions.
             let start_local = self.next_local_id();
-            self.locals
+            self.storage
+                .locals
                 .push(MirLocalDecl { id: start_local, name: None, ty: index_ty, mutable: false, span });
             let bound = self.next_local_id();
-            self.locals
+            self.storage
+                .locals
                 .push(MirLocalDecl { id: bound, name: None, ty: index_ty, mutable: false, span });
             let step_local = self.next_local_id();
-            self.locals
+            self.storage
+                .locals
                 .push(MirLocalDecl { id: step_local, name: None, ty: index_ty, mutable: false, span });
 
             if position > 0 {
@@ -610,15 +619,15 @@ impl FunctionBuilder<'_> {
         self.switch_to(then_target);
         self.copy_range_binder(range_axis.binder, range_axis.index, numerus, span);
         if innermost {
-            self.breakables.push(BreakableContext {
+            self.scopes.breakables.push(BreakableContext {
                 perge_target: Some(increment_id),
                 rumpe_target: loop_after_id,
                 rumpe_used: false,
-                resource_depth: self.resource_scopes.len(),
+                resource_depth: self.scopes.resource_scopes.len(),
                 hir_id: Some(hir_id),
             });
             self.visit_block(body);
-            self.breakables.pop();
+            self.scopes.breakables.pop();
             self.terminate_open_current(MirTerminatorKind::Goto(increment_id), span);
         } else {
             let next_entry = self.fresh_block(span);
@@ -673,7 +682,8 @@ impl FunctionBuilder<'_> {
             return counter;
         }
         let binder = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id: binder, name: Some(name), ty, mutable: true, span });
         binder
     }
@@ -868,7 +878,7 @@ impl FunctionBuilder<'_> {
                     .and_then(|(ceiling, floor)| (ceiling <= floor).then_some(true)),
             }
         };
-        RangeFacts { step, ascends, ascending_only: false, specialize_direction: self.device_role.is_some() }
+        RangeFacts { step, ascends, ascending_only: false, specialize_direction: self.device.role.is_some() }
     }
 
     /// Whether this expression names a size parameter, or an immutable alias
@@ -878,12 +888,13 @@ impl FunctionBuilder<'_> {
         loop {
             match &source.kind {
                 HirExpressionKind::Path(def_id) => {
-                    let parameter = if self.size_params.contains_key(def_id) {
+                    let parameter = if self.signature.size_params.contains_key(def_id) {
                         Some(*def_id)
                     } else {
-                        self.size_parameter_aliases.get(def_id).copied()
+                        self.signature.size_parameter_aliases.get(def_id).copied()
                     };
-                    return parameter.is_some_and(|parameter| self.lane_positive_size_params.contains(&parameter));
+                    return parameter
+                        .is_some_and(|parameter| self.device.lane_positive_size_params.contains(&parameter));
                 }
                 HirExpressionKind::Widen { operand, .. } | HirExpressionKind::Conversio { source: operand, .. } => {
                     source = operand;
@@ -901,6 +912,7 @@ impl FunctionBuilder<'_> {
             match &source.kind {
                 HirExpressionKind::Path(def_id) => {
                     return self
+                        .aux
                         .guard_ceilings
                         .iter()
                         .filter(|(guarded, _)| guarded == def_id)
@@ -919,11 +931,12 @@ impl FunctionBuilder<'_> {
     fn range_end_floor(&self, end: &HirExpression) -> Option<i128> {
         let mut floors = Vec::new();
         if let HirExpressionKind::Path(def_id) = &end.kind {
-            if self.size_params.contains_key(def_id) {
+            if self.signature.size_params.contains_key(def_id) {
                 floors.push(0);
             }
             floors.extend(
-                self.guard_floors
+                self.aux
+                    .guard_floors
                     .iter()
                     .filter(|(guarded, _)| guarded == def_id)
                     .map(|(_, floor)| *floor),
@@ -957,7 +970,7 @@ impl FunctionBuilder<'_> {
             && bound.ty.is_some_and(|ty| self.is_integer_type(ty))
             && self.binding_is_immutable(*def_id)
         {
-            self.guard_floors.push((*def_id, floor));
+            self.aux.guard_floors.push((*def_id, floor));
         }
     }
 
@@ -992,18 +1005,19 @@ impl FunctionBuilder<'_> {
             same_type.then(|| self.range_end_floor(init)).flatten()
         };
         if let Some(floor) = floor {
-            self.guard_floors.push((local.def_id, floor));
+            self.aux.guard_floors.push((local.def_id, floor));
         }
     }
 
     /// Whether a binding is an immutable local, so a fact proven about it
     /// holds for as long as it is in scope.
     fn binding_is_immutable(&self, def_id: DefId) -> bool {
-        if self.shared_bindings.contains(&def_id) {
+        if self.closures.shared_bindings.contains(&def_id) {
             return false;
         }
         self.bindings.get(&def_id).is_some_and(|binding| {
-            self.locals
+            self.storage
+                .locals
                 .iter()
                 .find(|local| local.id == binding.local)
                 .is_some_and(|local| !local.mutable)
@@ -1054,7 +1068,7 @@ impl FunctionBuilder<'_> {
             );
 
             self.switch_to(trap_id);
-            let message = MirOperand::Constant(MirConstant::String(self.context.diagnostic_range_step_not_positive));
+            let message = MirOperand::Constant(MirConstant::String(self.context.diagnostics.range_step_not_positive));
             let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
             self.append_stmt(MirStatement {
                 kind: MirStatementKind::RuntimeCall {
@@ -1172,7 +1186,7 @@ impl FunctionBuilder<'_> {
                     ))
                 }
             }
-            Type::Primitive(Primitive::Numerus) if self.context.range_guard_i64_edges => {
+            Type::Primitive(Primitive::Numerus) if self.context.uses_range_guard_i64_edges() => {
                 Some((MirConstant::Int(i64::MIN), MirConstant::Int(i64::MAX)))
             }
             _ => None,
@@ -1325,7 +1339,8 @@ impl FunctionBuilder<'_> {
         span: Span,
     ) -> RangeGuardParts {
         let brink = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id: brink, name: None, ty: index_ty, mutable: true, span });
         if ascending {
             self.assign(MirPlace::local(brink), MirOperand::Constant(carrier_max), index_ty, span);

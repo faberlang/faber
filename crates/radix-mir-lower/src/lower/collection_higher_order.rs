@@ -347,7 +347,8 @@ impl FunctionBuilder<'_> {
         let source_place = self.materialize_operand_place(source_value, MirType::semantic(source_ty), source.span);
 
         let index = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id: index, name: None, ty: numerus, mutable: true, span: expr.span });
         self.assign(
             MirPlace::local(index),
@@ -456,8 +457,13 @@ impl FunctionBuilder<'_> {
         let collection = self.materialize_operand_place(collection, collection_ty, receiver.span);
 
         let result = self.next_local_id();
-        self.locals
-            .push(MirLocalDecl { id: result, name: None, ty: result_ty, mutable: true, span: expr.span });
+        self.storage.locals.push(MirLocalDecl {
+            id: result,
+            name: None,
+            ty: result_ty,
+            mutable: true,
+            span: expr.span,
+        });
         let initial = if matches!(kind, TransformKind::Find) {
             self.assign_temp(MirValueKind::Option(MirOptionOp::None), result_ty, expr.span)
         } else {
@@ -466,7 +472,8 @@ impl FunctionBuilder<'_> {
         self.assign(MirPlace::local(result), initial, result_ty, expr.span);
 
         let index = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id: index, name: None, ty: numerus, mutable: true, span: expr.span });
         self.assign(
             MirPlace::local(index),
@@ -664,7 +671,8 @@ impl FunctionBuilder<'_> {
         let result = self.materialize_operand_place(result, result_ty, span);
 
         let index = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id: index, name: None, ty: numerus, mutable: true, span });
         self.assign(MirPlace::local(index), MirOperand::Constant(MirConstant::Int(0)), numerus, span);
 
@@ -1123,7 +1131,8 @@ impl FunctionBuilder<'_> {
         let accumulator = MirPlace::temp(accumulator_temp);
 
         let index = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id: index, name: None, ty: numerus, mutable: true, span: expr.span });
         self.assign(
             MirPlace::local(index),
@@ -1232,7 +1241,8 @@ impl FunctionBuilder<'_> {
         let result = self.materialize_operand_place(result, result_ty, expr.span);
 
         let index = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id: index, name: None, ty: numerus, mutable: true, span: expr.span });
         self.assign(
             MirPlace::local(index),
@@ -1345,7 +1355,7 @@ impl FunctionBuilder<'_> {
     /// synthetic-function lowering is complete: allocating more synthetics from
     /// this builder after a drain would reuse queue-based IDs.
     pub fn take_synthetic_functions(&mut self) -> Vec<MirFunction> {
-        std::mem::take(&mut self.synthetic_functions)
+        std::mem::take(&mut self.synthetics.functions)
     }
 
     /// Drain capture-environment descriptors, leaving an empty queue.
@@ -1356,7 +1366,7 @@ impl FunctionBuilder<'_> {
     /// free. A failed builder can contain partial descriptors; draining does not
     /// establish validity or discard diagnostics.
     pub(super) fn take_closure_environments(&mut self) -> Vec<MirClosureEnvironment> {
-        std::mem::take(&mut self.closure_environments)
+        std::mem::take(&mut self.closures.environments)
     }
 }
 

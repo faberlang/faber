@@ -1,6 +1,6 @@
 use super::*;
 use crate::lower::expr::HirExpressionLoweringVisitor;
-use crate::lower::{Arc, FxHashMap, Interner, TypeTable};
+use crate::lower::{FxHashMap, Interner, TypeTable};
 use radix_hir::{HirExpressionKind, HirId};
 
 #[test]
@@ -9,8 +9,11 @@ fn selectively_imported_integer_constant_lowers_as_a_path_value() {
     let numerus = types.primitive(Primitive::Numerus);
     let def_id = DefId(91);
     let mut builder = FunctionBuilder::new(&types);
-    builder.context.imported_constant_bindings =
-        Arc::new(FxHashMap::from_iter([(def_id, InterfaceConstValue::Int(5))]));
+    builder
+        .context
+        .frozen_mut()
+        .consts
+        .imported_constant_bindings = FxHashMap::from_iter([(def_id, InterfaceConstValue::Int(5))]);
     let expr =
         HirExpression { id: HirId(1), kind: HirExpressionKind::Path(def_id), ty: Some(numerus), span: Span::default() };
 
@@ -31,10 +34,8 @@ fn imported_module_text_constant_lowers_with_its_raw_payload_symbol() {
     let label = interner.intern("LABEL");
     let mut builder = FunctionBuilder::new(&types);
     builder.context.interner = Some(&interner);
-    builder.context.imported_constants = Arc::new(FxHashMap::from_iter([(
-        (module, label),
-        InterfaceConstValue::Text(text.to_owned()),
-    )]));
+    builder.context.frozen_mut().consts.imported_constants =
+        FxHashMap::from_iter([((module, label), InterfaceConstValue::Text(text.to_owned()))]);
     let expr = HirExpression {
         id: HirId(2),
         kind: HirExpressionKind::Field(

@@ -13,7 +13,7 @@ fn coalesce_short_circuit_records_missing_type_for_projected_lhs() {
     let mut builder = FunctionBuilder::new(&types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
-    builder.locals.push(MirLocalDecl {
+    builder.storage.locals.push(MirLocalDecl {
         id: MirLocalId(0),
         name: Some(Symbol(5)),
         ty: MirType::semantic(numerus),

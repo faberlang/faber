@@ -31,7 +31,7 @@ fn lower_power(
     let mut builder = FunctionBuilder::new(types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
-    let locals_before = builder.locals.len();
+    let locals_before = builder.storage.locals.len();
     let receiver = HirExpression {
         id: HirId(1),
         kind: HirExpressionKind::Unary(HirUnOp::Neg, Box::new(int_literal(2, receiver_ty, HirId(2)))),
@@ -60,7 +60,7 @@ fn lower_power(
     builder
         .lower_integer_potentia(&receiver, receiver_ty, &[argument], &expr)
         .expect("integer power lowers");
-    let locals = &builder.locals[locals_before..];
+    let locals = &builder.storage.locals[locals_before..];
     assert_eq!(locals.len(), 3, "accumulator, base, exponent locals");
     let (base_local, exponent_local) = (locals[1].id, locals[2].id);
     let entry_index = usize::try_from(entry.0).expect("block index");
@@ -193,7 +193,8 @@ fn wrapping_shift_helper_reduces_instead_of_reporting_overflow() {
     let word = types.intern(Type::ModularWord(NumericWidth::U8));
     let builder = lower_shift_helper(&types, word, numerus);
     let helper = builder
-        .synthetic_functions
+        .synthetics
+        .functions
         .last()
         .expect("the shift helper is synthesized");
     // The empty test context renders every diagnostic symbol as the same sentinel, so the
@@ -228,7 +229,8 @@ fn plain_shift_helper_bounds_the_carrier_not_the_cell() {
     let u8_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8));
     let builder = lower_shift_helper(&types, u8_ty, numerus);
     let helper = builder
-        .synthetic_functions
+        .synthetics
+        .functions
         .last()
         .expect("the shift helper is synthesized");
     let shr_bound = |bound: i64| {
@@ -265,7 +267,8 @@ fn narrow_signed_mod_helper_emits_no_untyped_zero_fast_path() {
     let i8_ty = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8));
     let builder = lower_arith_helper(&types, ScalarArithOp::Mod, i8_ty, i8_ty, i8_ty);
     let helper = builder
-        .synthetic_functions
+        .synthetics
+        .functions
         .last()
         .expect("mod helper synthesized");
     let has_untyped_zero_return = helper.blocks.iter().any(|block| {
@@ -304,7 +307,8 @@ fn modular_signed_div_and_mod_helpers_error_only_on_zero_divisor() {
         for op in [ScalarArithOp::Div, ScalarArithOp::Mod] {
             let builder = lower_arith_helper(&types, op, word, word, word);
             let helper = builder
-                .synthetic_functions
+                .synthetics
+                .functions
                 .last()
                 .expect("modular div/mod helper synthesized");
             let error_exits = helper
@@ -360,7 +364,8 @@ fn value_form_shift_computes_in_the_widened_result_type() {
     let temp_ty = builder.temps[usize::try_from(temp.0).expect("temp index")].ty;
     assert_eq!(temp_ty.semantic_id(), u16_ty, "the call result carries the widened result type");
     let helper = builder
-        .synthetic_functions
+        .synthetics
+        .functions
         .last()
         .expect("shift helper synthesized");
     assert!(
@@ -383,7 +388,8 @@ fn saturating_word_shift_helper_bounds_the_64bit_carrier_not_the_cell() {
     let sat_u8 = types.intern(Type::SaturatingWord(NumericWidth::U8));
     let builder = lower_arith_helper(&types, ScalarArithOp::Shl, sat_u8, sat_u8, numerus);
     let helper = builder
-        .synthetic_functions
+        .synthetics
+        .functions
         .last()
         .expect("saturating shift helper synthesized");
     let has_shr_bound = |bound: i64| {

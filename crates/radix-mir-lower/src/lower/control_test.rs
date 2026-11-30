@@ -38,12 +38,9 @@ fn inbound_sermo_cursor_pulls_in_the_loop_condition_and_break_skips_the_next_pul
     let receiver_name = Symbol(9);
 
     let mut builder = FunctionBuilder::new(&types);
-    builder.context = FunctionBuilderContext {
-        interner: Some(&interner),
-        tuus_def: Some(tuus_def),
-        scrinium_def: Some(frame_def),
-        ..FunctionBuilderContext::empty()
-    };
+    builder.context.interner = Some(&interner);
+    builder.context.frozen_mut().channels.tuus = Some(tuus_def);
+    builder.context.frozen_mut().channels.scrinium = Some(frame_def);
     builder.add_param(receiver_def, receiver_name, tuus_ty, HirParamMode::Owned, Span::default());
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
@@ -153,8 +150,12 @@ fn lower_range_walk_for_role(
     let vacuum = types.primitive(Primitive::Vacuum);
 
     let mut builder = FunctionBuilder::new(types);
-    builder.device_role = device_role;
-    builder.context = FunctionBuilderContext { range_guard_i64_edges: i64_edges, ..builder.context };
+    builder.device.role = device_role;
+    builder.context.range_guard_i64_edges = if i64_edges {
+        RangeGuardI64Edges::Guard
+    } else {
+        RangeGuardI64Edges::Omit
+    };
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
 
@@ -1055,22 +1056,22 @@ fn generic_nominal_fields_instantiate_for_resource_classification_and_cache_resu
     let wrapper_ty = types.intern(Type::Applied(wrapper_base, vec![radix_types::AppliedArg::Type(resource_ty)]));
 
     let mut builder = FunctionBuilder::new(&types);
-    builder.context.sermo_def = Some(resource_def);
-    builder.context.struct_type_params = Arc::new(FxHashMap::from_iter([(wrapper_def, vec![parameter])]));
-    builder.context.struct_field_types = Arc::new(FxHashMap::from_iter([(
+    builder.context.frozen_mut().channels.sermo = Some(resource_def);
+    builder.context.frozen_mut().dispatch.struct_type_params = FxHashMap::from_iter([(wrapper_def, vec![parameter])]);
+    builder.context.body_tables_mut().struct_field_types = FxHashMap::from_iter([(
         wrapper_def,
         FxHashMap::from_iter([(Symbol(904), MirType::semantic(parameter_ty))]),
-    )]));
+    )]);
 
     assert!(builder.mir_type_bears_resource(MirType::semantic(wrapper_ty)));
-    let memoized_types = builder.resource_type_cache.len();
+    let memoized_types = builder.aux.resource_type_cache.len();
     assert!(
         memoized_types >= 2,
         "the nominal application and instantiated resource are memoized"
     );
     assert!(builder.mir_type_bears_resource(MirType::semantic(wrapper_ty)));
     assert_eq!(
-        builder.resource_type_cache.len(),
+        builder.aux.resource_type_cache.len(),
         memoized_types,
         "repeated queries reuse the cache"
     );
@@ -1091,11 +1092,11 @@ fn classifier_caches_shared_type_dags_and_fails_open_for_deep_resources() {
     }
 
     let mut builder = FunctionBuilder::new(&types);
-    builder.context.sermo_def = Some(resource_def);
+    builder.context.frozen_mut().channels.sermo = Some(resource_def);
     assert!(builder.mir_type_bears_resource(MirType::semantic(deep_resource)));
-    let cache_after_resource = builder.resource_type_cache.len();
+    let cache_after_resource = builder.aux.resource_type_cache.len();
     assert!(!builder.mir_type_bears_resource(MirType::semantic(shared_tree)));
-    let cache_after_dag = builder.resource_type_cache.len();
+    let cache_after_dag = builder.aux.resource_type_cache.len();
     assert_eq!(
         cache_after_dag - cache_after_resource,
         33,
@@ -1103,7 +1104,7 @@ fn classifier_caches_shared_type_dags_and_fails_open_for_deep_resources() {
     );
     assert!(!builder.mir_type_bears_resource(MirType::semantic(shared_tree)));
     assert_eq!(
-        builder.resource_type_cache.len(),
+        builder.aux.resource_type_cache.len(),
         cache_after_dag,
         "a repeated root is a memo hit"
     );
@@ -1120,18 +1121,18 @@ fn loop_exit_scope_rebalancing_keeps_enclosing_resource_and_releases_inner_once(
         let local_def = DefId(912);
         let resource_ty = types.intern(Type::Struct(resource_def));
         let mut builder = FunctionBuilder::new(&types);
-        builder.context.sermo_def = Some(resource_def);
+        builder.context.frozen_mut().channels.sermo = Some(resource_def);
         let entry = builder.fresh_block(Span::default());
         let target = builder.fresh_block(Span::default());
         builder.switch_to(entry);
 
         builder.begin_resource_scope();
         let enclosing_temp = builder.push_temp(MirType::semantic(resource_ty), Span::default());
-        builder.breakables.push(BreakableContext {
+        builder.scopes.breakables.push(BreakableContext {
             perge_target: Some(target),
             rumpe_target: target,
             rumpe_used: false,
-            resource_depth: builder.resource_scopes.len(),
+            resource_depth: builder.scopes.resource_scopes.len(),
             hir_id: None,
         });
         let local = HirLocal {
@@ -1152,11 +1153,11 @@ fn loop_exit_scope_rebalancing_keeps_enclosing_resource_and_releases_inner_once(
         HirVisitor::visit_block(&mut builder, &body);
 
         assert_eq!(
-            builder.resource_scopes.len(),
+            builder.scopes.resource_scopes.len(),
             1,
             "case {case}: loop exits must retain the outer scope"
         );
-        assert_eq!(builder.resource_scopes[0].temps, vec![enclosing_temp]);
+        assert_eq!(builder.scopes.resource_scopes[0].temps, vec![enclosing_temp]);
         let local_slot = builder.bindings[&local_def].local;
         let releases = builder.blocks[entry.0 as usize]
             .statements
@@ -1186,7 +1187,7 @@ fn trap_error_edge_releases_body_resources_without_popping_normal_path_state() {
     let resource_ty = types.intern(Type::Struct(resource_def));
     let text_ty = types.primitive(Primitive::Textus);
     let mut builder = FunctionBuilder::new(&types);
-    builder.context.sermo_def = Some(resource_def);
+    builder.context.frozen_mut().channels.sermo = Some(resource_def);
     let error_block = builder.fresh_block(Span::default());
     builder.switch_to(error_block);
     builder.begin_resource_scope();
@@ -1242,7 +1243,7 @@ fn trap_error_edge_releases_body_resources_without_popping_normal_path_state() {
         "store the trapped payload before releasing its source storage"
     );
     assert_eq!(
-        builder.resource_scopes.len(),
+        builder.scopes.resource_scopes.len(),
         1,
         "edge cleanup must preserve normal-path scope state"
     );
@@ -1256,12 +1257,12 @@ fn trap_body_scope_releases_resource_after_storing_the_trapped_payload() {
     let resource_ty = types.intern(Type::Struct(resource_def));
     let vacuum = types.primitive(Primitive::Vacuum);
     let mut builder = FunctionBuilder::new(&types);
-    builder.context.sermo_def = Some(resource_def);
+    builder.context.frozen_mut().channels.sermo = Some(resource_def);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
     let destination = builder.push_temp(MirType::semantic(resource_ty), Span::default());
     let trap_join = builder.fresh_block(Span::default());
-    builder.traps.push(TrapContext {
+    builder.scopes.traps.push(TrapContext {
         destination: MirPlace::temp(destination),
         join_block: trap_join,
         error_paths: false,
@@ -1312,6 +1313,7 @@ fn trap_body_scope_releases_resource_after_storing_the_trapped_payload() {
         )
         .expect("trap body lowering succeeds");
     let trap = builder
+        .scopes
         .traps
         .pop()
         .expect("trap context remains installed while lowering its body");
@@ -1352,7 +1354,7 @@ fn trap_body_scope_releases_resource_after_storing_the_trapped_payload() {
         "trap-edge cleanup must not clear its payload before storing it"
     );
     assert_eq!(
-        builder.resource_scopes.len(),
+        builder.scopes.resource_scopes.len(),
         0,
         "the completed capture drops body scope records"
     );
@@ -1364,17 +1366,17 @@ fn loop_control_edges_reuse_body_resource_records_on_later_iterations() {
     let resource_def = DefId(951);
     let resource_ty = types.intern(Type::Struct(resource_def));
     let mut builder = FunctionBuilder::new(&types);
-    builder.context.sermo_def = Some(resource_def);
+    builder.context.frozen_mut().channels.sermo = Some(resource_def);
     let first_iteration = builder.fresh_block(Span::default());
     let second_iteration = builder.fresh_block(Span::default());
     builder.switch_to(first_iteration);
 
     builder.begin_resource_scope();
     let enclosing_temp = builder.push_temp(MirType::semantic(resource_ty), Span::default());
-    let loop_depth = builder.resource_scopes.len();
+    let loop_depth = builder.scopes.resource_scopes.len();
     builder.begin_resource_scope();
     let body_temp = builder.push_temp(MirType::semantic(resource_ty), Span::default());
-    builder.breakables.push(BreakableContext {
+    builder.scopes.breakables.push(BreakableContext {
         perge_target: Some(second_iteration),
         rumpe_target: second_iteration,
         rumpe_used: false,
@@ -1384,17 +1386,17 @@ fn loop_control_edges_reuse_body_resource_records_on_later_iterations() {
 
     builder.lower_perge(Span::default());
     assert_eq!(
-        builder.resource_scopes.len(),
+        builder.scopes.resource_scopes.len(),
         2,
         "continue emission must retain lexical records"
     );
-    assert_eq!(builder.resource_scopes[0].temps, vec![enclosing_temp]);
-    assert_eq!(builder.resource_scopes[1].temps, vec![body_temp]);
+    assert_eq!(builder.scopes.resource_scopes[0].temps, vec![enclosing_temp]);
+    assert_eq!(builder.scopes.resource_scopes[1].temps, vec![body_temp]);
 
     builder.switch_to(second_iteration);
     builder.lower_rumpe(Span::default());
     assert_eq!(
-        builder.resource_scopes.len(),
+        builder.scopes.resource_scopes.len(),
         2,
         "the later exit still sees the same body records"
     );
@@ -1517,7 +1519,7 @@ fn empty_field_walk_terminates_its_entry_into_the_exit() {
     };
     assert_eq!(
         Some(*target),
-        builder.current,
+        builder.storage.frontier.current(),
         "the empty walk jumps to the open exit block the continuation uses"
     );
 }
@@ -1566,6 +1568,7 @@ fn field_walk_steps_bind_each_field_at_its_own_type() {
     };
     for (index, (name, field_ty)) in [(sym_a, textus), (sym_b, numerus)].into_iter().enumerate() {
         let step_locals = builder
+            .storage
             .locals
             .iter()
             .filter(|local| local.name == Some(name))
@@ -1580,13 +1583,17 @@ fn field_walk_steps_bind_each_field_at_its_own_type() {
             panic!("field step jumps to the next block: {:?}", terminator.kind);
         };
         if index + 1 == steps.len() {
-            assert_eq!(Some(next), builder.current, "the final step jumps to the shared exit");
+            assert_eq!(
+                Some(next),
+                builder.storage.frontier.current(),
+                "the final step jumps to the shared exit"
+            );
         } else {
             step_block = next;
         }
     }
     assert!(
-        builder.locals.iter().all(|local| !matches!(
+        builder.storage.locals.iter().all(|local| !matches!(
             types.get(local.ty.semantic_id()),
             Type::Union(_) | Type::Primitive(Primitive::Valor)
         )),
@@ -2005,7 +2012,7 @@ fn assert_step_checked_before_head(builder: &FunctionBuilder<'_>, head: usize, s
     let trap = &builder.blocks[invalid.0 as usize];
     assert!(trap.statements.iter().any(|statement| matches!(&statement.kind,
         MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Panic)
-        && matches!(call.args.as_slice(), [MirOperand::Constant(MirConstant::String(message))] if *message == builder.context.diagnostic_range_step_not_positive)
+        && matches!(call.args.as_slice(), [MirOperand::Constant(MirConstant::String(message))] if *message == builder.context.diagnostics.range_step_not_positive)
     )), "nonpositive stride raises the range-step diagnostic");
     assert!(matches!(
         trap.terminator.as_ref().map(|t| &t.kind),
@@ -3226,7 +3233,7 @@ fn nested_range_keeps_the_enclosing_first_element() {
         seen: builder.push_temp(boolean_ty, Span::default()),
         coordinates: Vec::new(),
     };
-    builder.reduction_fold = Some(ReductionFoldContext {
+    builder.scopes.return_target = ReturnTarget::ReductionFold(Box::new(ReductionFoldContext {
         op: radix_hir::HirReductionOp::First,
         term_ty: boolean_ty,
         accumulator_ty: integer_ty,
@@ -3238,7 +3245,7 @@ fn nested_range_keeps_the_enclosing_first_element() {
         error_tensor: None,
         dynamic_output: None,
         element: Some(outer_element),
-    });
+    }));
     let start = int_literal(0, integer, HirId(1));
     let end = int_literal(2, integer, HirId(2));
     let body = HirBlock::simple(
@@ -3273,7 +3280,15 @@ fn nested_range_keeps_the_enclosing_first_element() {
             span: Span::default(),
         })
         .expect("nested range lowers");
-    assert_eq!(builder.reduction_fold.as_ref().unwrap().element, Some(outer_element));
+    assert_eq!(
+        builder
+            .scopes
+            .return_target
+            .reduction_fold()
+            .unwrap()
+            .element,
+        Some(outer_element)
+    );
     assert!(builder.blocks.iter().flat_map(|block| &block.statements).any(|s| matches!(
         &s.kind,
         MirStatementKind::Assign {
@@ -3697,9 +3712,9 @@ fn range_facts_use_guard_ceilings_for_widened_coordinate_starts() {
 
     // When the coordinate ceiling (7) is at or below the end (96), the walk is proven ascending.
     let mut builder = FunctionBuilder::new(&types);
-    builder.device_role = Some(MirDeviceRole::Kernel);
+    builder.device.role = Some(MirDeviceRole::Kernel);
     let coord_local = builder.next_local_id();
-    builder.locals.push(MirLocalDecl {
+    builder.storage.locals.push(MirLocalDecl {
         id: coord_local,
         name: None,
         ty: MirType::semantic(i32_ty),
@@ -3711,7 +3726,7 @@ fn range_facts_use_guard_ceilings_for_widened_coordinate_starts() {
         .insert(coord_def, LocalBinding { local: coord_local, ty: MirType::semantic(i32_ty) });
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
-    builder.guard_ceilings.push((coord_def, 7));
+    builder.aux.guard_ceilings.push((coord_def, 7));
 
     let ascending_end = int_literal(96, numerus, HirId(13));
     let body = HirBlock { statements: Vec::new(), expr: None, breakable: None, end: None, span: Span::default() };
@@ -3750,10 +3765,10 @@ fn range_facts_use_guard_ceilings_for_widened_coordinate_starts() {
 
     // When the coordinate ceiling (7) exceeds the end (4), the walk stays bidirectional.
     let mut bidirectional = FunctionBuilder::new(&types);
-    bidirectional.device_role = Some(MirDeviceRole::Kernel);
+    bidirectional.device.role = Some(MirDeviceRole::Kernel);
     let entry = bidirectional.fresh_block(Span::default());
     bidirectional.switch_to(entry);
-    bidirectional.guard_ceilings.push((coord_def, 7));
+    bidirectional.aux.guard_ceilings.push((coord_def, 7));
     let descending_end = int_literal(4, numerus, HirId(14));
     let facts =
         bidirectional.range_facts(&widened_start, &descending_end, Some(&step), MirType::semantic(numerus), false);

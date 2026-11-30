@@ -33,7 +33,7 @@ impl FunctionBuilder<'_> {
 
         let element_ty = MirType::semantic(element);
         let binding = self.next_local_id();
-        self.locals.push(MirLocalDecl {
+        self.storage.locals.push(MirLocalDecl {
             id: binding,
             name: Some(iter.name),
             ty: element_ty,
@@ -67,7 +67,7 @@ impl FunctionBuilder<'_> {
         continuation: MirBlockId,
     ) -> Option<()> {
         let (coordinate_def, coordinate_name) = iter.coordinates[level];
-        let coordinate_ty = if self.device_role == Some(MirDeviceRole::Kernel) && !self.air_coordinates {
+        let coordinate_ty = if self.device.role == Some(MirDeviceRole::Kernel) && !self.device.air_coordinates {
             let Some(coordinate) = self
                 .types
                 .find_sized_numeric(Primitive::Numerus, NumericWidth::I32)
@@ -93,7 +93,7 @@ impl FunctionBuilder<'_> {
         };
         let numerus = MirType::semantic(coordinate_ty);
         let coordinate = self.next_local_id();
-        self.locals.push(MirLocalDecl {
+        self.storage.locals.push(MirLocalDecl {
             id: coordinate,
             name: Some(coordinate_name),
             ty: numerus,
@@ -129,11 +129,12 @@ impl FunctionBuilder<'_> {
         );
 
         self.switch_to(body_id);
-        let ceilings = self.guard_ceilings.len();
+        let ceilings = self.aux.guard_ceilings.len();
         if let MirOperand::Constant(MirConstant::Int(bound)) = &bounds[level]
             && *bound > 0
         {
-            self.guard_ceilings
+            self.aux
+                .guard_ceilings
                 .push((coordinate_def, i128::from(*bound) - 1));
         }
         let lowered = if level + 1 < bounds.len() {
@@ -153,7 +154,7 @@ impl FunctionBuilder<'_> {
         } else {
             self.lower_shaped_tensor_body(iter, collection, element, binding, bounds, increment_id, loop_after_id)
         };
-        self.guard_ceilings.truncate(ceilings);
+        self.aux.guard_ceilings.truncate(ceilings);
         lowered?;
 
         self.switch_to(increment_id);
@@ -257,15 +258,15 @@ impl FunctionBuilder<'_> {
             );
             self.assign(MirPlace::local(binding), value, MirType::semantic(element), iter.span);
         }
-        self.breakables.push(BreakableContext {
+        self.scopes.breakables.push(BreakableContext {
             perge_target: Some(increment_id),
             rumpe_target: loop_after_id,
             rumpe_used: false,
-            resource_depth: self.resource_scopes.len(),
+            resource_depth: self.scopes.resource_scopes.len(),
             hir_id: iter.hir_id,
         });
         self.visit_block(iter.body);
-        self.breakables.pop();
+        self.scopes.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), iter.span);
         Some(())
     }
@@ -335,15 +336,15 @@ impl FunctionBuilder<'_> {
             self.terminate_current(MirTerminatorKind::Goto(body_id), iter.span);
         }
         self.switch_to(body_id);
-        self.breakables.push(BreakableContext {
+        self.scopes.breakables.push(BreakableContext {
             perge_target: Some(increment_id),
             rumpe_target: loop_after_id,
             rumpe_used: false,
-            resource_depth: self.resource_scopes.len(),
+            resource_depth: self.scopes.resource_scopes.len(),
             hir_id: iter.hir_id,
         });
         self.visit_block(iter.body);
-        self.breakables.pop();
+        self.scopes.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), iter.span);
         Some(())
     }

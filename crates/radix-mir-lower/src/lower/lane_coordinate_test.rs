@@ -27,12 +27,13 @@ fn call_argument_materializes_the_typed_view_of_an_admitted_lane_coordinate() {
     let coordinate_local = builder.add_test_binding(coordinate_def, MirType::semantic(numerus), false);
     let block = builder.fresh_block(Span::default());
     builder.switch_to(block);
-    builder.lane_region = Some(LaneRegion {
+    builder.device.lane = Some(LaneRegion {
         id: HirId(9),
         lane: MirLocalId(100),
         coordinate_locals: Some((coordinate_local, MirLocalId(coordinate_local.0 + 1))),
         source_local: None,
         source_field: None,
+        returned_grid_reduction: false,
     });
     let argument = HirExpression {
         id: HirId(1),
@@ -77,12 +78,13 @@ fn lane_coordinate_adapter_preserves_ranged_and_witness_ranged_i32_views() {
     let coordinate_local = builder.add_test_binding(coordinate_def, MirType::semantic(numerus), false);
     let block = builder.fresh_block(Span::default());
     builder.switch_to(block);
-    builder.lane_region = Some(LaneRegion {
+    builder.device.lane = Some(LaneRegion {
         id: HirId(10),
         lane: MirLocalId(100),
         coordinate_locals: Some((coordinate_local, MirLocalId(coordinate_local.0 + 1))),
         source_local: None,
         source_field: None,
+        returned_grid_reduction: false,
     });
     let place_operand = MirOperand::Place(MirPlace::local(coordinate_local));
 

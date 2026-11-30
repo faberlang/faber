@@ -12,8 +12,13 @@ impl FunctionBuilder<'_> {
     pub(super) fn add_runtime_record_local(&mut self, param: &radix_hir::HirParam) {
         let mir_ty = MirType::semantic(param.ty);
         let id = self.next_local_id();
-        self.locals
-            .push(MirLocalDecl { id, name: Some(param.name), ty: mir_ty, mutable: true, span: param.span });
+        self.storage.locals.push(MirLocalDecl {
+            id,
+            name: Some(param.name),
+            ty: mir_ty,
+            mutable: true,
+            span: param.span,
+        });
         if matches!(self.types.get(param.ty), Type::Record(_)) {
             self.lower_cli_record_initializer(id, param.ty, mir_ty, param.span);
         } else {
@@ -86,7 +91,7 @@ impl FunctionBuilder<'_> {
     /// Descriptor-derived CLI record fields for a record type (shared default-path fallback).
     /// Returns an empty surface for non-CLI record locals, matching the pre-fallback behavior.
     pub(super) fn cli_record_fields_for_type(&mut self, ty: TypeId, span: Span) -> Vec<MirNamedOperand> {
-        let Some(fields) = self.context.cli_record_fields_by_type.get(&ty).cloned() else {
+        let Some(fields) = self.context.cli.record_fields_by_type.get(&ty).cloned() else {
             return Vec::new();
         };
         self.runtime_record_fields(fields, span)
@@ -95,13 +100,14 @@ impl FunctionBuilder<'_> {
     /// CLI record sources, in priority order: adapter temps, parsed runtime fields, descriptor
     /// defaults.
     pub(super) fn lower_cli_record_initializer(&mut self, id: MirLocalId, ty: TypeId, mir_ty: MirType, span: Span) {
-        let fields = if self.context.cli_adapter_active {
+        let fields = if self.context.cli.adapter_mode.is_active() {
             // The record reads runtime-filled temps; the emitted adapter seeds them from the typed
             // value table.
             self.runtime_adapter_record_fields(ty, span)
         } else if let Some(fields) = self
             .context
-            .cli_parsed_record_fields_by_type
+            .cli
+            .parsed_record_fields_by_type
             .get(&ty)
             .cloned()
         {

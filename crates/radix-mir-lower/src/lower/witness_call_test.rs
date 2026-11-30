@@ -97,7 +97,7 @@ fn deferred_argument_store_carries_value_lo_and_the_sibling_axis_hi() {
     types.resolved_generic_calls.push(resolved_call(span, zero));
     let source_ty = MirType::semantic(source_ty_id);
     let mut builder = base(&types, source_ty);
-    Arc::make_mut(&mut builder.context.call_size_bindings).insert(
+    builder.context.shapes_mut().call_size_bindings.insert(
         radix_hir::HirId(7),
         vec![RuntimeSizeBinding { parameter: 0, witness: sibling, span }],
     );
@@ -182,7 +182,7 @@ fn a_parameter_low_end_also_binds_at_the_call_site() {
         });
     let source_ty = MirType::semantic(source_ty_id);
     let mut builder = base(&types, source_ty);
-    Arc::make_mut(&mut builder.context.call_size_bindings).insert(
+    builder.context.shapes_mut().call_size_bindings.insert(
         radix_hir::HirId(7),
         vec![RuntimeSizeBinding { parameter: 0, witness: sibling, span }],
     );
@@ -306,7 +306,7 @@ fn a_method_receiver_offset_places_the_deferred_store_in_its_abi_slot() {
     types.resolved_generic_calls.push(resolved_call(span, zero));
     let source_ty = MirType::semantic(source_ty_id);
     let mut builder = base(&types, source_ty);
-    Arc::make_mut(&mut builder.context.call_size_bindings).insert(
+    builder.context.shapes_mut().call_size_bindings.insert(
         radix_hir::HirId(7),
         vec![RuntimeSizeBinding { parameter: 0, witness: sibling, span }],
     );

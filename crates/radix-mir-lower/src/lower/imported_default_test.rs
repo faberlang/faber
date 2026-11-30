@@ -45,11 +45,8 @@ impl Fixture {
             vec![ImportedCallableParam { ty: None, optional: true, default: None }],
         );
         let mut builder = FunctionBuilder::new(&self.types);
-        builder.context = FunctionBuilderContext {
-            interner: Some(&self.interner),
-            imported_function_params: Arc::new(imported_function_params),
-            ..FunctionBuilderContext::empty()
-        };
+        builder.context.interner = Some(&self.interner);
+        builder.context.body_tables_mut().imported_function_params = Arc::new(imported_function_params);
         builder
     }
 }
@@ -121,11 +118,8 @@ fn imported_generic_optional_tensor_instantiates_omitted_placeholder() {
         ],
     );
     let mut builder = FunctionBuilder::new(&types);
-    builder.context = FunctionBuilderContext {
-        interner: Some(&interner),
-        imported_function_params: Arc::new(imported_function_params),
-        ..FunctionBuilderContext::empty()
-    };
+    builder.context.interner = Some(&interner);
+    builder.context.body_tables_mut().imported_function_params = Arc::new(imported_function_params);
 
     let arg_expr = HirExpression {
         id: radix_hir::HirId(1),

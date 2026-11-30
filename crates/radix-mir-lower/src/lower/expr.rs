@@ -781,7 +781,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         // A `thread lane` reduction nested in a lane loop takes the fallback the same way: it
         // fills only an empty source, and no optional value exists on the device.
         if self.is_device_lowering()
-            && self.lane_region.is_some()
+            && self.device.lane.is_some()
             && matches!(
                 &lhs.kind,
                 HirExpressionKind::Reduction { filum: true, group: None, op, .. }
@@ -856,22 +856,28 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         // field's folded initializer: statics are not instance storage, so no
         // projection exists to lower.
         if let HirExpressionKind::Path(def_id) = &object.kind
-            && let Some(field) = self.context.static_fields.get(&(*def_id, name)).copied()
+            && let Some(field) = self
+                .context
+                .frozen
+                .consts
+                .static_fields
+                .get(&(*def_id, name))
+                .copied()
         {
             let Some(init) = field.init.as_ref() else {
                 self.errors
                     .push(MirError::unsupported(expr.span, "static field read without an initializer"));
                 return None;
             };
-            if self.static_field_stack.contains(&(*def_id, name)) {
+            if self.aux.static_field_stack.contains(&(*def_id, name)) {
                 self.errors
                     // language: a class constant cannot depend on itself
                     .push(MirError::impossible(expr.span, "class constant that depends on itself"));
                 return None;
             }
-            self.static_field_stack.push((*def_id, name));
+            self.aux.static_field_stack.push((*def_id, name));
             let value = self.lower_expr_value(init);
-            self.static_field_stack.pop();
+            self.aux.static_field_stack.pop();
             return value;
         }
         // The same read through an imported genus (`module.Tab.Z`): the field's
@@ -879,6 +885,8 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         if let HirExpressionKind::Path(def_id) = &object.kind
             && let Some(init) = self
                 .context
+                .frozen
+                .consts
                 .imported_static_fields
                 .get(&(*def_id, name))
                 .cloned()
@@ -890,6 +898,8 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         if let HirExpressionKind::Path(def_id) = &object.kind
             && let Some(value) = self
                 .context
+                .frozen
+                .consts
                 .imported_constants
                 .get(&(*def_id, name))
                 .cloned()

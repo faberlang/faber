@@ -37,11 +37,8 @@ fn defaults_survive_a_two_alias_chain() {
 
     let interner = Interner::new();
     let mut builder = FunctionBuilder::new(&types);
-    builder.context = FunctionBuilderContext {
-        interner: Some(&interner),
-        structs: Arc::new(structs),
-        ..FunctionBuilderContext::empty()
-    };
+    builder.context.interner = Some(&interner);
+    builder.context.body_tables_mut().structs = structs;
 
     let mut seen = FxHashSet::default();
     let mut defaults = Vec::new();
@@ -134,12 +131,9 @@ fn json_and_value_defaults_reach_local_and_imported_nullable_payloads() {
         .collect();
     let interner = Interner::new();
     let mut builder = FunctionBuilder::new(&types);
-    builder.context = FunctionBuilderContext {
-        interner: Some(&interner),
-        structs: Arc::new(structs),
-        imported_struct_defaults: Arc::new(imported_defaults),
-        ..FunctionBuilderContext::empty()
-    };
+    builder.context.interner = Some(&interner);
+    builder.context.body_tables_mut().structs = structs;
+    builder.context.frozen_mut().consts.imported_struct_defaults = imported_defaults;
 
     for source in [json, valor] {
         let defaults = builder

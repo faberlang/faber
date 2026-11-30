@@ -19,8 +19,11 @@ fn temp_argument_for_ref_definition_param_becomes_temp_place() {
     access_params.insert(method_def, vec![None, Some(struct_ty), None]);
 
     let mut builder = FunctionBuilder::new(&types);
-    builder.context =
-        FunctionBuilderContext { function_access_params: Arc::new(access_params), ..FunctionBuilderContext::empty() };
+    builder
+        .context
+        .frozen_mut()
+        .callables
+        .function_access_params = access_params;
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
 
@@ -123,8 +126,11 @@ fn omitted_optional_bare_nil_stays_constant_nil_for_ref_param() {
     access_params.insert(fn_def, vec![Some(option_ty)]);
 
     let mut builder = FunctionBuilder::new(&types);
-    builder.context =
-        FunctionBuilderContext { function_access_params: Arc::new(access_params), ..FunctionBuilderContext::empty() };
+    builder
+        .context
+        .frozen_mut()
+        .callables
+        .function_access_params = access_params;
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
 

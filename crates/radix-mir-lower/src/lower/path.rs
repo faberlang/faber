@@ -11,8 +11,9 @@ impl FunctionBuilder<'_> {
     /// Resolve captures/locals before imported constants, variants, cached constants, size
     /// witnesses, and function values.
     pub(super) fn lower_path(&mut self, def_id: DefId, expr: &HirExpression) -> Option<MirOperand> {
-        if let Some(place) = self.captured_bindings.get(&def_id).cloned() {
+        if let Some(place) = self.closures.captured_bindings.get(&def_id).cloned() {
             let storage_ty = self
+                .closures
                 .captured_binding_metadata
                 .get(&def_id)
                 .map(|(_, ty)| *ty);
@@ -24,7 +25,12 @@ impl FunctionBuilder<'_> {
                 return Some(value);
             }
             // A call argument may name a parameter the provider signature supplies.
-            if !self.context.function_params.contains_key(&def_id) {
+            if !self
+                .context
+                .body_tables
+                .function_params
+                .contains_key(&def_id)
+            {
                 self.errors
                     .push(MirError::not_yet(expr.span, "path that does not resolve to a local value"));
             }
@@ -44,13 +50,21 @@ impl FunctionBuilder<'_> {
     pub(super) fn lower_unbound_path(&mut self, def_id: DefId, expr: &HirExpression) -> Option<MirOperand> {
         if let Some(value) = self
             .context
+            .frozen
+            .consts
             .imported_constant_bindings
             .get(&def_id)
             .cloned()
         {
             return self.lower_imported_constant(&value, expr);
         }
-        if self.context.variant_parents.contains_key(&def_id) {
+        if self
+            .context
+            .frozen
+            .enums
+            .variant_parents
+            .contains_key(&def_id)
+        {
             let Some(field_names) = self.context.variant_fields.get(&def_id) else {
                 self.errors
                     .push(MirError::unsupported(expr.span, "enum variant path is missing field metadata"));
@@ -71,14 +85,22 @@ impl FunctionBuilder<'_> {
                 expr.span,
             ));
         }
-        if let Some(konst) = self.context.top_level_consts.get(&def_id).copied() {
+        if let Some(konst) = self
+            .context
+            .frozen
+            .consts
+            .top_level_consts
+            .get(&def_id)
+            .copied()
+        {
             let binding = self.lower_top_level_const_binding(def_id, konst, expr.span)?;
             return Some(MirOperand::Place(MirPlace::local(binding.local)));
         }
         // Size parameters carry symbolic shape operands until instantiation, unless a
         // runtime-axis witness supplies their value.
-        if let Some(name) = self.size_params.get(&def_id).copied()
+        if let Some(name) = self.signature.size_params.get(&def_id).copied()
             && let Some(shape) = self
+                .signature
                 .size_param_sources
                 .get(&def_id)
                 .copied()

@@ -167,7 +167,7 @@ impl FunctionBuilder<'_> {
         // row-major linear index.
         if self.is_device_kernel_entry_lowering()
             && let HirExpressionKind::Path(def_id) = &object.kind
-            && self.device_slice_views.contains_key(def_id)
+            && self.device.slice_views.contains_key(def_id)
         {
             let place = self.lower_device_slice_binding_place(*def_id, index, expr)?;
             return Some(MirOperand::Place(place));
@@ -324,7 +324,7 @@ impl FunctionBuilder<'_> {
         }
         // The checker's proof for this access (every component against its own
         // container or axis) rides on the projection; nothing here derives one.
-        let proven = self.context.proven_indexes.contains(&access);
+        let proven = self.context.shapes.proven_indexes.contains(&access);
         let index_projection = |operand| {
             if proven {
                 MirProjection::ProvenIndex(operand)
@@ -632,7 +632,7 @@ impl FunctionBuilder<'_> {
         index: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirPlace> {
-        let view = self.device_slice_views.get(&def_id)?.clone();
+        let view = self.device.slice_views.get(&def_id)?.clone();
         self.lower_device_slice_place(&view, index, expr)
     }
 
@@ -1194,11 +1194,11 @@ impl FunctionBuilder<'_> {
         // Receiver/index reads are inputs to this target, not targets themselves. Suspending
         // collection prevents their decoded records from being written back after an unrelated
         // field mutation. Restore the outer collection before propagating an operand failure.
-        let collecting = self.element_writebacks.take();
-        let operands = self
-            .lower_expr_value(object)
-            .and_then(|receiver| Some((receiver, self.lower_tensor_index_list_operand(index)?)));
-        self.element_writebacks = collecting;
+        let operands = self.without_element_writebacks(|builder| {
+            builder
+                .lower_expr_value(object)
+                .and_then(|receiver| Some((receiver, builder.lower_tensor_index_list_operand(index)?)))
+        });
         let Some((receiver, index_list)) = operands else {
             return Some(Err(LoweringFailure));
         };
@@ -1210,9 +1210,9 @@ impl FunctionBuilder<'_> {
             expr.span,
         );
         let element = self.materialize_operand_place(value, ty, expr.span);
-        if let Some(writebacks) = self.element_writebacks.as_mut() {
-            writebacks.push(ElementWriteback { receiver, index: index_list, element: element.clone() });
-        }
+        self.scopes
+            .writebacks
+            .record(ElementWriteback { receiver, index: index_list, element: element.clone() });
         Some(Ok(element))
     }
 
@@ -1238,8 +1238,9 @@ impl FunctionBuilder<'_> {
     pub(super) fn lower_projectable_place(&mut self, expr: &HirExpression) -> Option<MirPlace> {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => {
-                if let Some(place) = self.captured_bindings.get(def_id).cloned() {
+                if let Some(place) = self.closures.captured_bindings.get(def_id).cloned() {
                     let storage_ty = self
+                        .closures
                         .captured_binding_metadata
                         .get(def_id)
                         .map(|(_, ty)| *ty);
@@ -1267,6 +1268,8 @@ impl FunctionBuilder<'_> {
                 if let HirExpressionKind::Path(module) = &object.kind
                     && self
                         .context
+                        .frozen
+                        .consts
                         .imported_constants
                         .contains_key(&(*module, *name))
                 {
@@ -1277,9 +1280,16 @@ impl FunctionBuilder<'_> {
                 // A const member read through its type name (`Tab.D`) is the folded initializer,
                 // not instance storage: materialize it before any further projection.
                 if let HirExpressionKind::Path(type_def) = &object.kind
-                    && (self.context.static_fields.contains_key(&(*type_def, *name))
+                    && (self
+                        .context
+                        .frozen
+                        .consts
+                        .static_fields
+                        .contains_key(&(*type_def, *name))
                         || self
                             .context
+                            .frozen
+                            .consts
                             .imported_static_fields
                             .contains_key(&(*type_def, *name)))
                 {
@@ -1301,7 +1311,7 @@ impl FunctionBuilder<'_> {
             HirExpressionKind::Index(object, index) => {
                 if self.is_device_kernel_entry_lowering() {
                     if let HirExpressionKind::Path(def_id) = &object.kind
-                        && self.device_slice_views.contains_key(def_id)
+                        && self.device.slice_views.contains_key(def_id)
                     {
                         return self.lower_device_slice_binding_place(*def_id, index, expr);
                     }
@@ -1414,7 +1424,8 @@ impl FunctionBuilder<'_> {
         match chain {
             HirNonNullKind::Value => {
                 if let Some((storage, storage_ty)) = storage {
-                    self.asserted_receivers
+                    self.aux
+                        .asserted_receivers
                         .push((storage, place.clone(), storage_ty));
                 }
                 Some(MirOperand::Place(place))
@@ -1489,7 +1500,7 @@ impl FunctionBuilder<'_> {
     ///
     /// Panics if `mark` exceeds the current `asserted_receivers` length.
     pub(super) fn store_back_asserted_receivers(&mut self, mark: usize, span: Span) {
-        let recorded = self.asserted_receivers.split_off(mark);
+        let recorded = self.aux.asserted_receivers.split_off(mark);
         for (storage, payload, storage_ty) in recorded {
             let wrapped = self.assign_temp(
                 MirValueKind::Option(MirOptionOp::Some(MirOperand::Place(payload))),
@@ -1508,6 +1519,7 @@ impl FunctionBuilder<'_> {
     pub(in crate::lower) fn place_ty(&self, place: &MirPlace) -> Option<MirType> {
         let mut ty = match place.base {
             MirPlaceBase::Local(id) => self
+                .storage
                 .locals
                 .iter()
                 .find(|local| local.id == id)
@@ -1543,6 +1555,7 @@ impl FunctionBuilder<'_> {
             _ => return None,
         };
         self.context
+            .body_tables
             .struct_field_types
             .get(&def_id)
             .and_then(|fields| fields.get(&name))

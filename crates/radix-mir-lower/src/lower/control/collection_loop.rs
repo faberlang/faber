@@ -30,7 +30,9 @@ impl FunctionBuilder<'_> {
             | CollectionIteraKind::AsyncCursor(element) => *element,
             _ => return None,
         };
-        let (HirIteraMode::Ex, MirOperand::Temp(temp), Some(current)) = (mode, collection, self.current) else {
+        let (HirIteraMode::Ex, MirOperand::Temp(temp), Some(current)) =
+            (mode, collection, self.storage.frontier.current())
+        else {
             return None;
         };
         let array = self.types.find_array(element)?;
@@ -70,7 +72,7 @@ impl FunctionBuilder<'_> {
             },
             _ => None,
         };
-        frame.is_some() && frame == self.context.scrinium_def
+        frame.is_some() && frame == self.context.frozen.channels.scrinium
     }
 
     /// Recognize a direct inbound sermo cursor over the builtin content frame and retain its live
@@ -81,7 +83,7 @@ impl FunctionBuilder<'_> {
         kind: &CollectionIteraKind,
     ) -> Option<(DefId, TypeId, MirOperand)> {
         let (CollectionIteraKind::Cursor(element), MirOperand::Temp(temp), Some(current)) =
-            (kind, collection, self.current)
+            (kind, collection, self.storage.frontier.current())
         else {
             return None;
         };
@@ -93,7 +95,7 @@ impl FunctionBuilder<'_> {
             },
             _ => return None,
         };
-        if self.context.scrinium_def != Some(frame) {
+        if self.context.frozen.channels.scrinium != Some(frame) {
             return None;
         }
         let statement = self.block(current).statements.last()?;
@@ -134,15 +136,21 @@ impl FunctionBuilder<'_> {
             None
         } else {
             let index = self.next_local_id();
-            self.locals
+            self.storage
+                .locals
                 .push(MirLocalDecl { id: index, name: None, ty: integer, mutable: true, span });
             self.assign(MirPlace::local(index), MirOperand::Constant(MirConstant::Int(0)), integer, span);
             Some(index)
         };
 
         let binding = self.next_local_id();
-        self.locals
-            .push(MirLocalDecl { id: binding, name: Some(iter.name), ty: frame_ty, mutable: true, span });
+        self.storage.locals.push(MirLocalDecl {
+            id: binding,
+            name: Some(iter.name),
+            ty: frame_ty,
+            mutable: true,
+            span,
+        });
         self.bindings
             .insert(iter.binding, LocalBinding { local: binding, ty: frame_ty });
         if let (Some(index), [(coordinate, _)]) = (index, iter.coordinates) {
@@ -176,15 +184,15 @@ impl FunctionBuilder<'_> {
             span,
         );
         self.assign(MirPlace::local(binding), item, frame_ty, span);
-        self.breakables.push(BreakableContext {
+        self.scopes.breakables.push(BreakableContext {
             perge_target: Some(increment_id),
             rumpe_target: after_id,
             rumpe_used: false,
-            resource_depth: self.resource_scopes.len(),
+            resource_depth: self.scopes.resource_scopes.len(),
             hir_id: iter.hir_id,
         });
         self.visit_block(iter.body);
-        self.breakables.pop();
+        self.scopes.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), span);
 
         self.switch_to(increment_id);
@@ -406,7 +414,7 @@ impl FunctionBuilder<'_> {
         let HirExpressionKind::Path(def_id) = &source.kind else {
             return None;
         };
-        self.context.enum_variants.get(def_id).cloned()
+        self.context.frozen.enums.enum_variants.get(def_id).cloned()
     }
 
     /// Construct empty-payload enum members in declaration order as a list operand.
@@ -530,6 +538,8 @@ impl FunctionBuilder<'_> {
         };
         let settle = stepped_callee.and_then(|callee| {
             self.context
+                .frozen
+                .callables
                 .function_errors
                 .get(&callee)
                 .copied()
@@ -637,7 +647,8 @@ impl FunctionBuilder<'_> {
         }
 
         let index = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id: index, name: None, ty: numerus, mutable: true, span: iter.span });
         self.assign(
             MirPlace::local(index),
@@ -667,7 +678,7 @@ impl FunctionBuilder<'_> {
         }
 
         let binding = self.next_local_id();
-        self.locals.push(MirLocalDecl {
+        self.storage.locals.push(MirLocalDecl {
             id: binding,
             name: Some(iter.name),
             ty: binding_ty,
@@ -703,7 +714,7 @@ impl FunctionBuilder<'_> {
                 iter.span,
             );
             self.switch_to(trap_id);
-            let message = MirOperand::Constant(MirConstant::String(self.context.diagnostic_map_changed_size));
+            let message = MirOperand::Constant(MirConstant::String(self.context.diagnostics.map_changed_size));
             let numquam = MirType::semantic(self.types.primitive(Primitive::Numquam));
             self.append_stmt(MirStatement {
                 kind: MirStatementKind::RuntimeCall {
@@ -781,15 +792,15 @@ impl FunctionBuilder<'_> {
             MirOperand::Place(indexed)
         };
         self.assign(MirPlace::local(binding), value, binding_ty, iter.span);
-        self.breakables.push(BreakableContext {
+        self.scopes.breakables.push(BreakableContext {
             perge_target: Some(increment_id),
             rumpe_target: after_id,
             rumpe_used: false,
-            resource_depth: self.resource_scopes.len(),
+            resource_depth: self.scopes.resource_scopes.len(),
             hir_id: iter.hir_id,
         });
         self.visit_block(iter.body);
-        self.breakables.pop();
+        self.scopes.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), iter.span);
 
         self.switch_to(increment_id);
@@ -960,7 +971,7 @@ impl FunctionBuilder<'_> {
             return None;
         }
         let mismatch_message =
-            MirOperand::Constant(MirConstant::String(self.context.diagnostic_lockstep_length_mismatch));
+            MirOperand::Constant(MirConstant::String(self.context.diagnostics.lockstep_length_mismatch));
         for (place, _) in &collections[1..] {
             let length = self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::Length),
@@ -994,7 +1005,7 @@ impl FunctionBuilder<'_> {
 
         let index = self.next_local_id();
         let coordinate_name = coordinates.first().map(|(_, name)| *name);
-        self.locals.push(MirLocalDecl {
+        self.storage.locals.push(MirLocalDecl {
             id: index,
             name: coordinate_name,
             ty: numerus,
@@ -1015,7 +1026,7 @@ impl FunctionBuilder<'_> {
         let mut binder_locals = Vec::with_capacity(bindings.len());
         for ((binding_def, binding_name), (_, element_ty)) in bindings.iter().zip(collections.iter()) {
             let binding = self.next_local_id();
-            self.locals.push(MirLocalDecl {
+            self.storage.locals.push(MirLocalDecl {
                 id: binding,
                 name: Some(*binding_name),
                 ty: *element_ty,
@@ -1059,15 +1070,15 @@ impl FunctionBuilder<'_> {
                 expr.span,
             );
         }
-        self.breakables.push(BreakableContext {
+        self.scopes.breakables.push(BreakableContext {
             perge_target: Some(increment_id),
             rumpe_target: after_id,
             rumpe_used: false,
-            resource_depth: self.resource_scopes.len(),
+            resource_depth: self.scopes.resource_scopes.len(),
             hir_id: Some(expr.id),
         });
         self.visit_block(body);
-        self.breakables.pop();
+        self.scopes.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), expr.span);
 
         self.switch_to(increment_id);
@@ -1121,9 +1132,9 @@ impl FunctionBuilder<'_> {
             }
             Type::Struct(def_id) => {
                 let def_id = *def_id;
-                if let Some(declared) = self.context.structs.get(&def_id) {
+                if let Some(declared) = self.context.body_tables.structs.get(&def_id) {
                     fields.extend(declared.iter().map(|field| (field.name, field.ty)));
-                } else if let Some(declared) = self.context.struct_field_types.get(&def_id) {
+                } else if let Some(declared) = self.context.body_tables.struct_field_types.get(&def_id) {
                     fields.extend(
                         declared
                             .iter()
@@ -1161,8 +1172,13 @@ impl FunctionBuilder<'_> {
             let value_ty = MirType::semantic(field_ty);
             self.switch_to(entry);
             let name_local = self.next_local_id();
-            self.locals
-                .push(MirLocalDecl { id: name_local, name: None, ty: text, mutable: false, span: expr.span });
+            self.storage.locals.push(MirLocalDecl {
+                id: name_local,
+                name: None,
+                ty: text,
+                mutable: false,
+                span: expr.span,
+            });
             self.bindings
                 .insert(name_binding, LocalBinding { local: name_local, ty: text });
             self.assign(
@@ -1172,7 +1188,7 @@ impl FunctionBuilder<'_> {
                 expr.span,
             );
             let value_local = self.next_local_id();
-            self.locals.push(MirLocalDecl {
+            self.storage.locals.push(MirLocalDecl {
                 id: value_local,
                 name: Some(step.name),
                 ty: value_ty,
@@ -1184,15 +1200,15 @@ impl FunctionBuilder<'_> {
             let mut field = subject.clone();
             field.projections.push(MirProjection::Field(step.name));
             self.assign(MirPlace::local(value_local), MirOperand::Place(field), value_ty, expr.span);
-            self.breakables.push(BreakableContext {
+            self.scopes.breakables.push(BreakableContext {
                 perge_target: Some(next),
                 rumpe_target: after,
                 rumpe_used: false,
-                resource_depth: self.resource_scopes.len(),
+                resource_depth: self.scopes.resource_scopes.len(),
                 hir_id: Some(expr.id),
             });
             self.visit_block(&step.body);
-            self.breakables.pop();
+            self.scopes.breakables.pop();
             self.terminate_open_current(MirTerminatorKind::Goto(next), expr.span);
             if index + 1 < entries.len() {
                 self.switch_to(next);
@@ -1243,7 +1259,7 @@ impl FunctionBuilder<'_> {
         }
 
         let binding = self.next_local_id();
-        self.locals.push(MirLocalDecl {
+        self.storage.locals.push(MirLocalDecl {
             id: binding,
             name: Some(iter.name),
             ty: binding_ty,
@@ -1340,7 +1356,7 @@ impl FunctionBuilder<'_> {
         };
 
         let binding = self.next_local_id();
-        self.locals.push(MirLocalDecl {
+        self.storage.locals.push(MirLocalDecl {
             id: binding,
             name: Some(iter.name),
             ty: binding_ty,
@@ -1373,15 +1389,15 @@ impl FunctionBuilder<'_> {
                     .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(lane))));
                 self.assign(MirPlace::local(binding), MirOperand::Place(indexed), binding_ty, iter.span);
                 let lane_end = self.fresh_block(iter.span);
-                self.breakables.push(BreakableContext {
+                self.scopes.breakables.push(BreakableContext {
                     perge_target: Some(lane_end),
                     rumpe_target: after_id,
                     rumpe_used: false,
-                    resource_depth: self.resource_scopes.len(),
+                    resource_depth: self.scopes.resource_scopes.len(),
                     hir_id: iter.hir_id,
                 });
                 self.visit_block(iter.body);
-                let Some(ctx) = self.breakables.pop() else {
+                let Some(ctx) = self.scopes.breakables.pop() else {
                     self.errors.push(MirError::validation(
                         iter.span,
                         "breakable context popped before its body finished",
@@ -1419,7 +1435,7 @@ impl FunctionBuilder<'_> {
             [(coordinate, name)] if !key_is_tuple => Some((*coordinate, *name)),
             _ => None,
         };
-        self.locals.push(MirLocalDecl {
+        self.storage.locals.push(MirLocalDecl {
             id: key_local,
             name: single.map(|(_, name)| name),
             ty: key_ty,
@@ -1438,7 +1454,7 @@ impl FunctionBuilder<'_> {
             for (position, ((coordinate, name), part)) in iter.coordinates.iter().zip(parts).enumerate() {
                 let part_ty = MirType::semantic(part);
                 let part_local = self.next_local_id();
-                self.locals.push(MirLocalDecl {
+                self.storage.locals.push(MirLocalDecl {
                     id: part_local,
                     name: Some(*name),
                     ty: part_ty,

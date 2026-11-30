@@ -32,7 +32,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<Vec<MirOperand>> {
         if args.len() == 1
             && args[0].spread
-            && let Some(params) = self.context.function_params.get(&callee)
+            && let Some(params) = self.context.body_tables.function_params.get(&callee)
             && params.len() > 1
             && params.iter().all(|param| !param.optional)
         {
@@ -44,7 +44,12 @@ impl FunctionBuilder<'_> {
         }
 
         // Short imported metadata must not silently drop trailing actual arguments.
-        if let Some(params) = self.context.imported_function_params.get(&callee).cloned()
+        if let Some(params) = self
+            .context
+            .body_tables
+            .imported_function_params
+            .get(&callee)
+            .cloned()
             && params.len() >= args.len()
         {
             let meta: Vec<CallableParamLowerMeta<'_>> = params
@@ -183,14 +188,19 @@ impl FunctionBuilder<'_> {
         let Type::Param(param) = self.types.get(payload) else {
             return None;
         };
-        self.bound_methods.get(&(*param, method)).copied()
+        self.signature.bound_methods.get(&(*param, method)).copied()
     }
 
     /// Find a concrete struct method by resolved receiver definition and canonical method symbol.
     pub(super) fn genus_method_target(&self, receiver: &HirExpression, method: Symbol) -> Option<MethodTarget> {
         let receiver_ty = receiver.ty?;
         let def_id = self.method_receiver_struct_def(receiver_ty)?;
-        self.context.method_targets.get(&(def_id, method)).copied()
+        self.context
+            .frozen
+            .dispatch
+            .method_targets
+            .get(&(def_id, method))
+            .copied()
     }
 
     /// Lower an argument while preserving a contextual integer/decimal/word/range constant type.
@@ -259,7 +269,14 @@ impl FunctionBuilder<'_> {
         };
         let converted = self.push_temp(destination_ty, span);
         // A conversion row can itself fail. Its error must use a terminator, not an ordinary Call.
-        let Some(row_err_ty) = self.context.function_errors.get(&arm).copied() else {
+        let Some(row_err_ty) = self
+            .context
+            .frozen
+            .callables
+            .function_errors
+            .get(&arm)
+            .copied()
+        else {
             self.append_stmt(MirStatement {
                 kind: MirStatementKind::Call {
                     destination: Some(MirPlace::temp(converted)),
@@ -308,6 +325,8 @@ impl FunctionBuilder<'_> {
             return call_site;
         }
         self.context
+            .frozen
+            .dispatch
             .conversion_rows
             .get(&ConversionPair::new(source_ty.semantic_id(), destination_ty.semantic_id()))
             .copied()
@@ -317,16 +336,18 @@ impl FunctionBuilder<'_> {
     ///
     /// `None` means no matching conversation identity, declared error channel, or enrolled row.
     pub(super) fn sermo_failure_row(&self, source_ty: TypeId) -> Option<DefId> {
-        let sermo_def = self.context.sermo_def?;
+        let sermo_def = self.context.frozen.channels.sermo?;
         match self.normalized_type(source_ty) {
             Type::Struct(def_id) if *def_id == sermo_def => {}
             Type::Applied(base, _) if matches!(self.types.get(*base), Type::Struct(def_id) if *def_id == sermo_def) => {
             }
             _ => return None,
         }
-        let destination = self.error_ty?;
+        let destination = self.signature.error_ty?;
         let value_ty = self.types.primitive(Primitive::Valor);
         self.context
+            .frozen
+            .dispatch
             .conversion_rows
             .get(&ConversionPair::new(value_ty, destination.semantic_id()))
             .copied()
@@ -344,7 +365,13 @@ impl FunctionBuilder<'_> {
         def_id: DefId,
         callee: Option<&HirExpression>,
     ) -> Option<Vec<Option<TypeId>>> {
-        if let Some(params) = self.context.function_access_params.get(&def_id) {
+        if let Some(params) = self
+            .context
+            .frozen
+            .callables
+            .function_access_params
+            .get(&def_id)
+        {
             return Some(params.clone());
         }
         if let Some(callee) = callee
@@ -352,7 +379,12 @@ impl FunctionBuilder<'_> {
         {
             return Some(params);
         }
-        if let Some(params) = self.context.imported_function_params.get(&def_id) {
+        if let Some(params) = self
+            .context
+            .body_tables
+            .imported_function_params
+            .get(&def_id)
+        {
             let markers: Vec<Option<TypeId>> = params
                 .iter()
                 .map(|param| {
@@ -557,6 +589,8 @@ impl FunctionBuilder<'_> {
 
         if self
             .context
+            .frozen
+            .callables
             .function_generator
             .get(&def_id)
             .copied()
@@ -570,7 +604,14 @@ impl FunctionBuilder<'_> {
             ));
         }
 
-        if let Some(err_ty) = self.context.function_errors.get(&def_id).copied() {
+        if let Some(err_ty) = self
+            .context
+            .frozen
+            .callables
+            .function_errors
+            .get(&def_id)
+            .copied()
+        {
             return Some(self.lower_failable_call(callee, lowered_args, ty, err_ty, conversion, expr.span));
         }
 
@@ -665,6 +706,8 @@ impl FunctionBuilder<'_> {
     /// call.
     pub(in crate::lower) fn definition_call_is_async(&self, def_id: DefId, expr: &HirExpression) -> bool {
         self.context
+            .frozen
+            .callables
             .function_async
             .get(&def_id)
             .copied()
@@ -735,7 +778,7 @@ impl FunctionBuilder<'_> {
             return MirOperand::Temp(destination);
         }
 
-        if let Some(handler) = self.handlers.last().cloned() {
+        if let Some(handler) = self.scopes.handlers.last().cloned() {
             if !self.handler_accepts_error(&handler, err_ty, span) {
                 return MirOperand::Constant(MirConstant::Unit);
             }
@@ -788,7 +831,7 @@ impl FunctionBuilder<'_> {
         conversion: Option<DefId>,
         span: Span,
     ) -> MirOperand {
-        let Some(destination_ty) = self.error_ty else {
+        let Some(destination_ty) = self.signature.error_ty else {
             return self.lower_unhandled_call_panic(callee, lowered_args, ty, err_ty, span);
         };
         let conversion = self.declared_error_conversion(err_ty, destination_ty, conversion);

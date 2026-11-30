@@ -2,7 +2,7 @@
 //! with their captured bodies.
 
 use super::{
-    Arc, BreakableContext, DefId, FilumCapture, FilumReduceLowering, FilumTermFunction, FunctionBuilder, FxHashSet,
+    Arc, DefId, FilumCapture, FilumReduceLowering, FilumTermFunction, FunctionBuilder, FxHashSet,
     GRID_REDUCE_WORKGROUP, HirBlock, HirExpression, HirExpressionKind, HirExpressionLoweringVisitor, HirParamMode,
     HirVisitor, LocalBinding, MirCaptureMode, MirClosureCapture, MirConstant, MirDeviceFunctionMetadata, MirDeviceRole,
     MirError, MirFilumCoordinate, MirFilumForm, MirFilumGroupKey, MirFilumGroupOp, MirFilumReduceOp, MirFunction,
@@ -228,7 +228,7 @@ impl FunctionBuilder<'_> {
             let numerus_ty =
                 MirType::semantic(reduction_coordinate_type(body, None, *def_id).unwrap_or(numerus_ty.semantic_id()));
             let local = self.next_local_id();
-            self.locals.push(MirLocalDecl {
+            self.storage.locals.push(MirLocalDecl {
                 id: local,
                 name: Some(*name),
                 ty: numerus_ty,
@@ -245,7 +245,7 @@ impl FunctionBuilder<'_> {
         let binder_local = self.next_local_id();
         let binder_ty = MirType::semantic(element_ty);
         let binder_name = binding.map(|(_, name)| *name);
-        self.locals.push(MirLocalDecl {
+        self.storage.locals.push(MirLocalDecl {
             id: binder_local,
             name: binder_name,
             ty: binder_ty,
@@ -271,7 +271,7 @@ impl FunctionBuilder<'_> {
         let (term_body, term_result) = match body {
             Some(body) => {
                 let term_result = self.next_local_id();
-                self.locals.push(MirLocalDecl {
+                self.storage.locals.push(MirLocalDecl {
                     id: term_result,
                     name: None,
                     ty: term_mir_ty,
@@ -440,18 +440,20 @@ impl FunctionBuilder<'_> {
             clippy::cast_possible_truncation,
             reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
         )]
-        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
+        let id = MirFunctionId(self.signature.parent_function_id.0 + 1 + self.synthetics.functions.len() as u32);
         let mut nested = FunctionBuilder::for_function(
             self.types,
             None,
             Self::clone_context(&self.context),
             id,
-            self.device_role,
+            self.device.role,
             None,
         );
         let mut reads = ProvenReads { types: self.types, ids: Vec::new() };
         reads.visit_expr(key);
-        Arc::make_mut(&mut nested.context.proven_indexes).extend(reads.ids);
+        Arc::make_mut(&mut nested.context.shapes)
+            .proven_indexes
+            .extend(reads.ids);
         for capture in captures {
             nested.add_param(
                 capture.source,
@@ -483,12 +485,12 @@ impl FunctionBuilder<'_> {
         if nested_error_count > 0 {
             return None;
         }
-        self.synthetic_functions.push(MirFunction {
+        self.synthetics.functions.push(MirFunction {
             id,
             source: None,
             name: None,
-            params: nested.params,
-            locals: nested.locals,
+            params: nested.storage.params,
+            locals: nested.storage.locals,
             temps: nested.temps,
             blocks,
             return_ty: key_ty,
@@ -498,15 +500,15 @@ impl FunctionBuilder<'_> {
             shader_stage: None,
             span,
         });
-        self.synthetic_functions.extend(nested_synthetics);
-        self.closure_environments.extend(nested_environments);
-        self.device_function_metadata.extend(nested_metadata);
-        self.device_function_metadata.insert(
+        self.synthetics.functions.extend(nested_synthetics);
+        self.closures.environments.extend(nested_environments);
+        self.synthetics.device_metadata.extend(nested_metadata);
+        self.synthetics.device_metadata.insert(
             id,
             MirDeviceFunctionMetadata {
                 identity: MirSyntheticFunctionIdentity {
-                    parent: self.parent_function_id,
-                    ordinal: id.0 - self.parent_function_id.0,
+                    parent: self.signature.parent_function_id,
+                    ordinal: id.0 - self.signature.parent_function_id.0,
                 },
                 role: MirDeviceRole::Kernel,
                 shader_stage: MirKernelShaderStage::Compute,
@@ -559,13 +561,13 @@ impl FunctionBuilder<'_> {
             clippy::cast_possible_truncation,
             reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
         )]
-        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
+        let id = MirFunctionId(self.signature.parent_function_id.0 + 1 + self.synthetics.functions.len() as u32);
         let mut nested = FunctionBuilder::for_function(
             self.types,
             None,
             Self::clone_context(&self.context),
             id,
-            self.device_role,
+            self.device.role,
             None,
         );
         for capture in &captures {
@@ -578,7 +580,7 @@ impl FunctionBuilder<'_> {
             );
         }
         let numerus = self.types.primitive(Primitive::Numerus);
-        let coordinate_start = nested.params.len();
+        let coordinate_start = nested.storage.params.len();
         for (def_id, name) in coordinates {
             nested.add_param(*def_id, *name, numerus, HirParamMode::Owned, span);
         }
@@ -586,7 +588,7 @@ impl FunctionBuilder<'_> {
             .iter()
             .enumerate()
             .map(|(axis, (_, name))| MirFilumCoordinate {
-                local: nested.params[coordinate_start + axis].local,
+                local: nested.storage.params[coordinate_start + axis].local,
                 name: Some(*name),
             })
             .collect();
@@ -597,13 +599,15 @@ impl FunctionBuilder<'_> {
             let local = nested.next_local_id();
             let ty = MirType::semantic(element_ty);
             nested
+                .storage
                 .params
                 .push(MirParam { local, name: None, ty, mode: MirParamMode::Owned, span });
             nested
+                .storage
                 .locals
                 .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span });
         }
-        let binder_local = nested.params.last()?.local;
+        let binder_local = nested.storage.params.last()?.local;
         let blocks = nested.lower_body(body);
         let nested_synthetics = nested.take_synthetic_functions();
         let nested_environments = nested.take_closure_environments();
@@ -620,12 +624,12 @@ impl FunctionBuilder<'_> {
         );
         args.push(MirOperand::Constant(MirConstant::Function(id)));
         args.extend(group_args);
-        self.synthetic_functions.push(MirFunction {
+        self.synthetics.functions.push(MirFunction {
             id,
             source: None,
             name: None,
-            params: nested.params,
-            locals: nested.locals,
+            params: nested.storage.params,
+            locals: nested.storage.locals,
             temps: nested.temps,
             blocks,
             return_ty: term_ty,
@@ -635,15 +639,15 @@ impl FunctionBuilder<'_> {
             shader_stage: None,
             span,
         });
-        self.synthetic_functions.extend(nested_synthetics);
-        self.closure_environments.extend(nested_environments);
-        self.device_function_metadata.extend(nested_metadata);
-        self.device_function_metadata.insert(
+        self.synthetics.functions.extend(nested_synthetics);
+        self.closures.environments.extend(nested_environments);
+        self.synthetics.device_metadata.extend(nested_metadata);
+        self.synthetics.device_metadata.insert(
             id,
             MirDeviceFunctionMetadata {
                 identity: MirSyntheticFunctionIdentity {
-                    parent: self.parent_function_id,
-                    ordinal: id.0 - self.parent_function_id.0,
+                    parent: self.signature.parent_function_id,
+                    ordinal: id.0 - self.signature.parent_function_id.0,
                 },
                 role: MirDeviceRole::Kernel,
                 shader_stage: MirKernelShaderStage::Compute,
@@ -690,23 +694,16 @@ impl FunctionBuilder<'_> {
         span: Span,
     ) -> Vec<MirStatement> {
         let blocks_mark = self.blocks.len();
-        let saved_current = self.current;
+        let saved_current = self.storage.frontier.current();
         let capture_entry = self.fresh_block(span);
         let capture_exit = self.fresh_block(span);
-        self.current = Some(capture_entry);
-        self.breakables.push(BreakableContext {
-            perge_target: Some(capture_exit),
-            rumpe_target: capture_exit,
-            rumpe_used: false,
-            resource_depth: self.resource_scopes.len(),
-            hir_id: None,
+        self.storage.frontier.restore_current(Some(capture_entry));
+        self.with_breakable(Some(capture_exit), capture_exit, None, |builder| {
+            builder.with_return_target(
+                super::super::ReturnTarget::FilumCapture(FilumCapture { term_result, ty: term_mir_ty }),
+                |builder| builder.visit_block(body),
+            );
         });
-        let previous_capture = self
-            .filum_capture
-            .replace(FilumCapture { term_result, ty: term_mir_ty });
-        self.visit_block(body);
-        self.filum_capture = previous_capture;
-        self.breakables.pop();
         if !self.blocks[blocks_mark..]
             .iter()
             .any(|block| block.terminator.is_some())
@@ -719,7 +716,7 @@ impl FunctionBuilder<'_> {
             .flat_map(|block| block.statements.iter().cloned())
             .collect();
         self.blocks.truncate(blocks_mark);
-        self.current = saved_current;
+        self.storage.frontier.restore_current(saved_current);
         term_body
     }
 }

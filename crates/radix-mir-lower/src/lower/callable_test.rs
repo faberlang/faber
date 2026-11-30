@@ -15,14 +15,14 @@ fn closure_environment_captures_runtime_size_carried_by_generic_value() {
     let value_ty = types.intern(Type::Applied(structure, vec![AppliedArg::Size(runtime_size)]));
 
     let mut parent = FunctionBuilder::new(&types);
-    parent.locals.push(MirLocalDecl {
+    parent.storage.locals.push(MirLocalDecl {
         id: MirLocalId(0),
         name: Some(SIZE_NAME),
         ty: MirType::semantic(scalar),
         mutable: false,
         span: Span::default(),
     });
-    parent.locals.push(MirLocalDecl {
+    parent.storage.locals.push(MirLocalDecl {
         id: MirLocalId(1),
         name: Some(VALUE_NAME),
         ty: MirType::semantic(value_ty),
@@ -69,7 +69,8 @@ fn closure_environment_captures_runtime_size_carried_by_generic_value() {
         )
         .expect("closure body with a captured size should lower");
     let environment = parent
-        .closure_environments
+        .closures
+        .environments
         .iter()
         .find(|environment| environment.function == function)
         .expect("closure environment should be emitted");

@@ -2,8 +2,8 @@
 //! destination.
 
 use super::{
-    FunctionBuilder, HandlerContext, HirBlock, HirCape, HirExpression, HirExpressionLoweringVisitor, HirVisitor,
-    LocalBinding, MirError, MirLocalDecl, MirPlace, MirTerminatorKind, MirType, Span,
+    FunctionBuilder, HirBlock, HirCape, HirExpression, HirExpressionLoweringVisitor, HirVisitor, LocalBinding,
+    MirError, MirLocalDecl, MirPlace, MirTerminatorKind, MirType, Span,
 };
 
 impl FunctionBuilder<'_> {
@@ -44,10 +44,10 @@ impl FunctionBuilder<'_> {
         );
 
         self.switch_to(then_id);
-        let floors = self.guard_floors.len();
+        let floors = self.aux.guard_floors.len();
         self.record_guard_floors(cond);
         self.visit_block(then_block);
-        self.guard_floors.truncate(floors);
+        self.aux.guard_floors.truncate(floors);
         let then_reaches = self.terminate_open_current(MirTerminatorKind::Goto(join_id), span);
 
         let else_reaches = if let Some(block) = else_block {
@@ -95,7 +95,7 @@ impl FunctionBuilder<'_> {
         let handler_id = self.fresh_block(catch.body.span);
 
         let handler_local = self.next_local_id();
-        self.locals.push(MirLocalDecl {
+        self.storage.locals.push(MirLocalDecl {
             id: handler_local,
             name: Some(catch.binding_name),
             ty: error_ty,
@@ -105,19 +105,12 @@ impl FunctionBuilder<'_> {
         self.bindings
             .insert(catch.binding_def_id, LocalBinding { local: handler_local, ty: error_ty });
 
-        self.capture_depth += 1;
         let resource_depth = self.resource_scope_depth();
-        self.handlers.push(HandlerContext {
-            error_place: MirPlace::local(handler_local),
-            error_ty,
-            error_block: handler_id,
-            resource_locals: Vec::new(),
-            resource_temps: Vec::new(),
-            depth: self.capture_depth,
-        });
+        self.scopes
+            .push_handler(MirPlace::local(handler_local), error_ty, handler_id);
         self.open_device_block(false, handler_id, MirPlace::local(handler_local), span);
         let Some(condition) = self.lower_expr_value(cond) else {
-            self.handlers.pop();
+            self.scopes.pop_handler();
             self.close_device_block(span);
             self.seal_unreachable(handler_id, catch.span);
             self.switch_to(join_id);
@@ -125,7 +118,7 @@ impl FunctionBuilder<'_> {
         };
 
         // The false edge leaves the device region without executing the then arm.
-        let else_edge = if self.context.fault_delivery {
+        let else_edge = if self.context.frozen.callables.fault_delivery {
             self.fresh_block(span)
         } else {
             else_id
@@ -142,7 +135,7 @@ impl FunctionBuilder<'_> {
 
         self.switch_to(then_id);
         self.visit_block(then_block);
-        let handler = self.handlers.pop();
+        let handler = self.scopes.pop_handler();
         self.close_device_block(span);
         let then_reaches = self.terminate_open_current(MirTerminatorKind::Goto(join_id), span);
 

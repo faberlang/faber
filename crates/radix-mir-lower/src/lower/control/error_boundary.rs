@@ -48,7 +48,7 @@ impl FunctionBuilder<'_> {
             return None;
         }
 
-        if let Some(handler) = self.handlers.last().cloned() {
+        if let Some(handler) = self.scopes.handlers.last().cloned() {
             let error_ty = self.expr_ty(value)?;
             if !self.handler_accepts_error(&handler, error_ty, span) {
                 return None;
@@ -60,7 +60,7 @@ impl FunctionBuilder<'_> {
             return None;
         }
 
-        if self.error_ty.is_none() {
+        if self.signature.error_ty.is_none() {
             self.errors
                 .push(MirError::unsupported(span, "iace without a declared alternate-exit type"));
             return None;
@@ -111,7 +111,7 @@ impl FunctionBuilder<'_> {
         let handler_id = self.fresh_block(catch.body.span);
         let after_id = self.fresh_block(span);
         let handler_local = self.next_local_id();
-        self.locals.push(MirLocalDecl {
+        self.storage.locals.push(MirLocalDecl {
             id: handler_local,
             name: Some(catch.binding_name),
             ty: error_ty,
@@ -121,20 +121,13 @@ impl FunctionBuilder<'_> {
         let handler_binding = LocalBinding { local: handler_local, ty: error_ty };
         self.bindings.insert(catch.binding_def_id, handler_binding);
 
-        self.capture_depth += 1;
         let resource_depth = self.resource_scope_depth();
-        self.handlers.push(HandlerContext {
-            error_place: MirPlace::local(handler_local),
-            error_ty,
-            error_block: handler_id,
-            resource_locals: Vec::new(),
-            resource_temps: Vec::new(),
-            depth: self.capture_depth,
-        });
+        self.scopes
+            .push_handler(MirPlace::local(handler_local), error_ty, handler_id);
         let omnia = handled_body_is_omnia(body);
         self.open_device_block(omnia, handler_id, MirPlace::local(handler_local), span);
         self.visit_block(body);
-        let handler = self.handlers.pop();
+        let handler = self.scopes.pop_handler();
         self.close_device_block(span);
         let body_reaches = self.terminate_open_current(MirTerminatorKind::Goto(after_id), span);
 
@@ -146,12 +139,16 @@ impl FunctionBuilder<'_> {
                 .as_ref()
                 .is_some_and(|terminator| terminator_successors(&terminator.kind).contains(&handler_id))
         });
-        let body_diverges = self.last_terminated.is_some_and(|block| {
-            self.block(block)
-                .terminator
-                .as_ref()
-                .is_some_and(|terminator| matches!(terminator.kind, MirTerminatorKind::Unreachable))
-        });
+        let body_diverges = self
+            .storage
+            .frontier
+            .last_terminated()
+            .is_some_and(|block| {
+                self.block(block)
+                    .terminator
+                    .as_ref()
+                    .is_some_and(|terminator| matches!(terminator.kind, MirTerminatorKind::Unreachable))
+            });
         let handler_reaches = if handler_entered || !body_diverges {
             self.switch_to(handler_id);
             self.emit_device_handler_exit(catch.span);
@@ -203,15 +200,9 @@ impl FunctionBuilder<'_> {
         let success_temp = self.push_temp(MirType::semantic(success_ty), span);
         let resource_depth = self.resource_scope_depth();
 
-        self.capture_depth += 1;
-        let trap = TrapContext {
-            destination: destination.clone(),
-            join_block: join,
-            error_paths: false,
-            depth: self.capture_depth,
-            carrier,
-            resource_depth,
-        };
+        let trap = self
+            .scopes
+            .next_trap_context(destination.clone(), join, carrier, resource_depth);
         let (body_result, trap) = self.with_trap(trap, |builder| {
             builder.lower_block_to_destination_in_resource_scope(
                 body,
@@ -280,6 +271,8 @@ impl FunctionBuilder<'_> {
         let variant = |name: &'static str| {
             interner.lookup(name).and_then(|symbol| {
                 self.context
+                    .frozen
+                    .enums
                     .enum_variant_by_name
                     .get(&(trapped_def, symbol))
                     .copied()

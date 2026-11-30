@@ -58,7 +58,7 @@ impl FunctionBuilder<'_> {
         let template = args
             .len()
             .checked_sub(1)
-            .and_then(|index| self.context.diagnostic_format_templates.get(index))
+            .and_then(|index| self.context.diagnostics.format_templates.get(index))
             .copied();
         let has_literal_template = args
             .first()
@@ -86,7 +86,7 @@ impl FunctionBuilder<'_> {
                     .is_some_and(|ty| self.scribe_arg_renders_to_text(MirType::semantic(ty), text_ty))
             })
         {
-            let separator = MirOperand::Constant(MirConstant::String(self.context.diagnostic_separator));
+            let separator = MirOperand::Constant(MirConstant::String(self.context.diagnostics.separator));
             let mut rendered = None;
             for arg in args {
                 let arg_ty = self.expr_ty(arg)?;
@@ -189,7 +189,7 @@ impl FunctionBuilder<'_> {
             | Type::RangedArray { .. }
             | Type::Map(_, _)
             | Type::Set(_) => self.runtime_call_value(
-                MirIntrinsic::FormatString { template: self.context.diagnostic_format_templates[0] },
+                MirIntrinsic::FormatString { template: self.context.diagnostics.format_templates[0] },
                 vec![value],
                 text_ty,
                 span,
@@ -261,7 +261,7 @@ impl FunctionBuilder<'_> {
 
         self.switch_to(nil_id);
         {
-            let nihil = MirOperand::Constant(MirConstant::String(self.context.diagnostic_nihil));
+            let nihil = MirOperand::Constant(MirConstant::String(self.context.diagnostics.nihil));
             let value = self.new_value(MirValueKind::Operand(nihil), text_ty, span);
             self.append_stmt(MirStatement {
                 kind: MirStatementKind::Assign { place: MirPlace::temp(result), value },

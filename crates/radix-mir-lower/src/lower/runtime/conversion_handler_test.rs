@@ -53,7 +53,7 @@ fn handled_conversion_refuses_union_helper_channel() {
         builder.errors[0].issue,
         "unsupported_mir_lowering_conversion_into_a_union_handler_requires_error_payload_injection"
     );
-    assert!(builder.synthetic_functions.is_empty());
+    assert!(builder.synthetics.functions.is_empty());
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn handled_conversion_refuses_aliased_union_helper_channel() {
     let (builder, result) = lower_with_handler(&types, alias);
     assert!(result.is_none());
     assert_eq!(builder.errors.len(), 1);
-    assert!(builder.synthetic_functions.is_empty());
+    assert!(builder.synthetics.functions.is_empty());
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn handled_conversion_keeps_text_helper_channel() {
     let (builder, result) = lower_with_handler(&types, text);
     assert!(result.is_some());
     assert!(builder.errors.is_empty(), "{:?}", builder.errors);
-    assert_eq!(builder.synthetic_functions.len(), 1);
+    assert_eq!(builder.synthetics.functions.len(), 1);
 }
 
 #[test]

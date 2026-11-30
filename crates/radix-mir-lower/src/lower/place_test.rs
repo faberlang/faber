@@ -4,10 +4,10 @@ use super::*;
 fn inferred_kernel_role_alone_does_not_enable_slice_alias_lowering() {
     let types = TypeTable::new();
     let mut builder = FunctionBuilder::new(&types);
-    builder.device_role = Some(MirDeviceRole::Kernel);
+    builder.device.role = Some(MirDeviceRole::Kernel);
     assert!(!builder.is_device_kernel_entry_lowering());
 
-    builder.kernel_slice_aliases_admitted = true;
+    builder.device.kernel_slice_aliases_admitted = true;
     assert!(builder.is_device_kernel_entry_lowering());
 }
 
@@ -24,7 +24,7 @@ fn only_checker_recorded_access_ids_lower_to_proven_indexes() {
         ty: Some(int_ty),
         span: Span::default(),
     };
-    Arc::make_mut(&mut builder.context.proven_indexes).insert(HirId(2));
+    builder.context.shapes_mut().proven_indexes.insert(HirId(2));
 
     let base = MirPlace::local(MirLocalId(0));
     let proven = builder
@@ -112,7 +112,7 @@ fn a_proven_tensor_coordinate_list_lowers_to_a_proven_index_projection() {
         ty: Some(coordinate_list_ty),
         span: Span::default(),
     };
-    Arc::make_mut(&mut builder.context.proven_indexes).insert(HirId(4));
+    builder.context.shapes_mut().proven_indexes.insert(HirId(4));
 
     let projection = builder
         .lower_index_projection(&MirPlace::local(MirLocalId(0)), Some(tensor_ty), &index_list, HirId(4))
@@ -409,12 +409,12 @@ fn fragment_body_range_slice_is_refused_instead_of_becoming_an_alias() {
 
     let mut builder = FunctionBuilder::new(&types);
     builder.context.kernel_lowering = KernelLowering::Device;
-    builder.device_role = Some(MirDeviceRole::Fragment);
+    builder.device.role = Some(MirDeviceRole::Fragment);
     builder.add_test_binding(base_def, MirType::semantic(tensor_ty), false);
 
     assert!(builder.lower_local(&local, span).is_none());
     assert!(
-        !builder.device_slice_views.contains_key(&local_def),
+        !builder.device.slice_views.contains_key(&local_def),
         "a helper body must not record a slice view the checker never admitted"
     );
     assert_eq!(builder.errors.len(), 1);

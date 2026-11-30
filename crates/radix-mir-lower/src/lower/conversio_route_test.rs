@@ -26,7 +26,7 @@ fn route_builder<'a>(types: &'a TypeTable, unit_variants: &[(DefId, DefId)]) -> 
     let mut builder = FunctionBuilder::new(types);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
-    builder.context.variant_parents = Arc::new(FxHashMap::from_iter(unit_variants.iter().copied()));
+    builder.context.frozen_mut().enums.variant_parents = FxHashMap::from_iter(unit_variants.iter().copied());
     builder.context.variant_fields = Arc::new(FxHashMap::from_iter(
         unit_variants
             .iter()
@@ -164,7 +164,7 @@ fn int_to_enum_miss_routes_the_payload_through_the_declared_error_channel() {
     let int_ty = types.primitive(Primitive::Numerus);
     let text_ty = types.primitive(Primitive::Textus);
     let mut builder = route_builder(&types, &[]);
-    builder.error_ty = Some(MirType::semantic(text_ty));
+    builder.signature.error_ty = Some(MirType::semantic(text_ty));
     let source = typed_shell(HirId(1), int_ty, HirExpressionKind::Literal(HirLiteral::Int(9)));
     let route = HirConversioRoute::Ordo {
         row: HirOrdoRow::FromNumerus,
@@ -180,7 +180,7 @@ fn int_to_enum_miss_routes_the_payload_through_the_declared_error_channel() {
 
     assert!(result.is_some(), "the matching edge still yields the result temp");
     assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
-    let payload = MirOperand::Constant(MirConstant::String(builder.context.diagnostic_ordo_no_member));
+    let payload = MirOperand::Constant(MirConstant::String(builder.context.diagnostics.ordo_no_member));
     assert!(
         has_terminator(
             &builder,
@@ -212,28 +212,20 @@ fn explicit_conversion_inside_a_trap_uses_the_checker_selected_thrown_type() {
     let mut builder = route_builder(&types, &[]);
     let thrown_field = Symbol(0);
     builder.context.variant_fields = Arc::new(FxHashMap::from_iter([(thrown_variant, vec![thrown_field])]));
-    builder.capture_depth += 1;
     let handler_error_place = MirPlace::temp(builder.push_temp(MirType::semantic(error_ty), Span::default()));
     let handler_error_block = builder.fresh_block(Span::default());
-    builder.handlers.push(HandlerContext {
-        error_place: handler_error_place.clone(),
-        error_ty: MirType::semantic(error_ty),
-        error_block: handler_error_block,
-        resource_locals: Vec::new(),
-        resource_temps: Vec::new(),
-        depth: builder.capture_depth,
-    });
+    builder
+        .scopes
+        .push_handler(handler_error_place.clone(), MirType::semantic(error_ty), handler_error_block);
     let destination = MirPlace::temp(builder.push_temp(MirType::semantic(trapped_ty), Span::default()));
     let join_block = builder.fresh_block(Span::default());
-    builder.capture_depth += 1;
-    builder.traps.push(TrapContext {
+    let trap = builder.scopes.next_trap_context(
         destination,
         join_block,
-        error_paths: false,
-        depth: builder.capture_depth,
-        carrier: TrapCarrier::Tagged { ty: MirType::semantic(trapped_ty), returned_variant: DefId(81), thrown_variant },
-        resource_depth: 0,
-    });
+        TrapCarrier::Tagged { ty: MirType::semantic(trapped_ty), returned_variant: DefId(81), thrown_variant },
+        0,
+    );
+    builder.scopes.push_trap(trap);
     let source = typed_shell(HirId(1), source_ty, HirExpressionKind::Literal(HirLiteral::Int(200)));
     let expr = typed_shell(HirId(2), target_ty, HirExpressionKind::Literal(HirLiteral::Int(0)));
 
@@ -241,14 +233,14 @@ fn explicit_conversion_inside_a_trap_uses_the_checker_selected_thrown_type() {
 
     assert!(result.is_some(), "the conversion helper call must yield its success result");
     assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
-    assert_eq!(builder.synthetic_functions.len(), 1);
-    assert_eq!(builder.synthetic_functions[0].error_ty, Some(MirType::semantic(error_ty)));
+    assert_eq!(builder.synthetics.functions.len(), 1);
+    assert_eq!(builder.synthetics.functions[0].error_ty, Some(MirType::semantic(error_ty)));
     assert!(
         builder.blocks.iter().any(|block| {
             matches!(
                 block.terminator.as_ref().map(|terminator| &terminator.kind),
                 Some(MirTerminatorKind::TryCall { callee: MirCallee::Function(id), .. })
-                    if *id == builder.synthetic_functions[0].id
+                    if *id == builder.synthetics.functions[0].id
             )
         }),
         "the conversion helper must use the common recoverable-call edge"
@@ -300,7 +292,7 @@ fn tensor_conversion_inside_a_trap_uses_the_checker_selected_thrown_type() {
     let mut builder = route_builder(&types, &[]);
     let binding = DefId(90);
     let local = MirLocalId(0);
-    builder.locals.push(MirLocalDecl {
+    builder.storage.locals.push(MirLocalDecl {
         id: local,
         name: None,
         ty: MirType::semantic(source_ty),
@@ -312,28 +304,20 @@ fn tensor_conversion_inside_a_trap_uses_the_checker_selected_thrown_type() {
         .insert(binding, LocalBinding { local, ty: MirType::semantic(source_ty) });
     let thrown_field = Symbol(0);
     builder.context.variant_fields = Arc::new(FxHashMap::from_iter([(thrown_variant, vec![thrown_field])]));
-    builder.capture_depth += 1;
     let handler_error_place = MirPlace::temp(builder.push_temp(MirType::semantic(error_ty), Span::default()));
     let handler_error_block = builder.fresh_block(Span::default());
-    builder.handlers.push(HandlerContext {
-        error_place: handler_error_place.clone(),
-        error_ty: MirType::semantic(error_ty),
-        error_block: handler_error_block,
-        resource_locals: Vec::new(),
-        resource_temps: Vec::new(),
-        depth: builder.capture_depth,
-    });
+    builder
+        .scopes
+        .push_handler(handler_error_place.clone(), MirType::semantic(error_ty), handler_error_block);
     let destination = MirPlace::temp(builder.push_temp(MirType::semantic(trapped_ty), Span::default()));
     let join_block = builder.fresh_block(Span::default());
-    builder.capture_depth += 1;
-    builder.traps.push(TrapContext {
+    let trap = builder.scopes.next_trap_context(
         destination,
         join_block,
-        error_paths: false,
-        depth: builder.capture_depth,
-        carrier: TrapCarrier::Tagged { ty: MirType::semantic(trapped_ty), returned_variant: DefId(81), thrown_variant },
-        resource_depth: 0,
-    });
+        TrapCarrier::Tagged { ty: MirType::semantic(trapped_ty), returned_variant: DefId(81), thrown_variant },
+        0,
+    );
+    builder.scopes.push_trap(trap);
     let source = typed_shell(HirId(1), source_ty, HirExpressionKind::Path(binding));
     let expr = typed_shell(HirId(2), target_ty, HirExpressionKind::Literal(HirLiteral::Int(0)));
 
@@ -344,15 +328,15 @@ fn tensor_conversion_inside_a_trap_uses_the_checker_selected_thrown_type() {
         "the tensor conversion helper call must yield its success result"
     );
     assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
-    assert_eq!(builder.synthetic_functions.len(), 1);
-    assert_eq!(builder.synthetic_functions[0].params[0].ty, MirType::semantic(source_ty));
-    assert_eq!(builder.synthetic_functions[0].error_ty, Some(MirType::semantic(error_ty)));
+    assert_eq!(builder.synthetics.functions.len(), 1);
+    assert_eq!(builder.synthetics.functions[0].params[0].ty, MirType::semantic(source_ty));
+    assert_eq!(builder.synthetics.functions[0].error_ty, Some(MirType::semantic(error_ty)));
     assert!(
         builder.blocks.iter().any(|block| {
             matches!(
                 block.terminator.as_ref().map(|terminator| &terminator.kind),
                 Some(MirTerminatorKind::TryCall { callee: MirCallee::Function(id), .. })
-                    if *id == builder.synthetic_functions[0].id
+                    if *id == builder.synthetics.functions[0].id
             )
         }),
         "tensor conversion helper must use the common recoverable-call edge"
@@ -396,7 +380,7 @@ fn int_to_enum_miss_without_recovery_or_channel_emits_a_runtime_panic() {
     );
 
     assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
-    let payload = MirOperand::Constant(MirConstant::String(builder.context.diagnostic_ordo_no_member));
+    let payload = MirOperand::Constant(MirConstant::String(builder.context.diagnostics.ordo_no_member));
     let panics_and_seals = builder.blocks.iter().any(|block| {
         let panics = block.statements.iter().any(|statement| {
             matches!(
@@ -425,15 +409,9 @@ fn int_to_enum_miss_inside_a_handler_stores_the_payload_and_jumps_to_the_error_b
     let mut builder = route_builder(&types, &[]);
     let error_place = MirPlace::temp(builder.push_temp(MirType::semantic(text_ty), Span::default()));
     let error_block = builder.fresh_block(Span::default());
-    builder.capture_depth += 1;
-    builder.handlers.push(HandlerContext {
-        error_place: error_place.clone(),
-        error_ty: MirType::semantic(text_ty),
-        error_block,
-        resource_locals: Vec::new(),
-        resource_temps: Vec::new(),
-        depth: builder.capture_depth,
-    });
+    builder
+        .scopes
+        .push_handler(error_place.clone(), MirType::semantic(text_ty), error_block);
     let source = typed_shell(HirId(1), int_ty, HirExpressionKind::Literal(HirLiteral::Int(9)));
     let route = HirConversioRoute::Ordo {
         row: HirOrdoRow::FromNumerus,
@@ -448,7 +426,7 @@ fn int_to_enum_miss_inside_a_handler_stores_the_payload_and_jumps_to_the_error_b
     );
 
     assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
-    let payload = MirOperand::Constant(MirConstant::String(builder.context.diagnostic_ordo_no_member));
+    let payload = MirOperand::Constant(MirConstant::String(builder.context.diagnostics.ordo_no_member));
     assert_eq!(assigned_operands(&builder, &error_place), vec![payload]);
     assert!(has_terminator(
         &builder,
@@ -466,15 +444,11 @@ fn text_failure_routes_to_the_innermost_trap_and_stores_the_raw_payload() {
     let mut builder = route_builder(&types, &[]);
     let destination = MirPlace::temp(builder.push_temp(MirType::semantic(text_ty), Span::default()));
     let join_block = builder.fresh_block(Span::default());
-    builder.capture_depth += 1;
-    builder.traps.push(TrapContext {
-        destination: destination.clone(),
-        join_block,
-        error_paths: false,
-        depth: builder.capture_depth,
-        carrier: TrapCarrier::RawError,
-        resource_depth: builder.resource_scopes.len(),
-    });
+    let resource_depth = builder.scopes.resource_scopes.len();
+    let trap = builder
+        .scopes
+        .next_trap_context(destination.clone(), join_block, TrapCarrier::RawError, resource_depth);
+    builder.scopes.push_trap(trap);
     let payload = MirOperand::Constant(MirConstant::String(Symbol(77)));
 
     builder.fail_with_textus(payload.clone(), Span::default());
@@ -485,9 +459,16 @@ fn text_failure_routes_to_the_innermost_trap_and_stores_the_raw_payload() {
         &builder,
         |kind| matches!(kind, MirTerminatorKind::Goto(target) if *target == join_block)
     ));
-    assert!(builder.current.is_none(), "routing the failure seals the emission frontier");
     assert!(
-        builder.traps.last().is_some_and(|trap| trap.error_paths),
+        builder.storage.frontier.current().is_none(),
+        "routing the failure seals the emission frontier"
+    );
+    assert!(
+        builder
+            .scopes
+            .traps
+            .last()
+            .is_some_and(|trap| trap.error_paths),
         "the boundary must record that an error edge joined it"
     );
 }
@@ -614,7 +595,7 @@ fn union_handler_rejects_text_failure_before_writing_member() {
     let span = Span::default();
     let place = MirPlace::temp(builder.push_temp(MirType::semantic(union), span));
     let error_block = builder.fresh_block(span);
-    builder.handlers.push(HandlerContext {
+    builder.scopes.handlers.push(HandlerContext {
         error_place: place.clone(),
         error_ty: MirType::semantic(union),
         error_block,
@@ -647,7 +628,7 @@ fn union_handler_call_refuses_member_but_preserves_union_payload() {
         let span = Span::default();
         let place = MirPlace::temp(builder.push_temp(MirType::semantic(union), span));
         let error_block = builder.fresh_block(span);
-        builder.handlers.push(HandlerContext {
+        builder.scopes.handlers.push(HandlerContext {
             error_place: place,
             error_ty: MirType::semantic(union),
             error_block,

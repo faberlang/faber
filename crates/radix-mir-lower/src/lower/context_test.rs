@@ -244,7 +244,10 @@ fn selective_constant_is_recorded_under_its_import_binding() {
     let maps = LoweringContextMaps::collect(view);
 
     assert_eq!(
-        maps.frozen.imported_constant_bindings.get(&imported_def),
+        maps.frozen
+            .consts
+            .imported_constant_bindings
+            .get(&imported_def),
         Some(&InterfaceConstValue::Int(5)),
         "selective const values attach to the local import definition, including aliases",
     );
@@ -259,7 +262,7 @@ struct Recorded {
     /// Call targets carried on the item's provider import.
     provider_targets: Option<FxHashMap<Symbol, DefId>>,
     /// Imported error channels available to direct call lowering.
-    function_errors: Arc<FxHashMap<DefId, MirType>>,
+    function_errors: FxHashMap<DefId, MirType>,
 }
 
 fn collected(unit: &ImportUnit) -> Recorded {
@@ -286,11 +289,13 @@ fn collected(unit: &ImportUnit) -> Recorded {
         interner: &unit.interner,
     };
     let maps = LoweringContextMaps::collect(view);
-    let exports = maps
-        .package_file_interface_exports
+    let provider_targets = maps
+        .frozen
+        .imports
+        .provider_imports
         .get(&unit.import_item_def_id)
-        .cloned()
-        .unwrap_or_default();
+        .and_then(|import| import.file_interface_functions.clone());
+    let exports = provider_targets.clone().unwrap_or_default();
     let identities = exports
         .values()
         .filter_map(|def| {
@@ -300,12 +305,7 @@ fn collected(unit: &ImportUnit) -> Recorded {
                 .cloned()
         })
         .collect();
-    let provider_targets = maps
-        .frozen
-        .provider_imports
-        .get(&unit.import_item_def_id)
-        .and_then(|import| import.file_interface_functions.clone());
-    let function_errors = Arc::clone(&maps.frozen.function_errors);
+    let function_errors = maps.frozen.callables.function_errors.clone();
     Recorded { exports, identities, provider_targets, function_errors }
 }
 
@@ -343,10 +343,8 @@ fn package_imported_failable_signature_lowers_as_try_call() {
 
     assert_eq!(recorded.function_errors.get(&imported_def), Some(&MirType::semantic(error_ty)));
 
-    let context = FunctionBuilderContext {
-        function_errors: Arc::clone(&recorded.function_errors),
-        ..FunctionBuilderContext::empty()
-    };
+    let mut context = FunctionBuilderContext::empty();
+    context.frozen_mut().callables.function_errors = recorded.function_errors.clone();
     let mut builder = FunctionBuilder::for_function(
         &unit.types,
         Some(MirType::semantic(error_ty)),
@@ -714,17 +712,16 @@ fn imported_async_failable_receiver_method_awaits_and_validates() {
     let signature = maps.validation.functions[&target_def].clone();
     assert_eq!(signature.return_ty, MirType::semantic(payload_ty));
     assert_eq!(signature.error_ty, Some(MirType::semantic(error_ty)));
-    assert_eq!(maps.frozen.function_async.get(&target_def), Some(&true));
-    assert_eq!(maps.frozen.function_errors.get(&target_def), Some(&MirType::semantic(error_ty)));
+    assert_eq!(maps.frozen.callables.function_async.get(&target_def), Some(&true));
+    assert_eq!(
+        maps.frozen.callables.function_errors.get(&target_def),
+        Some(&MirType::semantic(error_ty))
+    );
 
     let socket_ty = types.find_struct(owner_def).expect("imported Socket type");
-    let context = FunctionBuilderContext {
-        interner: Some(&interner),
-        function_errors: Arc::clone(&maps.frozen.function_errors),
-        function_async: Arc::clone(&maps.frozen.function_async),
-        method_targets: Arc::clone(&maps.frozen.method_targets),
-        ..FunctionBuilderContext::empty()
-    };
+    let mut context = FunctionBuilderContext::empty();
+    context.interner = Some(&interner);
+    context.frozen = Arc::clone(&maps.frozen);
     let mut builder =
         FunctionBuilder::for_function(&types, Some(MirType::semantic(error_ty)), context, MirFunctionId(0), None, None);
     let span = Span::default();
@@ -732,7 +729,7 @@ fn imported_async_failable_receiver_method_awaits_and_validates() {
     builder.switch_to(entry);
     let receiver_def = DefId(702);
     let receiver_local = builder.next_local_id();
-    builder.locals.push(MirLocal {
+    builder.storage.locals.push(MirLocal {
         id: receiver_local,
         name: None,
         ty: MirType::semantic(socket_ty),
@@ -744,7 +741,7 @@ fn imported_async_failable_receiver_method_awaits_and_validates() {
         LocalBinding { local: receiver_local, ty: MirType::semantic(socket_ty) },
     );
     let destination = builder.next_local_id();
-    builder.locals.push(MirLocal {
+    builder.storage.locals.push(MirLocal {
         id: destination,
         name: None,
         ty: MirType::semantic(payload_ty),
@@ -781,7 +778,7 @@ fn imported_async_failable_receiver_method_awaits_and_validates() {
         source: None,
         name: None,
         params: Vec::new(),
-        locals: builder.locals,
+        locals: builder.storage.locals,
         temps: builder.temps,
         blocks,
         return_ty: MirType::semantic(types.primitive(Primitive::Vacuum)),

@@ -169,6 +169,7 @@ impl FunctionBuilder<'_> {
                 })
                 .or_else(|| match place.base {
                     MirPlaceBase::Local(id) => self
+                        .storage
                         .locals
                         .iter()
                         .find(|local| local.id == id)
@@ -240,9 +241,8 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
         fallback_ty: MirType,
     ) -> Option<(MirPlace, MirType, Vec<ElementWriteback>)> {
-        let outer = self.element_writebacks.replace(Vec::new());
-        let result = self.lower_assignment_place_inner(expr, fallback_ty);
-        let writebacks = std::mem::replace(&mut self.element_writebacks, outer).unwrap_or_default();
+        let (result, writebacks) =
+            self.with_element_writebacks(|builder| builder.lower_assignment_place_inner(expr, fallback_ty));
         result.map(|(place, ty)| (place, ty, writebacks))
     }
 
@@ -273,8 +273,8 @@ impl FunctionBuilder<'_> {
     ) -> Option<(MirPlace, MirType)> {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => {
-                if let Some(place) = self.captured_bindings.get(def_id).cloned() {
-                    let Some((_, ty)) = self.captured_binding_metadata.get(def_id).copied() else {
+                if let Some(place) = self.closures.captured_bindings.get(def_id).cloned() {
+                    let Some((_, ty)) = self.closures.captured_binding_metadata.get(def_id).copied() else {
                         self.errors.push(MirError::unsupported(
                             expr.span,
                             "assignment target capture is missing metadata",
@@ -351,7 +351,7 @@ impl FunctionBuilder<'_> {
     /// pass through untouched for validation to report.
     pub(super) fn lower_return_expr(&mut self, expr: &HirExpression) -> Option<MirOperand> {
         let operand = self.lower_transfer_expr(expr)?;
-        let Some(expected) = self.declared_return else {
+        let Some(expected) = self.signature.declared_return else {
             return Some(operand);
         };
         let Some(value_ty) = self.return_operand_ty(&operand) else {
@@ -385,6 +385,7 @@ impl FunctionBuilder<'_> {
                     .find(|candidate| candidate.id == temp)
                     .map(|temp| temp.ty),
                 MirPlaceBase::Local(local) => self
+                    .storage
                     .locals
                     .iter()
                     .rev()

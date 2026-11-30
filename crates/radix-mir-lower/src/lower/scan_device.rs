@@ -252,7 +252,7 @@ impl FunctionBuilder<'_> {
             None,
             Self::clone_context(&self.context),
             id,
-            self.device_role,
+            self.device.role,
             None,
         );
         for capture in &captures {
@@ -282,12 +282,12 @@ impl FunctionBuilder<'_> {
         }
         // Register the helper with all nested metadata: function constants in the scan and in
         // its body would otherwise refer to functions/environments absent from the final program.
-        self.synthetic_functions.push(MirFunction {
+        self.synthetics.functions.push(MirFunction {
             id,
             source: None,
             name: None,
-            params: nested.params,
-            locals: nested.locals,
+            params: nested.storage.params,
+            locals: nested.storage.locals,
             temps: nested.temps,
             blocks,
             return_ty: term_ty,
@@ -297,11 +297,12 @@ impl FunctionBuilder<'_> {
             shader_stage: None,
             span,
         });
-        self.synthetic_functions.extend(nested_synthetics);
-        self.closure_environments.extend(nested_environments);
-        self.device_function_metadata.extend(nested_metadata);
-        self.device_function_metadata
-            .insert(id, scan_closure_metadata(self.parent_function_id, id));
+        self.synthetics.functions.extend(nested_synthetics);
+        self.closures.environments.extend(nested_environments);
+        self.synthetics.device_metadata.extend(nested_metadata);
+        self.synthetics
+            .device_metadata
+            .insert(id, scan_closure_metadata(self.signature.parent_function_id, id));
         Some((id, captures))
     }
 
@@ -330,7 +331,7 @@ impl FunctionBuilder<'_> {
             None,
             Self::clone_context(&self.context),
             id,
-            self.device_role,
+            self.device.role,
             None,
         );
         for capture in captures {
@@ -363,12 +364,12 @@ impl FunctionBuilder<'_> {
             self.errors.extend(nested.errors);
             return None;
         }
-        self.synthetic_functions.push(MirFunction {
+        self.synthetics.functions.push(MirFunction {
             id,
             source: None,
             name: None,
-            params: nested.params,
-            locals: nested.locals,
+            params: nested.storage.params,
+            locals: nested.storage.locals,
             temps: nested.temps,
             blocks,
             return_ty: key_ty,
@@ -378,11 +379,12 @@ impl FunctionBuilder<'_> {
             shader_stage: None,
             span,
         });
-        self.synthetic_functions.extend(nested_synthetics);
-        self.closure_environments.extend(nested_environments);
-        self.device_function_metadata.extend(nested_metadata);
-        self.device_function_metadata
-            .insert(id, scan_closure_metadata(self.parent_function_id, id));
+        self.synthetics.functions.extend(nested_synthetics);
+        self.closures.environments.extend(nested_environments);
+        self.synthetics.device_metadata.extend(nested_metadata);
+        self.synthetics
+            .device_metadata
+            .insert(id, scan_closure_metadata(self.signature.parent_function_id, id));
         Some(id)
     }
 }
@@ -429,10 +431,10 @@ fn scan_device_key_domain(domain: HirScanKeyDomain) -> Option<(i128, u64)> {
 /// contribute to that count after transfer; neither the count nor the returned ID is a global
 /// reservation. `None` means the count or addition exceeds `u32`; no diagnostic is emitted here.
 fn scan_synthetic_function_id(builder: &FunctionBuilder<'_>) -> Option<MirFunctionId> {
-    let offset = u32::try_from(builder.synthetic_functions.len())
+    let offset = u32::try_from(builder.synthetics.functions.len())
         .ok()?
         .checked_add(1)?;
-    Some(MirFunctionId(builder.parent_function_id.0.checked_add(offset)?))
+    Some(MirFunctionId(builder.signature.parent_function_id.0.checked_add(offset)?))
 }
 
 /// Record a scan helper as a private synthetic compute kernel, rather than infer role from source.

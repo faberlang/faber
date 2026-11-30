@@ -86,7 +86,12 @@ impl FunctionBuilder<'_> {
         let Type::Interface(contract) = payload else {
             return None;
         };
-        let implementors = self.context.interface_implementors.get(contract)?;
+        let implementors = self
+            .context
+            .frozen
+            .dispatch
+            .interface_implementors
+            .get(contract)?;
         Some(
             implementors
                 .iter()
@@ -215,6 +220,8 @@ impl FunctionBuilder<'_> {
         for member in &members {
             targets.push(
                 self.context
+                    .frozen
+                    .dispatch
                     .method_targets
                     .get(&(member.def_id, method))
                     .copied()?,

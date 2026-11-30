@@ -39,9 +39,9 @@ impl FunctionBuilder<'_> {
             return;
         };
         if let Some(closure) = self.closure_callee_for_operand(value) {
-            self.closure_local_callees.insert(local, closure);
+            self.closures.local_callees.insert(local, closure);
         } else {
-            self.closure_local_callees.remove(&local);
+            self.closures.local_callees.remove(&local);
         }
     }
 
@@ -107,8 +107,8 @@ impl FunctionBuilder<'_> {
     /// Allocate a function-wide value counter; validation still limits operand uses to the defining
     /// block.
     pub(super) fn new_value(&mut self, kind: MirValueKind, ty: MirType, span: Span) -> MirValue {
-        let id = MirValueId(self.next_value);
-        self.next_value += 1;
+        let id = MirValueId(self.storage.next_value);
+        self.storage.next_value += 1;
         MirValue { id, kind, ty, span }
     }
 
@@ -148,23 +148,22 @@ impl FunctionBuilder<'_> {
     /// # Panics
     /// Panics if `block` does not index this builder's current block vector.
     pub fn switch_to(&mut self, block: MirBlockId) {
-        if self.block(block).terminator.is_some() {
-            self.current = None;
-            return;
-        }
-        self.current = Some(block);
+        let is_terminated = self.block(block).terminator.is_some();
+        self.storage.frontier.switch_to(block, is_terminated);
     }
 
     /// Whether an emission frontier exists and its block has not been terminated.
     pub(super) fn current_is_open(&self) -> bool {
-        self.current
+        self.storage
+            .frontier
+            .current()
             .is_some_and(|id| self.block(id).terminator.is_none())
     }
 
     /// Never silently append after control flow ends: record a construction error and retain the
     /// sealed CFG.
     pub(super) fn append_stmt(&mut self, stmt: MirStatement) {
-        let Some(current) = self.current else {
+        let Some(current) = self.storage.frontier.current() else {
             self.errors
                 .push(MirError::unsupported(stmt.span, "statement after a MIR terminator"));
             return;
@@ -174,7 +173,7 @@ impl FunctionBuilder<'_> {
         if block.terminator.is_some() {
             self.errors
                 .push(MirError::unsupported(stmt.span, "statement after a MIR terminator"));
-            self.current = None;
+            self.storage.frontier.clear_current();
             return;
         }
         block.statements.push(stmt);
@@ -182,7 +181,7 @@ impl FunctionBuilder<'_> {
 
     /// Seal exactly once and clear the frontier; false means a diagnostic was recorded instead.
     pub(super) fn terminate_current(&mut self, kind: MirTerminatorKind, span: Span) -> bool {
-        let Some(current) = self.current else {
+        let Some(current) = self.storage.frontier.current() else {
             self.errors.push(MirError::unsupported(
                 span,
                 "terminator emitted after current MIR block was sealed",
@@ -194,14 +193,13 @@ impl FunctionBuilder<'_> {
         if block.terminator.is_some() {
             self.errors
                 .push(MirError::unsupported(span, "duplicate MIR block terminator"));
-            self.current = None;
+            self.storage.frontier.clear_current();
             return false;
         }
 
         let kind = self.with_eligibility_error_cleanup(kind, span);
         self.block_mut(current).terminator = Some(MirTerminator { kind, span });
-        self.current = None;
-        self.last_terminated = Some(current);
+        self.storage.frontier.on_terminated(current);
         true
     }
 
@@ -221,9 +219,7 @@ impl FunctionBuilder<'_> {
         if open {
             self.block_mut(block).terminator = Some(MirTerminator { kind: MirTerminatorKind::Unreachable, span });
         }
-        if self.current == Some(block) {
-            self.current = None;
-        }
+        self.storage.frontier.on_sealed(block);
     }
 
     /// Push a [`TrapContext`] for the duration of `body` and always restore the
@@ -236,38 +232,128 @@ impl FunctionBuilder<'_> {
         trap: super::TrapContext,
         body: impl FnOnce(&mut Self) -> T,
     ) -> (T, Option<super::TrapContext>) {
-        let expected_depth = trap.depth;
-        let base_len = self.traps.len();
-        self.traps.push(trap);
+        let (base_len, expected_depth) = self.scopes.push_trap(trap);
         let result = body(self);
-        let popped = if self.traps.len() == base_len + 1
-            && self
-                .traps
-                .last()
-                .is_some_and(|top| top.depth == expected_depth)
-        {
-            self.traps.pop()
-        } else {
-            self.traps.truncate(base_len);
-            None
-        };
+        let popped = self.scopes.pop_trap_checked(base_len, expected_depth);
         (result, popped)
     }
 
-    /// Run `body` with `shared_pattern_bindings` set to `enabled` and always
-    /// restore the previous value on exit — including early `None` returns.
+    /// Run `body` with `pattern_binding_mode` set according to `enabled` and always
+    /// restore the previous mode on exit — including early `None` returns.
     pub(super) fn with_shared_pattern_bindings<T>(&mut self, enabled: bool, body: impl FnOnce(&mut Self) -> T) -> T {
-        let previous = std::mem::replace(&mut self.shared_pattern_bindings, enabled);
+        let previous = std::mem::replace(
+            &mut self.scopes.pattern_binding_mode,
+            super::PatternBindingMode::from_shared(enabled),
+        );
         let result = body(self);
-        self.shared_pattern_bindings = previous;
+        self.scopes.pattern_binding_mode = previous;
+        result
+    }
+
+    /// Run `body` with `return_target` replaced by `next`, always restoring the previous target on
+    /// exit (including early `None` returns).
+    pub(in crate::lower) fn with_return_target<T>(
+        &mut self,
+        next: super::ReturnTarget<super::ReductionFoldContext, super::FilumCapture>,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let previous = self.scopes.return_target.replace(next);
+        let result = body(self);
+        self.scopes.return_target = previous;
+        result
+    }
+
+    /// Run `body` with a snapshot of `bindings`, restoring the snapshot on exit even on early
+    /// `None` returns.
+    pub(super) fn with_bindings_snapshot<T>(&mut self, body: impl FnOnce(&mut Self) -> T) -> T {
+        let snapshot = self.bindings.clone();
+        let saved = std::mem::replace(&mut self.bindings, snapshot);
+        let result = body(self);
+        drop(std::mem::replace(&mut self.bindings, saved));
+        result
+    }
+
+    /// Run `body` while a `First` reduction fold's `element` is provisionally bound to `index` (if
+    /// absent), always restoring the prior `element` on exit — including early `None` returns.
+    pub(super) fn with_first_reduction_element<T>(
+        &mut self,
+        index: MirLocalId,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let previous = self
+            .scopes
+            .return_target
+            .reduction_fold()
+            .and_then(|fold| fold.element);
+        if let Some(fold) = self.scopes.return_target.reduction_fold_mut()
+            && fold.op == radix_hir::HirReductionOp::First
+            && fold.element.is_none()
+        {
+            fold.element = Some(index);
+        }
+        let result = body(self);
+        if let Some(fold) = self.scopes.return_target.reduction_fold_mut() {
+            fold.element = previous;
+        }
+        result
+    }
+
+    /// Push a [`BreakableContext`] for the duration of `body` and always pop it on exit —
+    /// including early `None` returns — returning `(result, popped_context)`.
+    pub(in crate::lower) fn with_breakable<T>(
+        &mut self,
+        perge_target: Option<MirBlockId>,
+        rumpe_target: MirBlockId,
+        hir_id: Option<super::HirId>,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> (T, Option<super::BreakableContext>) {
+        self.scopes
+            .push_breakable(perge_target, rumpe_target, hir_id);
+        let result = body(self);
+        let popped = self.scopes.pop_breakable();
+        (result, popped)
+    }
+
+    /// Collect host record-tensor element writebacks for `body` and always restore the enclosing
+    /// collection state on exit.
+    pub(super) fn with_element_writebacks<T>(
+        &mut self,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> (T, Vec<super::ElementWriteback>) {
+        let outer = self.scopes.writebacks.begin_collection();
+        let result = body(self);
+        let writebacks = self.scopes.writebacks.finish_collection(outer);
+        (result, writebacks)
+    }
+
+    /// Temporarily suspend record-tensor element writeback collection while lowering input
+    /// operands, always restoring the enclosing state on exit.
+    pub(super) fn without_element_writebacks<T>(&mut self, body: impl FnOnce(&mut Self) -> T) -> T {
+        let previous = self.scopes.writebacks.suspend();
+        let result = body(self);
+        self.scopes.writebacks.restore(previous);
+        result
+    }
+
+    /// Run `body` with additional lane-positive size parameters installed, always restoring the
+    /// previous set on exit.
+    pub(super) fn with_lane_positive_size_params<T>(
+        &mut self,
+        extra: impl IntoIterator<Item = DefId>,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let mut next = self.device.lane_positive_size_params.clone();
+        next.extend(extra);
+        let saved = std::mem::replace(&mut self.device.lane_positive_size_params, next);
+        let result = body(self);
+        drop(std::mem::replace(&mut self.device.lane_positive_size_params, saved));
         result
     }
 
     /// Drain construction blocks, giving unused/open blocks `Unreachable` rather than implicit
     /// fall-through, and clear the CFG frontier so no post-drain call can index drained blocks.
     pub(super) fn finish_blocks(&mut self) -> Vec<MirBlock> {
-        self.current = None;
-        self.last_terminated = None;
+        self.storage.frontier.reset();
         self.blocks
             .drain(..)
             .map(|block| MirBlock {
@@ -299,7 +385,7 @@ impl FunctionBuilder<'_> {
             clippy::cast_possible_truncation,
             reason = "MirLocalId is u32 by design; lowered local count is bounded by u32::MAX"
         )]
-        MirLocalId(self.locals.len() as u32)
+        MirLocalId(self.storage.locals.len() as u32)
     }
 
     /// Require an analyzed expression type and record a missing-type error rather than infer it.

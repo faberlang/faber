@@ -2,9 +2,8 @@
 //! post-statement delivery.
 
 use super::{
-    DeviceBlockContext, EligibilityScopeContext, FunctionBuilder, HirBlock, MirBlockId, MirIntrinsic, MirOperand,
-    MirPlace, MirRuntimeCall, MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind, MirType, Primitive,
-    Span,
+    FunctionBuilder, HirBlock, MirBlockId, MirIntrinsic, MirOperand, MirPlace, MirRuntimeCall, MirStatement,
+    MirStatementKind, MirTerminator, MirTerminatorKind, MirType, Primitive, Span,
 };
 
 impl FunctionBuilder<'_> {
@@ -24,8 +23,7 @@ impl FunctionBuilder<'_> {
             return false;
         }
         self.emit_eligibility_marker(radix_mir::MirEligibilityScopeOp::Enter, span);
-        self.eligibility_scopes
-            .push(EligibilityScopeContext { breakables_len: self.breakables.len(), capture_depth: self.capture_depth });
+        self.scopes.push_eligibility_scope();
         true
     }
 
@@ -35,7 +33,7 @@ impl FunctionBuilder<'_> {
     /// since the stack pop itself does not verify scope identity.
     pub(super) fn close_eligibility_scope(&mut self, opened: bool, span: Span) {
         if opened {
-            self.eligibility_scopes.pop();
+            self.scopes.pop_eligibility_scope();
             if self.current_is_open() {
                 self.emit_eligibility_marker(radix_mir::MirEligibilityScopeOp::Exit, span);
             }
@@ -67,12 +65,7 @@ impl FunctionBuilder<'_> {
     /// provide an open frontier and emit the control edge afterward. Lexical records
     /// remain intact, and a depth beyond all active scopes emits nothing.
     pub(in crate::lower) fn emit_eligibility_exits_to(&mut self, breakables_len: usize, span: Span) {
-        let count = self
-            .eligibility_scopes
-            .iter()
-            .rev()
-            .take_while(|scope| scope.breakables_len >= breakables_len)
-            .count();
+        let count = self.scopes.eligibility_exits_to(breakables_len);
         self.emit_eligibility_exits(count, span);
     }
 
@@ -82,24 +75,7 @@ impl FunctionBuilder<'_> {
     /// continuation. Unknown targets need no capture cleanup and return zero.
     /// Lexical contexts remain intact while sibling CFG arms are lowered.
     pub(super) fn eligibility_capture_exits(&self, target: MirBlockId) -> usize {
-        let depth = self
-            .handlers
-            .iter()
-            .find(|handler| handler.error_block == target)
-            .map(|handler| handler.depth)
-            .or_else(|| {
-                self.traps
-                    .iter()
-                    .find(|trap| trap.join_block == target)
-                    .map(|trap| trap.depth)
-            });
-        depth.map_or(0, |depth| {
-            self.eligibility_scopes
-                .iter()
-                .rev()
-                .take_while(|scope| scope.capture_depth >= depth)
-                .count()
-        })
+        self.scopes.eligibility_capture_exits(target)
     }
 
     /// Attach permission restoration to a terminator before it seals the current block.
@@ -121,7 +97,7 @@ impl FunctionBuilder<'_> {
     ) -> MirTerminatorKind {
         match &mut kind {
             MirTerminatorKind::Return(_) | MirTerminatorKind::ReturnError(_) => {
-                self.emit_eligibility_exits(self.eligibility_scopes.len(), span);
+                self.emit_eligibility_exits(self.scopes.eligibility_scopes.len(), span);
             }
             MirTerminatorKind::Goto(target) => {
                 self.emit_eligibility_exits(self.eligibility_capture_exits(*target), span);
@@ -174,7 +150,7 @@ impl FunctionBuilder<'_> {
     /// When fault delivery is enabled, enter a handled region and remember loop depth.
     /// `omnia` controls deferred delivery; `error_place` receives runtime faults.
     pub(super) fn open_device_block(&mut self, omnia: bool, handler: MirBlockId, error_place: MirPlace, span: Span) {
-        if !self.context.fault_delivery {
+        if !self.context.frozen.callables.fault_delivery {
             return;
         }
         self.emit_device_marker(
@@ -182,21 +158,20 @@ impl FunctionBuilder<'_> {
             vec![MirOperand::Place(error_place)],
             span,
         );
-        self.device_blocks
-            .push(DeviceBlockContext { breakables_len: self.breakables.len(), omnia });
+        self.scopes.push_device_block(omnia);
     }
 
     /// Pop one device-region context, emitting normal exit only on an open path.
     /// Terminated paths must already have emitted their own exit markers.
     pub(super) fn close_device_block(&mut self, span: Span) {
-        if self.device_blocks.pop().is_some() && self.current_is_open() {
+        if self.scopes.pop_device_block().is_some() && self.current_is_open() {
             self.emit_device_marker(radix_mir::MirDeviceBlockOp::Exit { error_edge: false }, Vec::new(), span);
         }
     }
 
     /// Mark an error-selected handler entry when fault delivery is enabled.
     pub(super) fn emit_device_handler_exit(&mut self, span: Span) {
-        if self.context.fault_delivery {
+        if self.context.frozen.callables.fault_delivery {
             self.emit_device_marker(radix_mir::MirDeviceBlockOp::Exit { error_edge: true }, Vec::new(), span);
         }
     }
@@ -205,12 +180,7 @@ impl FunctionBuilder<'_> {
     /// `breakables_len` is the target context depth; zero leaves every tracked region.
     /// The lexical stack is not popped, because sibling paths still need its contexts.
     pub(in crate::lower) fn emit_device_exits_to(&mut self, breakables_len: usize, span: Span) {
-        let leaving = self
-            .device_blocks
-            .iter()
-            .rev()
-            .take_while(|block| block.breakables_len >= breakables_len)
-            .count();
+        let leaving = self.scopes.device_exits_to(breakables_len);
         for _ in 0..leaving {
             self.emit_device_marker(radix_mir::MirDeviceBlockOp::Exit { error_edge: false }, Vec::new(), span);
         }
@@ -219,7 +189,7 @@ impl FunctionBuilder<'_> {
     /// Emit a nonsynchronizing delivery check on an open innermost `omnia` path.
     /// No enclosing deferred region or a sealed current block makes this a no-op.
     pub(in crate::lower) fn deliver_after_statement(&mut self, span: Span) {
-        if self.device_blocks.last().is_some_and(|block| block.omnia) && self.current_is_open() {
+        if self.scopes.in_omnia_device_block() && self.current_is_open() {
             self.emit_device_marker(radix_mir::MirDeviceBlockOp::Deliver { sync: false }, Vec::new(), span);
         }
     }

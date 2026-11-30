@@ -19,7 +19,7 @@ impl FunctionBuilder<'_> {
                         Type::Bits(_)
                     ) || matches!(
                         self.normalized_type(*ty),
-                        Type::Param(sym) if self.numeric_params.get(sym) == Some(&radix_syntax::NumericParamKind::Bits)
+                        Type::Param(sym) if self.signature.numeric_params.get(sym) == Some(&radix_syntax::NumericParamKind::Bits)
                     )
                 }) {
                     return Some(self.assign_temp(
@@ -37,15 +37,13 @@ impl FunctionBuilder<'_> {
                     return Some(MirOperand::Constant(MirConstant::Int(value)));
                 }
                 // An `inf` slot or `unsigned U` parameter holds the upper half of u64 exactly as `UInt`.
-                if self.literal_ty_is_unbounded(ty)
-                    || ty.is_some_and(|ty| {
-                        matches!(
-                            self.normalized_type(ty),
-                            Type::Param(sym)
-                                if self.numeric_params.get(sym) == Some(&radix_syntax::NumericParamKind::Unsigned)
-                        )
-                    })
-                {
+                if self.literal_ty_is_unbounded(ty) || ty.is_some_and(|ty| {
+                    matches!(
+                        self.normalized_type(ty),
+                        Type::Param(sym)
+                            if self.signature.numeric_params.get(sym) == Some(&radix_syntax::NumericParamKind::Unsigned)
+                    )
+                }) {
                     return Some(MirOperand::Constant(MirConstant::UInt(*value)));
                 }
                 // Upper-half u64 magnitude may not be sign-encoded into `Int(i64)`; semantic

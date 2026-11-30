@@ -30,7 +30,7 @@ fn carried_reduce_lowers_inline_fold_without_closure_and_releases_on_stop() {
     let local_res_def = DefId(703);
 
     let mut builder = FunctionBuilder::new(&types);
-    builder.context = FunctionBuilderContext { sermo_def: Some(resource_def), ..FunctionBuilderContext::empty() };
+    builder.context.frozen_mut().channels.sermo = Some(resource_def);
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
     builder.begin_resource_scope();
@@ -171,11 +171,11 @@ fn carried_reduce_lowers_inline_fold_without_closure_and_releases_on_stop() {
         .expect("carried reduce lowers");
     assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
     assert!(
-        builder.closure_environments.is_empty(),
+        builder.closures.environments.is_empty(),
         "carried reduce must not allocate a closure environment"
     );
     assert!(
-        builder.synthetic_functions.is_empty(),
+        builder.synthetics.functions.is_empty(),
         "carried reduce must not synthesize a closure function"
     );
 
@@ -184,8 +184,8 @@ fn carried_reduce_lowers_inline_fold_without_closure_and_releases_on_stop() {
     assert_eq!(result, MirOperand::Place(MirPlace::local(state_local)));
 
     // Enclosing resource scope stays intact after the carried reduce finishes.
-    assert_eq!(builder.resource_scopes.len(), 1);
-    assert_eq!(builder.resource_scopes[0].temps, vec![outer_temp]);
+    assert_eq!(builder.scopes.resource_scopes.len(), 1);
+    assert_eq!(builder.scopes.resource_scopes[0].temps, vec![outer_temp]);
 
     // At least one stop/next edge releases the body-local resource, and never releases `outer_temp`.
     let body_res_local = builder
@@ -244,7 +244,7 @@ fn carried_reduce_is_refused_by_name_in_device_lowering() {
     };
 
     let mut builder = FunctionBuilder::new(&types);
-    builder.device_role = Some(MirDeviceRole::Kernel);
+    builder.device.role = Some(MirDeviceRole::Kernel);
     builder.context.kernel_lowering = KernelLowering::Device;
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
@@ -333,7 +333,7 @@ fn carried_reduce_device_fold_builder_handles_range_and_stop() {
             span: Span::default(),
         };
         let mut builder = FunctionBuilder::new(&types);
-        builder.device_role = Some(MirDeviceRole::Kernel);
+        builder.device.role = Some(MirDeviceRole::Kernel);
         builder.context.kernel_lowering = KernelLowering::Device;
         let entry = builder.fresh_block(Span::default());
         builder.switch_to(entry);
@@ -357,7 +357,7 @@ fn carried_reduce_device_fold_builder_handles_range_and_stop() {
             if leg == 1 { 2 } else { 1 },
             "only next replaces the initial state"
         );
-        let exit = builder.current.expect("exit block");
+        let exit = builder.storage.frontier.current().expect("exit block");
         if leg == 2 {
             assert!(
                 builder

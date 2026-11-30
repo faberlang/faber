@@ -184,7 +184,7 @@ impl FunctionBuilder<'_> {
         let [arg] = args else {
             return None;
         };
-        if self.device_role.is_some() {
+        if self.device.role.is_some() {
             return None;
         }
         let place_ty = MirType::semantic(payload_ty);
@@ -239,7 +239,7 @@ impl FunctionBuilder<'_> {
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
             | Type::WitnessRangedInt { .. } => {
-                if self.device_role.is_some() {
+                if self.device.role.is_some() {
                     return self.lower_integer_potentia(receiver, receiver_ty, args, expr);
                 }
                 let ty = self.expr_ty(expr)?;
@@ -346,10 +346,12 @@ impl FunctionBuilder<'_> {
         let argument_ty = self.expr_ty(&arg.expr)?;
         let destination = self.push_temp(ty, expr.span);
         let accumulator = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id: accumulator, name: None, ty, mutable: true, span: expr.span });
         let base_local = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id: base_local, name: None, ty, mutable: true, span: expr.span });
         // Decimal division by raw Int(2) would divide by 2e-8, growing rather than halving counts.
         let (exponent_ty, exponent) = if decimal {
@@ -375,7 +377,7 @@ impl FunctionBuilder<'_> {
             (argument_ty, argument)
         };
         let exponent_local = self.next_local_id();
-        self.locals.push(MirLocalDecl {
+        self.storage.locals.push(MirLocalDecl {
             id: exponent_local,
             name: None,
             ty: exponent_ty,
@@ -580,7 +582,7 @@ impl FunctionBuilder<'_> {
     }
 
     /// Branch nonnegative exponents to `proceed`; negative counts return on the error channel when
-    /// `self.error_ty` is set, or panic otherwise.
+    /// `self.signature.error_ty` is set, or panic otherwise.
     pub(super) fn trap_negative_potentia_exponent(&mut self, exponent: &MirPlace, proceed: MirBlockId, span: Span) {
         let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
         let negative = self.binary_temp(
@@ -596,8 +598,8 @@ impl FunctionBuilder<'_> {
             span,
         );
         self.switch_to(trap);
-        let message = MirOperand::Constant(MirConstant::String(self.context.diagnostic_potentia_negative_exponent));
-        if self.error_ty.is_some() {
+        let message = MirOperand::Constant(MirConstant::String(self.context.diagnostics.potentia_negative_exponent));
+        if self.signature.error_ty.is_some() {
             self.terminate_current(MirTerminatorKind::ReturnError(message), span);
             return;
         }
@@ -613,9 +615,10 @@ impl FunctionBuilder<'_> {
     }
 
     /// Multiply `a * b` inside `emit_potentia_loop`, returning an overflow error on the error
-    /// channel when `self.error_ty` is set and `ty` is a bounded integer family.
+    /// channel when `self.signature.error_ty` is set and `ty` is a bounded integer family.
     fn checked_potentia_mul(&mut self, a: MirOperand, b: MirOperand, ty: MirType, span: Span) -> MirOperand {
         let int_family = self
+            .signature
             .error_ty
             .is_some()
             .then(|| IntFamily::from_type(self.normalized_type(ty.semantic_id())))
@@ -624,7 +627,7 @@ impl FunctionBuilder<'_> {
             return self.binary_temp(MirBinOp::Mul, a, b, ty, span);
         };
         let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bivalens));
-        let overflow_msg = MirOperand::Constant(MirConstant::String(self.context.diagnostic_numerus_overflow));
+        let overflow_msg = MirOperand::Constant(MirConstant::String(self.context.diagnostics.numerus_overflow));
         let ok_block = self.fresh_block(span);
         let err_block = self.fresh_block(span);
         let a_zero = self.binary_temp(
@@ -809,34 +812,44 @@ impl FunctionBuilder<'_> {
         span: Span,
     ) -> MirFunctionId {
         let key = super::SyntheticHelperKey::ScalarArith { op, receiver_ty, arg_ty, return_ty, error_ty };
-        if let Some(&id) = self.synthetic_helpers.get(&key) {
+        if let Some(&id) = self.synthetics.helpers.get(&key) {
             return id;
         }
         #[expect(
             clippy::cast_possible_truncation,
             reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
         )]
-        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
+        let id = MirFunctionId(self.signature.parent_function_id.0 + 1 + self.synthetics.functions.len() as u32);
         let mut nested = FunctionBuilder::for_function(
             self.types,
             Some(error_ty),
             Self::clone_context(&self.context),
             id,
-            self.device_role,
+            self.device.role,
             None,
         );
         let lhs_local = nested.next_local_id();
+        nested.storage.params.push(MirParam {
+            local: lhs_local,
+            name: None,
+            ty: receiver_ty,
+            mode: MirParamMode::Owned,
+            span,
+        });
         nested
-            .params
-            .push(MirParam { local: lhs_local, name: None, ty: receiver_ty, mode: MirParamMode::Owned, span });
-        nested
+            .storage
             .locals
             .push(MirLocalDecl { id: lhs_local, name: None, ty: receiver_ty, mutable: false, span });
         let rhs_local = nested.next_local_id();
+        nested.storage.params.push(MirParam {
+            local: rhs_local,
+            name: None,
+            ty: arg_ty,
+            mode: MirParamMode::Owned,
+            span,
+        });
         nested
-            .params
-            .push(MirParam { local: rhs_local, name: None, ty: arg_ty, mode: MirParamMode::Owned, span });
-        nested
+            .storage
             .locals
             .push(MirLocalDecl { id: rhs_local, name: None, ty: arg_ty, mutable: false, span });
         let lhs = MirOperand::Place(MirPlace::local(lhs_local));
@@ -854,15 +867,24 @@ impl FunctionBuilder<'_> {
             }
             ScalarArithOp::Pow => {
                 let acc_local = nested.next_local_id();
-                nested
-                    .locals
-                    .push(MirLocalDecl { id: acc_local, name: None, ty: return_ty, mutable: true, span });
+                nested.storage.locals.push(MirLocalDecl {
+                    id: acc_local,
+                    name: None,
+                    ty: return_ty,
+                    mutable: true,
+                    span,
+                });
                 let base_local = nested.next_local_id();
-                nested
-                    .locals
-                    .push(MirLocalDecl { id: base_local, name: None, ty: return_ty, mutable: true, span });
+                nested.storage.locals.push(MirLocalDecl {
+                    id: base_local,
+                    name: None,
+                    ty: return_ty,
+                    mutable: true,
+                    span,
+                });
                 let exp_local = nested.next_local_id();
                 nested
+                    .storage
                     .locals
                     .push(MirLocalDecl { id: exp_local, name: None, ty: arg_ty, mutable: true, span });
                 let acc_place = MirPlace::local(acc_local);
@@ -886,14 +908,14 @@ impl FunctionBuilder<'_> {
 
         let id = Self::finish_synthetic_function(
             &mut self.errors,
-            &mut self.synthetic_functions,
+            &mut self.synthetics.functions,
             id,
             nested,
             return_ty,
             error_ty,
             span,
         );
-        self.synthetic_helpers.insert(key, id);
+        self.synthetics.helpers.insert(key, id);
         id
     }
 
@@ -915,15 +937,15 @@ impl FunctionBuilder<'_> {
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. } => (
                 MirOperand::Constant(MirConstant::Float(0.0)),
-                self.context.diagnostic_numerus_division_failed,
+                self.context.diagnostics.numerus_division_failed,
             ),
             Type::ModularWord(_) => (
                 MirOperand::Constant(MirConstant::Int(0)),
-                self.context.diagnostic_modulus_division_failed,
+                self.context.diagnostics.modulus_division_failed,
             ),
             _ => (
                 MirOperand::Constant(MirConstant::Int(0)),
-                self.context.diagnostic_numerus_division_failed,
+                self.context.diagnostics.numerus_division_failed,
             ),
         };
         let div_zero = self.binary_temp(MirBinOp::Eq, rhs.clone(), zero_const, bool_ty, span);
@@ -968,7 +990,7 @@ impl FunctionBuilder<'_> {
             self.switch_to(min_neg_one_block);
             self.terminate_current(
                 MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::String(
-                    self.context.diagnostic_numerus_overflow,
+                    self.context.diagnostics.numerus_overflow,
                 ))),
                 span,
             );
@@ -1007,7 +1029,7 @@ impl FunctionBuilder<'_> {
         self.switch_to(err_neg);
         self.terminate_current(
             MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::String(
-                self.context.diagnostic_negative_shift_count,
+                self.context.diagnostics.negative_shift_count,
             ))),
             span,
         );
@@ -1087,7 +1109,7 @@ impl FunctionBuilder<'_> {
         self.switch_to(err_over);
         self.terminate_current(
             MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::String(
-                self.context.diagnostic_numerus_overflow,
+                self.context.diagnostics.numerus_overflow,
             ))),
             span,
         );

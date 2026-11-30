@@ -322,7 +322,7 @@ impl FunctionBuilder<'_> {
         });
         // Kernel bodies use the same narrow-power path in host/reference and device execution;
         // only ordinary host functions widen narrow transcendental powers to binary64.
-        let widened = self.device_role.is_none() && self.pow_uses_narrow_float(ty);
+        let widened = self.device.role.is_none() && self.pow_uses_narrow_float(ty);
         let calculation_ty = if widened {
             MirType::semantic(self.types.primitive(Primitive::Fractus))
         } else {
@@ -431,7 +431,8 @@ impl FunctionBuilder<'_> {
     /// A place, unlike a block-local value ID, can be read after a back edge.
     fn pow_local(&mut self, initial: MirOperand, frame: PowFrame) -> MirPlace {
         let id = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id, name: None, ty: frame.ty, mutable: true, span: frame.span });
         let place = MirPlace::local(id);
         self.assign(place.clone(), initial, frame.ty, frame.span);

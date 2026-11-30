@@ -13,14 +13,21 @@ impl FunctionBuilder<'_> {
     /// leave cached locals unassigned.
     pub(super) fn materialize_referenced_top_level_consts(&mut self, body: &HirBlock) {
         let mut collector = TopLevelConstCollector {
-            top_level_consts: &self.context.top_level_consts,
+            top_level_consts: &self.context.frozen.consts.top_level_consts,
             found: Vec::new(),
             seen: FxHashSet::default(),
         };
         collector.visit_block(body);
 
         for def_id in collector.found {
-            let Some(konst) = self.context.top_level_consts.get(&def_id).copied() else {
+            let Some(konst) = self
+                .context
+                .frozen
+                .consts
+                .top_level_consts
+                .get(&def_id)
+                .copied()
+            else {
                 continue;
             };
             self.lower_top_level_const_binding(def_id, konst, body.span);
@@ -58,7 +65,7 @@ impl FunctionBuilder<'_> {
             && let Some(init) = &local.init
             && let Some(view) = self.device_slice_view_from_init(init)
         {
-            self.device_slice_views.insert(local.def_id, view);
+            self.device.slice_views.insert(local.def_id, view);
             return Some(());
         }
 
@@ -72,23 +79,25 @@ impl FunctionBuilder<'_> {
             MirType::semantic(ty)
         };
         let id = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id, name: Some(local.name), ty: mir_ty, mutable: local.mutable, span });
 
-        if local.mutable && self.shared_bindings.contains(&local.def_id) {
+        if local.mutable && self.closures.shared_bindings.contains(&local.def_id) {
             return self.lower_shared_local(local, id, ty, mir_ty, span);
         }
 
         if !local.mutable
             && let Some(source) = local.init.as_ref().and_then(extent_source_path)
         {
-            let size_parameter = if self.size_params.contains_key(&source) {
+            let size_parameter = if self.signature.size_params.contains_key(&source) {
                 Some(source)
             } else {
-                self.size_parameter_aliases.get(&source).copied()
+                self.signature.size_parameter_aliases.get(&source).copied()
             };
             if let Some(size_parameter) = size_parameter {
-                self.size_parameter_aliases
+                self.signature
+                    .size_parameter_aliases
                     .insert(local.def_id, size_parameter);
             }
         }
@@ -125,7 +134,7 @@ impl FunctionBuilder<'_> {
                     span,
                 );
                 self.assign(MirPlace::local(id), value, mir_ty, span);
-            } else if self.context.shape_stores.contains_key(&init.id)
+            } else if self.context.shapes.stores.contains_key(&init.id)
                 && !matches!(init.kind, HirExpressionKind::Call(..) | HirExpressionKind::MethodCall(..))
             {
                 let value = self.lower_expr_value(init)?;
@@ -208,10 +217,13 @@ impl FunctionBuilder<'_> {
         let cell = MirPlace::local(id);
         let mut content = cell.clone();
         content.projections.push(MirProjection::SharedCell);
-        self.captured_bindings.insert(local.def_id, content);
-        self.captured_binding_metadata
+        self.closures
+            .captured_bindings
+            .insert(local.def_id, content);
+        self.closures
+            .captured_binding_metadata
             .insert(local.def_id, (local.name, mir_ty));
-        self.shared_cells.insert(local.def_id, cell);
+        self.closures.shared_cells.insert(local.def_id, cell);
         self.bindings
             .insert(local.def_id, LocalBinding { local: id, ty: mir_ty });
         Some(())
@@ -237,7 +249,8 @@ impl FunctionBuilder<'_> {
 
         let mir_ty = MirType::semantic(ty);
         let id = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id, name: Some(konst.name), ty: mir_ty, mutable: false, span });
         if let HirExpressionKind::ConversioAssign { source, recovery, .. } = &konst.value.kind {
             // Typed `↤` initializer: the destination is the const binding just declared, so convert
@@ -269,7 +282,7 @@ impl FunctionBuilder<'_> {
         if let Some(binding) = self.bindings.get(&item_def_id).copied() {
             return Some(binding);
         }
-        if !self.materializing_consts.insert(item_def_id) {
+        if !self.aux.materializing_consts.insert(item_def_id) {
             self.errors
                 // language: a top-level const cannot depend on itself
                 .push(MirError::impossible(span, "recursive top-level const before MIR lowering"));
@@ -279,16 +292,17 @@ impl FunctionBuilder<'_> {
         let Some(ty) = konst.ty else {
             self.errors
                 .push(MirError::missing_type(span, "top-level const declaration"));
-            self.materializing_consts.remove(&item_def_id);
+            self.aux.materializing_consts.remove(&item_def_id);
             return None;
         };
 
         let mir_ty = MirType::semantic(ty);
         let id = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id, name: Some(konst.name), ty: mir_ty, mutable: false, span });
         let lowered = self.lower_expr_to_destination(&konst.value, MirPlace::local(id), mir_ty);
-        self.materializing_consts.remove(&item_def_id);
+        self.aux.materializing_consts.remove(&item_def_id);
         lowered?;
         let binding = LocalBinding { local: id, ty: mir_ty };
         self.bindings.insert(item_def_id, binding);

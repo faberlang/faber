@@ -32,17 +32,21 @@ impl FunctionBuilder<'_> {
             HirParamMode::In => (MirParamMode::MutRef, true),
             HirParamMode::Ex => (MirParamMode::Move, false),
         };
-        self.params
+        self.storage
+            .params
             .push(MirParam { local, name: Some(name), ty: mir_ty, mode: mir_mode, span });
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id: local, name: Some(name), ty: mir_ty, mutable, span });
         if copy_param {
             // `copy`: the callee receives a fresh owned duplicate at entry; the caller's value is
             // never shared with the body.
             let duplicate = self.next_local_id();
-            self.locals
+            self.storage
+                .locals
                 .push(MirLocalDecl { id: duplicate, name: Some(name), ty: mir_ty, mutable: true, span });
-            self.copy_param_entries
+            self.storage
+                .copy_param_entries
                 .push((local, duplicate, mir_ty, span));
             self.bindings
                 .insert(def_id, LocalBinding { local: duplicate, ty: mir_ty });
@@ -54,7 +58,7 @@ impl FunctionBuilder<'_> {
 
     /// Emit the entry deep copy for every `copy` parameter.
     pub(super) fn emit_copy_param_entries(&mut self) {
-        for (param, duplicate, ty, span) in std::mem::take(&mut self.copy_param_entries) {
+        for (param, duplicate, ty, span) in std::mem::take(&mut self.storage.copy_param_entries) {
             self.runtime_call_to_place(
                 Some(MirPlace::local(duplicate)),
                 MirIntrinsic::Duplicate,
@@ -70,9 +74,11 @@ impl FunctionBuilder<'_> {
     pub(super) fn add_unbound_lane_param(&mut self, ty: TypeId, span: Span) {
         let local = self.next_local_id();
         let mir_ty = MirType::semantic(ty);
-        self.params
+        self.storage
+            .params
             .push(MirParam { local, name: None, ty: mir_ty, mode: MirParamMode::Lane, span });
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id: local, name: None, ty: mir_ty, mutable: false, span });
     }
 
@@ -82,7 +88,8 @@ impl FunctionBuilder<'_> {
     /// builder's arena; a repeated definition replaces the map entry, not the earlier declaration.
     pub fn add_test_binding(&mut self, def_id: DefId, ty: MirType, mutable: bool) -> MirLocalId {
         let local = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id: local, name: None, ty, mutable, span: Span::default() });
         self.bindings.insert(def_id, LocalBinding { local, ty });
         local

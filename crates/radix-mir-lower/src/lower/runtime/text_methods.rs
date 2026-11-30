@@ -25,7 +25,7 @@ impl FunctionBuilder<'_> {
             },
             _ => None,
         }?;
-        let op = if Some(receiver_def) == self.context.sermo_def {
+        let op = if Some(receiver_def) == self.context.frozen.channels.sermo {
             match method_name {
                 "meus" => radix_mir::MirSermoOp::ViewMeus,
                 "tuus" => radix_mir::MirSermoOp::ViewTuus,
@@ -35,17 +35,17 @@ impl FunctionBuilder<'_> {
                 }
                 _ => return None,
             }
-        } else if Some(receiver_def) == self.context.meus_def {
+        } else if Some(receiver_def) == self.context.frozen.channels.meus {
             match method_name {
                 "sink" => radix_mir::MirSermoOp::Send,
                 "flush" => radix_mir::MirSermoOp::Flush,
                 "fini" => radix_mir::MirSermoOp::Finish,
                 _ => return None,
             }
-        } else if Some(receiver_def) == self.context.tuus_def {
+        } else if Some(receiver_def) == self.context.frozen.channels.tuus {
             match method_name {
-                "accipe" => radix_mir::MirSermoOp::Receive { frame: self.context.scrinium_def? },
-                "cursor" => radix_mir::MirSermoOp::Cursor { frame: self.context.scrinium_def? },
+                "accipe" => radix_mir::MirSermoOp::Receive { frame: self.context.frozen.channels.scrinium? },
+                "cursor" => radix_mir::MirSermoOp::Cursor { frame: self.context.frozen.channels.scrinium? },
                 "fini" => radix_mir::MirSermoOp::Finish,
                 _ => return None,
             }
@@ -81,7 +81,9 @@ impl FunctionBuilder<'_> {
 
         if self
             .context
-            .meus_def
+            .frozen
+            .channels
+            .meus
             .is_some_and(|meus| self.method_receiver_struct_def(sink_ty) == Some(meus))
         {
             let view = self.lower_expr_value(sink)?;
@@ -168,6 +170,8 @@ impl FunctionBuilder<'_> {
             .or_else(|| self.bound_method_target(sink, method))
             .and_then(|def_id| {
                 self.context
+                    .frozen
+                    .callables
                     .function_errors
                     .get(&def_id)
                     .map(|err_ty| (def_id, *err_ty))
@@ -201,17 +205,16 @@ impl FunctionBuilder<'_> {
         let fail_block = self.fresh_block(span);
         let join = self.fresh_block(span);
         let resource_depth = self.resource_scope_depth();
-        self.capture_depth += 1;
-        self.traps.push(TrapContext {
-            destination: MirPlace::temp(error_temp),
-            join_block: fail_block,
-            error_paths: false,
-            depth: self.capture_depth,
-            carrier: TrapCarrier::RawError,
+        let trap = self.scopes.next_trap_context(
+            MirPlace::temp(error_temp),
+            fail_block,
+            TrapCarrier::RawError,
             resource_depth,
+        );
+        let (_, trap) = self.with_trap(trap, |builder| {
+            builder.lower_failable_call(callee, args, ty, err_ty, None, span);
         });
-        self.lower_failable_call(callee, args, ty, err_ty, None, span);
-        let error_paths = self.traps.pop().is_some_and(|trap| {
+        let error_paths = trap.is_some_and(|trap| {
             self.drop_inner_resource_scopes(trap.resource_depth);
             trap.error_paths
         });

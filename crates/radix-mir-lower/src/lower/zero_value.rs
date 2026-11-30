@@ -42,6 +42,8 @@ impl FunctionBuilder<'_> {
     pub(super) fn type_zero_enum_operand(&mut self, def_id: DefId, mir_ty: MirType, span: Span) -> Option<MirOperand> {
         let variants = self
             .context
+            .frozen
+            .enums
             .enum_variants
             .get(&def_id)
             .cloned()
@@ -64,6 +66,8 @@ impl FunctionBuilder<'_> {
         for name in field_names {
             let Some(field_ty) = self
                 .context
+                .frozen
+                .enums
                 .variant_field_tys
                 .get(&first)
                 .and_then(|tys| tys.get(&name))

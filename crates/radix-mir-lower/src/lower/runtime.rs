@@ -300,12 +300,12 @@ impl FunctionBuilder<'_> {
         conversion: Option<DefId>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let mark = self.asserted_receivers.len();
+        let mark = self.aux.asserted_receivers.len();
         let result = self.lower_method_call_on_receiver(receiver, method, generic_args, args, conversion, expr);
         if self.method_writes_receiver(receiver, method, args.len()) {
             self.store_back_asserted_receivers(mark, expr.span);
         } else {
-            self.asserted_receivers.truncate(mark);
+            self.aux.asserted_receivers.truncate(mark);
         }
         result
     }
@@ -364,7 +364,8 @@ impl FunctionBuilder<'_> {
         let ty = self.expr_ty(receiver)?;
         let value = self.lower_expr_value(receiver)?;
         let local = self.next_local_id();
-        self.locals
+        self.storage
+            .locals
             .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span: receiver.span });
         self.assign(MirPlace::local(local), value, ty, receiver.span);
         let def = DefId(0x3FFF_0000 + local.0);
@@ -410,6 +411,8 @@ impl FunctionBuilder<'_> {
         let imported_method_target = receiver.ty.and_then(|receiver_ty| {
             let def_id = self.method_receiver_struct_def(receiver_ty)?;
             self.context
+                .frozen
+                .imports
                 .imported_method_providers
                 .get(&(def_id, method))
                 .cloned()
@@ -432,7 +435,13 @@ impl FunctionBuilder<'_> {
         }
 
         if let HirExpressionKind::Path(def_id) = receiver.kind
-            && let Some(import) = self.context.provider_imports.get(&def_id).cloned()
+            && let Some(import) = self
+                .context
+                .frozen
+                .imports
+                .provider_imports
+                .get(&def_id)
+                .cloned()
         {
             // A resolved source-module export is a definition call, not a host provider ABI call.
             if let Some(verb_def) = import
@@ -462,6 +471,7 @@ impl FunctionBuilder<'_> {
             && let Some(def_id) = self.method_receiver_struct_def(receiver_ty)
             && let Some(field_ty) = self
                 .context
+                .body_tables
                 .struct_field_types
                 .get(&def_id)
                 .and_then(|fields| fields.get(&method))
@@ -800,7 +810,7 @@ impl FunctionBuilder<'_> {
             };
             return self.lower_checked_tensor_access(op, lowered_args, &[receiver_ty, index_ty], expr_ty, expr.span);
         }
-        if op == MirCollectionOp::Index && method_name == "apud" && args.len() == 1 && self.device_role.is_none() {
+        if op == MirCollectionOp::Index && method_name == "apud" && args.len() == 1 && self.device.role.is_none() {
             let (Some(index_ty), Some(receiver_ty)) =
                 (self.expr_ty(&args[0].expr), self.checked_tensor_receiver_ty(receiver))
             else {
@@ -822,7 +832,7 @@ impl FunctionBuilder<'_> {
         if op == MirCollectionOp::Slice
             && method_name == "sectio"
             && args.len() == 2
-            && self.device_role.is_none()
+            && self.device.role.is_none()
             && (self.is_lista_receiver(receiver) || self.is_byte_list_receiver(receiver))
             && let (Some(start_ty), Some(end_ty), Some(receiver_ty)) = (
                 self.expr_ty(&args[0].expr),
@@ -851,7 +861,7 @@ impl FunctionBuilder<'_> {
                 | (MirCollectionOp::TakeLast, "ultima")
                 | (MirCollectionOp::DropFirst, "omissa")
         ) && args.len() == 1
-            && self.device_role.is_none()
+            && self.device.role.is_none()
             && (self.is_lista_receiver(receiver) || self.is_byte_list_receiver(receiver))
             && let (Some(count_ty), Some(receiver_ty)) =
                 (self.expr_ty(&args[0].expr), self.checked_tensor_receiver_ty(receiver))
@@ -915,14 +925,14 @@ impl FunctionBuilder<'_> {
         };
         if let Some(hint_index) = rounding_hint_index
             && !method_name.starts_with("__faber_glyph_round:")
-            && self.device_role.is_none()
+            && self.device.role.is_none()
             && let Some(receiver_ty) = self.expr_ty(receiver)
             && matches!(
                 self.normalized_type(receiver_ty.semantic_id()),
                 Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _)
             )
         {
-            let hint_sym = self.context.diagnostic_rounding_hints[hint_index];
+            let hint_sym = self.context.diagnostics.rounding_hints[hint_index];
             let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
             let (helper, _) = self.push_conversio_helper(
                 &[receiver_ty],
@@ -995,7 +1005,13 @@ impl FunctionBuilder<'_> {
             && let Some(object_ty) = object.ty
             && let Type::Option(inner) = *self.types.get(self.method_receiver_payload_id(object_ty))
             && let Some(def) = self.method_receiver_struct_def(inner)
-            && let Some(target) = self.context.method_targets.get(&(def, *method)).copied()
+            && let Some(target) = self
+                .context
+                .frozen
+                .dispatch
+                .method_targets
+                .get(&(def, *method))
+                .copied()
         {
             let base = self.lower_expr_value(object)?;
             let ty = self.expr_ty(expr)?;
@@ -1030,7 +1046,7 @@ impl FunctionBuilder<'_> {
 
         let value_callee = match &callee.kind {
             HirExpressionKind::Path(def_id)
-                if self.bindings.contains_key(def_id) || self.captured_bindings.contains_key(def_id) =>
+                if self.bindings.contains_key(def_id) || self.closures.captured_bindings.contains_key(def_id) =>
             {
                 Some(self.lower_path(*def_id, callee)?)
             }
@@ -1071,7 +1087,14 @@ impl FunctionBuilder<'_> {
             return None;
         };
 
-        if let Some(builtin) = self.context.gpu_builtins.get(def_id).copied() {
+        if let Some(builtin) = self
+            .context
+            .frozen
+            .imports
+            .gpu_builtins
+            .get(def_id)
+            .copied()
+        {
             if !args.is_empty() {
                 self.errors
                     .push(MirError::unsupported(expr.span, "GPU builtin call with arguments"));
@@ -1086,6 +1109,8 @@ impl FunctionBuilder<'_> {
         let ty = self.expr_ty(expr)?;
         let callee_async = self
             .context
+            .frozen
+            .callables
             .function_async
             .get(def_id)
             .copied()
@@ -1093,7 +1118,14 @@ impl FunctionBuilder<'_> {
             || self.callable_is_async(callee);
         let ty = if callee_async { self.async_payload_ty(ty) } else { ty };
 
-        if let Some(import) = self.context.provider_imports.get(def_id).cloned() {
+        if let Some(import) = self
+            .context
+            .frozen
+            .imports
+            .provider_imports
+            .get(def_id)
+            .cloned()
+        {
             self.emit_call_shape_check(expr.id, &mut lowered_args, 0, expr.span)?;
             return Some(self.runtime_call_value(
                 MirIntrinsic::Provider(MirProvider { kind: import.kind, module: import.module, name: import.item }),
@@ -1103,7 +1135,13 @@ impl FunctionBuilder<'_> {
             ));
         }
 
-        if self.context.variant_parents.contains_key(def_id) {
+        if self
+            .context
+            .frozen
+            .enums
+            .variant_parents
+            .contains_key(def_id)
+        {
             self.emit_call_shape_check(expr.id, &mut lowered_args, 0, expr.span)?;
             let fields = self.variant_payload(*def_id, lowered_args, expr.span);
             let ty = self.variant_value_ty(expr)?;
@@ -1116,6 +1154,8 @@ impl FunctionBuilder<'_> {
         // behavior from the callee signature instead of emitting a mismatched ordinary call.
         if !self
             .context
+            .frozen
+            .callables
             .function_generator
             .get(def_id)
             .copied()
@@ -1133,9 +1173,16 @@ impl FunctionBuilder<'_> {
         }
 
         // Linked signatures can likewise be the only remaining source of an error channel.
-        if !self.context.function_errors.contains_key(def_id)
+        if !self
+            .context
+            .frozen
+            .callables
+            .function_errors
+            .contains_key(def_id)
             && !self
                 .context
+                .frozen
+                .callables
                 .function_generator
                 .get(def_id)
                 .copied()
@@ -1272,7 +1319,7 @@ impl FunctionBuilder<'_> {
         arg_count: usize,
     ) -> Option<&'static radix_intrinsics::MethodIntrinsic> {
         if let Type::Param(sym) = payload
-            && let Some(&kind) = self.numeric_params.get(sym)
+            && let Some(&kind) = self.signature.numeric_params.get(sym)
         {
             let proxy = match kind {
                 radix_syntax::NumericParamKind::Float => Type::Primitive(Primitive::Fractus),

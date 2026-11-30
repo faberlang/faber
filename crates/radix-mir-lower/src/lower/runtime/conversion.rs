@@ -129,7 +129,7 @@ impl FunctionBuilder<'_> {
             None
         };
         let struct_defaults = self.valor_genus_struct_defaults(source_type_id, target, expr.span)?;
-        let conversion_block = self.current;
+        let conversion_block = self.storage.frontier.current();
         let lowered_recovery = match recovery {
             Some(recovery) => Some(self.lower_conversio_recovery(recovery, expr.span)?),
             None => None,
@@ -156,8 +156,9 @@ impl FunctionBuilder<'_> {
         // Implicit stores trap; only authored conversions take this recoverable handler route.
         if lowered_recovery.is_none()
             && implicit.is_none()
-            && let Some(handler) = self.handlers.last().cloned().filter(|handler| {
-                self.traps
+            && let Some(handler) = self.scopes.handlers.last().cloned().filter(|handler| {
+                self.scopes
+                    .traps
                     .last()
                     .is_none_or(|trap| handler.depth > trap.depth)
             })
@@ -178,7 +179,7 @@ impl FunctionBuilder<'_> {
         // active capture owns the failure and a direct declared-channel conversion row exists.
         if lowered_recovery.is_none()
             && implicit.is_none()
-            && self.traps.is_empty()
+            && self.scopes.traps.is_empty()
             && let Some(row) = self.sermo_failure_row(source_type_id)
         {
             let param_tys: Vec<MirType> = std::iter::once(conversion_source_ty)
@@ -209,19 +210,16 @@ impl FunctionBuilder<'_> {
             && self.active_witness_call_frame().is_some()
             && self.witness_store_target_needs_call_witness(target)
         {
-            let frame = self.active_witness_call_frame()?;
-            let ordinal = self.witness_call_frames[frame].current;
-            self.witness_call_frames[frame]
-                .pending
-                .push(PendingWitnessArg {
-                    ordinal,
-                    value: source.clone(),
-                    target,
-                    source_ty: conversion_source_ty,
-                    params: params.to_vec(),
-                    site: store.clone(),
-                    span: expr.span,
-                });
+            let ordinal = self.scopes.witness_calls.active_argument_ordinal()?;
+            self.scopes.witness_calls.push_pending(PendingWitnessArg {
+                ordinal,
+                value: source.clone(),
+                target,
+                source_ty: conversion_source_ty,
+                params: params.to_vec(),
+                site: store.clone(),
+                span: expr.span,
+            });
             return Some(source);
         }
         let witness_bounds = if implicit.is_some() {
@@ -360,13 +358,10 @@ impl FunctionBuilder<'_> {
         callee_parameter_offset: u32,
         span: Span,
     ) -> Option<()> {
-        let Some(frame) = self.witness_call_frames.last() else {
+        let Some(pending) = self.scopes.witness_calls.peek_completed_top() else {
             return Some(());
         };
-        if frame.in_progress {
-            return Some(());
-        }
-        let pending = frame.pending.clone();
+        let pending = pending.to_vec();
         if !pending.is_empty() {
             // Bounds read the arguments as evaluated, before any pending slot is overwritten.
             let original = arguments.to_vec();
@@ -411,7 +406,7 @@ impl FunctionBuilder<'_> {
                 *slot = converted;
             }
         }
-        self.witness_call_frames.pop();
+        self.scopes.witness_calls.pop_completed_top();
         Some(())
     }
 
@@ -439,6 +434,7 @@ impl FunctionBuilder<'_> {
         };
         let Some(param) = self
             .context
+            .body_tables
             .function_params
             .get(&callee)
             .and_then(|params| params.get(usize::try_from(index).unwrap_or(usize::MAX)))
@@ -585,6 +581,7 @@ impl FunctionBuilder<'_> {
             u32::try_from(ordinal).map_err(|_| "runtime witness generic ordinal is not addressable".to_owned())?;
         if let Some(binding) = self
             .context
+            .shapes
             .call_size_bindings
             .get(&site_call)
             .and_then(|bindings| bindings.iter().find(|binding| binding.parameter == ordinal))
@@ -759,7 +756,8 @@ impl FunctionBuilder<'_> {
             && place.projections.is_empty()
             && let MirPlaceBase::Local(local) = place.base
             && self
-                .lane_region
+                .device
+                .lane
                 .and_then(|region| region.coordinate_locals)
                 .is_some_and(|(start, end)| local.0 >= start.0 && local.0 < end.0)
         {
@@ -848,7 +846,7 @@ impl FunctionBuilder<'_> {
         if !recovery_contains_call(recovery) {
             return Some((self.lower_expr_value(recovery)?, None));
         }
-        let Some(main_block) = self.current else {
+        let Some(main_block) = self.storage.frontier.current() else {
             self.errors
                 .push(MirError::unsupported(span, "conversio recovery after a sealed MIR block"));
             return None;
@@ -856,7 +854,7 @@ impl FunctionBuilder<'_> {
         let recovery_entry = self.fresh_block(span);
         self.switch_to(recovery_entry);
         let operand = self.lower_expr_value(recovery)?;
-        let Some(tail_block) = self.current else {
+        let Some(tail_block) = self.storage.frontier.current() else {
             self.errors
                 .push(MirError::unsupported(span, "conversio recovery after a sealed MIR block"));
             return None;
@@ -917,7 +915,7 @@ impl FunctionBuilder<'_> {
         // operands whose MIR types are `Primitive::Numerus` / `u64`.
         if let HirExpressionKind::Literal(HirLiteral::Int(value)) = &source.kind
             && let Type::Param(sym) = self.normalized_type(source_type_id)
-            && let Some(&kind) = self.numeric_params.get(sym)
+            && let Some(&kind) = self.signature.numeric_params.get(sym)
             && matches!(
                 kind,
                 radix_syntax::NumericParamKind::Signed | radix_syntax::NumericParamKind::Unsigned
@@ -1046,14 +1044,21 @@ impl FunctionBuilder<'_> {
         // Optional absence already decodes to nil; it is not a declared default. Synthesizing an
         // untyped nil here would also lose the field type when defaults become helper arguments.
         let mut fields = Vec::new();
-        if let Some(field_defs) = self.context.structs.get(&def_id).cloned() {
+        if let Some(field_defs) = self.context.body_tables.structs.get(&def_id).cloned() {
             for field in field_defs {
                 if let Some(init) = &field.init {
                     let value = self.lower_expr_value(init)?;
                     fields.push(MirNamedOperand { name: field.name, value });
                 }
             }
-        } else if let Some(imported) = self.context.imported_struct_defaults.get(&def_id).cloned() {
+        } else if let Some(imported) = self
+            .context
+            .frozen
+            .consts
+            .imported_struct_defaults
+            .get(&def_id)
+            .cloned()
+        {
             for (name, init) in imported {
                 let value = self.lower_expr_value(&init)?;
                 fields.push(MirNamedOperand { name, value });
@@ -1064,16 +1069,21 @@ impl FunctionBuilder<'_> {
         }
         let field_types = self
             .context
+            .body_tables
             .structs
             .get(&def_id)
             .map(|fields| fields.iter().map(|field| field.ty).collect::<Vec<_>>())
             .or_else(|| {
-                self.context.struct_field_types.get(&def_id).map(|fields| {
-                    fields
-                        .values()
-                        .map(|ty| ty.semantic_id())
-                        .collect::<Vec<_>>()
-                })
+                self.context
+                    .body_tables
+                    .struct_field_types
+                    .get(&def_id)
+                    .map(|fields| {
+                        fields
+                            .values()
+                            .map(|ty| ty.semantic_id())
+                            .collect::<Vec<_>>()
+                    })
             })
             .unwrap_or_default();
         for field_ty in field_types {
@@ -1096,6 +1106,7 @@ impl FunctionBuilder<'_> {
             },
             TrapCarrier::RawError => match trap.destination.base {
                 MirPlaceBase::Local(local) => self
+                    .storage
                     .locals
                     .iter()
                     .find(|decl| decl.id == local)
@@ -1198,6 +1209,7 @@ impl FunctionBuilder<'_> {
             for field in &defaults.fields {
                 let Some(ty) = self
                     .context
+                    .body_tables
                     .struct_field_types
                     .get(&defaults.def_id)
                     .and_then(|fields| fields.get(&field.name))
@@ -1229,29 +1241,31 @@ impl FunctionBuilder<'_> {
             return_ty,
             error_ty,
         };
-        if let Some(&id) = self.synthetic_helpers.get(&key) {
+        if let Some(&id) = self.synthetics.helpers.get(&key) {
             return Some((id, default_args));
         }
         #[expect(
             clippy::cast_possible_truncation,
             reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
         )]
-        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
+        let id = MirFunctionId(self.signature.parent_function_id.0 + 1 + self.synthetics.functions.len() as u32);
         let mut nested = FunctionBuilder::for_function(
             self.types,
             Some(error_ty),
             Self::clone_context(&self.context),
             id,
-            self.device_role,
+            self.device.role,
             None,
         );
         let mut nested_args = Vec::with_capacity(helper_param_tys.len());
         for ty in &helper_param_tys {
             let param = nested.next_local_id();
             nested
+                .storage
                 .params
                 .push(MirParam { local: param, name: None, ty: *ty, mode: MirParamMode::Owned, span });
             nested
+                .storage
                 .locals
                 .push(MirLocalDecl { id: param, name: None, ty: *ty, mutable: false, span });
             nested_args.push(MirOperand::Place(MirPlace::local(param)));
@@ -1300,12 +1314,12 @@ impl FunctionBuilder<'_> {
         nested.terminate_current(MirTerminatorKind::Return(Some(MirOperand::Temp(destination))), span);
         let blocks = nested.finish_blocks();
         self.errors.extend(nested.errors);
-        self.synthetic_functions.push(MirFunction {
+        self.synthetics.functions.push(MirFunction {
             id,
             source: None,
             name: None,
-            params: nested.params,
-            locals: nested.locals,
+            params: nested.storage.params,
+            locals: nested.storage.locals,
             temps: nested.temps,
             blocks,
             return_ty,
@@ -1315,7 +1329,7 @@ impl FunctionBuilder<'_> {
             shader_stage: None,
             span,
         });
-        self.synthetic_helpers.insert(key, id);
+        self.synthetics.helpers.insert(key, id);
         Some((id, default_args))
     }
 
@@ -1398,10 +1412,11 @@ impl FunctionBuilder<'_> {
     /// Declaration field order for a genus, falling back to the field/type map
     /// for imported genera whose ordered declaration list is not local.
     fn conversio_struct_field_names(&self, def_id: DefId) -> Vec<Symbol> {
-        if let Some(fields) = self.context.structs.get(&def_id) {
+        if let Some(fields) = self.context.body_tables.structs.get(&def_id) {
             return fields.iter().map(|field| field.name).collect();
         }
         self.context
+            .body_tables
             .struct_field_types
             .get(&def_id)
             .map(|fields| fields.keys().copied().collect())
