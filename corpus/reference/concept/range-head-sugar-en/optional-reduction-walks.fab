@@ -27,6 +27,11 @@ main {
     print reduce via first inclusive 3 let k {
         return k ≻ 1
     }
+    print reduce via first inclusive 3 let k {
+        return false
+    }
+    print reduce via first exclusive 0
+    print reduce via first inclusive 0
     print reduce via first exclusive -1 let k {
         return k ≻ 0
     }
@@ -51,6 +56,9 @@ none
 2
 3
 2
+none
+none
+0
 none
 1
 none

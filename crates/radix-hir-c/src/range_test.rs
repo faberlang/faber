@@ -1037,6 +1037,21 @@ fn range_head_sugar_reference_case_prints_its_declared_stdout_on_c() {
     );
 }
 
+#[test]
+fn optional_reduction_walks_reference_case_prints_its_declared_stdout_on_c() {
+    let (source, oracle) = reference_case_and_oracle(
+        "../../corpus/reference/concept/range-head-sugar-en/optional-reduction-walks.fab",
+        "en",
+    );
+    assert_eq!(
+        crate::test_support::run_c_code(&crate::test_support::program(
+            "optional-reduction-walks.fab",
+            &source
+        )),
+        oracle
+    );
+}
+
 /// The Latin sibling exercises the ruled `ante` / `usque` spellings (with `per`
 /// steps, `cum` lockstep and explicit `ab` walks) through the same pipeline.
 #[test]
