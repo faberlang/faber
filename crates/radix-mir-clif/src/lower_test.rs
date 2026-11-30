@@ -5990,6 +5990,7 @@ fn tensor_unary_activations_lower_through_tensor_map_and_refuse_mismatched_math(
         MirUnOp::Relu,
         MirUnOp::Exp,
         MirUnOp::Log,
+        MirUnOp::Sqrt,
     ] {
         let bytes = lower_device_statement(&types, locals(), statement(op));
         assert!(
@@ -5998,11 +5999,41 @@ fn tensor_unary_activations_lower_through_tensor_map_and_refuse_mismatched_math(
         );
     }
 
-    for op in [MirUnOp::Sqrt] {
+    for op in [MirUnOp::F16Round] {
         let error = try_lower_device_statement(&types, locals(), statement(op))
             .expect_err("tensor unary with mismatched or absent map semantics must decline");
         assert_eq!(error.slug, Some("clif_unary_operation_on_not_yet"));
     }
+}
+
+#[test]
+fn tensor_unary_sqrt_refuses_integer_elements() {
+    let mut types = TypeTable::new();
+    let extent = types.intern_index(IndexExpr::Literal(2));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
+    let integer = types.primitive(Primitive::Numerus);
+    let float = types.primitive(Primitive::Fractus);
+    let input = MirType::semantic(types.intern(Type::Tensor(integer, shape)));
+    let output = MirType::semantic(types.intern(Type::Tensor(float, shape)));
+    let statement = MirStatement {
+        kind: MirStatementKind::Assign {
+            place: MirPlace::local(MirLocalId(1)),
+            value: MirValue {
+                id: MirValueId(0),
+                kind: MirValueKind::Unary {
+                    op: MirUnOp::Sqrt,
+                    operand: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                },
+                ty: output,
+                span: sample_span(),
+            },
+        },
+        span: sample_span(),
+    };
+    let error =
+        try_lower_device_statement(&types, vec![local(0, input), local(1, output)], statement)
+            .expect_err("integer tensor sqrt must not use the input kind for a float result");
+    assert_eq!(error.slug, Some("clif_tensor_unary_element_kind_not_yet"));
 }
 
 /// Reverse-AD VJPs bind their scalar float constants at the tensor element type, so

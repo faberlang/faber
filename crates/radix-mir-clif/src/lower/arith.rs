@@ -28,8 +28,8 @@ fn tensor_unary_map_code(op: MirUnOp) -> Option<i64> {
         MirUnOp::Relu => Some(100),
         MirUnOp::Gelu => Some(101),
         MirUnOp::Tanh => Some(14),
-        // WHY: map code 1 returns NaN for negative inputs rather than trapping like MIR Sqrt.
-        // Sqrt does not share the tensor map path.
+        // Map code 1 is unchecked TensorMath; MIR Sqrt uses the checked row.
+        MirUnOp::Sqrt => Some(106),
         _ => None,
     }
 }
@@ -777,6 +777,17 @@ impl FunctionLower<'_, '_> {
                         "tensor unary element kind"
                     )
                 })?;
+            if op == MirUnOp::Sqrt
+                && !matches!(
+                    kind,
+                    abi::device::DENSE_KIND_F32 | abi::device::DENSE_KIND_F64
+                )
+            {
+                return Err(crate::lower::decline_not_yet!(
+                    "tensor_unary_element_kind",
+                    "tensor unary element kind"
+                ));
+            }
             let operation = self.builder.ins().iconst(types::I64, operation);
             let kind = self.builder.ins().iconst(types::I64, kind);
             let result = self

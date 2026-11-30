@@ -2987,7 +2987,8 @@ pub mod device {
     /// 104 converts numeric cells elementwise to a trapping fixed-width integer
     /// kind (using the store kind codes so narrow signed widths check their range),
     /// and 105 is the checked tensor Log MIR unary operation (the scalar log
-    /// domain and non-finite guards, unrounded).
+    /// domain and non-finite guards, unrounded). 106 is checked MIR Sqrt
+    /// (nonnegative cells only, unrounded).
     pub const TENSOR_MAP: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_map",
         params: &[I64, I64, I64],

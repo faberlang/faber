@@ -324,6 +324,8 @@ pub(super) unsafe extern "C" fn tensor_map(
                         }
                         Value::Float(result)
                     }
+                    (106, Value::Float(value)) if value >= 0.0 => Value::Float(value.sqrt()),
+                    (106, Value::Float(_)) => trap(arena, "tensor sqrt of negative float"),
                     (102, Value::Float(value)) => Value::Float(value),
                     (102, Value::Int(value)) => Value::Float(value as f64),
                     (102, Value::UInt(value)) => Value::Float(value as f64),
@@ -357,7 +359,7 @@ pub(super) unsafe extern "C" fn tensor_map(
                 };
                 match (output_kind, result) {
                     (Some(DenseKind::F32), Value::Float(value))
-                        if !matches!(op, 101 | 103 | 105) =>
+                        if !matches!(op, 101 | 103 | 105 | 106) =>
                     {
                         Value::Float(f64::from(narrow_f64(value)))
                     }
