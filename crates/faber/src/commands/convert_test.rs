@@ -1885,45 +1885,59 @@ fn convert_to_sparse_library_pack_emits_full_document() {
     );
 }
 
-/// The sparse-`ar` conversions through the real `faber convert --to ar --stdout`
-/// command: exit status 0, the full converted document on stdout, pinned to a
-/// golden, and no error line on stderr — reanalysis tolerates the partial table.
+/// Exercise both the sparse Arabic pack and Latin control through the CLI.
+/// Each conversion must return the complete pinned document without errors;
+/// the transpose source also has an unnecessary mutable binding (WARN013).
 #[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_to_sparse_ar_stdout_command_exit_status_and_streams() {
-    for (example, golden) in [
+    for (example, ar_golden, la_golden, expect_varia_warning) in [
         (
             "reference/operator-group/transpose/glyph-transpose.fab",
             "format/convert-transpose-ar.expected",
+            "format/convert-transpose-la.expected",
+            true,
         ),
         (
             "reference/concept/async-fs-leget/async-solum-leget.fab",
             "format/convert-async-ar.expected",
+            "format/convert-async-la.expected",
+            false,
         ),
     ] {
         let path = example_path(example);
-        let output = run_faber_capture(
-            &[
-                "convert",
-                "--to",
-                "ar",
-                "--stdout",
-                path.to_str().expect("utf8 path"),
-            ],
-            None,
-        );
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success(),
-            "{example}: --to ar --stdout must exit 0:\n{stderr}"
-        );
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let expected = fs::read_to_string(example_path(golden)).expect("read conversion golden");
-        assert_eq!(stdout, expected, "{example}: complete converted stdout");
-        assert!(
-            stderr.lines().all(|line| !line.starts_with("error[")),
-            "{example}: tolerated warnings must not escalate to errors:\n{stderr}"
-        );
+        for (locale, golden) in [("ar", ar_golden), ("la", la_golden)] {
+            let output = run_faber_capture(
+                &[
+                    "convert",
+                    "--to",
+                    locale,
+                    "--stdout",
+                    path.to_str().expect("utf8 path"),
+                ],
+                None,
+            );
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                output.status.success(),
+                "{example}: --to {locale} --stdout must exit 0:\n{stderr}"
+            );
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let expected =
+                fs::read_to_string(example_path(golden)).expect("read conversion golden");
+            assert_eq!(stdout, expected, "{example}: complete {locale} stdout");
+            assert!(
+                stderr.lines().all(|line| !line.starts_with("error[")),
+                "{example}: {locale} warnings must not escalate to errors:\n{stderr}"
+            );
+            if expect_varia_warning {
+                assert!(
+                    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess stderr contract pins the code.
+                    stderr.contains("WARN013"),
+                    "{example}: {locale} must report WARN013 on stderr:\n{stderr}"
+                );
+            }
+        }
     }
     // The async exemplar's canonical library member names survive the command.
     let path = example_path("reference/concept/async-fs-leget/async-solum-leget.fab");

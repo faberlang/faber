@@ -2688,5 +2688,29 @@ fn warning_only_exemplars_format_stdout_command_exit_status_and_streams() {
             stderr.lines().all(|line| !line.starts_with("error[")),
             "{example}: warnings must not escalate to errors:\n{stderr}"
         );
+
+        let dir = tempfile::tempdir().expect("fixture directory");
+        let canonical_path = dir.path().join("canonical.fab");
+        fs::write(&canonical_path, &expected).expect("write canonical document");
+        let canonical = run_faber_capture(
+            &[
+                "format",
+                "--stdout",
+                canonical_path.to_str().expect("utf8 path"),
+            ],
+            None,
+        );
+        let canonical_stderr = String::from_utf8_lossy(&canonical.stderr);
+        assert!(canonical.status.success(), "{example}: {canonical_stderr}");
+        assert_eq!(
+            canonical.stdout,
+            expected.as_bytes(),
+            "{example}: unchanged canonical output"
+        );
+        assert!(
+            // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess stderr contract pins the code.
+            canonical_stderr.contains("WARN013"),
+            "{example}: canonical source must retain its warning: {canonical_stderr}"
+        );
     }
 }
