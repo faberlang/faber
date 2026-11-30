@@ -305,7 +305,7 @@ fn shared_arithmetic_and_collection_trap_texts_are_pinned() {
     };
 
     assert_eq!(NUMERUS_DIVISION_FAILED, "integer division failed");
-    assert_eq!(MODULUS_DIVISION_FAILED, "modulus division failed");
+    assert_eq!(MODULUS_DIVISION_FAILED, "modular division failed");
     assert_eq!(INTERVAL_STEP, "interval step must be positive");
     assert_eq!(
         INTERVAL_BOUNDS_MONOTONIC,
@@ -531,7 +531,7 @@ fn language_traps_render_their_full_error_lines() {
         (Trap::NumerusOverflow, "error[ERR033]: integer overflow"),
         (
             Trap::ModulusDivisionByZero,
-            "error[ERR034]: modulus division failed",
+            "error[ERR034]: modular division failed",
         ),
         (
             Trap::NegativeShiftCount,

@@ -17,7 +17,7 @@
         int64_t axis;                                                                 \
         if (rank < 0 || (rank > 0 && shape == NULL) ||                               \
             (uintmax_t)rank > (uintmax_t)SIZE_MAX / sizeof(int64_t)) {                \
-            faber_trap("tensor crea invalid shape");                                 \
+            faber_trap("tensor create invalid shape");                                 \
         }                                                                             \
         for (axis = 0; axis < rank; axis++) {                                         \
             uint64_t dimension;                                                       \
@@ -132,7 +132,7 @@
         faber_tensor_##NAME tensor, ELEM value) {                                     \
         size_t index;                                                                 \
         if (tensor.storage == NULL) {                                                 \
-            faber_trap("tensor reple missing storage");                            \
+            faber_trap("tensor fill missing storage");                            \
         }                                                                             \
         for (index = 0; index < tensor.storage->data_length; index++) {                \
             tensor.storage->data[index] = value;                                     \

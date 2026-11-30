@@ -193,7 +193,7 @@ pub const EXACT_FLOOR_REM_NATIVE: RuntimeItem = exact_row("floor_rem_native", Ru
 /// `exact.div_word`: exact integer division with the modular-word zero-divisor wording.
 pub const EXACT_DIV_WORD: RuntimeItem = exact_row("div_word", RuntimeKind::Fn);
 /// `exact.div_m`: wrapping-word (`modulus<W>`) division; the zero divisor
-/// takes the word's own wording (`modulus division failed`), not the numerus
+/// takes the word's own wording (`modular division failed`), not the numerus
 /// one. Go-only; the value math is the exact-carrier division.
 pub const EXACT_DIV_M: RuntimeItem = exact_row_for("div_m", RuntimeKind::Fn, EXACT_GO);
 /// `exact.mod_m`: wrapping-word (`modulus<W>`) remainder, same wording rule

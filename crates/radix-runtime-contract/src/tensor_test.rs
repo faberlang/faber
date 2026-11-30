@@ -71,10 +71,10 @@ fn err_forma_constants_have_correct_text() {
     );
     assert_eq!(ERR_ACCIPE_INVALID_INDEX, "tensor get invalid index");
     assert_eq!(ERR_PONDE_INVALID_INDEX, "tensor set invalid index");
-    assert_eq!(ERR_CREA_INVALID_SHAPE, "tensor crea invalid shape");
+    assert_eq!(ERR_CREA_INVALID_SHAPE, "tensor create invalid shape");
     assert_eq!(
         ERR_SECTIO_INVALID_SLICE_BOUNDS,
-        "tensor sectio invalid slice bounds"
+        "tensor slice invalid bounds"
     );
 }
 

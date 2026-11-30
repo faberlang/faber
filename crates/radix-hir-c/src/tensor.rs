@@ -1070,7 +1070,7 @@ impl Emitter<'_> {
             elem.marker(),
             dimensions.len(),
             trap = crate::trap::c_trap_lit(
-                "tensor crea invalid shape",
+                "tensor create invalid shape",
                 radix_runtime_contract::trap::TrapKind::ProgramLogic,
             ),
         );

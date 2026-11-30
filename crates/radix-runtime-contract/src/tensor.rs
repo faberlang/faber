@@ -57,10 +57,10 @@ pub const ERR_ACCIPE_INVALID_INDEX: &str = "tensor get invalid index";
 pub const ERR_PONDE_INVALID_INDEX: &str = "tensor set invalid index";
 /// `crea` (create) invalid shape: the shape argument is not a valid shape
 /// list (a negative dimension, or a count that overflows).
-pub const ERR_CREA_INVALID_SHAPE: &str = "tensor crea invalid shape";
+pub const ERR_CREA_INVALID_SHAPE: &str = "tensor create invalid shape";
 /// `sectio` (slice) invalid bounds: a negative bound, an end before the
 /// start, a bound outside the sliced dimension, or a non-positive step.
-pub const ERR_SECTIO_INVALID_SLICE_BOUNDS: &str = "tensor sectio invalid slice bounds";
+pub const ERR_SECTIO_INVALID_SLICE_BOUNDS: &str = "tensor slice invalid bounds";
 /// Operand shapes disagree where the operation requires a match: the
 /// element-wise route raises it when two operands are not one shape (the
 /// text names the broadcast route).

@@ -1779,7 +1779,7 @@ fn packed_tensor_failures_end_the_run_by_name() {
         panic!("packed failure {case} returned");
     }
     for (case, expected) in [
-        ("create-rank0", "error: tensor crea invalid shape\n"),
+        ("create-rank0", "error: tensor create invalid shape\n"),
         ("create-negative", "error: tensor get invalid index\n"),
         ("create-width-low", "error: clif tensor element kind\n"),
         ("create-width-high", "error: clif tensor element kind\n"),

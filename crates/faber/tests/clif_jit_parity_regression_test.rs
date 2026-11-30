@@ -231,7 +231,7 @@ fn modular_division_traps_match_the_runner_diagnostic() {
         );
         assert_eq!(
             failure_line(&jit).as_deref(),
-            Some("error: modulus division failed"),
+            Some("error: modular division failed"),
             "{case}: modular wording"
         );
     }

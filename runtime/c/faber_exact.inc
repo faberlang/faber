@@ -113,7 +113,7 @@ static inline faber_i128 faber_div_wide(faber_i128 a, faber_i128 b) {
     if (b == 0) {
         /* A word division by zero is a modular failure, never the checked
          * numerus one: the runner's single wrapping-divisor text. */
-        faber_trap("modulus division failed");
+        faber_trap("modular division failed");
     }
     quotient = a / b;
     if (a % b != 0 && ((a < 0) != (b < 0))) {

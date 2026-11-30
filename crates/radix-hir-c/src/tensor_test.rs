@@ -746,7 +746,7 @@ fn integer_tensor_modular_scalar_division_and_remainder_use_wide_helpers() {
         assert!(!run.status.success());
         assert_eq!(
             String::from_utf8_lossy(&run.stderr),
-            "error: modulus division failed\n"
+            "error: modular division failed\n"
         );
     }
 }

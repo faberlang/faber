@@ -264,7 +264,7 @@ pub mod text {
     pub const BYTES_TO_LISTA_REQUIRES_U8: &str = "list<b8> to list conversion requires list<u8>";
 
     /// A zero divisor in modular-word arithmetic.
-    pub const MODULUS_DIVISION_FAILED: &str = "modulus division failed";
+    pub const MODULUS_DIVISION_FAILED: &str = "modular division failed";
 
     /// Conversion of textus to bounded textus exceeded the target capacity.
     pub const TEXTUS_TO_BOUNDED_TEXTUS_FAILED: &str = "text to bounded text conversion failed";

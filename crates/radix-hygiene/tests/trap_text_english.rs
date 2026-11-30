@@ -30,7 +30,18 @@ fn pack_words(pack: &str) -> HashSet<String> {
 }
 
 // Collect only source files; failing roots must never silently become empty scans.
+// A file root is scanned on its own, still subject to the same guards.
 fn production_sources(root: &Path, extensions: &[&str]) -> std::io::Result<Vec<PathBuf>> {
+    if root.is_file() {
+        let extension = root
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .ok_or_else(|| missing_root_error(root))?;
+        if !extensions.contains(&extension) {
+            return Err(missing_root_error(root));
+        }
+        return Ok(vec![root.to_path_buf()]);
+    }
     fn visit(dir: &Path, extensions: &[&str], files: &mut Vec<PathBuf>) -> std::io::Result<()> {
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
@@ -60,13 +71,17 @@ fn production_sources(root: &Path, extensions: &[&str]) -> std::io::Result<Vec<P
     let mut files = Vec::new();
     visit(root, extensions, &mut files)?;
     if files.is_empty() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            format!("no source files in {}", root.display()),
-        ));
+        return Err(missing_root_error(root));
     }
     files.sort();
     Ok(files)
+}
+
+fn missing_root_error(root: &Path) -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        format!("no source files in {}", root.display()),
+    )
 }
 
 #[test]
@@ -912,6 +927,1502 @@ fn typescript_interpolation_postfix_division_preserves_following_literals() {
             template_prose(source).last().unwrap().1,
             " tail",
             "{source}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Production gate: trap and runtime literals carry no la spellings.
+
+fn pack_table(pack: &str, wanted: &str) -> Vec<(String, String)> {
+    let mut rows = Vec::new();
+    let mut selected = false;
+    for line in pack.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            selected = line == wanted;
+        } else if selected && !line.is_empty() && !line.starts_with('#') {
+            if let Some((key, value)) = line.split_once('=') {
+                rows.push((
+                    key.trim().to_owned(),
+                    value.trim().trim_matches('"').to_owned(),
+                ));
+            }
+        }
+    }
+    rows
+}
+
+// Type and keyword rows whose la key already is the English word (`tensor`,
+// `ascii`, `json`, `own`, `copy`, ...) name the same thing in both locales,
+// so a trap or runtime message may spell them exactly like this wherever it
+// appears. They are never scanned.
+fn same_in_both_locales(pack: &str) -> HashSet<String> {
+    pack_table(pack, "[keywords]")
+        .into_iter()
+        .chain(pack_table(pack, "[types]"))
+        .filter(|(key, value)| key == value)
+        .map(|(key, _)| key)
+        .collect()
+}
+
+// Latin keywords whose spellings collide with ordinary English function
+// words: ergo=then, de=ref, ex=from, in=mut, ut=as, ante=exclusive,
+// inter=between, per=step, ab=range, ratio=record, non=not (the English
+// negative prefix in "non-negative", "non-finite"). Outside a trap call they
+// are almost always English prose ("not supported in the Swift backend");
+// inside a trap call's arguments every word is trap text, so they are
+// enforced there and nowhere else.
+const FUNCTION_COLLISIONS: &[&str] = &[
+    "in", "per", "de", "ex", "ut", "ab", "ante", "inter", "ergo", "ratio", "non",
+];
+
+fn core_words(pack: &str) -> HashSet<String> {
+    let mut words = pack_words(pack);
+    words.extend(
+        pack_table(pack, "[intrinsics]")
+            .into_iter()
+            .filter(|(key, value)| key != value && key != "cursor" && key != "divide")
+            .map(|(key, _)| key),
+    );
+    for word in FUNCTION_COLLISIONS {
+        words.remove(*word);
+    }
+    for word in same_in_both_locales(pack) {
+        words.remove(&word);
+    }
+    words
+}
+
+// Callee shapes whose arguments are trap text in every backend, named with
+// the paren that opens the argument list. `(error ` is the s-expression trap
+// form; its paren is the first character of the match.
+const PAREN_TRAP_CALLEES: &[&str] = &[
+    "TrapFail(",
+    "TrapFailWith(",
+    "trap::fail(",
+    "fail_with(",
+    "faberFail(",
+    "raise(",
+    "faber_trap(",
+    "write_failure(",
+    "generate_valor_failure(",
+    "generate_conversion_failure_result(",
+    "raise FaberError(",
+    "(error ",
+];
+
+// The s-expression trap prefix. It appears inside decoded string literals,
+// where its range runs to the end of the line.
+const MARKER_TRAP_CALLEES: &[&str] = &["faber-trap "];
+
+// Byte ranges of trap-callee arguments in `source`, plus (recursively, one
+// level per nested literal) the ranges inside decoded literal and template
+// prose contents, where emitters embed foreign trap calls.
+fn trap_ranges(source: &str, language: Language) -> Vec<(usize, usize)> {
+    raw_trap_ranges(source, language, 0)
+}
+
+fn raw_trap_ranges(source: &str, language: Language, depth: usize) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    if depth > 3 {
+        return ranges;
+    }
+    let chars: Vec<(usize, char)> = source.char_indices().collect();
+    let mut index = 0;
+    while index < chars.len() {
+        let (offset, ch) = chars[index];
+        if ch == '/' && chars.get(index + 1).is_some_and(|&(_, c)| c == '/') {
+            index = skip_line_comment_index(&chars, index);
+            continue;
+        }
+        if ch == '/' && chars.get(index + 1).is_some_and(|&(_, c)| c == '*') {
+            index = skip_block_comment_index(&chars, index);
+            continue;
+        }
+        if is_quote_char(ch, language) {
+            let (next, content, content_start) = skip_literal(&chars, index, language);
+            for (start, end) in raw_trap_ranges(&content, language, depth + 1) {
+                ranges.push((content_start + start, content_start + end));
+            }
+            index = next;
+            continue;
+        }
+        if language == Language::Rust && ch == 'r' {
+            if let Some(next) = skip_raw_string(&chars, index) {
+                index = next;
+                continue;
+            }
+        }
+        let rest = &source[offset..];
+        let mut matched = false;
+        for callee in PAREN_TRAP_CALLEES {
+            if rest.starts_with(callee) {
+                let open = offset + callee.len() - 1;
+                let end = balanced_end(&chars, open, language).unwrap_or(source.len());
+                ranges.push((offset, end));
+                index = char_index_at(&chars, end);
+                matched = true;
+                break;
+            }
+        }
+        if matched {
+            continue;
+        }
+        for marker in MARKER_TRAP_CALLEES {
+            if rest.starts_with(marker) {
+                let end = source[offset..]
+                    .find('\n')
+                    .map(|at| offset + at)
+                    .unwrap_or(source.len());
+                ranges.push((offset, end));
+                break;
+            }
+        }
+        index += 1;
+    }
+    ranges
+}
+
+fn is_quote_char(ch: char, language: Language) -> bool {
+    match language {
+        Language::TypeScript => ch == '"' || ch == '\'' || ch == '`',
+        Language::Go => ch == '"' || ch == '`',
+        Language::Rust => ch == '"' || ch == '\'',
+    }
+}
+
+// Skip one quoted literal starting at `index`; returns the index just past
+// the closing quote, the decoded-content slice, and its byte start. Rust
+// character literals are skipped without recursion: they cannot carry words.
+fn skip_literal(
+    chars: &[(usize, char)],
+    index: usize,
+    language: Language,
+) -> (usize, String, usize) {
+    let quote = chars[index].1;
+    let start = chars[index].0;
+    let mut content = String::new();
+    let mut walk = index + 1;
+    if quote == '`' && language == Language::Go {
+        while walk < chars.len() && chars[walk].1 != '`' {
+            content.push(chars[walk].1);
+            walk += 1;
+        }
+        return (walk + 1, content, start + 1);
+    }
+    if quote == '`' && language == Language::TypeScript {
+        // Templates may nest backticks inside interpolations; the nested
+        // prose is still covered because every quoted segment recursed into
+        // here closes at some backtick, and the raw walk only needs to resync.
+        while walk < chars.len() {
+            let ch = chars[walk].1;
+            if ch == '\\' {
+                walk += 2;
+                continue;
+            }
+            if ch == '`' {
+                break;
+            }
+            content.push(ch);
+            walk += 1;
+        }
+        return (walk + 1, content, start + 1);
+    }
+    if quote == '\''
+        && language == Language::Rust
+        && chars
+            .get(index + 1)
+            .is_some_and(|&(_, c)| c.is_ascii_alphabetic() || c == '_')
+        && chars.get(index + 2).is_none_or(|&(_, c)| c != '\'')
+    {
+        // A lifetime such as 'a, not a closed character literal like 'x'.
+        return (index + 2, content, start + 1);
+    }
+    while walk < chars.len() {
+        let ch = chars[walk].1;
+        if ch == '\\' {
+            walk += 2;
+            continue;
+        }
+        if ch == quote {
+            break;
+        }
+        content.push(ch);
+        walk += 1;
+    }
+    (walk + 1, content, start + 1)
+}
+
+fn skip_raw_string(chars: &[(usize, char)], index: usize) -> Option<usize> {
+    let mut probe = index + 1;
+    let mut hashes = 0;
+    while chars.get(probe).is_some_and(|&(_, c)| c == '#') {
+        probe += 1;
+        hashes += 1;
+    }
+    if chars.get(probe).is_none_or(|&(_, c)| c != '"') {
+        return None;
+    }
+    probe += 1;
+    while probe < chars.len() {
+        if chars[probe].1 == '"' {
+            let mut end = probe + 1;
+            let mut closed = true;
+            for _ in 0..hashes {
+                if chars.get(end).is_none_or(|&(_, c)| c != '#') {
+                    closed = false;
+                    break;
+                }
+                end += 1;
+            }
+            if closed {
+                return Some(end);
+            }
+        }
+        probe += 1;
+    }
+    Some(chars.len())
+}
+
+fn skip_line_comment_index(chars: &[(usize, char)], index: usize) -> usize {
+    let mut walk = index + 2;
+    while walk < chars.len() && chars[walk].1 != '\n' {
+        walk += 1;
+    }
+    walk
+}
+
+fn skip_block_comment_index(chars: &[(usize, char)], index: usize) -> usize {
+    let mut walk = index + 2;
+    let mut depth = 1;
+    while walk < chars.len() {
+        match chars[walk].1 {
+            '/' if chars.get(walk + 1).is_some_and(|&(_, c)| c == '*') => {
+                depth += 1;
+                walk += 2;
+            }
+            '*' if chars.get(walk + 1).is_some_and(|&(_, c)| c == '/') => {
+                depth -= 1;
+                walk += 2;
+                if depth == 0 {
+                    return walk;
+                }
+            }
+            _ => walk += 1,
+        }
+    }
+    walk
+}
+
+// Byte offset past the matching parenthesis or brace, ignoring quotes and comments.
+fn balanced_end(chars: &[(usize, char)], open: usize, language: Language) -> Option<usize> {
+    let opening = chars[char_index_at(chars, open)].1;
+    let closing = match opening {
+        '(' => ')',
+        '{' => '}',
+        _ => return None,
+    };
+    let mut index = char_index_at(chars, open) + 1;
+    let mut depth = 1;
+    while index < chars.len() {
+        let (offset, ch) = chars[index];
+        match ch {
+            '/' if chars.get(index + 1).is_some_and(|&(_, c)| c == '/') => {
+                index = skip_line_comment_index(chars, index);
+            }
+            '/' if chars.get(index + 1).is_some_and(|&(_, c)| c == '*') => {
+                index = skip_block_comment_index(chars, index);
+            }
+            'r' if language == Language::Rust && skip_raw_string(chars, index).is_some() => {
+                index = skip_raw_string(chars, index).unwrap();
+            }
+            c if is_quote_char(c, language) => {
+                let (next, _, _) = skip_literal(chars, index, language);
+                index = next;
+            }
+            c if c == opening => {
+                depth += 1;
+                index += 1;
+            }
+            c if c == closing => {
+                depth -= 1;
+                index += 1;
+                if depth == 0 {
+                    return Some(offset + 1);
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+fn char_index_at(chars: &[(usize, char)], offset: usize) -> usize {
+    chars
+        .binary_search_by_key(&offset, |&(at, _)| at)
+        .unwrap_or_else(|insert| insert.saturating_sub(1))
+}
+
+// Remove `#[cfg(test)]`-gated inline test modules from Rust source: the
+// attribute group, then either `mod name;` (including a `#[path]` twin
+// attribute) or the brace-balanced `mod name { ... }` body. Test-only
+// literals are not production trap text.
+fn find_cfg_test_marker(source: &str) -> Option<usize> {
+    let chars: Vec<(usize, char)> = source.char_indices().collect();
+    let mut index = 0;
+    while index < chars.len() {
+        let (offset, ch) = chars[index];
+        if source[offset..].starts_with("#[cfg(test)]") {
+            return Some(offset);
+        }
+        index = match ch {
+            '/' if chars.get(index + 1).is_some_and(|&(_, c)| c == '/') => {
+                skip_line_comment_index(&chars, index)
+            }
+            '/' if chars.get(index + 1).is_some_and(|&(_, c)| c == '*') => {
+                skip_block_comment_index(&chars, index)
+            }
+            'r' if skip_raw_string(&chars, index).is_some() => {
+                skip_raw_string(&chars, index).unwrap()
+            }
+            c if is_quote_char(c, Language::Rust) => skip_literal(&chars, index, Language::Rust).0,
+            _ => index + 1,
+        };
+    }
+    None
+}
+
+fn strip_cfg_test_modules(source: &str) -> String {
+    const MARKER: &str = "#[cfg(test)]";
+    let mut result = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some(at) = find_cfg_test_marker(rest) {
+        result.push_str(&rest[..at]);
+        let mut after = &rest[at + MARKER.len()..];
+        loop {
+            let trimmed = after.trim_start();
+            if trimmed.starts_with("#[") {
+                if let Some(end) = trimmed.find(']') {
+                    after = &trimmed[end + 1..];
+                    continue;
+                }
+            }
+            break;
+        }
+        let trimmed = after.trim_start();
+        let Some(module) = trimmed.strip_prefix("mod") else {
+            rest = after;
+            continue;
+        };
+        let name = module.trim_start();
+        let ident_end = name
+            .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .unwrap_or(name.len());
+        let tail = name[ident_end..].trim_start();
+        if let Some(after_semicolon) = tail.strip_prefix(';') {
+            rest = after_semicolon;
+        } else if tail.starts_with('{') {
+            rest = after_brace_group(tail);
+        } else {
+            rest = after;
+        }
+    }
+    result.push_str(rest);
+    result
+}
+
+// The source just past the `}` matching the `{` at the start of `source`.
+fn after_brace_group(source: &str) -> &str {
+    let chars: Vec<(usize, char)> = source.char_indices().collect();
+    match balanced_end(&chars, 0, Language::Rust) {
+        Some(end) => &source[end..],
+        None => "",
+    }
+}
+
+// Whole-word violating words in a decoded literal with their byte offsets.
+// The allowed spellings are matched as whole tokens; they must never hide a
+// different forbidden word elsewhere in the same literal.
+fn word_hit_offsets(
+    literal: &str,
+    core: &HashSet<String>,
+    functions: &HashSet<String>,
+) -> Vec<(usize, String)> {
+    const ALLOWED: &[&str] = &["ascii", "inf", "decimal", "d64"];
+    let is_word = |c: char| c == '_' || c.is_alphanumeric();
+    let mut hits = Vec::new();
+    let mut offset = 0;
+    while offset < literal.len() {
+        let rest = &literal[offset..];
+        let c = rest.chars().next().unwrap();
+        if !is_word(c) {
+            offset += c.len_utf8();
+            continue;
+        }
+        if let Some(tail) = rest.strip_prefix("list<b8>") {
+            if !tail.chars().next().is_some_and(is_word) {
+                offset += "list<b8>".len();
+                continue;
+            }
+        }
+        let end = rest.find(|c: char| !is_word(c)).unwrap_or(rest.len());
+        let word = &rest[..end];
+        if (core.contains(word) || functions.contains(word)) && !ALLOWED.contains(&word) {
+            hits.push((offset, word.to_owned()));
+        }
+        offset += end;
+    }
+    hits
+}
+
+// Every violating word occurrence in `source` with its byte offset, the
+// literal (or template prose) that carries it, and trap-context enforcement:
+// function-collision words count only inside trap-callee argument ranges.
+fn gate_hits(
+    source: &str,
+    language: Language,
+    core: &HashSet<String>,
+    functions: &HashSet<String>,
+) -> Vec<(usize, String, String)> {
+    let extracted = scan_source(source, language);
+    let ranges = trap_ranges(source, language);
+    let mut hits = Vec::new();
+    for (start, text) in extracted
+        .literals
+        .iter()
+        .chain(extracted.template_prose.iter())
+    {
+        for (inner, word) in word_hit_offsets(text, core, functions) {
+            hits.push((start + inner, text.clone(), word));
+        }
+    }
+    hits.retain(|(offset, _, word)| {
+        core.contains(word.as_str())
+            || ranges
+                .iter()
+                .any(|(start, end)| start <= offset && offset < end)
+    });
+    hits
+}
+
+// Root directories (or single files) the gate traverses: the contract trap
+// module, the four shipped runtimes minus their tests, the eight hir
+// emitter crates, and the mir sexp and wasm backends. mir-llvm is deleted
+// from the tree. C headers and Swift sources are scanned with the Rust
+// lexer approximation; Python emitter templates and the mir-sexp racket
+// files carry no scanned literals of their own.
+// The emitter crates (radix-hir-*) and the mir backends (radix-mir-sexp,
+// radix-mir-wasm) are next: their diagnostic slugs and foreign-code templates
+// are ledger classes that still need their occurrence inventories taken.
+const ROOTS: &[(&str, &[&str], bool)] = &[
+    ("crates/radix-runtime-contract/src/trap.rs", &["rs"], true),
+    ("runtime/c", &["c", "h", "inc"], true),
+    ("runtime/go", &["go"], false),
+    ("runtime/rust/src", &["rs"], true),
+    ("runtime/typescript", &["ts"], false),
+];
+
+// Exact (file, literal, word) triples still in the tree, compared by
+// occurrence count. Genuine non-trap strings only: no Latin trap text is
+// exempted. See the groups below for the categories.
+const EXCEPTIONS: &[(&str, &str, &str)] = &[
+    // Stable leaf runtime wire identifiers, not user-facing trap text.
+    ("runtime/go/leaf_fs_path.go", "solum:crea", "crea"),
+    ("runtime/go/leaf_fs_path.go", "solum:crea", "crea"),
+    ("runtime/go/leaf_fs_path.go", "solum:dele", "dele"),
+    ("runtime/go/leaf_fs_path.go", "solum:dele", "dele"),
+    ("runtime/go/leaf_process.go", "processus:muta", "muta"),
+    ("runtime/go/leaf_process.go", "processus:muta", "muta"),
+    ("runtime/go/leaf_tcp.go", "caelum:accipe", "accipe"),
+    ("runtime/go/leaf_tcp.go", "caelum:accipe", "accipe"),
+    ("runtime/typescript/leaf/fs.ts", "solum:crea", "crea"),
+    ("runtime/typescript/leaf/fs.ts", "solum:dele", "dele"),
+    (
+        "runtime/typescript/leaf/process.ts",
+        "processus:muta",
+        "muta",
+    ),
+    // Exact (file, literal, word) triples still in the tree, compared by
+    // occurrence count. Genuine non-trap strings only: no Latin trap text is
+    // exempted. Categories, in order: contract trap translator tables and
+    // Latin fault-type names; la display tokens emitted in la mode;
+    // solum:/processus:/consolum:/machina: wire identifiers, route names, and
+    // module paths naming la-named modules; runtime formatter labels; and
+    // English collisions inside trap text (the non- prefix, English "in", the
+    // English math word "modulus"). Repeated lines are repeated occurrences.
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "numerus",
+        "numerus",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "fractus",
+        "fractus",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "textus",
+        "textus",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "bivalens",
+        "bivalens",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "instans",
+        "instans",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "littera",
+        "littera",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "valor",
+        "valor",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "lista",
+        "lista",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "ranged lista",
+        "lista",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "tabula",
+        "tabula",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "genus",
+        "genus",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "nihil",
+        "nihil",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "sermo",
+        "sermo",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "bivalens",
+        "bivalens",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "fractus",
+        "fractus",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "instans",
+        "instans",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "lista",
+        "lista",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "littera",
+        "littera",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "nihil",
+        "nihil",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "numerus",
+        "numerus",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "ranged lista",
+        "lista",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "sermo",
+        "sermo",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "tabula",
+        "tabula",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "textus",
+        "textus",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "valor",
+        "valor",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "ConversioFault",
+        "ConversioFault",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "ConversioFault",
+        "ConversioFault",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "ConversioFault",
+        "ConversioFault",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "ConversioFault",
+        "ConversioFault",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "ConversioFault",
+        "ConversioFault",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "crates/radix-runtime-contract/src/trap.rs",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    // runtime/c/faber_exact.inc
+    // runtime/c/faber_faults.inc
+    (
+        "runtime/c/faber_faults.inc",
+        "ConversioFault",
+        "ConversioFault",
+    ),
+    (
+        "runtime/c/faber_faults.inc",
+        "ConversioFault",
+        "ConversioFault",
+    ),
+    (
+        "runtime/c/faber_faults.inc",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "runtime/c/faber_faults.inc",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "runtime/c/faber_faults.inc",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "runtime/c/faber_faults.inc",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "runtime/c/faber_faults.inc",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "runtime/c/faber_faults.inc",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    // runtime/c/faber_list_ops.inc
+    (
+        "runtime/c/faber_list_ops.inc",
+        "expected non-negative integer index",
+        "non",
+    ),
+    (
+        "runtime/c/faber_list_ops.inc",
+        "expected non-negative integer index",
+        "non",
+    ),
+    // runtime/c/faber_lists.inc
+    (
+        "runtime/c/faber_lists.inc",
+        "expected non-negative integer index",
+        "non",
+    ),
+    // runtime/c/faber_magnus.h
+    (
+        "runtime/c/faber_magnus.h",
+        "inf value does not fit in the exact conversion carrier",
+        "in",
+    ),
+    (
+        "runtime/c/faber_magnus.h",
+        "invalid Magnus modulus width",
+        "modulus",
+    ),
+    // runtime/c/faber_tensor.inc
+    (
+        "runtime/c/faber_tensor.inc",
+        "tensor shape dimension must be non-negative",
+        "non",
+    ),
+    // runtime/c/faber_text_ops.inc
+    (
+        "runtime/c/faber_text_ops.inc",
+        "expected non-negative integer index",
+        "non",
+    ),
+    // runtime/go/dec.go
+    ("runtime/go/dec.go", " does not fit in `d64` (", "in"),
+    // runtime/go/exact.go
+    // runtime/go/inf.go
+    ("runtime/go/inf.go", "summa", "summa"),
+    // runtime/go/leaf_fs.go
+    ("runtime/go/leaf_fs.go", "solum:lege", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:lege", "lege"),
+    ("runtime/go/leaf_fs.go", "solum:hauri", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:hauriet", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:digere", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:partem", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:inveni", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:carpe", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:carpiet", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:scribe", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:scribe", "scribe"),
+    ("runtime/go/leaf_fs.go", "solum:scribet", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:funde", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:conde", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:appone", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:apponet", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:exstat", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:exstabit", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:directoriumne", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:regularene", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:legibilene", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:vinculumne", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:mensura", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:modus", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:status", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:status_async", "solum"),
+    ("runtime/go/leaf_fs.go", "solum", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:lege", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:lege", "lege"),
+    ("runtime/go/leaf_fs.go", "solum:hauri", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:digere", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:partem", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:inveni", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:carpe", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:scribe", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:scribe", "scribe"),
+    ("runtime/go/leaf_fs.go", "solum:funde", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:conde", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:appone", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:exstat", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:directoriumne", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:regularene", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:legibilene", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:vinculumne", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:mensura", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:modus", "solum"),
+    ("runtime/go/leaf_fs.go", "solum:status", "solum"),
+    // runtime/go/leaf_fs_path.go
+    ("runtime/go/leaf_fs_path.go", "solum:sequere", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:sequetur", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:vincula", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:dele", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:delet", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:copy", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:copy_async", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:renomina", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:renominabit", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:tange", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:tanget", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:modum", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:crea", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:creabit", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:enumera", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:enumerabit", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:amputa", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:amputabit", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:iunge", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:parens", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:nomen", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:nomen", "nomen"),
+    ("runtime/go/leaf_fs_path.go", "solum:suffixum", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:absolve", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:domus", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:temporarium", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:parens", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:nomen", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:nomen", "nomen"),
+    ("runtime/go/leaf_fs_path.go", "solum:suffixum", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:absolve", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:sequere", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:vincula", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:dele", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:copy", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:renomina", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:tange", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:modum", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:crea", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:enumera", "solum"),
+    ("runtime/go/leaf_fs_path.go", "solum:amputa", "solum"),
+    // runtime/go/leaf_machine.go
+    ("runtime/go/leaf_machine.go", "machina:specimen", "machina"),
+    ("runtime/go/leaf_machine.go", "machina:specimen", "machina"),
+    // runtime/go/leaf_process.go
+    ("runtime/go/leaf_process.go", "processus:lege", "lege"),
+    (
+        "runtime/go/leaf_process.go",
+        "processus:argumenta",
+        "argumenta",
+    ),
+    ("runtime/go/leaf_process.go", "processus:lege", "lege"),
+    // runtime/go/leaf_stdio.go
+    ("runtime/go/leaf_stdio.go", "consolum:lege", "lege"),
+    // runtime/go/leaf_stdio_write.go
+    ("runtime/go/leaf_stdio_write.go", "consolum:mone", "mone"),
+    ("runtime/go/leaf_stdio_write.go", "consolum:mone", "mone"),
+    // runtime/go/matrix.go
+    (
+        "runtime/go/matrix.go",
+        "tensor shape dimension must be non-negative",
+        "non",
+    ),
+    // runtime/go/rt.go
+    ("runtime/go/rt.go", "verum", "verum"),
+    ("runtime/go/rt.go", "falsum", "falsum"),
+    ("runtime/go/rt.go", "nihil", "nihil"),
+    // runtime/go/sermo.go
+    ("runtime/go/sermo.go", "unsupported ad route `%s`", "ad"),
+    // runtime/go/vector.go
+    (
+        "runtime/go/vector.go",
+        "does not fit in `i8` (collection element)",
+        "in",
+    ),
+    (
+        "runtime/go/vector.go",
+        "does not fit in `u8` (collection element)",
+        "in",
+    ),
+    (
+        "runtime/go/vector.go",
+        "does not fit in `i16` (collection element)",
+        "in",
+    ),
+    (
+        "runtime/go/vector.go",
+        "does not fit in `u16` (collection element)",
+        "in",
+    ),
+    (
+        "runtime/go/vector.go",
+        "does not fit in `i32` (collection element)",
+        "in",
+    ),
+    (
+        "runtime/go/vector.go",
+        "does not fit in `u32` (collection element)",
+        "in",
+    ),
+    // runtime/rust/src/contract/trap.rs
+    (
+        "runtime/rust/src/contract/trap.rs",
+        "ConversioFault",
+        "ConversioFault",
+    ),
+    (
+        "runtime/rust/src/contract/trap.rs",
+        "ConversioFault",
+        "ConversioFault",
+    ),
+    (
+        "runtime/rust/src/contract/trap.rs",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "runtime/rust/src/contract/trap.rs",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "runtime/rust/src/contract/trap.rs",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "runtime/rust/src/contract/trap.rs",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "runtime/rust/src/contract/trap.rs",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    (
+        "runtime/rust/src/contract/trap.rs",
+        "ArithmeticaFault",
+        "ArithmeticaFault",
+    ),
+    // runtime/rust/src/dec.rs
+    (
+        "runtime/rust/src/dec.rs",
+        "{} does not fit in `d64` ({at}){inferred}",
+        "in",
+    ),
+    // runtime/rust/src/display.rs
+    ("runtime/rust/src/display.rs", "verum", "verum"),
+    ("runtime/rust/src/display.rs", "falsum", "falsum"),
+    ("runtime/rust/src/display.rs", "nihil", "nihil"),
+    ("runtime/rust/src/display.rs", "iuncta", "iuncta"),
+    ("runtime/rust/src/display.rs", "vacuum", "vacuum"),
+    // runtime/rust/src/exact.rs
+    (
+        "runtime/rust/src/exact.rs",
+        "{value} does not fit in `{ty}` ({at}){inferred}{note}",
+        "in",
+    ),
+    // runtime/rust/src/inf.rs
+    (
+        "runtime/rust/src/inf.rs",
+        "inf size exhausted in shift",
+        "in",
+    ),
+    (
+        "runtime/rust/src/inf.rs",
+        "inf size exhausted in potentia",
+        "in",
+    ),
+    (
+        "runtime/rust/src/inf.rs",
+        "{value} does not fit in `{ty}` ({at}){inferred}{note}",
+        "in",
+    ),
+    // runtime/rust/src/json.rs
+    ("runtime/rust/src/json.rs", "instans", "instans"),
+    // runtime/rust/src/trap.rs
+    (
+        "runtime/rust/src/trap.rs",
+        "ConversioFault",
+        "ConversioFault",
+    ),
+    (
+        "runtime/rust/src/trap.rs",
+        "ConversioFault",
+        "ConversioFault",
+    ),
+    // runtime/typescript/console.ts
+    ("runtime/typescript/console.ts", "./valor.ts", "valor"),
+    ("runtime/typescript/console.ts", "consolum:lege", "lege"),
+    ("runtime/typescript/console.ts", "consolum:mone", "mone"),
+    // runtime/typescript/display.ts
+    ("runtime/typescript/display.ts", "textus", "textus"),
+    ("runtime/typescript/display.ts", "numerus", "numerus"),
+    ("runtime/typescript/display.ts", "fractus", "fractus"),
+    ("runtime/typescript/display.ts", "bivalens", "bivalens"),
+    ("runtime/typescript/display.ts", "nihil", "nihil"),
+    ("runtime/typescript/display.ts", "vacuum", "vacuum"),
+    ("runtime/typescript/display.ts", "valor", "valor"),
+    ("runtime/typescript/display.ts", "instans", "instans"),
+    ("runtime/typescript/display.ts", "lista", "lista"),
+    ("runtime/typescript/display.ts", "sparsa", "sparsa"),
+    ("runtime/typescript/display.ts", "verum", "verum"),
+    ("runtime/typescript/display.ts", "falsum", "falsum"),
+    ("runtime/typescript/display.ts", "nihil", "nihil"),
+    ("runtime/typescript/display.ts", "lista", "lista"),
+    ("runtime/typescript/display.ts", "sparsa", "sparsa"),
+    ("runtime/typescript/display.ts", "vacuum", "vacuum"),
+    ("runtime/typescript/display.ts", "vacuum", "vacuum"),
+    ("runtime/typescript/display.ts", "bivalens", "bivalens"),
+    ("runtime/typescript/display.ts", "fractus", "fractus"),
+    ("runtime/typescript/display.ts", "nihil", "nihil"),
+    ("runtime/typescript/display.ts", "vacuum", "vacuum"),
+    ("runtime/typescript/display.ts", "vacuum", "vacuum"),
+    ("runtime/typescript/display.ts", "valor", "valor"),
+    ("runtime/typescript/display.ts", "textus", "textus"),
+    ("runtime/typescript/display.ts", "instans", "instans"),
+    ("runtime/typescript/display.ts", "numerus", "numerus"),
+    ("runtime/typescript/display.ts", "valor", "valor"),
+    ("runtime/typescript/display.ts", "valor", "valor"),
+    ("runtime/typescript/display.ts", "textus", "textus"),
+    ("runtime/typescript/display.ts", "valor", "valor"),
+    ("runtime/typescript/display.ts", "valor", "valor"),
+    ("runtime/typescript/display.ts", "textus", "textus"),
+    ("runtime/typescript/display.ts", "valor", "valor"),
+    // runtime/typescript/index.ts
+    ("runtime/typescript/index.ts", "./modulus.ts", "modulus"),
+    ("runtime/typescript/index.ts", "./sparsa.ts", "sparsa"),
+    (
+        "runtime/typescript/index.ts",
+        "./intervallum.ts",
+        "intervallum",
+    ),
+    ("runtime/typescript/index.ts", "./instans.ts", "instans"),
+    ("runtime/typescript/index.ts", "./valor.ts", "valor"),
+    ("runtime/typescript/index.ts", "./sermo.ts", "sermo"),
+    // runtime/typescript/leaf/fs.ts
+    ("runtime/typescript/leaf/fs.ts", "solum:lege", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:lege", "lege"),
+    ("runtime/typescript/leaf/fs.ts", "solum:hauri", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:hauriet", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:digere", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:partem", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:inveni", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:carpe", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:carpiet", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:scribe", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:scribe", "scribe"),
+    ("runtime/typescript/leaf/fs.ts", "solum:scribet", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:funde", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:conde", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:appone", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:apponet", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:exstat", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:exstabit", "solum"),
+    (
+        "runtime/typescript/leaf/fs.ts",
+        "solum:directoriumne",
+        "solum",
+    ),
+    ("runtime/typescript/leaf/fs.ts", "solum:regularene", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:legibilene", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:vinculumne", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:mensura", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:modus", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:status", "solum"),
+    (
+        "runtime/typescript/leaf/fs.ts",
+        "solum:status_async",
+        "solum",
+    ),
+    ("runtime/typescript/leaf/fs.ts", "solum:sequere", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:sequetur", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:vincula", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:dele", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:delet", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:copy", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:copy_async", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:renomina", "solum"),
+    (
+        "runtime/typescript/leaf/fs.ts",
+        "solum:renominabit",
+        "solum",
+    ),
+    ("runtime/typescript/leaf/fs.ts", "solum:tange", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:tanget", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:modum", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:crea", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:creabit", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:enumera", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:enumerabit", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:amputa", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:amputabit", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:iunge", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:parens", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:nomen", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:nomen", "nomen"),
+    ("runtime/typescript/leaf/fs.ts", "solum:suffixum", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:absolve", "solum"),
+    ("runtime/typescript/leaf/fs.ts", "solum:domus", "solum"),
+    (
+        "runtime/typescript/leaf/fs.ts",
+        "solum:temporarium",
+        "solum",
+    ),
+    // runtime/typescript/leaf/process.ts
+    (
+        "runtime/typescript/leaf/process.ts",
+        "processus:lege",
+        "lege",
+    ),
+    (
+        "runtime/typescript/leaf/process.ts",
+        "processus:argumenta",
+        "argumenta",
+    ),
+    // English collision words in TypeScript trap prose, not Latin spellings.
+    (
+        "runtime/typescript/exact.ts",
+        " (a negative value cannot be stored in an unsigned slot)",
+        "in",
+    ),
+    ("runtime/typescript/exact.ts", " does not fit in `", "in"),
+    (
+        "runtime/typescript/exact.ts",
+        " (a negative value cannot be stored in an unsigned slot)",
+        "in",
+    ),
+    ("runtime/typescript/exact.ts", " does not fit in `", "in"),
+    (
+        "runtime/typescript/sparsa.ts",
+        "sparse shape dimension must be non-negative",
+        "non",
+    ),
+    (
+        "runtime/typescript/tensor.ts",
+        "tensor shape dimension must be non-negative",
+        "non",
+    ),
+    (
+        "runtime/typescript/dec.ts",
+        " does not fit in `d64` (",
+        "in",
+    ),
+    (
+        "runtime/typescript/exact.ts",
+        " (a negative value cannot be stored in an unsigned slot)",
+        "in",
+    ),
+    ("runtime/typescript/exact.ts", " does not fit in `", "in"),
+    (
+        "runtime/typescript/exact.ts",
+        " does not fit in `i64`",
+        "in",
+    ),
+    (
+        "runtime/typescript/inf.ts",
+        " (a negative value cannot be stored in an unsigned slot)",
+        "in",
+    ),
+    ("runtime/typescript/inf.ts", " does not fit in `", "in"),
+    (
+        "runtime/typescript/sparsa.ts",
+        "sparse index must be non-negative",
+        "non",
+    ),
+    (
+        "runtime/typescript/sparsa.ts",
+        "sparse shape dimension must be non-negative",
+        "non",
+    ),
+    ("runtime/typescript/tensor.ts", " non-finite", "non"),
+    ("runtime/typescript/tensor.ts", " non-finite input", "non"),
+    (
+        "runtime/typescript/tensor.ts",
+        "gelu non-finite input",
+        "non",
+    ),
+    (
+        "runtime/typescript/tensor.ts",
+        "tensor cross_entropy requires non-empty tensor",
+        "non",
+    ),
+    (
+        "runtime/typescript/tensor.ts",
+        "tensor layer_norm non-finite input",
+        "non",
+    ),
+    (
+        "runtime/typescript/tensor.ts",
+        "tensor layer_norm requires non-empty tensor",
+        "non",
+    ),
+    (
+        "runtime/typescript/tensor.ts",
+        "tensor rms_norm gamma non-finite",
+        "non",
+    ),
+    (
+        "runtime/typescript/tensor.ts",
+        "tensor rms_norm non-finite input",
+        "non",
+    ),
+    (
+        "runtime/typescript/tensor.ts",
+        "tensor rms_norm requires non-empty tensor",
+        "non",
+    ),
+    (
+        "runtime/typescript/tensor.ts",
+        "tensor rope requires non-empty tensor",
+        "non",
+    ),
+    (
+        "runtime/typescript/tensor.ts",
+        "tensor shape dimension must be non-negative",
+        "non",
+    ),
+];
+
+#[test]
+fn trap_and_runtime_literals_carry_no_la_spellings() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let pack = fs::read_to_string(root.join("locale/en/pack.toml")).unwrap();
+    let core = core_words(&pack);
+    let functions: HashSet<String> = FUNCTION_COLLISIONS
+        .iter()
+        .map(|word| (*word).to_owned())
+        .collect();
+    let mut actual: Vec<(String, String, String)> = Vec::new();
+    for (dir, extensions, rust) in ROOTS {
+        let path = root.join(dir);
+        let files = production_sources(&path, extensions)
+            .unwrap_or_else(|error| panic!("production root {dir} unreadable or empty: {error}"));
+        for file in files {
+            let source = fs::read_to_string(&file).unwrap();
+            let source = if *rust {
+                strip_cfg_test_modules(&source)
+            } else {
+                source
+            };
+            let language = match file.extension().and_then(|ext| ext.to_str()).unwrap() {
+                "go" => Language::Go,
+                "ts" | "mjs" => Language::TypeScript,
+                _ => Language::Rust,
+            };
+            let rel = file
+                .strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            for (_, literal, word) in gate_hits(&source, language, &core, &functions) {
+                actual.push((rel.clone(), literal, word));
+            }
+        }
+    }
+    let mismatches = exception_count_mismatches(
+        EXCEPTIONS.iter().copied(),
+        actual
+            .iter()
+            .map(|(file, literal, word)| (file.as_str(), literal.as_str(), word.as_str())),
+    );
+    assert!(
+        mismatches.is_empty(),
+        "trap-text Latin exceptions drifted (+ in tree but not ledger, - in ledger but not tree): {mismatches:#?}"
+    );
+}
+
+fn planted_words_and_tables() -> (HashSet<String>, HashSet<String>) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let pack = fs::read_to_string(root.join("locale/en/pack.toml")).unwrap();
+    let functions: HashSet<String> = FUNCTION_COLLISIONS
+        .iter()
+        .map(|word| (*word).to_owned())
+        .collect();
+    (core_words(&pack), functions)
+}
+
+fn hit_words(hits: Vec<(usize, String, String)>) -> Vec<String> {
+    hits.into_iter().map(|(_, _, word)| word).collect()
+}
+
+#[test]
+fn planted_single_word_and_multiline_trap_arguments_are_detected() {
+    let (core, functions) = planted_words_and_tables();
+    // Direct single-word arguments at the two callees a production review
+    // caught bypassing an earlier prose filter.
+    let go = r#"func f() { TrapFail("numerus") }"#;
+    assert_eq!(
+        hit_words(gate_hits(go, Language::Go, &core, &functions)),
+        ["numerus"]
+    );
+    let rust = "fn f() { crate::trap::fail(\"numerus\"); }";
+    assert_eq!(
+        hit_words(gate_hits(rust, Language::Rust, &core, &functions)),
+        ["numerus"]
+    );
+    // One representative per remaining callee family, single-word included.
+    for (source, language) in [
+        ("raise FaberError(`numerus`)", Language::TypeScript),
+        (
+            r#"return generate_valor_failure("numerus");"#,
+            Language::Rust,
+        ),
+        (
+            r#"return generate_conversion_failure_result("numerus");"#,
+            Language::Rust,
+        ),
+        (r#"ctx.write_failure("numerus");"#, Language::Rust),
+        (r#"fail_with(Fault::Broken, "numerus")"#, Language::Rust),
+        (r#"(error "numerus" 1)"#, Language::Rust),
+    ] {
+        assert_eq!(
+            hit_words(gate_hits(source, language, &core, &functions)),
+            ["numerus"],
+            "{source}"
+        );
+    }
+    // A trap argument spanning lines is still one argument range.
+    let multiline = "faberFail(\"numerus\noverflow\");";
+    assert_eq!(
+        hit_words(gate_hits(multiline, Language::Rust, &core, &functions)),
+        ["numerus"]
+    );
+    // A translator input is ledgered, never silently exempted.
+    assert!(EXCEPTIONS.contains(&(
+        "crates/radix-runtime-contract/src/trap.rs",
+        "numerus",
+        "numerus"
+    )));
+}
+
+#[test]
+fn planted_homographs_are_enforced_only_inside_trap_calls() {
+    let (core, functions) = planted_words_and_tables();
+    let outside = r#"let reason = "does not fit in the carrier width";"#;
+    assert!(gate_hits(outside, Language::Rust, &core, &functions).is_empty());
+    assert_eq!(
+        hit_words(gate_hits(
+            r#"throw raise("ratio", 70)"#,
+            Language::TypeScript,
+            &core,
+            &functions
+        )),
+        ["ratio"]
+    );
+    let inside = r#"faberFail("does not fit in the carrier width");"#;
+    assert_eq!(
+        hit_words(gate_hits(inside, Language::Rust, &core, &functions)),
+        ["in"]
+    );
+    for (source, language) in [
+        ("raise FaberError(`no lanes in pool`)", Language::TypeScript),
+        (r#"emit("(error \"broken in transit\" 2)")"#, Language::Rust),
+        (
+            r#"format!("(faber-trap \"out of range in axis\")")"#,
+            Language::Rust,
+        ),
+    ] {
+        assert_eq!(
+            hit_words(gate_hits(source, language, &core, &functions)),
+            ["in"],
+            "{source}"
+        );
+    }
+    // The same prose inside a decoded C trap argument is trap context too.
+    let embedded = r#"format!("faber_trap(\"width in excess\");")"#;
+    assert_eq!(
+        hit_words(gate_hits(embedded, Language::Rust, &core, &functions)),
+        ["in"]
+    );
+}
+
+#[test]
+fn planted_inline_cfg_test_modules_are_stripped() {
+    let (core, functions) = planted_words_and_tables();
+    let source = "fn f() { crate::trap::fail(\"numerus\"); }\n\
+        #[cfg(test)]\n\
+        mod tests {\n\
+        #[test]\n\
+        fn t() {\n\
+        let brace = \"}\"; // }\n\
+        let raw = r###\"\" } \"\"###;\n\
+        let letter = 'x'; let underscore = '_'; let escaped = '\\'';\n\
+        let borrowed: &'a str = \"test\";\n\
+        faberFail(\"numerus overflow\");\n\
+        }\n\
+        }\n\
+        #[cfg(test)]\n\
+        #[path = \"tensor_test.rs\"]\n\
+        mod tensor_test;\n\
+        fn production() { crate::trap::fail(\"numerus\"); }\n";
+    let stripped = strip_cfg_test_modules(source);
+    assert!(!stripped.contains("numerus overflow"));
+    assert_eq!(
+        hit_words(gate_hits(&stripped, Language::Rust, &core, &functions)),
+        ["numerus", "numerus"]
+    );
+}
+
+#[test]
+fn cfg_test_markers_in_literals_and_comments_do_not_hide_production() {
+    let (core, functions) = planted_words_and_tables();
+    let source = r##"
+        // #[cfg(test)] mod hidden { }
+        const EXAMPLE: &str = "#[cfg(test)] mod hidden {}";
+        const RAW: &str = r#"#[cfg(test)] mod hidden {}"#;
+        fn production() { crate::trap::fail("numerus"); }
+    "##;
+    let stripped = strip_cfg_test_modules(source);
+    assert_eq!(stripped, source);
+    assert_eq!(
+        hit_words(gate_hits(&stripped, Language::Rust, &core, &functions)),
+        ["numerus"]
+    );
+}
+
+#[test]
+fn planted_intrinsic_words_are_detected() {
+    let (core, functions) = planted_words_and_tables();
+    for word in ["accipe", "ponde"] {
+        let source = format!("crate::trap::fail(\"{word}\");");
+        assert_eq!(
+            hit_words(gate_hits(&source, Language::Rust, &core, &functions)),
+            [word]
         );
     }
 }

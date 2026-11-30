@@ -16,11 +16,11 @@ use crate::runtime_contract::{
 fn tensor_error_constants_match_runtime_text() {
     // Spot-check the constants actually consumed by codegen/runner; these must
     // be byte-identical to the public faber crate so compile-time and runtime agree.
-    assert_eq!(tensor::ERR_CREA_INVALID_SHAPE, "tensor crea invalid shape");
+    assert_eq!(tensor::ERR_CREA_INVALID_SHAPE, "tensor create invalid shape");
     assert_eq!(tensor::ERR_FORMA_RESHAPE_COUNT, "tensor reshape element count mismatch");
     assert_eq!(tensor::ERR_FORMA_ELEMENT_COUNT, "tensor reshape element count mismatch");
     assert_eq!(tensor::ERR_BROADCAST_SHAPE, "tensor broadcast shape mismatch");
-    assert_eq!(tensor::ERR_SECTIO_INVALID_SLICE_BOUNDS, "tensor sectio invalid slice bounds");
+    assert_eq!(tensor::ERR_SECTIO_INVALID_SLICE_BOUNDS, "tensor slice invalid bounds");
     assert_eq!(tensor::ERR_ACCIPE_INVALID_INDEX, "tensor get invalid index");
     assert_eq!(tensor::ERR_PONDE_INVALID_INDEX, "tensor set invalid index");
     assert_eq!(sparsa::ERR_NEGATIVE_DIM, "sparse shape dimension must be non-negative");
