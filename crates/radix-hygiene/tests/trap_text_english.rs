@@ -4,13 +4,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Cargo runs integration tests from the package directory, so resolve the
-/// workspace at runtime: a shared target directory can reuse a test binary
-/// built in a removed checkout, whose baked-in manifest directory is gone.
 fn workspace_root() -> PathBuf {
-    std::env::current_dir()
-        .expect("current package directory")
-        .join("../..")
+    radix_hygiene::workspace_root().expect("locate the workspace for the ratchet")
 }
 
 fn pack_words(pack: &str) -> HashSet<String> {
@@ -562,7 +557,7 @@ fn contract_constant_violations(source: &str, words: &HashSet<String>) -> Vec<St
 
 #[test]
 fn contract_trap_constants_are_english() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = workspace_root();
     let mut words = pack_words(&fs::read_to_string(root.join("locale/en/pack.toml")).unwrap());
     // These canonical type labels are unambiguous in runtime prose. Other pack
     // keys include ordinary English words such as "in" and "be".

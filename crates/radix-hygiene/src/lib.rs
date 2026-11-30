@@ -1269,6 +1269,74 @@ fn parse_hygiene_budgets(entries: &[(String, String)], prefix: &str) -> Result<B
     })
 }
 
+/// The root of the checkout whose workspace this crate belongs to, resolved when a
+/// test runs rather than when it was compiled.
+///
+/// `env!("CARGO_MANIFEST_DIR")` is baked into a test binary at compile time: a reused
+/// target directory can keep binaries whose baked checkout path no longer exists, and
+/// the workspace ratchets would then read a dead tree — or pass vacuously because the
+/// files they ratchet are absent. Candidates are tried in order and each must be the
+/// checkout root: a directory holding `Cargo.toml` and `crates/radix-hygiene/Cargo.toml`.
+///
+/// 1. The nearest checkout ancestor of the current working directory (Cargo runs
+///    tests in the current package directory).
+/// 2. The runtime `CARGO_MANIFEST_DIR`, then ancestors of the running binary.
+/// 3. The compile-time path as a last resort for a binary run outside a checkout.
+///
+/// # Errors
+///
+/// Names every candidate tried when none is a checkout root.
+pub fn workspace_root() -> Result<PathBuf, String> {
+    let runtime_manifest = std::env::var("CARGO_MANIFEST_DIR").ok();
+    resolve_workspace_root(runtime_manifest.as_deref(), env!("CARGO_MANIFEST_DIR"))
+}
+
+fn resolve_workspace_root(
+    runtime_manifest: Option<&str>,
+    baked_manifest: &str,
+) -> Result<PathBuf, String> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.extend(cwd.ancestors().map(Path::to_path_buf));
+    }
+    if let Some(manifest_dir) = runtime_manifest {
+        if let Some(crates) = Path::new(manifest_dir).parent() {
+            if let Some(root) = crates.parent() {
+                candidates.push(root.to_path_buf());
+            }
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let mut ancestor = exe.parent();
+        while let Some(dir) = ancestor {
+            candidates.push(dir.to_path_buf());
+            ancestor = dir.parent();
+        }
+    }
+    if let Some(crates) = Path::new(baked_manifest).parent() {
+        if let Some(root) = crates.parent() {
+            candidates.push(root.to_path_buf());
+        }
+    }
+    let mut tried: Vec<String> = Vec::new();
+    for candidate in &candidates {
+        if is_checkout_root(candidate) {
+            return Ok(candidate.clone());
+        }
+        tried.push(candidate.display().to_string());
+    }
+    Err(format!(
+        "no candidate is the checkout root (needs Cargo.toml and \
+         crates/radix-hygiene/Cargo.toml); tried: {}",
+        tried.join(", ")
+    ))
+}
+
+/// The marker a directory must carry to be this checkout's root.
+fn is_checkout_root(dir: &Path) -> bool {
+    dir.join("Cargo.toml").is_file() && dir.join("crates/radix-hygiene/Cargo.toml").is_file()
+}
+
 /// The members of the Cargo workspace rooted at `workspace`, read from the manifests themselves.
 ///
 /// Reads the root `Cargo.toml`'s `[workspace] members = [...]` list of literal paths, then each

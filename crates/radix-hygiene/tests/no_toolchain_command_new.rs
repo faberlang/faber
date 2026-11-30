@@ -34,32 +34,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn workspace() -> PathBuf {
-    let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
-    workspace_from_manifest_dir(&manifest_dir)
-}
-
-fn workspace_from_manifest_dir(manifest_dir: &Path) -> PathBuf {
-    manifest_dir
-        .parent()
-        .and_then(Path::parent)
-        .expect("radix-hygiene lives under crates/")
-        .to_path_buf()
+    radix_hygiene::workspace_root().expect("locate the workspace for the ratchet")
 }
 
 #[test]
 fn workspace_root_tracks_manifest_dir() {
-    assert_eq!(
-        workspace_from_manifest_dir(Path::new("/another/checkout/crates/radix-hygiene")),
-        Path::new("/another/checkout")
-    );
-    if let Some(manifest_dir) = std::env::var_os("CARGO_MANIFEST_DIR") {
-        assert_eq!(
-            workspace(),
-            workspace_from_manifest_dir(Path::new(&manifest_dir))
-        );
-    }
     let root = workspace();
     assert!(root.join("Cargo.toml").is_file());
     let (roots, count) = scanned_roots(&root);
@@ -69,6 +48,66 @@ fn workspace_root_tracks_manifest_dir() {
             .iter()
             .any(|path| path == &root.join("crates/radix-hir/src"))
     );
+}
+
+#[test]
+fn ratchet_resolves_with_stale_or_missing_runtime_manifest() {
+    const CHILD: &str = "HYGIENE_RATCHET_ROOT_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let root = workspace();
+        let expected = std::env::current_dir()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        assert_eq!(root, expected);
+        let (roots, count) = scanned_roots(&root);
+        assert!(
+            count > 0
+                && roots
+                    .iter()
+                    .any(|p| p == &root.join("crates/radix-hir/src") && p.is_dir())
+        );
+        return;
+    }
+    let alternate =
+        std::env::temp_dir().join(format!("hygiene-ratchet-alternate-{}", std::process::id()));
+    let alternate_manifest = alternate.join("crates/radix-hygiene");
+    fs::create_dir_all(&alternate_manifest).unwrap();
+    fs::write(alternate.join("Cargo.toml"), "[workspace]\n").unwrap();
+    fs::write(
+        alternate_manifest.join("Cargo.toml"),
+        "[package]\nname = \"radix-hygiene\"\n",
+    )
+    .unwrap();
+    for mode in 0..3 {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "ratchet_resolves_with_stale_or_missing_runtime_manifest",
+            ])
+            .env(CHILD, "1");
+        if mode == 0 {
+            child.env(
+                "CARGO_MANIFEST_DIR",
+                "/nonexistent/radix/crates/radix-hygiene",
+            );
+        } else if mode == 1 {
+            child.env_remove("CARGO_MANIFEST_DIR");
+        } else {
+            child.env("CARGO_MANIFEST_DIR", &alternate_manifest);
+        }
+        assert!(
+            child
+                .status()
+                .expect("run ratchet root regression")
+                .success()
+        );
+    }
+    fs::remove_dir_all(alternate).unwrap();
 }
 
 /// Discover emit/lowering package roots from the workspace manifests' membership,

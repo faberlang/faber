@@ -19,18 +19,8 @@
 use radix_hygiene::{ScanConfig, collect_production_files, scan_tool_env_reads};
 use std::path::{Path, PathBuf};
 
-/// Cargo runs integration tests from the package directory, so resolve the
-/// workspace at runtime: a shared target directory can reuse a test binary
-/// built in a removed checkout, whose baked-in manifest directory is gone.
 fn workspace() -> PathBuf {
-    // Cargo runs integration tests in the package directory, even when a cached
-    // test binary was compiled in a different checkout.
-    std::env::current_dir()
-        .expect("current package directory")
-        .parent()
-        .and_then(Path::parent)
-        .expect("radix-hygiene lives under crates/")
-        .to_path_buf()
+    radix_hygiene::workspace_root().expect("locate the workspace for the ratchet")
 }
 
 /// The resolution must land on a live workspace: a binary reused from a
@@ -63,6 +53,11 @@ fn workspace_uses_the_running_checkout_in_an_alternate_tree() {
     let manifest_dir = root.join("crates/radix-hygiene");
     std::fs::create_dir_all(&manifest_dir).expect("create alternate worktree");
     std::fs::write(root.join("Cargo.toml"), "[workspace]\n").expect("write manifest");
+    std::fs::write(
+        manifest_dir.join("Cargo.toml"),
+        "[package]\nname = \"radix-hygiene\"\n",
+    )
+    .unwrap();
     let expected = root.canonicalize().expect("resolve alternate workspace");
     assert_ne!(expected, workspace().canonicalize().unwrap());
     let result = std::process::Command::new(std::env::current_exe().expect("test binary"))
@@ -158,7 +153,12 @@ fn workspace_uses_runtime_working_directory() {
         .join(format!("hygiene-relocation-{}", std::process::id()));
     let crate_dir = fixture.join("crates/radix-hygiene");
     std::fs::create_dir_all(&crate_dir).unwrap();
-    std::fs::write(fixture.join("Cargo.toml"), "").unwrap();
+    std::fs::write(fixture.join("Cargo.toml"), "[workspace]\n").unwrap();
+    std::fs::write(
+        crate_dir.join("Cargo.toml"),
+        "[package]\nname = \"radix-hygiene\"\n",
+    )
+    .unwrap();
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "workspace_is_the_current_checkout"])
         .current_dir(&crate_dir)
