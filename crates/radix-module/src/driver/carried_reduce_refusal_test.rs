@@ -109,6 +109,24 @@ fn mir_clif_lowers_and_compiles_carried_reduce() {
     assert!(result.output.is_some(), "expected MirClif output for carried reduce");
 }
 
+#[cfg(feature = "mir-core")]
+#[test]
+fn latin_roundtrip_reference_lowers() {
+    let source =
+        include_str!("../../../../corpus/reference/concept/reducta-carry-roundtrip-la/reducta-carry-roundtrip-la.fab");
+    let source = source.split_once("+++ faber\n").expect("faber section").1;
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirFhir)
+            .with_latin_locale(),
+    );
+    let mut analyzed = analyze_source(&session, "roundtrip.fab", source, AnalyzeRequest::default())
+        .unwrap_or_else(|diagnostics| panic!("reference analysis failed: {diagnostics:?}"));
+    crate::mir::prepare_mir_lowering_interner(&mut analyzed.interner);
+    crate::mir::lower_analyzed_unit(analyzed.application_view(), crate::mir::MirLoweringOptions::default())
+        .unwrap_or_else(|errors| panic!("reference lowering failed: {errors:?}"));
+}
+
 #[test]
 fn neutral_fhir_analysis_accepts_carried_reduce() {
     let session = Session::new(
