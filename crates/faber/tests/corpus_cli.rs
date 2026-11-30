@@ -2306,7 +2306,11 @@ fn corpus_c_runs_entryless_check_only_case_cleanly() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    let row = &records(&output.stdout)[0];
+    let rows = records(&output.stdout);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[1]["cases"], 1, "{}", rows[1]);
+    let row = &rows[0];
+    assert_eq!(row["case"], "library.fab", "{row}");
     assert_eq!(row["status"], "pass", "{row}");
     assert_eq!(row["exit"], 0, "{row}");
 }
