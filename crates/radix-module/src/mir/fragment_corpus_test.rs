@@ -164,7 +164,7 @@ fn named_function<'a>(
 }
 
 #[test]
-fn recursive_applied_field_with_unchanged_argument_analyzes() {
+fn recursive_applied_field_with_unchanged_argument_lowers() {
     let source = r"
 genus Rec<T> {
     varia Rec<T> ∪ nihil next
@@ -175,7 +175,7 @@ functio pede(Rec<numerus> r) → vacuum { }
 @ nucleum
 functio k(f32 x) → f32 { redde x }
 ";
-    analyze(source).unwrap_or_else(|errors| panic!("finite recursion must analyze: {errors:?}"));
+    lower(source).unwrap_or_else(|errors| panic!("finite recursion must lower: {errors:?}"));
 }
 
 #[test]
