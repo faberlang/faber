@@ -107,10 +107,33 @@ fn exclusive_range_head_tail_lowers_hidden_binder_and_leading_local() {
 /// rounding, exactly as the body form does.
 #[test]
 fn head_tail_float_to_integer_requires_rounding_like_the_body_form() {
-    assert_rejects_with_issue_la(
-        "functio proba(f32 v) → vacuum {\n    itera ex [v, v] sit y ↦ numerus {\n        tacet\n    }\n}",
-        "float_to_integer_requires_rounding",
+    let head = analyze_source_la(
+        "functio proba(f32 v) → vacuum { itera ex [v, v] sit y ↦ numerus { tacet } }",
     );
+    let body = analyze_source_la(
+        "functio proba(f32 v) → vacuum {\n itera ex [v, v] sit x {\n sit _ y ← x ↦ numerus\n tacet\n }\n}",
+    );
+    assert!(!head.success(), "head analysis must reject");
+    assert!(!body.success(), "body analysis must reject");
+    let issue = "float_to_integer_requires_rounding";
+    let head_diag = head
+        .diagnostics
+        .iter()
+        .find(|d| d.issue() == Some(issue))
+        .expect("head diagnostic");
+    let body_diag = body
+        .diagnostics
+        .iter()
+        .find(|d| d.issue() == Some(issue))
+        .expect("body diagnostic");
+    assert!(head_diag.is_error(), "head diagnostic must be an error");
+    assert!(body_diag.is_error(), "body diagnostic must be an error");
+    assert_eq!(crate::semantic_spec(head_diag.kind).code, "SEM016");
+    assert_eq!(
+        crate::semantic_spec(head_diag.kind).code,
+        crate::semantic_spec(body_diag.kind).code
+    );
+    assert_eq!(head_diag.args, body_diag.args);
 }
 
 fn assert_series_locals(unit: &AnalyzedFixture, expr: &HirExpression) {
@@ -158,6 +181,47 @@ fn range_product_conversion_locals() {
         panic!("loop")
     };
     assert_series_locals(&unit, expr);
+}
+
+#[test]
+fn nested_ordinary_tails_precede_their_own_clause_bodies() {
+    let unit = analyze_ok_la("incipit { itera ante 2, ante 3 sit i ↦ f32, j ↦ f32 { nota i, j } }");
+    let HirExpressionKind::Itera {
+        binding: outer_binding,
+        body,
+        ..
+    } = &entry_itera(&unit).kind
+    else {
+        panic!("outer loop")
+    };
+    let HirStatementKind::Local(outer_local) = &body.statements[0].kind else {
+        panic!("outer conversion")
+    };
+    let HirExpressionKind::Conversio { source, .. } = &outer_local.init.as_ref().unwrap().kind
+    else {
+        panic!("outer initializer")
+    };
+    assert!(matches!(source.kind, HirExpressionKind::Path(id) if id == *outer_binding));
+    let HirStatementKind::Expr(inner) = &body.statements[1].kind else {
+        panic!("inner loop")
+    };
+    let HirExpressionKind::Itera {
+        binding: inner_binding,
+        body: inner_body,
+        ..
+    } = &inner.kind
+    else {
+        panic!("inner itera")
+    };
+    let HirStatementKind::Local(inner_local) = &inner_body.statements[0].kind else {
+        panic!("inner conversion")
+    };
+    let HirExpressionKind::Conversio { source, .. } = &inner_local.init.as_ref().unwrap().kind
+    else {
+        panic!("inner initializer")
+    };
+    assert!(matches!(source.kind, HirExpressionKind::Path(id) if id == *inner_binding));
+    assert_ne!(outer_binding, inner_binding);
 }
 
 #[test]
@@ -428,6 +492,41 @@ fn mutable_series_tail_keeps_mutability_and_earlier_plain_binder() {
         panic!("fallback")
     };
     assert!(matches!(recovery.kind, HirExpressionKind::Path(id) if id == bindings[0].0));
+}
+
+#[test]
+fn mutable_single_tail_preserves_outer_fallback_and_hidden_binder() {
+    let unit = analyze_ok_la(
+        "incipit { sit numerus fallback ← 2 itera ante 4 varia j ↦ numerus ⊥ fallback { j ← 3 nota j } }",
+    );
+    let entry = unit.hir.as_ref().unwrap().entry.as_ref().unwrap();
+    let HirStatementKind::Local(outer) = &entry.statements[0].kind else {
+        panic!("outer fallback")
+    };
+    let HirExpressionKind::Itera {
+        binding,
+        mutable,
+        body,
+        ..
+    } = &entry_itera(&unit).kind
+    else {
+        panic!("loop")
+    };
+    assert!(*mutable);
+    let HirStatementKind::Local(local) = &body.statements[0].kind else {
+        panic!("conversion local")
+    };
+    assert!(local.mutable);
+    let HirExpressionKind::Conversio {
+        source,
+        recovery: Some(recovery),
+        ..
+    } = &local.init.as_ref().unwrap().kind
+    else {
+        panic!("conversion with fallback")
+    };
+    assert!(matches!(source.kind, HirExpressionKind::Path(id) if id == *binding));
+    assert!(matches!(recovery.kind, HirExpressionKind::Path(id) if id == outer.def_id));
 }
 
 #[test]
