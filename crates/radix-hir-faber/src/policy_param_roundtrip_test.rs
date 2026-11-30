@@ -273,5 +273,23 @@ fn tag<via V ∈ Strategy = first>(int x) → int {
         .expect("named domain re-emits")
         .code;
     assert!(emitted.contains("∈ Strategy = first"), "{emitted}");
-    assert!(parse(lex_with_locale_pack(&emitted, &locale)).success());
+    let mut reparsed = parse(lex_with_locale_pack(&emitted, &locale));
+    assert!(reparsed.success(), "reparse errors: {:?}", reparsed.errors);
+    let program = reparsed.program.take().expect("reparsed program");
+    let mut interner = reparsed.interner;
+    let analysis = radix_semantic::analyze(&program, &config, &mut interner);
+    assert!(
+        analysis.success(),
+        "analysis diagnostics: {:?}",
+        analysis.diagnostics
+    );
+    let reemitted = FaberCodegen::new(&analysis.types, &interner)
+        .generate(
+            analysis.hir.as_ref().expect("reanalyzed HIR"),
+            &analysis.presentation,
+            &locale,
+        )
+        .expect("named domain re-emits again")
+        .code;
+    assert!(reemitted.contains("∈ Strategy = first"), "{reemitted}");
 }
