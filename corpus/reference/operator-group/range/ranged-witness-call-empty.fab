@@ -1,0 +1,29 @@
++++ toml
+term = "empty witness-ended call argument"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "type_annotation", "expression"]
+category = "arithmetic"
+canonical = false
+summary = "An empty witness range traps a wrapping argument at the call."
+syntax = "ring(0, table)"
+related = ["wrapping<W, lo ‥ hi>"]
+locale = "en"
+no_expected = "prints-nothing"
+
+[case.expect]
+exit = 70
+stderr_contains = "0 does not fit in `wrapping<u8, witness range>` (argument `value`)"
+
++++ faber
+fn ring<size A>(wrapping<u8, 1 ‥ A - 1> value, tensor<f32, [A]> table) → u8 {
+    return value
+}
+
+fn use_table<size N>(tensor<f32, [N]> table) → u8 {
+    return ring(0, table)
+}
+
+main {
+    let tensor<f32, [1]> table ← [1.0] ↦ tensor<f32, [1]>
+    print use_table(table)
+}

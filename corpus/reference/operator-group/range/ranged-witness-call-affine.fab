@@ -1,0 +1,29 @@
++++ toml
+term = "affine witness-ended call argument"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "type_annotation", "expression"]
+category = "arithmetic"
+canonical = false
+summary = "A call applies an affine witness range to a saturating argument."
+syntax = "interior(9, table)"
+related = ["saturating<W, lo ‥ hi>"]
+locale = "en"
+
++++ faber
+fn interior<size A>(saturating<u8, 1 ‥ A - 1> value, tensor<f32, [A]> table) → u8 {
+    return value
+}
+
+fn use_table<size N>(tensor<f32, [N]> table) {
+    print interior(9, table)
+    print interior(0, table)
+}
+
+main {
+    let tensor<f32, [4]> table ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    use_table(table)
+}
+
++++ text stdout
+3
+1
