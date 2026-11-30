@@ -1108,6 +1108,16 @@ fn bounded_value_reference_exemplars_have_expected_semantics() {
             Some("explicit_value_needs_marker"),
         ),
         (
+            include_str!("../../../../corpus/reference/reject/bounded-value-spread/spread-en.fab"),
+            false,
+            Some("explicit_value_needs_marker"),
+        ),
+        (
+            include_str!("../../../../corpus/reference/reject/bounded-value-spread/spread-la.fab"),
+            true,
+            Some("explicit_value_needs_marker"),
+        ),
+        (
             include_str!(
                 "../../../../corpus/reference/reject/bounded-value-field-return/field-return-en.fab"
             ),
@@ -1349,4 +1359,47 @@ fn bounded_owned_closure_returns_are_allowed_in_both_modes() {
         let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
         assert!(errors.is_empty(), "{errors:?}");
     }
+}
+
+#[test]
+fn bounded_named_spread_elements_require_marker() {
+    for output in ["let list<list<int, size 4>> out", "let _ out"] {
+        let source = format!(
+            "main {{\n    let list<list<int, size 4>> xs ← [[1]]\n    {output} ← [spread xs]\n    print out[0][0]\n}}\n"
+        );
+        let result = analyze(&source);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 1, "{output}: {:?}", result.diagnostics);
+        assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
+        assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+    }
+}
+
+#[test]
+fn bounded_spread_fresh_and_scalar_controls() {
+    for spread in ["spread [[1]]", "spread scalars", "spread lists"] {
+        let source = format!(
+            "main {{\n    let list<list<int, size 4>> xs ← [[1]]\n    let list<int> scalars ← [1]\n    let list<list<int>> lists ← [[1]]\n    let _ out ← [{spread}]\n    print out\n}}\n"
+        );
+        let result = analyze(&source);
+        assert!(
+            !result
+                .diagnostics
+                .iter()
+                .any(crate::SemanticError::is_error),
+            "{spread}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn bounded_projected_spread_elements_require_marker() {
+    let result = analyze(
+        "class Holder {\n    mut list<list<int, size 4>> values\n}\nmain {\n    let Holder h ← Holder { values = [[1]] }\n    let _ out ← [spread h.values]\n    print out[0][0]\n}\n",
+    );
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
+    assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
+    assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
 }
