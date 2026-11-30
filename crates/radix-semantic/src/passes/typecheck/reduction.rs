@@ -1831,8 +1831,7 @@ impl radix_hir::visit::HirVisitor for CarriedBodyState<'_, '_> {
     }
 }
 
-/// Type and validate a source-shaped carried reduction before lowering is connected.
-#[allow(dead_code)]
+/// Type and validate a source-shaped carried reduction.
 pub(super) fn check_carried_reduction_expr(
     checker: &mut TypeChecker<'_>,
     init: &mut HirExpression,
@@ -1844,7 +1843,9 @@ pub(super) fn check_carried_reduction_expr(
     check_carried_body_laws(checker, walk);
     checker.push_scope();
     checker.insert_binding_with_scalar(carry.0, state, false, false);
+    checker.carried_reduce_stack.push(state);
     let (_, term) = checker.with_inferred_return(|checker| checker.check_expr(walk));
+    checker.carried_reduce_stack.pop();
     checker.pop_scope();
     if let Some(term) = term {
         checker.unify_carrier_assign(term, state, span, "reducta_carry_term_type_mismatch");

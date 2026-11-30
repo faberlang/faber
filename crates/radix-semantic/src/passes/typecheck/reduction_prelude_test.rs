@@ -841,3 +841,61 @@ fn carried_body_exit_laws_building_block() {
         checker.errors
     );
 }
+
+#[test]
+fn carried_dispatch_checks_next_and_siste() {
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let mut reduction = expr(
+        1,
+        HirExpressionKind::CarriedReduction {
+            init: Box::new(expr(2, HirExpressionKind::Literal(HirLiteral::Int(0)))),
+            carry: (BINDER, NAME),
+            walk: Box::new(expr(
+                3,
+                HirExpressionKind::Block(HirBlock::simple(
+                    vec![HirStatement {
+                        id: HirId(4),
+                        kind: HirStatementKind::Siste,
+                        span: span(),
+                    }],
+                    None,
+                    span(),
+                )),
+            )),
+        },
+    );
+    let ty = checker.check_expr(&mut reduction);
+    assert_eq!(checker.resolve_inferred_type(ty), checker.number_type());
+    assert!(!has_error(&checker), "{:?}", checker.errors);
+
+    let mut reduction = expr(
+        5,
+        HirExpressionKind::CarriedReduction {
+            init: Box::new(expr(6, HirExpressionKind::Literal(HirLiteral::Int(0)))),
+            carry: (BINDER, NAME),
+            walk: Box::new(expr(
+                7,
+                HirExpressionKind::Block(HirBlock::simple(
+                    vec![HirStatement {
+                        id: HirId(8),
+                        kind: HirStatementKind::ReduceNext(expr(
+                            9,
+                            HirExpressionKind::Literal(HirLiteral::Bool(true)),
+                        )),
+                        span: span(),
+                    }],
+                    None,
+                    span(),
+                )),
+            )),
+        },
+    );
+    checker.check_expr(&mut reduction);
+    assert!(
+        has_issue(&checker, "reducta_carry_next_type"),
+        "{:?}",
+        checker.errors
+    );
+}

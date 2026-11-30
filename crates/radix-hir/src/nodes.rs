@@ -2551,7 +2551,7 @@ pub enum HirExpressionKind {
     /// `init` is evaluated before the walk. `carry` is bound only in the
     /// innermost clause body and its filters; `walk` is the nested itera-family
     /// loop nest whose leaf contains that body. Typecheck owns the carried-state
-    /// contract and currently rejects this node until that check is implemented.
+    /// contract; MIR lowering still refuses this source-shaped node.
     CarriedReduction {
         /// Initial carried state, evaluated once before the walk.
         init: Box<HirExpression>,

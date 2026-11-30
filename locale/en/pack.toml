@@ -6391,10 +6391,6 @@ help = "keep the term pure: write only locals the body declares, and call only h
 message = "carried reduction term does not match the initial state type"
 help = "return a value compatible with the initial state"
 
-[diagnostics.SEM010.issues.reducta_carry_check_pending]
-message = "carried-state reduction checking is not implemented"
-help = "this carried reduction is refused until semantic checking is available"
-
 [diagnostics.SEM010.issues.reducta_carry_bare_return]
 message = "a bare `{redde}` is not allowed inside a carried-state reduction body"
 help = "return the next carried state with `{redde} <value>`, or end the reduction with `{siste}`"

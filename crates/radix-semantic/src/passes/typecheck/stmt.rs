@@ -1109,14 +1109,8 @@ impl TypeChecker<'_> {
             HirStatementKind::ReduceNext(value) => {
                 super::reduction::check_reduce_next(self, value, stmt.span);
             }
-            HirStatementKind::Siste => {
-                self.error_issue(
-                    SemanticErrorKind::TypeMismatch,
-                    "reducta_carry_check_pending",
-                    stmt.span,
-                );
-            }
             HirStatementKind::ReduceStop
+            | HirStatementKind::Siste
             | HirStatementKind::Rumpe
             | HirStatementKind::Perge
             | HirStatementKind::Tacet => {}

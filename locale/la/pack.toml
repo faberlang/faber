@@ -5845,10 +5845,6 @@ help = "serva terminum purum: scribe tantum locales a corpore declaratos, et voc
 message = "terminus reductionis translatae generi status initialis non congruit"
 help = "redde valorem generi status initialis congruentem"
 
-[diagnostics.SEM010.issues.reducta_carry_check_pending]
-message = "probatio reductionis cum statu translato nondum effecta est"
-help = "haec reductio translata recusatur donec probatio semantica adsit"
-
 [diagnostics.SEM010.issues.reducta_carry_bare_return]
 message = "`{redde}` nudum in corpore reductionis translatae non licet"
 help = "proximum statum per `{redde} <valor>` redde, aut reductionem per `{siste}` claude"

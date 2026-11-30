@@ -374,13 +374,14 @@ impl TypeChecker<'_> {
                     expr.span,
                 )
             }
-            HirExpressionKind::CarriedReduction { .. } => {
-                self.error_issue(
-                    SemanticErrorKind::TypeMismatch,
-                    "reducta_carry_check_pending",
+            HirExpressionKind::CarriedReduction { init, carry, walk } => {
+                super::reduction::check_carried_reduction_expr(
+                    self,
+                    init.as_mut(),
+                    *carry,
+                    walk.as_mut(),
                     expr.span,
-                );
-                self.error_type
+                )
             }
             HirExpressionKind::CarriedReduce {
                 init,
