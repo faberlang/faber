@@ -833,8 +833,10 @@ pub(super) fn check_intrinsic_method_call(
         let (_, payload) = checker.types.peel_access_marker(element);
         // Generic type parameters (such as `SortedMap<K, V>` in `norma:sorted_map`, where type
         // declarations cannot carry contract bounds) do not yet name an unordered concrete type.
+        // Optional elements are the backends' storage question: each one either orders the cells
+        // or refuses the operation by name, so the front end must not pre-empt that refusal.
         if element != checker.error_type
-            && !matches!(checker.types.get(payload), Type::Param(_))
+            && !matches!(checker.types.get(payload), Type::Param(_) | Type::Option(_))
             && !super::sort_expr::is_sort_orderable(checker, element)
         {
             checker.error_issue(

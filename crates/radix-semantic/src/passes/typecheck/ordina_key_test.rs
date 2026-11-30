@@ -128,6 +128,13 @@ fn orderable_list_sort_and_sorted_still_accept() {
 }
 
 #[test]
+fn optional_element_list_sort_reaches_the_backends() {
+    accepts(&compile(
+        "incipit {\n    varia lista<numerus ∪ nihil> xs ← [nulla, 3]\n    xs.ordina()\n    sit lista<numerus ∪ nihil> ys ← xs.ordinata()\n    nota ys.longitudo()\n}\n",
+    ));
+}
+
+#[test]
 fn generic_type_param_list_sort_and_sorted_accept_while_nested_param_rejects() {
     accepts(&compile(
         "functio sort_generic<K>(varia lista<K> xs) → lista<K> {\n    xs.ordina()\n    redde xs.ordinata()\n}\n",

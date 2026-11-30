@@ -3,6 +3,16 @@
 use crate::test_support::{emitted, rejected};
 
 #[test]
+fn optional_class_lists_refuse_in_place_sort() {
+    assert_eq!(
+        rejected(
+            "class Cell {\n    let int value\n}\nmain {\n    mut list<Cell ∪ none> cells ← [null]\n    cells.sort()\n}"
+        ),
+        "list method outside genus-list storage"
+    );
+}
+
+#[test]
 fn optional_payload_type_test_evaluates_its_subject_once() {
     let code = emitted(
         "fn next() → int ∪ none {\n    return 3\n}\nmain {\n    print next() is int\n    print next() not is int\n}",
