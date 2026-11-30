@@ -230,3 +230,66 @@ functio callee(tf32[5] a, tf32[5] b) → tf32[5] {
         "expected caller, callee, caller companion and callee companion in MIR; got {names:?}"
     );
 }
+
+/// Pin the MIR validator's underlying issues for the current decoder fixture,
+/// before the driver folds them into its message-only diagnostic envelope.
+#[test]
+fn monolithic_decoder_backward_validation_issues() {
+    use crate::air::reverse_ad_callgraph::generate_companions_bottom_up;
+    use crate::driver::{Config, Session, prepare_air_backward_bundle};
+    use crate::mir::{MirLoweringOptions, lower_analyzed_unit};
+    use radix_air_bridge::{AirToMirContext, to_mir_program};
+    use radix_mir::validate::{MirValidationContext, validate_program as validate_mir_program};
+
+    let source = include_str!("../mir/runner/monolithic_decoder_backward_current.fab");
+    let session = Session::new(Config::default().with_target(Target::MirClif));
+    let mut analysis = analyze_source(&session, "mini-layer.fab", source, AnalyzeRequest::default())
+        .expect("current decoder should analyze");
+    let bundle = prepare_air_backward_bundle(&mut analysis)
+        .unwrap_or_else(|error| panic!("bundle preparation: {}", error.message))
+        .expect("decoder should produce a bundle");
+    let primals = super::air_backward::backward_primal_metadata(&analysis, &bundle.air_program)
+        .unwrap_or_else(|error| panic!("primal metadata: {}", error.message));
+    assert_eq!(primals.len(), 1);
+    let lowered = lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default())
+        .expect("decoder should lower to MIR");
+    let lowered = super::replace_air_lane_mir(lowered, bundle.air_mir)
+        .unwrap_or_else(|error| panic!("AIR lane replacement: {}", error.message));
+    let mut interner = lowered.interner;
+    let types = lowered.validated.validation().types.as_table();
+    let ids = primals.iter().map(|p| p.primal_def_id).collect::<Vec<_>>();
+    let names = primals
+        .iter()
+        .map(|p| (p.primal_def_id, p.companion_name))
+        .collect();
+    let declared = primals
+        .iter()
+        .map(|p| (p.primal_def_id, p.companion_def_id))
+        .collect();
+    let generated = generate_companions_bottom_up(
+        &bundle.air_program,
+        &ids,
+        &names,
+        &declared,
+        &mut crate::air::AirNameAllocator::new(),
+        types,
+        &bundle.matmul_transpose_types,
+        &mut interner,
+    )
+    .expect("decoder companion should generate");
+    assert_eq!(generated.annotated_companions.len(), 1);
+    let companion = generated.annotated_companions.into_iter().next().unwrap();
+    let (body, fusion) = crate::air::fusion::fuse_companion(companion.body, false);
+    let companion = crate::air::AirFunction { body, ..companion };
+    let context = AirToMirContext {
+        interner: None,
+        types: Some(types),
+        fusion_table: if fusion.is_empty() { None } else { Some(&fusion) },
+    };
+    let mir = to_mir_program(&crate::air::AirProgram { functions: vec![companion] }, &context)
+        .expect("companion should relower");
+    let errors = validate_mir_program(&mir, &MirValidationContext::new(types))
+        .expect_err("decoder companion currently fails validation");
+    let issues = errors.iter().map(|e| e.issue.as_str()).collect::<Vec<_>>();
+    assert_eq!(issues, vec!["mir_validation_tensor_intrinsic_receiver_is_not_tensor"; 2]);
+}

@@ -1,0 +1,65 @@
+@ radix { lane = "air" }
+@ radix backward "mini_layer_backward"
+@ public
+kernel mini_layer(
+    tensor<f32, [8, 16]> x,
+    tensor<f32, [16]> g1,
+    tensor<f32, [16, 16]> wq,
+    tensor<f32, [16, 8]> wk,
+    tensor<f32, [16, 8]> wv,
+    tensor<f32, [16, 8]> sel0,
+    tensor<f32, [16, 8]> sel1,
+    tensor<f32, [8, 16]> unsel0,
+    tensor<f32, [8, 16]> unsel1,
+    tensor<f32, [8, 8]> mask,
+    tensor<f32, [16, 16]> wo,
+    tensor<f32, [16]> g2,
+    tensor<f32, [16, 32]> wg,
+    tensor<f32, [16, 32]> wu,
+    tensor<f32, [32, 16]> wd,
+    tensor<f32, [8, 16]> target
+) → f32 {
+    let _ xn1 ← x.rms_norm(axis 1, 1e-5, g1)
+    let _ q ← xn1 ⋅ wq
+    let _ k ← xn1 ⋅ wk
+    let _ v ← xn1 ⋅ wv
+    let _ kt ← k.transpose()
+    let _ q0 ← q ⋅ sel0
+    let _ q1 ← q ⋅ sel1
+    let _ p0 ← (q0 ⋅ kt * 0.35355339 + mask).softmax()
+    let _ p1 ← (q1 ⋅ kt * 0.35355339 + mask).softmax()
+    let _ o ← (p0 ⋅ v) ⋅ unsel0 + (p1 ⋅ v) ⋅ unsel1
+    let _ h1 ← x + o ⋅ wo
+    let _ xn2 ← h1.rms_norm(axis 1, 1e-5, g2)
+    let _ mlp ← (xn2 ⋅ wg).silu() ⊙ (xn2 ⋅ wu)
+    let _ y ← h1 + mlp ⋅ wd
+    let _ diff ← y - target
+    return (diff ⊙ diff).mean() * 0.5
+}
+
+fn nil() → void {
+    pass
+}
+
+main {
+    let tensor<f32, [8, 16]> x ← empty
+    let tensor<f32, [16]> g1 ← empty
+    let tensor<f32, [16, 16]> wq ← empty
+    let tensor<f32, [16, 8]> wk ← empty
+    let tensor<f32, [16, 8]> wv ← empty
+    let tensor<f32, [16, 8]> sel0 ← empty
+    let tensor<f32, [16, 8]> sel1 ← empty
+    let tensor<f32, [8, 16]> unsel0 ← empty
+    let tensor<f32, [8, 16]> unsel1 ← empty
+    let tensor<f32, [8, 8]> mask ← empty
+    let tensor<f32, [16, 16]> wo ← empty
+    let tensor<f32, [16]> g2 ← empty
+    let tensor<f32, [16, 32]> wg ← empty
+    let tensor<f32, [16, 32]> wu ← empty
+    let tensor<f32, [32, 16]> wd ← empty
+    let tensor<f32, [8, 16]> target ← empty
+    let f32 l ← mini_layer(x, g1, wq, wk, wv, sel0, sel1, unsel0, unsel1, mask, wo, g2, wg, wu, wd, target)
+    let _ r ← mini_layer_backward(x, g1, wq, wk, wv, sel0, sel1, unsel0, unsel1, mask, wo, g2, wg, wu, wd, target, nil(), 1.0)
+    print l
+    print r[0].length()
+}
