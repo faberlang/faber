@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "Lockstep implied ranges with unequal lengths are rejected rather than truncated."
+syntax = "for exclusive <end> with inclusive <end> let <item> with <item> { ... }"
+related = ["for", "exclusive", "inclusive"]
+diagnostics = ["SEM010:itera_lockstep_length_mismatch"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    for exclusive 3 with inclusive 4 let i with j {
+        print i, j
+    }
+}
