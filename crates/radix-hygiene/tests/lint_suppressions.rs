@@ -1,12 +1,12 @@
 //! Production scopes that must stay free of local lint suppressions.
 
-use std::path::Path;
+use std::path::PathBuf;
 
 /// The extended tensor bridge must not introduce local exceptions to the lint policy.
 /// Older conversion helpers have their own debt; they are deliberately outside this scope.
 #[test]
 fn extended_tensor_arithmetic_has_no_lint_suppressions() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let path = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"))
         .join("../../crates/faber/src/package/clif_device_lift.rs");
     let source = std::fs::read_to_string(path).expect("read tensor bridge");
     let (_, operators) = source

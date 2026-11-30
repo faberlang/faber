@@ -34,7 +34,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn workspace() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"))
         .parent()
         .and_then(Path::parent)
         .expect("radix-hygiene lives under crates/")
