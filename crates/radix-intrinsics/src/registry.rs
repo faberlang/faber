@@ -277,6 +277,8 @@ pub enum IntrinsicMirKind {
 pub enum CatalogGenericDefault {
     /// The primitive `valor` payload default for an untyped conversation view.
     Valor,
+    /// A concrete compiler-owned policy word, such as `interleaved` or `full`.
+    PolicyWord(&'static str),
 }
 
 /// An ordered generic declaration stored without arena-local symbols or types.
@@ -337,6 +339,23 @@ impl CatalogGenericParam {
             default: None,
         }
     }
+
+    /// Declare a compile-time policy generic with a concrete default word and
+    /// the words the row admits. The word list is stored on the owning row's
+    /// `valid_via_words`; this constructor records only the declaration and
+    /// default.
+    #[must_use]
+    pub const fn via_words(
+        name: &'static str,
+        default: &'static str,
+        _words: &'static [&'static str],
+    ) -> Self {
+        Self {
+            name,
+            sort: GenericParamSort::Via,
+            default: Some(CatalogGenericDefault::PolicyWord(default)),
+        }
+    }
 }
 
 /// One compiler-owned receiver signature and its checking/lowering policy.
@@ -391,6 +410,10 @@ pub struct MethodIntrinsic {
     /// The checker requires the marker there and rejects it on any other argument. This field
     /// does not validate the axis value or rank, and must index `params` when present.
     pub axis_arg: Option<usize>,
+    /// Retirement diagnostic for a row kept only to answer an old spelling.
+    /// `None` is a live row; `Some(issue)` makes typechecking refuse every call
+    /// with that named issue before binding generics.
+    pub retired_issue: Option<&'static str>,
 }
 
 impl MethodIntrinsic {
@@ -443,6 +466,7 @@ macro_rules! intrinsic_row {
             failable: false,
             range_checked_arg: None,
             axis_arg: None,
+            retired_issue: None,
         }
     };
 }
@@ -1304,6 +1328,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         failable: false,
         range_checked_arg: None,
         axis_arg: None,
+        retired_issue: None,
     },
     intrinsic!(Tensor, "flatten", 0, &[], ArrayInner, collection TensorFlatten),
     // Gather derives a new shape from its ID tensor, whereas normalization/rotation keep the
@@ -1335,8 +1360,11 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     MethodIntrinsic {
         receiver: IntrinsicReceiver::Tensor,
         faber_name: "rope",
-        generic: &[CatalogGenericParam::magnitudo("dim")],
-        valid_via_words: &[],
+        generic: &[
+            CatalogGenericParam::magnitudo("dim"),
+            CatalogGenericParam::via_words("layout", "interleaved", &["interleaved", "half"]),
+        ],
+        valid_via_words: &["interleaved", "half"],
         arg_count: 2,
         params: &[
             IntrinsicParamKind::NumerusIndex,
@@ -1350,6 +1378,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         failable: false,
         range_checked_arg: None,
         axis_arg: None,
+        retired_issue: None,
     },
     MethodIntrinsic {
         receiver: IntrinsicReceiver::Tensor,
@@ -1369,6 +1398,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         failable: false,
         range_checked_arg: None,
         axis_arg: None,
+        retired_issue: Some("rope_half_retired"),
     },
     intrinsic!(
         Tensor,
@@ -1430,22 +1460,44 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         NumericInner,
         collection TensorCruxEntropia
     ),
-    intrinsic!(
-        Tensor,
-        "softmax",
-        0,
-        &[],
-        SameAsReceiver,
-        collection TensorSoftmax
-    ),
-    intrinsic!(
-        Tensor,
-        "softmax_causal",
-        0,
-        &[],
-        SameAsReceiver,
-        collection TensorCausalMaskedSoftmax
-    ),
+    MethodIntrinsic {
+        receiver: IntrinsicReceiver::Tensor,
+        faber_name: "softmax",
+        generic: &[CatalogGenericParam::via_words(
+            "mask",
+            "full",
+            &["full", "causal"],
+        )],
+        valid_via_words: &["full", "causal"],
+        arg_count: 0,
+        params: &[],
+        return_kind: IntrinsicReturnKind::SameAsReceiver,
+        mir_kind: IntrinsicMirKind::Collection(MirCollectionOp::TensorSoftmax),
+        missing_generic_issue: None,
+        excess_generic_issue: Some("softmax_generic_arity"),
+        value_arity_issue: None,
+        failable: false,
+        range_checked_arg: None,
+        axis_arg: None,
+        retired_issue: None,
+    },
+    MethodIntrinsic {
+        receiver: IntrinsicReceiver::Tensor,
+        faber_name: "softmax_causal",
+        generic: &[],
+        valid_via_words: &[],
+        arg_count: 0,
+        params: &[],
+        return_kind: IntrinsicReturnKind::SameAsReceiver,
+        mir_kind: IntrinsicMirKind::Collection(MirCollectionOp::TensorCausalMaskedSoftmax),
+        missing_generic_issue: None,
+        excess_generic_issue: None,
+        value_arity_issue: None,
+        failable: false,
+        range_checked_arg: None,
+        axis_arg: None,
+        retired_issue: Some("softmax_causal_retired"),
+    },
     intrinsic!(
         Tensor,
         "transpose",
@@ -1561,6 +1613,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         failable: false,
         range_checked_arg: None,
         axis_arg: None,
+        retired_issue: None,
     },
     // matrix
     intrinsic!(

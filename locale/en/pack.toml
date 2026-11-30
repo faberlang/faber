@@ -470,8 +470,6 @@ flatten = "flatten"
 gather = "gather"
 rms_norm = "rms_norm"
 rope = "rope"
-rope_half = "rope_half"
-softmax_causal = "softmax_causal"
 gelu = "gelu"
 silu = "silu"
 # K5 (rule 15): the built-in scalar math functions lifted over a tensor.
@@ -4372,6 +4370,26 @@ help = "pass a complete type, such as `grid.{formata}<tf32[2, 3]>()` for a six-e
 [diagnostics.SEM011.issues.tensor_formata_forbids_value_args]
 message = "{formata} does not accept value arguments; use grid.{reshape}(shape) for a run-time reshape"
 help = "use `grid.{reshape}(shape)` for a run-time reshape"
+
+[diagnostics.SEM011.issues.rope_half_retired]
+message = "`.rope_half` was removed; use `.rope` with `<{via} half>`"
+help = "write `x.rope<{magnitudo} dim, {via} half>(pos, table)`"
+
+[diagnostics.SEM011.issues.softmax_causal_retired]
+message = "`.softmax_causal` was removed; use `.softmax` with `<{via} causal>`"
+help = "write `x.softmax<{via} causal>()`"
+
+[diagnostics.SEM011.issues.rope_policy_invalid]
+message = "rope layout policy must be `{interleaved}` or `{half}`"
+help = "write `x.rope<{magnitudo} dim, {via} {interleaved}>` or `x.rope<{magnitudo} dim, {via} {half}>`"
+
+[diagnostics.SEM011.issues.softmax_policy_invalid]
+message = "softmax mask policy must be `{full}` or `{causal}`"
+help = "write `x.softmax<{via} {full}>()` or `x.softmax<{via} {causal}>()`"
+
+[diagnostics.SEM011.issues.rope_generic_order]
+message = "rope generic arguments must be written `<{magnitudo} dim, {via} layout>`"
+help = "write the size argument before the `{via}` policy argument"
 
 [diagnostics.SEM011.issues.rope_dim_required]
 message = "rope requires a rotary dimension generic `{magnitudo}` argument; use `x.rope<{magnitudo} dim>(pos, table)`"

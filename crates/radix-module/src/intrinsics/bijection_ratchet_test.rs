@@ -425,6 +425,8 @@ fn probe_source(row: &crate::intrinsics::MethodIntrinsic, dtype: &Dtype, mutable
             // dimension for the generic RoPE row; a size argument carries
             // the (Latin) `magnitudo` marker.
             GenericParamSort::Magnitudo => "magnitudo 2".to_owned(),
+            GenericParamSort::Via if key == "Tensor.rope/2" => "via interleaved".to_owned(),
+            GenericParamSort::Via if key == "Tensor.softmax/0" => "via full".to_owned(),
             GenericParamSort::Via => "via summa".to_owned(),
         })
         .collect::<Vec<_>>();
@@ -613,7 +615,11 @@ const FAMILY_CONTROLS: &[(&str, &str)] = &[
 /// its named diagnostic instead of an arity error: `(row key, diagnostic)`.
 /// `.sorted(key)` (la `.ordinata(key)`) retired in favour of the sort
 /// expression (operator ruling O2, need; unit sb245).
-const RETIRED_ROWS: &[(&str, &str)] = &[("Lista.ordinata/1", "sorted_key_retired")];
+const RETIRED_ROWS: &[(&str, &str)] = &[
+    ("Lista.ordinata/1", "sorted_key_retired"),
+    ("Tensor.rope_half/2", "rope_half_retired"),
+    ("Tensor.softmax_causal/0", "softmax_causal_retired"),
+];
 
 fn run_family_controls(session: &Session) {
     for (family, control) in FAMILY_CONTROLS {

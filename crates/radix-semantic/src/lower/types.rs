@@ -875,6 +875,7 @@ impl Lowerer<'_> {
                 SemanticGenericParamDefault::Via(member) => {
                     AppliedArg::Via(radix_types::GenericPolicyArg::Policy(*member))
                 }
+                SemanticGenericParamDefault::Policy(policy) => AppliedArg::Via(*policy),
             });
         }
         Some(args)

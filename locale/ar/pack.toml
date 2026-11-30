@@ -2891,6 +2891,21 @@ help = "قدم complete tensor type argument"
 message = "{formata} لا يقبل value arguments؛ استخدم grid.{reshape}(shape) لـ runtime reshape"
 help = "استخدم grid.{reshape}(shape) لـ runtime reshape"
 
+[diagnostics.SEM011.issues.rope_half_retired]
+message = "`rope_half` أُزيل؛ استخدم `.rope` مع `<{via} half>`"
+help = "اكتب `x.rope<{magnitudo} dim, {via} half>(pos, table)`"
+[diagnostics.SEM011.issues.softmax_causal_retired]
+message = "`softmax_causal` أُزيل؛ استخدم `.softmax` مع `<{via} causal>`"
+help = "اكتب `x.softmax<{via} causal>()`"
+[diagnostics.SEM011.issues.rope_policy_invalid]
+message = "سياسة تخطيط rope يجب أن تكون `{interleaved}` أو `{half}`"
+help = "اكتب `x.rope<{magnitudo} dim, {via} {interleaved}>` أو `x.rope<{magnitudo} dim, {via} {half}>`"
+[diagnostics.SEM011.issues.softmax_policy_invalid]
+message = "سياسة قناع softmax يجب أن تكون `{full}` أو `{causal}`"
+help = "اكتب `x.softmax<{via} {full}>()` أو `x.softmax<{via} {causal}>()`"
+[diagnostics.SEM011.issues.rope_generic_order]
+message = "وسائط rope العامة يجب أن تُكتب `<{magnitudo} dim, {via} layout>`"
+help = "اكتب وسيط الحجم قبل وسيط سياسة `{via}`"
 [diagnostics.SEM011.issues.rope_dim_required]
 message = "يتطلب rope وسيط `{magnitudo}` عامًا لبُعد الدوران؛ استخدم `x.rope<{magnitudo} dim>(pos, table)`"
 help = "مرّر بُعد الدوران كوسيط `{magnitudo}` عام: `x.rope<{magnitudo} dim>(pos, table)`"
@@ -4415,8 +4430,6 @@ flatten = "flatten"
 gather = "gather"
 rms_norm = "rms_norm"
 rope = "rope"
-rope_half = "rope_half"
-softmax_causal = "softmax_causal"
 gelu = "gelu"
 silu = "silu"
 sqrt = "sqrt"

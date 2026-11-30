@@ -35,6 +35,7 @@ fn en_pack_covers_every_registry_intrinsic() {
     let en = owned_installed_pack("en");
     let missing: Vec<&str> = INTRINSICS
         .iter()
+        .filter(|entry| entry.retired_issue.is_none())
         .filter(|entry| !en.intrinsics.contains_key(entry.faber_name))
         .map(|entry| entry.faber_name)
         .collect();
@@ -54,6 +55,7 @@ fn en_pack_intrinsic_keys_match_registry_exactly() {
     let en = owned_installed_pack("en");
     let registry: BTreeSet<&str> = INTRINSICS
         .iter()
+        .filter(|entry| entry.retired_issue.is_none())
         .map(|entry| entry.faber_name)
         .chain(SERMO_VIEW_METHODS.iter().map(|entry| entry.faber_name))
         .collect();
@@ -108,6 +110,19 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "ceil",
     "trunc",
     "half_even",
+    // ordinary English identity rows that predate this gate's original list.
+    "control",
+    "copy",
+    "digit",
+    "letter",
+    "lower",
+    "space",
+    "upper",
+    // tensor method policy words (`via interleaved|half|full|causal`).
+    "interleaved",
+    "half",
+    "full",
+    "causal",
     // types — English words and settled programming terms of art.
     "ascii",
     "regex",
@@ -141,8 +156,6 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "layer_norm",
     "rms_norm",
     "rope",
-    "rope_half",
-    "softmax_causal",
     "gelu",
     "silu",
     "swizzle",
@@ -289,7 +302,6 @@ const STANDARD_NAME_UNTRANSLATED: &[&str] = &[
     "layer_norm",
     "rms_norm",
     "rope",
-    "rope_half",
     "gelu",
     "silu",
     "matmul",
@@ -321,7 +333,6 @@ const STANDARD_NAME_UNTRANSLATED: &[&str] = &[
     // `EN_KEPT_IDENTITY`.
     "subseteq",
     "supseteq",
-    "softmax_causal",
     "materialize",
 ];
 
@@ -364,7 +375,11 @@ fn locale_char_classification_spellings_are_single_words_and_la_uses_identity() 
 
 #[test]
 fn locale_pack_completeness_intrinsics_cover_registry_in_every_pack() {
-    let registry: BTreeSet<&str> = INTRINSICS.iter().map(|entry| entry.faber_name).collect();
+    let registry: BTreeSet<&str> = INTRINSICS
+        .iter()
+        .filter(|entry| entry.retired_issue.is_none())
+        .map(|entry| entry.faber_name)
+        .collect();
     for locale in ["en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
         let pack = owned_installed_pack(locale);
         let missing: Vec<&str> = registry
@@ -404,7 +419,10 @@ fn locale_pack_completeness_intrinsics_cover_registry_in_every_pack() {
 fn locale_pack_completeness_intrinsic_surfaces_resolve_back_per_family() {
     for locale in ["en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
         let pack = owned_installed_pack(locale);
-        for entry in INTRINSICS {
+        for entry in INTRINSICS
+            .iter()
+            .filter(|entry| entry.retired_issue.is_none())
+        {
             let surface = pack.intrinsic_surface(entry.faber_name);
             assert_eq!(
                 pack.intrinsic_canonical(entry.receiver, surface),

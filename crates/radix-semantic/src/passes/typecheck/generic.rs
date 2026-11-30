@@ -2308,32 +2308,38 @@ impl TypeChecker<'_> {
                     GenericParamSort::Via => {
                         if let Some(policy) = policy_vars.get(&param.name).copied() {
                             (GenericBindingSource::Explicit, GenericWitness::Via(policy))
-                        } else if let Some(SemanticGenericParamDefault::Via(member)) = param.default
-                        {
-                            let invalid = self
-                                .interner
-                                .map(|interner| interner.resolve(member).to_owned())
-                                .filter(|name| {
-                                    !name.is_empty()
-                                        && !is_valid_concrete_policy_name(
-                                            name,
-                                            self.config.locale_pack,
-                                        )
-                                });
-                            if let Some(name) = invalid {
-                                self.invalid_operand_types_with_args(
-                                    ISSUE_GENERIC_POLICY_ARG_INVALID,
-                                    span,
-                                    &[("policy", name)],
-                                );
-                                return None;
-                            }
-                            (
-                                GenericBindingSource::Defaulted,
-                                GenericWitness::Via(radix_types::GenericPolicyArg::Policy(member)),
-                            )
                         } else {
-                            return None;
+                            let default = match param.default {
+                                Some(SemanticGenericParamDefault::Via(member)) => {
+                                    Some(radix_types::GenericPolicyArg::Policy(member))
+                                }
+                                Some(SemanticGenericParamDefault::Policy(policy)) => Some(policy),
+                                _ => None,
+                            };
+                            let Some(policy) = default else {
+                                return None;
+                            };
+                            if let radix_types::GenericPolicyArg::Policy(member) = policy {
+                                let invalid = self
+                                    .interner
+                                    .map(|interner| interner.resolve(member).to_owned())
+                                    .filter(|name| {
+                                        !name.is_empty()
+                                            && !is_valid_concrete_policy_name(
+                                                name,
+                                                self.config.locale_pack,
+                                            )
+                                    });
+                                if let Some(name) = invalid {
+                                    self.invalid_operand_types_with_args(
+                                        ISSUE_GENERIC_POLICY_ARG_INVALID,
+                                        span,
+                                        &[("policy", name)],
+                                    );
+                                    return None;
+                                }
+                            }
+                            (GenericBindingSource::Defaulted, GenericWitness::Via(policy))
                         }
                     }
                 }
@@ -2502,7 +2508,10 @@ impl TypeChecker<'_> {
             if policy_vars.contains_key(&param.name) {
                 continue;
             }
-            if matches!(param.default, Some(SemanticGenericParamDefault::Via(_))) {
+            if matches!(
+                param.default,
+                Some(SemanticGenericParamDefault::Via(_) | SemanticGenericParamDefault::Policy(_))
+            ) {
                 continue;
             }
             let param_name = self.param_name_for_diagnostic(param.name);
@@ -2647,6 +2656,10 @@ pub(super) fn is_valid_concrete_policy_name(
         "ceil",
         "trunc",
         "half_even",
+        "interleaved",
+        "half",
+        "full",
+        "causal",
     ];
     const TYPE_POLICIES: &[&str] = &["clampa", "reflexa", "involuta"];
 

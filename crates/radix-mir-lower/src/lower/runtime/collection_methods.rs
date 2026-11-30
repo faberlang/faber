@@ -155,19 +155,34 @@ impl FunctionBuilder<'_> {
         args: &[HirCallArg],
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let Some(op) = self.collection_method_op(receiver, method, args, expr.span) else {
+        if self
+            .collection_method_op(receiver, method, args, expr.span)
+            .is_none()
+        {
             self.errors.push(MirError::not_yet(
                 expr.span,
                 format!("{method_name} method is not admitted for this receiver"),
             ));
             return None;
+        }
+        let layout = match self.resolved_catalog_policy_word(expr.span, "layout", "interleaved") {
+            Ok(layout) => layout,
+            Err(parameter) => {
+                let parameter = self
+                    .context
+                    .interner
+                    .map_or_else(|| "policy".to_owned(), |interner| interner.resolve(parameter).to_owned());
+                self.errors.push(MirError::not_yet(
+                    expr.span,
+                    format!("forwarded rope layout policy `{parameter}` is not specialized yet"),
+                ));
+                return None;
+            }
         };
-        let (MirCollectionOp::TensorRope | MirCollectionOp::TensorRopeHalf) = op else {
-            self.errors.push(MirError::unsupported(
-                expr.span,
-                format!("{method_name} is not backed by a TensorRope MIR collection"),
-            ));
-            return None;
+        let op = if layout == "half" {
+            MirCollectionOp::TensorRopeHalf
+        } else {
+            MirCollectionOp::TensorRope
         };
         let [pos, rope_table] = args else {
             self.errors.push(MirError::validation(

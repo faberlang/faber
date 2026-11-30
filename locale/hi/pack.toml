@@ -2906,6 +2906,21 @@ help = "complete tensor type argument दें"
 message = "{formata} value arguments स्वीकार नहीं करती; runtime reshape के लिए grid.{reshape}(shape) का उपयोग करें"
 help = "runtime reshape के लिए grid.{reshape}(shape) का उपयोग करें"
 
+[diagnostics.SEM011.issues.rope_half_retired]
+message = "`.rope_half` हटा दिया गया; `<{via} half>` के साथ `.rope` लिखें"
+help = "`x.rope<{magnitudo} dim, {via} half>(pos, table)` लिखें"
+[diagnostics.SEM011.issues.softmax_causal_retired]
+message = "`.softmax_causal` हटा दिया गया; `<{via} causal>` के साथ `.softmax` लिखें"
+help = "`x.softmax<{via} causal>()` लिखें"
+[diagnostics.SEM011.issues.rope_policy_invalid]
+message = "rope लेआउट नीति `{interleaved}` या `{half}` होनी चाहिए"
+help = "`x.rope<{magnitudo} dim, {via} {interleaved}>` या `x.rope<{magnitudo} dim, {via} {half}>` लिखें"
+[diagnostics.SEM011.issues.softmax_policy_invalid]
+message = "softmax मास्क नीति `{full}` या `{causal}` होनी चाहिए"
+help = "`x.softmax<{via} {full}>()` या `x.softmax<{via} {causal}>()` लिखें"
+[diagnostics.SEM011.issues.rope_generic_order]
+message = "rope सामान्य तर्क `<{magnitudo} dim, {via} layout>` के रूप में लिखें"
+help = "आकार तर्क को `{via}` नीति तर्क से पहले लिखें"
 [diagnostics.SEM011.issues.rope_dim_required]
 message = "rope को रोटरी आयाम के लिए जेनेरिक `{magnitudo}` तर्क चाहिए; `x.rope<{magnitudo} dim>(pos, table)` का उपयोग करें"
 help = "रोटरी आयाम को जेनेरिक `{magnitudo}` तर्क के रूप में दें: `x.rope<{magnitudo} dim>(pos, table)`"
@@ -4391,8 +4406,6 @@ flatten = "flatten"
 gather = "gather"
 rms_norm = "rms_norm"
 rope = "rope"
-rope_half = "rope_half"
-softmax_causal = "softmax_causal"
 gelu = "gelu"
 silu = "silu"
 sqrt = "sqrt"

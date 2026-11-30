@@ -246,6 +246,12 @@ pub(super) fn interned_catalog_generics(
             Some(CatalogGenericDefault::Valor) => Some(SemanticGenericParamDefault::Typus(
                 checker.types.primitive(Primitive::Valor),
             )),
+            Some(CatalogGenericDefault::PolicyWord(word)) => {
+                let symbol = interned_catalog_name(checker, word).unwrap_or(Symbol(0));
+                Some(SemanticGenericParamDefault::Policy(
+                    radix_types::GenericPolicyArg::Policy(symbol),
+                ))
+            }
             None => None,
         };
         out.push(GenericParamDescriptor {
@@ -479,6 +485,82 @@ pub(super) fn is_float_same_as_receiver_method(
         .is_some_and(|entry| matches!(entry.return_kind, IntrinsicReturnKind::SameAsReceiver))
 }
 
+/// Validate explicit `<via Word>` arguments on the tensor policy rows.
+///
+/// `rope` accepts the layout words `interleaved` and `half`; `softmax` accepts
+/// `full` and `causal`. A forwarded enclosing `<via V>` parameter is admitted
+/// for generic forwarding. `rope` also fixes the written order as `<size …,
+/// via …>`, so a policy argument before a size argument reports
+/// `rope_generic_order`. Returns whether the call was rejected.
+fn reject_tensor_policy_args(
+    checker: &mut TypeChecker<'_>,
+    entry: &MethodIntrinsic,
+    explicit_type_args: &[TypeId],
+    args: &mut [HirCallArg],
+    span: radix_lexer::Span,
+) -> bool {
+    let Some(interner) = checker.interner else {
+        return false;
+    };
+    let mut saw_size = false;
+    for (index, &ty) in explicit_type_args.iter().enumerate() {
+        let Type::Param(symbol) = checker.types.get(ty) else {
+            continue;
+        };
+        let symbol = *symbol;
+        let spelling = interner.resolve(symbol);
+        if radix_types::parse_explicit_size(spelling).is_some() {
+            saw_size = true;
+            continue;
+        }
+        let Some(word) = radix_types::parse_explicit_policy(spelling) else {
+            continue;
+        };
+        if entry.faber_name == "rope"
+            && !saw_size
+            && explicit_type_args[index + 1..].iter().any(|candidate| {
+                matches!(
+                    checker.types.get(*candidate),
+                    Type::Param(candidate_symbol)
+                        if radix_types::parse_explicit_size(interner.resolve(*candidate_symbol)).is_some()
+                )
+            })
+        {
+            checker.invalid_operand_types("rope_generic_order", span);
+            checker.typecheck_call_arg_exprs(args);
+            return true;
+        }
+        // The parameter maps key the unmarked operand, while `symbol` spells
+        // the `via ` transport marker around it.
+        let is_forwarded = interner.lookup(word).is_some_and(|operand| {
+            checker
+                .fn_scope
+                .generics
+                .kinds
+                .get(&operand)
+                .is_some_and(|kind| *kind == radix_syntax::GenericParamKind::Via)
+                || checker
+                    .resolver
+                    .lookup(operand)
+                    .and_then(|def_id| checker.resolver.get_symbol(def_id))
+                    .is_some_and(|symbol| symbol.kind == crate::SymbolKind::PolicyParam)
+        });
+        if is_forwarded {
+            continue;
+        }
+        if !entry.admits_via_word(word) {
+            let issue = match entry.faber_name {
+                "rope" => "rope_policy_invalid",
+                _ => "softmax_policy_invalid",
+            };
+            checker.invalid_operand_types(issue, span);
+            checker.typecheck_call_arg_exprs(args);
+            return true;
+        }
+    }
+    false
+}
+
 /// Check a compiler-owned method after ordinary receiver expression checking.
 ///
 /// Receiver and argument IDs/types and `name` belong to this analysis. The receiver
@@ -547,17 +629,24 @@ pub(super) fn check_intrinsic_method_call(
                     // entry) keep today's silent miss so unknown-method diagnostics
                     // stay pack-agnostic.
                     if entry.is_none()
-                        && lookup_intrinsic_row_for_id(
+                        && let Some(canonical_entry) = lookup_intrinsic_row_for_id(
                             checker,
                             payload_ty,
                             resolved,
                             method_name.as_str(),
                             args.len(),
                         )
-                        .is_some()
                     {
-                        checker.undefined_member("unknown_method", span);
-                        return Some(checker.error_type);
+                        if canonical_entry.retired_issue.is_some() {
+                            // Retired spellings keep a row only to answer with
+                            // their named diagnostic; the pack no longer owns a
+                            // surface row for them.
+                            entry = Some(canonical_entry);
+                            effective_name = method_name.as_str();
+                        } else {
+                            checker.undefined_member("unknown_method", span);
+                            return Some(checker.error_type);
+                        }
                     }
                 }
                 // la pack or no pack: registry-direct lookup (canonical Latin identity).
@@ -596,6 +685,16 @@ pub(super) fn check_intrinsic_method_call(
     } else {
         entry
     };
+    if let Some(issue) = entry.retired_issue {
+        checker.invalid_operand_types(issue, span);
+        checker.typecheck_call_arg_exprs(args);
+        return Some(checker.error_type);
+    }
+    if matches!(entry.faber_name, "rope" | "softmax")
+        && reject_tensor_policy_args(checker, entry, explicit_type_args, args, span)
+    {
+        return Some(checker.error_type);
+    }
     if entry.generic.is_empty() && !explicit_type_args.is_empty() {
         checker.invalid_operand_types(ISSUE_INTRINSIC_METHOD_TYPE_ARGS, span);
         checker.typecheck_call_arg_exprs(args);

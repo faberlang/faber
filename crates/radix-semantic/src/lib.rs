@@ -1475,6 +1475,9 @@ fn intern_catalog_generic_names(interner: &mut Interner) {
     for entry in radix_intrinsics::INTRINSICS {
         for param in entry.generic {
             interner.intern(param.name);
+            if let Some(radix_intrinsics::CatalogGenericDefault::PolicyWord(word)) = param.default {
+                interner.intern(word);
+            }
         }
     }
     for entry in radix_intrinsics::NAMESPACE_INTRINSICS {

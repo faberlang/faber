@@ -2292,6 +2292,12 @@ fn snapshot_interface_callable_inner(
                                     interner.resolve(*member).to_owned(),
                                 ))
                             }
+                            SemanticGenericParamDefault::Policy(
+                                radix_types::GenericPolicyArg::Policy(member)
+                                | radix_types::GenericPolicyArg::Param(member),
+                            ) => Ok(InterfaceGenericParamDefault::Via(
+                                interner.resolve(*member).to_owned(),
+                            )),
                         })
                         .transpose()?,
                 })

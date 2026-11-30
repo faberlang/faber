@@ -1,16 +1,17 @@
-//! Unit test for the `rope_half<magnitudo dim>(pos, rope_table)` intrinsic: the source
-//! spelling of the half-split (Qwen / GPT-NeoX `rotate_half`) RoPE pairing.
+//! Unit test for the `<via half>` layout policy on `.rope`: the half-split
+//! (Qwen / GPT-NeoX `rotate_half`) RoPE pairing.
 //!
-//! The registry row added for `rope_half` maps it to
+//! The `rope` row's default `via interleaved` maps to
+//! `MirCollectionOp::TensorRope`, and `<via half>` maps to
 //! `MirCollectionOp::TensorRopeHalf`; this proves, through the full language
 //! frontend (lex → parse → semantic → HIR → MIR) plus the CPU runner, that:
-//! - `x.rope_half<size 4>(0, table)` lowers to `TensorRopeHalf` and the runner
-//!   rotates the half-split pairs `(x[k], x[k + dim/2])`: with cos = 0 and
-//!   sin = 1 the unit at `x[0]` lands at `x[2]` (the pair partner for `k = 0`
-//!   at `dim = 4`), not at `x[1]`;
-//! - the same input through `rope_norm<magnitudo 4>` rotates the consecutive pairs
-//!   `(x[2k], x[2k+1])` and lands the unit at `x[1]`, so the two spellings
-//!   select distinct pairings.
+//! - `x.rope<magnitudo 4, via half>(0, table)` lowers to `TensorRopeHalf` and the
+//!   runner rotates the half-split pairs `(x[k], x[k + dim/2])`: with cos = 0
+//!   and sin = 1 the unit at `x[0]` lands at `x[2]` (the pair partner for
+//!   `k = 0` at `dim = 4`), not at `x[1]`;
+//! - the same input through `rope<magnitudo 4>` rotates the consecutive pairs
+//!   `(x[2k], x[2k+1])` and lands the unit at `x[1]`, so the policy word
+//!   selects the pairing.
 //!
 //! The values are hand-chosen: the table row is `(angle, cos, sin) =
 //! (0, 0, 1)` for both pairs, so the result is exactly `[0, 0, 1, 0]` for the
@@ -23,14 +24,14 @@ use crate::mir::{BufferHost, RunSourceError, run_source};
 /// Run an `incipit` block over the rank-1 fixture tensor `[1, 0, 0, 0]` with
 /// the pinned `(0, 0, 1)` table, apply `x.<method><magnitudo 4>(0, table)`, and return
 /// the `nota` result.
-fn run_unit_rope(method: &str) -> Vec<f64> {
+fn run_unit_rope(generic_args: &str) -> Vec<f64> {
     let source = format!(
         "incipit {{
     sit lista<f32> flat ← [1.0, 0.0, 0.0, 0.0]
     sit tensor<f32, [4]> x ← flat ↦ tensor<f32, [4]>
     sit lista<f32> table_flat ← [0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
     sit tensor<f32, [1, 2, 3]> rope_table ← table_flat ↦ tensor<f32, [1, 2, 3]>
-    sit tensor<f32, [4]> y ← x.{method}<magnitudo 4>(0, rope_table)
+    sit tensor<f32, [4]> y ← x.rope<{generic_args}>(0, rope_table)
     nota y
 }}"
     );
@@ -44,11 +45,11 @@ fn run_unit_rope(method: &str) -> Vec<f64> {
     match run_source(&session, "rope_half.fab", &source, &mut host) {
         Ok(()) => {}
         Err(RunSourceError::Frontend(diagnostics)) => {
-            panic!("rope_half source should analyze cleanly: {diagnostics:?}")
+            panic!("rope source should analyze cleanly: {diagnostics:?}")
         }
-        Err(RunSourceError::Mir(error)) => panic!("rope_half source should lower cleanly: {error:?}"),
+        Err(RunSourceError::Mir(error)) => panic!("rope source should lower cleanly: {error:?}"),
         Err(RunSourceError::Stepper(errors)) => {
-            panic!("runner should run the pinned rope_half: {errors:?}")
+            panic!("runner should run the pinned rope policy: {errors:?}")
         }
     }
     assert_eq!(
@@ -91,7 +92,7 @@ fn assert_tensor(name: &str, observed: &[f64], expected: &[f64]) {
 /// rotates into its pair partner `x[2]` for `dim = 4` and stays out of `x[1]`.
 #[test]
 fn rope_half_rotates_half_split_pairs() {
-    let observed = run_unit_rope("rope_half");
+    let observed = run_unit_rope("magnitudo 4, via half");
     assert_tensor("rope_half", &observed, &[0.0, 0.0, 1.0, 0.0]);
     assert!(
         observed[2] > 0.5,
@@ -107,7 +108,7 @@ fn rope_half_rotates_half_split_pairs() {
 /// `(0, 1)`), proving the two spellings select different pairings.
 #[test]
 fn rope_norm_on_same_input_rotates_consecutive_pairs() {
-    let observed = run_unit_rope("rope");
+    let observed = run_unit_rope("magnitudo 4");
     assert_tensor("rope_norm", &observed, &[0.0, 1.0, 0.0, 0.0]);
     assert!(
         observed[1] > 0.5,

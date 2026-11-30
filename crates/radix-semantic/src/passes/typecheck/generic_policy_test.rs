@@ -464,3 +464,25 @@ implendum Porta {
     );
     rejects_with_issue(&interface_method_foreign, "generic_policy_arg_invalid");
 }
+
+#[test]
+fn forwards_enclosing_policy_param_to_a_tensor_policy_row() {
+    let fixture = crate::test_support::analyze_source_la(
+        r"functio rotate<magnitudo D, via Layout>(tensor<f32, [D]> x, tensor<f32, [1, D, 3]> table) → tensor<f32, [D]> {
+    redde x.rope<magnitudo D, via Layout>(0, table)
+}
+
+functio mask<via Mask>(tensor<f32, [4, 4]> x) → tensor<f32, [4, 4]> {
+    redde x.softmax<via Mask>()
+}
+
+incipit {
+    sit tensor<f32, [4]> x ← vacua
+    sit tensor<f32, [1, 4, 3]> table ← vacua
+    sit tensor<f32, [4]> y ← rotate<magnitudo 4, via half>(x, table)
+    sit tensor<f32, [4, 4]> m ← vacua
+    sit tensor<f32, [4, 4]> n ← mask<via causal>(m)
+}",
+    );
+    accepts(&fixture);
+}

@@ -572,17 +572,18 @@ pub enum MirCollectionOp {
     /// width; squares accumulate in f64, then mean and inverse-root scale use f32.
     /// MIR validation and device-plan construction check their respective axis/peer facts.
     TensorRmsNorm,
-    /// Consecutive-pair rotary position embedding (`rope_norm`): pairs
-    /// `(x[2k], x[2k + 1])`. Operands `[x, position, dim, rope_table]` include an explicit
+    /// Consecutive-pair rotary position embedding (`rope` with the default
+    /// `via interleaved` layout): pairs `(x[2k], x[2k + 1])`. Operands `[x, position, dim, rope_table]` include an explicit
     /// `[rows, dim / 2, 3]` table of angle/cosine/sine entries, where rows is the product
     /// of leading extents. The table supplies the rotation; this category supplies no
     /// frequency base. In the runner, position is checked as an integer but does not
     /// index the table. `dim` must be positive, even, and no larger than the last-axis
     /// extent; later elements are preserved.
     TensorRope,
-    /// Half-pair rotary embedding (`rope_half`): pairs `(x[k], x[k + dim / 2])`.
-    /// Uses the same `[x, position, dim, rope_table]` operands and table requirements as
-    /// [`Self::TensorRope`]; only the pairing changes.
+    /// Half-pair rotary embedding (`rope` with `<via half>`): pairs
+    /// `(x[k], x[k + dim / 2])`. Uses the same `[x, position, dim, rope_table]`
+    /// operands and table requirements as [`Self::TensorRope`]; only the pairing
+    /// changes. The retired `.rope_half` spelling selects this operation.
     TensorRopeHalf,
     /// Row gather over the first axis (`gather`): `table[V, D]` and `ids[T]` produce
     /// `[T, D]`, preserving repeated and out-of-order IDs. Operands are `[table, ids]`,

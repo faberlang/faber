@@ -2009,6 +2009,7 @@ pub(crate) fn validate_referential_integrity(
             Some(radix_types::SemanticGenericParamDefault::Typus(ty)) => checks.check_type(*ty)?,
             Some(radix_types::SemanticGenericParamDefault::Magnitudo(_))
             | Some(radix_types::SemanticGenericParamDefault::Via(_))
+            | Some(radix_types::SemanticGenericParamDefault::Policy(_))
             | None => {}
         }
         Ok(())

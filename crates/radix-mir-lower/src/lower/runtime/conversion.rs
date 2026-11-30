@@ -601,7 +601,7 @@ impl FunctionBuilder<'_> {
     }
 
     /// Resolve the generic-call row for this call site, preferring an exact callee identity.
-    fn call_resolved_generic_row(
+    pub(super) fn call_resolved_generic_row(
         &self,
         callee: Option<DefId>,
         span: Span,

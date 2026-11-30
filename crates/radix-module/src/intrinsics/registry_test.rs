@@ -374,8 +374,9 @@ fn cci1_common_case_intrinsic_rows_resolve_on_the_tensor_receiver() {
             crate::intrinsics::IntrinsicParamKind::TensorPeer,
         ]
     );
-    assert_eq!(rope_norm.generic.len(), 1);
+    assert_eq!(rope_norm.generic.len(), 2);
     assert_eq!(rope_norm.generic[0].sort, radix_types::GenericParamSort::Magnitudo);
+    assert_eq!(rope_norm.generic[1].sort, radix_types::GenericParamSort::Via);
     assert_eq!(rope_norm.return_kind, crate::intrinsics::IntrinsicReturnKind::SameAsReceiver);
     assert_eq!(mir_collection_op(rope_norm), Some(MirCollectionOp::TensorRope));
 
@@ -415,11 +416,10 @@ fn cci1_additive_rows_preserve_existing_tensor_rows() {
     assert_eq!(mir_collection_op(softmax), Some(MirCollectionOp::TensorSoftmax));
 }
 
-/// e2133f3f: `softmax_causal` is the source spelling for the causal-masked
-/// softmax collection op — a method row, not a compiler-recognized
-/// `softmax(x + mask)` composition.
+/// The retired `softmax_causal` spelling keeps a row so typecheck answers it
+/// with `softmax_causal_retired`; `softmax` owns the default mask policy.
 #[test]
-fn softmax_causal_row_maps_to_tensor_causal_masked_softmax() {
+fn softmax_causal_row_is_retired_and_softmax_admits_the_mask_word() {
     let mut types = TypeTable::new();
     let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     let shape = types.unspecified_shape();
@@ -427,7 +427,13 @@ fn softmax_causal_row_maps_to_tensor_causal_masked_softmax() {
     let tensor_ty = types.get(tensor_id);
 
     let row = lookup_method_for_type(tensor_ty, "softmax_causal", 0).expect("tensor softmax_causal");
-    assert_eq!(mir_collection_op(row), Some(MirCollectionOp::TensorCausalMaskedSoftmax));
+    assert_eq!(row.retired_issue, Some("softmax_causal_retired"));
+
+    let softmax = lookup_method_for_type(tensor_ty, "softmax", 0).expect("tensor softmax");
+    assert_eq!(mir_collection_op(softmax), Some(MirCollectionOp::TensorSoftmax));
+    assert!(softmax.admits_via_word("full"));
+    assert!(softmax.admits_via_word("causal"));
+    assert!(!softmax.admits_via_word("half"));
 }
 
 #[test]

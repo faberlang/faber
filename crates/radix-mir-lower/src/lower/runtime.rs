@@ -525,7 +525,7 @@ impl FunctionBuilder<'_> {
                 return self.lower_tensor_limes(receiver, args, expr);
             }
         }
-        if method_name == "rope" || method_name == "rope_half" {
+        if method_name == "rope" {
             return self.lower_tensor_rope(receiver, method, &method_name, generic_args, args, expr);
         }
         if let Some(lowered) = self.lower_sermo_method(receiver, &method_name, args, expr) {
@@ -1309,7 +1309,56 @@ impl FunctionBuilder<'_> {
             }
             other => self.lookup_method_for_payload(other, method_name, args.len())?,
         };
-        radix_intrinsics::mir_collection_op(entry)
+        let op = radix_intrinsics::mir_collection_op(entry)?;
+        if method_name == "softmax" {
+            let mask = match self.resolved_catalog_policy_word(span, "mask", "full") {
+                Ok(mask) => mask,
+                Err(parameter) => {
+                    let parameter = self
+                        .context
+                        .interner
+                        .map_or_else(|| "policy".to_owned(), |interner| interner.resolve(parameter).to_owned());
+                    self.errors.push(MirError::not_yet(
+                        span,
+                        format!("forwarded softmax mask policy `{parameter}` is not specialized yet"),
+                    ));
+                    return None;
+                }
+            };
+            return Some(if mask == "causal" {
+                MirCollectionOp::TensorCausalMaskedSoftmax
+            } else {
+                op
+            });
+        }
+        Some(op)
+    }
+
+    /// Read the concrete policy word bound to one catalog generic at this call.
+    ///
+    /// The semantic generic binder records defaulted and explicit witnesses by
+    /// parameter name. A forwarded enclosing `<via V>` parameter is not a
+    /// concrete word yet; `Err(symbol)` returns it so the caller can refuse the
+    /// specialization by name instead of guessing.
+    fn resolved_catalog_policy_word(&self, span: Span, parameter: &str, fallback: &str) -> Result<String, Symbol> {
+        let Some(interner) = self.context.interner else {
+            return Ok(fallback.to_owned());
+        };
+        if let Some(row) = self.call_resolved_generic_row(None, span)
+            && let Some(binding) = row
+                .bindings
+                .iter()
+                .find(|binding| interner.resolve(binding.name) == parameter)
+        {
+            return match binding.witness {
+                radix_types::GenericWitness::Via(radix_types::GenericPolicyArg::Policy(symbol)) => {
+                    Ok(interner.resolve(symbol).to_owned())
+                }
+                radix_types::GenericWitness::Via(radix_types::GenericPolicyArg::Param(symbol)) => Err(symbol),
+                _ => Ok(fallback.to_owned()),
+            };
+        }
+        Ok(fallback.to_owned())
     }
 
     fn lookup_method_for_payload(

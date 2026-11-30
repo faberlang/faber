@@ -1397,6 +1397,14 @@ impl super::FaberCodegen<'_> {
                     SemanticGenericParamDefault::Via(member) => {
                         writer.write(&self.symbol_to_string(*member));
                     }
+                    SemanticGenericParamDefault::Policy(radix_types::GenericPolicyArg::Policy(
+                        member,
+                    ))
+                    | SemanticGenericParamDefault::Policy(radix_types::GenericPolicyArg::Param(
+                        member,
+                    )) => {
+                        writer.write(&self.symbol_to_string(*member));
+                    }
                 }
             }
         }

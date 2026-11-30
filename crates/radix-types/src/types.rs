@@ -2358,6 +2358,14 @@ impl TypeTable {
                 Some(SemanticGenericParamDefault::Magnitudo(a_value)),
                 Some(SemanticGenericParamDefault::Magnitudo(b_value)),
             ) => a_value == b_value,
+            (
+                Some(SemanticGenericParamDefault::Via(a_member)),
+                Some(SemanticGenericParamDefault::Via(b_member)),
+            ) => a_member == b_member,
+            (
+                Some(SemanticGenericParamDefault::Policy(a_policy)),
+                Some(SemanticGenericParamDefault::Policy(b_policy)),
+            ) => a_policy == b_policy,
             (None, None) => true,
             _ => false,
         }
@@ -4168,6 +4176,10 @@ pub enum SemanticGenericParamDefault {
     /// Bare policy-member default, legal on [`GenericParamSort::Via`]
     /// parameters. Checked against the parameter's domain when it has one.
     Via(LexSymbol),
+    /// Compiler-owned policy default, carrying the concrete policy or a
+    /// forwarded policy parameter. Used by catalog intrinsic rows whose word
+    /// vocabulary is fixed by the row.
+    Policy(GenericPolicyArg),
 }
 
 /// One ordered generic parameter of a callable contract.

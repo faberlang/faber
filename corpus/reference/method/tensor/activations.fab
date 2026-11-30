@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "tensor"
 canonical = false
 summary = "Activation and normalization methods over a tensor: relu, gelu, silu, softmax, softmax_causal, rms_norm, layer_norm, cross_entropy."
-syntax = "tensor.relu() | tensor.gelu() | tensor.silu() | tensor.softmax() | tensor.softmax_causal() | tensor.rms_norm(axis n, eps, w) | tensor.layer_norm(axis n, eps, w) | tensor.cross_entropy(target)"
+syntax = "tensor.relu() | tensor.gelu() | tensor.silu() | tensor.softmax() | tensor.softmax<via causal>() | tensor.rms_norm(axis n, eps, w) | tensor.layer_norm(axis n, eps, w) | tensor.cross_entropy(target)"
 related = ["tensor", "fractus", "lista"]
 locale = "en"
 
@@ -30,7 +30,7 @@ main {
     print a.gelu().flatten()
     print a.silu().flatten()
     print a.softmax().flatten()
-    print a.softmax_causal().flatten()
+    print a.softmax<via causal>().flatten()
     let list<f32> src_n ← [1.0, 2.0, 3.0, 4.0]
     let tf32[2, 2] n ← src_n ↦ tensor<f32, [2, 2]>
     let list<f32> src_w ← [1.0, 1.0]

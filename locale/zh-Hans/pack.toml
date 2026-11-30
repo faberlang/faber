@@ -2939,6 +2939,21 @@ help = "提供完整的 tensor type argument"
 message = "{formata} 不接受 value arguments；runtime reshape 请使用 grid.{reshape}(shape)"
 help = "runtime reshape 使用 grid.{reshape}(shape)"
 
+[diagnostics.SEM011.issues.rope_half_retired]
+message = "`.rope_half` 已移除；请使用带 `<{via} half>` 的 `.rope`"
+help = "写入 `x.rope<{magnitudo} dim, {via} half>(pos, table)`"
+[diagnostics.SEM011.issues.softmax_causal_retired]
+message = "`.softmax_causal` 已移除；请使用带 `<{via} causal>` 的 `.softmax`"
+help = "写入 `x.softmax<{via} causal>()`"
+[diagnostics.SEM011.issues.rope_policy_invalid]
+message = "rope 布局策略必须是 `{interleaved}` 或 `{half}`"
+help = "写入 `x.rope<{magnitudo} dim, {via} {interleaved}>` 或 `x.rope<{magnitudo} dim, {via} {half}>`"
+[diagnostics.SEM011.issues.softmax_policy_invalid]
+message = "softmax 掩码策略必须是 `{full}` 或 `{causal}`"
+help = "写入 `x.softmax<{via} {full}>()` 或 `x.softmax<{via} {causal}>()`"
+[diagnostics.SEM011.issues.rope_generic_order]
+message = "rope 泛型参数必须写成 `<{magnitudo} dim, {via} layout>`"
+help = "先写尺寸参数，再写 `{via}` 策略参数"
 [diagnostics.SEM011.issues.rope_dim_required]
 message = "rope 需要一个泛型 `{magnitudo}` 参数来指定旋转维度；请使用 `x.rope<{magnitudo} dim>(pos, table)`"
 help = "将旋转维度作为泛型 `{magnitudo}` 参数传入：`x.rope<{magnitudo} dim>(pos, table)`"
@@ -4424,8 +4439,6 @@ flatten = "flatten"
 gather = "gather"
 rms_norm = "rms_norm"
 rope = "rope"
-rope_half = "rope_half"
-softmax_causal = "softmax_causal"
 gelu = "gelu"
 silu = "silu"
 sqrt = "sqrt"

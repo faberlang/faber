@@ -87,6 +87,7 @@ fn macro_rows_keep_default_policy_unless_named() {
         (IntrinsicReceiver::Tensor, "formata", 0),
         (IntrinsicReceiver::Tensor, "rope", 2),
         (IntrinsicReceiver::Tensor, "rope_half", 2),
+        (IntrinsicReceiver::Tensor, "softmax", 0),
         (IntrinsicReceiver::Tensor, "limes", 0),
         (IntrinsicReceiver::Matrix, "apud", 1),
         (IntrinsicReceiver::Matrix, "ponde", 2),
@@ -124,12 +125,13 @@ fn empty_generic_rows_reject_angle_brackets_and_declared_rows_are_explicit() {
     assert_eq!(limes.generic_arity(), 1);
     assert_eq!(limes.generic[0].sort, GenericParamSort::Typus);
     for entry in INTRINSICS {
-        if matches!(entry.faber_name, "formata" | "rope" | "rope_half" | "limes")
-            || matches!(
-                (entry.receiver, entry.faber_name, entry.arg_count),
-                (IntrinsicReceiver::Lista, "sectio", 1)
-            )
-        {
+        if matches!(
+            entry.faber_name,
+            "formata" | "rope" | "rope_half" | "softmax" | "limes"
+        ) || matches!(
+            (entry.receiver, entry.faber_name, entry.arg_count),
+            (IntrinsicReceiver::Lista, "sectio", 1)
+        ) {
             continue;
         }
         assert!(
@@ -186,9 +188,10 @@ fn lookup_generic_arity_distinguishes_empty_rows() {
         "empty-generic rows do not match a nonempty generic arity"
     );
     let rope =
-        lookup_method_generic(IntrinsicReceiver::Tensor, "rope", 1, 2).expect("generic rope row");
+        lookup_method_generic(IntrinsicReceiver::Tensor, "rope", 2, 2).expect("generic rope row");
     assert_eq!(rope.generic[0].sort, GenericParamSort::Magnitudo);
-    assert!(lookup_method_generic(IntrinsicReceiver::Tensor, "rope", 0, 2).is_none());
+    assert_eq!(rope.generic[1].sort, GenericParamSort::Via);
+    assert!(lookup_method_generic(IntrinsicReceiver::Tensor, "rope", 1, 2).is_none());
 }
 
 #[test]
@@ -201,22 +204,22 @@ fn rope_half_row_is_generic_over_dim() {
 
 #[test]
 fn catalog_row_policy_words_are_isolated_metadata() {
-    let rope = lookup_method_generic(IntrinsicReceiver::Tensor, "rope", 1, 2).expect("rope row");
-    let adjacent =
-        lookup_method_generic(IntrinsicReceiver::Tensor, "rope_half", 1, 2).expect("rope_half row");
-    let annotated = MethodIntrinsic {
-        valid_via_words: &["interleaved", "half"],
-        ..*rope
-    };
-    assert_eq!(annotated.valid_via_words, &["interleaved", "half"]);
-    assert!(rope.valid_via_words.is_empty());
-    assert!(adjacent.valid_via_words.is_empty());
-    assert!(annotated.admits_via_word("interleaved"));
-    assert!(annotated.admits_via_word("half"));
-    assert!(!annotated.admits_via_word("causal"));
-    assert!(!annotated.admits_via_word("Half"));
-    assert!(adjacent.admits_via_word("causal"));
-    assert_eq!(annotated.generic_arity(), rope.generic_arity());
+    let rope = lookup_method_generic(IntrinsicReceiver::Tensor, "rope", 2, 2).expect("rope row");
+    let softmax =
+        lookup_method_generic(IntrinsicReceiver::Tensor, "softmax", 1, 0).expect("softmax row");
+    let plain = lookup_method_generic(IntrinsicReceiver::Tensor, "rope_half", 1, 2)
+        .expect("retired rope_half row");
+    assert_eq!(rope.valid_via_words, &["interleaved", "half"]);
+    assert_eq!(softmax.valid_via_words, &["full", "causal"]);
+    assert!(plain.valid_via_words.is_empty());
+    assert!(rope.admits_via_word("interleaved"));
+    assert!(rope.admits_via_word("half"));
+    assert!(!rope.admits_via_word("causal"));
+    assert!(!rope.admits_via_word("Half"));
+    assert!(softmax.admits_via_word("causal"));
+    assert!(plain.admits_via_word("causal"));
+    assert_eq!(rope.generic_arity(), 2);
+    assert_eq!(softmax.generic_arity(), 1);
 }
 
 #[test]

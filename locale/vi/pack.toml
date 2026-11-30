@@ -2927,6 +2927,21 @@ help = "cung cấp một đối số kiểu tensor đầy đủ"
 message = "{formata} không nhận đối số giá trị; dùng grid.{reshape}(shape) để reshape runtime"
 help = "dùng grid.{reshape}(shape) để reshape runtime"
 
+[diagnostics.SEM011.issues.rope_half_retired]
+message = "`.rope_half` đã bị loại bỏ; dùng `.rope` với `<{via} half>`"
+help = "viết `x.rope<{magnitudo} dim, {via} half>(pos, table)`"
+[diagnostics.SEM011.issues.softmax_causal_retired]
+message = "`.softmax_causal` đã bị loại bỏ; dùng `.softmax` với `<{via} causal>`"
+help = "viết `x.softmax<{via} causal>()`"
+[diagnostics.SEM011.issues.rope_policy_invalid]
+message = "chính sách bố cục rope phải là `{interleaved}` hoặc `{half}`"
+help = "viết `x.rope<{magnitudo} dim, {via} {interleaved}>` hoặc `x.rope<{magnitudo} dim, {via} {half}>`"
+[diagnostics.SEM011.issues.softmax_policy_invalid]
+message = "chính sách mặt nạ softmax phải là `{full}` hoặc `{causal}`"
+help = "viết `x.softmax<{via} {full}>()` hoặc `x.softmax<{via} {causal}>()`"
+[diagnostics.SEM011.issues.rope_generic_order]
+message = "tham số generic của rope phải viết là `<{magnitudo} dim, {via} layout>`"
+help = "viết tham số kích thước trước tham số chính sách `{via}`"
 [diagnostics.SEM011.issues.rope_dim_required]
 message = "rope cần đối số generic `{magnitudo}` cho chiều xoay; dùng `x.rope<{magnitudo} dim>(pos, table)`"
 help = "truyền chiều xoay dưới dạng đối số generic `{magnitudo}`: `x.rope<{magnitudo} dim>(pos, table)`"
@@ -4411,8 +4426,6 @@ flatten = "flatten"
 gather = "gather"
 rms_norm = "rms_norm"
 rope = "rope"
-rope_half = "rope_half"
-softmax_causal = "softmax_causal"
 gelu = "gelu"
 silu = "silu"
 sqrt = "sqrt"
