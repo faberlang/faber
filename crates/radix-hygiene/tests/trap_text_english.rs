@@ -991,7 +991,11 @@ fn core_words(pack: &str) -> HashSet<String> {
 
 // Callee shapes whose arguments are trap text in every backend, named with
 // the paren that opens the argument list. `(error ` is the s-expression trap
-// form; its paren is the first character of the match.
+// form; its paren is the first character of the match. The second block
+// covers the emitter crates: the Rust-level helpers whose string arguments
+// become generated-code trap calls (`trap_form::fail`, `c_trap_lit`,
+// `conversion_fail`) and the generated-code raise shapes the templates spell
+// (`FaberTrap`, `__faberRaise`, `faber_fail`).
 const PAREN_TRAP_CALLEES: &[&str] = &[
     "TrapFail(",
     "TrapFailWith(",
@@ -1005,6 +1009,18 @@ const PAREN_TRAP_CALLEES: &[&str] = &[
     "generate_conversion_failure_result(",
     "raise FaberError(",
     "(error ",
+    "FaberTrap(",
+    "__faberRaise(",
+    "faber_fail(",
+    "c_trap(",
+    "c_trap_lit(",
+    "c_abort(",
+    "c_abort_lit(",
+    "trap_form::fail(",
+    "trap_form::fail_raw(",
+    "trap_form::conversion_fail(",
+    "trap_form::abort(",
+    "trap_form::abort_raw(",
 ];
 
 // The s-expression trap prefix. It appears inside decoded string literals,
@@ -1405,21 +1421,279 @@ fn gate_hits(
     hits
 }
 
+// Emitter trap literals: hits retained only inside a trap callee's argument
+// range. The emitter crates legitimately spell la display tokens, canonical
+// type keys and module names in their other literals (la-mode display and
+// wire identifiers), so only the text a raised failure prints is enforced.
+fn trap_literal_hits(
+    source: &str,
+    language: Language,
+    core: &HashSet<String>,
+    functions: &HashSet<String>,
+) -> Vec<(usize, String, String)> {
+    let extracted = scan_source(source, language);
+    let ranges = trap_ranges(source, language);
+    let mut hits = Vec::new();
+    for (start, text) in extracted
+        .literals
+        .iter()
+        .chain(extracted.template_prose.iter())
+    {
+        for (inner, word) in word_hit_offsets(text, core, functions) {
+            hits.push((start + inner, text.clone(), word));
+        }
+    }
+    hits.retain(|(offset, _, _)| {
+        ranges
+            .iter()
+            .any(|(start, end)| start <= offset && offset < end)
+    });
+    hits
+}
+
+// These label functions supply the words interpolated into conversion traps.
+fn trap_label_hits(
+    source: &str,
+    core: &HashSet<String>,
+    functions: &HashSet<String>,
+) -> Vec<(usize, String, String)> {
+    let declaration = "fn label(";
+    let start = source
+        .find(declaration)
+        .expect("trap label function missing");
+    let open = start + source[start..].find('{').expect("label body missing");
+    let chars: Vec<_> = source.char_indices().collect();
+    let end = balanced_end(&chars, open, Language::Rust).expect("unclosed label body");
+    let mut hits = Vec::new();
+    for (offset, literal) in scan_source(&source[open..end], Language::Rust).literals {
+        for (inner, word) in word_hit_offsets(&literal, core, functions) {
+            hits.push((open + offset + inner, literal.clone(), word));
+        }
+    }
+    hits
+}
+
+const TRAP_LABEL_FILES: &[&str] = &[
+    "crates/radix-mir-sexp/src/value.rs",
+    "crates/radix-mir-sexp/src/value_carrier.rs",
+];
+
 // Root directories (or single files) the gate traverses: the contract trap
-// module, the four shipped runtimes minus their tests, the eight hir
-// emitter crates, and the mir sexp and wasm backends. mir-llvm is deleted
+// module, the four shipped runtimes minus their tests. mir-llvm is deleted
 // from the tree. C headers and Swift sources are scanned with the Rust
-// lexer approximation; Python emitter templates and the mir-sexp racket
-// files carry no scanned literals of their own.
-// The emitter crates (radix-hir-*) and the mir backends (radix-mir-sexp,
-// radix-mir-wasm) are next: their diagnostic slugs and foreign-code templates
-// are ledger classes that still need their occurrence inventories taken.
+// lexer approximation. The emitter crates and mir backends are scanned by
+// [`trap_literal_hits`] over [`TRAP_LITERAL_ROOTS`] below.
 const ROOTS: &[(&str, &[&str], bool)] = &[
     ("crates/radix-runtime-contract/src/trap.rs", &["rs"], true),
     ("runtime/c", &["c", "h", "inc"], true),
     ("runtime/go", &["go"], false),
     ("runtime/rust/src", &["rs"], true),
     ("runtime/typescript", &["ts"], false),
+];
+
+// Emitter and mir-backend roots, scanned for trap literals only: these
+// crates legitimately spell la display tokens, canonical type keys and
+// module names in non-trap literals (la-mode display, wire identifiers),
+// so only the literals inside a trap callee's argument range — the text a
+// raised failure prints — are enforced. The eight hir emitter crates and
+// the mir sexp and wasm backends are covered; mir-llvm is deleted from the
+// tree. C headers and Swift/Python/TS templates are scanned with the Rust
+// lexer approximation, which decodes the emitted-code trap calls nested
+// inside their template strings.
+const TRAP_LITERAL_ROOTS: &[(&str, &[&str], bool)] = &[
+    ("crates/radix-hir-c/src", &["rs"], true),
+    ("crates/radix-hir-fortran/src", &["rs"], true),
+    ("crates/radix-hir-go/src", &["rs"], true),
+    ("crates/radix-hir-haskell/src", &["rs"], true),
+    ("crates/radix-hir-python/src", &["rs", "py"], true),
+    ("crates/radix-hir-rust/src", &["rs"], true),
+    ("crates/radix-hir-swift/src", &["rs"], true),
+    ("crates/radix-hir-ts/src", &["rs"], true),
+    ("crates/radix-mir-sexp/src", &["rs"], true),
+    ("crates/radix-mir-wasm/src", &["rs"], true),
+];
+
+// Exact (file, literal, word) triples inside emitter trap literals that are
+// not la type spellings in trap text: the English function words the trap
+// prose carries ("in" of "does not fit in", "non" of "non-negative",
+// "non-exhaustive", "non-ASCII"), and the Python tensor error-table lookup
+// keys (the printed text is the table's value, not the key). Repeated lines
+// are repeated occurrences.
+const TRAP_LITERAL_EXCEPTIONS: &[(&str, &str, &str)] = &[
+    // crates/radix-hir-c/src/list.rs
+    (
+        "crates/radix-hir-c/src/list.rs",
+        "if ({from_cell} < 0 || {end_cell} < 0) {{ faber_trap(\"expected non-negative integer index\"); }} if (!({from_cell} <= {guard_end} && {guard_end} <= {len_cell})) {{ char faber_reason[128]; (void)snprintf(faber_reason, sizeof faber_reason, \"list range %\" PRId64 \"‥%\" PRId64 \" outside 0‥%\" PRId64, {from_cell}, {guard_end}, {len_cell}); faber_trap(faber_reason); }} ",
+        "non",
+    ),
+    // crates/radix-hir-fortran/src/helpers.rs
+    (
+        "crates/radix-hir-fortran/src/helpers.rs",
+        "\n    ! A store into a sized integer slot: the value must lie in [lo, hi].\n    function faber_fit(x, lo, hi, name) result(r)\n        integer(wk), intent(in) :: x\n        integer(int64), intent(in) :: lo, hi\n        character(len=*), intent(in) :: name\n        integer(int64) :: r\n        character(len=48) :: shown\n        if (x < int(lo, wk) .or. x > int(hi, wk)) then\n            write(shown, '(I0)') x\n            call faber_fail(trim(shown)//' does not fit in `'//name//'`')\n        end if\n        r = int(x, int64)\n    end function faber_fit\n",
+        "in",
+    ),
+    (
+        "crates/radix-hir-fortran/src/helpers.rs",
+        "\n    ! A store into an i64 slot: the value must fit.\n    function faber_i64(x) result(r)\n        integer(wk), intent(in) :: x\n        integer(int64) :: r\n        character(len=48) :: shown\n        if (x < -9223372036854775807_wk - 1_wk .or. x > 9223372036854775807_wk) then\n            write(shown, '(I0)') x\n            call faber_fail(trim(shown)//' does not fit in `i64`')\n        end if\n        r = int(x, int64)\n    end function faber_i64\n",
+        "in",
+    ),
+    // crates/radix-hir-go/src/expr/convert/dynamic_numeric.rs
+    (
+        "crates/radix-hir-go/src/expr/convert/dynamic_numeric.rs",
+        "does not fit in `{}` (collection element)",
+        "in",
+    ),
+    (
+        "crates/radix-hir-go/src/expr/convert/dynamic_numeric.rs",
+        "non-ASCII byte",
+        "non",
+    ),
+    // crates/radix-hir-go/src/expr/ops.rs
+    (
+        "crates/radix-hir-go/src/expr/ops.rs",
+        "does not fit in `{name}` (collection element)",
+        "in",
+    ),
+    (
+        "crates/radix-hir-go/src/expr/ops.rs",
+        "does not fit in `{name}` (collection element)",
+        "in",
+    ),
+    // crates/radix-hir-go/src/stmt.rs
+    (
+        "crates/radix-hir-go/src/stmt.rs",
+        "non-exhaustive match",
+        "non",
+    ),
+    (
+        "crates/radix-hir-go/src/stmt.rs",
+        "non-exhaustive match",
+        "non",
+    ),
+    (
+        "crates/radix-hir-go/src/stmt.rs",
+        "non-exhaustive match",
+        "non",
+    ),
+    (
+        "crates/radix-hir-go/src/stmt.rs",
+        "non-exhaustive match",
+        "non",
+    ),
+    // crates/radix-hir-python/src/intrinsic.rs
+    (
+        "crates/radix-hir-python/src/intrinsic.rs",
+        "        raise FaberTrap(\"expected non-negative integer index\", {})",
+        "non",
+    ),
+    // crates/radix-hir-python/src/store.rs
+    (
+        "crates/radix-hir-python/src/store.rs",
+        "raise FaberTrap(f\"{{text}} does not fit in `{{ty}}` ({{at}}){{inferred}}\", {})",
+        "in",
+    ),
+    (
+        "crates/radix-hir-python/src/store.rs",
+        "raise FaberTrap(f\"{{value}} does not fit in `i64` ({{at}})\", {})",
+        "in",
+    ),
+    (
+        "crates/radix-hir-python/src/store.rs",
+        "raise FaberTrap(f\"{{value}} does not fit in `{{ty}}` ({{at}}){{inferred}}{{note}}\", {})",
+        "in",
+    ),
+    // crates/radix-hir-python/src/tensor_runtime.py: lookup keys of the
+    // generated error table, not trap text.
+    (
+        "crates/radix-hir-python/src/tensor_runtime.py",
+        "accipe",
+        "accipe",
+    ),
+    (
+        "crates/radix-hir-python/src/tensor_runtime.py",
+        "accipe",
+        "accipe",
+    ),
+    (
+        "crates/radix-hir-python/src/tensor_runtime.py",
+        "accipe",
+        "accipe",
+    ),
+    (
+        "crates/radix-hir-python/src/tensor_runtime.py",
+        "accipe",
+        "accipe",
+    ),
+    (
+        "crates/radix-hir-python/src/tensor_runtime.py",
+        "accipe",
+        "accipe",
+    ),
+    (
+        "crates/radix-hir-python/src/tensor_runtime.py",
+        "accipe",
+        "accipe",
+    ),
+    (
+        "crates/radix-hir-python/src/tensor_runtime.py",
+        "accipe",
+        "accipe",
+    ),
+    (
+        "crates/radix-hir-python/src/tensor_runtime.py",
+        "ponde",
+        "ponde",
+    ),
+    (
+        "crates/radix-hir-python/src/tensor_runtime.py",
+        "ponde",
+        "ponde",
+    ),
+    (
+        "crates/radix-hir-python/src/tensor_runtime.py",
+        "ponde",
+        "ponde",
+    ),
+    (
+        "crates/radix-hir-python/src/tensor_runtime.py",
+        "ponde",
+        "ponde",
+    ),
+    (
+        "crates/radix-hir-python/src/tensor_runtime.py",
+        "sectio",
+        "sectio",
+    ),
+    // crates/radix-hir-rust/src/expr/register_lift.rs
+    (
+        "crates/radix-hir-rust/src/expr/register_lift.rs",
+        "if {}.len() != {}.len() {{ faber::trap::fail(\"list operands differ in length\") }} ",
+        "in",
+    ),
+    // crates/radix-hir-swift/src/expr/collection.rs
+    (
+        "crates/radix-hir-swift/src/expr/collection.rs",
+        "guard {indices}.allSatisfy({{ $0 >= 0 }}) else {{ faberFail(\"sparse index must be non-negative\", 70) }}; ",
+        "non",
+    ),
+    // crates/radix-hir-swift/src/expr/control.rs
+    (
+        "crates/radix-hir-swift/src/expr/control.rs",
+        "faberFail(\"non-exhaustive match\", 70)",
+        "non",
+    ),
+    // crates/radix-hir-ts/src/expr/control.rs
+    (
+        "crates/radix-hir-ts/src/expr/control.rs",
+        "throw __faberRaise(\"non-exhaustive match\",70,false);",
+        "non",
+    ),
+    // crates/radix-hir-ts/src/expr/convert.rs
+    (
+        "crates/radix-hir-ts/src/expr/convert.rs",
+        "; if ([...text].some((ch) => ch.charCodeAt(0) > 0x7f)) { throw __faberRaise(\"ascii conversion non-ascii byte\",70,false); } return text; } catch { ",
+        "non",
+    ),
 ];
 
 // Exact (file, literal, word) triples still in the tree, compared by
@@ -1963,7 +2237,12 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ),
     (
         "runtime/rust/src/inf.rs",
-        "inf size exhausted in potentia",
+        "inf size exhausted in multiplication: the work exceeds the ceiling of 134217728 limb products",
+        "in",
+    ),
+    (
+        "runtime/rust/src/inf.rs",
+        "inf size exhausted in multiplication: the value would exceed the ceiling of 2147483648 bits",
         "in",
     ),
     (
@@ -1972,7 +2251,6 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "in",
     ),
     // runtime/rust/src/json.rs
-    ("runtime/rust/src/json.rs", "instans", "instans"),
     // runtime/rust/src/trap.rs
     (
         "runtime/rust/src/trap.rs",
@@ -2263,6 +2541,52 @@ fn trap_and_runtime_literals_carry_no_la_spellings() {
         mismatches.is_empty(),
         "trap-text Latin exceptions drifted (+ in tree but not ledger, - in ledger but not tree): {mismatches:#?}"
     );
+
+    // The emitter and mir-backend roots carry legitimate la spellings in
+    // non-trap literals, so only their trap literals are enforced.
+    let mut emitter_actual: Vec<(String, String, String)> = Vec::new();
+    for (dir, extensions, rust) in TRAP_LITERAL_ROOTS {
+        let path = root.join(dir);
+        let files = production_sources(&path, extensions)
+            .unwrap_or_else(|error| panic!("emitter root {dir} unreadable or empty: {error}"));
+        for file in files {
+            let source = fs::read_to_string(&file).unwrap();
+            let source = if *rust {
+                strip_cfg_test_modules(&source)
+            } else {
+                source
+            };
+            let language = match file.extension().and_then(|ext| ext.to_str()).unwrap() {
+                "go" => Language::Go,
+                "ts" | "mjs" => Language::TypeScript,
+                _ => Language::Rust,
+            };
+            let rel = file
+                .strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            for (_, literal, word) in trap_literal_hits(&source, language, &core, &functions) {
+                emitter_actual.push((rel.clone(), literal, word));
+            }
+        }
+    }
+    for file in TRAP_LABEL_FILES {
+        let source = fs::read_to_string(root.join(file)).unwrap();
+        for (_, literal, word) in trap_label_hits(&source, &core, &functions) {
+            emitter_actual.push(((*file).to_owned(), literal, word));
+        }
+    }
+    let emitter_mismatches = exception_count_mismatches(
+        TRAP_LITERAL_EXCEPTIONS.iter().copied(),
+        emitter_actual
+            .iter()
+            .map(|(file, literal, word)| (file.as_str(), literal.as_str(), word.as_str())),
+    );
+    assert!(
+        emitter_mismatches.is_empty(),
+        "emitter trap-literal Latin exceptions drifted (+ in tree but not ledger, - in ledger but not tree): {emitter_mismatches:#?}"
+    );
 }
 
 fn planted_words_and_tables() -> (HashSet<String>, HashSet<String>) {
@@ -2327,6 +2651,48 @@ fn planted_single_word_and_multiline_trap_arguments_are_detected() {
         "numerus",
         "numerus"
     )));
+}
+
+#[test]
+fn planted_emitter_trap_literals_are_enforced_and_scoped() {
+    let (core, functions) = planted_words_and_tables();
+    // An emitter template embedding a foreign trap call is trap context, even
+    // though the la spelling sits inside a decoded string literal.
+    let template = r#"writer.write("faberFail(\"numerus overflow\", 70)");"#;
+    assert_eq!(
+        hit_words(trap_literal_hits(
+            template,
+            Language::Rust,
+            &core,
+            &functions
+        )),
+        ["numerus"]
+    );
+    // The same la spelling outside a trap callee is an la display token, not
+    // trap text, so the emitter scan does not enforce it.
+    let display = r#"writer.write("const LABEL: &str = \"numerus\";");"#;
+    assert!(trap_literal_hits(display, Language::Rust, &core, &functions).is_empty());
+    // The Rust-level emitter helpers whose arguments become trap calls count
+    // too, in every spelling the emitters use.
+    for source in [
+        r#"crate::trap_form::fail(codegen, "textus to numerus conversion failed")"#,
+        r#"crate::trap::c_trap_lit("no ordo member has this value", kind)"#,
+        r#"writer.write("throw __faberRaise(\"vector conversio width mismatch\",70,false);")"#,
+    ] {
+        assert!(!trap_literal_hits(source, Language::Rust, &core, &functions).is_empty());
+    }
+}
+
+#[test]
+fn planted_trap_label_is_detected() {
+    let (core, functions) = planted_words_and_tables();
+    let source = r#"fn label(self) -> &'static str { match self { Self::Number => "numerus" } }"#;
+    assert_eq!(
+        hit_words(trap_label_hits(source, &core, &functions)),
+        ["numerus"]
+    );
+    let english = r#"fn label(self) -> &'static str { match self { Self::Number => "integer" } }"#;
+    assert!(trap_label_hits(english, &core, &functions).is_empty());
 }
 
 #[test]

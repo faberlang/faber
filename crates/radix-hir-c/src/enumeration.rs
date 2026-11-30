@@ -599,7 +599,7 @@ impl Emitter<'_> {
                     format!(
                         "({}, NULL)",
                         crate::trap::c_abort_lit(
-                            "no ordo member has this value",
+                            "no enum member has this value",
                             radix_runtime_contract::trap::TrapKind::ProgramLogic,
                         )
                     )

@@ -281,7 +281,7 @@ impl FunctionBuilder<'_> {
             let Type::Vector(_, width) = self.normalized_type(arg_ty).clone() else {
                 self.errors.push(MirError::unsupported(
                     expr.span,
-                    "matrix applica requires vector peer before MIR lowering",
+                    "matrix apply requires vector peer before MIR lowering",
                 ));
                 return None;
             };
@@ -293,13 +293,13 @@ impl FunctionBuilder<'_> {
                 *w as u8
             } else {
                 self.errors
-                    .push(MirError::not_yet(expr.span, "matrix applica vector width before MIR lowering"));
+                    .push(MirError::not_yet(expr.span, "matrix apply vector width before MIR lowering"));
                 return None;
             };
             if peer_width != columns {
                 self.errors.push(MirError::unsupported(
                     expr.span,
-                    "matrix applica vector width must match matrix columns",
+                    "matrix apply vector width must match matrix columns",
                 ));
                 return None;
             }

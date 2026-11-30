@@ -662,7 +662,7 @@ pub fn lower_analyzed_unit(
         separator: interner.intern(" "),
         nihil: interner.intern(&unit.display_tokens.none),
         lockstep_length_mismatch: interner.intern("iteration sources must have equal length"),
-        ordo_no_member: interner.intern("no ordo member has this value"),
+        ordo_no_member: interner.intern("no enum member has this value"),
         potentia_negative_exponent: interner.intern(radix_runtime_contract::trap::text::NEGATIVE_EXPONENT),
         numerus_division_failed: interner.intern(radix_runtime_contract::trap::text::NUMERUS_DIVISION_FAILED),
         modulus_division_failed: interner.intern(radix_runtime_contract::trap::text::MODULUS_DIVISION_FAILED),

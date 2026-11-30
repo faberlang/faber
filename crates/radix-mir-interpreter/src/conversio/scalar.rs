@@ -1908,7 +1908,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             }
             _ => Err(RunnerError::internal(
                 span,
-                "ascii conversio requires textus or list<b8> source",
+                "ascii conversion requires text or list<b8> source",
             )),
         }
     }
