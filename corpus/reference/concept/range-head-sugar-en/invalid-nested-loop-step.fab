@@ -1,0 +1,44 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "Nested implied ranges evaluate inner entry expressions only when the outer range enters."
+syntax = "for exclusive <end>, inclusive <end> step <step> let <i>, <j> { ... }"
+related = ["for", "exclusive", "inclusive"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+fn bound() → int {
+    print "bound"
+    return -1
+}
+
+fn stride() → int {
+    print "step"
+    return 0
+}
+
+main {
+    for exclusive 0, inclusive bound() step stride() let i, j {
+        print "unreached"
+    }
+
+    print "outer empty"
+
+    for inclusive 0, inclusive bound() step stride() let i, j {
+        print "unreached"
+    }
+
+    print "after"
+}
+
++++ text stdout
+outer empty
+bound
+step

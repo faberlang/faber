@@ -215,6 +215,53 @@ fn no_faber_or_radix_environment_reads_outside_the_test_harness() {
 }
 
 #[test]
+fn cached_scan_uses_the_current_worktree() {
+    let root = std::env::temp_dir().join(format!("radix-hygiene-worktree-{}", std::process::id()));
+    let package = root.join("crates/radix-hygiene");
+    let source = root.join("crates/example/src/lib.rs");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(
+        package.join("Cargo.toml"),
+        "[package]\nname = \"radix-hygiene\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/example\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("crates/example/Cargo.toml"),
+        "[package]\nname = \"example\"\n",
+    )
+    .unwrap();
+    std::fs::write(&source, "fn main() { std::env::var(\"FABER_CANARY\"); }\n").unwrap();
+    let run_scan = || {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .current_dir(&package)
+            .args([
+                "--exact",
+                "no_faber_or_radix_environment_reads_outside_the_test_harness",
+                "--nocapture",
+            ])
+            .output()
+            .unwrap()
+    };
+    let violation = run_scan();
+    std::fs::write(&source, "fn main() {}\n").unwrap();
+    let clean = run_scan();
+    std::fs::remove_dir_all(root).unwrap();
+    assert!(!violation.status.success());
+    assert!(String::from_utf8_lossy(&violation.stderr).contains("FABER_CANARY"));
+    assert!(
+        clean.status.success(),
+        "{}",
+        String::from_utf8_lossy(&clean.stdout)
+    );
+}
+
+#[test]
 fn workspace_uses_the_current_test_checkout() {
     let cwd = std::env::current_dir().expect("current test directory");
     let expected = cwd

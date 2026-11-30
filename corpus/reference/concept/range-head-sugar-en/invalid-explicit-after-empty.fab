@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
+canonical = false
+summary = "Empty implied and explicit descending walks evaluate their bound and written step in order."
+syntax = "for exclusive <end> step <step> let <item> { ... }"
+related = ["for", "exclusive"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+fn bound() → int {
+    print "bound"
+    return -3
+}
+
+fn good() → int {
+    print "good"
+    return 2
+}
+
+fn bad() → int {
+    print "bad"
+    return 0
+}
+
+main {
+    for inclusive bound() step good() let i {
+        print "unreached implied"
+    }
+
+    for range 0 … bound() step bad() let j {
+        print "unreached explicit"
+    }
+
+    print "unreached after"
+}
+
++++ text stdout
+bound
+good
+bound
+bad
