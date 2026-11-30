@@ -36,10 +36,11 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Copy, Default, Eq, PartialEq, ValueEnum, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DeviceMode {
-    /// Admit explicitly annotated device functions only.
+    /// Admit explicitly annotated device functions; verified local helpers are
+    /// admitted too.
     #[default]
     Explicit,
-    /// Also allow analysis to admit proved ordinary functions as device variants.
+    /// Same admission, and compiled device bodies record this policy.
     Eligible,
 }
 

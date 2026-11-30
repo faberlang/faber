@@ -3,7 +3,7 @@ term = "nucleum"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "redde_stmt", "expression", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument", "additive_expr", "multiplicative_expr", "literal"]
 category = "kernel"
-summary = "Kernel legality at check time: host output, host-only types, calls to non-kernels, host calls to private kernels, and raw thread-id calls are named diagnostics."
+summary = "Kernel legality at check time: host output, host-only types, calls to host-needing helpers, host calls to private kernels, and raw thread-id calls are named diagnostics."
 syntax = "@ kernel fn k(list<f32> xs) → void { print xs }"
 related = ["nucleum", "publica", "nota"]
 locale = "en"
@@ -21,8 +21,10 @@ check_only = true
 #   • A kernel body must not need the host runtime: no console output, no
 #     conversations, no async or generator forms, no heap-backed values
 #     (`list`, `map`, `set`, `string`, `json`, `value`), no local handlers.
-#   • A kernel may call another kernel or a built-in device operation, never
-#     an ordinary function.
+#   • A kernel may call another kernel, a built-in device operation, or a
+#     same-module ordinary `fn` whose body the compiler verifies is
+#     device-legal (it composes inline); a helper that itself needs the
+#     host is refused at the call.
 #   • Only a public kernel is launchable: host code may call a public kernel
 #     but not a private one.
 #   • A kernel never names its own lane: the thread-id builtins
@@ -36,11 +38,15 @@ check_only = true
 #   • printing from a kernel to debug it — run the kernel on the runner
 #     oracle instead.
 #   • passing a `list` to a kernel — use a tensor.
+#   • calling a host-needing helper from a kernel — keep the device-legal
+#     math in its own `fn` and move the host work off the device path
+#     (corpus/reference/kernel/device-legal-helper.fab).
 #
 # See also: nucleum, publica
 # =============================================================================
 
 fn host_double(f32 x) → f32 {
+    print x
     return x * 2.0
 }
 
@@ -52,7 +58,7 @@ fn noisy(f32 x) → f32 {
     return x
 }
 
-# 2. call to an ordinary function
+# 2. call to an ordinary helper that needs the host
 @ kernel
 @ public
 fn calls_host(f32 x) → f32 {

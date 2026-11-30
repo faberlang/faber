@@ -707,7 +707,13 @@ place of one of these is non-idiomatic.
   (including tuple, optional and grouped results); host reductions keep `int`. Kernel launch requirements
   prove the coordinate extent and exact index arithmetic fit; an unproven
   tensor access still carries its runtime bounds guard and WARN033. A kernel may call
-  kernels, and a private kernel is not callable from host code. The performance-warning
+  kernels, and a private kernel is not callable from host code. A kernel or
+  thread-lane body may also call a same-module ordinary `fn` whose body the
+  compiler verifies device-legal: it composes inline under the calling entry's
+  tier and stays callable on the host
+  (`corpus/reference/kernel/device-legal-helper.fab`); a helper that needs the
+  host is refused at the device call with `SEM008:nucleum_host_call`, and a
+  `fn` from another module is not inlined. The performance-warning
   family (`WARN033` unproven kernel indices, `WARN038` host reads inside `do batch`, and
   `WARN039` guarded narrowing annotations) is scoped to device-intent bodies: kernels and
   `do device` / `do batch` regions; it is silent in ordinary host code. A `do batch` block

@@ -1,0 +1,84 @@
++++ toml
+term = "device-legal-helper"
+kind = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "kernel_decl", "functio_decl", "param_list", "parameter", "type_arguments", "type_argument", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "shape_suffix", "figura", "itera_stmt", "itera_clause", "apud_clause", "filum_clause", "itera_binding", "binding_decl", "varia_decl", "assignment", "place", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "literal", "nota_stmt", "incipit_stmt", "redde_stmt"]
+category = "kernel"
+canonical = false
+summary = "A verified same-module ordinary fn helper composes from kernel and thread-lane bodies without an eligible-mode opt-in and stays callable on the host."
+syntax = "output[[i]] ← scale(v)"
+related = ["nucleum", "filum"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# device-legal-helper — an ordinary fn composes into device bodies
+# =============================================================================
+#
+# What this teaches:
+#   • An ordinary `fn` whose body the compiler verifies is device-legal is
+#     callable from a kernel body and from a thread lane in every device
+#     mode: no eligible-mode opt-in is needed, and the call composes inline.
+#   • A helper calling another verified helper composes transitively, and a
+#     size-generic kernel demands its helper's device variant at the
+#     concrete launch.
+#   • The helper stays an ordinary host function: host code calls the same
+#     body, so one `fn` serves both sides.
+#   • A helper that needs the host stays host-only and is refused at the
+#     device call with `SEM008:nucleum_host_call`
+#     (see reject/nucleum/host-helper-effect).
+#
+# See also: nucleum, filum
+# =============================================================================
+
+fn scale(f32 x) → f32 {
+    return x * 2.0
+}
+
+fn biased(f32 x) → f32 {
+    return scale(x) + 1.0
+}
+
+@ public
+kernel doubled<size N>(tensor<f32, [N]> input, mut tensor<f32, [N]> output) → void {
+    for from input at [i] thread lane let v {
+        output[[i]] ← scale(v)
+    }
+}
+
+@ public
+kernel shifted(tensor<f32, [4]> input, mut tensor<f32, [4]> output) → void {
+    for from input at [i] thread lane let v {
+        output[[i]] ← biased(v)
+    }
+}
+
+main {
+    let list<f32, size 4> values ← [1.5, 2.5, 3.5, 4.5]
+    let tensor<f32, [4]> input ← values ↦ tensor<f32, [4]>
+    mut tensor<f32, [4]> output ← tf32[4] {}
+
+    doubled(input, mut output)
+
+    for exclusive 4 let i {
+        print output[[i]]
+    }
+
+    shifted(input, mut output)
+
+    for exclusive 4 let k {
+        print output[[k]]
+    }
+
+    print scale(21.0)
+}
+
++++ text stdout
+3.0
+5.0
+7.0
+9.0
+4.0
+6.0
+8.0
+10.0
+42.0

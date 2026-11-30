@@ -1621,63 +1621,82 @@ fn device_mode_command_probe() {
 
 #[cfg(all(feature = "device", feature = "mir-fmir"))]
 #[test]
-fn device_mode_source_commands_reject_required_helpers_before_execution() {
+fn device_mode_source_commands_admit_verified_helpers_and_refuse_host_effects() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/device/kernel-eligibility-spike/src/main.fab");
     let root = temp_dir("device-mode-source");
-    let input = root.join("main.fab");
     let source = std::fs::read_to_string(&fixture).expect("fixture");
+    // Verified local helpers compose in every device mode, so every command
+    // succeeds and `run` reaches main.
+    let verified = root.join("verified.fab");
     std::fs::write(
-        &input,
+        &verified,
         source.replace("main {", "main {\n    print \"entered-main\""),
     )
-    .expect("source");
-    for command in ["check", "build", "run"] {
-        for mode in ["explicit", "eligible"] {
-            let mut argv = vec![
-                "faber".to_owned(),
-                command.to_owned(),
-                input.display().to_string(),
-                format!("--device-mode={mode}"),
-                "--no-diagnostics".to_owned(),
-            ];
-            if command == "build" {
-                argv.extend([
-                    "--target=fmir".to_owned(),
-                    "--out-dir".to_owned(),
-                    root.display().to_string(),
-                ]);
-            }
-            if command == "run" {
-                argv.push("--device=interpreter".to_owned());
-            }
-            let output = Command::new(std::env::current_exe().expect("test executable"))
-                .args([
-                    "--exact",
-                    "commands::run::tests::device_mode_command_probe",
-                    "--nocapture",
-                ])
-                .env(
-                    "FABER_DEVICE_MODE_PROBE",
-                    serde_json::to_string(&argv).expect("arguments"),
-                )
-                .output()
-                .expect("probe");
-            assert_eq!(
-                output.status.success(),
-                mode == "eligible",
-                "{argv:?}: {output:?}"
-            );
-            if mode == "explicit" {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI exposes refusal identity only through rendered stderr.
-                assert!(
-                    stderr.contains("SEM008") || stderr.contains("SEM010"),
-                    "{stderr}"
+    .expect("verified source");
+    // A host-needing helper stays host-usable but is refused at the device
+    // call, so every command fails before execution.
+    let refused = root.join("host-effect.fab");
+    std::fs::write(
+        &refused,
+        source
+            .replace(
+                "dst[i] ← affine_helper(value)",
+                "dst[i] ← host_effect(value)",
+            )
+            .replace("main {", "main {\n    print \"entered-main\""),
+    )
+    .expect("host-effect source");
+    for (input, expect_success) in [(&verified, true), (&refused, false)] {
+        for command in ["check", "build", "run"] {
+            for mode in ["explicit", "eligible"] {
+                let mut argv = vec![
+                    "faber".to_owned(),
+                    command.to_owned(),
+                    input.display().to_string(),
+                    format!("--device-mode={mode}"),
+                    "--no-diagnostics".to_owned(),
+                ];
+                if command == "build" {
+                    argv.extend([
+                        "--target=fmir".to_owned(),
+                        "--out-dir".to_owned(),
+                        root.display().to_string(),
+                    ]);
+                }
+                if command == "run" {
+                    argv.push("--device=interpreter".to_owned());
+                }
+                let output = Command::new(std::env::current_exe().expect("test executable"))
+                    .args([
+                        "--exact",
+                        "commands::run::tests::device_mode_command_probe",
+                        "--nocapture",
+                    ])
+                    .env(
+                        "FABER_DEVICE_MODE_PROBE",
+                        serde_json::to_string(&argv).expect("arguments"),
+                    )
+                    .output()
+                    .expect("probe");
+                assert_eq!(
+                    output.status.success(),
+                    expect_success,
+                    "{argv:?}: {output:?}"
                 );
-                assert!(!String::from_utf8_lossy(&output.stdout).contains("entered-main"));
-            } else if command == "run" {
-                assert!(String::from_utf8_lossy(&output.stdout).contains("entered-main"));
+                if expect_success {
+                    if command == "run" {
+                        assert!(String::from_utf8_lossy(&output.stdout).contains("entered-main"));
+                    }
+                } else {
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI exposes refusal identity only through rendered stderr.
+                    assert!(
+                        stderr.contains("SEM008") || stderr.contains("SEM010"),
+                        "{stderr}"
+                    );
+                    assert!(!String::from_utf8_lossy(&output.stdout).contains("entered-main"));
+                }
             }
         }
     }

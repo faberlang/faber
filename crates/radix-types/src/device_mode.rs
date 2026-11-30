@@ -4,10 +4,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeviceMode {
-    /// Admit only explicitly annotated device functions.
+    /// Explicit device annotations; verified local ordinary helpers are
+    /// admitted as device variants in this mode too.
     #[default]
     Explicit,
-    /// Also admit proved ordinary functions as device variants.
+    /// Same admission, and compiled device bodies record this policy so an
+    /// explicit consumer refuses them.
     Eligible,
 }
 

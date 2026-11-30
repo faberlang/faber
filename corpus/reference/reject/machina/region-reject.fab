@@ -46,6 +46,7 @@ fn bump(tensor<f32, [4]> dom, mut tensor<f32, [4]> t, i32 step) → void {
 }
 
 fn host_double(f32 x) → f32 {
+    print x
     return x * 2.0
 }
 
@@ -94,7 +95,7 @@ main {
         bump(z, mut t, 1)
     }
 
-    # 7. a call to an ordinary function
+    # 7. a call to a host-needing helper
     do device {
         let f32 q ← host_double(3.0)
         bump(z, mut t, 1)
