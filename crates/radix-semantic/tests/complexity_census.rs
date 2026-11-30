@@ -313,6 +313,7 @@ fn census_norma_tree() -> TreeCensus {
                 .module_name()
                 .unwrap_or(module.package.as_str())
                 .to_owned(),
+            selective: false,
             visibility: Visibility::Privata,
             import_span: Span::default(),
             module,

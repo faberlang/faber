@@ -171,6 +171,7 @@ pub(crate) fn loaded_package_to_analyzed(
             .iter()
             .map(|import| LibraryImportBinding {
                 binding: import.binding.clone(),
+                selective: false,
                 visibility: Visibility::Privata,
                 import_span: Span::default(),
                 module: ResolvedLibraryModule::new(

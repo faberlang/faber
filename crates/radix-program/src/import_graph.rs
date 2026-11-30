@@ -930,6 +930,7 @@ pub fn library_import_binding(
             let binding = alias.as_ref().unwrap_or(name);
             Some(LibraryImportBinding {
                 binding: interner.resolve(binding.name).to_owned(),
+                selective: false,
                 visibility: decl.visibility,
                 import_span: decl.span,
                 module,
@@ -940,6 +941,7 @@ pub fn library_import_binding(
             // alias (driver/emit parity: `import_binding` + HIR lowering both
             // name the alias, not the module).
             binding: interner.resolve(alias.name).to_owned(),
+            selective: false,
             visibility: decl.visibility,
             import_span: decl.span,
             module,
@@ -948,6 +950,7 @@ pub fn library_import_binding(
         // semantic resolution looks up the selected members.
         ImportKind::Selective { .. } => Some(LibraryImportBinding {
             binding: interner.resolve(decl.path).to_owned(),
+            selective: true,
             visibility: decl.visibility,
             import_span: decl.span,
             module,

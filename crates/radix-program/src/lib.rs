@@ -200,6 +200,8 @@ pub struct PackageFile {
 pub struct LibraryImportBinding {
     /// Visible alias/name for a namespace import, or the specifier lookup key for a selective one.
     pub binding: String,
+    /// Whether the binding is a selective-import lookup key rather than a namespace.
+    pub selective: bool,
     /// Source import visibility, preserved for file-namespace re-export wiring.
     #[allow(dead_code)]
     pub visibility: radix_module::syntax::Visibility,

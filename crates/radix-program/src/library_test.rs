@@ -324,6 +324,7 @@ fn norma_http_generates_ordinary_rust_module() {
         .expect("norma:http must resolve");
     let import = crate::LibraryImportBinding {
         binding: "http".to_owned(),
+        selective: false,
         visibility: radix_module::syntax::Visibility::Publica,
         import_span: radix_module::lexer::Span::new(0, 0),
         module,
@@ -356,6 +357,7 @@ fn library_surfaces_for(
         .expect("norma:visibilis must resolve");
     let import = crate::LibraryImportBinding {
         binding: "visibilis".to_owned(),
+        selective: false,
         visibility: radix_module::syntax::Visibility::Publica,
         import_span: radix_module::lexer::Span::new(0, 0),
         module,
@@ -476,6 +478,7 @@ fn undeclared_reader_import(label: &str) -> (PathBuf, crate::LibraryImportBindin
         .expect("norma:nuda must resolve");
     let import = crate::LibraryImportBinding {
         binding: "nuda".to_owned(),
+        selective: false,
         visibility: radix_module::syntax::Visibility::Publica,
         import_span: radix_module::lexer::Span::new(0, 0),
         module,
@@ -540,4 +543,76 @@ fn interface_with_no_declared_locale_uses_the_driver_default_when_the_callback_s
         "a callback that supplies no pack leaves the driver default lookup in place"
     );
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn transitive_mixed_import_bindings_and_namespace_conflicts() {
+    let root = temp_root("mixed-import-bindings");
+    let src = root.join("probe/src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        src.join("x.fab"),
+        "+++\nlocale = \"en\"\n+++\n@ public\nfn value() → int { return 1 }\n",
+    )
+    .unwrap();
+    fs::write(src.join("a.fab"), "+++\nlocale = \"en\"\n+++\nimport from \"probe:x\" let { value }\nimport from \"probe:b\" let { other }\n@ public\nfn result() → int { return value() + other() }\n").unwrap();
+    fs::write(src.join("b.fab"), "+++\nlocale = \"en\"\n+++\nimport from \"probe:x\" let x\n@ public\nfn other() → int { return x.value() }\n").unwrap();
+    let resolver = LibraryResolver::new(&root);
+    let make = |name: &str, binding: &str, selective: bool| crate::LibraryImportBinding {
+        binding: binding.to_owned(),
+        selective,
+        visibility: radix_module::syntax::Visibility::Privata,
+        import_span: radix_module::lexer::Span::default(),
+        module: resolver.resolve(&format!("probe:{name}")).unwrap().unwrap(),
+    };
+    for imports in [
+        vec![make("a", "probe:a", true)],
+        vec![make("b", "probe:b", true), make("a", "probe:a", true)],
+        vec![
+            make("x", "first", false),
+            make("x", "probe:x", true),
+            make("x", "first", false),
+        ],
+    ] {
+        let mut cache = LibraryInterfaceCache::default()
+            .with_locale_loader(crate::test_support::test_locale_pack);
+        let mut diagnostics = Vec::new();
+        let expanded = expand_library_imports(&imports, &resolver, &mut cache, &mut diagnostics);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            expanded
+                .iter()
+                .filter(|i| i.module.module_name() == Some("x"))
+                .count(),
+            1
+        );
+    }
+    let mut cache =
+        LibraryInterfaceCache::default().with_locale_loader(crate::test_support::test_locale_pack);
+    let mut diagnostics = Vec::new();
+    let expanded = expand_library_imports(
+        &[
+            make("x", "probe:x", true),
+            make("x", "first", false),
+            make("x", "second", false),
+        ],
+        &resolver,
+        &mut cache,
+        &mut diagnostics,
+    );
+    assert!(expanded.is_empty());
+    assert!(diagnostics.iter().any(|d| {
+        d.args
+            .iter()
+            .any(|a| a.name == "issue" && a.value == "library_conflicting_aliases")
+    }));
+    assert!(diagnostics.iter().any(|d| {
+        d.args
+            .iter()
+            .any(|a| a.name == "existing_alias" && a.value == "first")
+            && d.args
+                .iter()
+                .any(|a| a.name == "alias" && a.value == "second")
+    }));
+    fs::remove_dir_all(root).unwrap();
 }

@@ -860,6 +860,7 @@ fn link_library_import_site(
     };
     let import = LibraryImportBinding {
         binding: first_item.binding.clone(),
+        selective: false,
         visibility: site.visibility,
         import_span: radix_module::lexer::Span::default(),
         module: module.clone(),

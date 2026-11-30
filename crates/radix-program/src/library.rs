@@ -1044,7 +1044,7 @@ struct TransitiveLibraryWalk {
     ordered: Vec<LibraryImportBinding>,
     /// Identities already appended to `ordered`.
     seen: BTreeSet<LibraryIdentityKey>,
-    /// Identity → first binding name used for it.
+    /// Identity → first namespace binding used for it.
     seen_bindings: BTreeMap<LibraryIdentityKey, String>,
     /// Identities on the active DFS path.
     visiting: BTreeSet<LibraryIdentityKey>,
@@ -1058,8 +1058,9 @@ struct TransitiveLibraryWalk {
 ///
 /// Includes each direct module itself after its dependencies, preserving input/source traversal
 /// order among otherwise independent modules. The first encountered binding represents each
-/// provider/module identity; encountering that identity under another alias is an error, even
-/// through a different parent. Cycles are reported with the active traversal labels.
+/// provider/module identity; distinct namespace aliases for that identity are an error, even
+/// through a different parent. Selective lookup keys are not aliases. Cycles are reported with
+/// the active traversal labels.
 ///
 /// Appends diagnostics to the caller's existing vector. Any error in that vector, including one
 /// present before this call, makes the returned closure empty. Empty also represents no direct
@@ -1135,7 +1136,24 @@ fn visit_transitive_library_import(
     let key = library_identity_key(&identity);
     let module_label = library_module_label(import);
 
-    if walk.seen.contains(&key) {
+    if walk.visiting.contains(&key) {
+        let mut cycle = walk.stack.clone();
+        cycle.push(module_label);
+        diagnostics.push(
+            crate::package_diagnostic_error(format!(
+                "library import cycle detected: {}",
+                cycle.join(" -> ")
+            ))
+            .with_file(import.module.interface_path.display().to_string())
+            .with_arg("issue", "library_import_cycle")
+            .with_arg("cycle", cycle.join(" -> "))
+            .with_span(import.import_span),
+        );
+        walk.cycle_detected = true;
+        return;
+    }
+
+    if !import.selective {
         if let Some(existing) = walk.seen_bindings.get(&key)
             && existing != &import.binding
         {
@@ -1152,23 +1170,12 @@ fn visit_transitive_library_import(
                     .with_span(import.import_span),
                 );
         }
-        return;
+        walk.seen_bindings
+            .entry(key.clone())
+            .or_insert_with(|| import.binding.clone());
     }
 
-    if walk.visiting.contains(&key) {
-        let mut cycle = walk.stack.clone();
-        cycle.push(module_label);
-        diagnostics.push(
-            crate::package_diagnostic_error(format!(
-                "library import cycle detected: {}",
-                cycle.join(" -> ")
-            ))
-            .with_file(import.module.interface_path.display().to_string())
-            .with_arg("issue", "library_import_cycle")
-            .with_arg("cycle", cycle.join(" -> "))
-            .with_span(import.import_span),
-        );
-        walk.cycle_detected = true;
+    if walk.seen.contains(&key) {
         return;
     }
 
@@ -1189,7 +1196,6 @@ fn visit_transitive_library_import(
     walk.stack.pop();
     walk.visiting.remove(&key);
     walk.seen.insert(key.clone());
-    walk.seen_bindings.insert(key, import.binding.clone());
     walk.ordered.push(import.clone());
 }
 
