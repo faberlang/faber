@@ -2522,9 +2522,9 @@ semantics are carried per target, on an unbounded integer of the target's own:
 - **Named gaps.** Python has no `↦ valor` and no `lista<b8>` route; the Racket
   target lacks formatted display, genus printing and `↦ valor` (as it does for
   every type); Go fails closed on a few container and intrinsic constructs
-  holding an `inf`. Swift carries `inf` through `FaberRuntime.Magnus`: it runs
-  the arithmetic, comparison, display, list-index and `遍历` range rows, and
-  every other `inf` form is a named `inf_target_unsupported` diagnostic.
+  holding an `inf`. Swift uses `FaberRuntime.Magnus` for arithmetic, comparison,
+  conversion, text, byte, `valor`, display, list-index and `遍历` range rows;
+  other forms produce a named `inf_target_unsupported` diagnostic.
   TypeScript uses `number` through ±(2⁵³−1), then promotes
   `int`, `i64`/`u64`, and 64-bit modular or saturating integer cells to exact
   `bigint` values; narrower integer widths remain `number`. Values are
