@@ -412,6 +412,14 @@ pub(crate) fn exact_trap(message: &str) -> ! {
     exit_trap(message, TrapKind::ProgramLogic)
 }
 
+fn float_text(value: f64, narrow: i32) -> String {
+    if narrow == 0 {
+        display_fractus(value)
+    } else {
+        display_fractus(f64_to_f32(value))
+    }
+}
+
 /// Print one float line; `narrow` selects the `f32` display contract.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_print_f64(
@@ -420,12 +428,7 @@ pub extern "C" fn __faber_clif_v1_print_f64(
     value: f64,
     narrow: i32,
 ) {
-    let text = if narrow == 0 {
-        display_fractus(value)
-    } else {
-        display_fractus(f64_to_f32(value))
-    };
-    emit(stream, &text);
+    emit(stream, &float_text(value, narrow));
 }
 
 /// Print one boolean line using the program's output tokens.
@@ -573,12 +576,7 @@ pub extern "C" fn __faber_clif_v1_text_from_f64(
     value: f64,
     narrow: i32,
 ) -> *const u8 {
-    let text = if narrow == 0 {
-        display_fractus(value)
-    } else {
-        display_fractus(f64_to_f32(value))
-    };
-    text_new(arena, text.as_bytes())
+    text_new(arena, float_text(value, narrow).as_bytes())
 }
 
 /// Render a boolean as text with the program's output tokens.
