@@ -1438,6 +1438,18 @@ fn bounded_named_spread_elements_require_marker() {
 }
 
 #[test]
+fn bounded_spread_call_result_is_fresh() {
+    for output in ["let list<list<int, size 4>> out", "let _ out"] {
+        let source = format!(
+            "fn make() → list<list<int, size 4>> {{ return [[1]] }}\nmain {{\n    {output} ← [spread make()]\n    print out[0][0]\n}}\n"
+        );
+        let result = analyze(&source);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert!(errors.is_empty(), "{output}: {errors:?}");
+    }
+}
+
+#[test]
 fn bounded_spread_fresh_and_scalar_controls() {
     for spread in ["spread [[1]]", "spread scalars", "spread lists"] {
         let source = format!(
