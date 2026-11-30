@@ -1303,3 +1303,16 @@ fn conversio_ascii_pack_literal_capacity_and_recovery() {
         "ascii_pack_negative_source",
     );
 }
+
+#[test]
+fn conversio_endian_read_length_distinguishes_window_and_capacity() {
+    use super::convert::endian_read_length_issue;
+    let mismatch = Some("octeti_endian_width_mismatch");
+    assert_eq!(endian_read_length_issue(4, Some(3), Some(8)), mismatch);
+    assert_eq!(endian_read_length_issue(4, Some(5), Some(8)), mismatch);
+    assert_eq!(endian_read_length_issue(4, None, Some(3)), mismatch);
+    assert_eq!(endian_read_length_issue(4, Some(4), Some(3)), mismatch);
+    assert_eq!(endian_read_length_issue(4, Some(4), Some(8)), None);
+    assert_eq!(endian_read_length_issue(4, None, Some(8)), None);
+    assert_eq!(endian_read_length_issue(4, None, None), None);
+}

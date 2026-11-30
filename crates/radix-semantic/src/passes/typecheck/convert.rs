@@ -269,6 +269,22 @@ fn endian_read_width_bytes(ty: &Type) -> Option<usize> {
     }
 }
 
+/// Check the known length constraints for an endian scalar read. A window
+/// describes the exact live length, while a carrier capacity is only a bound.
+pub(super) fn endian_read_length_issue(
+    need: usize,
+    window: Option<usize>,
+    capacity: Option<usize>,
+) -> Option<&'static str> {
+    match window {
+        Some(got) if got != need => Some(ISSUE_BYTES_ENDIAN_WIDTH_MISMATCH),
+        _ if capacity.is_some_and(|capacity| capacity < need) => {
+            Some(ISSUE_BYTES_ENDIAN_WIDTH_MISMATCH)
+        }
+        _ => None,
+    }
+}
+
 /// Byte width of one element of an `octeti ↦ tensor<E, [..]> via be|le`
 /// reinterpretation: the scalar endian row's widths plus the one-byte kinds.
 fn bytes_tensor_element_width_bytes(ty: &Type) -> Option<usize> {
@@ -1897,13 +1913,11 @@ impl TypeChecker<'_> {
         let Some(need) = endian_read_width_bytes(self.types.get(target_resolved)) else {
             return Some(ISSUE_BYTES_TO_NUMBER_UNSPECIFIED);
         };
-        match self.static_bytes_window_len(source) {
-            Some(got) if got != need => Some(ISSUE_BYTES_ENDIAN_WIDTH_MISMATCH),
-            _ => match self.bounded_bytes_literal_capacity(source_ty) {
-                Some(capacity) if capacity < need => Some(ISSUE_BYTES_ENDIAN_WIDTH_MISMATCH),
-                _ => None,
-            },
-        }
+        endian_read_length_issue(
+            need,
+            self.static_bytes_window_len(source),
+            self.bounded_bytes_literal_capacity(source_ty),
+        )
     }
 
     /// Check scalar float byte decoding for an explicit endian hint and f32/f64
@@ -1923,13 +1937,11 @@ impl TypeChecker<'_> {
         let Some(need) = endian_read_width_bytes(self.types.get(target_resolved)) else {
             return Some(ISSUE_BYTES_TO_FLOAT_UNSPECIFIED);
         };
-        match self.static_bytes_window_len(source) {
-            Some(got) if got != need => Some(ISSUE_BYTES_ENDIAN_WIDTH_MISMATCH),
-            _ => match self.bounded_bytes_literal_capacity(source_ty) {
-                Some(capacity) if capacity < need => Some(ISSUE_BYTES_ENDIAN_WIDTH_MISMATCH),
-                _ => None,
-            },
-        }
+        endian_read_length_issue(
+            need,
+            self.static_bytes_window_len(source),
+            self.bounded_bytes_literal_capacity(source_ty),
+        )
     }
 
     /// Literal byte capacity of a bounded `octeti<N>` source. A read whose
