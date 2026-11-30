@@ -752,6 +752,36 @@ pub unsafe extern "C" fn __faber_clif_v1_list_convert_integer(
     list_new_from(arena, &out)
 }
 
+/// Convert numeric list cells to unbounded integers, truncating finite floats.
+///
+/// # Safety
+/// `list` and any inf cells must be live runtime handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_convert_inf(
+    arena: *const Arena,
+    list: *const List,
+) -> *mut List {
+    let mut out = Vec::new();
+    for &(tag, bits) in &unsafe { list_ref(list) }.items {
+        let value = match tag {
+            TAG_INT => crate::inf::__faber_clif_v1_inf_int(arena, bits),
+            TAG_U64 => crate::inf::__faber_clif_v1_inf_wide(arena, bits, 0),
+            TAG_FLOAT | TAG_FLOAT32 => crate::inf::__faber_clif_v1_inf_from_float(
+                arena,
+                f64::from_bits(bits.cast_unsigned()),
+                3,
+            ),
+            TAG_INF => bits as *const u8,
+            _ => return std::ptr::null_mut(),
+        };
+        if value.is_null() {
+            return std::ptr::null_mut();
+        }
+        out.push((TAG_INF, value as i64));
+    }
+    list_new_from(arena, &out)
+}
+
 /// Convert numeric list cells to binary32 or binary64 float carriers. Returns null for unsupported cells or widths.
 ///
 /// # Safety

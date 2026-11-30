@@ -1560,6 +1560,12 @@ pub const LIST_CONVERT_INTEGER: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, I32, I32],
     ret: Some(Ptr),
 };
+/// Convert numeric list elements to unbounded integers.
+pub const LIST_CONVERT_INF: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_convert_inf",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
 /// Convert numeric list elements to floating-point carriers.
 pub const LIST_CONVERT_FLOAT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_convert_float",
@@ -3894,6 +3900,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     TEXT_RANGE,
     LIST_REWIDTH,
     LIST_CONVERT_INTEGER,
+    LIST_CONVERT_INF,
     LIST_CONVERT_FLOAT,
     TEXT_ENCODE,
     TEXT_PACK,

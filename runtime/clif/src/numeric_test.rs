@@ -172,3 +172,42 @@ fn float_list_conversion_rounds_integer_cells_once_and_rejects_other_tags() {
     let result = unsafe { __faber_clif_v1_list_convert_float(arena, empty, 32) };
     assert!(unsafe { list_ref(result) }.items.is_empty());
 }
+
+#[test]
+fn numeric_list_to_inf_truncates_and_rejects_nonfinite() {
+    let arena = crate::test_arena_ptr();
+    let input = list_new_from(
+        arena,
+        &[
+            (TAG_INT, -7),
+            (TAG_U64, -1),
+            (TAG_FLOAT, (-2.9_f64).to_bits().cast_signed()),
+        ],
+    );
+    let result = unsafe { __faber_clif_v1_list_convert_inf(arena, input) };
+    assert!(!result.is_null());
+    let cells = &unsafe { list_ref(result) }.items;
+    assert_eq!(
+        cells.iter().map(|v| v.0).collect::<Vec<_>>(),
+        vec![TAG_INF; 3]
+    );
+    assert_eq!(
+        unsafe { crate::inf::as_i64(cells[0].1 as *const u8) },
+        Some(-7)
+    );
+    let expected = crate::inf::__faber_clif_v1_inf_wide(arena, -1, 0);
+    assert_eq!(
+        unsafe {
+            crate::inf::__faber_clif_v1_inf_compare(arena, cells[1].1 as *const u8, expected)
+        },
+        0
+    );
+    assert_eq!(
+        unsafe { crate::inf::as_i64(cells[2].1 as *const u8) },
+        Some(-2)
+    );
+    let bad = list_new_from(arena, &[(TAG_FLOAT, f64::INFINITY.to_bits().cast_signed())]);
+    assert!(unsafe { __faber_clif_v1_list_convert_inf(arena, bad) }.is_null());
+    let bad = list_new_from(arena, &[(TAG_BITS, 1)]);
+    assert!(unsafe { __faber_clif_v1_list_convert_inf(arena, bad) }.is_null());
+}

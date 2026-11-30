@@ -114,6 +114,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(list, __faber_clif_v1_list_reversed),
         sym!(numeric, __faber_clif_v1_list_rewidth),
         sym!(numeric, __faber_clif_v1_list_convert_integer),
+        sym!(numeric, __faber_clif_v1_list_convert_inf),
         sym!(numeric, __faber_clif_v1_list_convert_float),
         sym!(list, __faber_clif_v1_list_set),
         sym!(list, __faber_clif_v1_list_slice),

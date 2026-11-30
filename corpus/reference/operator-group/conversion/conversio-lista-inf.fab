@@ -1,0 +1,30 @@
++++ toml
+term = "↦"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal"]
+category = "conversion"
+canonical = false
+summary = "Numeric list conversions to unbounded integers."
+syntax = "list<f64> ↦ list<inf>"
+related = ["↦", "lista", "inf"]
+locale = "en"
+
++++ faber
+main {
+    let list<int> small ← [1, -7]
+    let list<inf> wide ← small ↦ list<inf>
+    print wide
+    let list<f64> values ← [-2.9, 3.8]
+    let list<inf> integers ← values ↦ list<inf>
+    print integers
+    let list<inf, size 2> bounded ← values ↦ list<inf, size 2>
+    print bounded
+    let list<inf, size 1> overflow ← values ↦ list<inf, size 1> ⊥ [0]
+    print overflow
+}
+
++++ text stdout
+[1, -7]
+[-2, 3]
+[-2, 3]
+[0]

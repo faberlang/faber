@@ -2961,6 +2961,25 @@ fn numeric_list_elements_check_bounds_and_reject_unsupported_sources() {
             capacity: None
         })
     );
+    assert_eq!(
+        sequence_conversion(&f.types, list_float, list_inf),
+        Some(Seq::Elements {
+            width: 0,
+            signed: true,
+            float: false,
+            capacity: None
+        })
+    );
+    let bounded_inf = f.types.bounded_array(inf, capacity);
+    assert_eq!(
+        sequence_conversion(&f.types, list_int, bounded_inf),
+        Some(Seq::Elements {
+            width: 0,
+            signed: true,
+            float: false,
+            capacity: Some(2)
+        })
+    );
     // The runner shallow-copies bounded sources rather than converting their elements.
     assert_eq!(sequence_conversion(&f.types, bounded_int, list_i8), None);
 }
