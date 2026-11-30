@@ -1113,3 +1113,49 @@ fn set_inclusive_relations_use_math_stems() {
     assert!(lookup_method(IntrinsicReceiver::Copia, "subcopia", 1).is_none());
     assert!(lookup_method(IntrinsicReceiver::Copia, "supercopia", 1).is_none());
 }
+
+#[test]
+fn staged_attention_rows_are_not_available_to_source_lookup() {
+    for (row, arity) in super::ATTENTION_ROWS.iter().zip([3, 5]) {
+        assert_eq!(row.arg_count, arity);
+        assert_eq!(row.receiver, IntrinsicReceiver::Tensor);
+        assert_eq!(row.return_kind, IntrinsicReturnKind::SameAsReceiver);
+        assert_eq!(
+            &row.params[..3],
+            &[
+                IntrinsicParamKind::TensorPeer,
+                IntrinsicParamKind::TensorPeer,
+                IntrinsicParamKind::Inner
+            ]
+        );
+        assert_eq!(
+            &row.params[3..],
+            if arity == 5 {
+                &[
+                    IntrinsicParamKind::NumerusIndex,
+                    IntrinsicParamKind::NumerusIndex,
+                ][..]
+            } else {
+                &[]
+            }
+        );
+        assert_eq!(
+            row.generic,
+            &[CatalogGenericParam::via_words(
+                "mask",
+                "full",
+                &["full", "causal"]
+            )]
+        );
+        assert!(row.admits_via_word("full"));
+        assert!(row.admits_via_word("causal"));
+        assert!(!row.admits_via_word("half"));
+        assert_eq!(
+            row.mir_kind,
+            IntrinsicMirKind::Collection(MirCollectionOp::TensorBatchedAttention)
+        );
+        assert_eq!(row.value_arity_issue, None);
+        assert!(lookup_method(IntrinsicReceiver::Tensor, "attention", arity).is_none());
+    }
+    assert!(lookup_method(IntrinsicReceiver::Tensor, "attention", 4).is_none());
+}

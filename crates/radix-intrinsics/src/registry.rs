@@ -585,6 +585,50 @@ pub static TENSOR_CONSTRUCTOR_ENTRY: MethodIntrinsic = intrinsic!(
     collection TensorCreate
 );
 
+const ATTENTION_UNCACHED: MethodIntrinsic = MethodIntrinsic {
+    receiver: IntrinsicReceiver::Tensor,
+    faber_name: "attention",
+    generic: &[CatalogGenericParam::via_words(
+        "mask",
+        "full",
+        &["full", "causal"],
+    )],
+    valid_via_words: &["full", "causal"],
+    arg_count: 3,
+    params: &[
+        IntrinsicParamKind::TensorPeer,
+        IntrinsicParamKind::TensorPeer,
+        IntrinsicParamKind::Inner,
+    ],
+    return_kind: IntrinsicReturnKind::SameAsReceiver,
+    mir_kind: IntrinsicMirKind::Collection(MirCollectionOp::TensorBatchedAttention),
+    missing_generic_issue: None,
+    excess_generic_issue: None,
+    value_arity_issue: None,
+    failable: false,
+    range_checked_arg: None,
+    axis_arg: None,
+    retired_issue: None,
+};
+
+/// Staged attention signatures. These are not in `INTRINSICS`: source lookup must
+/// remain closed until attention typechecking and lowering are connected. The checker
+/// must refine the element and index recipes to f32 and i32, respectively.
+pub const ATTENTION_ROWS: [MethodIntrinsic; 2] = [
+    ATTENTION_UNCACHED,
+    MethodIntrinsic {
+        arg_count: 5,
+        params: &[
+            IntrinsicParamKind::TensorPeer,
+            IntrinsicParamKind::TensorPeer,
+            IntrinsicParamKind::Inner,
+            IntrinsicParamKind::NumerusIndex,
+            IntrinsicParamKind::NumerusIndex,
+        ],
+        ..ATTENTION_UNCACHED
+    },
+];
+
 /// The immutable catalog of compiler-owned receiver method signatures.
 ///
 /// Rows are grouped by family for review, not sorted for lookup. Complete keys must be unique;

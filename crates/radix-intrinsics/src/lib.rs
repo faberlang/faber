@@ -22,10 +22,10 @@ mod registry;
 
 /// Static catalog data and signature recipes, defined in `registry.rs`.
 pub use registry::{
-    CatalogGenericDefault, CatalogGenericParam, INTRINSICS, IntrinsicMirKind, IntrinsicParamKind,
-    IntrinsicReceiver, IntrinsicReturnKind, MethodIntrinsic, NAMESPACE_INTRINSICS,
-    NamespaceIntrinsic, NamespaceReturnKind, SERMO_VIEW_METHODS, SermoViewKind, SermoViewMethod,
-    TENSOR_CONSTRUCTOR_ENTRY,
+    ATTENTION_ROWS, CatalogGenericDefault, CatalogGenericParam, INTRINSICS, IntrinsicMirKind,
+    IntrinsicParamKind, IntrinsicReceiver, IntrinsicReturnKind, MethodIntrinsic,
+    NAMESPACE_INTRINSICS, NamespaceIntrinsic, NamespaceReturnKind, SERMO_VIEW_METHODS,
+    SermoViewKind, SermoViewMethod, TENSOR_CONSTRUCTOR_ENTRY,
 };
 
 use std::collections::HashMap;
