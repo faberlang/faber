@@ -107,6 +107,7 @@ pub type TsPackageEmit =
 /// Assembly folds every local unit into one source, so this seam carries no sibling
 /// files. Report refusals as diagnostics without output. The callback owns any I/O
 /// and panics. Outer wrappers enforce final warning policy after it returns.
+#[cfg(feature = "hir-swift")]
 pub type SwiftPackageEmit =
     fn(&AnalyzedProgram, &Path, Option<radix_codegen_shared::HostWorkerCount>) -> CompileResult;
 
@@ -145,6 +146,7 @@ pub struct EmissionSeams {
     #[cfg(feature = "hir-ts")]
     pub emit_ts: TsPackageEmit,
     /// Product Swift assembler, called only for the Swift route.
+    #[cfg(feature = "hir-swift")]
     pub emit_swift: SwiftPackageEmit,
     /// Product Python assembler, returning the entry and its companion module set.
     #[cfg(feature = "hir-python")]
@@ -168,6 +170,7 @@ impl EmissionSeams {
             emit_go: unavailable_go_emission,
             #[cfg(feature = "hir-ts")]
             emit_ts: unavailable_ts_emission,
+            #[cfg(feature = "hir-swift")]
             emit_swift: unavailable_swift_emission,
             #[cfg(feature = "hir-python")]
             emit_python: unavailable_python_emission,
@@ -211,6 +214,7 @@ fn unavailable_ts_emission(
 }
 
 /// Refuse a Swift assembly request when the product binary provides no Swift emitter.
+#[cfg(feature = "hir-swift")]
 fn unavailable_swift_emission(
     _package: &AnalyzedProgram,
     input: &Path,
@@ -712,15 +716,28 @@ fn compile_package_swift(
     seams: &EmissionSeams,
     host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
 ) -> PackageCompileResult {
-    let plan = plan_package(package, Target::HirSwift);
-    if !plan.supported {
-        return unsupported_plan_failure(plan, input);
-    }
-    PackageCompileResult {
-        compile_result: (seams.emit_swift)(package, input, host_worker_count),
-        #[cfg(feature = "hir-go")]
-        go_modules: Vec::new(),
-        python_modules: Vec::new(),
+    #[cfg(not(feature = "hir-swift"))]
+    return compile_failure(vec![
+        crate::package_diagnostic_error(
+            "target `swift` is not available in this faber build; rebuild with feature `hir-swift`",
+        )
+        .with_file(input.display().to_string())
+        .with_arg("issue", "package_target_unavailable")
+        .with_arg("target", "swift"),
+    ]);
+
+    #[cfg(feature = "hir-swift")]
+    {
+        let plan = plan_package(package, Target::HirSwift);
+        if !plan.supported {
+            return unsupported_plan_failure(plan, input);
+        }
+        PackageCompileResult {
+            compile_result: (seams.emit_swift)(package, input, host_worker_count),
+            #[cfg(feature = "hir-go")]
+            go_modules: Vec::new(),
+            python_modules: Vec::new(),
+        }
     }
 }
 

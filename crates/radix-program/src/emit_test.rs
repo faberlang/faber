@@ -34,6 +34,7 @@ fn test_seams() -> EmissionSeams {
         emit_go: never_exercised_go_emission,
         #[cfg(feature = "hir-ts")]
         emit_ts: never_exercised_ts_emission,
+        #[cfg(feature = "hir-swift")]
         emit_swift: never_exercised_swift_emission,
         #[cfg(feature = "hir-python")]
         emit_python: never_exercised_python_emission,
@@ -129,6 +130,7 @@ fn never_exercised_ts_emission(
     unreachable!("ts emission is a faber-side seam; radix-program tests only run the Rust path")
 }
 
+#[cfg(feature = "hir-swift")]
 fn never_exercised_swift_emission(
     _package: &AnalyzedProgram,
     _input: &Path,
@@ -178,6 +180,7 @@ fn dispatch_probe_seams() -> EmissionSeams {
         }
     }
 
+    #[cfg(feature = "hir-swift")]
     fn stub_swift_emission(
         _package: &AnalyzedProgram,
         _input: &Path,
@@ -216,6 +219,7 @@ fn dispatch_probe_seams() -> EmissionSeams {
         emit_go: stub_go_emission,
         #[cfg(feature = "hir-ts")]
         emit_ts: stub_ts_emission,
+        #[cfg(feature = "hir-swift")]
         emit_swift: stub_swift_emission,
         #[cfg(feature = "hir-python")]
         emit_python: stub_python_emission,
@@ -267,6 +271,7 @@ fn temp_dir(label: &str) -> PathBuf {
     path
 }
 
+#[cfg(feature = "hir-swift")]
 #[test]
 fn compile_package_swift_dispatches_or_reports_unavailable() {
     let dir = temp_dir("swift-dispatch");
@@ -293,6 +298,28 @@ fn compile_package_swift_dispatches_or_reports_unavailable() {
 
     let unavailable = EmissionSeams::with_analysis(test_analysis_seams());
     let result = compile_package(&config, &dir, &unavailable);
+    assert!(result.output.is_none());
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("package_target_unavailable"))
+    );
+}
+
+#[cfg(not(feature = "hir-swift"))]
+#[test]
+fn compile_package_swift_without_feature_reports_unavailable() {
+    let dir = temp_dir("swift-disabled");
+    fs::create_dir_all(dir.join("src")).expect("create src");
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"swift-disabled\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    )
+    .expect("write manifest");
+    fs::write(dir.join("src/main.fab"), "main { }\n").expect("write entry");
+    let config = Config::default().with_target(Target::HirSwift);
+    let result = compile_package(&config, &dir, &test_seams());
     assert!(result.output.is_none());
     assert!(
         result
@@ -826,6 +853,7 @@ class Circle implements Figurable {
         emit_go: go_package_test_emission,
         #[cfg(feature = "hir-ts")]
         emit_ts: never_exercised_ts_emission,
+        #[cfg(feature = "hir-swift")]
         emit_swift: never_exercised_swift_emission,
         #[cfg(feature = "hir-python")]
         emit_python: never_exercised_python_emission,
