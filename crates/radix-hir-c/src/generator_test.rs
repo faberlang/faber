@@ -554,6 +554,30 @@ fn lazy_cursor_corpus_cases_pass_on_c() {
 }
 
 #[test]
+fn async_cursor_corpus_case_passes_on_c() {
+    let corpus = include_str!(
+        "../../../corpus/behavior/cursor-stream/async-cursor-itera-materializes-yields-in-order/main.fab"
+    );
+    let (_, source_and_oracle) = corpus
+        .split_once("+++ faber\n")
+        .expect("missing Faber source section");
+    let (source, expected) = source_and_oracle
+        .split_once("\n+++ text stdout\n")
+        .expect("missing stdout oracle");
+    assert_eq!(run_c(source), expected);
+}
+
+#[test]
+fn async_generator_consuming_an_async_generator_interleaves() {
+    assert_eq!(
+        run_c(
+            "fn naturals() async generator → int {\n    mut int i ← 0\n    while true {\n        print \"produce §\"(i)\n        yield i\n        i ← i + 1\n    }\n}\nfn evens() async generator → int {\n    for from naturals() let n {\n        if n % 2 ≡ 0 { yield n }\n    }\n}\nmain async {\n    for from evens() let n {\n        print \"consume §\"(n)\n        if n ≥ 4 { break }\n    }\n}"
+        ),
+        "produce 0\nconsume 0\nproduce 1\nproduce 2\nconsume 2\nproduce 3\nproduce 4\nconsume 4\n",
+    );
+}
+
+#[test]
 fn direct_text_generator_call_prints_and_converts_quoted_elements() {
     assert_eq!(
         run_c(
