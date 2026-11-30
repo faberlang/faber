@@ -1557,6 +1557,7 @@ fn semantic_undefined_variable_help(args: &[DiagnosticArg]) -> Option<String> {
         "variant_ambiguous" => {
             Some("qualify the variant with its union name (e.g. A.X)".to_owned())
         }
+        "output_word_shadowed" => Some("rename the binding, or import the console namespace (`import from \"norma:console\"`, then `console.print(...)`)".to_owned()),
         "math_word_shadowed" => {
             let word = arg_value(args, "word")?;
             Some(format!(

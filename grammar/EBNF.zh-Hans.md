@@ -1399,6 +1399,11 @@ lists, `枚举` members, `判别` variant lists, JSON members and array
 elements, annotation / import / nucleum fields, output statement lists) —
 require a comma between adjacent items and forbid one after the last.
 
+**Output words** are not reserved. A same-named value binding warns at its
+declaration and refuses the statement form (`print x`); an ordinary call
+(`print(x)`) resolves to the binding. Use a console namespace import and
+`console.print(...)` to reach console output while `print` is shadowed.
+
 **Declaration blocks** — self-annotating declarations (statements, `类`
 members, `契约` methods, `判别` payload fields) — contain no commas.
 Entries are trivia-delimited.

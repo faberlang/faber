@@ -4,8 +4,8 @@ kind = "concept"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "type_annotation", "owned_type", "base_type", "incipit_stmt", "expr_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
 category = "identifier"
 canonical = true
-summary = "A user function named print, with a print parameter, whose body uses the output intrinsic."
-syntax = "fn print(string print) { print print }"
+summary = "A user function named print called with ordinary call syntax."
+syntax = "fn print(string value) { write value }"
 related = ["nota", "functio"]
 locale = "en"
 
@@ -15,15 +15,13 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • Name slots accept keyword spellings — `fn print` and parameter `print`
-#     are ordinary identifiers.
-#   • Bare `print print` inside the body stays the output intrinsic (scribe
-#     family, not a recursive call).
+#   • `fn print` is an ordinary identifier. The bare `print value`
+#     form is refused while that binding is in scope; use `write value`.
 #   • Statement-initial `print(...)` is a user call to that function.
 #
 # Common mistakes:
 #   • Writing `print(x)` when the output statement is wanted — use the bare
-#     form `print x`.
+#     form `print x` when no binding named `print` is in scope.
 #   • Pairing `fn print` with a local `let string print` in the same scope —
 #     the binding shadows the function, so `print(...)` is no longer callable.
 #
@@ -31,7 +29,7 @@ locale = "en"
 # =============================================================================
 #
 # Operator example:
-#   fn print(string print) { print print }
+#   fn print(string value) { write value }
 #
 # GRAMMAR:
 #   outputStmt :← 'print' expr            -- bare: intrinsic
@@ -40,8 +38,8 @@ locale = "en"
 # EXPECTED OUTPUT:
 #   print-fn.expected — hello
 
-fn print(string print) → void {
-    print print
+fn print(string value) → void {
+    write value
 }
 
 main {

@@ -3322,3 +3322,50 @@ fn user_declared_type_shadows_english_builtin_head_by_authored_name() {
         "user class `frame` must take precedence over built-in `frame` (`scrinium`) head"
     );
 }
+
+#[test]
+fn output_word_shadowed_refuses_statement_forms() {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(&crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack");
+    for (source, kind) in [
+        (
+            "fn print(string value) → void { write value } main { print \"a\" }",
+            "function",
+        ),
+        ("main { let string print ← \"a\" print print }", "variable"),
+        (
+            "fn f(string print) → void { print \"a\" } main {}",
+            "parameter",
+        ),
+        (
+            "import from \"norma:console\" let { print } main { print \"a\" }",
+            "variable",
+        ),
+    ] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(pack.clone());
+        let result = crate::test_support::analyze_source_with_config(source, config);
+        let diag = expect_diagnostic(&result.diagnostics, "SEM001", "output_word_shadowed");
+        assert_eq!(
+            diag.args.iter().find(|a| a.name == "word").unwrap().value,
+            "print"
+        );
+        assert_eq!(
+            diag.args
+                .iter()
+                .find(|a| a.name == "binding_kind")
+                .unwrap()
+                .value,
+            kind
+        );
+        for name in ["binding", "binding_start", "binding_end"] {
+            assert!(diag.args.iter().any(|a| a.name == name));
+        }
+    }
+    compile_and_expect(
+        "functio nota(textus valor) → vacuum { scribe valor } incipit { nota \"a\" }",
+        "SEM001",
+        "output_word_shadowed",
+    );
+}

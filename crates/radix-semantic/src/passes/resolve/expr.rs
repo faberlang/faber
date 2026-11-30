@@ -66,19 +66,20 @@ pub(super) fn is_enum_iteration_source(resolver: &Resolver, expr: &Expr) -> bool
         .is_some_and(|symbol| symbol.kind == SymbolKind::Enum)
 }
 
-/// Build the shadowed-math-word refusal for the prefix form of a binding-named word.
+/// Build the refusal for a shadowed built-in word in prefix or statement form.
 ///
-/// Operand and call uses resolve to the binding; only the prefix operator is refused.
+/// Operand and call uses resolve to the binding.
 /// Only value-name bindings (variables, parameters, constants, functions,
 /// imports) and index parameters refuse; type-kind names keep the existing
 /// `name_not_value` refusal. The binding's location travels as span args; the
 /// `SemanticError` carries no secondary span.
-fn math_word_shadow_error(
+pub(super) fn builtin_word_shadow_error(
     resolver: &Resolver,
     interner: &Interner,
     span: radix_lexer::Span,
-    key: &'static str,
+    word_symbol: radix_lexer::Symbol,
     def_id: DefId,
+    issue: &'static str,
 ) -> Option<SemanticError> {
     let symbol = resolver.get_symbol(def_id)?;
     if !symbol.kind.is_value_name() && symbol.kind != SymbolKind::IndexParam {
@@ -93,11 +94,10 @@ fn math_word_shadow_error(
         SymbolKind::Variant => "variant",
         _ => "variable",
     };
-    let word_symbol = resolver.math_word_symbol(key)?;
     let word = interner.resolve(word_symbol);
     Some(
         SemanticError::structured(SemanticErrorKind::VariableUndefined, span)
-            .with_arg("issue", ISSUE_MATH_WORD_SHADOWED)
+            .with_arg("issue", issue)
             .with_arg("word", word)
             .with_arg("binding", interner.resolve(symbol.name))
             .with_arg("binding_kind", binding_kind)
@@ -290,7 +290,14 @@ fn resolve_unary_expr(
             start: expr_span.start,
             end: expr_span.start + word_len,
         };
-        if let Some(error) = math_word_shadow_error(resolver, interner, span, key, def_id) {
+        if let Some(error) = builtin_word_shadow_error(
+            resolver,
+            interner,
+            span,
+            word_symbol,
+            def_id,
+            ISSUE_MATH_WORD_SHADOWED,
+        ) {
             errors.push(error);
         }
     }

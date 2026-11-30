@@ -136,6 +136,7 @@ const ISSUE_UNION_ONLY_NIHIL: &str = "union_only_nihil";
 const ISSUE_EST_VALUE_RHS: &str = "est_value_rhs";
 const ISSUE_UNKNOWN_TYPE_LOWERING: &str = "unknown_type_lowering_error";
 const ISSUE_NAME_NOT_VALUE: &str = "name_not_value";
+const ISSUE_OUTPUT_WORD_SHADOWED: &str = "output_word_shadowed";
 const ISSUE_MATH_WORD_SHADOWED: &str = "math_word_shadowed";
 const ISSUE_NAMESPACE_MISSING_EXPORT: &str = "namespace_missing_export";
 const ISSUE_SCRIBE_CALLEE: &str = "scribe_callee";

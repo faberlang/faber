@@ -15,11 +15,14 @@ use radix_syntax::{
     ExprKind, IfBody, IfStmt, Program, Stmt, StmtKind, TypeExpr, TypeExprKind,
 };
 
-use super::expr::{is_enum_iteration_source, member_segments, resolve_expr};
+use super::expr::{
+    builtin_word_shadow_error, is_enum_iteration_source, member_segments, resolve_expr,
+};
 use super::pattern::{elige_case_not_member_error, resolve_discerne};
 use super::type_expr::{resolve_conversion_target_type, resolve_type_expr, resolve_type_ident};
 use super::{
-    ISSUE_DUPLICATE_DEFINITION, ISSUE_SELECTIVE_IMPORT_MISSING_MEMBER, ISSUE_UNKNOWN_VARIANT,
+    ISSUE_DUPLICATE_DEFINITION, ISSUE_OUTPUT_WORD_SHADOWED, ISSUE_SELECTIVE_IMPORT_MISSING_MEMBER,
+    ISSUE_UNKNOWN_VARIANT,
 };
 
 /// Resolve one statement in the current lexical environment, accumulating errors.
@@ -104,6 +107,18 @@ pub(super) fn resolve_stmt(
             resolve_expr(resolver, interner, &reject.error, errors);
         }
         StmtKind::Output(scribe) => {
+            if let Some(def_id) = resolver.lookup(scribe.word.name)
+                && let Some(error) = builtin_word_shadow_error(
+                    resolver,
+                    interner,
+                    scribe.word.span,
+                    scribe.word.name,
+                    def_id,
+                    ISSUE_OUTPUT_WORD_SHADOWED,
+                )
+            {
+                errors.push(error);
+            }
             for arg in &scribe.args {
                 resolve_expr(resolver, interner, arg, errors);
             }

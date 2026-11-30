@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+term = "output-word-shadow-parameter"
+kind = "reject"
+grammar = ["fab_file", "nota_stmt"]
+category = "identifier"
+summary = "A shadowed output word refuses statement syntax."
+syntax = "output word followed by an argument"
+related = ["nota"]
+no_expected = "rejects"
+diagnostics = ["SEM001:output_word_shadowed"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn f(string print) → void { print "a" }
+main {}

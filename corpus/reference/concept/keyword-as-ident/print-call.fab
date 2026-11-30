@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "identifier"
 canonical = true
 summary = "Statement-initial print(...) is a user function call, not the output intrinsic."
-syntax = "fn print(string print) { print print }; print(\"print\")"
+syntax = "fn print(string value) { write value }; print(\"print\")"
 related = ["nota", "functio"]
 locale = "en"
 
@@ -25,13 +25,13 @@ locale = "en"
 #
 # Common mistakes:
 #   • Expecting `print(x)` to be the output statement — that is the bare
-#     form `print x`.
+#     form `print x` when no binding named `print` is in scope.
 #
 # See also: nota, functio, print-fn.fab, print-binding.fab
 # =============================================================================
 #
 # Operator example:
-#   fn print(string print) { print print }
+#   fn print(string value) { write value }
 #   print(print)            -- user call; argument must be a string
 #
 # GRAMMAR:
@@ -40,8 +40,8 @@ locale = "en"
 # EXPECTED OUTPUT:
 #   print-call.expected — print
 
-fn print(string print) → void {
-    print print
+fn print(string value) → void {
+    write value
 }
 
 main {

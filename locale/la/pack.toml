@@ -1448,6 +1448,10 @@ help = "a `+++ faber test` section sees only `@ public` items of its program sec
 message = "unknown identifier"
 help = "`{spelling}` is the output statement, not a function: import the console namespace (`{importa} {ex} \"norma:console\"`, then write `console.print(...)`), or bind the value first (`{sit} _ x ← …`, then `{spelling} x`)"
 
+[diagnostics.SEM001.issues.output_word_shadowed]
+message = "`{word}` is shadowed by the {binding_kind} `{binding}`"
+help = "rename the binding, or import the console namespace (`{importa} {ex} \"norma:console\"`, then `console.print(...)`)"
+
 [diagnostics.SEM001.issues.math_word_shadowed]
 message = "verbum mathematicum `{word}` a `{binding}` ({binding_kind}) velatum est"
 help = "renoma ligaturam aut utere forma methodi `x.{word}()`"
