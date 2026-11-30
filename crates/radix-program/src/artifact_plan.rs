@@ -260,6 +260,10 @@ pub fn plan_package(package: &AnalyzedProgram, target: Target) -> ArtifactPlan {
             plan_ts_artifacts(package, &package_id, &mut nodes, &mut edges, &mut seen_ids);
             (true, None, generated_entry_id(&nodes))
         }
+        Target::HirSwift => {
+            plan_swift_artifacts(package, &package_id, &mut nodes, &mut edges, &mut seen_ids);
+            (true, None, generated_entry_id(&nodes))
+        }
         Target::HirC => {
             plan_c_artifacts(package, &package_id, &mut nodes, &mut edges, &mut seen_ids);
             (true, None, generated_entry_id(&nodes))
@@ -885,6 +889,62 @@ fn plan_ts_artifacts(
                     ArtifactKind::GeneratedModule
                 },
                 target: Some("ts"),
+                path: gen_root.join(file),
+                depends_on: vec![source_id.clone()],
+            },
+        );
+        edges.push(DependencyEdge {
+            from: gen_id,
+            to: source_id,
+            kind: DependencyKind::SourceImport,
+        });
+    }
+}
+
+/// Describe Swift units in one output directory, flattening sibling segments with `_`.
+/// IDs keep the unflattened identity; filename collision detection is not done here.
+fn plan_swift_artifacts(
+    package: &AnalyzedProgram,
+    package_id: &PackageId,
+    nodes: &mut Vec<ArtifactNode>,
+    edges: &mut Vec<DependencyEdge>,
+    seen: &mut BTreeSet<String>,
+) {
+    let gen_root = package
+        .spec
+        .package_root
+        .join("target")
+        .join("faber")
+        .join("swift");
+    for unit in package.nodes.values() {
+        let module = ModuleId {
+            package: package_id.clone(),
+            segments: unit.module_segments.clone(),
+        };
+        let source_id = format!("source:{}", module_key(&module));
+        let gen_id = if unit.is_entry {
+            format!("swift:entry:{}", package_id.name)
+        } else {
+            format!("swift:module:{}", module_key(&module))
+        };
+        let file = if unit.is_entry {
+            PathBuf::from("main.swift")
+        } else if unit.module_segments.is_empty() {
+            PathBuf::from("lib.swift")
+        } else {
+            PathBuf::from(format!("{}.swift", unit.module_segments.join("_")))
+        };
+        push_unique_node(
+            nodes,
+            seen,
+            ArtifactNode {
+                id: gen_id.clone(),
+                kind: if unit.is_entry {
+                    ArtifactKind::GeneratedEntry
+                } else {
+                    ArtifactKind::GeneratedModule
+                },
+                target: Some("swift"),
                 path: gen_root.join(file),
                 depends_on: vec![source_id.clone()],
             },

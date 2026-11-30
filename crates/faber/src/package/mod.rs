@@ -96,6 +96,8 @@ mod manifest;
 mod metal_text_measure_test;
 /// Package MIR preparation and runner-facing orchestration.
 pub mod mir;
+#[cfg(any(feature = "hir-ts", feature = "hir-swift"))]
+mod module_order;
 #[cfg(test)]
 // Projection-plan fixtures have no production caller; keep their module test-only.
 mod packed_projection;
@@ -118,6 +120,11 @@ pub mod target_recipe;
 mod temp_dir;
 mod test_route;
 // Source build orchestration and its tests require the optional TypeScript backend.
+#[cfg(feature = "hir-swift")]
+mod swift_package;
+#[cfg(all(test, feature = "hir-swift"))]
+#[path = "swift_package_test.rs"]
+mod swift_package_test;
 #[cfg(feature = "hir-ts")]
 mod ts_build;
 #[cfg(feature = "hir-ts")]
@@ -995,8 +1002,8 @@ pub fn faber_analysis_seams() -> radix::program::analyze::AnalysisSeams {
 
 /// Supply analysis callbacks and feature-enabled package source assemblers.
 ///
-/// Go, TypeScript, and Python hooks own their package source assembly; each is present only
-/// with its matching backend feature. Shared dispatch and Rust assembly remain in `radix-program`.
+/// Go, TypeScript, Swift, and Python hooks own their package source assembly; each is present
+/// only with its matching backend feature. Shared dispatch and Rust assembly remain in `radix-program`.
 /// This only constructs callback values: compilation, file writing, and diagnostics occur when a
 /// consumer invokes the hooks under their respective contracts. A hook's presence does not itself
 /// admit a target or provide a build/run route.
@@ -1015,6 +1022,11 @@ pub fn faber_emission_seams() -> radix::program::emit::EmissionSeams {
     #[cfg(feature = "hir-ts")]
     let seams = radix::program::emit::EmissionSeams {
         emit_ts: ts_package::generate_package_ts_result,
+        ..seams
+    };
+    #[cfg(feature = "hir-swift")]
+    let seams = radix::program::emit::EmissionSeams {
+        emit_swift: swift_package::generate_package_swift_result,
         ..seams
     };
     #[cfg(feature = "hir-python")]

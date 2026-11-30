@@ -23,8 +23,9 @@ use radix::module::CompileResult;
 use radix::module::Output;
 use radix::program::analyze::{AnalyzedProgram, AnalyzedProgramNode, ModuleId};
 
+use super::module_order::visit;
 use super::product::{augment_namespace_imports, top_level_ts_decl_names, wrap_module_exports};
-use super::ts_project::{TS_TARGET, visit};
+use super::ts_project::TS_TARGET;
 
 /// Preserve accumulated diagnostics while ensuring a failed assembly has no usable output.
 fn failure(diagnostics: Vec<radix::module::diagnostics::Diagnostic>) -> CompileResult {

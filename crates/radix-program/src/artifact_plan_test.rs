@@ -1,9 +1,6 @@
 use super::*;
-use crate::analyze::AnalyzedProgram;
-#[cfg(feature = "hir-python")]
-use crate::analyze::analyze_package;
+use crate::analyze::{AnalyzedProgram, analyze_package};
 use crate::discovery::PackageSpec;
-#[cfg(feature = "hir-python")]
 use crate::test_support::test_analysis_seams;
 use crate::{MANIFEST_FILE, lockfile};
 use radix_module::codegen::Target;
@@ -166,6 +163,69 @@ fn plan_package_go_and_ts_are_supported_seams() {
         "haskell rejection must name the by-name cause: {:?}",
         haskell.rejection
     );
+}
+
+#[test]
+fn plan_package_swift_uses_flattened_sibling_paths() {
+    let root = temp_dir("swift-modules");
+    fs::create_dir_all(root.join("src/extra")).expect("src");
+    fs::write(
+        root.join(MANIFEST_FILE),
+        r#"
+[package]
+name = "swift-plan"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("manifest");
+    fs::write(
+        root.join("src/main.fab"),
+        "import from \"./extra/util\" util\n\nmain {\n    print util.greet()\n}\n",
+    )
+    .expect("entry");
+    fs::write(
+        root.join("src/extra/util.fab"),
+        "@ public\nfn greet() → string {\n    return \"x\"\n}\n",
+    )
+    .expect("module");
+    let package = analyze_package(
+        &radix_module::driver::Config::default(),
+        &root,
+        &test_analysis_seams(),
+    )
+    .expect("analyze two-unit package");
+    let plan = plan_package(&package, Target::HirSwift);
+    assert!(
+        plan.supported,
+        "swift plan must be supported: {:?}",
+        plan.rejection
+    );
+    assert_eq!(plan.target, "swift");
+    let entry = plan
+        .nodes
+        .iter()
+        .find(|node| node.id == "swift:entry:swift-plan")
+        .expect("swift entry node");
+    assert_eq!(entry.kind, ArtifactKind::GeneratedEntry);
+    assert_eq!(entry.path, root.join("target/faber/swift/main.swift"));
+    let module = plan
+        .nodes
+        .iter()
+        .find(|node| node.id.starts_with("swift:module:"))
+        .expect("swift module node");
+    assert_eq!(module.kind, ArtifactKind::GeneratedModule);
+    assert_eq!(
+        module.path,
+        root.join("target/faber/swift/extra_util.swift")
+    );
+    assert!(plan.edges.iter().any(|edge| {
+        edge.from == "swift:entry:swift-plan"
+            && edge.to == "source:swift-plan"
+            && edge.kind == DependencyKind::SourceImport
+    }));
 }
 
 #[cfg(not(feature = "hir-python"))]

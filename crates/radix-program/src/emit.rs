@@ -101,6 +101,15 @@ pub type GoPackageEmit = fn(
 pub type TsPackageEmit =
     fn(&AnalyzedProgram, &Path, Option<radix_codegen_shared::HostWorkerCount>) -> CompileResult;
 
+/// Product callback for assembling an already analyzed Swift package.
+///
+/// Called after feature/plan gates with the graph and original diagnostic input.
+/// Assembly folds every local unit into one source, so this seam carries no sibling
+/// files. Report refusals as diagnostics without output. The callback owns any I/O
+/// and panics. Outer wrappers enforce final warning policy after it returns.
+pub type SwiftPackageEmit =
+    fn(&AnalyzedProgram, &Path, Option<radix_codegen_shared::HostWorkerCount>) -> CompileResult;
+
 /// Product callback for assembling an analyzed package as separate Python modules.
 ///
 /// Receives the coherent graph after contract, feature, and plan gates and the
@@ -135,6 +144,8 @@ pub struct EmissionSeams {
     /// Product TypeScript assembler, called only for the TypeScript route.
     #[cfg(feature = "hir-ts")]
     pub emit_ts: TsPackageEmit,
+    /// Product Swift assembler, called only for the Swift route.
+    pub emit_swift: SwiftPackageEmit,
     /// Product Python assembler, returning the entry and its companion module set.
     #[cfg(feature = "hir-python")]
     pub emit_python: PythonPackageEmit,
@@ -157,6 +168,7 @@ impl EmissionSeams {
             emit_go: unavailable_go_emission,
             #[cfg(feature = "hir-ts")]
             emit_ts: unavailable_ts_emission,
+            emit_swift: unavailable_swift_emission,
             #[cfg(feature = "hir-python")]
             emit_python: unavailable_python_emission,
         }
@@ -194,6 +206,23 @@ fn unavailable_ts_emission(
         .with_file(input.display().to_string())
         .with_arg("issue", "package_target_unavailable")
         .with_arg("target", "ts"),
+    ])
+    .compile_result
+}
+
+/// Refuse a Swift assembly request when the product binary provides no Swift emitter.
+fn unavailable_swift_emission(
+    _package: &AnalyzedProgram,
+    input: &Path,
+    _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
+) -> CompileResult {
+    compile_failure(vec![
+        crate::package_diagnostic_error(
+            "target `swift` is not available in this faber build; rebuild with feature `hir-swift`",
+        )
+        .with_file(input.display().to_string())
+        .with_arg("issue", "package_target_unavailable")
+        .with_arg("target", "swift"),
     ])
     .compile_result
 }
@@ -565,6 +594,10 @@ fn compile_package_internal(
         return compile_package_ts(&package, input, seams, config.host_worker_count);
     }
 
+    if config.target == Target::HirSwift {
+        return compile_package_swift(&package, input, seams, config.host_worker_count);
+    }
+
     if config.target == Target::HirPython {
         return compile_package_python(&package, input, seams, config.host_worker_count);
     }
@@ -668,6 +701,26 @@ fn compile_package_ts(
             go_modules: Vec::new(),
             python_modules: Vec::new(),
         }
+    }
+}
+
+/// Gate Swift assembly and wrap its single-stream callback result.
+/// Other targets' sibling collections stay empty on this route.
+fn compile_package_swift(
+    package: &AnalyzedProgram,
+    input: &Path,
+    seams: &EmissionSeams,
+    host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
+) -> PackageCompileResult {
+    let plan = plan_package(package, Target::HirSwift);
+    if !plan.supported {
+        return unsupported_plan_failure(plan, input);
+    }
+    PackageCompileResult {
+        compile_result: (seams.emit_swift)(package, input, host_worker_count),
+        #[cfg(feature = "hir-go")]
+        go_modules: Vec::new(),
+        python_modules: Vec::new(),
     }
 }
 

@@ -26,6 +26,8 @@ use radix::module::Output;
 use radix::module::codegen::Target;
 use radix::program::analyze::{AnalyzedProgram, ModuleId};
 
+use super::module_order::visit;
+
 /// Target identity requested by both TypeScript package emission routes.
 ///
 /// Naming the target does not enable its backend; shared dispatch checks feature availability
@@ -309,25 +311,4 @@ pub(crate) fn generate_ts_library_files(
         }
     }
     Ok(files)
-}
-
-/// Append an import-graph DFS postorder using package-scoped module identities.
-///
-/// Mark before recursion to terminate cycles; this guarantees termination, not cycle rejection
-/// or a true dependency ordering within a cycle. The caller owns `visited` and `order` so
-/// disconnected graph components can share one traversal. Missing IDs may be appended and are
-/// skipped by consumers that look up actual nodes.
-pub(super) fn visit(
-    package: &AnalyzedProgram,
-    id: &ModuleId,
-    visited: &mut BTreeSet<ModuleId>,
-    order: &mut Vec<ModuleId>,
-) {
-    if !visited.insert(id.clone()) {
-        return;
-    }
-    for successor in package.imports.local_successors(id) {
-        visit(package, successor, visited, order);
-    }
-    order.push(id.clone());
 }

@@ -34,6 +34,7 @@ fn test_seams() -> EmissionSeams {
         emit_go: never_exercised_go_emission,
         #[cfg(feature = "hir-ts")]
         emit_ts: never_exercised_ts_emission,
+        emit_swift: never_exercised_swift_emission,
         #[cfg(feature = "hir-python")]
         emit_python: never_exercised_python_emission,
     }
@@ -128,6 +129,14 @@ fn never_exercised_ts_emission(
     unreachable!("ts emission is a faber-side seam; radix-program tests only run the Rust path")
 }
 
+fn never_exercised_swift_emission(
+    _package: &AnalyzedProgram,
+    _input: &Path,
+    _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
+) -> radix_module::CompileResult {
+    unreachable!("swift emission is a faber-side seam; radix-program tests only run the Rust path")
+}
+
 /// Dispatch-completing stand-ins for the plan-gate sweep: the Go and
 /// TypeScript product emitters are faber-side seams, so the sweep replaces
 /// them with trivial successes to prove those targets dispatch to assembly
@@ -169,6 +178,19 @@ fn dispatch_probe_seams() -> EmissionSeams {
         }
     }
 
+    fn stub_swift_emission(
+        _package: &AnalyzedProgram,
+        _input: &Path,
+        _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
+    ) -> radix_module::CompileResult {
+        radix_module::CompileResult {
+            output: Some(radix_module::Output::Swift(radix_module::SwiftOutput {
+                code: String::new(),
+            })),
+            diagnostics: Vec::new(),
+        }
+    }
+
     #[cfg(feature = "hir-python")]
     fn stub_python_emission(
         _package: &AnalyzedProgram,
@@ -194,6 +216,7 @@ fn dispatch_probe_seams() -> EmissionSeams {
         emit_go: stub_go_emission,
         #[cfg(feature = "hir-ts")]
         emit_ts: stub_ts_emission,
+        emit_swift: stub_swift_emission,
         #[cfg(feature = "hir-python")]
         emit_python: stub_python_emission,
     }
@@ -768,6 +791,7 @@ class Circle implements Figurable {
         emit_go: go_package_test_emission,
         #[cfg(feature = "hir-ts")]
         emit_ts: never_exercised_ts_emission,
+        emit_swift: never_exercised_swift_emission,
         #[cfg(feature = "hir-python")]
         emit_python: never_exercised_python_emission,
     };

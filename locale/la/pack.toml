@@ -6283,6 +6283,10 @@ message = "pactum non aedificatum"
 message = "compilatio fasciculi pro destinativo `{target}` non sustinetur"
 help = "Destinativum viam conventus pro grapho fontium fasciculi non habet. Utere destinativo fasciculi sustentato aut unam tantum unitatem fontis compila."
 
+[diagnostics.PKG001.issues.package_swift_merge_collision]
+message = "moduli fasciculi Swift `{namespace}` idem spatium nominum petunt"
+help = "Renomina unum modulorum ut nomina fasciculata differant antequam fasciculum aedifices."
+
 [diagnostics.PKG001.issues.E_INVALID_ARGS]
 message = "operatio machinae {code} defecit: {detail}"
 help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
