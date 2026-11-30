@@ -22,9 +22,12 @@ fn assert_wrapper_route(source: &str) {
 }
 
 fn session() -> Session {
-    // Default (explicit) device mode: verified local helpers are admitted
-    // in every mode, so the corpus fixtures need no eligible-mode opt-in.
-    Session::new(Config::default().with_latin_locale())
+    // Exercise helper composition under eligible device analysis.
+    Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_device_mode(crate::driver::DeviceMode::Eligible),
+    )
 }
 
 fn analyze(source: &str) -> Result<crate::driver::AnalyzedModule, Vec<Diagnostic>> {
