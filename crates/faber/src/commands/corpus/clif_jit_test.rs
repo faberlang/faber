@@ -53,6 +53,21 @@ fn exited(code: i32, stdout: &str, stderr: &str) -> Output {
 }
 
 #[test]
+fn device_operand_fixtures_forward_their_arguments_to_clif_jit() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior/device-programs");
+    for (name, operand) in [
+        ("runtime-byte-tensor-feeds-device-kernel", "6"),
+        ("runtime-rank-one-lane-single-element", "1"),
+    ] {
+        let case = super::super::single_case(&root.join(name), "clif-jit")
+            .ok()
+            .expect("fixture loads");
+        let args = clif_jit_run_args(&case, None);
+        assert_eq!(&args[args.len() - 2..], ["--", operand], "{name}");
+    }
+}
+
+#[test]
 fn every_named_device_uses_the_explicit_clif_jit_route() {
     let cpu = clif_jit_run_args(&base_case(), None);
     assert_eq!(cpu, clif_jit_run_args_on(&base_case(), None, "cpu"));
