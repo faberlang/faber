@@ -1722,3 +1722,7 @@ mod vector_width_test;
 
 #[cfg(test)]
 mod axis_correspondence_test;
+
+#[cfg(test)]
+#[path = "corpus_bounded_agreement_test.rs"]
+mod corpus_bounded_agreement_test;
