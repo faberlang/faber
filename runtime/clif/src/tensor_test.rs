@@ -409,6 +409,12 @@ fn tensor_matmul_keeps_the_contracted_order_under_cancellation() {
     // SAFETY: live arena; both handles name registry tensors.
     let product = unsafe { __faber_clif_v1_tensor_matmul(arena, left, right, 1) };
     assert_eq!(element(arena, product, &[0, 0]), 0.0);
+
+    // The separate vector kernel must preserve the same order too.
+    let vector = float_tensor(arena, 1, &[1.0, 1.0, 1.0], &[3]);
+    // SAFETY: live arena; both handles name registry tensors.
+    let vector_product = unsafe { __faber_clif_v1_tensor_matmul(arena, left, vector, 1) };
+    assert_eq!(element(arena, vector_product, &[0]), 0.0);
 }
 
 /// A binary32 product accumulates in binary64 and rounds once: the one survives
