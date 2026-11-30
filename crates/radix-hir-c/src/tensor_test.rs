@@ -1549,6 +1549,15 @@ fn whole_tensor_method_extrema_values_and_effects() {
 }
 
 #[test]
+fn whole_tensor_method_extrema_skip_nan_in_every_position() {
+    let body = "main {\n    let f32 nan ← 0.0 / 0.0\n    let tensor<f32, [3]> first ← [nan, 3.0, -2.0] ↦ tensor<f32, [3]>\n    let tensor<f32, [3]> middle ← [3.0, nan, -2.0] ↦ tensor<f32, [3]>\n    let tensor<f32, [3]> last ← [3.0, -2.0, nan] ↦ tensor<f32, [3]>\n    print first.max()\n    print first.min()\n    print middle.max()\n    print middle.min()\n    print last.max()\n    print last.min()\n}";
+    assert_eq!(
+        crate::test_support::run_c(body),
+        "3.0\n-2.0\n3.0\n-2.0\n3.0\n-2.0\n"
+    );
+}
+
+#[test]
 fn whole_tensor_method_extrema_empty_trap() {
     for method in ["max", "min"] {
         let body =
