@@ -4274,6 +4274,10 @@ help = "use one of u8, i8, i16, u16, i32, u32, i64, u64, f32, or f64 as the tens
 message = "the code hint converts only littera ↦ u32 via code (read a code point) and numerus ↦ littera via code (build one)"
 help = "use littera ↦ u32 via code or numerus ↦ littera via code; without code a number converts to its digits"
 
+[diagnostics.SEM016.issues.conversio_via_policy_param_mismatch]
+message = "the via parameter binding `{hint}` is not valid for this conversion"
+help = "bind the via parameter to a hint compatible with this conversion"
+
 [diagnostics.SEM016.issues.conversio_via_unknown_hint]
 message = "`{hint}` is not a convert hint"
 help = "use one of hex, bin, oct, be, le, or code after via; floor, ceil, half_even and trunc belong only to a float or decimal converted to an integer"

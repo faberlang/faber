@@ -635,6 +635,27 @@ fn float_width_holds(width: NumericWidth, value: f64) -> bool {
     }
 }
 
+/// Check the literal-dependent part of a bounded ASCII radix pack. The
+/// caller handles recovery and resolves the capacity before calling this. A
+/// supplied radix must be at least two. A non-literal source or capacity has
+/// no static width verdict; a negative literal is refused regardless of capacity.
+fn ascii_format_pack_const_issue(
+    types: &TypeTable,
+    source: &HirExpression,
+    capacity: radix_types::IndexId,
+    radix: Option<u32>,
+) -> Option<&'static str> {
+    let value = static_integer_magnitude(source)?;
+    if value < 0 {
+        return Some(ISSUE_ASCII_PACK_NEGATIVE_SOURCE);
+    }
+    let IndexExpr::Literal(width) = types.get_index(capacity) else {
+        return None;
+    };
+    let digits = ascii_pack_digit_count(value.unsigned_abs(), radix?);
+    (digits > *width).then_some(ISSUE_ASCII_PACK_WIDTH_OVERFLOW)
+}
+
 /// Count digits needed to write `value` in `radix` (zero takes one digit).
 ///
 /// The caller must supply a radix of at least two; current callers use 2, 8,
@@ -2101,8 +2122,12 @@ impl TypeChecker<'_> {
                 }
 
                 if !has_recovery
-                    && let Some(issue) =
-                        self.ascii_format_pack_const_issue(source, resolved_capacity, params)
+                    && let Some(issue) = ascii_format_pack_const_issue(
+                        self.types,
+                        source,
+                        resolved_capacity,
+                        self.ascii_format_radix(params),
+                    )
                 {
                     self.invalid_conversion(issue, span);
                     return Some(self.error_type);
@@ -2141,33 +2166,6 @@ impl TypeChecker<'_> {
                 "oct" => Some(8),
                 _ => None,
             })
-    }
-
-    /// The const refusal for a literal `n ↦ ascii<N> via hex|bin|oct`: a
-    /// negative literal, or a non-negative literal whose digit count in the
-    /// hinted radix exceeds the literal capacity `N`. `None` when the source
-    /// is not a literal or the capacity is not yet a literal (the runtime
-    /// carrier still fails closed).
-    fn ascii_format_pack_const_issue(
-        &self,
-        source: &HirExpression,
-        capacity: radix_types::IndexId,
-        params: &[Symbol],
-    ) -> Option<&'static str> {
-        let value = static_integer_magnitude(source)?;
-        if value < 0 {
-            return Some(ISSUE_ASCII_PACK_NEGATIVE_SOURCE);
-        }
-        let IndexExpr::Literal(width) = self.types.get_index(capacity) else {
-            return None;
-        };
-        let radix = self.ascii_format_radix(params)?;
-        let digits = ascii_pack_digit_count(value.unsigned_abs(), radix);
-        if digits > *width {
-            Some(ISSUE_ASCII_PACK_WIDTH_OVERFLOW)
-        } else {
-            None
-        }
     }
 
     /// Compile-time window length: a whole byte-list literal, or a constant

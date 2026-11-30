@@ -1289,3 +1289,17 @@ fn matrix_conversion_firewall_affine_axis_mismatch() {
         "matrix_conversion_requires_shaped_arrow",
     );
 }
+
+#[test]
+fn conversio_ascii_pack_literal_capacity_and_recovery() {
+    test_support::assert_rejects_with_issue_la(
+        "incipit { sit _ x ← 255 ↦ ascii<magnitudo 1> via hex }",
+        "ascii_pack_width_overflow",
+    );
+    test_support::assert_accepts_la("incipit { sit _ x ← 255 ↦ ascii<magnitudo 2> via hex }");
+    test_support::assert_accepts_la("incipit { sit _ x ← 255 ↦ ascii<magnitudo 1> via hex ⊥ 'x' }");
+    test_support::assert_rejects_with_issue_la(
+        "incipit { sit _ x ← -1 ↦ ascii<magnitudo 2> via hex }",
+        "ascii_pack_negative_source",
+    );
+}

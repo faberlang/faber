@@ -582,3 +582,23 @@ fn policy_hole_refusals_have_issue_specific_catalog_help() {
     let args = [DiagnosticArg::new("issue", "policy_hole_unknown")];
     assert!(super::semantic_help(SemanticErrorKind::LoweringError, &args).is_none());
 }
+
+#[test]
+fn conversio_via_policy_param_mismatch_has_catalog_and_pack_rows() {
+    let issue = "conversio_via_policy_param_mismatch";
+    let args = [DiagnosticArg::new("issue", issue)];
+    assert_eq!(
+        super::semantic_spec(SemanticErrorKind::ConversionInvalid).code,
+        "SEM016"
+    );
+    assert!(super::semantic_help(SemanticErrorKind::ConversionInvalid, &args).is_some());
+    for lang in ["en", "la"] {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../locale/{lang}/pack.toml"));
+        let text = fs::read_to_string(path).expect("read locale pack");
+        let pack: toml::Table = text.parse().expect("locale pack parses");
+        let row = &pack["diagnostics"]["SEM016"]["issues"][issue];
+        assert!(row["message"].as_str().unwrap().contains("{hint}"));
+        assert!(!row["help"].as_str().unwrap().is_empty());
+    }
+}

@@ -696,6 +696,9 @@ fn semantic_invalid_conversion_help(args: &[DiagnosticArg]) -> Option<String> {
         "code_hint_pair_mismatch" => {
             Some("code reads a code point as littera ↦ u32 via code or builds one as numerus ↦ littera via code".to_owned())
         }
+        "conversio_via_policy_param_mismatch" => {
+            Some("bind the via parameter to a hint compatible with this conversion".to_owned())
+        }
         "conversio_via_unknown_hint" => {
             Some("use one of hex, bin, oct, be, le, or code after via; floor, ceil, half_even and trunc belong only to a float or decimal converted to an integer".to_owned())
         }

@@ -381,4 +381,21 @@ fn conversio_params_rewrite_in_both_forms() {
         panic!()
     };
     assert_eq!(params, vec![marked_v]); // substitutions are simultaneous, not recursive
+
+    // A later specialization resolves the forwarded parameter, rather than
+    // recursively applying both bindings in the first instance.
+    let mut forwarded = HirExpression {
+        kind: HirExpressionKind::ConversioAssign {
+            target: Box::new(literal()),
+            source: Box::new(literal()),
+            params,
+            recovery: None,
+        },
+        ..literal()
+    };
+    rewriter.visit_expr_mut(&mut forwarded);
+    let HirExpressionKind::ConversioAssign { params, .. } = forwarded.kind else {
+        panic!()
+    };
+    assert_eq!(params, vec![hex]);
 }

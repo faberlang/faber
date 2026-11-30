@@ -486,3 +486,26 @@ fn bounded_named_place_and_capture_render_localized_guidance() {
         }
     }
 }
+
+#[test]
+fn conversio_via_policy_param_mismatch_renders_in_both_packs() {
+    for locale in ["en", "la"] {
+        let diagnostic = Diagnostic::error("SEM016")
+            .with_code("SEM016")
+            .with_arg("issue", "conversio_via_policy_param_mismatch")
+            .with_arg("hint", "hex");
+        let rendered = load_pack(locale)
+            .render_diagnostic_text(&diagnostic)
+            .expect("diagnostic renders")
+            .expect("SEM016 row exists");
+        assert!(
+            rendered.message.contains("hex"),
+            "{locale}: {}",
+            rendered.message
+        );
+        assert!(
+            rendered.help.is_some_and(|help| !help.is_empty()),
+            "{locale}"
+        );
+    }
+}
