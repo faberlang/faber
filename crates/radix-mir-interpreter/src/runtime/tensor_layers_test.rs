@@ -1,4 +1,4 @@
-use super::{Value, gather_axis_values};
+use super::{NumericWidth, Span, Value, gather_axis_values, scatter_add_axis_values};
 
 fn ints(values: &[Value]) -> Vec<i64> {
     values
@@ -8,6 +8,71 @@ fn ints(values: &[Value]) -> Vec<i64> {
             other => panic!("expected integer, got {other:?}"),
         })
         .collect()
+}
+
+#[test]
+fn scatter_add_axis_accumulates_slices_and_checks_shapes() {
+    let mut output = vec![Value::Int(0); 12];
+    let updates: Vec<_> = (1..=12).map(Value::Int).collect();
+    scatter_add_axis_values(
+        &mut output,
+        &[2, 3, 2],
+        1,
+        &[2, 0, 2],
+        &updates,
+        NumericWidth::I64,
+        Span::default(),
+    )
+    .unwrap();
+    assert_eq!(ints(&output), [3, 4, 0, 0, 6, 8, 9, 10, 0, 0, 18, 20]);
+    assert!(
+        scatter_add_axis_values(
+            &mut output,
+            &[2, 3, 2],
+            1,
+            &[3],
+            &updates[..4],
+            NumericWidth::I64,
+            Span::default()
+        )
+        .is_err()
+    );
+    assert!(
+        scatter_add_axis_values(
+            &mut output,
+            &[2, 3, 2],
+            1,
+            &[0],
+            &updates[..3],
+            NumericWidth::I64,
+            Span::default()
+        )
+        .is_err()
+    );
+    assert!(
+        scatter_add_axis_values(
+            &mut [],
+            &[usize::MAX, 2],
+            1,
+            &[],
+            &[],
+            NumericWidth::I64,
+            Span::default()
+        )
+        .is_err()
+    );
+    assert!(
+        scatter_add_axis_values(
+            &mut [],
+            &[2, 0, 3],
+            1,
+            &[],
+            &[],
+            NumericWidth::I64,
+            Span::default()
+        )
+        .is_ok()
+    );
 }
 
 #[test]

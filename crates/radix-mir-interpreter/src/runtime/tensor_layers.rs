@@ -44,6 +44,60 @@ fn gather_axis_values(
     Some(output)
 }
 
+/// Add indexed slices in row-major logical order, including repeated IDs.
+fn scatter_add_axis_values(
+    output: &mut [Value],
+    shape: &[usize],
+    axis: usize,
+    indices: &[usize],
+    updates: &[Value],
+    width: NumericWidth,
+    span: Span,
+) -> Result<(), RunnerError> {
+    let invalid = || RunnerError::internal(span, "tensor scatter-add invalid shape");
+    let extent = *shape.get(axis).ok_or_else(invalid)?;
+    let outer = shape[..axis]
+        .iter()
+        .try_fold(1usize, |a, &b| a.checked_mul(b))
+        .ok_or_else(invalid)?;
+    let inner = shape[axis + 1..]
+        .iter()
+        .try_fold(1usize, |a, &b| a.checked_mul(b))
+        .ok_or_else(invalid)?;
+    let output_len = outer
+        .checked_mul(extent)
+        .and_then(|n| n.checked_mul(inner))
+        .ok_or_else(invalid)?;
+    let updates_len = outer
+        .checked_mul(indices.len())
+        .and_then(|n| n.checked_mul(inner))
+        .ok_or_else(invalid)?;
+    if output.len() != output_len
+        || updates.len() != updates_len
+        || indices.iter().any(|&id| id >= extent)
+    {
+        return Err(invalid());
+    }
+    if updates_len == 0 {
+        return Ok(());
+    }
+    for prefix in 0..outer {
+        for (lane, &index) in indices.iter().enumerate() {
+            let source = (prefix * indices.len() + lane) * inner;
+            let target = (prefix * extent + index) * inner;
+            for column in 0..inner {
+                output[target + column] = numeric_add(
+                    &output[target + column],
+                    &updates[source + column],
+                    width,
+                    span,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
 impl<H: crate::Host + ?Sized> Runner<'_, H> {
     /// Multiply rank-two to rank-four receivers by rank-two-or-higher arguments whose batch axes
     /// are a receiver prefix; rank-two receivers also accept a vector. Check contracted extents and
@@ -818,20 +872,20 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             Some(DenseKind::F32 | DenseKind::F64) => NumericWidth::F64,
             _ => NumericWidth::I64,
         };
-        let mut output = vec![zero; destination_rows * cols];
+        let output_len = destination_rows
+            .checked_mul(cols)
+            .ok_or_else(|| RunnerError::internal(span, "tensor scatter-add invalid shape"))?;
+        let mut output = vec![zero; output_len];
         let update_values = self.tensor_logical_values(&updates, span)?;
-        for (row, index) in indices.iter().enumerate() {
-            let source = row * cols;
-            let target = index * cols;
-            for column in 0..cols {
-                output[target + column] = numeric_add(
-                    &output[target + column],
-                    &update_values[source + column],
-                    add_width,
-                    span,
-                )?;
-            }
-        }
+        scatter_add_axis_values(
+            &mut output,
+            &[destination_rows, cols],
+            0,
+            &indices,
+            &update_values,
+            add_width,
+            span,
+        )?;
         let result_shape = vec![destination_rows as i64, cols as i64];
         tensor_value_kind(output, kind, result_shape, span)
     }
