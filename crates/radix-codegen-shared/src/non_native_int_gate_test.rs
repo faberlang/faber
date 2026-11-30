@@ -24,15 +24,27 @@ fn admits_non_native_int_on_faber_fhir_rust_and_mir_execution_and_rejects_other_
         Target::HirSwift,
         Target::HirPython,
         Target::HirC,
+        Target::HirHaskell,
+        Target::MirWasm,
     ] {
         let err = reject_non_native_int_type(&types, target)
             .expect_err("target must reject non-native int width");
-        assert!(
-            err.args.iter().any(|arg| arg.name == "issue"
-                && arg.value == "non_native_int_width_target_unsupported_not_yet"),
-            "unexpected args for {target:?}: {:?}",
-            err.args
-        );
+        for (name, value) in [
+            (
+                "issue",
+                "non_native_int_width_target_unsupported_not_yet".to_owned(),
+            ),
+            ("type", "u6".to_owned()),
+            ("target", format!("{target:?}")),
+        ] {
+            assert!(
+                err.args
+                    .iter()
+                    .any(|arg| arg.name == name && arg.value == value),
+                "missing {name}={value} for {target:?}: {:?}",
+                err.args
+            );
+        }
     }
 }
 
