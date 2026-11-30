@@ -2760,6 +2760,25 @@ fn packed_tensor_elements_carry_width_and_signedness_outside_the_sparse_codes() 
             assert!(signed > crate::abi::device::TENSOR_KIND_F16);
         }
     }
+    // Verify the entire integer kind namespace, including holes and the adjacent float
+    // namespace, rather than only checking the codes produced by the encoder.
+    for code in 0..=crate::abi::device::PACKED_FLOAT_KIND_BASE {
+        let decoded = crate::abi::device::packed_kind_of(code);
+        if let Some((bits, signed)) = decoded {
+            assert_eq!(
+                crate::abi::device::packed_kind_code(bits, signed),
+                Some(code)
+            );
+            assert_eq!(crate::abi::device::packed_float_kind_of(code), None);
+        } else {
+            assert!(
+                code < crate::abi::device::PACKED_KIND_BASE + 2
+                    || code == crate::abi::device::PACKED_KIND_BASE + 3
+                    || code > crate::abi::device::PACKED_KIND_BASE + 127
+            );
+        }
+    }
+    assert_eq!(crate::abi::device::packed_kind_of(i64::MAX), None);
     // Every sparse code keeps its old spelling: packed admission adds no member to the table.
     assert_eq!(crate::abi::device::DENSE_KIND_F32, 0);
     assert_eq!(crate::abi::device::TENSOR_KIND_F16, 15);
