@@ -339,6 +339,22 @@ fn glyph_hadamard_parametric_width_still_fails_closed() {
 }
 
 #[test]
+fn glyph_matmul_outer_product_inner_dim_mismatch_rejects() {
+    rejects_with_issue(
+        r"incipit {
+    sit vf32[3] a ← [1.0, 2.0, 3.0] ↦ vector<f32, magnitudo 3>
+    sit vf32[2] b ← [1.0, 1.0] ↦ vector<f32, magnitudo 2>
+    sit vf32[4] c ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, magnitudo 4>
+    sit matrix<f32, [3, 2]> left ← a ⊗ b
+    sit matrix<f32, [3, 4]> right ← a ⊗ c
+    sit matrix<f32, [3, 4]> product ← left ⋅ right
+}",
+        "glyph_inner_dim_mismatch",
+        "⋅",
+    );
+}
+
+#[test]
 fn glyph_matmul_reference_source_typechecks() {
     let case = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
