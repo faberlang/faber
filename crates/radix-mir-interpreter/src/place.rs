@@ -200,6 +200,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         };
         match receiver {
             Value::Array(cell) => Ok(cell.borrow()[at].clone()),
+            Value::ComplexList(cell) => cell.borrow().get(at).ok_or_else(|| {
+                RunnerError::internal(span, "proven complex list index out of bounds")
+            }),
             Value::Tensor(tensor) => tensor
                 .borrow()
                 .value_at_proven(at)
@@ -254,6 +257,22 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                             *slot = assigned;
                         }
                         Ok(Value::Array(cell))
+                    }
+                    Value::ComplexList(cell) => {
+                        let idx = index.as_index(span)?;
+                        {
+                            let mut list = cell.borrow_mut();
+                            if idx >= list.len() {
+                                return Err(RunnerError::trap(span, &Trap::ListIndexOutOfBounds));
+                            }
+                            if !list.set(idx, &assigned) {
+                                return Err(RunnerError::internal(
+                                    span,
+                                    "complex list index write expects complex value",
+                                ));
+                            }
+                        }
+                        Ok(Value::ComplexList(cell))
                     }
                     Value::Vector(lanes) => {
                         let idx = index.as_index(span)?;

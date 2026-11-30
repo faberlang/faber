@@ -3,7 +3,7 @@
 use super::{Runner, RunnerError, bytes_of_list};
 use radix_lexer::{Span, Symbol};
 use radix_mir::MirOperand;
-use radix_mir_values::Value;
+use radix_mir_values::{Value, dense::ComplexListCell};
 use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{BitsWidth, FloatFormat, Primitive, Type, TypeId};
 use std::cell::RefCell;
@@ -392,7 +392,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let big_endian = self.complex_big_endian(params, span)?;
-        let bytes = self.extract_source_bytes(value, span)?;
+        let mut bytes = self.extract_source_bytes(value, span)?;
         let comp_bytes = usize::from(format.total_bits()) / 8;
         let pair_bytes = comp_bytes * 2;
         if comp_bytes == 0 || usize::from(format.total_bits()) % 8 != 0 {
@@ -404,24 +404,16 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         if !bytes.len().is_multiple_of(pair_bytes) {
             return self.recover_or_fail(recovery, span, trap_text::BITS_LIST_LENGTH_MISMATCH);
         }
-        let mut items = Vec::with_capacity(bytes.len() / pair_bytes);
-        for chunk in bytes.chunks_exact(pair_bytes) {
-            let Some(re) = decode_component_bytes(&chunk[..comp_bytes], format, big_endian) else {
-                return Err(RunnerError::internal(
-                    span,
-                    "complex list byte decode component width",
-                ));
-            };
-            let Some(im) = decode_component_bytes(&chunk[comp_bytes..], format, big_endian) else {
-                return Err(RunnerError::internal(
-                    span,
-                    "complex list byte decode component width",
-                ));
-            };
-            items.push(Value::Complex(re, im));
+        let len = bytes.len() / pair_bytes;
+        if big_endian {
+            for component in bytes.chunks_exact_mut(comp_bytes) {
+                component.reverse();
+            }
         }
-        let len = items.len();
-        let list = Value::Array(Rc::new(RefCell::new(items)));
+        let cell = ComplexListCell::from_le_bytes(format, &bytes).ok_or_else(|| {
+            RunnerError::internal(span, "complex list byte decode unsupported carrier")
+        })?;
+        let list = Value::ComplexList(Rc::new(RefCell::new(cell)));
         self.enforce_complex_collection_bounds(list, len, dst_ty, recovery, span)
     }
 
@@ -435,6 +427,32 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Result<Value, RunnerError> {
         let big_endian = self.complex_big_endian(params, span)?;
+        if let Value::ComplexList(cell) = value {
+            let cell = cell.borrow();
+            let layout = cell.layout().ok_or_else(|| {
+                RunnerError::internal(span, "complex list byte encode unsupported carrier")
+            })?;
+            if layout.format() != format {
+                return Err(RunnerError::internal(
+                    span,
+                    "complex list byte encode format mismatch",
+                ));
+            }
+            let mut out = cell
+                .bytes()
+                .ok_or_else(|| {
+                    RunnerError::internal(span, "complex list byte encode missing storage")
+                })?
+                .to_vec();
+            if big_endian {
+                for component in out.chunks_exact_mut(layout.component_bytes()) {
+                    component.reverse();
+                }
+            }
+            let len = out.len();
+            let wrapped = self.wrap_output_bytes(out, dst_ty);
+            return self.enforce_complex_collection_bounds(wrapped, len, dst_ty, recovery, span);
+        }
         let Value::Array(cell) = value else {
             return Err(RunnerError::internal(
                 span,
@@ -483,3 +501,7 @@ pub(super) fn encode_component_bytes(
 ) -> Option<usize> {
     radix_mir_values::complex_abi::encode_component(value, format, big_endian, out)
 }
+
+#[cfg(test)]
+#[path = "complex_test.rs"]
+mod packed_list_tests;

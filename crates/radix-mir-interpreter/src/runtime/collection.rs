@@ -245,6 +245,17 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     )
                 })
             }
+            Value::ComplexList(cell) => {
+                let idx = index.as_index(span)?;
+                let list = cell.borrow();
+                list.get(idx).ok_or_else(|| {
+                    index_failure(
+                        RunnerError::trap(span, &Trap::ListIndexOutOfBounds),
+                        idx,
+                        list.len(),
+                    )
+                })
+            }
             // Runtime vector lanes use the same checked bounds diagnostic as lists.
             Value::Vector(lanes) => {
                 let idx = index.as_index(span)?;
@@ -393,6 +404,9 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         match receiver {
             Value::Array(cell) => Ok(optional_index
                 .and_then(|idx| cell.borrow().get(idx).cloned())
+                .unwrap_or(Value::Nil)),
+            Value::ComplexList(cell) => Ok(optional_index
+                .and_then(|idx| cell.borrow().get(idx))
                 .unwrap_or(Value::Nil)),
             Value::Str(text) => Ok(optional_index
                 .and_then(|idx| crate::value::scalar_text_index(&text, idx, span).ok())

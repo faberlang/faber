@@ -223,7 +223,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                             | Type::BoundedOcteti { .. }
                     )
                     | (
-                        Value::Array(_),
+                        Value::Array(_) | Value::ComplexList(_),
                         Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
                     )
                     | (Value::Map(_), Type::Map(_, _))

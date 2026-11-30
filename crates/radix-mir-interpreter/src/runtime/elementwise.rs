@@ -50,6 +50,16 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         if operands.len() != op.arity() {
             return Err(RunnerError::internal(span, format!("{label} arity")));
         }
+        if operands
+            .iter()
+            .any(|value| matches!(value, Value::ComplexList(_)))
+        {
+            return Err(RunnerError::internal_with_issue(
+                span,
+                "packed complex list elementwise operation is not implemented",
+                "runner_complex_list_elementwise_unsupported",
+            ));
+        }
         let (element_ty, bounded) = match self.types.get(return_ty.semantic_id()) {
             Type::Array(element)
             | Type::Queue(element)
@@ -121,6 +131,13 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         };
         let left = self.eval_operand(left, span)?;
         let right = self.eval_operand(right, span)?;
+        if matches!(left, Value::ComplexList(_)) || matches!(right, Value::ComplexList(_)) {
+            return Err(RunnerError::internal_with_issue(
+                span,
+                "packed complex list elementwise operation is not implemented",
+                "runner_complex_list_elementwise_unsupported",
+            ));
+        }
         let element_ty = match self.types.get(return_ty.semantic_id()) {
             Type::Array(element)
             | Type::BoundedArray { element, .. }

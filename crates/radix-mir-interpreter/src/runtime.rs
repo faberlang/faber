@@ -507,6 +507,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 let value = self.eval_operand(receiver, span)?;
                 let len = match value {
                     Value::Array(cell) => cell.borrow().len(),
+                    Value::ComplexList(cell) => cell.borrow().len(),
                     Value::Cursor(cursor) => self.cursor_step_length(&cursor, span)?,
                     Value::Map(cell) => cell.borrow().len(),
                     Value::Ledger(cell) => cell.borrow().len(),
@@ -2040,7 +2041,7 @@ fn value_needs_tensor_escape_preparation(value: &Value) -> bool {
             .iter()
             .any(value_needs_tensor_escape_preparation),
         Value::Tuple(items) => items.iter().any(value_needs_tensor_escape_preparation),
-        Value::Complex(_, _) => false,
+        Value::Complex(_, _) | Value::ComplexList(_) => false,
         Value::Map(items) => items
             .borrow()
             .values()
