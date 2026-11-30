@@ -8,13 +8,6 @@ use std::process::{Command, Stdio};
 
 /// Rows whose lift lowers to the inline flat element loop: the emitted WAT
 /// must name the v1 tensor rows `tensor_flatten` and `tensor_from_flat`.
-///
-/// `ranks-one-to-three-lift` and `an-empty-tensor-lifts-to-an-empty-tensor`
-/// also hold a `≻` comparison, whose TensorLift(Gt) refuses on wasm with
-/// `mir_wasm_tensor_lift_op_unsupported_not_yet` until the comparisons part of
-/// the wasm route admits it; that refusal is pinned by
-/// `comparison_rows_refuse_until_the_comparisons_lift` below, and the rows
-/// rejoin this list when it flips.
 const LOOP_CASES: &[&str] = &[
     "plus-minus-and-negation-lift-against-a-scalar",
     "plus-and-minus-lift-against-a-scalar-on-either-side",
@@ -22,6 +15,25 @@ const LOOP_CASES: &[&str] = &[
     "unary-minus-lifts-over-a-tensor-2",
     "unary-minus-on-u8-lanes-traps-at-the-store",
     "u8-lanes-widen-at-the-operation",
+    "ranks-one-to-three-lift",
+    "an-empty-tensor-lifts-to-an-empty-tensor",
+];
+
+/// The comparison, logic, select, and whole-equality rows the route lowers.
+/// `whole-equality-differs-across-run-time-shapes-without-an-error` is the
+/// shape-mismatch row: emission succeeds and the runtime shape comparison
+/// yields a verdict rather than an error. The NaN row joins them since the
+/// `÷` TrueDiv lift was admitted: its NaN comparison and whole-equality
+/// opcodes are pinned in `radix-mir-wasm`'s tensor-lift unit tests.
+const PREDICATE_CASES: &[&str] = &[
+    "comparisons-produce-a-boolean-tensor",
+    "equality-compares-whole-tensors-to-one-verdict",
+    "logic-and-select-evaluate-both-sides",
+    "select-lifts-the-value-conditional-over-a-mask-1",
+    "select-lifts-the-value-conditional-over-a-mask-2",
+    "select-takes-scalar-branches",
+    "whole-equality-differs-across-run-time-shapes-without-an-error",
+    "nan-compares-false-everywhere-and-unequal-to-itself",
 ];
 
 /// The scalar range-rule rows are `check_only` corpus cases: emission must
@@ -66,26 +78,15 @@ fn tensor_lift_rows_emit_wasm_loops_naming_the_v1_tensor_rows() {
 }
 
 #[test]
-fn comparison_rows_refuse_until_the_comparisons_lift() {
-    // Each of these rows pairs an admitted lift (`* 2.0`, `+ 1.0`) with a `≻`
-    // comparison, so the whole file refuses until the wasm route lowers the
-    // comparison lifts; the loop coverage of the ranks and the empty tensor is
-    // proven by the admitted rows above. Asserting the named refusal keeps
-    // this state honest: the test fails the moment the comparisons part of the
-    // route admits Gt, and the rows then rejoin LOOP_CASES.
-    for name in [
-        "ranks-one-to-three-lift",
-        "an-empty-tensor-lifts-to-an-empty-tensor",
-    ] {
-        let (status, _stdout, stderr) = emit_wasm(name);
+fn comparison_logic_select_and_equality_rows_emit_wasm() {
+    for name in PREDICATE_CASES {
+        let (status, stdout, stderr) = emit_wasm(name);
         assert!(
-            !status.success(),
-            "{name}: the comparison lift is admitted; move this row to LOOP_CASES"
+            status.success(),
+            "{name}: exit {:?}\n{stderr}",
+            status.code()
         );
-        assert!(
-            stderr.contains("mir_wasm_tensor_lift_op_unsupported_not_yet"),
-            "{name}: {stderr}"
-        );
+        assert!(!stdout.is_empty(), "{name} emitted no WAT");
     }
 }
 
