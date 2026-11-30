@@ -206,7 +206,7 @@ pub fn advisory_rows(
         return None;
     }
     let mut config = PassConfig::for_target(radix::module::codegen::Target::HirRust);
-    config.infer_kernel_helpers = device_mode == radix::module::driver::DeviceMode::Eligible;
+    config.infer_kernel_helpers = device_mode.infers_local_kernel_helpers();
     let result = radix::module::semantic::analyze_with_cli(
         &program,
         &config,

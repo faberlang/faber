@@ -1456,7 +1456,7 @@ fn generate_basic_output(
         no_fuse,
         crate::mir::MirLoweringOptions {
             range_guard_i64_edges: crate::mir::RangeGuardI64Edges::Omit,
-            infer_kernel_helpers: device_mode == DeviceMode::Eligible,
+            infer_kernel_helpers: device_mode.infers_local_kernel_helpers(),
             ..crate::mir::MirLoweringOptions::default()
         },
     )?;
@@ -1489,7 +1489,7 @@ fn lower_mir_with_context_for_target(
         analysis,
         no_fuse,
         crate::mir::MirLoweringOptions {
-            infer_kernel_helpers: device_mode == DeviceMode::Eligible,
+            infer_kernel_helpers: device_mode.infers_local_kernel_helpers(),
             ..crate::mir::MirLoweringOptions::default()
         },
     )
@@ -3414,10 +3414,10 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
     pass_config.kernel_complexity_budget = session.config.kernel_complexity_budget;
     pass_config.deny_kernel_tiers = session.config.deny_kernel_tiers;
     pass_config.fold_literal_floats = !session.config.keep_authored_constants;
-    // The compilation policy reaches every analysis the driver owns: in
-    // eligible mode the typed passes admit proved local helpers through the
-    // same seam the check service and the AIR advisory report use.
-    pass_config.infer_kernel_helpers = session.config.device_mode == DeviceMode::Eligible;
+    // The compilation policy reaches every analysis the driver owns: every
+    // device mode admits proved local helpers through the same seam the
+    // check service and the AIR advisory report use.
+    pass_config.infer_kernel_helpers = session.config.device_mode.infers_local_kernel_helpers();
     pass_config.insere_files = insere_files;
     pass_config.self_test_import = self_test_import;
     pass_config.source_text = Some(std::sync::Arc::from(body));

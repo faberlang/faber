@@ -127,12 +127,21 @@ pub(super) fn materialize(
     unit: AnalyzedModuleApplicationView<'_>,
     types: &TypeTable,
     program: &mut MirProgram,
+    generic_templates: &mut [MirFunction],
     metadata: &mut MirDeviceFunctionMetadataMap,
 ) -> Result<Vec<KernelEligibilityRejection>, Vec<MirError>> {
     let proven = unit.kernel_eligibility.eligible_helpers();
     let requested = host_roots::requested(unit);
     let tensor_sources = tensor_sources(unit, types);
-    materialize_proven_with_roots(types, program, metadata, &proven, &requested, &tensor_sources)
+    materialize_proven_with_roots(
+        types,
+        program,
+        generic_templates,
+        metadata,
+        &proven,
+        &requested,
+        &tensor_sources,
+    )
 }
 
 /// Exercise device-root demand without an analyzed HIR carrier or host-scope requests.
@@ -143,7 +152,15 @@ fn materialize_proven(
     metadata: &mut MirDeviceFunctionMetadataMap,
     proven: &FxHashSet<DefId>,
 ) -> Result<Vec<KernelEligibilityRejection>, Vec<MirError>> {
-    materialize_proven_with_roots(types, program, metadata, proven, &FxHashSet::default(), &FxHashSet::default())
+    materialize_proven_with_roots(
+        types,
+        program,
+        &mut [],
+        metadata,
+        proven,
+        &FxHashSet::default(),
+        &FxHashSet::default(),
+    )
 }
 
 /// Close MIR admission and demand separately, then prepare variants and retarget device calls.
@@ -156,6 +173,7 @@ fn materialize_proven(
 fn materialize_proven_with_roots(
     types: &TypeTable,
     program: &mut MirProgram,
+    generic_templates: &mut [MirFunction],
     metadata: &mut MirDeviceFunctionMetadataMap,
     proven: &FxHashSet<DefId>,
     host_roots: &FxHashSet<DefId>,
@@ -212,6 +230,18 @@ fn materialize_proven_with_roots(
         .flat_map(direct_callees)
         .filter_map(|callee| resolve(&callee, &sources))
         .collect();
+    // A generic device template is a device body as well: a consumer package
+    // instantiates its body verbatim at a concrete call site, so helper calls
+    // the template carries demand their variants now. Without this seed the
+    // variant exists only for in-module concrete callers and a specialized
+    // instance keeps calling the host original.
+    pending.extend(
+        generic_templates
+            .iter()
+            .filter(|template| roots.contains(&template.id))
+            .flat_map(direct_callees)
+            .filter_map(|callee| resolve(&callee, &sources)),
+    );
     let host_entries: FxHashSet<_> = host_roots
         .iter()
         .filter_map(|source| sources.get(source).copied())
@@ -252,17 +282,43 @@ fn materialize_proven_with_roots(
         .cloned()
         .collect();
     let mut variants = prepared_variants(metadata);
+    // Variant IDs must clear the whole shared ID space, not only the program
+    // vector: generic templates are not program functions but keep ids in the
+    // same space and their device rows key those ids, so a variant reusing one
+    // would overwrite a template's row.
+    let mut next_id = MirProgram::allocate_function_id(&program.functions).map_err(|_| {
+        vec![MirError::unsupported(
+            Span::default(),
+            "inferred kernel helper function-id exhaustion",
+        )]
+    })?;
+    for id in generic_templates
+        .iter()
+        .map(|template| template.id)
+        .chain(metadata.keys().copied())
+        .chain(metadata.values().filter_map(|row| row.prelaunch))
+    {
+        if id.0 >= next_id.0 {
+            next_id = MirFunctionId(id.0.checked_add(1).ok_or_else(|| {
+                vec![MirError::unsupported(
+                    Span::default(),
+                    "inferred kernel helper function-id exhaustion",
+                )]
+            })?);
+        }
+    }
     for mut function in originals {
         let parent = function.id;
         if variants.contains_key(&parent) {
             continue;
         }
-        let id = MirProgram::allocate_function_id(&program.functions).map_err(|_| {
+        let id = next_id;
+        next_id = MirFunctionId(id.0.checked_add(1).ok_or_else(|| {
             vec![MirError::unsupported(
                 function.span,
                 "inferred kernel helper function-id exhaustion",
             )]
-        })?;
+        })?);
         variants.insert(parent, id);
         function.id = id;
         // Keep source lookup unambiguous: the named definition still resolves to the host body.
@@ -296,11 +352,18 @@ fn materialize_proven_with_roots(
         program.functions.push(function);
     }
     // Both existing device roots and new variants must call the device versions, but ordinary
-    // host functions must keep their original call graph for reference execution.
+    // host functions must keep their original call graph for reference execution. A generic
+    // device template joins the same rewrite so the consumer's specialized instance calls the
+    // variant; templates without a device row keep their host call graph.
     let variant_ids: FxHashSet<_> = variants.values().copied().collect();
     for function in &mut program.functions {
         if roots.contains(&function.id) || variant_ids.contains(&function.id) {
             retarget(function, &sources, &variants);
+        }
+    }
+    for template in generic_templates.iter_mut() {
+        if roots.contains(&template.id) {
+            retarget(template, &sources, &variants);
         }
     }
     Ok(rejections)

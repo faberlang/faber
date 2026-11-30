@@ -379,7 +379,7 @@ fn a_prelaunch_function_id_round_trips_through_the_binary_image() {
 }
 
 #[test]
-fn inferred_provenance_requires_mode_and_consistent_structure() {
+fn inferred_provenance_admits_every_mode_and_keeps_structure_strict() {
     use radix_hir::DefId;
     use radix_lexer::Span;
     use radix_mir::device::{
@@ -454,18 +454,15 @@ fn inferred_provenance_requires_mode_and_consistent_structure() {
     ] {
         image.device_function_metadata[0].metadata.origin = origin;
         image.device_function_metadata[0].metadata.role = role;
-        let admit = |image: &FmirBinaryImageFile, mode| {
-            admit_function_metadata(&image.program, &image.device_function_metadata, mode)
+        let admit = |image: &FmirBinaryImageFile| {
+            admit_function_metadata(&image.program, &image.device_function_metadata)
         };
-        assert!(matches!(
-            admit(&image, radix_types::DeviceMode::Explicit),
-            Err(FmirImageError::FunctionMetadataInvalid { detail })
-                if detail == "explicit mode carries inferred device provenance"
-        ));
-        assert!(admit(&image, radix_types::DeviceMode::Eligible).is_ok());
+        // Verified local helpers are admitted in every device mode, so
+        // inferred provenance is no longer an explicit-mode artifact error.
+        assert!(admit(&image).is_ok());
         image.device_function_metadata[0].metadata.visibility = MirFunctionVisibility::Public;
         assert!(matches!(
-            admit(&image, radix_types::DeviceMode::Eligible),
+            admit(&image),
             Err(FmirImageError::FunctionMetadataInvalid { detail })
                 if detail == "inconsistent provenance for function 1"
         ));
@@ -473,7 +470,7 @@ fn inferred_provenance_requires_mode_and_consistent_structure() {
         if origin == MirFunctionOrigin::InferredKernelEntry {
             image.device_function_metadata[0].metadata.role = MirDeviceRole::Fragment;
             assert!(matches!(
-                admit(&image, radix_types::DeviceMode::Eligible),
+                admit(&image),
                 Err(FmirImageError::FunctionMetadataInvalid { detail })
                     if detail == "inconsistent provenance for function 1"
             ));

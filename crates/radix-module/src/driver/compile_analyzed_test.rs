@@ -146,6 +146,24 @@ fn transform(f32 value) → f32 {
 }
 "#;
 
+/// A helper with a host effect stays host-usable but is refused at the device
+/// call in every device mode.
+const DEVICE_ILLEGAL_HELPER_SOURCE: &str = r#"+++
+locale = "en"
++++
+
+fn noisy(f32 value) → f32 {
+    print value
+    return value
+}
+
+@ kernel
+@ public
+fn transform(f32 value) → f32 {
+    return noisy(value)
+}
+"#;
+
 /// The MIR target whose text emission still runs the device-mode policy. The
 /// Metal text lane is retired (a Metal launch goes only through KIR), so its
 /// policy is proved through the s-expression target's ordinary lowering.
@@ -172,17 +190,16 @@ fn assert_device_mode_host_call_rejected(result: &super::CompileResult) {
 fn device_mode_compile_analyzed_threads_policy_into_direct_emit() {
     use super::DeviceMode;
     for target in device_mode_emit_targets() {
-        let eligible = Session::new(
-            Config::default()
-                .with_target(target)
-                .with_device_mode(DeviceMode::Eligible),
-        );
-        let analysis = analyze_source(&eligible, "device-mode.fab", DEVICE_HELPER_SOURCE, AnalyzeRequest::default())
-            .unwrap_or_else(|diagnostics| panic!("{target:?}: {diagnostics:?}"));
-        let output = compile_analyzed(&eligible, "device-mode.fab", DEVICE_HELPER_SOURCE, analysis);
-        assert!(output.success(), "{target:?}: {:?}", output.diagnostics);
-        assert!(output.output.is_some(), "{target:?}");
-
+        // Verified local ordinary helpers are admitted in every device mode,
+        // so the legal helper source compiles without an eligible-mode opt-in.
+        for mode in [DeviceMode::Explicit, DeviceMode::Eligible] {
+            let session = Session::new(Config::default().with_target(target).with_device_mode(mode));
+            let analysis = analyze_source(&session, "device-mode.fab", DEVICE_HELPER_SOURCE, AnalyzeRequest::default())
+                .unwrap_or_else(|diagnostics| panic!("{target:?} {mode:?}: {diagnostics:?}"));
+            let output = compile_analyzed(&session, "device-mode.fab", DEVICE_HELPER_SOURCE, analysis);
+            assert!(output.success(), "{target:?} {mode:?}: {:?}", output.diagnostics);
+            assert!(output.output.is_some(), "{target:?} {mode:?}");
+        }
         let explicit = Session::new(
             Config::default()
                 .with_target(target)
@@ -191,7 +208,7 @@ fn device_mode_compile_analyzed_threads_policy_into_direct_emit() {
         let refused = compile(
             &explicit,
             "device-mode.fab",
-            DEVICE_HELPER_SOURCE,
+            DEVICE_ILLEGAL_HELPER_SOURCE,
             ModuleCompileRequest::default(),
         );
         assert_device_mode_host_call_rejected(&refused);
@@ -216,13 +233,8 @@ fn device_mode_loaded_hir_obeys_consumer_policy_at_direct_emit() {
             let loaded = crate::hir::artifact::load_fhir(&bytes).expect("load eligible HIR");
             let consumer = Session::new(Config::default().with_target(target).with_device_mode(mode));
             let result = compile_analyzed(&consumer, "device-mode.fab", DEVICE_HELPER_SOURCE, loaded);
-            match mode {
-                DeviceMode::Explicit => assert_device_mode_host_call_rejected(&result),
-                DeviceMode::Eligible => {
-                    assert!(result.success(), "{target:?}: {:?}", result.diagnostics);
-                    assert!(result.output.is_some());
-                }
-            }
+            assert!(result.success(), "{target:?} {mode:?}: {:?}", result.diagnostics);
+            assert!(result.output.is_some(), "{target:?} {mode:?}");
         }
     }
 }
@@ -231,17 +243,18 @@ fn device_mode_loaded_hir_obeys_consumer_policy_at_direct_emit() {
 #[test]
 fn device_mode_compile_analyzed_inspection_honors_config_policy() {
     use super::DeviceMode;
-    let config = Config::default()
-        .with_target(crate::codegen::Target::MirSexp)
-        .with_device_mode(DeviceMode::Eligible);
-    let output = crate::services::mir_output_for_source_with_config("device-mode.fab", DEVICE_HELPER_SOURCE, config);
-    assert!(output.is_ok(), "{output:?}");
+    for mode in [DeviceMode::Explicit, DeviceMode::Eligible] {
+        let config = Config::default()
+            .with_target(crate::codegen::Target::MirSexp)
+            .with_device_mode(mode);
+        let output =
+            crate::services::mir_output_for_source_with_config("device-mode.fab", DEVICE_HELPER_SOURCE, config);
+        assert!(output.is_ok(), "{mode:?}: {output:?}");
+    }
     let refused = crate::services::mir_output_for_source_with_config(
         "device-mode.fab",
-        DEVICE_HELPER_SOURCE,
-        Config::default()
-            .with_target(crate::codegen::Target::MirSexp)
-            .with_device_mode(DeviceMode::Explicit),
+        DEVICE_ILLEGAL_HELPER_SOURCE,
+        Config::default().with_target(crate::codegen::Target::MirSexp),
     );
-    assert!(refused.is_err());
+    assert!(refused.is_err(), "illegal helper must stay refused in default mode");
 }

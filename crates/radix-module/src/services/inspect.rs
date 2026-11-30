@@ -530,7 +530,11 @@ pub fn mir_output_for_source_with_config(
     };
 
     let options = crate::mir::MirLoweringOptions {
-        infer_kernel_helpers: prepared.session.config.device_mode == crate::driver::DeviceMode::Eligible,
+        infer_kernel_helpers: prepared
+            .session
+            .config
+            .device_mode
+            .infers_local_kernel_helpers(),
         ..crate::mir::MirLoweringOptions::default()
     };
     match crate::mir::lower_analyzed_unit(analysis.application_view(), options) {

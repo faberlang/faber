@@ -741,6 +741,7 @@ pub fn lower_analyzed_unit(
                     unit,
                     &types,
                     &mut program,
+                    &mut generic_templates,
                     &mut device_function_metadata,
                 )?);
             }

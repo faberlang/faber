@@ -261,7 +261,7 @@ pub fn qualify_for_target(
     }
     // Loaded typed HIR is proof input, not permission to reuse a producer's
     // compilation policy. Requalify required device scopes under this build.
-    let mut helpers = if config.device_mode == crate::driver::DeviceMode::Eligible {
+    let mut helpers = if config.device_mode.infers_local_kernel_helpers() {
         unit.kernel_eligibility.eligible_helpers()
     } else {
         handroll::FxHashSet::default()

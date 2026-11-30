@@ -2,7 +2,7 @@
 //! safe switch lowers it to the default tier (operator ruling 2026-10-28).
 
 use crate::codegen::Target;
-use crate::driver::{Config, DeviceMode, Session};
+use crate::driver::{Config, Session};
 use crate::mir::{KernelLowering, MirLoweringOptions, lower_analyzed_unit};
 use crate::program::analyze_prepared_program_name;
 use radix_mir::device::{KernelTier, MirDeviceRole};
@@ -65,13 +65,12 @@ fn helper(f32 x) → f32 { return x + 1.0 }
 fn launch(f32 x) → f32 { return helper(x) }
 main {}
 "#;
-    let session = Session::new(
-        Config::default()
-            .with_target(Target::HirTypeScript)
-            .with_device_mode(DeviceMode::Eligible),
-    );
+    let session = Session::new(Config::default().with_target(Target::HirTypeScript));
     let unit = analyze_prepared_program_name(&session, "tier-helper.fab", source)
         .unwrap_or_else(|errors| panic!("helper source must analyze: {errors:?}"));
+    // Default (explicit) device mode: the driver admits verified local
+    // helpers in every mode, so lowering mirrors that policy without an
+    // eligible-mode opt-in.
     let lowered = lower_analyzed_unit(
         unit.application_view(),
         MirLoweringOptions {

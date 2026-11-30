@@ -5,7 +5,7 @@
 
 use super::{ExpansionBudget, ISSUE_CYCLE, ISSUE_EXPANSION, with_budget_override};
 use crate::diagnostics::Diagnostic;
-use crate::driver::{self, AnalyzeRequest, Config, DeviceMode, Session};
+use crate::driver::{self, AnalyzeRequest, Config, Session};
 use crate::lexer::Span;
 use crate::mir::MirLoweringOptions;
 use crate::mir::{
@@ -22,11 +22,9 @@ fn assert_wrapper_route(source: &str) {
 }
 
 fn session() -> Session {
-    Session::new(
-        Config::default()
-            .with_latin_locale()
-            .with_device_mode(DeviceMode::Eligible),
-    )
+    // Default (explicit) device mode: verified local helpers are admitted
+    // in every mode, so the corpus fixtures need no eligible-mode opt-in.
+    Session::new(Config::default().with_latin_locale())
 }
 
 fn analyze(source: &str) -> Result<crate::driver::AnalyzedModule, Vec<Diagnostic>> {

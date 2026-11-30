@@ -913,6 +913,10 @@ mod imported_grouped_reduction_link_tests;
 mod helper_order_device_tests;
 
 #[cfg(test)]
+#[path = "generic_helper_composition_test.rs"]
+mod generic_helper_composition_tests;
+
+#[cfg(test)]
 #[path = "sibling_generic_device_entry_test.rs"]
 mod sibling_generic_device_entry_tests;
 

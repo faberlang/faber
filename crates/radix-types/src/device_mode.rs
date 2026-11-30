@@ -12,6 +12,14 @@ pub enum DeviceMode {
 }
 
 impl DeviceMode {
+    /// Verified local ordinary helpers are admitted as device variants in
+    /// every mode; eligible additionally names the artifact identity that
+    /// records that admission policy explicitly.
+    #[must_use]
+    pub const fn infers_local_kernel_helpers(self) -> bool {
+        true
+    }
+
     /// Canonical spelling used by artifact and cache identities.
     #[must_use]
     pub const fn as_str(self) -> &'static str {

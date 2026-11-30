@@ -433,7 +433,7 @@ pub(crate) fn run_numeric_concrete_gates(
         return;
     }
 
-    let mut helpers = if device_mode == DeviceMode::Eligible {
+    let mut helpers = if device_mode.infers_local_kernel_helpers() {
         analysis.kernel_eligibility.eligible_helpers()
     } else {
         handroll::FxHashSet::default()

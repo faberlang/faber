@@ -99,17 +99,9 @@ pub fn decode_text_image(
                     detail: error.to_string(),
                 }
             })?;
-        admit_function_metadata(
-            &program,
-            &image.device_function_metadata,
-            image.toolchain.device_mode,
-        )?;
+        admit_function_metadata(&program, &image.device_function_metadata)?;
     } else if let Ok(program) = serde_json::from_str::<radix_mir::MirProgram>(&image.program.json) {
-        admit_function_metadata(
-            &program,
-            &image.device_function_metadata,
-            image.toolchain.device_mode,
-        )?;
+        admit_function_metadata(&program, &image.device_function_metadata)?;
     }
     Ok(image)
 }
@@ -224,18 +216,13 @@ pub fn decode_binary_image(
     if let Some(device) = &image.device {
         admit_device_section(device)?;
     }
-    admit_function_metadata(
-        &image.program,
-        &image.device_function_metadata,
-        image.toolchain.device_mode,
-    )?;
+    admit_function_metadata(&image.program, &image.device_function_metadata)?;
     Ok(image)
 }
 
 fn admit_function_metadata(
     program: &radix_mir::MirProgram,
     rows: &[crate::schema::FmirDeviceFunctionMetadata],
-    mode: radix_types::DeviceMode,
 ) -> Result<(), FmirImageError> {
     use radix_mir::device::MirDeviceRole;
     use radix_mir::{MirFunctionOrigin, MirFunctionVisibility, MirKernelShaderStage};
@@ -264,15 +251,6 @@ fn admit_function_metadata(
             && !functions.contains_key(&prelaunch)
         {
             return Err(invalid(format!("missing prelaunch {}", prelaunch.0)));
-        }
-        let inferred = matches!(
-            metadata.origin,
-            MirFunctionOrigin::InferredKernelEntry | MirFunctionOrigin::InferredKernelHelper
-        );
-        if inferred && mode != radix_types::DeviceMode::Eligible {
-            return Err(invalid(
-                "explicit mode carries inferred device provenance".to_owned(),
-            ));
         }
         let reference = metadata.origin == MirFunctionOrigin::InferredKernelEntry
             && parent.id == function.id
