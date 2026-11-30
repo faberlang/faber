@@ -155,6 +155,52 @@ fn scan_surface_round_trips_with_total_order_and_thread_body() {
     );
 }
 
+/// `sit x ↦ <target> <body>` reduction binder conversions survive the full
+/// driver path in both locales: the artifact-boundary witness producer gates
+/// the tail, the emitted source keeps the authored conversion (plain block,
+/// compact `∴`, and filter forms), the synthesized `__reducta_raw_` binder
+/// never surfaces, and re-emission is a fixed point.
+#[test]
+fn reduction_binder_conversion_tail_round_trips_through_production_witnesses() {
+    for (locale_name, fun, ret, from, let_, if_) in [
+        ("la", "functio", "redde", "ex", "sit", "si"),
+        ("en", "fn", "return", "from", "let", "if"),
+    ] {
+        let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale_name))
+            .unwrap_or_else(|error| panic!("{locale_name} pack loads: {error:?}"));
+        let session = crate::driver::Session::new(
+            crate::driver::Config::default()
+                .with_latin_locale()
+                .with_resolved_locale_pack(pack.clone()),
+        );
+        for tail in [
+            format!("{{ {let_} f32 y ← x\n        {ret} y\n    }}"),
+            "∴ x".to_string(),
+            format!("{if_} x ≻ 0 ∴ x"),
+        ] {
+            let source =
+                format!("{fun} total(tensor<f32, [4]> xs) → f32 {{ {ret} ∑ {from} xs {let_} x ↦ f32 {tail} }}\n");
+            let emit = |input: &str| {
+                let result = reemit_faber(&session, &pack, "reducta-tail.fab", input);
+                assert!(
+                    result.success(),
+                    "{locale_name}: {:?}",
+                    result
+                        .diagnostics
+                        .iter()
+                        .map(|diagnostic| (diagnostic.code.clone(), diagnostic.issue()))
+                        .collect::<Vec<_>>()
+                );
+                result.output.expect("re-emitted program").code
+            };
+            let first = emit(&source);
+            assert!(first.contains(&format!("{let_} x ↦ f32")), "{locale_name}: {first}");
+            assert!(!first.contains("__reducta_raw_"), "{locale_name}: {first}");
+            assert_eq!(emit(&first), first, "{locale_name} tail output is not idempotent");
+        }
+    }
+}
+
 /// `ordinata via Dir (ex | de) source [body]` re-emits at the source locale,
 /// the loop binder stays the loop's, the words stay plain identifiers
 /// elsewhere, and every target types the node.

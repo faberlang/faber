@@ -19,7 +19,8 @@
 //! - [`HirPresentation::prune_removed_nodes`] drops owners before attachments and
 //!   prunes every `HirId`- and `DefId`-keyed witness sub-table in one transition.
 
-use crate::nodes::{HirId, HirTestHook};
+use crate::nodes::{HirExpression, HirExpressionKind, HirId, HirModule, HirTestHook};
+use crate::visit::{HirVisitor, walk_expr};
 use handroll::FxHashSet;
 use radix_lexer::{Span, Symbol};
 use radix_syntax::TypeFormLevel;
@@ -908,6 +909,47 @@ pub struct HirReductionPrelude {
     pub reduction: HirId,
     /// Prelude statement ids in semantic order. A valid prelude is all `Local`.
     pub locals: Vec<HirId>,
+}
+
+/// Rebuild the ordered reduction-prelude witnesses from the HIR that owns them.
+///
+/// A record is emitted only for a reduction whose prelude is nonempty, and its statement ids
+/// follow the prelude's stored order. Test-hook bodies are serialized presentation copies, so
+/// they are inventoried beside the module tree. The event order is semantic tree order; it is
+/// not execution order.
+///
+/// HIR and its presentation sidecar must describe the same analyzed module; only the
+/// `reduction_preludes` list is replaced, no node is rewritten, and no diagnostic is produced.
+/// The faber re-emitter gates binder-conversion tails on these records, and the artifact
+/// boundary (FHIR snapshotting and canonical re-emission in `radix-module`) refreshes them
+/// after semantic passes finalize the tree.
+pub fn record_reduction_prelude_witnesses(hir: &HirModule, presentation: &mut HirPresentation) {
+    let mut inventory = ReductionPreludeInventory::default();
+    inventory.visit_program(hir);
+    for hook in &presentation.test_hooks {
+        inventory.visit_block(&hook.body);
+    }
+    presentation.reduction_preludes = inventory.witnesses;
+}
+
+/// Collect one witness per nonempty reduction prelude in traversal order.
+#[derive(Default)]
+struct ReductionPreludeInventory {
+    witnesses: Vec<HirReductionPrelude>,
+}
+
+impl HirVisitor for ReductionPreludeInventory {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if let HirExpressionKind::Reduction { prelude, .. } = &expr.kind
+            && !prelude.is_empty()
+        {
+            self.witnesses.push(HirReductionPrelude {
+                reduction: expr.id,
+                locals: prelude.iter().map(|stmt| stmt.id).collect(),
+            });
+        }
+        walk_expr(self, expr);
+    }
 }
 
 /// One scan head conversion's hidden source binder and body-local presentation witness.

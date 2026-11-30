@@ -42,7 +42,11 @@ pub(crate) fn normalize_presentation_witnesses(
     presentation: &mut radix_hir::HirPresentation,
     types: &TypeTable,
 ) {
-    record_reduction_prelude_witnesses(hir, presentation);
+    // The reduction-prelude witness inventory lives in `radix-hir` beside the
+    // sidecar it fills, so consumers that re-emit without crossing this
+    // artifact boundary (for example the faber emitter's direct tests) run the
+    // same production producer.
+    radix_hir::record_reduction_prelude_witnesses(hir, presentation);
     remap_struct_field_sites(hir, presentation);
     let registry = TypeSiteRegistry::build(hir, presentation);
     for authored in &mut presentation.authored_types {
@@ -59,41 +63,6 @@ pub(crate) fn normalize_presentation_witnesses(
     presentation.authored_types.retain(|authored| {
         registry.sites.contains_key(&authored.site) || !matches!(authored.form.head, radix_hir::HirTypeFormHead::Infer)
     });
-}
-
-/// Rebuild the ordered reduction-prelude witnesses from the HIR that will be serialized.
-///
-/// A record is emitted only for a reduction whose prelude is nonempty, and its statement ids
-/// follow the prelude's stored order. Test-hook bodies are serialized presentation copies, so
-/// they are inventoried beside the module tree. The event order is semantic tree order; it is
-/// not execution order.
-fn record_reduction_prelude_witnesses(hir: &radix_hir::HirModule, presentation: &mut radix_hir::HirPresentation) {
-    let mut inventory = ReductionPreludeInventory::default();
-    inventory.visit_program(hir);
-    for hook in &presentation.test_hooks {
-        inventory.visit_block(&hook.body);
-    }
-    presentation.reduction_preludes = inventory.witnesses;
-}
-
-/// Collect one witness per nonempty reduction prelude in traversal order.
-#[derive(Default)]
-struct ReductionPreludeInventory {
-    witnesses: Vec<radix_hir::HirReductionPrelude>,
-}
-
-impl HirVisitor for ReductionPreludeInventory {
-    fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
-        if let radix_hir::HirExpressionKind::Reduction { prelude, .. } = &expr.kind
-            && !prelude.is_empty()
-        {
-            self.witnesses.push(radix_hir::HirReductionPrelude {
-                reduction: expr.id,
-                locals: prelude.iter().map(|stmt| stmt.id).collect(),
-            });
-        }
-        walk_expr(self, expr);
-    }
 }
 
 /// The validator's field inventory names a struct field by its containing

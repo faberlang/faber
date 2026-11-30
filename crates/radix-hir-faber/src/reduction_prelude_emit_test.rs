@@ -1,6 +1,6 @@
 //! Reduction prelude witnesses gate recovery of authored binder conversions.
 use crate::FaberCodegen;
-use radix_hir::{HirExpressionKind, HirItemKind, HirReductionPrelude, HirStatementKind};
+use radix_hir::{HirExpressionKind, HirItemKind, HirStatementKind};
 use radix_lexer::lex;
 use radix_parser::parse;
 use radix_semantic::PassConfig;
@@ -40,10 +40,9 @@ fn reduction_prelude_witness_controls_emission() {
         "{error:?}"
     );
     let mut presentation = analysis.presentation.clone();
-    presentation.reduction_preludes.push(HirReductionPrelude {
-        reduction: expr.id,
-        locals: prelude.iter().map(|s| s.id).collect(),
-    });
+    // Production producer: the same inventory the module driver runs at the
+    // artifact boundary before re-emission.
+    radix_hir::record_reduction_prelude_witnesses(hir, &mut presentation);
     let emitted = FaberCodegen::new(&analysis.types, &interner)
         .generate(hir, &presentation, &Locale(false))
         .unwrap()
@@ -205,11 +204,9 @@ fn emit_witnessed(source: &str, locale: &Locale) -> String {
     let HirExpressionKind::Reduction { prelude, .. } = &expr.kind else {
         panic!()
     };
+    assert!(!prelude.is_empty(), "{source}");
     let mut presentation = analysis.presentation.clone();
-    presentation.reduction_preludes.push(HirReductionPrelude {
-        reduction: expr.id,
-        locals: prelude.iter().map(|s| s.id).collect(),
-    });
+    radix_hir::record_reduction_prelude_witnesses(hir, &mut presentation);
     FaberCodegen::new(&analysis.types, &interner)
         .generate(hir, &presentation, locale)
         .unwrap()
