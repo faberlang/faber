@@ -20,7 +20,7 @@ locale = "la"
 #     argument shapes (D1). No explicit shape args (that syntax is PARSE030).
 #   • One generic function replaces the concrete `scaled_dot_product_2x8`
 #     overload pattern. The body is a Depth-2 static composition of
-#     tensor operators and methods (`transpone` / `matmul` / `activatio_softmax`).
+#     tensor operators and methods (`⊺` / `⋅` / `activatio_softmax`).
 #   • Construction of the concrete arguments uses the conversion-route
 #     `lista ↦ tensor<f32, [literal]>` edge; the static world never reads
 #     `figura()` / `magnitudines()`.
@@ -38,11 +38,11 @@ locale = "la"
 # that binds B=2, D=8 from the argument shapes.
 
 functio scaled_dot_product<magnitudo B, magnitudo D>(tensor<f32, [B, D]> qb, tensor<f32, [B, D]> kb, tensor<f32, [B, D]> vb, tensor<f32, [B, B]> scale) → tensor<f32, [B, D]> {
-    sit tensor<f32, [D, B]> kt ← kb.transpose()
-    sit tensor<f32, [B, B]> scores ← qb.matmul(kt)
+    sit tensor<f32, [D, B]> kt ← kb ⊺
+    sit tensor<f32, [B, B]> scores ← qb ⋅ kt
     sit tensor<f32, [B, B]> scaled ← scores ⊙ scale
     sit tensor<f32, [B, B]> attn ← scaled.softmax()
-    sit tensor<f32, [B, D]> context ← attn.matmul(vb)
+    sit tensor<f32, [B, D]> context ← attn ⋅ vb
     redde context
 }
 

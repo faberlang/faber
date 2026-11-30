@@ -18,7 +18,7 @@ locale = "la"
 #   • Two `magnitudo` params (`B`, `D`) stand for rank-2 dims; the typechecker
 #     computes symbolic result shapes through transpose, matmul, elementwise,
 #     and softmax (`[B,D] → [D,B] → [B,B] → [B,D]`).
-#   • The body uses tensor operators and methods (`transpone` / `matmul` /
+#   • The body uses tensor operators and methods (`⊺` / `⋅` /
 #     `activatio_softmax`); elementwise multiply uses exact-shape `⊙`.
 #   • One generic function replaces the concrete `scaled_dot_product_2x8`
 #     overload pattern. Call-site implicit binding is Phase-1 machinery;
@@ -39,11 +39,11 @@ locale = "la"
 # `generic_scaled_dot_product_method_body_typechecks`.
 
 functio scaled_dot_product<magnitudo B, magnitudo D>(tensor<f32, [B, D]> qb, tensor<f32, [B, D]> kb, tensor<f32, [B, D]> vb, tensor<f32, [B, B]> scale) → tensor<f32, [B, D]> {
-    sit tensor<f32, [D, B]> kt ← kb.transpose()
-    sit tensor<f32, [B, B]> scores ← qb.matmul(kt)
+    sit tensor<f32, [D, B]> kt ← kb ⊺
+    sit tensor<f32, [B, B]> scores ← qb ⋅ kt
     sit tensor<f32, [B, B]> scaled ← scores ⊙ scale
     sit tensor<f32, [B, B]> attn ← scaled.softmax()
-    sit tensor<f32, [B, D]> context ← attn.matmul(vb)
+    sit tensor<f32, [B, D]> context ← attn ⋅ vb
     redde context
 }
 
