@@ -255,7 +255,7 @@ fn carried_reduce_is_refused_by_name_in_device_lowering() {
         builder
             .errors
             .iter()
-            .any(|error| error.issue == "unsupported_mir_lowering_reducta_carry_check_pending_not_yet"),
+            .any(|error| error.issue == "unsupported_mir_lowering_carried_reduce_device_not_lowered_not_yet"),
         "expected the named carried-reduction refusal, got {:?}",
         builder.errors
     );
@@ -624,4 +624,23 @@ fn carried_reduce_nested_loop_lookup_accepts_final_expression_after_prelude() {
         Span::default(),
     );
     assert_eq!(super::last_expr_stmt(&block).map(|expr| expr.id), Some(HirId(972)));
+}
+
+#[test]
+fn source_shaped_carried_stop_is_refused_by_name() {
+    use radix_hir::visit::HirVisitor;
+
+    let types = TypeTable::new();
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    builder.visit_stmt(&HirStatement { id: HirId(1), kind: HirStatementKind::Siste, span: Span::default() });
+    assert!(
+        builder
+            .errors
+            .iter()
+            .any(|error| { error.issue == "unsupported_mir_lowering_carried_stop_source_shape_not_lowered" }),
+        "expected the source-shaped stop refusal, got {:?}",
+        builder.errors
+    );
 }

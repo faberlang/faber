@@ -314,7 +314,7 @@ impl ScanState<'_> {
             HirStatementKind::Expr(expr) => self.expression(expr),
             HirStatementKind::Tacet => true,
             // A carried reduction's Siste marker is never host-lane body material: the
-            // walk has no per-statement admission yet (reducta_carry_check_pending).
+            // walk has no per-statement admission yet.
             HirStatementKind::ReddeFilum(_)
             | HirStatementKind::Redde(_)
             | HirStatementKind::ReduceNext(_)

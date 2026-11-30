@@ -84,7 +84,7 @@ impl FunctionBuilder<'_> {
         // lowering instead of surfacing as a later generic decomposition refusal.
         if self.is_device_lowering() {
             self.errors
-                .push(MirError::not_yet(span, "reducta_carry_check_pending"));
+                .push(MirError::not_yet(span, "carried_reduce_device_not_lowered"));
             return None;
         }
         self.lower_carried_reduce_fold(expr)

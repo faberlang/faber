@@ -174,7 +174,7 @@ impl HirVisitor for FunctionBuilder<'_> {
             HirStatementKind::ReduceStop => self.lower_reduce_stop(stmt.span),
             HirStatementKind::Siste => self
                 .errors
-                .push(MirError::unsupported(stmt.span, "reducta_carry_check_pending")),
+                .push(MirError::unsupported(stmt.span, "carried_stop_source_shape_not_lowered")),
             HirStatementKind::Rumpe => self.lower_rumpe(stmt.span),
             HirStatementKind::Perge => self.lower_perge(stmt.span),
             HirStatementKind::Tacet => {}
