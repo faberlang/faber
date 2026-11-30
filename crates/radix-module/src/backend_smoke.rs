@@ -442,6 +442,24 @@ pub fn assert_emitted_rust_typechecks(code: &str, label: &str) {
 /// appears. Managed-root/fixture I/O errors and process launch failures also panic.
 #[must_use]
 pub fn compile_emitted_rust_binary(code: &str, label: &str) -> PathBuf {
+    compile_emitted_rust_binary_profile(code, label, false)
+}
+
+/// Builds emitted Rust with the Cargo release profile and returns the binary path.
+///
+/// The same mini-Cargo project and runtime lookup as [`compile_emitted_rust_binary`],
+/// with `--release` passed to Cargo and the binary read from `target/release/`.
+///
+/// # Panics
+///
+/// Panics when `cargo` is missing, runtime resolution or the build fails, or no binary
+/// appears. Managed-root/fixture I/O errors and process launch failures also panic.
+#[must_use]
+pub fn compile_emitted_rust_binary_release(code: &str, label: &str) -> PathBuf {
+    compile_emitted_rust_binary_profile(code, label, true)
+}
+
+fn compile_emitted_rust_binary_profile(code: &str, label: &str, release: bool) -> PathBuf {
     assert!(
         cargo_available(),
         "cargo not found on PATH; required for executable Rust smoke {label}"
@@ -457,16 +475,17 @@ pub fn compile_emitted_rust_binary(code: &str, label: &str) -> PathBuf {
     let target_dir = smoke_cargo_target_dir();
     io_ok(fs::create_dir_all(&target_dir), "create smoke cargo target dir");
 
-    let output = command_ok(
-        Command::new("cargo")
-            .arg("build")
-            .arg("--manifest-path")
-            .arg(&manifest_path)
-            .arg("--target-dir")
-            .arg(&target_dir)
-            .output(),
-        "execute cargo build",
-    );
+    let mut build = Command::new("cargo");
+    build
+        .arg("build")
+        .arg("--manifest-path")
+        .arg(&manifest_path)
+        .arg("--target-dir")
+        .arg(&target_dir);
+    if release {
+        build.arg("--release");
+    }
+    let output = command_ok(build.output(), "execute cargo build");
     assert!(
         output.status.success(),
         "cargo smoke executable build failed for {label}:\n{}\n{}",
@@ -476,7 +495,7 @@ pub fn compile_emitted_rust_binary(code: &str, label: &str) -> PathBuf {
     log_smoke_passed(label, "cargo build");
 
     let binary = target_dir
-        .join("debug")
+        .join(if release { "release" } else { "debug" })
         .join(format!("{package_name}{}", std::env::consts::EXE_SUFFIX));
     assert!(
         binary.exists(),
