@@ -651,6 +651,21 @@ fn float_width_holds(width: NumericWidth, value: f64) -> bool {
     }
 }
 
+/// Select the rounding row verdict after source and target classification.
+/// A recognized hint on any other pairing is refused, while a real-to-integer
+/// conversion requires one. Other hints are handled by their own rows.
+pub(super) fn rounding_conversion_issue(
+    from_real: bool,
+    to_integer: bool,
+    has_rounding_hint: bool,
+) -> Option<&'static str> {
+    match (from_real && to_integer, has_rounding_hint) {
+        (true, false) => Some(ISSUE_FLOAT_TO_INTEGER_REQUIRES_ROUNDING),
+        (false, true) => Some(ISSUE_CONVERSION_VIA_UNKNOWN_HINT),
+        _ => None,
+    }
+}
+
 /// Check the literal-dependent part of a bounded ASCII radix pack. The
 /// caller handles recovery and resolves the capacity before calling this. A
 /// supplied radix must be at least two. A non-literal source or capacity has
@@ -2025,20 +2040,20 @@ impl TypeChecker<'_> {
                 Some(NumericFactFamily::Float { .. } | NumericFactFamily::Decimal)
             );
         let to_integer = self.is_integer_conversion_operand(target_resolved);
-        match (from_real && to_integer, hint) {
-            (true, None) => {
+        match rounding_conversion_issue(from_real, to_integer, hint.is_some()) {
+            Some(ISSUE_FLOAT_TO_INTEGER_REQUIRES_ROUNDING) => {
                 self.invalid_conversion(ISSUE_FLOAT_TO_INTEGER_REQUIRES_ROUNDING, span);
                 Err(())
             }
-            (false, Some(hint)) => {
+            Some(issue) => {
                 self.invalid_conversion_with_args(
-                    ISSUE_CONVERSION_VIA_UNKNOWN_HINT,
+                    issue,
                     span,
-                    &[("hint", hint)],
+                    &[("hint", hint.expect("rounding hint caused refusal"))],
                 );
                 Err(())
             }
-            (rounds, _) => Ok(rounds),
+            None => Ok(from_real && to_integer),
         }
     }
 

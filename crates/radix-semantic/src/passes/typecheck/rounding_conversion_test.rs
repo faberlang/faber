@@ -159,3 +159,21 @@ fn convert_assign_takes_the_rounding_hint_of_the_explicit_form() {
         ));
     }
 }
+
+#[test]
+fn rounding_row_verdict_covers_both_classifications() {
+    use super::convert::rounding_conversion_issue;
+    for from_real in [false, true] {
+        for to_integer in [false, true] {
+            let needs_rounding = from_real && to_integer;
+            assert_eq!(
+                rounding_conversion_issue(from_real, to_integer, false),
+                needs_rounding.then_some(REQUIRES)
+            );
+            assert_eq!(
+                rounding_conversion_issue(from_real, to_integer, true),
+                (!needs_rounding).then_some(UNKNOWN_HINT)
+            );
+        }
+    }
+}
