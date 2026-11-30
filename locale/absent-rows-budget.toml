@@ -120,10 +120,12 @@
 # 2026-11-29: +12 each for unbounded host loop diagnostics (PARSE001.implied_range_infinity_refused,
 # SEM008.nucleum_unbounded_loop, SEM010.unbounded_range_{outside_loop,inclusive_refused,thread_refused},
 # CODEGEN001.unbounded_range_loop_target_unsupported_not_yet; message + help each); en/la carry them.
+# 2026-11-30: +6 each for three SEM008 policy hole rows (message + help);
+# en/la carry them, translated packs budget the absent translation.
 [budget]
-ar = 1029
-hi = 1030
-"th-TH" = 1030
-vi = 1031
-"zh-Hans" = 1036
-"zh-Hant" = 1038
+ar = 1035
+hi = 1036
+"th-TH" = 1036
+vi = 1037
+"zh-Hans" = 1042
+"zh-Hant" = 1044

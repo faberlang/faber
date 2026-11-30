@@ -480,7 +480,7 @@ pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<
         SemanticErrorKind::ConflictingVisibility => semantic_conflicting_visibility_help(args),
         SemanticErrorKind::ConversionInvalid => semantic_invalid_conversion_help(args),
         SemanticErrorKind::TypeUndefined | SemanticErrorKind::LoweringError => {
-            semantic_removed_width_help(args)
+            semantic_lowering_issue_help(args)
         }
         SemanticErrorKind::AnnotationInvalid => semantic_invalid_annotation_help(args),
         SemanticErrorKind::OperandTypesInvalid => semantic_invalid_operand_types_help(args),
@@ -623,11 +623,19 @@ fn semantic_not_callable_help(args: &[DiagnosticArg]) -> Option<String> {
 
 // CONVERSION AND OPERAND TYPES
 
-/// Recognize the removed `d32` decimal width through the type-lowering issue constant.
+/// Recognize removed widths and policy-hole issues through their lowering issue identities.
 ///
 /// Other or missing issues return `None`; this helper does not substitute per-code default help.
-fn semantic_removed_width_help(args: &[DiagnosticArg]) -> Option<String> {
+fn semantic_lowering_issue_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
+        "policy_hole_requires_via" => Some("write `via _` for an inferred policy".to_owned()),
+        "policy_hole_in_signature" => Some(
+            "declare a policy parameter such as `<via P>` and use `via P` in the signature"
+                .to_owned(),
+        ),
+        "policy_hole_unsolved" => {
+            Some("write an explicit policy; this policy hole could not be inferred".to_owned())
+        }
         WidthLowerIssue::REMOVED_DECIMAL_WIDTH => {
             Some("d32 was removed; use d64, the only decimal width".to_owned())
         }

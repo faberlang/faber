@@ -543,3 +543,42 @@ fn matrix_conversion_firewall_has_localized_diagnostics() {
         }
     }
 }
+
+#[test]
+fn policy_hole_refusals_have_issue_specific_catalog_help() {
+    for (issue, expected) in [
+        (
+            "policy_hole_requires_via",
+            "write `via _` for an inferred policy",
+        ),
+        (
+            "policy_hole_in_signature",
+            "declare a policy parameter such as `<via P>` and use `via P` in the signature",
+        ),
+        (
+            "policy_hole_unsolved",
+            "write an explicit policy; this policy hole could not be inferred",
+        ),
+    ] {
+        let args = [DiagnosticArg::new("issue", issue)];
+        assert_eq!(
+            super::semantic_help(SemanticErrorKind::LoweringError, &args).as_deref(),
+            Some(expected)
+        );
+        for lang in ["en", "la"] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("../../locale/{lang}/pack.toml"));
+            let text = fs::read_to_string(path).expect("read locale pack");
+            let pack: toml::Table = text.parse().expect("locale pack parses");
+            let row = &pack["diagnostics"]["SEM008"]["issues"][issue];
+            for field in ["message", "help"] {
+                assert!(
+                    row[field].as_str().is_some_and(|text| !text.is_empty()),
+                    "{lang}: {issue} {field}"
+                );
+            }
+        }
+    }
+    let args = [DiagnosticArg::new("issue", "policy_hole_unknown")];
+    assert!(super::semantic_help(SemanticErrorKind::LoweringError, &args).is_none());
+}
