@@ -70,6 +70,9 @@ pub struct AirSpecializationReport {
     /// their backward companions. Package linking uses the pairs to assign package-owned
     /// synthetic identities; the returned `DefId`s are not already package IDs.
     pub instance_defs: Vec<(AirInstanceKey, DefId)>,
+    /// Fresh expression IDs whose conversion hints originated in policy parameters.
+    /// Includes still-symbolic bindings; inspect the rewritten params before validation.
+    pub conversion_policy_exprs: Vec<HirId>,
 }
 
 /// A callee-owned generic binding vector requested by a package-level caller.
@@ -463,6 +466,7 @@ fn specialize_with_requests(
                 types,
                 interner,
                 &mut ids,
+                &mut report.conversion_policy_exprs,
             );
             if is_numeric_selector(selector) {
                 function.name = unique_numeric_instance_name(
@@ -1306,6 +1310,7 @@ fn substitute_function(
     types: &mut TypeTable,
     interner: &mut Interner,
     ids: &mut IdAllocator,
+    conversion_policy_exprs: &mut Vec<HirId>,
 ) {
     function.params.iter_mut().for_each(|param| {
         param.ty = substitute_type(
@@ -1342,6 +1347,7 @@ fn substitute_function(
         types,
         interner,
         next_hir: &mut ids.next_hir_id,
+        conversion_policy_exprs,
     };
     rewriter.visit_function_mut(function);
 }
@@ -1372,6 +1378,8 @@ struct InstanceRewriter<'a> {
     interner: &'a mut Interner,
     /// Shared with the item/statement allocator to avoid node-ID reuse between clones.
     next_hir: &'a mut u32,
+    /// Clone-local conversions that had a marked policy before substitution.
+    conversion_policy_exprs: &'a mut Vec<HirId>,
 }
 
 impl InstanceRewriter<'_> {
@@ -1523,9 +1531,19 @@ impl HirVisitorMut for InstanceRewriter<'_> {
                     self.types,
                     self.interner,
                 );
+                if params.iter().any(|param| {
+                    radix_types::parse_explicit_policy(self.interner.resolve(*param)).is_some()
+                }) {
+                    self.conversion_policy_exprs.push(expr.id);
+                }
                 self.substitute_conversio_params(params);
             }
             HirExpressionKind::ConversioAssign { params, .. } => {
+                if params.iter().any(|param| {
+                    radix_types::parse_explicit_policy(self.interner.resolve(*param)).is_some()
+                }) {
+                    self.conversion_policy_exprs.push(expr.id);
+                }
                 self.substitute_conversio_params(params);
             }
             _ => {}

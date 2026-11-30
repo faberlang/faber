@@ -361,6 +361,7 @@ fn conversio_params_rewrite_in_both_forms() {
         ..literal()
     };
     let mut next_hir = 0;
+    let mut conversion_policy_exprs = Vec::new();
     let mut rewriter = InstanceRewriter {
         type_map: &FxHashMap::default(),
         index_map: &FxHashMap::default(),
@@ -370,9 +371,22 @@ fn conversio_params_rewrite_in_both_forms() {
         types: &mut types,
         interner: &mut interner,
         next_hir: &mut next_hir,
+        conversion_policy_exprs: &mut conversion_policy_exprs,
     };
     rewriter.visit_expr_mut(&mut conversion);
     rewriter.visit_expr_mut(&mut assignment);
+    let mut concrete = HirExpression {
+        kind: HirExpressionKind::Conversio {
+            source: Box::new(literal()),
+            target: HirConversioTarget::Type(target_ty),
+            params: vec![hex],
+            recovery: None,
+            route: None,
+            implicit: None,
+        },
+        ..literal()
+    };
+    rewriter.visit_expr_mut(&mut concrete);
     let HirExpressionKind::Conversio { params, .. } = conversion.kind else {
         panic!()
     };
@@ -398,4 +412,8 @@ fn conversio_params_rewrite_in_both_forms() {
         panic!()
     };
     assert_eq!(params, vec![hex]);
+    assert_eq!(
+        conversion_policy_exprs,
+        vec![conversion.id, assignment.id, forwarded.id]
+    );
 }
