@@ -1,0 +1,22 @@
++++ toml
+term = "bounded-value-container-read"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "binding_decl", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "array_literal", "expression"]
+category = "binding"
+canonical = false
+summary = "An unmarked container read into a bounded buffer binding is refused."
+syntax = "sit lista<numerus, magnitudo 4> b ← values[0] — rejected"
+related = ["copy", "own", "ref"]
+locale = "la"
+diagnostic = "SEM067:explicit_value_needs_marker"
+diagnostics = ["SEM067:explicit_value_needs_marker"]
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit lista<lista<numerus, magnitudo 4>> values ← [[1]]
+    sit lista<numerus, magnitudo 4> b ← values[0]
+    nota b[0]
+}

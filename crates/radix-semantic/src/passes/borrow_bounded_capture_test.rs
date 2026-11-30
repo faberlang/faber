@@ -1108,6 +1108,20 @@ fn bounded_value_reference_exemplars_have_expected_semantics() {
             Some("explicit_value_needs_marker"),
         ),
         (
+            include_str!(
+                "../../../../corpus/reference/reject/bounded-value-container-read/container-read-en.fab"
+            ),
+            false,
+            Some("explicit_value_needs_marker"),
+        ),
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/bounded-value-container-read/container-read-la.fab"
+            ),
+            true,
+            Some("explicit_value_needs_marker"),
+        ),
+        (
             include_str!("../../../../corpus/reference/reject/bounded-value-spread/spread-en.fab"),
             false,
             Some("explicit_value_needs_marker"),
