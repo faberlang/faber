@@ -2728,6 +2728,30 @@ fn half_float_tensor_bridge_admits_boxed_cells_without_claiming_a_dense_byte_lay
 }
 
 #[test]
+fn packed_integer_kind_rejects_all_out_of_range_widths() {
+    use crate::abi::device::{
+        PACKED_FLOAT_KIND_BASE, PACKED_KIND_BASE, packed_float_kind_of, packed_kind_code,
+        packed_kind_of,
+    };
+
+    for signed in [false, true] {
+        for bits in 64..=u8::MAX {
+            assert_eq!(
+                packed_kind_code(bits, signed),
+                None,
+                "bits={bits}, signed={signed}"
+            );
+        }
+    }
+    // Float payloads must never decode as packed integers, including the largest
+    // accepted signed integer code immediately below the float namespace.
+    for code in (PACKED_KIND_BASE + 128)..=(PACKED_FLOAT_KIND_BASE + 2048) {
+        assert_eq!(packed_kind_of(code), None, "code={code}");
+    }
+    assert_eq!(packed_float_kind_of(PACKED_KIND_BASE + 127), None);
+}
+
+#[test]
 fn packed_tensor_elements_carry_width_and_signedness_outside_the_sparse_codes() {
     // The packed codes never collide with a sparse kind, the decode refuses the width-0 gap,
     // and the admitted widths round-trip exactly as `non_native_int_width` admits them.
