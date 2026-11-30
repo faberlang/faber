@@ -53,6 +53,33 @@ fn retired_greater_equal_glyph_names_the_replacement() {
 }
 
 #[test]
+fn retired_ordering_diagnostics_identify_each_glyph_span() {
+    let source = "incipit { si a ≤ b aut c ≥ d { nulla } }";
+    let result = parse_source(source);
+    assert_eq!(result.errors.len(), 2, "errors: {:?}", result.errors);
+    for (error, (glyph, replacement)) in result.errors.iter().zip([("≤", "≼"), ("≥", "≽")])
+    {
+        assert_eq!(error.kind, crate::ParseErrorKind::ExpressionInvalid);
+        assert_eq!(
+            &source[error.span.start as usize..error.span.end as usize],
+            glyph
+        );
+        for (name, value) in [
+            ("issue", ISSUE),
+            ("glyph", glyph),
+            ("replacement", replacement),
+        ] {
+            assert!(
+                error
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == name && arg.value == value)
+            );
+        }
+    }
+}
+
+#[test]
 fn every_retired_ordering_site_reports() {
     assert_eq!(retired("sit _ x ← a ≤ b aut c ≥ d").len(), 2);
 }
