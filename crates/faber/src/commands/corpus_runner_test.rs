@@ -1610,6 +1610,28 @@ fn manifest_backed_euler_suites_discover_named_cases() {
     );
 }
 
+#[test]
+fn lazy_cursor_suite_discovers_generator_cases() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior");
+    let suite = super::load_suite(&root.join("lazy-cursor"), "clif-jit")
+        .unwrap_or_else(|error| panic!("lazy-cursor suite: {error}"));
+    for name in [
+        "generator-consuming-a-generator-through-two-levels-stays-lazy",
+        "generator-consuming-a-generator-twice-interleaves",
+        "direct-text-generator-call-prints-and-converts-quoted-elements",
+        "direct-empty-generator-call-prints-an-empty-list",
+        "generator-consuming-an-infinite-generator-stays-lazy",
+    ] {
+        let id = format!("{name}/main.fab");
+        assert!(suite.cases.iter().any(|case| case.id == id), "missing {id}");
+    }
+    let mut walked = Vec::new();
+    super::find_cases(&root, &mut walked).unwrap_or_else(|error| panic!("behavior walk: {error}"));
+    assert!(walked.iter().any(|path| {
+        path.ends_with("lazy-cursor/generator-consuming-a-generator-twice-interleaves/main.fab")
+    }));
+}
+
 /// A minimal suite directory — `corpus.toml` with no `[targets]` tables plus one
 /// single-file case — for `load_suite` probes. Returns the tempdir holding it.
 fn targetless_suite(manifest_extra: &str) -> tempfile::TempDir {
