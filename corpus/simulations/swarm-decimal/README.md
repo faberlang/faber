@@ -67,14 +67,15 @@ not a source-build verification.
 | Route | Timing | Date / hardware | Receipt |
 | --- | --- | --- | --- |
 | Runner (500 ticks) | 495 s before; 73.9 s after | 2026-11-24, studio-02, Apple arm64, macOS 27.2.1 | `compare.py --faber "$(command -v faber)" --targets runner`; `faber 1.19.1`; all five output sections matched |
-| Reference | not reported | — | no retained timing receipt |
+| Reference | 16.4 s (16.3, 16.6 over 2 runs) | 2026-11-30, Apple M5 Max, macOS 27.2.1 | `python3 reference/swarm.py`, 500 ticks; its 501 hash lines match `reference/golden/hashes.txt` byte for byte |
 | CPU device | not reported | — | no retained timing receipt |
 | Metal | not reported | — | no retained timing receipt |
-| Rust (release) | not reported | — | no retained timing receipt; take with `compare.py --faber <release faber built with --features hir-rust> --targets rust --release` and record the wall time beside Python's |
+| Rust (release) | 9.6 s (9.5, 9.6, 9.9 over 3 runs) | 2026-11-30, Apple M5 Max, macOS 27.2.1 | the release binary `cargo test --locked -p radix-hir-rust swarm_decimal` emits and builds (`compile_emitted_rust_binary_release`, cargo `--release` profile), timed with `/usr/bin/time -p`; all five output sections match the goldens byte for byte. A `faber`-built receipt still uses `compare.py --faber <release faber built with --features hir-rust> --targets rust --release` |
 
-The Rust (release) row is an observation taken after merge with the recipe above; it is not a
-build gate. The STT E1 mel probe (`exempla/stt-mel-probe`) lives in the external gradus repo
-(`peer/stt-e1-mel`), not in this tree, so its Rust-target timing cannot be taken from here.
+On that host the Rust release run is about 1.7x the Python reference (9.6 s against 16.4 s); the
+row is an observation, not a build gate. The STT E1 mel probe (`exempla/stt-mel-probe`) lives in
+the external gradus repo (`peer/stt-e1-mel`), not in this tree, so its Rust-target timing cannot be
+taken from here.
 
 ## Reference tests and output
 
