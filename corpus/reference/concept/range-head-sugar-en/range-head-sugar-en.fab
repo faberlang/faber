@@ -211,6 +211,9 @@ main {
     print reduce via first inclusive 0
 
     print reduce via sum exclusive negative_bound
+    print reduce via count exclusive zero_bound
+    print reduce via count inclusive zero_bound
+    print reduce via count inclusive negative_bound
     print reduce via sum inclusive 0 let k {
         return k * 2
     }
@@ -243,6 +246,20 @@ main {
     }
     print reduce via sum from 0 ‥ -3
     print reduce via sum inclusive 4 step 2
+
+    print "dynamic reduction bodies"
+    print reduce via sum exclusive zero_bound let k {
+        return k + 1
+    }
+    print reduce via sum inclusive zero_bound let k {
+        return k + 1
+    }
+    print reduce via sum exclusive negative_bound let k {
+        return k + 1
+    }
+    print reduce via sum inclusive negative_bound let k {
+        return k + 1
+    }
 
     let u64 wide_bound ← 3
     print "u64 bound"
@@ -323,6 +340,9 @@ none
 0
 0
 0
+1
+0
+0
 true
 false
 true
@@ -334,6 +354,11 @@ none
 2
 -3
 6
+dynamic reduction bodies
+0
+1
+0
+0
 u64 bound
 0
 1
