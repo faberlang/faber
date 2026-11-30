@@ -39,6 +39,45 @@
 // parent module provides shared imports for lowering
 use super::*;
 
+/// Find selector returns without treating nested collection callback returns as keys.
+struct SortKeyType {
+    ty: Option<TypeId>,
+    nested_bodies: Vec<*const HirBlock>,
+}
+
+impl HirVisitor for SortKeyType {
+    fn visit_stmt(&mut self, stmt: &HirStatement) {
+        if let HirStatementKind::Redde(Some(value)) = &stmt.kind {
+            self.ty = value.ty;
+        }
+        radix_hir::visit::walk_stmt(self, stmt);
+    }
+
+    fn visit_block(&mut self, block: &HirBlock) {
+        if !self.nested_bodies.contains(&(block as *const HirBlock)) {
+            radix_hir::visit::walk_block(self, block);
+        }
+    }
+
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if matches!(expr.kind, HirExpressionKind::Clausura(..)) {
+            return;
+        }
+        let body = match &expr.kind {
+            HirExpressionKind::Reduction { body, .. } | HirExpressionKind::Sort { body, .. } => body.as_ref(),
+            HirExpressionKind::Scan { body, .. } => Some(body),
+            _ => None,
+        };
+        if let Some(body) = body {
+            self.nested_bodies.push(body as *const HirBlock);
+        }
+        radix_hir::visit::walk_expr(self, expr);
+        if body.is_some() {
+            self.nested_bodies.pop();
+        }
+    }
+}
+
 impl FunctionBuilder<'_> {
     /// Build a filtered array or set using a one-parameter boolean closure.
     ///
@@ -993,32 +1032,9 @@ impl FunctionBuilder<'_> {
         let sorted = match (binding, body) {
             (Some(binding), Some(body)) => {
                 // The analyzed block must already have compatible key returns.
-                // This visitor keeps the last visited return's optional type;
-                // it does not join branch types. Nested closure bodies are
-                // pruned: their `redde` statements pick the closure's own
-                // return type, never the selector's key type.
-                /// Key-type probe for the synthesized selector; `None` is no usable type.
-                struct KeyType(Option<TypeId>);
-                impl HirVisitor for KeyType {
-                    /// Preserve ordinary statement traversal so returns in branches count.
-                    fn visit_stmt(&mut self, stmt: &HirStatement) {
-                        if let HirStatementKind::Redde(Some(value)) = &stmt.kind {
-                            self.0 = value.ty;
-                        }
-                        radix_hir::visit::walk_stmt(self, stmt);
-                    }
-
-                    /// A nested closure's returns cannot establish the outer selector's key type.
-                    fn visit_expr(&mut self, expr: &HirExpression) {
-                        if matches!(expr.kind, HirExpressionKind::Clausura(..)) {
-                            return;
-                        }
-                        radix_hir::visit::walk_expr(self, expr);
-                    }
-                }
-                let mut key = KeyType(None);
+                let mut key = SortKeyType { ty: None, nested_bodies: Vec::new() };
                 key.visit_block(body);
-                let Some(key_ty) = key.0 else {
+                let Some(key_ty) = key.ty else {
                     self.errors
                         .push(MirError::missing_type(body.span, "sort expression key"));
                     return None;
@@ -1393,3 +1409,7 @@ enum TransformKind {
     /// Append one callback result per source item.
     Map,
 }
+
+#[cfg(test)]
+#[path = "collection_higher_order_test.rs"]
+mod sort_key_probe_tests;
