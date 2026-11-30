@@ -746,6 +746,48 @@ pub unsafe extern "C" fn __faber_clif_v1_list_convert_integer(
     list_new_from(arena, &out)
 }
 
+/// Convert numeric list cells to binary32 or binary64 float carriers. This helper is
+/// not yet exposed to generated code. Returns null for unsupported cells or widths.
+///
+/// # Safety
+/// `list` is a live runtime list, and any inf cells contain live inf handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_convert_float(
+    arena: *const Arena,
+    list: *const List,
+    width: i32,
+) -> *mut List {
+    if width != 32 && width != 64 {
+        return std::ptr::null_mut();
+    }
+    let mut out = Vec::new();
+    for &(tag, bits) in &unsafe { list_ref(list) }.items {
+        let value = match (tag, width) {
+            (TAG_INT, 32) => f64::from(bits as f32),
+            (TAG_INT, _) => i64_to_f64(bits),
+            (TAG_U64, 32) => f64::from(bits.cast_unsigned() as f32),
+            (TAG_U64, _) => bits.cast_unsigned() as f64,
+            (TAG_FLOAT | TAG_FLOAT32, 32) => {
+                f64::from(f64_to_f32(f64::from_bits(bits.cast_unsigned())))
+            }
+            (TAG_FLOAT | TAG_FLOAT32, _) => f64::from_bits(bits.cast_unsigned()),
+            (TAG_INF, _) => unsafe {
+                crate::inf::__faber_clif_v1_inf_float(
+                    arena,
+                    bits as *const u8,
+                    i32::from(width == 32),
+                )
+            },
+            _ => return std::ptr::null_mut(),
+        };
+        out.push((
+            if width == 32 { TAG_FLOAT32 } else { TAG_FLOAT },
+            value.to_bits().cast_signed(),
+        ));
+    }
+    list_new_from(arena, &out)
+}
+
 #[cfg(test)]
 #[path = "numeric_test.rs"]
 mod numeric_test;

@@ -125,3 +125,50 @@ fn checked_integer_list_conversion_truncates_floats_before_checking_bounds() {
         &[(TAG_INT, 0)]
     );
 }
+
+#[test]
+fn float_list_conversion_rounds_integer_cells_once_and_rejects_other_tags() {
+    let arena = crate::test_arena_ptr();
+    let integer = (1_i64 << 62) + (1_i64 << 38) + 1;
+    let inf = crate::inf::__faber_clif_v1_inf_int(arena, integer);
+    let input = list_new_from(
+        arena,
+        &[
+            (TAG_INT, integer),
+            (TAG_INF, inf as i64),
+            (TAG_U64, integer),
+        ],
+    );
+    let result = unsafe { __faber_clif_v1_list_convert_float(arena, input, 32) };
+    assert!(!result.is_null());
+    let expected = f64::from(f32::from_bits(0x5e80_0001))
+        .to_bits()
+        .cast_signed();
+    assert_eq!(
+        unsafe { list_ref(result) }.items.as_slice(),
+        &[(TAG_FLOAT32, expected); 3]
+    );
+    let input = list_new_from(
+        arena,
+        &[(TAG_FLOAT, 1.1_f64.to_bits().cast_signed()), (TAG_INT, -7)],
+    );
+    let result = unsafe { __faber_clif_v1_list_convert_float(arena, input, 64) };
+    assert_eq!(
+        unsafe { list_ref(result) }.items.as_slice(),
+        &[
+            (TAG_FLOAT, 1.1_f64.to_bits().cast_signed()),
+            (TAG_FLOAT, (-7.0_f64).to_bits().cast_signed())
+        ]
+    );
+    let result = unsafe { __faber_clif_v1_list_convert_float(arena, input, 32) };
+    assert_eq!(
+        unsafe { list_ref(result) }.items[0],
+        (TAG_FLOAT32, f64::from(1.1_f32).to_bits().cast_signed())
+    );
+    let other = list_new_from(arena, &[(TAG_BITS, 0)]);
+    assert!(unsafe { __faber_clif_v1_list_convert_float(arena, other, 32) }.is_null());
+    let empty = list_new_from(arena, &[]);
+    assert!(unsafe { __faber_clif_v1_list_convert_float(arena, empty, 16) }.is_null());
+    let result = unsafe { __faber_clif_v1_list_convert_float(arena, empty, 32) };
+    assert!(unsafe { list_ref(result) }.items.is_empty());
+}
