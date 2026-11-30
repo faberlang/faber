@@ -76,10 +76,10 @@ On that host the Rust release run is about 1.7x the Python reference (9.6 s agai
 row is an observation, not a build gate.
 
 The before receipt is in `corpus/acceptance/swarm-decimal/GAPS.md`: a release build of the emitted
-Rust from `33b9a051cf` (before native division and remainder) ran the 500 ticks in 10.3 s against
-17.8 s for the Python reference on 2026-10-30, on the same Apple M5 Max with a one-minute load of
-3 to 63, so that wall time is an upper bound. The 9.6 s row above is the after value on that host;
-both rows are observations, not build gates.
+Rust ran the 500 ticks in 10.3 s against 17.8 s for the Python reference. The GAPS.md campaign
+was measured on 2026-10-28 on the Apple arm64 studio, with a load average of 18 to 30, so its
+wall times are upper bounds. The emitting commit is not separately recorded for this receipt. The
+9.6 s row above is the after value; both rows are observations, not build gates.
 
 The STT E1 mel probe (`exempla/stt-mel-probe`) lives in the external gradus repo
 (`peer/stt-e1-mel`), not in this tree, so its Rust-target timing cannot be taken from here.
