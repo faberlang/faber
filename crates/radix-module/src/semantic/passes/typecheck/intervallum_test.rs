@@ -282,6 +282,9 @@ fn interval_conversion_retirement_rejects_range_and_stored_targets() {
     for source in [
         r"incipit { sit _ clamped ← 15 ↦ 0‥10 }",
         r"incipit { sit _ clamped ← 15 ↦ 0…10 }",
+        r"incipit { sit numerus clamped ← 15 ↦ 0 ‥ 10 }",
+        r"incipit { sit numerus clamped ← 15 ↦ 0 … 10 }",
+        r"incipit { sit _ clamped ← 15 ↦ -5‥5 }",
         r"incipit { sit _ clamped ← 15 ↦ -5…5 }",
     ] {
         let result = compile(source);
