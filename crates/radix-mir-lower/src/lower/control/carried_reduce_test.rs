@@ -373,3 +373,125 @@ fn carried_reduce_device_fold_builder_handles_range_and_stop() {
         }
     }
 }
+
+/// Lockstep fold construction must bind both sources before lowering a state update.
+/// Device admission remains guarded until the executable route is verified.
+#[test]
+fn carried_reduce_device_fold_builder_handles_lockstep() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let vacuum = types.primitive(Primitive::Vacuum);
+    let array = types.intern(Type::Array(numerus));
+    let mut builder = FunctionBuilder::new(&types);
+    builder.device.role = Some(MirDeviceRole::Kernel);
+    builder.context.kernel_lowering = KernelLowering::Device;
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let mut sources = Vec::new();
+    for id in [901, 902] {
+        let def = DefId(id);
+        let local = builder.next_local_id();
+        let ty = MirType::semantic(array);
+        builder.storage.locals.push(MirLocalDecl {
+            id: local,
+            name: Some(Symbol(id)),
+            ty,
+            mutable: false,
+            span: Span::default(),
+        });
+        builder.bindings.insert(def, LocalBinding { local, ty });
+        sources.push(HirExpression {
+            id: HirId(id),
+            kind: HirExpressionKind::Path(def),
+            ty: Some(array),
+            span: Span::default(),
+        });
+    }
+    let carry = DefId(903);
+    let nest = HirExpression {
+        id: HirId(904),
+        kind: HirExpressionKind::IteraLockstep {
+            sources,
+            coordinates: vec![],
+            bindings: vec![(DefId(905), Symbol(905)), (DefId(906), Symbol(906))],
+            body: HirBlock::simple(
+                vec![HirStatement {
+                    id: HirId(907),
+                    kind: HirStatementKind::ReduceNext(HirExpression {
+                        id: HirId(908),
+                        kind: HirExpressionKind::Path(DefId(906)),
+                        ty: Some(numerus),
+                        span: Span::default(),
+                    }),
+                    span: Span::default(),
+                }],
+                None,
+                Span::default(),
+            ),
+            mutable: false,
+        },
+        ty: Some(vacuum),
+        span: Span::default(),
+    };
+    let carried = HirExpression {
+        id: HirId(909),
+        kind: HirExpressionKind::CarriedReduce {
+            init: Box::new(int_lit(910, 0, numerus)),
+            carry: (carry, Symbol(903)),
+            state_ty: Some(numerus),
+            levels: 1,
+            nest: Box::new(nest),
+        },
+        ty: Some(numerus),
+        span: Span::default(),
+    };
+    let result = builder
+        .lower_carried_reduce_fold(&carried)
+        .expect("device lockstep fold CFG");
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+    let state = builder.bindings.get(&carry).expect("carry bound").local;
+    assert_eq!(result, MirOperand::Place(MirPlace::local(state)));
+    let mut indices = Vec::new();
+    for (source, binder) in [(901, 905), (902, 906)] {
+        let source_local = builder.bindings.get(&DefId(source)).unwrap().local;
+        let binder_local = builder.bindings.get(&DefId(binder)).unwrap().local;
+        let index = builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .find_map(|stmt| {
+                let MirStatementKind::Assign { place, value } = &stmt.kind else {
+                    return None;
+                };
+                if *place != MirPlace::local(binder_local) {
+                    return None;
+                }
+                let radix_mir::MirValueKind::Operand(MirOperand::Place(source)) = &value.kind else {
+                    return None;
+                };
+                if source.base != radix_mir::MirPlaceBase::Local(source_local) {
+                    return None;
+                }
+                let [radix_mir::MirProjection::Index(index)] = source.projections.as_slice() else {
+                    return None;
+                };
+                Some(index.clone())
+            })
+            .expect("binder must read its corresponding indexed source");
+        indices.push(index);
+    }
+    assert_eq!(indices[0], indices[1], "both sources use the same iteration index");
+    let second_binder = builder.bindings.get(&DefId(906)).unwrap().local;
+    assert!(
+        builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|stmt| {
+                matches!(&stmt.kind, MirStatementKind::Assign { place, value }
+            if *place == MirPlace::local(state)
+                && value.kind == radix_mir::MirValueKind::Operand(MirOperand::Place(MirPlace::local(second_binder))))
+            }),
+        "the update must read the second source binder"
+    );
+}
