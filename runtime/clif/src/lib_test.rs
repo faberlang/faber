@@ -2667,6 +2667,23 @@ fn record_trap_line_uses_family_codes_and_detail_free_windows() {
         "error[ERR016]: text to integer conversion failed"
     );
 
+    let out_of_range = record("ConversioFault.OutOfRange");
+    unsafe {
+        __faber_clif_v1_record_set(
+            arena,
+            out_of_range,
+            0,
+            from,
+            TAG_TEXT,
+            text("textus") as i64,
+        );
+        __faber_clif_v1_record_set(arena, out_of_range, 1, to, TAG_TEXT, text("numerus") as i64);
+    }
+    assert_eq!(
+        record_trap_line(unsafe { &*out_of_range }),
+        "error[ERR017]: text to integer conversion out of range"
+    );
+
     let io = record("IoFault.NotFound");
     assert_eq!(
         record_trap_line(unsafe { &*io }),

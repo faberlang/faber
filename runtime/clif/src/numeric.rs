@@ -1,6 +1,7 @@
 //! Wide exact integer arithmetic, float bit conversions, scalar math, parsing,
 //! and binary scalar/list rewidthing.
 
+use radix_runtime_contract::trap::ConversionTrap;
 use radix_runtime_contract::trap::text as trap_text;
 
 use crate::arena::Arena;
@@ -363,17 +364,28 @@ pub extern "C" fn __faber_clif_v1_parse_status(_arena: *const Arena) -> i32 {
     PARSE_STATUS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The conversion fault a nonzero parse/conversion status names.
+///
+/// The rows are the runner's status table: 2 is an unparsed or out-of-range text,
+/// 3 a malformed float, 4/5 a decimal that does not fit or cannot be computed,
+/// 6 an unbounded integer outside the integer cell, and every other code the
+/// generic text-to-integer failure.
+#[must_use]
+pub fn convert_fault(status: i32) -> ConversionTrap {
+    match status {
+        2 => ConversionTrap::out_of_range("textus", "numerus"),
+        3 => ConversionTrap::failed("textus", "fractus"),
+        4 => ConversionTrap::out_of_range("decimal", "numerus"),
+        5 => ConversionTrap::failed("decimal", "numerus"),
+        6 => ConversionTrap::out_of_range("numerus", "numerus"),
+        _ => ConversionTrap::failed("textus", "numerus"),
+    }
+}
+
 /// The failure text of a nonzero parse status (the runner's wording).
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_convert_message(arena: *const Arena, status: i32) -> *const u8 {
-    let message = match status {
-        2 => trap_text::TEXTUS_TO_NUMERUS_CONVERSION_OUT_OF_RANGE.to_owned(),
-        3 => trap_text::conversion_failed("textus", "fractus"),
-        4 => trap_text::conversion_out_of_range("decimal", "numerus"),
-        5 => trap_text::conversion_failed("decimal", "numerus"),
-        6 => trap_text::conversion_out_of_range("numerus", "numerus"),
-        _ => trap_text::TEXTUS_TO_NUMERUS_CONVERSION_FAILED.to_owned(),
-    };
+    let message = convert_fault(status).text();
     text_new(arena, message.as_bytes())
 }
 

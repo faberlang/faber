@@ -1460,6 +1460,16 @@ unsafe extern "C" fn trap_conversion_stub(
 ) {
 }
 
+unsafe extern "C" fn trap_conversion_fault_stub(
+    _arena: *const std::ffi::c_void,
+    _from: *const u8,
+    _to: *const u8,
+    _out_of_range: i8,
+) {
+}
+
+unsafe extern "C" fn trap_conversion_status_stub(_arena: *const std::ffi::c_void, _status: i32) {}
+
 extern "C" fn dec_from_int_stub(_arena: *const std::ffi::c_void, value: i64) -> *const u8 {
     DEC_FROM_INT_INPUT.store(value, std::sync::atomic::Ordering::SeqCst);
     std::ptr::addr_of!(DEC_FROM_INT_HANDLE)
@@ -1648,6 +1658,14 @@ fn inf_stores_round_floats_and_decimals_by_their_clause_on_jit() {
         (
             abi::TRAP_CONVERSION.name,
             (trap_conversion_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::TRAP_CONVERSION_FAULT.name,
+            (trap_conversion_fault_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::TRAP_CONVERSION_STATUS.name,
+            (trap_conversion_status_stub as *const ()).cast::<u8>(),
         ),
         (
             abi::DEC_FROM_INT.name,

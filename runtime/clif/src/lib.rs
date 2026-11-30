@@ -750,6 +750,51 @@ pub unsafe extern "C" fn __faber_clif_v1_trap_conversion(
     exit_trap(&String::from_utf8_lossy(bytes), TrapKind::Conversion)
 }
 
+/// Report a failed conversion from its compile-time site labels and exit with the
+/// conversion class (65).
+///
+/// The runtime rebuilds the contract trap from `ConversioFault`, the variant the
+/// `out_of_range` flag names, and the site's `from`/`to` type labels, so the line
+/// carries the registered `ERRnnn` code.
+///
+/// # Safety
+///
+/// `from` and `to` are live text handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_trap_conversion_fault(
+    _arena: *const Arena,
+    from: *const u8,
+    to: *const u8,
+    out_of_range: i8,
+) -> ! {
+    let from = unsafe { text_string(from) };
+    let to = unsafe { text_string(to) };
+    let variant = if out_of_range == 0 {
+        "Failed"
+    } else {
+        "OutOfRange"
+    };
+    match Trap::from_fault_parts("ConversioFault", variant, &from, &to) {
+        Some(trap) => exit_contract_trap(trap, TrapKind::Conversion),
+        // Unreachable for the two variants selected above; keep the conversion class.
+        None => exit_trap(
+            &trap_text::conversion_failed(&from, &to),
+            TrapKind::Conversion,
+        ),
+    }
+}
+
+/// Report a failed conversion from its nonzero runtime status and exit with the
+/// conversion class (65).
+///
+/// The status is the same code `__faber_clif_v1_convert_message` renders, so the
+/// trap line carries the matching registered `ERRnnn` code.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_trap_conversion_status(_arena: *const Arena, status: i32) -> ! {
+    let trap = Trap::Conversion(crate::numeric::convert_fault(status));
+    exit_contract_trap(trap, TrapKind::Conversion)
+}
+
 /// Report a failed implicit store and exit with the runner's code (D5).
 ///
 /// The message is `error: <value><suffix>`; the suffix is baked by the

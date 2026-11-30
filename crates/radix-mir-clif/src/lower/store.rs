@@ -739,14 +739,14 @@ impl FunctionLower<'_, '_> {
                 }
                 _ => return Err(Decline::new("dynamic collection conversion representation")),
             };
-            let message = if result_rep == Rep::List {
-                trap_text::conversion_failed("valor", "lista")
+            let conversion_failure = if result_rep == Rep::List {
+                Failure::conversion("Failed", "valor", "lista")
             } else {
-                trap_text::conversion_failed("valor", "tabula")
+                Failure::conversion("Failed", "valor", "tabula")
             };
             let converted = self.finish_conversion(
                 collection,
-                Some((failure, Failure::Owned(message))),
+                Some((failure, conversion_failure)),
                 recovery,
                 result_rep,
                 region,

@@ -42,6 +42,28 @@ fn scalar_bytes_and_list_rewidth_preserve_endianness_and_sign_extension() {
 }
 
 #[test]
+fn convert_fault_status_rows_keep_the_runner_text() {
+    for (status, expected) in [
+        (2, "text to integer conversion out of range"),
+        (3, "text to float conversion failed"),
+        (4, "decimal to integer conversion out of range"),
+        (5, "decimal to integer conversion failed"),
+        (6, "integer conversion out of range"),
+        (1, "text to integer conversion failed"),
+        (7, "text to integer conversion failed"),
+    ] {
+        assert_eq!(convert_fault(status).text(), expected, "status {status}");
+    }
+    // The message route renders the same words the fault text carries.
+    let arena = crate::test_arena_ptr();
+    let message = __faber_clif_v1_convert_message(arena, 2);
+    assert_eq!(
+        unsafe { crate::text_string(message) },
+        "text to integer conversion out of range"
+    );
+}
+
+#[test]
 fn numeric_module_has_no_clippy_suppressions() {
     assert!(!include_str!("numeric.rs").contains("clippy::"));
 }

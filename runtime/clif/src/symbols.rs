@@ -238,6 +238,8 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(root, __faber_clif_v1_trap),
         sym!(root, __faber_clif_v1_trap_record),
         sym!(root, __faber_clif_v1_trap_conversion),
+        sym!(root, __faber_clif_v1_trap_conversion_fault),
+        sym!(root, __faber_clif_v1_trap_conversion_status),
         sym!(root, __faber_clif_v1_trap_store),
         sym!(root, __faber_clif_v1_trap_store_wide),
         sym!(root, __faber_clif_v1_trap_float_store),

@@ -1265,8 +1265,18 @@ pub(super) enum Failure {
     Static(&'static str),
     /// Compiler-known text assembled from the shared trap vocabulary.
     Owned(String),
-    /// A snapshotted `i32` runtime status code, rendered through `abi::CONVERT_MESSAGE` only when
-    /// `raise` needs the text. Later status-setting calls cannot replace this captured value.
+    /// A conversion failure carrying its compile-time-constant site facts: the
+    /// `ConversioFault` variant (`Failed` or `OutOfRange`) and the `from`/`to`
+    /// type labels. An uncaught failure rebuilds the contract trap and prints
+    /// its coded line; a recoverable channel materializes the same plain text.
+    Fault {
+        variant: &'static str,
+        from: &'static str,
+        to: &'static str,
+    },
+    /// A snapshotted `i32` runtime status code. A recoverable channel renders its text through
+    /// `abi::CONVERT_MESSAGE`; an uncaught failure traps through `abi::TRAP_CONVERSION_STATUS`.
+    /// Later status-setting calls cannot replace this captured value.
     Code(Value),
     /// A runtime text handle already produced alongside the failed operation.
     Message(Value),
@@ -1276,6 +1286,17 @@ pub(super) enum Failure {
     /// A ranged float store/conversion violation that traps via `TRAP_FLOAT_STORE` (exit 70)
     /// when unhandled, or reports its suffix text on a recoverable error channel.
     FloatStore { value: Value, suffix: String },
+}
+
+impl Failure {
+    /// A `ConversioFault` carrying only the compile-time-constant site labels.
+    pub(super) const fn conversion(
+        variant: &'static str,
+        from: &'static str,
+        to: &'static str,
+    ) -> Self {
+        Self::Fault { variant, from, to }
+    }
 }
 
 /// Context shared by field recursion while decoding one open-data record.
@@ -1698,10 +1719,7 @@ impl FunctionLower<'_, '_> {
                 let failed = self.builder.ins().icmp(IntCC::Equal, decoded, zero);
                 (
                     decoded,
-                    Some((
-                        failed,
-                        Failure::Owned(trap_text::conversion_failed("bits list", "textus")),
-                    )),
+                    Some((failed, Failure::conversion("Failed", "bits list", "textus"))),
                     Rep::Text,
                 )
             }
@@ -1755,10 +1773,7 @@ impl FunctionLower<'_, '_> {
                 let failed = self.builder.ins().icmp(IntCC::Equal, narrowed, zero);
                 (
                     narrowed,
-                    Some((
-                        failed,
-                        Failure::Owned(trap_text::conversion_failed("textus", "ascii")),
-                    )),
+                    Some((failed, Failure::conversion("Failed", "textus", "ascii"))),
                     Rep::Text,
                 )
             }
@@ -1991,17 +2006,17 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("tensor from flat result"))?;
         let zero = self.builder.ins().iconst(types::I64, 0);
         let failed = self.builder.ins().icmp(IntCC::Equal, handle, zero);
-        let message = if matches!(
+        let failure = if matches!(
             resolve(self.state.input.types, conversion.source_ty.semantic_id()),
             Type::Vector(..)
         ) {
-            trap_text::conversion_failed("vector", "tensor")
+            Failure::conversion("Failed", "vector", "tensor")
         } else {
-            trap_text::conversion_failed("lista", "tensor")
+            Failure::conversion("Failed", "lista", "tensor")
         };
         let converted = self.finish_conversion(
             handle,
-            Some((failed, Failure::Owned(message))),
+            Some((failed, failure)),
             recovery,
             Rep::Tensor,
             region,
@@ -2104,7 +2119,7 @@ impl FunctionLower<'_, '_> {
             low,
             Some((
                 failed,
-                Failure::Owned(trap_text::conversion_out_of_range("numerus", "numerus")),
+                Failure::conversion("OutOfRange", "numerus", "numerus"),
             )),
             recovery,
             Rep::Int,
@@ -2148,10 +2163,7 @@ impl FunctionLower<'_, '_> {
             let failed = self.builder.ins().icmp(IntCC::Equal, map, zero);
             let converted = self.finish_conversion(
                 map,
-                Some((
-                    failed,
-                    Failure::Owned(trap_text::conversion_failed("valor", "map")),
-                )),
+                Some((failed, Failure::conversion("Failed", "valor", "map"))),
                 recovery,
                 Rep::Map,
                 region,
@@ -2192,10 +2204,7 @@ impl FunctionLower<'_, '_> {
         let failed = self.builder.ins().bor(not_map, null_map);
         let converted = self.finish_conversion(
             map,
-            Some((
-                failed,
-                Failure::Owned(trap_text::conversion_failed("valor", "map")),
-            )),
+            Some((failed, Failure::conversion("Failed", "valor", "map"))),
             recovery,
             Rep::Map,
             region,
@@ -2464,10 +2473,7 @@ impl FunctionLower<'_, '_> {
         let failed = self.builder.ins().icmp(IntCC::Equal, list, zero);
         let converted = self.finish_conversion(
             list,
-            Some((
-                failed,
-                Failure::Owned(trap_text::conversion_failed("valor", "lista")),
-            )),
+            Some((failed, Failure::conversion("Failed", "valor", "lista"))),
             recovery,
             Rep::List,
             region,
@@ -2533,10 +2539,7 @@ impl FunctionLower<'_, '_> {
         let failed = self.builder.ins().icmp(IntCC::Equal, valid, zero);
         let converted = self.finish_conversion(
             document,
-            Some((
-                failed,
-                Failure::Owned(trap_text::conversion_failed("valor", "json")),
-            )),
+            Some((failed, Failure::conversion("Failed", "valor", "json"))),
             recovery,
             Rep::Opt,
             region,
@@ -3305,10 +3308,7 @@ impl FunctionLower<'_, '_> {
         let failed = self.builder.ins().icmp(IntCC::Equal, valid, zero);
         let converted = self.finish_conversion(
             value,
-            Some((
-                failed,
-                Failure::Owned(trap_text::conversion_failed("valor", "json")),
-            )),
+            Some((failed, Failure::conversion("Failed", "valor", "json"))),
             recovery,
             Rep::Opt,
             region,
@@ -3584,7 +3584,7 @@ impl FunctionLower<'_, '_> {
         };
         Ok(Some((
             failed,
-            Failure::Owned(trap_text::conversion_failed("lista", "ranged lista")),
+            Failure::conversion("Failed", "lista", "ranged lista"),
         )))
     }
 
@@ -3839,26 +3839,26 @@ impl FunctionLower<'_, '_> {
         target: Num,
     ) -> Lowered<(Value, Option<(Value, Failure)>)> {
         Ok({
-            let (tag, rep, message) = match target {
+            let (tag, rep, failure) = match target {
                 Num::Int(_) => (
                     abi::TAG_INT,
                     Rep::Int,
-                    trap_text::conversion_failed("valor", "numerus"),
+                    Failure::conversion("Failed", "valor", "numerus"),
                 ),
                 Num::Float(_) => (
                     abi::TAG_FLOAT,
                     Rep::Float,
-                    trap_text::conversion_failed("valor", "fractus"),
+                    Failure::conversion("Failed", "valor", "fractus"),
                 ),
                 Num::Bool => (
                     abi::TAG_BOOL,
                     Rep::Bool,
-                    trap_text::conversion_failed("valor", "bivalens"),
+                    Failure::conversion("Failed", "valor", "bivalens"),
                 ),
                 _ => (
                     abi::TAG_TEXT,
                     Rep::Text,
-                    trap_text::conversion_failed("valor", "textus"),
+                    Failure::conversion("Failed", "valor", "textus"),
                 ),
             };
             let wanted = self.builder.ins().iconst(types::I32, tag);
@@ -3908,7 +3908,7 @@ impl FunctionLower<'_, '_> {
                 let range_failure = self.builder.ins().band(has, outside);
                 failed = self.builder.ins().bor(failed, range_failure);
             }
-            (extracted, Some((failed, Failure::Owned(message))))
+            (extracted, Some((failed, failure)))
         })
     }
 
@@ -3927,10 +3927,7 @@ impl FunctionLower<'_, '_> {
             let failed = self.builder.ins().icmp(IntCC::Equal, instant, zero);
             (
                 instant,
-                Some((
-                    failed,
-                    Failure::Static(trap_text::TEXTUS_TO_INSTANS_CONVERSION_FAILED),
-                )),
+                Some((failed, Failure::conversion("Failed", "textus", "instans"))),
             )
         })
     }
@@ -3990,10 +3987,7 @@ impl FunctionLower<'_, '_> {
             let failed = self.builder.ins().icmp(IntCC::Equal, instant, zero);
             (
                 instant,
-                Some((
-                    failed,
-                    Failure::Static(trap_text::VALOR_TO_INSTANS_CONVERSION_FAILED),
-                )),
+                Some((failed, Failure::conversion("Failed", "valor", "instans"))),
             )
         })
     }
@@ -4227,10 +4221,7 @@ impl FunctionLower<'_, '_> {
             let failed = self.builder.ins().icmp(IntCC::Equal, big, zero);
             (
                 big,
-                Some((
-                    failed,
-                    Failure::Owned(trap_text::conversion_failed("valor", "numerus")),
-                )),
+                Some((failed, Failure::conversion("Failed", "valor", "numerus"))),
             )
         })
     }
@@ -4247,7 +4238,7 @@ impl FunctionLower<'_, '_> {
                 stored,
                 Some((
                     failed,
-                    Failure::Static(trap_text::TEXTUS_TO_NUMERUS_CONVERSION_OUT_OF_RANGE),
+                    Failure::conversion("OutOfRange", "textus", "numerus"),
                 )),
             )
         })
@@ -4421,10 +4412,7 @@ impl FunctionLower<'_, '_> {
                 let failed = self.builder.ins().icmp(IntCC::SignedLessThan, digit, zero);
                 (
                     digit,
-                    Some((
-                        failed,
-                        Failure::Owned(trap_text::conversion_failed("littera", "numerus")),
-                    )),
+                    Some((failed, Failure::conversion("Failed", "littera", "numerus"))),
                 )
             }
         })
@@ -4468,7 +4456,7 @@ impl FunctionLower<'_, '_> {
                 self.builder.ins().icmp(IntCC::NotEqual, parsed, zero),
                 Some((
                     self.builder.ins().icmp(IntCC::SignedLessThan, parsed, zero),
-                    Failure::Owned(trap_text::conversion_failed("text", "bivalens")),
+                    Failure::conversion("Failed", "text", "bivalens"),
                 )),
             )
         })
@@ -4727,7 +4715,7 @@ impl FunctionLower<'_, '_> {
                     value,
                     Some((
                         failed,
-                        Failure::Owned(trap_text::conversion_out_of_range("numerus", "numerus")),
+                        Failure::conversion("OutOfRange", "numerus", "numerus"),
                     )),
                 )
             }
@@ -4810,7 +4798,7 @@ impl FunctionLower<'_, '_> {
             converted,
             Some((
                 failed,
-                Failure::Owned(trap_text::conversion_out_of_range("fractus", "numerus")),
+                Failure::conversion("OutOfRange", "fractus", "numerus"),
             )),
         ))
     }
@@ -4947,10 +4935,22 @@ impl FunctionLower<'_, '_> {
             (self.abi.error_rep(), &failure)
         {
             self.call_trap_float_store(*value, suffix)?;
+        } else if self.abi.error_rep().is_none()
+            && matches!(failure, Failure::Fault { .. } | Failure::Code(_))
+        {
+            self.raise_uncaught_conversion(failure)?;
         } else {
             let message = match failure {
                 Failure::Static(text) => self.text_literal(text.as_bytes())?,
                 Failure::Owned(text) => self.text_literal(text.as_bytes())?,
+                Failure::Fault { variant, from, to } => {
+                    let text = if variant == "OutOfRange" {
+                        trap_text::conversion_out_of_range(from, to)
+                    } else {
+                        trap_text::conversion_failed(from, to)
+                    };
+                    self.text_literal(text.as_bytes())?
+                }
                 Failure::Message(text) => text,
                 Failure::Call(symbol) => self
                     .call_runtime(symbol, &[])?
@@ -5004,6 +5004,37 @@ impl FunctionLower<'_, '_> {
             }
         }
         self.builder.switch_to_block(next);
+        Ok(())
+    }
+
+    /// Emit the terminal trap for a conversion failure with no error channel.
+    ///
+    /// A `Fault` rebuilds the contract trap from its compile-time site labels; a
+    /// `Code` maps the captured status through the runtime's conversion table. Both
+    /// exit in the conversion class and print the registered coded line.
+    fn raise_uncaught_conversion(&mut self, failure: Failure) -> Lowered<()> {
+        let arena = self.abi.arena();
+        match failure {
+            Failure::Fault { variant, from, to } => {
+                let from = self.text_literal(from.as_bytes())?;
+                let to = self.text_literal(to.as_bytes())?;
+                let flag = if variant == "OutOfRange" { 1 } else { 0 };
+                let flag = self.builder.ins().iconst(types::I8, flag);
+                let reference = self.runtime_ref(&abi::TRAP_CONVERSION_FAULT)?;
+                self.builder.ins().call(reference, &[arena, from, to, flag]);
+            }
+            Failure::Code(code) => {
+                let reference = self.runtime_ref(&abi::TRAP_CONVERSION_STATUS)?;
+                self.builder.ins().call(reference, &[arena, code]);
+            }
+            _ => {
+                return Err(crate::lower::decline_not_yet!(
+                    "uncaught_conversion_source",
+                    "uncaught conversion source"
+                ));
+            }
+        }
+        self.builder.ins().trap(TrapCode::unwrap_user(1));
         Ok(())
     }
 }
@@ -5617,10 +5648,10 @@ impl FunctionLower<'_, '_> {
                 let status = self.parse_status()?;
                 let zero = self.builder.ins().iconst(types::I32, 0);
                 let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
-                let message = trap_text::conversion_failed("lista", "lista");
+                let failure = Failure::conversion("Failed", "lista", "lista");
                 let converted = self.finish_conversion(
                     list,
-                    Some((failed, Failure::Owned(message))),
+                    Some((failed, failure)),
                     recovery,
                     slot_rep,
                     region,
@@ -5646,10 +5677,10 @@ impl FunctionLower<'_, '_> {
                 let status = self.parse_status()?;
                 let zero = self.builder.ins().iconst(types::I32, 0);
                 let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
-                let message = trap_text::conversion_failed("lista", "lista");
+                let failure = Failure::conversion("Failed", "lista", "lista");
                 let converted = self.finish_conversion(
                     list,
-                    Some((failed, Failure::Owned(message))),
+                    Some((failed, failure)),
                     recovery,
                     slot_rep,
                     region,

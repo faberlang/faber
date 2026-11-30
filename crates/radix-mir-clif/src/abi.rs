@@ -802,6 +802,21 @@ pub const TRAP_CONVERSION: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, I64],
     ret: None,
 };
+/// Trap on a conversion failure rebuilt from its compile-time site labels:
+/// (from pointer, to pointer, out-of-range flag). Never returns; the exit status
+/// is the conversion class and the line carries the registered code.
+pub const TRAP_CONVERSION_FAULT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_trap_conversion_fault",
+    params: &[Ptr, Ptr, I8],
+    ret: None,
+};
+/// Trap on a nonzero conversion status: (status). Never returns; the exit status
+/// is the conversion class and the line carries the registered code.
+pub const TRAP_CONVERSION_STATUS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_trap_conversion_status",
+    params: &[I32],
+    ret: None,
+};
 /// Trap on a failed implicit store: (value, suffix pointer, suffix byte length,
 /// unsigned-slot flag). The runtime words it `error: <value><suffix>`, adding
 /// the unsigned-slot note for a negative value. Never returns.
@@ -3754,6 +3769,8 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     TRAP,
     TRAP_RECORD,
     TRAP_CONVERSION,
+    TRAP_CONVERSION_FAULT,
+    TRAP_CONVERSION_STATUS,
     TRAP_STORE,
     TRAP_FLOAT_STORE,
     PARSE_INT,
