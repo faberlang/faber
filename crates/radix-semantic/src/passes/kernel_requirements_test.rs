@@ -3074,6 +3074,27 @@ main {}
 }
 
 #[test]
+fn routed_u32_matrix_product_analysis() {
+    let case = include_str!(
+        "../../../../corpus/behavior/device-programs/unmasked-runtime-sized-routed-u32-matrix-product/main.fab"
+    );
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("+++ text stdout")
+        .unwrap()
+        .0;
+    let fixture = analyze_en(source);
+    let errors: Vec<_> = fixture
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
 fn prelaunch_barrier_corpus_reports_only_expected_error() {
     for case in [
         include_str!(
