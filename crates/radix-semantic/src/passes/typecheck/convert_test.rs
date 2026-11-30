@@ -1245,6 +1245,20 @@ fn matrix_conversion_firewall_english_corpus_sources() {
         (
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
+                "/../../corpus/behavior/matrix-conversio/matrix-same-shape-assignment-en-rejects/main.fab"
+            )),
+            "matrix_conversion_requires_shaped_arrow",
+        ),
+        (
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../corpus/behavior/matrix-conversio/matrix-shape-mismatch-expression-en-rejects/main.fab"
+            )),
+            "matrix_conversion_shape_mismatch",
+        ),
+        (
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
                 "/../../corpus/behavior/matrix-conversio/matrix-same-shape-en-rejects/main.fab"
             )),
             "matrix_conversion_requires_shaped_arrow",
