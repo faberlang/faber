@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+term = "reducta-range-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_body", "implied_range"]
+canonical = false
+summary = "A predicate first reduction validates its step before an empty walk."
+syntax = "reduce via first exclusive <end> step <step> let <binder> { return <predicate> }"
+related = ["reduce", "exclusive"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+fn bound() → int {
+    print "bound"
+    return 0
+}
+
+fn stride() → int {
+    print "step"
+    return 0
+}
+
+main {
+    print reduce via first exclusive bound() step stride() let k { return k ≻ 0 }
+}
+
++++ text stdout
+bound
+step
