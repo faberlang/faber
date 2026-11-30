@@ -605,7 +605,7 @@ struct KernelLowerer<'a, 'f> {
     entry_kind: EntryKind,
     /// Whether the chunk is one sequential call with no lane identity, so a
     /// read of a write target sees the call's own earlier writes (see
-    /// [`Self::cell_address_read`]). A lane grid keeps the launch snapshot.
+    /// [`Self::cell_read_base`]). A lane grid keeps the launch snapshot.
     reads_own_writes: bool,
     /// Per-binding `(stride, offset)` when every write to the tensor lands inside
     /// `[offset + lane * stride, offset + (lane + 1) * stride)`.
@@ -4464,9 +4464,15 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     fn load_tensor_cell(&mut self, binding: &TensorBinding, index: Value) -> Scalar {
         let total = self.total_elements(binding);
         self.bounds_guard(index, total);
-        let address = self.cell_address_read(binding, index);
-        let value = self.load_cell(binding.codec, address);
-        (value, cell_carrier(binding.codec))
+        let base = self.cell_read_base(binding, index);
+        self.load_cell_at(base, binding.codec, index)
+    }
+
+    /// Load through a selected base after the caller has proved the index in bounds.
+    fn load_cell_at(&mut self, base: Value, codec: CellCodec, index: Value) -> Scalar {
+        let address = self.cell_address(base, codec, index);
+        let value = self.load_cell(codec, address);
+        (value, cell_carrier(codec))
     }
 
     /// Checked flat store into the binding's private scratch. `value` already
@@ -4509,8 +4515,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         }
     }
 
-    /// Address of cell `index` in the launch snapshot view; in a whole-call
-    /// kernel, in the write target's scratch when the binding has one.
+    /// Base for cell `index` in the launch snapshot view; in a whole-call
+    /// kernel, the write target's scratch when the binding has one.
     ///
     /// A lane reads the launch snapshot because no other lane's writes are
     /// visible to it. A whole call is one sequential body, so a read after a
@@ -4518,7 +4524,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     /// from the snapshot (a whole call has no lane-write proof to window it), so
     /// it holds every cell's current value. A read-only binding has no scratch
     /// (a null pointer) and keeps the snapshot.
-    fn cell_address_read(&mut self, binding: &TensorBinding, index: Value) -> Value {
+    fn cell_read_base(&mut self, binding: &TensorBinding, index: Value) -> Value {
         let mut base = self.binding_read_ptr(binding.binding);
         if self.reads_own_writes {
             let scratch = self.binding_scratch_ptr(binding.binding);
@@ -4542,7 +4548,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             let scratch_or_read = self.builder.ins().select(none, base, scratch);
             base = self.builder.ins().select(in_stripe, scratch_or_read, base);
         }
-        self.cell_address(base, binding.codec, index)
+        base
     }
 
     fn cell_address(&mut self, base: Value, codec: CellCodec, index: Value) -> Value {

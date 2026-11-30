@@ -1509,6 +1509,25 @@ fn tensor_mask_select_broadcasts_a_rank_zero_mask_over_a_gather() {
 }
 
 #[test]
+fn gather_fault_preserves_completed_rows_and_empty_domains_do_not_read_ids() {
+    let kernel = compile(Probe::GatherBroadcast);
+    let table = [10.0_f32, 11.0, 20.0, 21.0, 30.0, 31.0];
+    let mask = [1_u32];
+    let mut output = [-99.0_f32; 4];
+    let status = run_gather_broadcast(&kernel, &table, &[2, 3], &mask, &mut output, &[3, 2, 2]);
+    assert_eq!(status[0], abi::STATUS_FATAL);
+    assert_eq!(status[2], abi::FATAL_GATHER_BOUNDS);
+    assert_eq!(output, [30.0, 31.0, -99.0, -99.0]);
+
+    let mut empty = [];
+    let status = run_gather_broadcast(&kernel, &table, &[], &mask, &mut empty, &[3, 2, 0]);
+    assert_eq!(status[0], abi::STATUS_OK);
+    // An empty column domain must not read even a short ids descriptor.
+    let status = run_gather_broadcast(&kernel, &[], &[], &mask, &mut empty, &[3, 0, 2]);
+    assert_eq!(status[0], abi::STATUS_OK);
+}
+
+#[test]
 #[should_panic(expected = "kernel tensor operand rank mismatch")]
 fn tensor_mask_select_declines_an_incompatible_nonzero_rank_branch() {
     // A rank-two branch has no broadcast against the rank-one mask domain.
