@@ -401,7 +401,7 @@ product or `⋅` for contraction. `length()` is the element count, `rank()` the 
 ## Iteration and reduction — pick the construct, not the loop
 
 Before writing any loop, check whether a dedicated construct states the intent:
-- Ordered prefix results → `scan via`, not a manual accumulator: inside a kernel an inclusive sum is `scan via sum from xs at [i] thread lane let x { return x }` and an exclusive one adds `total exclusive` after `sum` (mode words `total inclusive` / `total exclusive`); grouping (`per`) and `order asc|desc` are available; lowers to the runner, Metal and CUDA. Shape: `scan_expr` in `grammar/EBNF.md` (no corpus exemplar).
+- Ordered prefix results → `scan via`, not a manual accumulator: inside a kernel an inclusive sum is `scan via sum from xs at [i] thread lane let x { return x }` and an exclusive one adds `total exclusive` after `sum` (mode words `total inclusive` / `total exclusive`); grouping (`per`) and `order asc|desc` are available; lowers on `clif-jit` (the default run's CPU device), the runner, Metal and CUDA. Shape: `scan_expr` in `grammar/EBNF.md`; exempla: `corpus/behavior/scan/`.
 - First matching tensor or matrix element → `reduce via first from xs let x { return x ≻ 2.0 }`: always optional, row-major, the predicate runs for every element (a later error stays an error); lists are not reduction sources.
 - First matching list element → `xs.find(pred)`: left to right, stops at the first match, returns an optional element (never nested; a found null and no match both read as null).
 - Append a whole list in place → `xs.extend(ys)`: the receiver must be an unbounded `mut list<T>` (bounded and ranged receivers are refused), order is kept, and `xs.extend(xs)` appends the originals once.
