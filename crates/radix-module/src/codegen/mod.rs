@@ -186,6 +186,10 @@ mod swift_contract_call_label_test;
 mod swift_record_hole_test;
 
 #[cfg(all(test, feature = "hir-swift"))]
+#[path = "swift_name_hole_test.rs"]
+mod swift_name_hole_test;
+
+#[cfg(all(test, feature = "hir-swift"))]
 #[path = "swift_package_member_test.rs"]
 mod swift_package_member_test;
 
@@ -1769,6 +1773,7 @@ pub fn generate_swift_package_member_from_analyzed(
     helper_seed: &SwiftPackageMemberNeeds,
 ) -> Result<SwiftPackageMemberOutput, CodegenError> {
     let mut generator = swift::SwiftCodegen::new(hir, analysis.types(), analysis.interner());
+    generator.set_discard_bindings(&analysis.presentation().bindings.discards);
     generator.set_display_tokens(display_tokens_for_module(analysis));
     generator.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
     generator.set_word_routes(&analysis.tensor_edge_policies().word_routes);
@@ -1832,6 +1837,7 @@ pub fn generate_swift_package_entry_from_analyzed(
     helper_seed: &SwiftPackageMemberNeeds,
 ) -> Result<SwiftPackageMemberOutput, CodegenError> {
     let mut generator = swift::SwiftCodegen::new(hir, analysis.types(), analysis.interner());
+    generator.set_discard_bindings(&analysis.presentation().bindings.discards);
     generator.set_display_tokens(display_tokens_for_module(analysis));
     generator.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
     generator.set_word_routes(&analysis.tensor_edge_policies().word_routes);
@@ -1968,6 +1974,7 @@ fn generate_swift_from_analyzed(
     }
 
     let mut r#gen = swift::SwiftCodegen::new(hir, analysis.types(), analysis.interner());
+    r#gen.set_discard_bindings(&analysis.presentation().bindings.discards);
     r#gen.set_display_tokens(display_tokens_for_module(analysis));
     r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
     r#gen.set_word_routes(&analysis.tensor_edge_policies().word_routes);
