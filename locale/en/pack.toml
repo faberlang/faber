@@ -1782,7 +1782,7 @@ help = "a `+++ faber test` section sees only `@ public` items of its program sec
 
 [diagnostics.SEM001.issues.scribe_callee]
 message = "unknown identifier"
-help = "`{spelling}` is the output statement, not a function: import the console function (`{importa} {ex} \"norma:console\" {sit} {{ print }`, then write `print(...)`), or bind the value first (`{sit} _ x ← …`, then `{spelling} x`)"
+help = "`{spelling}` is the output statement, not a function: import the console namespace (`{importa} {ex} \"norma:console\"`, then write `console.print(...)`), or bind the value first (`{sit} _ x ← …`, then `{spelling} x`)"
 
 [diagnostics.SEM001.issues.math_word_shadowed]
 message = "`{word}` is shadowed by the {binding_kind} `{binding}`"
@@ -6153,7 +6153,7 @@ help = "choose a different binding name when the `{keyword}` literal is needed"
 
 [diagnostics.WARN021.issues.builtin_word_shadowed]
 message = "`{word}` shadows the built-in word"
-help = "reach it as `x.{word}()`"
+help = "{?console|import the console namespace and reach the built-in as `console.|()`}{?method|reach it as `x.|()`}"
 
 [diagnostics.WARN022]
 message = "unbounded {textus} scalar index walks UTF-8 and traps on non-ASCII scalars"

@@ -1528,7 +1528,7 @@ fn semantic_undefined_variable_help(args: &[DiagnosticArg]) -> Option<String> {
         "scribe_callee" => {
             let spelling = arg_value(args, "spelling")?;
             Some(format!(
-                "`{spelling}` is the output statement, not a function: import the console function (`import from \"norma:console\" const print`, then write `print(...)`), or bind the value first (`let _ x ← …`, then `{spelling} x`)"
+                "`{spelling}` is the output statement, not a function: import the console namespace (`import from \"norma:console\"`, then write `console.print(...)`), or bind the value first (`let _ x ← …`, then `{spelling} x`)"
             ))
         }
         "unknown_identifier" => {
@@ -1980,7 +1980,14 @@ fn semantic_monomorphic_hole_solved_to_union_help(args: &[DiagnosticArg]) -> Opt
 fn semantic_keyword_shadowing_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue") {
         Some("builtin_word_shadowed") => {
-            Some(format!("reach it as `x.{}()`", arg_value(args, "word")?))
+            if arg_value(args, "console").is_some() {
+                Some(
+                    "import from \"norma:console\" and reach the built-in as `console.print()`"
+                        .to_owned(),
+                )
+            } else {
+                Some(format!("reach it as `x.{}()`", arg_value(args, "word")?))
+            }
         }
         Some("value_literal_shadowing") => Some(format!(
             "choose a different binding name when the `{}` literal is needed",

@@ -800,20 +800,25 @@ impl<'a> LintContext<'a> {
         }
     }
 
-    /// Warn only for a math word binding. Function declarations use this directly so
+    /// Warn for a built-in word binding. Function declarations use this directly so
     /// marker and value-literal declaration checks remain limited to their prior sites.
     fn warn_on_shadowed_builtin_word(&mut self, name: radix_lexer::Symbol, span: Span) {
         let Some(spelling) = self.interner.strings().get(name.0 as usize) else {
             return;
         };
-        if matches!(self.resolver.builtin_word(name), Some(BuiltinWord::Math(_))) {
+        if let Some(builtin) = self.resolver.builtin_word(name) {
+            let (form, target) = match builtin {
+                BuiltinWord::Math(_) => ("method", spelling.as_str()),
+                BuiltinWord::Output(_) => ("console", "print"),
+            };
             self.errors.push(
                 SemanticError::structured(
                     SemanticErrorKind::Warning(WarningKind::EmptyMarkerShadowing),
                     span,
                 )
                 .with_arg("issue", ISSUE_BUILTIN_WORD_SHADOWED)
-                .with_arg("word", spelling.clone()),
+                .with_arg("word", spelling.clone())
+                .with_arg(form, target),
             );
         }
     }
