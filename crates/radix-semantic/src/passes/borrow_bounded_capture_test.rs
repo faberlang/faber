@@ -431,6 +431,23 @@ fn bounded_container_read_on_fresh_receiver_is_accepted() {
 }
 
 #[test]
+fn bounded_window_reads_are_exempt() {
+    // A bracket window (range index) over a bounded buffer is a new unbounded
+    // value, not an acquisition from the named place: no marker is needed.
+    let result = analyze(
+        "main {\n    let list<int, size 4> a ← [1]\n    let list<int> b ← a[0 ‥ 2]\n    print b[0]\n}\n",
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(crate::SemanticError::is_error),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn bounded_map_read_requires_marker() {
     let result = analyze(
         "main {\n    let map<string, list<int, size 4>> values ← empty\n    let list<int, size 4> ∪ none found ← values.get(\"a\")\n}\n",
