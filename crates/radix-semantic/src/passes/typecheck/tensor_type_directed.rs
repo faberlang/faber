@@ -120,28 +120,32 @@ impl TypeChecker<'_> {
         // Compare pack surfaces directly before intrinsic lookup to preserve a
         // useful retirement diagnostic. `crea` remains a Vector canonical name;
         // the removed English `from_flat` surface needs its own literal check.
-        let crea_surface = self
-            .config
-            .locale_pack
-            .map_or("crea", |pack| pack.intrinsic_surface("crea"));
-        let strue_surface = self
-            .config
-            .locale_pack
-            .map_or("strue", |pack| pack.intrinsic_surface("strue"));
+        let crea_surface = self.config.locale_pack.map_or(
+            radix_intrinsics::IntrinsicId::Create.canonical_key(),
+            |pack| pack.intrinsic_surface(radix_intrinsics::IntrinsicId::Create.canonical_key()),
+        );
+        let strue_surface = self.config.locale_pack.map_or(
+            radix_intrinsics::IntrinsicId::Build.canonical_key(),
+            |pack| pack.intrinsic_surface(radix_intrinsics::IntrinsicId::Build.canonical_key()),
+        );
         // `lower_construct` and the empty-literal rewrite synthesize a Vacua
         // receiver carrying the claimed tensor type, with fill then extents.
         // Recognize that internal shape despite removal of the receiver catalog
         // row. The pre-typed receiver also admits canonical `crea` from the empty
         // literal rewrite without reopening ordinary authored receiver calls.
         let is_construct = matches!(receiver.kind, HirExpressionKind::Vacua)
-            && (method_name == crea_surface || (method_name == "crea" && receiver.ty.is_some()))
+            && (method_name == crea_surface
+                || (method_name == radix_intrinsics::IntrinsicId::Create.canonical_key()
+                    && receiver.ty.is_some()))
             && args.len() == 2;
         if is_construct {
             return Some(self.check_tensor_construct(receiver_ty, name, args, span));
         }
         let retired = if method_name == strue_surface || method_name == "from_flat" {
             Some(ISSUE_TENSOR_STRUE_RETIRED)
-        } else if method_name == crea_surface || method_name == "crea" {
+        } else if method_name == crea_surface
+            || method_name == radix_intrinsics::IntrinsicId::Create.canonical_key()
+        {
             Some(ISSUE_TENSOR_CREA_RETIRED)
         } else {
             None
@@ -193,7 +197,8 @@ impl TypeChecker<'_> {
             return self.error_type;
         }
         if let Some(interner) = self.interner
-            && let Some(canonical) = interner.lookup("crea")
+            && let Some(canonical) =
+                interner.lookup(radix_intrinsics::IntrinsicId::Create.canonical_key())
         {
             *name = canonical;
         }

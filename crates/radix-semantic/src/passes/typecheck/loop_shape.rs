@@ -21,7 +21,7 @@
 use super::TypeChecker;
 use crate::SemanticErrorKind;
 use radix_hir::{DefId, HirBlock, HirExpression, HirExpressionKind};
-use radix_intrinsics::{IntrinsicReceiver, MethodIntrinsic};
+use radix_intrinsics::{IntrinsicId, IntrinsicReceiver, MethodIntrinsic};
 use radix_lexer::Span;
 
 /// Issue attached when an intrinsic can invalidate an enclosing iteration's shape or order.
@@ -32,36 +32,37 @@ pub(super) const ISSUE_LOOP_COLLECTION_SHAPE_CHANGE: &str = "loop_collection_sha
 /// This is a conservative method-level rule: map insertion is included even if a
 /// particular call only replaces a value. Matching the receiver kind as well as
 /// the name avoids rejecting unrelated methods with the same spelling.
-const SHAPE_CHANGING_METHODS: &[(IntrinsicReceiver, &str)] = &[
+const SHAPE_CHANGING_METHODS: &[(IntrinsicReceiver, IntrinsicId)] = &[
     // list: append (appende and its sink twin immerge), extend, remove first/last,
     // in-place reverse, in-place sort.
-    (IntrinsicReceiver::Lista, "appende"),
-    (IntrinsicReceiver::Lista, "immerge"),
-    (IntrinsicReceiver::Lista, "extende"),
-    (IntrinsicReceiver::Lista, "decapita"),
-    (IntrinsicReceiver::Lista, "detrahe"),
-    (IntrinsicReceiver::Lista, "inverte"),
-    (IntrinsicReceiver::Lista, "ordina"),
+    (IntrinsicReceiver::Lista, IntrinsicId::Append),
+    (IntrinsicReceiver::Lista, IntrinsicId::Sink),
+    (IntrinsicReceiver::Lista, IntrinsicId::Extend),
+    (IntrinsicReceiver::Lista, IntrinsicId::RemoveFirst),
+    (IntrinsicReceiver::Lista, IntrinsicId::RemoveLast),
+    (IntrinsicReceiver::Lista, IntrinsicId::Reverse),
+    (IntrinsicReceiver::Lista, IntrinsicId::Sort),
     // copia: add (adde and its sink twin immerge), remove.
-    (IntrinsicReceiver::Copia, "adde"),
-    (IntrinsicReceiver::Copia, "immerge"),
-    (IntrinsicReceiver::Copia, "dele"),
+    (IntrinsicReceiver::Copia, IntrinsicId::Add),
+    (IntrinsicReceiver::Copia, IntrinsicId::Sink),
+    (IntrinsicReceiver::Copia, IntrinsicId::Delete),
     // tabula: put (even when it would only update), delete.
-    (IntrinsicReceiver::Tabula, "pone"),
-    (IntrinsicReceiver::Tabula, "dele"),
+    (IntrinsicReceiver::Tabula, IntrinsicId::Put),
+    (IntrinsicReceiver::Tabula, IntrinsicId::Delete),
     // queue: append, remove first.
-    (IntrinsicReceiver::Queue, "appende"),
-    (IntrinsicReceiver::Queue, "decapita"),
+    (IntrinsicReceiver::Queue, IntrinsicId::Append),
+    (IntrinsicReceiver::Queue, IntrinsicId::RemoveFirst),
     // stack: append, remove last.
-    (IntrinsicReceiver::Stack, "appende"),
-    (IntrinsicReceiver::Stack, "detrahe"),
+    (IntrinsicReceiver::Stack, IntrinsicId::Append),
+    (IntrinsicReceiver::Stack, IntrinsicId::RemoveLast),
 ];
 
 /// Test an already resolved intrinsic against the explicit shape/order table.
 fn changes_shape(entry: &MethodIntrinsic) -> bool {
-    SHAPE_CHANGING_METHODS
-        .iter()
-        .any(|(receiver, name)| *receiver == entry.receiver && *name == entry.faber_name)
+    SHAPE_CHANGING_METHODS.iter().any(|(receiver, name)| {
+        *receiver == entry.receiver
+            && Some(*name) == IntrinsicId::from_canonical_key(entry.faber_name)
+    })
 }
 
 /// Extract a bare resolved path, also accepting the value non-null assertion wrapper.

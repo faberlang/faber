@@ -96,12 +96,15 @@ impl TypeChecker<'_> {
         };
         let len = self.range_flow.live_length(source);
         let zero = BoundKey::Const(0);
-        match (entry.faber_name, args) {
-            ("apud", [index]) => {
+        match (
+            radix_intrinsics::IntrinsicId::from_canonical_key(entry.faber_name),
+            args,
+        ) {
+            (Some(radix_intrinsics::IntrinsicId::At), [index]) => {
                 let index = self.range_of_expr(&index.expr);
                 index.proves_at_least(&zero, false) && index.proves_at_most(&len, true)
             }
-            ("sectio", [start, end]) => {
+            (Some(radix_intrinsics::IntrinsicId::Slice), [start, end]) => {
                 let (start_range, end_range) = (
                     self.range_of_expr(&start.expr),
                     self.range_of_expr(&end.expr),

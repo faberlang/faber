@@ -52,24 +52,25 @@ pub(crate) fn struct_def_from_type(ty: TypeId, types: &TypeTable) -> Option<DefI
 
 /// Tensor methods withheld from the device-method vocabulary: the reduction/arg-reduction
 /// family and the higher-order combine family. The device set is derived from this list.
-pub(crate) const DEVICE_EXCLUDED: &[&str] = &[
-    "maxima",
-    "minima",
-    "argmaxima",
-    "argminima",
-    "reducta",
-    "cumulata",
-    "mappata",
-    "filtrata",
+pub(crate) const DEVICE_EXCLUDED: &[radix_intrinsics::IntrinsicId] = &[
+    radix_intrinsics::IntrinsicId::Max,
+    radix_intrinsics::IntrinsicId::Min,
+    radix_intrinsics::IntrinsicId::Argmax,
+    radix_intrinsics::IntrinsicId::Argmin,
+    radix_intrinsics::IntrinsicId::Reduce,
+    radix_intrinsics::IntrinsicId::Cumulate,
+    radix_intrinsics::IntrinsicId::Map,
+    radix_intrinsics::IntrinsicId::Filter,
 ];
 
 /// Derived device-method admission set: AIR tensor intrinsics except `DEVICE_EXCLUDED`.
 /// Computed once from the shared tensor rows, so there is no second literal list to drift.
 static ALLOWED_DEVICE_METHODS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
-    super::air_tensor_intrinsics::allowed_tensor_intrinsics()
+    super::air_tensor_intrinsics::ALLOWED_TENSOR_INTRINSICS
         .iter()
         .copied()
         .filter(|method| !DEVICE_EXCLUDED.contains(method))
+        .map(radix_intrinsics::IntrinsicId::canonical_key)
         .collect()
 });
 
@@ -87,7 +88,10 @@ pub fn allowed_device_methods() -> &'static [&'static str] {
 
 /// Whether `method` is in the derived device-method set.
 pub(crate) fn is_allowed_device_method(method: &str) -> bool {
-    ALLOWED_DEVICE_METHODS.contains(&method)
+    radix_intrinsics::IntrinsicId::from_canonical_key(method).is_some_and(|id| {
+        super::air_tensor_intrinsics::ALLOWED_TENSOR_INTRINSICS.contains(&id)
+            && !DEVICE_EXCLUDED.contains(&id)
+    })
 }
 
 /// A kernel body performs a host operation (I/O, console, conversation).

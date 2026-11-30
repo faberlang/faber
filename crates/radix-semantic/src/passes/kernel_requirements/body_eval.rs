@@ -817,12 +817,12 @@ impl BodyFacts<'_> {
         let AbstractRange(Some(right)) = argument_ranges.first()? else {
             return None;
         };
-        let range = match method_name {
-            "minimus" => KernelValueRange {
+        let range = match radix_intrinsics::IntrinsicId::from_canonical_key(method_name) {
+            Some(radix_intrinsics::IntrinsicId::Minimum) => KernelValueRange {
                 minimum: minimum(left.minimum.clone(), right.minimum.clone()),
                 maximum: minimum(left.maximum.clone(), right.maximum.clone()),
             },
-            "maximus" => KernelValueRange {
+            Some(radix_intrinsics::IntrinsicId::Maximum) => KernelValueRange {
                 minimum: maximum(left.minimum.clone(), right.minimum.clone()),
                 maximum: maximum(left.maximum.clone(), right.maximum.clone()),
             },
@@ -852,8 +852,8 @@ impl BodyFacts<'_> {
         if !is_integer_tensor {
             return None;
         }
-        let result = match method_name {
-            "divisa" => {
+        let result = match radix_intrinsics::IntrinsicId::from_canonical_key(method_name) {
+            Some(radix_intrinsics::IntrinsicId::Divided) => {
                 if !argument_ranges.first().is_some_and(excludes_zero) {
                     self.output
                         .failures
@@ -864,26 +864,31 @@ impl BodyFacts<'_> {
                     .cloned()
                     .map(|right| binary_range(HirBinOp::Div, receiver_range, right))
             }
-            "addita" => argument_ranges
+            Some(radix_intrinsics::IntrinsicId::Added) => argument_ranges
                 .first()
                 .cloned()
                 .map(|right| binary_range(HirBinOp::Add, receiver_range, right)),
-            "subtracta" => argument_ranges
+            Some(radix_intrinsics::IntrinsicId::Subtracted) => argument_ranges
                 .first()
                 .cloned()
                 .map(|right| binary_range(HirBinOp::Sub, receiver_range, right)),
-            "multiplicata" => argument_ranges
+            Some(radix_intrinsics::IntrinsicId::Multiplied) => argument_ranges
                 .first()
                 .cloned()
                 .map(|right| binary_range(HirBinOp::Mul, receiver_range, right)),
-            "nega" => Some(unary_range(HirUnOp::Neg, receiver_range)),
+            Some(radix_intrinsics::IntrinsicId::Negate) => {
+                Some(unary_range(HirUnOp::Neg, receiver_range))
+            }
             _ => return None,
         }
         .unwrap_or_else(AbstractRange::unknown);
         let modular_ty = expr
             .ty
             .filter(|ty| is_modular_type(Some(*ty), self.env.types));
-        if modular_ty.is_none() || method_name == "divisa" {
+        if modular_ty.is_none()
+            || radix_intrinsics::IntrinsicId::from_canonical_key(method_name)
+                == Some(radix_intrinsics::IntrinsicId::Divided)
+        {
             self.check_value_intermediate(expr.span, result.clone(), expr.ty);
         }
         Some(if let Some(ty) = modular_ty {

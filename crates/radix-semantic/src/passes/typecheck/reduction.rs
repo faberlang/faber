@@ -190,15 +190,28 @@ impl TypeChecker<'_> {
                     })
             })
             .map_or(surface, str::to_owned);
-        let (op, mean, axis_method) = match canonical.as_str() {
-            "summa" => (HirReductionOp::Sum, false, HirAxisMethod::Sum),
-            "mean" => (HirReductionOp::Sum, true, HirAxisMethod::Mean),
-            "maxima" => (HirReductionOp::Max, false, HirAxisMethod::Max),
-            "minima" => (HirReductionOp::Min, false, HirAxisMethod::Min),
-            "argmaxima" => (HirReductionOp::ArgMax, false, HirAxisMethod::ArgMax),
-            "argminima" => (HirReductionOp::ArgMin, false, HirAxisMethod::ArgMin),
-            _ => return AxisReduction::NotApplicable,
-        };
+        let (op, mean, axis_method) =
+            match radix_intrinsics::IntrinsicId::from_canonical_key(canonical.as_str()) {
+                Some(radix_intrinsics::IntrinsicId::Sum) => {
+                    (HirReductionOp::Sum, false, HirAxisMethod::Sum)
+                }
+                Some(radix_intrinsics::IntrinsicId::Mean) => {
+                    (HirReductionOp::Sum, true, HirAxisMethod::Mean)
+                }
+                Some(radix_intrinsics::IntrinsicId::Max) => {
+                    (HirReductionOp::Max, false, HirAxisMethod::Max)
+                }
+                Some(radix_intrinsics::IntrinsicId::Min) => {
+                    (HirReductionOp::Min, false, HirAxisMethod::Min)
+                }
+                Some(radix_intrinsics::IntrinsicId::Argmax) => {
+                    (HirReductionOp::ArgMax, false, HirAxisMethod::ArgMax)
+                }
+                Some(radix_intrinsics::IntrinsicId::Argmin) => {
+                    (HirReductionOp::ArgMin, false, HirAxisMethod::ArgMin)
+                }
+                _ => return AxisReduction::NotApplicable,
+            };
         let Some(coordinate_names) = AXIS_REDUCTION_COORDINATES
             .iter()
             .map(|name| interner.lookup(name))
@@ -784,7 +797,9 @@ impl TypeChecker<'_> {
                 pack.intrinsic_canonical(radix_intrinsics::IntrinsicReceiver::Tensor, &surface)
             })
             .map_or(surface, str::to_owned);
-        if canonical != "softmax" {
+        if radix_intrinsics::IntrinsicId::from_canonical_key(&canonical)
+            != Some(radix_intrinsics::IntrinsicId::Softmax)
+        {
             return SoftmaxAxis::NotApplicable;
         }
         let receiver_ty = self.check_expr(receiver);

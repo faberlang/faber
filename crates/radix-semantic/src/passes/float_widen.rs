@@ -166,7 +166,14 @@ impl Widen<'_> {
     /// every other recognized method, `None` for a method that is not scalar float math.
     fn math_operations(&self, name: radix_lexer::Symbol, argument_count: usize) -> Option<u32> {
         let name = self.interner.resolve(name);
-        if matches!(name, "atan2" | "hypot" | "ldexp") {
+        if matches!(
+            radix_intrinsics::IntrinsicId::from_canonical_key(name),
+            Some(
+                radix_intrinsics::IntrinsicId::Atan2
+                    | radix_intrinsics::IntrinsicId::Hypot
+                    | radix_intrinsics::IntrinsicId::Ldexp
+            )
+        ) {
             return (argument_count == 1).then_some(1);
         }
         if argument_count != 0 {

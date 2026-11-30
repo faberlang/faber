@@ -659,16 +659,18 @@ struct BorrowCandidate {
 /// Callers must resolve the receiver's intrinsic row first; matching a source spelling is not
 /// enough.
 fn is_tensor_view_method(name: &str) -> bool {
-    matches!(
-        name,
-        "sectio"
-            | "disloco"
-            | "transpose"
-            | "__faber_glyph_transpose"
-            | "reshape"
-            | "expande"
-            | "limes"
-    )
+    name == "__faber_glyph_transpose"
+        || matches!(
+            radix_intrinsics::IntrinsicId::from_canonical_key(name),
+            Some(
+                radix_intrinsics::IntrinsicId::Slice
+                    | radix_intrinsics::IntrinsicId::Shift
+                    | radix_intrinsics::IntrinsicId::Transpose
+                    | radix_intrinsics::IntrinsicId::Reshape
+                    | radix_intrinsics::IntrinsicId::Expanded
+                    | radix_intrinsics::IntrinsicId::Edge
+            )
+        )
 }
 
 /// Test the analyzed outer value type after peeling an access marker; absent types are not views.

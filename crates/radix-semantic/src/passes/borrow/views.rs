@@ -62,16 +62,18 @@ impl BorrowChecker<'_> {
     /// Canonical tensor intrinsics that retain backing storage rather than
     /// allocating independent values. Materialization deliberately is not here.
     pub(super) fn is_view_method(name: &str) -> bool {
-        matches!(
-            name,
-            "sectio"
-                | "disloco"
-                | "transpose"
-                | "__faber_glyph_transpose"
-                | "reshape"
-                | "expande"
-                | "limes"
-        )
+        name == "__faber_glyph_transpose"
+            || matches!(
+                radix_intrinsics::IntrinsicId::from_canonical_key(name),
+                Some(
+                    radix_intrinsics::IntrinsicId::Slice
+                        | radix_intrinsics::IntrinsicId::Shift
+                        | radix_intrinsics::IntrinsicId::Transpose
+                        | radix_intrinsics::IntrinsicId::Reshape
+                        | radix_intrinsics::IntrinsicId::Expanded
+                        | radix_intrinsics::IntrinsicId::Edge
+                )
+            )
     }
 
     /// Tensor or matrix results can carry tensor-view provenance through

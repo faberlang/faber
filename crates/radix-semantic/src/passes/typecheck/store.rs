@@ -242,14 +242,31 @@ impl TypeChecker<'_> {
                 // Only intrinsic reads of existing elements preserve a named source;
                 // ordinary calls and removal methods produce fresh values.
                 HirExpressionKind::MethodCall(base, method, _, _, _) => {
-                    let name = checker.interner?.resolve(*method);
+                    let name = radix_intrinsics::IntrinsicId::from_canonical_key(
+                        checker.interner?.resolve(*method),
+                    );
                     let ty = checker.resolve_inferred_type(base.ty?);
                     let (_, ty) = checker.types.peel_access_marker(ty);
                     let read = match checker.types.get(ty) {
                         Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. } => {
-                            matches!(name, "accipe" | "apud" | "primus" | "ultimus" | "reperta")
+                            matches!(
+                                name,
+                                Some(
+                                    radix_intrinsics::IntrinsicId::Get
+                                        | radix_intrinsics::IntrinsicId::At
+                                        | radix_intrinsics::IntrinsicId::First
+                                        | radix_intrinsics::IntrinsicId::Last
+                                        | radix_intrinsics::IntrinsicId::FindMatching
+                                )
+                            )
                         }
-                        Type::Map(..) | Type::Ledger(..) => matches!(name, "accipe" | "apud"),
+                        Type::Map(..) | Type::Ledger(..) => matches!(
+                            name,
+                            Some(
+                                radix_intrinsics::IntrinsicId::Get
+                                    | radix_intrinsics::IntrinsicId::At
+                            )
+                        ),
                         _ => false,
                     };
                     read.then(|| root(checker, base)).flatten()
@@ -670,8 +687,10 @@ impl TypeChecker<'_> {
 
     /// Whether `name` is the canonical (post-typecheck) `summa` method symbol.
     fn is_sum_method(&self, name: Symbol) -> bool {
-        self.interner
-            .is_some_and(|interner| interner.resolve(name) == "summa")
+        self.interner.is_some_and(|interner| {
+            radix_intrinsics::IntrinsicId::from_canonical_key(interner.resolve(name))
+                == Some(radix_intrinsics::IntrinsicId::Sum)
+        })
     }
 
     /// Element type of an array or tensor-family collection type.
@@ -775,8 +794,14 @@ impl TypeChecker<'_> {
 
     /// Whether `name` is the canonical (post-typecheck) `minimus` or `maximus` method symbol.
     fn is_extremum_method(&self, name: Symbol) -> bool {
-        self.interner
-            .is_some_and(|interner| matches!(interner.resolve(name), "minimus" | "maximus"))
+        self.interner.is_some_and(|interner| {
+            matches!(
+                radix_intrinsics::IntrinsicId::from_canonical_key(interner.resolve(name)),
+                Some(
+                    radix_intrinsics::IntrinsicId::Minimum | radix_intrinsics::IntrinsicId::Maximum
+                )
+            )
+        })
     }
 
     /// The `d64` type of a concrete slot type (aliases and access markers

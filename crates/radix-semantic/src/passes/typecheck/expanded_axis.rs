@@ -95,7 +95,9 @@ impl TypeChecker<'_> {
                 pack.intrinsic_canonical(radix_intrinsics::IntrinsicReceiver::Tensor, &surface)
             })
             .map_or(surface, str::to_owned);
-        if canonical != "expande" {
+        if radix_intrinsics::IntrinsicId::from_canonical_key(&canonical)
+            != Some(radix_intrinsics::IntrinsicId::Expanded)
+        {
             return ExpandedAxis::NotApplicable;
         }
         let receiver_ty = self.check_expr(receiver);

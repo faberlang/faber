@@ -42,7 +42,15 @@ use radix_syntax::CallablePosture;
 /// only recognizes canonical method names whose first argument is eligible for AIR lifting;
 /// it does not validate the receiver, argument count, or callback type.
 pub(crate) fn is_higher_order_method(name: &str) -> bool {
-    matches!(name, "reducta" | "cumulata" | "mappata" | "filtrata")
+    matches!(
+        radix_intrinsics::IntrinsicId::from_canonical_key(name),
+        Some(
+            radix_intrinsics::IntrinsicId::Reduce
+                | radix_intrinsics::IntrinsicId::Cumulate
+                | radix_intrinsics::IntrinsicId::Map
+                | radix_intrinsics::IntrinsicId::Filter
+        )
+    )
 }
 
 /// Rewrite eligible literal callbacks in AIR items into synthetic function items.

@@ -1140,7 +1140,10 @@ impl TypeChecker<'_> {
                     )
                 })
                 .unwrap_or(&method_name);
-            if !matches!(edge_intrinsic, "limes" | "disloco") {
+            if !matches!(
+                radix_intrinsics::IntrinsicId::from_canonical_key(edge_intrinsic),
+                Some(radix_intrinsics::IntrinsicId::Edge | radix_intrinsics::IntrinsicId::Shift)
+            ) {
                 self.typecheck_call_arg_exprs(args);
                 self.invalid_operand_types(
                     super::intrinsics::ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION,
@@ -1580,8 +1583,12 @@ impl TypeChecker<'_> {
         let vacuum_ty = self.types.primitive(Primitive::Vacuum);
         let nihil = self.types.primitive(Primitive::Nihil);
 
-        match (view_kind, method_name) {
-            (DirectionalViewKind::Meus, "sink") if self.is_closed_meus(receiver_ty) => {
+        match (
+            view_kind,
+            radix_intrinsics::IntrinsicId::from_canonical_key(method_name),
+            method_name,
+        ) {
+            (DirectionalViewKind::Meus, _, "sink") if self.is_closed_meus(receiver_ty) => {
                 self.typecheck_call_arg_exprs(args);
                 self.error_issue(
                     SemanticErrorKind::TypeMismatch,
@@ -1590,7 +1597,7 @@ impl TypeChecker<'_> {
                 );
                 Some(self.error_type)
             }
-            (DirectionalViewKind::Meus, "sink") => Some(self.check_known_method_args(
+            (DirectionalViewKind::Meus, _, "sink") => Some(self.check_known_method_args(
                 args,
                 vec![ParamType {
                     ty: payload_ty,
@@ -1601,19 +1608,19 @@ impl TypeChecker<'_> {
                 vacuum_ty,
                 span,
             )),
-            (DirectionalViewKind::Meus, "flush") => {
+            (DirectionalViewKind::Meus, _, "flush") => {
                 if self.reject_view_method_args(args, span, "meus.flush") {
                     return Some(self.error_type);
                 }
                 Some(vacuum_ty)
             }
-            (DirectionalViewKind::Meus, "fini") => {
+            (DirectionalViewKind::Meus, Some(radix_intrinsics::IntrinsicId::Finish), _) => {
                 if self.reject_view_method_args(args, span, "meus.fini") {
                     return Some(self.error_type);
                 }
                 Some(status_ty)
             }
-            (DirectionalViewKind::Tuus, "accipe") => {
+            (DirectionalViewKind::Tuus, Some(radix_intrinsics::IntrinsicId::Get), _) => {
                 if self.reject_view_method_args(args, span, "tuus.accipe") {
                     return Some(self.error_type);
                 }
@@ -1630,7 +1637,7 @@ impl TypeChecker<'_> {
                 );
                 Some(self.types.intern(Type::Union(vec![frame_ty, nihil])))
             }
-            (DirectionalViewKind::Tuus, "cursor") => {
+            (DirectionalViewKind::Tuus, Some(radix_intrinsics::IntrinsicId::Iterator), _) => {
                 if self.reject_view_method_args(args, span, "tuus.cursor") {
                     return Some(self.error_type);
                 }
@@ -1647,13 +1654,13 @@ impl TypeChecker<'_> {
                 );
                 Some(self.types.cursor(frame_ty))
             }
-            (DirectionalViewKind::Tuus, "exhauri") => {
+            (DirectionalViewKind::Tuus, Some(radix_intrinsics::IntrinsicId::Drain), _) => {
                 if self.reject_view_method_args(args, span, "tuus.exhauri") {
                     return Some(self.error_type);
                 }
                 Some(payload_ty)
             }
-            (DirectionalViewKind::Tuus, "fini") => {
+            (DirectionalViewKind::Tuus, Some(radix_intrinsics::IntrinsicId::Finish), _) => {
                 if self.reject_view_method_args(args, span, "tuus.fini") {
                     return Some(self.error_type);
                 }

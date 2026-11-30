@@ -792,7 +792,8 @@ impl TypeChecker<'_> {
         receiver_ty: TypeId,
         args: &[radix_hir::HirCallArg],
     ) -> bool {
-        if entry.faber_name != "power"
+        if radix_intrinsics::IntrinsicId::from_canonical_key(entry.faber_name)
+            != Some(radix_intrinsics::IntrinsicId::Power)
             || !matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Numeric)
             || !self.is_integer(receiver_ty)
         {
@@ -920,7 +921,8 @@ impl TypeChecker<'_> {
         args: &[radix_hir::HirCallArg],
         result: TypeId,
     ) -> TypeId {
-        if entry.faber_name == "abs"
+        if radix_intrinsics::IntrinsicId::from_canonical_key(entry.faber_name)
+            == Some(radix_intrinsics::IntrinsicId::Abs)
             && matches!(
                 entry.receiver,
                 radix_intrinsics::IntrinsicReceiver::Tensor
@@ -931,8 +933,15 @@ impl TypeChecker<'_> {
         {
             return self.tensor_abs_range_type(receiver_ty, result);
         }
-        if !matches!(entry.faber_name, "abs" | "power" | "sinistrata" | "divisa")
-            || !matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Numeric)
+        if !matches!(
+            radix_intrinsics::IntrinsicId::from_canonical_key(entry.faber_name),
+            Some(
+                radix_intrinsics::IntrinsicId::Abs
+                    | radix_intrinsics::IntrinsicId::Power
+                    | radix_intrinsics::IntrinsicId::ShiftedLeft
+                    | radix_intrinsics::IntrinsicId::Divided
+            )
+        ) || !matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Numeric)
             || self.body.posture.is_device_function()
         {
             return result;
@@ -944,18 +953,24 @@ impl TypeChecker<'_> {
         else {
             return result;
         };
-        let range = match entry.faber_name {
-            "abs" => range::abs(base),
-            "power" => match args.first().and_then(|arg| const_int_value(&arg.expr)) {
-                Some(exponent) if (0..=range::MAX_CONST_EXPONENT).contains(&exponent) => {
-                    range::pow_const(base, exponent)
+        let range = match radix_intrinsics::IntrinsicId::from_canonical_key(entry.faber_name) {
+            Some(radix_intrinsics::IntrinsicId::Abs) => range::abs(base),
+            Some(radix_intrinsics::IntrinsicId::Power) => {
+                match args.first().and_then(|arg| const_int_value(&arg.expr)) {
+                    Some(exponent) if (0..=range::MAX_CONST_EXPONENT).contains(&exponent) => {
+                        range::pow_const(base, exponent)
+                    }
+                    _ => range::pow_unbounded(base),
                 }
-                _ => range::pow_unbounded(base),
-            },
+            }
             // The failable value twins of `<<` and `/`: exact-carrier computation
             // with the store checking the slot, like the `HirBinOp` twins.
-            "sinistrata" => range::shl(base, Self::method_arg_range(base, args)),
-            "divisa" => range::floor_div(base, Self::method_arg_range(base, args)),
+            Some(radix_intrinsics::IntrinsicId::ShiftedLeft) => {
+                range::shl(base, Self::method_arg_range(base, args))
+            }
+            Some(radix_intrinsics::IntrinsicId::Divided) => {
+                range::floor_div(base, Self::method_arg_range(base, args))
+            }
             // The gate above admits only the four refined names.
             _ => return result,
         };
@@ -1154,8 +1169,8 @@ impl TypeChecker<'_> {
         args: &[radix_hir::HirCallArg],
         ty: TypeId,
     ) -> Option<IntRange> {
-        let name = self.interner?.resolve(name);
-        if name == "summa" && args.is_empty() {
+        let name = radix_intrinsics::IntrinsicId::from_canonical_key(self.interner?.resolve(name));
+        if name == Some(radix_intrinsics::IntrinsicId::Sum) && args.is_empty() {
             let peeled = self
                 .types
                 .peel_access_marker(self.resolve_inferred_type(receiver.ty?))
@@ -1163,7 +1178,10 @@ impl TypeChecker<'_> {
             return matches!(self.types.get(peeled), Type::Array(_) | Type::Tensor(..))
                 .then(|| self.cap_or_declared(ty));
         }
-        if name != "power" || args.len() != 1 || self.plain_int_width(ty)? != NumericWidth::I64 {
+        if name != Some(radix_intrinsics::IntrinsicId::Power)
+            || args.len() != 1
+            || self.plain_int_width(ty)? != NumericWidth::I64
+        {
             return None;
         }
         let base = self.value_range(receiver, None)?;

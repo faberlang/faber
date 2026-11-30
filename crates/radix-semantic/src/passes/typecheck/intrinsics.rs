@@ -32,7 +32,7 @@ use crate::{
 };
 use radix_hir::{HirArrayElement, HirCallArg, HirExpression, HirExpressionKind};
 use radix_intrinsics::{
-    CatalogGenericDefault, CatalogGenericParam, IntrinsicMirKind, IntrinsicParamKind,
+    CatalogGenericDefault, CatalogGenericParam, IntrinsicId, IntrinsicMirKind, IntrinsicParamKind,
     IntrinsicReceiver, IntrinsicReturnKind, MethodIntrinsic, is_mutating_receiver,
     is_numeric_bitwise_operator, lookup_method, lookup_method_for_type, lookup_method_named,
     receivers_for_type,
@@ -218,7 +218,7 @@ fn receiver_families_for_id(
 
 /// Sign-negating `Numeric` methods an `unsigned U` body cannot call: its instances have no
 /// negative values to produce.
-const UNSIGNED_PARAM_REFUSED_METHODS: &[&str] = &["nega", "negativa"];
+const UNSIGNED_PARAM_REFUSED_METHODS: &[IntrinsicId] = &[IntrinsicId::Negate, IntrinsicId::Negated];
 
 /// Whether a normalized value type has at least one compiler-owned method family.
 ///
@@ -374,7 +374,8 @@ fn lookup_intrinsic_row_for_id(
         lookup_intrinsic_row(&Type::Primitive(Primitive::Fractus), method, arg_count)
     } else if checker.is_integer_param_type(payload_ty) {
         if checker.is_unsigned_param_type(payload_ty)
-            && UNSIGNED_PARAM_REFUSED_METHODS.contains(&method)
+            && IntrinsicId::from_canonical_key(method)
+                .is_some_and(|id| UNSIGNED_PARAM_REFUSED_METHODS.contains(&id))
         {
             return None;
         }
@@ -490,10 +491,10 @@ pub(super) fn is_float_same_as_receiver_method(
 /// attention signature. Attention remains unavailable to method lookup until its
 /// checking and lowering are connected.
 fn tensor_policy_invalid_issue(method: &str) -> &'static str {
-    match method {
-        "rope" => "rope_policy_invalid",
-        "scatter" => "scatter_policy_invalid",
-        "attention" => "attention_policy_unknown",
+    match IntrinsicId::from_canonical_key(method) {
+        Some(IntrinsicId::Rope) => "rope_policy_invalid",
+        Some(IntrinsicId::Scatter) => "scatter_policy_invalid",
+        Some(IntrinsicId::Attention) => "attention_policy_unknown",
         _ => "softmax_policy_invalid",
     }
 }
@@ -529,7 +530,7 @@ fn reject_tensor_policy_args(
         let Some(word) = radix_types::parse_explicit_policy(spelling) else {
             continue;
         };
-        if entry.faber_name == "rope"
+        if IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Rope)
             && !saw_size
             && explicit_type_args[index + 1..].iter().any(|candidate| {
                 matches!(
@@ -690,8 +691,15 @@ pub(super) fn check_intrinsic_method_call(
     let entry = entry?;
     // On modular receivers `subtrahe` is a value-returning wrapping operation,
     // not the in-place numeric mutation; use `subtracta`'s signature recipe.
-    let entry = if is_modular && effective_name == "subtrahe" {
-        lookup_method(IntrinsicReceiver::Numeric, "subtracta", args.len()).unwrap_or(entry)
+    let entry = if is_modular
+        && IntrinsicId::from_canonical_key(effective_name) == Some(IntrinsicId::Subtract)
+    {
+        lookup_method(
+            IntrinsicReceiver::Numeric,
+            IntrinsicId::Subtracted.canonical_key(),
+            args.len(),
+        )
+        .unwrap_or(entry)
     } else {
         entry
     };
@@ -700,8 +708,10 @@ pub(super) fn check_intrinsic_method_call(
         checker.typecheck_call_arg_exprs(args);
         return Some(checker.error_type);
     }
-    if matches!(entry.faber_name, "rope" | "softmax")
-        && reject_tensor_policy_args(checker, entry, explicit_type_args, args, span)
+    if matches!(
+        IntrinsicId::from_canonical_key(entry.faber_name),
+        Some(IntrinsicId::Rope) | Some(IntrinsicId::Softmax)
+    ) && reject_tensor_policy_args(checker, entry, explicit_type_args, args, span)
     {
         return Some(checker.error_type);
     }
@@ -777,10 +787,12 @@ pub(super) fn check_intrinsic_method_call(
     // Bounded append methods report capacity overflow through a text error
     // channel, unlike the trapping sink operator. Both append spellings lower
     // to the same collection operation; unbounded receivers remain infallible.
-    let bounded_appende = matches!(entry.faber_name, "appende" | "immerge")
-        && matches!(
-            resolved,
-            Type::BoundedArray { .. }
+    let bounded_appende = matches!(
+        IntrinsicId::from_canonical_key(entry.faber_name),
+        Some(IntrinsicId::Append) | Some(IntrinsicId::Sink)
+    ) && matches!(
+        resolved,
+        Type::BoundedArray { .. }
                 // A length range with an upper end reports a push past it on
                 // `⇥`; `lo…∞` has no upper end and stays infallible.
                 | Type::RangedArray { max: Some(_), .. }
@@ -789,12 +801,14 @@ pub(super) fn check_intrinsic_method_call(
                 | Type::BoundedTextus { .. }
                 | Type::BoundedAscii { .. }
                 | Type::BoundedOcteti { .. }
-        );
+    );
     // A length range's low end is at least one, so `decapita` / `detrahe`
     // (the removals) would drop a list at its minimum below it. Like the push
     // past the maximum, the method form reports that on `⇥ textus`.
-    let ranged_removal = matches!(entry.faber_name, "decapita" | "detrahe")
-        && matches!(resolved, Type::RangedArray { .. });
+    let ranged_removal = matches!(
+        IntrinsicId::from_canonical_key(entry.faber_name),
+        Some(IntrinsicId::RemoveFirst) | Some(IntrinsicId::RemoveLast)
+    ) && matches!(resolved, Type::RangedArray { .. });
     let bounded_appende = bounded_appende || ranged_removal;
     let plain_list_receiver = matches!(
         resolved,
@@ -812,7 +826,10 @@ pub(super) fn check_intrinsic_method_call(
     // the element gate here with the method registry path so infix sugar and
     // an explicit `.maximus(n)` / `.minimus(n)` call cannot diverge.
     if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Lista)
-        && matches!(entry.faber_name, "maximus" | "minimus")
+        && matches!(
+            IntrinsicId::from_canonical_key(entry.faber_name),
+            Some(IntrinsicId::Maximum) | Some(IntrinsicId::Minimum)
+        )
         && !ctx.inner.is_some_and(|inner| checker.is_numeric(inner))
     {
         checker.invalid_operand_types(ISSUE_NUMERIC_LIST_ELEMENTS_REQUIRED, span);
@@ -852,7 +869,7 @@ pub(super) fn check_intrinsic_method_call(
     if matches!(
         entry.receiver,
         radix_intrinsics::IntrinsicReceiver::Intervallum
-    ) && entry.faber_name == "longitudo"
+    ) && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Length)
         && let Some(bound) = ctx.inner
         && !checker.check_intervallum_longitudo_bound(bound, span)
     {
@@ -865,8 +882,10 @@ pub(super) fn check_intrinsic_method_call(
     if matches!(
         entry.receiver,
         radix_intrinsics::IntrinsicReceiver::Intervallum
-    ) && matches!(entry.faber_name, "clamp" | "inter" | "union")
-        && checker.intervallum_type_id(receiver_ty).is_some()
+    ) && matches!(
+        IntrinsicId::from_canonical_key(entry.faber_name),
+        Some(IntrinsicId::Clamp) | Some(IntrinsicId::Intersect) | Some(IntrinsicId::UnionShared)
+    ) && checker.intervallum_type_id(receiver_ty).is_some()
         && !checker.intervallum_step_is_one(receiver_ty)
     {
         checker.error_issue(
@@ -882,14 +901,14 @@ pub(super) fn check_intrinsic_method_call(
     if matches!(
         entry.receiver,
         radix_intrinsics::IntrinsicReceiver::Intervallum
-    ) && entry.faber_name == "clamp"
+    ) && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Clamp)
     {
         return Some(check_intervallum_clamp(checker, receiver_ty, args, span));
     }
 
     // Matrix `applica`: matrix[R,C] × vector[C] → vector[R] (CPU register subset).
     if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Matrix)
-        && entry.faber_name == "applica"
+        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Apply)
     {
         return Some(check_matrix_applica(checker, receiver_ty, args, span));
     }
@@ -897,7 +916,7 @@ pub(super) fn check_intrinsic_method_call(
     // A scalar operand broadcasts across vector lanes; both it and a peer
     // vector preserve the receiver shape, unlike a generic binary signature.
     if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Vector)
-        && entry.faber_name == "multiplicata"
+        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Multiplied)
     {
         return Some(check_vector_multiplicata(checker, receiver_ty, args, span));
     }
@@ -909,8 +928,10 @@ pub(super) fn check_intrinsic_method_call(
         radix_intrinsics::IntrinsicReceiver::Tensor
             | radix_intrinsics::IntrinsicReceiver::Vector
             | radix_intrinsics::IntrinsicReceiver::Matrix
-    ) && matches!(entry.faber_name, "maximus" | "minimus")
-    {
+    ) && matches!(
+        IntrinsicId::from_canonical_key(entry.faber_name),
+        Some(IntrinsicId::Maximum) | Some(IntrinsicId::Minimum)
+    ) {
         return Some(checker.check_tensor_extremum(receiver_ty, args, span));
     }
 
@@ -918,14 +939,14 @@ pub(super) fn check_intrinsic_method_call(
     // `SameAsReceiver` cannot publish it. The registry owns the zero-arity
     // contract; this helper only swaps the shape terms.
     if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Matrix)
-        && entry.faber_name == "transpose"
+        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Transpose)
     {
         return Some(check_matrix_transpone(checker, receiver_ty));
     }
 
     // Matrix `matmul`: matrix[M, K] × matrix[K, N] → matrix[M, N].
     if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Matrix)
-        && entry.faber_name == "matmul"
+        && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Matmul)
     {
         return Some(check_matrix_matmul(checker, receiver_ty, args, span));
     }
@@ -935,7 +956,10 @@ pub(super) fn check_intrinsic_method_call(
     }
 
     if matches!(entry.receiver, IntrinsicReceiver::Lista)
-        && matches!(entry.faber_name, "ordina" | "ordinata")
+        && matches!(
+            IntrinsicId::from_canonical_key(entry.faber_name),
+            Some(IntrinsicId::Sort) | Some(IntrinsicId::Sorted)
+        )
         && let Some(inner) = ctx.inner
     {
         let element = checker.resolve_inferred_type(inner);
@@ -1066,7 +1090,10 @@ fn check_plain_scalar_extremum_join(
     span: radix_lexer::Span,
 ) -> Option<TypeId> {
     if !matches!(entry.receiver, IntrinsicReceiver::Numeric)
-        || !matches!(entry.faber_name, "maximus" | "minimus")
+        || !matches!(
+            IntrinsicId::from_canonical_key(entry.faber_name),
+            Some(IntrinsicId::Maximum) | Some(IntrinsicId::Minimum)
+        )
         || !matches!(entry.return_kind, IntrinsicReturnKind::SameAsReceiver)
         || args.len() != 1
         || !matches!(
@@ -1277,7 +1304,7 @@ fn check_registered_intrinsic(
     ) {
         let value_ty = check_tensor_method_args(checker, entry, &params, args, ret, span);
         if entry.failable {
-            if entry.faber_name == "sectio" {
+            if IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Slice) {
                 // Proven windows need no sink. Even literal invalid windows must
                 // reach an active handler rather than become a static index error.
                 if !matches!(
@@ -1434,7 +1461,10 @@ fn check_registered_intrinsic(
         return checker.error_type;
     }
     let result = checker.integer_method_range_type(entry, receiver_ty, args, result);
-    if entry.faber_name == "accipe" && !entry.failable && !args.is_empty() {
+    if IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Get)
+        && !entry.failable
+        && !args.is_empty()
+    {
         super::tensor_index::reject_static_bounded_index_oob(checker, receiver_ty, &args[0].expr);
     }
     if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Tensor) {
@@ -1926,7 +1956,7 @@ fn resolve_return_type(
                 entry.receiver,
                 radix_intrinsics::IntrinsicReceiver::Tensor
                     | radix_intrinsics::IntrinsicReceiver::Sparsa
-            ) && entry.faber_name == "shape"
+            ) && IntrinsicId::from_canonical_key(entry.faber_name) == Some(IntrinsicId::Shape)
             {
                 // A known rank fixes the shape list's capacity even when the
                 // dimension values are runtime data. A whole-shape parameter or
@@ -2830,8 +2860,9 @@ fn validate_edge_policy_callback_signature(
 /// accepting holes in arbitrary numeric lists would leave ordinary values untyped.
 fn tensor_shape_hole_argument(method: &str, arg_index: usize) -> bool {
     matches!(
-        (method, arg_index),
-        ("reshape" | "expande", 0) | ("crea" | "strue", 1)
+        (IntrinsicId::from_canonical_key(method), arg_index),
+        (Some(IntrinsicId::Reshape | IntrinsicId::Expanded), 0)
+            | (Some(IntrinsicId::Create | IntrinsicId::Build), 1)
     )
 }
 

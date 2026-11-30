@@ -12,55 +12,59 @@
 //! eligible closure operands, and later consumers may still refuse lowering or reverse
 //! differentiation. No operation implementations, arity dispatch, or per-target capabilities
 //! live here. Unknown spellings return `false`; there are no diagnostics, mutations,
-//! allocations, or I/O here. The public accessor borrows the immutable static set.
+//! or I/O in the membership check. The public accessor lazily builds and borrows a
+//! canonical-name projection of the immutable typed set.
+
+use radix_intrinsics::IntrinsicId;
+use std::sync::LazyLock;
 
 /// Canonical spellings accepted by the shared name gate, not a lowering or derivative registry.
 /// The literal rows are the common policy for both consumers: adding a name here changes loop
 /// screening as well as final purity admission. Declaration order is not a semantic priority,
 /// and no lookup assumes sorting or a fixed ordinal for any method.
-const ALLOWED_TENSOR_INTRINSICS: &[&str] = &[
-    "addita",
+pub(super) const ALLOWED_TENSOR_INTRINSICS: &[IntrinsicId] = &[
+    IntrinsicId::Added,
     // Bounded bias broadcasting shares pure tensor admission with ordinary addition.
-    "addita_bias",
-    "subtracta",
-    "multiplicata",
-    "divisa",
-    "nega",
-    "summa",
-    "mean",
-    "maxima",
-    "minima",
+    IntrinsicId::AddedBias,
+    IntrinsicId::Subtracted,
+    IntrinsicId::Multiplied,
+    IntrinsicId::Divided,
+    IntrinsicId::Negate,
+    IntrinsicId::Sum,
+    IntrinsicId::Mean,
+    IntrinsicId::Max,
+    IntrinsicId::Min,
     // Arg-reduction names participate in admission independently of whether a later
     // consumer has an implementation. The device-method set excludes them explicitly.
-    "argmaxima",
-    "argminima",
-    "matmul",
-    "transpose",
-    "reshape",
-    "exp",
-    "ln",
-    "relu",
-    "sqrt",
-    "gelu",
-    "silu",
-    "activatio_tanh",
-    "softmax",
-    "layer_norm",
-    "summa_axis",
-    "cross_entropy",
+    IntrinsicId::Argmax,
+    IntrinsicId::Argmin,
+    IntrinsicId::Matmul,
+    IntrinsicId::Transpose,
+    IntrinsicId::Reshape,
+    IntrinsicId::Exp,
+    IntrinsicId::Ln,
+    IntrinsicId::Relu,
+    IntrinsicId::Sqrt,
+    IntrinsicId::Gelu,
+    IntrinsicId::Silu,
+    IntrinsicId::ActivationTanh,
+    IntrinsicId::Softmax,
+    IntrinsicId::LayerNorm,
+    IntrinsicId::SumAxis,
+    IntrinsicId::CrossEntropy,
     // Forward admission does not promise a reverse rule for normalization or gather.
-    "rms_norm",
-    "rope",
-    "gather",
+    IntrinsicId::RmsNorm,
+    IntrinsicId::Rope,
+    IntrinsicId::Gather,
     // Higher-order callbacks need their own AIR checks; name admission alone cannot
     // establish that a combine is an AIR function or an eligible capture-free closure.
-    "reducta",
-    "cumulata",
-    "mappata",
-    "filtrata",
+    IntrinsicId::Reduce,
+    IntrinsicId::Cumulate,
+    IntrinsicId::Map,
+    IntrinsicId::Filter,
 ];
 
-/// Borrow the complete static AIR tensor-method name set without copying or allocation.
+/// Borrow the complete AIR tensor-method name set after its one-time lazy projection.
 ///
 /// Used by device-subset derivation and intrinsic-coverage tests to keep their candidate
 /// vocabulary synchronized with AIR admission. Entries use exact canonical spellings;
@@ -69,17 +73,24 @@ const ALLOWED_TENSOR_INTRINSICS: &[&str] = &[
 /// through this API; adding a row changes admission for both AIR consumers. The rows are a
 /// candidate vocabulary, not an assertion that every row has a corresponding registry entry.
 /// This is the fixed shared table, not an optional override or a per-target filtered view.
-/// No arena/interner companion state is needed to inspect these string literals.
+/// No arena/interner companion state is needed to inspect these canonical keys.
 #[doc(hidden)]
 #[must_use]
 pub fn allowed_tensor_intrinsics() -> &'static [&'static str] {
-    ALLOWED_TENSOR_INTRINSICS
+    static NAMES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+        ALLOWED_TENSOR_INTRINSICS
+            .iter()
+            .map(|id| id.canonical_key())
+            .collect()
+    });
+    &NAMES
 }
 
 /// Test exact, case-sensitive canonical spelling; unknown names fail closed without diagnostics.
 /// Receiver identity and argument validity must be checked by the caller's semantic phase.
 /// Empty strings and aliases receive no special handling. This is a linear scan of the same
-/// immutable slice returned by `allowed_tensor_intrinsics`, with no cache or initialization.
+/// typed slice used by `allowed_tensor_intrinsics`, without allocating or initializing a cache.
 pub(super) fn is_allowed_tensor_intrinsic(method: &str) -> bool {
-    ALLOWED_TENSOR_INTRINSICS.contains(&method)
+    IntrinsicId::from_canonical_key(method)
+        .is_some_and(|id| ALLOWED_TENSOR_INTRINSICS.contains(&id))
 }

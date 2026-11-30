@@ -38,6 +38,7 @@ use super::flow_range::{BoundKey, IntRange};
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
 use super::*;
+use radix_intrinsics::IntrinsicId;
 
 const ISSUE_INCOMPATIBLE_TENSOR_INDEX: &str = "incompatible_tensor_index";
 const ISSUE_UNPROVEN_KERNEL_INDEX: &str = "unproven_kernel_index";
@@ -53,12 +54,8 @@ const ISSUE_BRACKET_RANGE_STATIC_BOUNDS_REQUIRED: &str = "bracket_range_static_b
 pub(super) const ISSUE_KERNEL_SLICE_UNPROVEN: &str = "kernel_slice_unproven";
 
 // Shape rules dispatch on canonical intrinsic names, not localized source spellings.
-const TENSOR_FORMA: &str = "reshape";
-const TENSOR_GATHER: &str = "gather";
-const TENSOR_SECTIO: &str = "sectio";
-const TENSOR_EXPANDE: &str = "expande";
 /// Canonical intrinsic name used after source transpose-glyph admission.
-pub(super) const TENSOR_TRANSPONE: &str = "transpose";
+pub(super) const TENSOR_TRANSPONE: &str = IntrinsicId::Transpose.canonical_key();
 /// Lowering-only method marker that preserves the glyph's stricter rank checks.
 pub(super) const GLYPH_TRANSPOSE_METHOD: &str = "__faber_glyph_transpose";
 /// Glyph rejection for a receiver outside the tensor and matrix families.
@@ -69,11 +66,6 @@ pub(super) const ISSUE_GLYPH_TRANSPOSE_RANK1: &str =
     "glyph_transpose_rank1_no_row_column_distinction";
 /// Glyph rejection when the receiver's rank cannot be read from its shape form.
 pub(super) const ISSUE_GLYPH_TRANSPOSE_RANK_REQUIRED: &str = "glyph_transpose_static_rank_required";
-const TENSOR_ADDITA: &str = "addita";
-const TENSOR_SUBTRAHE: &str = "subtracta";
-const TENSOR_MULTIPLICA: &str = "multiplicata";
-const TENSOR_DIVISIO: &str = "divisa";
-const TENSOR_MATMUL: &str = "matmul";
 const ISSUE_MATMUL_RECEIVER_SHAPE_MUST_BE_TUPLE: &str = "matmul_receiver_shape_must_be_tuple";
 const ISSUE_MATMUL_ARGUMENT_SHAPE_MUST_BE_TUPLE: &str = "matmul_argument_shape_must_be_tuple";
 const ISSUE_MATMUL_RECEIVER_RANK_MUST_BE_TWO: &str = "matmul_receiver_rank_must_be_two";
@@ -82,14 +74,19 @@ const ISSUE_MATMUL_ARGUMENT_RANK_MUST_BE_TWO: &str = "matmul_argument_rank_must_
 /// Broadcast elementwise tensor methods whose result shape merges receiver and argument.
 fn is_tensor_broadcast_elementwise(method_name: &str) -> bool {
     matches!(
-        method_name,
-        TENSOR_ADDITA | TENSOR_SUBTRAHE | TENSOR_MULTIPLICA | TENSOR_DIVISIO
+        IntrinsicId::from_canonical_key(method_name),
+        Some(
+            IntrinsicId::Added
+                | IntrinsicId::Subtracted
+                | IntrinsicId::Multiplied
+                | IntrinsicId::Divided
+        )
     )
 }
 
 /// Whether a tensor intrinsic is rank-2 matrix multiply.
 fn is_tensor_matmul(method_name: &str) -> bool {
-    method_name == TENSOR_MATMUL
+    IntrinsicId::from_canonical_key(method_name) == Some(IntrinsicId::Matmul)
 }
 
 /// Record initializer evidence under a local definition from the current analysis.
@@ -205,8 +202,13 @@ pub(super) fn glyph_transpose_rank_issue(
 /// fresh return shape through its own catalog return kind.
 pub(super) fn tensor_intrinsic_changes_shape(method_name: &str) -> bool {
     matches!(
-        method_name,
-        TENSOR_FORMA | TENSOR_SECTIO | TENSOR_EXPANDE | TENSOR_TRANSPONE
+        IntrinsicId::from_canonical_key(method_name),
+        Some(
+            IntrinsicId::Reshape
+                | IntrinsicId::Slice
+                | IntrinsicId::Expanded
+                | IntrinsicId::Transpose
+        )
     ) || is_tensor_broadcast_elementwise(method_name)
         || is_tensor_matmul(method_name)
 }
@@ -238,14 +240,14 @@ pub(super) fn apply_tensor_intrinsic_shape_constraints(
         return;
     };
 
-    match method_name {
-        TENSOR_FORMA if !args.is_empty() => {
+    match IntrinsicId::from_canonical_key(method_name) {
+        Some(IntrinsicId::Reshape) if !args.is_empty() => {
             constrain_reshape_result_shape(checker, receiver_ty, result_shape, &args[0].expr, span);
         }
-        TENSOR_SECTIO if args.len() >= 2 => {
+        Some(IntrinsicId::Slice) if args.len() >= 2 => {
             constrain_sectio_result_shape(checker, receiver_ty, result_shape, args, span);
         }
-        TENSOR_EXPANDE if args.len() == 1 => {
+        Some(IntrinsicId::Expanded) if args.len() == 1 => {
             constrain_expanded_result_shape(
                 checker,
                 receiver,
@@ -255,7 +257,7 @@ pub(super) fn apply_tensor_intrinsic_shape_constraints(
                 span,
             );
         }
-        name if is_tensor_broadcast_elementwise(name) && args.len() == 1 => {
+        _ if is_tensor_broadcast_elementwise(method_name) && args.len() == 1 => {
             // WHY: the argument has been typechecked by this point, so its tensor
             // shape is available. Broadcast-unify receiver and argument shapes,
             // then pin the result shape hole to the merged shape.
@@ -270,7 +272,7 @@ pub(super) fn apply_tensor_intrinsic_shape_constraints(
                 span,
             );
         }
-        name if is_tensor_matmul(name) && args.len() == 1 => {
+        _ if is_tensor_matmul(method_name) && args.len() == 1 => {
             // Contraction is not elementwise broadcast: inner dimensions must
             // agree exactly. The helper also handles admitted leading batch axes.
             let Some(arg_tensor_ty) = args[0].expr.ty else {
@@ -278,14 +280,14 @@ pub(super) fn apply_tensor_intrinsic_shape_constraints(
             };
             constrain_matmul_result_shape(checker, receiver_ty, arg_tensor_ty, result_shape, span);
         }
-        TENSOR_TRANSPONE => {
+        Some(IntrinsicId::Transpose) => {
             // Transpose swaps the trailing pair without changing batch axes.
             let Some(receiver_shape) = tensor_shape_id(checker, receiver_ty) else {
                 return;
             };
             constrain_transpose_result_shape(checker, receiver_shape, result_shape, span);
         }
-        TENSOR_GATHER if args.len() == 1 => {
+        Some(IntrinsicId::Gather) if args.len() == 1 => {
             // WHY: row gather `table[V, D]` + `ids[n]` → `[n, D]`. The row
             // count is the ids tensor's own extent, so the extent travels with
             // the value instead of being recovered from a literal.

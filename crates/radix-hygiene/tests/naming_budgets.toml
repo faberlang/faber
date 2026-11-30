@@ -19,8 +19,8 @@ en_explain_strings = 0
 # Zone crates (`crates/*` excluding `radix-lexer`) outside allowlisted
 # boundary/spec files (`locale.rs`, `registry.rs`, `types.rs`, `catalog*.rs`,
 # `faults.rs`).
-zone_latin_string_literals = 2069
-zone_latin_string_literals_public = 892
+zone_latin_string_literals = 1899
+zone_latin_string_literals_public = 722
 # Seam 2: production `pub enum` definitions across English Zone crates
 # (`crates/*` excluding `radix-lexer`) whose variants mix Latin and English
 # construct spellings.

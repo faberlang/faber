@@ -740,7 +740,9 @@ impl BodyFacts<'_> {
             // cell. The receiver's extents carry its launch requirements.
             HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
                 args.is_empty()
-                    && self.env.interner.resolve(*method) == "shape"
+                    && radix_intrinsics::IntrinsicId::from_canonical_key(
+                        self.env.interner.resolve(*method),
+                    ) == Some(radix_intrinsics::IntrinsicId::Shape)
                     && receiver
                         .ty
                         .is_some_and(|ty| is_tensor_type(ty, self.env.types))

@@ -14,7 +14,7 @@
 //! kernel facts must describe the same typed HIR.
 
 use super::device_region::{
-    SHAPE_METHODS, is_kernel_callee, is_tensor, kernel_callee_name, namespace_kernel_name,
+    is_kernel_callee, is_shape_method, is_tensor, kernel_callee_name, namespace_kernel_name,
 };
 use super::kernel_legality::{Env, Sink};
 use crate::WarningKind;
@@ -269,7 +269,7 @@ impl HirVisitor for BatchScanner<'_, '_> {
                 if let Some(kernel) = namespace_kernel_name(self.env, receiver, *member) {
                     self.scan_kernel_call(&kernel, args);
                 } else {
-                    if SHAPE_METHODS.contains(&self.env.interner.resolve(*member)) {
+                    if is_shape_method(self.env.interner.resolve(*member)) {
                         self.scan_shape_query(receiver);
                     } else {
                         self.visit_expr(receiver);

@@ -497,7 +497,10 @@ impl BorrowChecker<'_> {
             .ty
             .zip(self.interner.strings().get(method.0 as usize))
             .and_then(|(ty, name)| lookup_method_for_type_id(ty, self.types, name, arity))
-            .is_some_and(|entry| entry.faber_name == "apud")
+            .is_some_and(|entry| {
+                radix_intrinsics::IntrinsicId::from_canonical_key(entry.faber_name)
+                    == Some(radix_intrinsics::IntrinsicId::At)
+            })
     }
 
     /// Conservative call-result aliases inferred from parameter/result types.

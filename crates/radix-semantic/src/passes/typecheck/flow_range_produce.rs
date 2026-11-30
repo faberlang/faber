@@ -696,20 +696,24 @@ impl TypeChecker<'_> {
             return IntRange::default();
         }
         let (a, b) = (self.range_of_expr(receiver), self.range_of_expr(&arg.expr));
-        match entry.faber_name {
+        match radix_intrinsics::IntrinsicId::from_canonical_key(entry.faber_name) {
             // `max(a, b)`: a lower bound from either operand; an upper one only
             // when both are bounded. When one operand provably dominates, the
             // result is that operand.
-            "maximus" => match (lo_const(&a), hi_const(&b), lo_const(&b), hi_const(&a)) {
-                (Some(a_lo), Some(b_hi), _, _) if a_lo >= b_hi => a,
-                (_, _, Some(b_lo), Some(a_hi)) if b_lo >= a_hi => b,
-                _ => a.max_of(&b),
-            },
-            "minimus" => match (hi_const(&a), lo_const(&b), hi_const(&b), lo_const(&a)) {
-                (Some(a_hi), Some(b_lo), _, _) if a_hi <= b_lo => a,
-                (_, _, Some(b_hi), Some(a_lo)) if b_hi <= a_lo => b,
-                _ => a.min_of(&b),
-            },
+            Some(radix_intrinsics::IntrinsicId::Maximum) => {
+                match (lo_const(&a), hi_const(&b), lo_const(&b), hi_const(&a)) {
+                    (Some(a_lo), Some(b_hi), _, _) if a_lo >= b_hi => a,
+                    (_, _, Some(b_lo), Some(a_hi)) if b_lo >= a_hi => b,
+                    _ => a.max_of(&b),
+                }
+            }
+            Some(radix_intrinsics::IntrinsicId::Minimum) => {
+                match (hi_const(&a), lo_const(&b), hi_const(&b), lo_const(&a)) {
+                    (Some(a_hi), Some(b_lo), _, _) if a_hi <= b_lo => a,
+                    (_, _, Some(b_hi), Some(a_lo)) if b_hi <= a_lo => b,
+                    _ => a.min_of(&b),
+                }
+            }
             _ => IntRange::default(),
         }
     }

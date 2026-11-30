@@ -394,7 +394,17 @@ impl HirVisitor for ShapeScan<'_> {
 
 /// Tensor method spellings exempt from being immediate device-content read sources.
 /// The probe still walks their child expressions; this list is not a blanket taint-clearing rule.
-pub(super) const SHAPE_METHODS: [&str; 4] = ["length", "longitudo", "rank", "shape"];
+pub(super) fn is_shape_method(name: &str) -> bool {
+    name == "length"
+        || matches!(
+            radix_intrinsics::IntrinsicId::from_canonical_key(name),
+            Some(
+                radix_intrinsics::IntrinsicId::Length
+                    | radix_intrinsics::IntrinsicId::Rank
+                    | radix_intrinsics::IntrinsicId::Shape
+            )
+        )
+}
 
 /// Whether `callee` names a kernel (local, or imported through a namespace).
 /// A host function is already refused by name; its result is not device data.
@@ -471,7 +481,7 @@ impl HirVisitor for TaintProbe<'_, '_> {
             }
             HirExpressionKind::MethodCall(receiver, method, ..)
                 if receiver.ty.is_some_and(|ty| is_tensor(ty, self.env.types))
-                    && !SHAPE_METHODS.contains(&self.env.interner.resolve(*method)) =>
+                    && !is_shape_method(self.env.interner.resolve(*method)) =>
             {
                 self.found = true;
             }

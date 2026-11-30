@@ -1179,3 +1179,17 @@ fn staged_indexed_gather_does_not_change_method_lookup() {
     assert_eq!(existing.params, &[IntrinsicParamKind::TensorIndexIds]);
     assert_eq!(existing.axis_arg, None);
 }
+
+#[test]
+fn canonical_method_ids_cover_catalog_and_round_trip() {
+    for key in INTRINSICS
+        .iter()
+        .map(|row| row.faber_name)
+        .chain(super::SERMO_VIEW_METHODS.iter().map(|row| row.faber_name))
+    {
+        let id = super::IntrinsicId::from_canonical_key(key)
+            .unwrap_or_else(|| panic!("missing intrinsic identity for {key}"));
+        assert_eq!(id.canonical_key(), key);
+    }
+    assert_eq!(super::IntrinsicId::from_canonical_key("not_a_method"), None);
+}

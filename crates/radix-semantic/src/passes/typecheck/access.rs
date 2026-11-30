@@ -752,7 +752,9 @@ impl TypeChecker<'_> {
             return;
         }
         let member = self.member_display_name(name);
-        let is_length = matches!(member.as_str(), "length" | "longitudo");
+        let is_length = member == "length"
+            || radix_intrinsics::IntrinsicId::from_canonical_key(&member)
+                == Some(radix_intrinsics::IntrinsicId::Length);
         let sequence_receiver = matches!(
             receiver,
             Type::Primitive(Primitive::Textus | Primitive::Ascii)

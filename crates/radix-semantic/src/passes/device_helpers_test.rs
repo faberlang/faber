@@ -20,7 +20,10 @@ fn device_methods_are_a_derived_subset_of_tensor_intrinsics() {
     );
 
     let delta: BTreeSet<&str> = tensor.difference(&device).copied().collect();
-    let excluded: BTreeSet<&str> = DEVICE_EXCLUDED.iter().copied().collect();
+    let excluded: BTreeSet<&str> = DEVICE_EXCLUDED
+        .iter()
+        .map(|id| id.canonical_key())
+        .collect();
     assert_eq!(
         delta.len(),
         8,

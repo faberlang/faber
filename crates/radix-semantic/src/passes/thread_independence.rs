@@ -443,15 +443,20 @@ impl Aliases {
             // `radix-mir-lower/src/lower/runtime.rs` lowers that shape to TensorCreate; the
             // direct shape predicate is needed because there is no ordinary receiver row.
             HirExpressionKind::MethodCall(receiver, name, _, args, _)
-                if matches!(interner.resolve(*name), "crea" | "strue")
-                    && (is_access_intrinsic(
-                        receiver,
-                        *name,
-                        args.len(),
-                        types,
-                        interner,
-                        &self.numeric_params,
-                    ) || is_construct_call(receiver, *name, args.len(), interner)) =>
+                if matches!(
+                    radix_intrinsics::IntrinsicId::from_canonical_key(interner.resolve(*name)),
+                    Some(
+                        radix_intrinsics::IntrinsicId::Create
+                            | radix_intrinsics::IntrinsicId::Build
+                    )
+                ) && (is_access_intrinsic(
+                    receiver,
+                    *name,
+                    args.len(),
+                    types,
+                    interner,
+                    &self.numeric_params,
+                ) || is_construct_call(receiver, *name, args.len(), interner)) =>
             {
                 Facts::fresh(root)
             }
@@ -584,15 +589,29 @@ impl Aliases {
                 ) {
                     return Facts::unknown();
                 }
-                let transform = match interner.resolve(*name) {
+                let method = interner.resolve(*name);
+                let id = if method == "__faber_glyph_transpose" {
+                    Some(radix_intrinsics::IntrinsicId::Transpose)
+                } else {
+                    radix_intrinsics::IntrinsicId::from_canonical_key(method)
+                };
+                let transform = match id {
                     // A shifted, reshaped or edge-policy view reads another
                     // coordinate of its parent, so its map is unknown: it
                     // certifies a read of storage the body never writes, and
                     // nothing else.
-                    "disloco" | "reshape" | "expande" => Transform::Unknown,
-                    "limes" if builtin_edge_policy(type_args, types) => Transform::Unknown,
-                    "transpose" | "__faber_glyph_transpose" => Transform::Transpose,
-                    "sectio" if args.len() >= 2 => {
+                    Some(
+                        radix_intrinsics::IntrinsicId::Shift
+                        | radix_intrinsics::IntrinsicId::Reshape
+                        | radix_intrinsics::IntrinsicId::Expanded,
+                    ) => Transform::Unknown,
+                    Some(radix_intrinsics::IntrinsicId::Edge)
+                        if builtin_edge_policy(type_args, types) =>
+                    {
+                        Transform::Unknown
+                    }
+                    Some(radix_intrinsics::IntrinsicId::Transpose) => Transform::Transpose,
+                    Some(radix_intrinsics::IntrinsicId::Slice) if args.len() >= 2 => {
                         let start = super::const_int_value(&args[0].expr);
                         let step = args
                             .get(2)
@@ -804,7 +823,8 @@ pub(super) fn is_construct_call(
     interner: &Interner,
 ) -> bool {
     matches!(receiver.kind, HirExpressionKind::Vacua)
-        && interner.resolve(name) == "crea"
+        && radix_intrinsics::IntrinsicId::from_canonical_key(interner.resolve(name))
+            == Some(radix_intrinsics::IntrinsicId::Create)
         && argc == 2
 }
 
@@ -1947,20 +1967,28 @@ impl BodyProof<'_> {
         type_args: &[TypeId],
         args: &[HirCallArg],
     ) {
-        match self.interner.resolve(name) {
-            "accipe" if args.len() == 1 => {
+        let method = self.interner.resolve(name);
+        let id = if method == "__faber_glyph_transpose" {
+            Some(radix_intrinsics::IntrinsicId::Transpose)
+        } else {
+            radix_intrinsics::IntrinsicId::from_canonical_key(method)
+        };
+        match id {
+            Some(radix_intrinsics::IntrinsicId::Get) if args.len() == 1 => {
                 self.access(receiver, Some(&args[0].expr), false, expr.span);
             }
-            "ponde" if args.len() == 2 => {
+            Some(radix_intrinsics::IntrinsicId::Set) if args.len() == 2 => {
                 self.access(receiver, Some(&args[0].expr), true, expr.span);
             }
-            "transpose"
-            | "__faber_glyph_transpose"
-            | "sectio"
-            | "reshape"
-            | "expande"
-            | "disloco" => {}
-            "limes" if builtin_edge_policy(type_args, self.types) => {}
+            Some(
+                radix_intrinsics::IntrinsicId::Transpose
+                | radix_intrinsics::IntrinsicId::Slice
+                | radix_intrinsics::IntrinsicId::Reshape
+                | radix_intrinsics::IntrinsicId::Expanded
+                | radix_intrinsics::IntrinsicId::Shift,
+            ) => {}
+            Some(radix_intrinsics::IntrinsicId::Edge)
+                if builtin_edge_policy(type_args, self.types) => {}
             _ if is_pure_value_method(
                 receiver,
                 name,

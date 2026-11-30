@@ -2673,7 +2673,9 @@ impl MaskCollector<'_> {
                 if is_fill_method(name) {
                     self.in_region_mask = true;
                 }
-                if name == "multiplicata" {
+                if radix_intrinsics::IntrinsicId::from_canonical_key(name)
+                    == Some(radix_intrinsics::IntrinsicId::Multiplied)
+                {
                     if let Some(arg) = args.first() {
                         if self.is_fill_built(recv)
                             || self.is_fill_built(&arg.expr)
@@ -2685,7 +2687,9 @@ impl MaskCollector<'_> {
                     } else if self.is_fill_built(recv) || is_comparison(recv) {
                         self.in_region_mask = true;
                     }
-                } else if name == "divisa" {
+                } else if radix_intrinsics::IntrinsicId::from_canonical_key(name)
+                    == Some(radix_intrinsics::IntrinsicId::Divided)
+                {
                     self.note_data(recv);
                     let denom_ok = args
                         .first()
@@ -2813,7 +2817,8 @@ fn is_masked_exit(
             .get(def)
             .is_some_and(|init| is_masked_exit(init, mask_defs, local_inits, interner)),
         HirExpressionKind::MethodCall(recv, method, _, args, _)
-            if interner.resolve(*method) == "multiplicata" =>
+            if radix_intrinsics::IntrinsicId::from_canonical_key(interner.resolve(*method))
+                == Some(radix_intrinsics::IntrinsicId::Multiplied) =>
         {
             is_mask_ref(recv, mask_defs, local_inits)
                 || args
@@ -2859,14 +2864,24 @@ fn path_def(expr: &HirExpression) -> Option<DefId> {
 
 /// Spellings treated as mask construction by this structural scan, not a general intrinsic query.
 fn is_fill_method(name: &str) -> bool {
-    matches!(name, "reple" | "fill")
+    name == "fill"
+        || radix_intrinsics::IntrinsicId::from_canonical_key(name)
+            == Some(radix_intrinsics::IntrinsicId::Fill)
 }
 
 /// Reduction receiver forms on which mask analysis requires an immediately masked operand.
 ///
 /// This selected set is narrower than the tensor intrinsic allowlist.
 fn is_reduction_method(name: &str) -> bool {
-    matches!(name, "mean" | "summa" | "cross_entropy" | "summa_axis")
+    matches!(
+        radix_intrinsics::IntrinsicId::from_canonical_key(name),
+        Some(
+            radix_intrinsics::IntrinsicId::Mean
+                | radix_intrinsics::IntrinsicId::Sum
+                | radix_intrinsics::IntrinsicId::CrossEntropy
+                | radix_intrinsics::IntrinsicId::SumAxis
+        )
+    )
 }
 
 /// Comparisons recognized by both mask-construction and runtime-guard heuristics.

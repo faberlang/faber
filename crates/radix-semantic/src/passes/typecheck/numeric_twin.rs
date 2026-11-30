@@ -26,7 +26,7 @@ use radix_hir::{
     HirStatementKind, HirUnOp,
     visit::{HirVisitor, walk_expr},
 };
-use radix_intrinsics::{IntrinsicReceiver, lookup_method_for_type};
+use radix_intrinsics::{IntrinsicId, IntrinsicReceiver, lookup_method_for_type};
 use radix_types::Type;
 
 use super::TypeChecker;
@@ -94,39 +94,41 @@ enum Twin {
 
 /// Value-producing binary spellings, including comparisons that have no in-place twin.
 /// The same rows drive recognition and reverse-name lookup to keep the two directions aligned.
-const BINARY_TWINS: [(&str, HirBinOp); 10] = [
-    ("addita", HirBinOp::Add),
-    ("subtracta", HirBinOp::Sub),
-    ("multiplicata", HirBinOp::Mul),
-    ("coniuncta", HirBinOp::BitAnd),
-    ("disiuncta", HirBinOp::BitOr),
-    ("alternata", HirBinOp::BitXor),
-    ("minor", HirBinOp::Lt),
-    ("maior", HirBinOp::Gt),
-    ("minime", HirBinOp::LtEq),
-    ("maxime", HirBinOp::GtEq),
+const BINARY_TWINS: [(IntrinsicId, HirBinOp); 10] = [
+    (IntrinsicId::Added, HirBinOp::Add),
+    (IntrinsicId::Subtracted, HirBinOp::Sub),
+    (IntrinsicId::Multiplied, HirBinOp::Mul),
+    (IntrinsicId::BitAnd, HirBinOp::BitAnd),
+    (IntrinsicId::BitOr, HirBinOp::BitOr),
+    (IntrinsicId::Flipped, HirBinOp::BitXor),
+    (IntrinsicId::Less, HirBinOp::Lt),
+    (IntrinsicId::Greater, HirBinOp::Gt),
+    (IntrinsicId::AtMost, HirBinOp::LtEq),
+    (IntrinsicId::AtLeast, HirBinOp::GtEq),
 ];
 
 /// Canonical value-producing negation/complement spellings and their operator equivalents.
-const UNARY_TWINS: [(&str, HirUnOp); 2] = [
-    ("negativa", HirUnOp::Neg),
-    ("complementata", HirUnOp::BitNot),
+const UNARY_TWINS: [(IntrinsicId, HirUnOp); 2] = [
+    (IntrinsicId::Negated, HirUnOp::Neg),
+    (IntrinsicId::Complemented, HirUnOp::BitNot),
 ];
 
 /// Canonical one-argument mutators, represented as read/operate/store sequences.
 /// Modular-word subtraction overrides this default interpretation in `numeric_twin_of`.
-const IN_PLACE_BINARY_TWINS: [(&str, HirBinOp); 6] = [
-    ("adde", HirBinOp::Add),
-    ("subtrahe", HirBinOp::Sub),
-    ("multiplica", HirBinOp::Mul),
-    ("coniunge", HirBinOp::BitAnd),
-    ("disiunge", HirBinOp::BitOr),
-    ("alterna", HirBinOp::BitXor),
+const IN_PLACE_BINARY_TWINS: [(IntrinsicId, HirBinOp); 6] = [
+    (IntrinsicId::Add, HirBinOp::Add),
+    (IntrinsicId::Subtract, HirBinOp::Sub),
+    (IntrinsicId::Multiply, HirBinOp::Mul),
+    (IntrinsicId::BitAndAssign, HirBinOp::BitAnd),
+    (IntrinsicId::BitOrAssign, HirBinOp::BitOr),
+    (IntrinsicId::Flip, HirBinOp::BitXor),
 ];
 
 /// Canonical zero-argument mutators, represented as unary read/operate/store sequences.
-const IN_PLACE_UNARY_TWINS: [(&str, HirUnOp); 2] =
-    [("nega", HirUnOp::Neg), ("complementa", HirUnOp::BitNot)];
+const IN_PLACE_UNARY_TWINS: [(IntrinsicId, HirUnOp); 2] = [
+    (IntrinsicId::Negate, HirUnOp::Neg),
+    (IntrinsicId::Complement, HirUnOp::BitNot),
+];
 
 /// Return the canonical value-producing method name corresponding to `x op y`.
 ///
@@ -142,7 +144,7 @@ const IN_PLACE_UNARY_TWINS: [(&str, HirUnOp); 2] =
 pub fn binary_twin_name(op: HirBinOp) -> Option<&'static str> {
     BINARY_TWINS
         .iter()
-        .find_map(|(name, twin_op)| (*twin_op == op).then_some(*name))
+        .find_map(|(name, twin_op)| (*twin_op == op).then_some(name.canonical_key()))
 }
 
 /// Return the canonical value-producing method name corresponding to `op x`.
@@ -154,7 +156,7 @@ pub fn binary_twin_name(op: HirBinOp) -> Option<&'static str> {
 pub fn unary_twin_name(op: HirUnOp) -> Option<&'static str> {
     UNARY_TWINS
         .iter()
-        .find_map(|(name, twin_op)| (*twin_op == op).then_some(*name))
+        .find_map(|(name, twin_op)| (*twin_op == op).then_some(name.canonical_key()))
 }
 
 /// Return the canonical mutating method name corresponding to `x ← x op y`.
@@ -171,7 +173,7 @@ pub fn unary_twin_name(op: HirUnOp) -> Option<&'static str> {
 pub fn in_place_binary_twin_name(op: HirBinOp) -> Option<&'static str> {
     IN_PLACE_BINARY_TWINS
         .iter()
-        .find_map(|(name, twin_op)| (*twin_op == op).then_some(*name))
+        .find_map(|(name, twin_op)| (*twin_op == op).then_some(name.canonical_key()))
 }
 
 /// Return the canonical mutating method name corresponding to `x ← op x`.
@@ -183,13 +185,14 @@ pub fn in_place_binary_twin_name(op: HirBinOp) -> Option<&'static str> {
 pub fn in_place_unary_twin_name(op: HirUnOp) -> Option<&'static str> {
     IN_PLACE_UNARY_TWINS
         .iter()
-        .find_map(|(name, twin_op)| (*twin_op == op).then_some(*name))
+        .find_map(|(name, twin_op)| (*twin_op == op).then_some(name.canonical_key()))
 }
 
 /// Match a canonical spelling and value-argument count, excluding the receiver.
 /// `None` means an unknown spelling or wrong arity; the ordinary call checker owns diagnostics.
 /// Binary forms require one argument and unary forms none, which makes later extraction safe.
 fn twin_of(canonical: &str, arity: usize) -> Option<Twin> {
+    let canonical = IntrinsicId::from_canonical_key(canonical)?;
     let binary = |op| (arity == 1).then_some(op);
     let unary = |op| (arity == 0).then_some(op);
     if let Some((_, op)) = BINARY_TWINS.iter().find(|(name, _)| *name == canonical) {
@@ -488,7 +491,7 @@ impl TypeChecker<'_> {
         let modular = matches!(receiver_type, Type::ModularWord(_));
         // On a modular word `subtrahe` is the value-returning wrapping
         // twin of `subtracta`, not the in-place mutation.
-        if modular && canonical == "subtrahe" {
+        if modular && IntrinsicId::from_canonical_key(&canonical) == Some(IntrinsicId::Subtract) {
             twin = Twin::Binary(HirBinOp::Sub);
         }
         // Use the registry's served receiver family, not a numeric-looking spelling: lists and

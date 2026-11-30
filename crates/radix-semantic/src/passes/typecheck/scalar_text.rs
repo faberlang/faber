@@ -169,9 +169,10 @@ impl TypeChecker<'_> {
                 .lookup_binding(*def_id)
                 .is_some_and(|info| info.scalar_text),
             HirExpressionKind::MethodCall(_, name, _, args, _) if args.len() == 2 => {
-                self.interner
-                    .is_some_and(|interner| interner.resolve(*name) == "sectio")
-                    && Self::is_unit_sectio_span(&args[0].expr, &args[1].expr)
+                self.interner.is_some_and(|interner| {
+                    radix_intrinsics::IntrinsicId::from_canonical_key(interner.resolve(*name))
+                        == Some(radix_intrinsics::IntrinsicId::Slice)
+                }) && Self::is_unit_sectio_span(&args[0].expr, &args[1].expr)
             }
             _ => false,
         }

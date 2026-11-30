@@ -316,11 +316,13 @@ impl TypeChecker<'_> {
     /// was interned; it sends construction through the common refusal path.
     fn crea_symbol(&self) -> Option<radix_lexer::Symbol> {
         let interner = self.interner?;
-        let surface = self
-            .config
-            .locale_pack
-            .map_or("crea", |pack| pack.intrinsic_surface("crea"));
-        interner.lookup(surface).or_else(|| interner.lookup("crea"))
+        let surface = self.config.locale_pack.map_or(
+            radix_intrinsics::IntrinsicId::Create.canonical_key(),
+            |pack| pack.intrinsic_surface(radix_intrinsics::IntrinsicId::Create.canonical_key()),
+        );
+        interner
+            .lookup(surface)
+            .or_else(|| interner.lookup(radix_intrinsics::IntrinsicId::Create.canonical_key()))
     }
 
     /// Allocate an untyped root with the supplied kind and source span.
