@@ -2961,12 +2961,12 @@ incipit {
 
 #[test]
 fn lowers_power_to_exponentiation_identity() {
-    // `potentia` is a CodegenOnly numeric registry row (no `MirCollectionOp`
+    // `power` is a CodegenOnly numeric registry row (no `MirCollectionOp`
     // surface). Float receivers lower to IEEE 754 `pow` (operator ruling
     // 2026-09-24) composed from existing MIR ops — special-case branches, an
     // exact squaring path, and `(y · ln(x)).exp()` — no new MIR op. Regression for the PKG001
     // "method call before runtime/provider MIR lowering" the gradus nn.fab
-    // `_exponens` (`(2.718281828459045 ∷ f32).potentia(x)`) tripped on the
+    // `_exponens` (`(2.718281828459045 ∷ f32).power(x)`) tripped on the
     // PML4 FMIR lane (fails on revert of the `lower_potentia` arm).
     let source = r"
 functio _exponens(f32 x) → f32 ⇥ textus {
