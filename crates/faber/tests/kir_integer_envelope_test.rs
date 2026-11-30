@@ -32,6 +32,23 @@ fn run_cpu(path: &Path) -> Output {
         .expect("run faber on cpu")
 }
 
+#[test]
+fn nested_genus_cpu_oracle() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/device/c4-nested-genus");
+    let output = run_cpu(&path);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "nested genus CPU execution failed: {:?}\nstdout={stdout:?}\nstderr={stderr:?}",
+        output.status.code()
+    );
+    assert_eq!(
+        stdout, "0.5\n1.25\n-2.5\n3.5\n-4.25\n8.25\n",
+        "stderr={stderr:?}"
+    );
+}
+
 #[cfg(target_os = "macos")]
 fn run_metal(path: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_faber"))
