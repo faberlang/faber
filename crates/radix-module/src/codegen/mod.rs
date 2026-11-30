@@ -923,7 +923,9 @@ fn register_cross_file_defids(
 /// Register calls whose path receiver shadows an import binding while its member still names an
 /// exported function of that namespace. A genuine intrinsic method, or a method the receiver's
 /// nominal type declares (locally or in an imported file interface), wins over the namespace
-/// spelling, matching the analyzer's receiver-type guard.
+/// spelling, matching the analyzer's receiver-type guard. The walk also publishes the module's
+/// declared parameter and local binding types, the guard's fallback for a receiver expression
+/// without its own type.
 #[cfg(feature = "hir-ts")]
 fn register_shadowed_namespace_calls(
     r#gen: &mut ts::TsCodegen<'_>,
@@ -932,7 +934,7 @@ fn register_shadowed_namespace_calls(
     types: &crate::semantic::TypeTable,
     interner: &crate::lexer::Interner,
 ) {
-    use crate::hir::visit::{HirVisitor, walk_expr, walk_program};
+    use crate::hir::visit::{HirVisitor, walk_expr, walk_local, walk_program};
     use crate::hir::{HirExpressionKind, HirItemKind};
     use std::collections::{HashMap, HashSet};
 
@@ -979,9 +981,29 @@ fn register_shadowed_namespace_calls(
         binding_names: &'a HashMap<crate::hir::DefId, crate::lexer::Symbol>,
         names: &'a radix_codegen_shared::names::NameCatalog<'a>,
         local_methods: &'a HashSet<(crate::hir::DefId, crate::lexer::Symbol)>,
+        declared_types: HashMap<crate::hir::DefId, crate::semantic::TypeId>,
         calls: &'a mut Vec<(crate::hir::DefId, crate::lexer::Symbol, crate::hir::DefId)>,
     }
     impl HirVisitor for Calls<'_> {
+        fn visit_param(&mut self, param: &crate::hir::HirParam) {
+            self.declared_types.insert(param.def_id, param.ty);
+            if let Some(default) = &param.default {
+                self.visit_expr(default);
+            }
+        }
+
+        fn visit_local(&mut self, local: &crate::hir::HirLocal) {
+            // The analyzer reads the binding's checked type; an unannotated local
+            // carries it on its initializer instead.
+            if let Some(ty) = local
+                .ty
+                .or_else(|| local.init.as_ref().and_then(|init| init.ty))
+            {
+                self.declared_types.insert(local.def_id, ty);
+            }
+            walk_local(self, local);
+        }
+
         fn visit_expr(&mut self, expr: &crate::hir::HirExpression) {
             if let HirExpressionKind::MethodCall(receiver, method, _, args, _) = &expr.kind
                 && let HirExpressionKind::Path(def) = &receiver.kind
@@ -1017,7 +1039,12 @@ fn register_shadowed_namespace_calls(
             method: crate::lexer::Symbol,
             arg_count: usize,
         ) -> bool {
-            let Some(ty) = receiver.ty else {
+            // Mirror the analyzer's receiver guard, which falls back to the
+            // binding's declared type when the expression carries none.
+            let Some(ty) = receiver.ty.or_else(|| match &receiver.kind {
+                HirExpressionKind::Path(def) => self.declared_types.get(def).copied(),
+                _ => None,
+            }) else {
                 return false;
             };
             let method_name = self.interner.resolve(method);
@@ -1054,9 +1081,15 @@ fn register_shadowed_namespace_calls(
         binding_names: &binding_names,
         names: &names,
         local_methods: &local_methods,
+        declared_types: HashMap::new(),
         calls: &mut calls,
     };
     walk_program(&mut collector, hir);
+    // The walk's declared types are the binding half of the analyzer's
+    // receiver guard: publish them so an untyped receiver expression lowers
+    // its member through the binding's declared type, as the checker resolves
+    // it.
+    r#gen.register_binding_declared_types(collector.declared_types);
     for (binding, method, import_def) in calls {
         r#gen.register_shadowed_namespace_call(binding, method, import_def);
     }
