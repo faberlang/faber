@@ -1053,7 +1053,11 @@ fn raw_trap_ranges(source: &str, language: Language, depth: usize) -> Vec<(usize
         let mut matched = false;
         for callee in PAREN_TRAP_CALLEES {
             if rest.starts_with(callee) {
-                let open = offset + callee.len() - 1;
+                let open = if callee.starts_with('(') {
+                    offset
+                } else {
+                    offset + callee.len() - 1
+                };
                 let end = balanced_end(&chars, open, language).unwrap_or(source.len());
                 ranges.push((offset, end));
                 index = char_index_at(&chars, end);
@@ -2358,6 +2362,13 @@ fn planted_homographs_are_enforced_only_inside_trap_calls() {
             "{source}"
         );
     }
+    // The s-expression's closing parenthesis must end trap context; later
+    // English prose is not an argument of the error form.
+    let sexp = "(error \"in\" (detail 1))\n(display \"in\")";
+    assert_eq!(
+        hit_words(gate_hits(sexp, Language::Rust, &core, &functions)),
+        ["in"]
+    );
     // The same prose inside a decoded C trap argument is trap context too.
     let embedded = r#"format!("faber_trap(\"width in excess\");")"#;
     assert_eq!(
