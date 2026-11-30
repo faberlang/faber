@@ -1260,6 +1260,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                             crate::text_slice::slice_text_by_characters(&text, start, end).into(),
                         ))
                     }
+                    Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
+                        span,
+                        "packed complex list slice is not implemented",
+                        "runner_complex_list_slice_unsupported",
+                    )),
                     _ => Err(RunnerError::internal(
                         span,
                         "slice receiver is not textus or array",
@@ -1289,6 +1294,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         };
                         Ok(array_value(borrow[start..end].to_vec()))
                     }
+                    Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
+                        span,
+                        "packed complex list copy/view is not implemented",
+                        "runner_complex_list_copy_view_unsupported",
+                    )),
                     _ => Err(RunnerError::internal(
                         span,
                         "copy/view receiver is not array",

@@ -588,6 +588,58 @@ fn complex_list_collection_operations_refuse_by_name() {
         assert_eq!(error.code, "runner_internal");
         assert_eq!(error.issue, issue);
     }
+    runner
+        .frames
+        .last_mut()
+        .unwrap()
+        .values
+        .insert(MirValueId(2), Value::Int(0));
+    for (op, issue, args) in [
+        (
+            MirCollectionOp::Slice,
+            "runner_complex_list_slice_unsupported",
+            vec![
+                MirOperand::Value(MirValueId(0)),
+                MirOperand::Value(MirValueId(2)),
+                MirOperand::Value(MirValueId(2)),
+            ],
+        ),
+        (
+            MirCollectionOp::Take,
+            "runner_complex_list_copy_view_unsupported",
+            vec![
+                MirOperand::Value(MirValueId(0)),
+                MirOperand::Value(MirValueId(2)),
+            ],
+        ),
+        (
+            MirCollectionOp::TakeLast,
+            "runner_complex_list_copy_view_unsupported",
+            vec![
+                MirOperand::Value(MirValueId(0)),
+                MirOperand::Value(MirValueId(2)),
+            ],
+        ),
+        (
+            MirCollectionOp::DropFirst,
+            "runner_complex_list_copy_view_unsupported",
+            vec![
+                MirOperand::Value(MirValueId(0)),
+                MirOperand::Value(MirValueId(2)),
+            ],
+        ),
+    ] {
+        let call = MirRuntimeCall {
+            intrinsic: MirIntrinsic::Collection(op),
+            args,
+            return_ty: MirType::semantic(list),
+        };
+        let error = runner
+            .eval_runtime_call(&call, Span::default())
+            .unwrap_err();
+        assert_eq!(error.code, "runner_internal");
+        assert_eq!(error.issue, issue);
+    }
     let error = runner
         .convert_to_array(
             runner
