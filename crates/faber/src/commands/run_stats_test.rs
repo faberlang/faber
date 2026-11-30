@@ -302,7 +302,6 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
             chunks: 5,
             h2d_bytes: 2048,
             d2h_bytes: 1024,
-            eligible: 7,
             fallbacks: vec![run_stats::DeviceStreamFallbackMetadata {
                 entry: "k0".to_owned(),
                 reason: "fault_record".to_owned(),
@@ -394,7 +393,8 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     assert_eq!(value["device"]["gpu_timer_available"], true);
     assert_eq!(value["device"]["gpu_sample_launch_capacity"], 1_024);
     assert_eq!(value["device"]["stream"]["launches"], 3);
-    assert_eq!(value["device"]["stream"]["eligible"], 7);
+    // The interim `eligible` counter is gone: stats artifacts no longer carry it.
+    assert!(value["device"]["stream"].get("eligible").is_none());
     assert_eq!(
         value["device"]["stream"]["fallbacks"][0]["reason"],
         "fault_record"

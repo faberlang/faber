@@ -656,8 +656,6 @@ pub struct StreamReceipt {
     pub h2d_bytes: u64,
     /// Bytes downloaded for streaming outputs.
     pub d2h_bytes: u64,
-    /// Calls admitted by the eligibility decision (whether or not routing is enabled yet).
-    pub eligible: u64,
     /// Stable per-entry fallback classifications.
     pub fallbacks: Vec<StreamFallbackReceipt>,
 }

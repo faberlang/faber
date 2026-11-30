@@ -318,7 +318,6 @@ pub(crate) struct DeviceStreamMetadata {
     pub(crate) chunks: u64,
     pub(crate) h2d_bytes: u64,
     pub(crate) d2h_bytes: u64,
-    pub(crate) eligible: u64,
     #[serde(default)]
     pub(crate) fallbacks: Vec<DeviceStreamFallbackMetadata>,
 }
@@ -1395,7 +1394,6 @@ impl DeviceMetadata {
                 chunks: receipt.stream.chunks,
                 h2d_bytes: receipt.stream.h2d_bytes,
                 d2h_bytes: receipt.stream.d2h_bytes,
-                eligible: receipt.stream.eligible,
                 fallbacks: receipt
                     .stream
                     .fallbacks
