@@ -733,6 +733,25 @@ fn is_static_param_float_index(types: &TypeTable, id: radix_types::IndexId) -> b
     }
 }
 
+/// Validate an integer extent and intern its concrete integer type, when known.
+///
+/// A static symbolic index returns `None` until the symbolic integer type is available.
+/// The index must belong to `types`.
+#[allow(dead_code)]
+pub(crate) fn validate_param_int_indices(
+    width: radix_types::IndexId,
+    signed: bool,
+    types: &mut TypeTable,
+) -> Result<Option<TypeId>, &'static str> {
+    let width = radix_types::NumericWidth::parameterized_integer_index(width, signed, types)
+        .map_err(WidthLowerIssue::issue)?;
+    Ok(width.map(|width| types.sized_numeric(Primitive::Int, width)))
+}
+
+#[cfg(test)]
+#[path = "lower_types_test.rs"]
+mod lower_types_test;
+
 /// Validate and lower `float[E, M]` or `float[S, E, M]` into `Type::SizedNumeric` (when
 /// concrete) or `Type::SymbolicFloat` (when symbolic over `size` parameters).
 pub(crate) fn validate_param_float_indices(
