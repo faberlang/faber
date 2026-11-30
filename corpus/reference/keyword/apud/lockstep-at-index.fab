@@ -1,5 +1,6 @@
 +++ toml
 term = "apud"
+explains = ["apud"]
 kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "array_literal", "itera_stmt", "itera_binding", "apud_clause", "expression", "literal", "nota_stmt"]
 category = "loop"

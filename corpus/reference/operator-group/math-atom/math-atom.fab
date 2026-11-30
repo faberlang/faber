@@ -1,11 +1,12 @@
 +++ toml
 term = "π"
+explains = ["π"]
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "incipit_stmt", "literal", "unary_expr", "additive_expr", "multiplicative_expr", "expression", "nota_stmt"]
 category = "arithmetic"
 summary = "The math constant π: an exact real that rounds once into the width that stores it."
 syntax = "π"
-related = ["math-word", "fractus-trig", "∞"]
+related = ["∞"]
 locale = "en"
 
 +++ faber

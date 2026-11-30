@@ -1,8 +1,11 @@
 +++ toml
 locale = "en"
 term = "reducta-glyph-en"
+explains = ["∀", "∃", "∏", "∑"]
 kind = "concept"
 category = "reduction"
+summary = "Reduction glyphs compute sums, products, and all-or-any predicates over a source."
+syntax = "∑ | ∏ | ∀ | ∃ from source at [index] let value ∴ expression"
 grammar = ["reducta_head", "reducta_expr", "reducta_body"]
 canonical = true
 

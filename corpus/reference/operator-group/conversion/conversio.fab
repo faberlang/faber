@@ -1,12 +1,12 @@
 +++ toml
 term = "↦"
-explains = ["⊥", "↦", "∷"]
+explains = ["⊥", "↦", "∷", "↠"]
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "inline_default", "expression", "literal"]
 category = "conversion"
 canonical = true
-summary = "Converts a value with explicit runtime parsing or coercion semantics."
-syntax = "<expression> ↦ <type> [⊥ <recovery>]"
+summary = "Converts a value; `↠` is planned element conversion preserving container shape and is not yet implemented."
+syntax = "<expression> ↦ <type> [⊥ <recovery>] | <expression> ↠ <element-type> [via <policy>] [⊥ <recovery>]"
 aliases = ["convert", "conversio"]
 related = ["∷", "⊥"]
 locale = "en"
@@ -17,6 +17,7 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
+#   • Shaped conversion — `value ↠ ElemType` converts elements while preserving container family and shape, with optional `via` and `⊥` tails. Fixed-rank numeric tensors, vectors and matrices are planned; parsing and execution are not implemented.
 #   • Core conversion — the `↦` operator converts between types with explicit parsing (textus→numerus) and coercion (numerus→textus).
 #   • Default with `⊥` — the `⊥` operator supplies a default value when conversion fails at runtime (`⇥` only names error types).
 #   • Chaining — `↦` composes left-to-right for roundtrip conversions.

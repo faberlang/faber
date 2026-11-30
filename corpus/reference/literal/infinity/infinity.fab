@@ -1,12 +1,13 @@
 +++ toml
 term = "infinity"
+explains = ["∞"]
 kind = "literal"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "unary_expr", "expression", "literal", "nota_stmt"]
 category = "literal"
 canonical = true
 summary = "Non-finite floating-point literals with contextual width, unary negation, and fail-closed integer contexts."
 syntax = "∞ | -∞ | nan"
-related = ["fractus", "numerus", "nan"]
+related = ["fractus", "numerus"]
 locale = "en"
 
 +++ faber

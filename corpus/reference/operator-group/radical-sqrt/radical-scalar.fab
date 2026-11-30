@@ -1,11 +1,12 @@
 +++ toml
 term = "√"
+explains = ["√", "∛", "∜"]
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "qualified_type", "unary_expr", "additive_expr", "expression", "literal", "nota_stmt"]
 category = "arithmetic"
 summary = "Prefix radicals √ ∛ ∜ on a float: square, cube and fourth root, sugar for .sqrt() and .cbrt()."
 syntax = "√ <float expression> | ∛ <float expression> | ∜ <float expression>"
-related = ["tensor", "radical-tensor", "radical-int-reject"]
+related = ["tensor"]
 locale = "en"
 
 +++ faber

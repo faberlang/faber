@@ -1,9 +1,10 @@
 +++ toml
 term = "idonea"
+explains = ["idonea"]
 kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fac_stmt", "fac_modifier", "cape_clause", "expression", "literal", "incipit_stmt", "nota_stmt"]
 category = "kernel"
-canonical = false
+canonical = true
 summary = "Eligible blocks retain regular do control flow while marking active placement permission."
 syntax = "do eligible <block> catch <name> <block> while <condition>"
 related = ["fac", "cape", "omnia", "machina"]

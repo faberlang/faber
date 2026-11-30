@@ -1,12 +1,12 @@
 +++ toml
 term = "←"
-explains = ["⊜", "←", "=", "⊚", "⊘", "⊛"]
+explains = ["⊜", "←", "=", "⊚", "⊘", "⊛", "↞"]
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "expr_stmt", "assignment", "additive_expr", "multiplicative_expr", "expression", "literal", "nota_stmt"]
 category = "binding"
 canonical = true
-summary = "Assigns a value to a binding, field, or assignable expression."
-syntax = "<place> ← <expression>"
+summary = "Assigns a value; `↞` is planned shaped conversion into the destination shape and is not yet implemented."
+syntax = "<place> ← <expression> | <place> ↞ <expression> [via <policy>] [⊥ <recovery>]"
 aliases = ["assignment", "assign"]
 related = ["=", "fixum", "varia", "↑", "↓"]
 locale = "en"
@@ -17,6 +17,7 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
+#   • Shaped conversion assignment — `place ↞ value` converts into the declared destination shape; it requires a concrete place, associates right-to-left, and supports `via` and `⊥` tails. Fixed-rank numeric tensors, vectors and matrices are planned; parsing and execution are not implemented.
 #   • Explicit assignment — `place ← expression` rebinds a mutable variable
 #     to a new value
 #   • Compound operations — arithmetic expressions like `x ← x + 5` replace

@@ -1,12 +1,13 @@
 +++ toml
 term = "via"
+explains = ["via"]
 kind = "conversio"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_expr", "range_tail", "conversio_expr", "inline_default", "expression", "literal", "nota_stmt"]
 category = "conversion"
 summary = "A convert hint is a via clause on the conversion: `x ↦ u32 via hex`. The clause binds tighter than the ⊥ default and chains."
 syntax = "<expr> ↦ <type> via hex|bin|oct|be|le|code [⊥ <default>]"
 aliases = ["via clause", "convert hint"]
-related = ["↦", "⊥", "Bits", "Code", "list<b8>"]
+related = ["↦", "⊥", "Bits", "list<b8>"]
 locale = "en"
 
 +++ faber

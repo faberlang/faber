@@ -1,9 +1,10 @@
 +++ toml
 term = "¶"
+explains = ["¶"]
 kind = "operator"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "scriptum_expr", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
 category = "format"
-summary = "Format operator: value ¶ \"spec\" renders a number, textus, or instans as textus."
+summary = "Format operator: value ¶ \"spec\" renders a number, `textus`, or `instans` as `textus`."
 syntax = "<value> ¶ \"[fill][align][sign][0][width][.precision][kind]\""
 aliases = ["format"]
 related = ["scriptum", "textus", "instans"]

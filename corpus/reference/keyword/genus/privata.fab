@@ -1,11 +1,12 @@
 +++ toml
-term = "genus"
+term = "interna"
+explains = ["interna"]
 kind = "keyword"
 grammar = ["fab_file", "faber_test_section", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "annotation_name", "genus_decl", "genus_member", "field_decl", "functio_decl", "functio_method_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "incipit_stmt", "proba_stmt", "adfirma_stmt", "fixum_decl", "sit_decl", "varia_decl", "hole_type", "typed_constructor", "construction_source", "field_list", "field_init", "field_key", "assignment", "place", "additive_expr", "equality_tail", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
 category = "class"
-canonical = false
+canonical = true
 summary = "Member privacy: `@ private` is module-scoped, `@ internal` is package-scoped, and construction literals require every instance field to be visible."
-syntax = "genus <Name> { @ privata <modifier> <type> <field> … }"
+syntax = "genus <Name> { @ interna <modifier> <type> <field> … }"
 related = ["genus", "privata", "interna"]
 locale = "en"
 
