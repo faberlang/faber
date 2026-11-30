@@ -183,6 +183,35 @@ functio k(f32 x) → f32 {
 }
 
 #[test]
+fn transitive_helper_can_be_shared_with_host_code() {
+    let source = r"
+functio leaf(f32 x) → f32 {
+    redde x * 2.0
+}
+
+functio helper(f32 x) → f32 {
+    redde leaf(x) + 1.0
+}
+
+functio host(f32 x) → f32 {
+    redde helper(x)
+}
+
+@ nucleum
+functio k(f32 x) → f32 {
+    redde helper(x)
+}
+";
+    assert_entry_composes(source, "k", &["leaf", "helper"], &[MirBinOp::Mul, MirBinOp::Add]);
+    let (analysis, lowered) = lower(source).expect("shared transitive helpers must compose");
+    let helper = source_id(&analysis, "helper");
+    let host = named_function(&lowered.functions, &analysis, "host");
+    assert!(host.blocks.iter().any(|block| block.statements.iter().any(|statement| {
+        matches!(&statement.kind, MirStatementKind::Call { callee: MirCallee::Definition { source, .. }, .. } if *source == helper)
+    })), "host MIR must retain its helper call: {host:#?}");
+}
+
+#[test]
 fn one_ordinary_helper_remains_host_callable_and_composes_for_a_kernel() {
     let source = include_str!("../../../../corpus/eligible-helpers/shared-ordinary-helper.fab");
     let (analysis, lowered) = lower(source).unwrap_or_else(|errors| panic!("shared helper must compose: {errors:?}"));
