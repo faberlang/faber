@@ -4067,6 +4067,70 @@ fn decimal_switch_promotes_exact_literals_to_the_decimal_carrier() {
 }
 
 #[test]
+fn record_print_imports_fault_renderer_and_ordinary_fallback() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let owner = radix_hir::DefId(900);
+    let variant = radix_hir::DefId(901);
+    let record = MirType::semantic(types.intern(Type::Enum(owner)));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, record)],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::EnumVariant(variant),
+                        ty: record,
+                        fields: MirAggregateFields::Named(Vec::new()),
+                    },
+                },
+                span: sample_span(),
+            },
+            runtime_call(
+                MirIntrinsic::Diagnostic(MirDiagnosticKind::Nota),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                None,
+                vacuum,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let mut structs = StructMeta::default();
+    structs.names.insert(variant, "A.One".to_owned());
+    structs.enum_variants.insert(owner, vec![variant]);
+    let bytes = emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &structs,
+    )
+    .expect("record print lowers")
+    .bytes;
+    for symbol in [
+        crate::abi::FAULT_RECORD_TEXT.name,
+        crate::abi::TEXT_FROM_RECORD.name,
+        crate::abi::PRINT_TEXT.name,
+    ] {
+        assert!(
+            bytes
+                .windows(symbol.len())
+                .any(|part| part == symbol.as_bytes()),
+            "missing {symbol}"
+        );
+    }
+}
+
+#[test]
 fn tuple_print_uses_element_typed_rendering() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();

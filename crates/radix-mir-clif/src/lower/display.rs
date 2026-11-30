@@ -121,7 +121,16 @@ impl FunctionLower<'_, '_> {
                 let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
                 self.call_runtime(&abi::TEXT_FROM_LIST, &[value, mode])?
             }
-            Rep::Record => self.call_runtime(&abi::TEXT_FROM_RECORD, &[value])?,
+            Rep::Record => {
+                let fault = self
+                    .call_runtime(&abi::FAULT_RECORD_TEXT, &[value])?
+                    .ok_or_else(|| Decline::new("fault display result"))?;
+                let ordinary = self
+                    .call_runtime(&abi::TEXT_FROM_RECORD, &[value])?
+                    .ok_or_else(|| Decline::new("record display result"))?;
+                let is_fault = self.builder.ins().icmp_imm(IntCC::NotEqual, fault, 0);
+                Some(self.builder.ins().select(is_fault, fault, ordinary))
+            }
             Rep::Opt => {
                 let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
                 self.call_runtime(&abi::TEXT_FROM_OPT, &[value, mode])?
@@ -600,10 +609,8 @@ impl FunctionLower<'_, '_> {
                     .call(reference, &[self.abi.arena(), stream, value, mode]);
             }
             Rep::Record => {
-                let reference = self.runtime_ref(&abi::PRINT_RECORD)?;
-                self.builder
-                    .ins()
-                    .call(reference, &[self.abi.arena(), stream, value]);
+                let text = self.render_text(value, rep)?;
+                self.call_runtime(&abi::PRINT_TEXT, &[stream, text])?;
             }
             Rep::Opt
                 if let Ok(ty) = self.operand_type(argument)
