@@ -2980,6 +2980,16 @@ fn numeric_list_elements_check_bounds_and_reject_unsupported_sources() {
             capacity: Some(2)
         })
     );
+    // Widening preserves the integer carrier, including when the destination is bounded.
+    assert_eq!(
+        sequence_conversion(&f.types, bounded, list_int),
+        Some(Seq::Copy { capacity: None })
+    );
+    assert_eq!(
+        sequence_conversion(&f.types, bounded, bounded_int),
+        Some(Seq::Copy { capacity: Some(2) })
+    );
     // The runner shallow-copies bounded sources rather than converting their elements.
     assert_eq!(sequence_conversion(&f.types, bounded_int, list_i8), None);
+    assert_eq!(sequence_conversion(&f.types, bounded_int, list_float), None);
 }

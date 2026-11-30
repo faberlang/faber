@@ -28,6 +28,13 @@ main {
     print from_float
     let list<int> literal ← [13, 17, 11, 12, 16, 14, 10, 15] ↦ list<int>
     print literal
+    let list<i8, size 3> source ← [1, -2, 127]
+    let list<int> widened ← source ↦ list<int>
+    print widened
+    let list<int, size 3> bounded_widened ← source ↦ list<int, size 3>
+    print bounded_widened
+    let list<int, size 2> too_small ← source ↦ list<int, size 2> ⊥ [9]
+    print too_small
 }
 
 +++ text stdout
@@ -38,3 +45,6 @@ main {
 [1.0, 2.0]
 [1, 2]
 [13, 17, 11, 12, 16, 14, 10, 15]
+[1, -2, 127]
+[1, -2, 127]
+[9]
