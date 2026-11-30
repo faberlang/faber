@@ -165,3 +165,34 @@ fn no_faber_or_radix_environment_reads_outside_the_test_harness() {
             .join("\n"),
     );
 }
+
+#[test]
+fn workspace_uses_the_current_test_checkout() {
+    let cwd = std::env::current_dir().expect("current test directory");
+    let expected = cwd
+        .parent()
+        .and_then(Path::parent)
+        .expect("crate under crates");
+    assert_eq!(workspace(), expected);
+    assert!(workspace().join("Cargo.toml").is_file());
+}
+
+#[test]
+fn workspace_ignores_runtime_manifest_dir() {
+    const CHILD: &str = "HYGIENE_MANIFEST_TEST_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(workspace(), cwd.parent().unwrap().parent().unwrap());
+        return;
+    }
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "workspace_ignores_runtime_manifest_dir"])
+        .env(CHILD, "1")
+        .env(
+            "CARGO_MANIFEST_DIR",
+            "/alternate-checkout/crates/radix-hygiene",
+        )
+        .status()
+        .expect("run the test with a different runtime manifest directory");
+    assert!(status.success());
+}

@@ -1346,3 +1346,34 @@ fn conversio_decimal_target_policy_verdict() {
     );
     assert_eq!(decimal_target_policy_issue(true, []), None);
 }
+
+#[test]
+fn conversio_endian_scalar_read_verdict() {
+    use super::convert::endian_scalar_read_issue;
+    let missing = "missing";
+    let mismatch = Some("octeti_endian_width_mismatch");
+    assert_eq!(
+        endian_scalar_read_issue(false, true, None, None, None, missing),
+        Some(missing)
+    );
+    assert_eq!(
+        endian_scalar_read_issue(true, true, None, Some(1), Some(1), missing),
+        None
+    );
+    assert_eq!(
+        endian_scalar_read_issue(true, false, None, None, None, missing),
+        Some(missing)
+    );
+    assert_eq!(
+        endian_scalar_read_issue(true, false, Some(4), Some(3), Some(8), missing),
+        mismatch
+    );
+    assert_eq!(
+        endian_scalar_read_issue(true, false, Some(4), None, Some(3), missing),
+        mismatch
+    );
+    assert_eq!(
+        endian_scalar_read_issue(true, false, Some(4), None, Some(8), missing),
+        None
+    );
+}

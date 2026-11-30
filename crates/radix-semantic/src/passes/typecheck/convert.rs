@@ -285,6 +285,28 @@ pub(super) fn endian_read_length_issue(
     }
 }
 
+/// Judge a scalar endian read using the same length rules for integer and
+/// floating-point targets. Unsized integers accept every live byte length.
+pub(super) fn endian_scalar_read_issue(
+    has_endian: bool,
+    unsized_integer: bool,
+    width: Option<usize>,
+    window: Option<usize>,
+    capacity: Option<usize>,
+    unspecified_issue: &'static str,
+) -> Option<&'static str> {
+    if !has_endian {
+        return Some(unspecified_issue);
+    }
+    if unsized_integer {
+        return None;
+    }
+    match width {
+        Some(need) => endian_read_length_issue(need, window, capacity),
+        None => Some(unspecified_issue),
+    }
+}
+
 /// Byte width of one element of an `octeti ↦ tensor<E, [..]> via be|le`
 /// reinterpretation: the scalar endian row's widths plus the one-byte kinds.
 fn bytes_tensor_element_width_bytes(ty: &Type) -> Option<usize> {
@@ -1933,21 +1955,13 @@ impl TypeChecker<'_> {
         target_resolved: TypeId,
         params: &[Symbol],
     ) -> Option<&'static str> {
-        if !self.conversion_has_endian_hint(params) {
-            return Some(ISSUE_BYTES_TO_NUMBER_UNSPECIFIED);
-        }
-        // `octeti ↦ inf via be|le` decodes any length (the exact inverse of
-        // the minimal two's-complement encode); no window width.
-        if self.is_inf_type(target_resolved) {
-            return None;
-        }
-        let Some(need) = endian_read_width_bytes(self.types.get(target_resolved)) else {
-            return Some(ISSUE_BYTES_TO_NUMBER_UNSPECIFIED);
-        };
-        endian_read_length_issue(
-            need,
+        endian_scalar_read_issue(
+            self.conversion_has_endian_hint(params),
+            self.is_inf_type(target_resolved),
+            endian_read_width_bytes(self.types.get(target_resolved)),
             self.static_bytes_window_len(source),
             self.bounded_bytes_literal_capacity(source_ty),
+            ISSUE_BYTES_TO_NUMBER_UNSPECIFIED,
         )
     }
 
@@ -1962,16 +1976,13 @@ impl TypeChecker<'_> {
         target_resolved: TypeId,
         params: &[Symbol],
     ) -> Option<&'static str> {
-        if !self.conversion_has_endian_hint(params) {
-            return Some(ISSUE_BYTES_TO_FLOAT_UNSPECIFIED);
-        }
-        let Some(need) = endian_read_width_bytes(self.types.get(target_resolved)) else {
-            return Some(ISSUE_BYTES_TO_FLOAT_UNSPECIFIED);
-        };
-        endian_read_length_issue(
-            need,
+        endian_scalar_read_issue(
+            self.conversion_has_endian_hint(params),
+            false,
+            endian_read_width_bytes(self.types.get(target_resolved)),
             self.static_bytes_window_len(source),
             self.bounded_bytes_literal_capacity(source_ty),
+            ISSUE_BYTES_TO_FLOAT_UNSPECIFIED,
         )
     }
 
