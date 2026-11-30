@@ -1351,6 +1351,24 @@ fn conversio_ascii_pack_literal_capacity_and_recovery() {
 }
 
 #[test]
+fn conversio_assign_ascii_pack_literal_capacity_and_recovery() {
+    test_support::assert_rejects_with_issue_la(
+        "incipit { varia ascii<magnitudo 1> x ← 'x'\n x ↤ 255 via hex }",
+        "ascii_pack_width_overflow",
+    );
+    test_support::assert_accepts_la(
+        "incipit { varia ascii<magnitudo 2> x ← 'xx'\n x ↤ 255 via hex }",
+    );
+    test_support::assert_accepts_la(
+        "incipit { varia ascii<magnitudo 1> x ← 'x'\n x ↤ 255 via hex ⊥ 'x' }",
+    );
+    test_support::assert_rejects_with_issue_la(
+        "incipit { varia ascii<magnitudo 2> x ← 'xx'\n x ↤ -1 via hex }",
+        "ascii_pack_negative_source",
+    );
+}
+
+#[test]
 fn conversio_endian_read_length_distinguishes_window_and_capacity() {
     use super::convert::endian_read_length_issue;
     let mismatch = Some("octeti_endian_width_mismatch");

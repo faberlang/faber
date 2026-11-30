@@ -1988,19 +1988,8 @@ impl Lowerer<'_> {
                 let mut params = Vec::new();
                 if let Some(via) = &assign.via {
                     let authored = self.interner.resolve(via.word.name).to_owned();
-                    match via.policy {
-                        None => {
-                            let issue = if authored == "Bits" {
-                                "conversio_via_bits_retired"
-                            } else {
-                                "conversio_via_unknown_hint"
-                            };
-                            self.apply_via_hint_verdict(Some(issue), authored, via, &mut params);
-                        }
-                        Some(policy) => {
-                            params.push(self.interner.intern(policy.keyword_key()));
-                        }
-                    }
+                    let issue = self.unclaimed_via_hint_issue(via, &authored);
+                    self.apply_via_hint_verdict(issue, authored, via, &mut params);
                 }
                 HirExpressionKind::ConversioAssign {
                     target: Box::new(target),
@@ -2564,8 +2553,7 @@ impl Lowerer<'_> {
             // `via Bits` is retired: a bit pattern is a `bN` value, and `↦ bN`
             // reads or writes it. This arm exists to name the retirement in the
             // diagnostic.
-            None if authored == "Bits" => Some("conversio_via_bits_retired"),
-            None => Some("conversio_via_unknown_hint"),
+            None => self.unclaimed_via_hint_issue(via, &authored),
             Some(policy) if policy.is_rounding() => {
                 // A rounding hint belongs to an integer-family target; whether
                 // the source (float or decimal) may round into it is the
@@ -2579,6 +2567,21 @@ impl Lowerer<'_> {
             Some(_) => None,
         };
         self.apply_via_hint_verdict(issue, authored, via, params);
+    }
+
+    /// Name an unclaimed conversion hint consistently for both operators.
+    fn unclaimed_via_hint_issue(
+        &self,
+        via: &radix_syntax::ViaClause,
+        authored: &str,
+    ) -> Option<&'static str> {
+        if via.policy.is_some() {
+            None
+        } else if authored == "Bits" {
+            Some("conversio_via_bits_retired")
+        } else {
+            Some("conversio_via_unknown_hint")
+        }
     }
 
     /// Apply a `via`-hint verdict: a rejected hint reports against its own

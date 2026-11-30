@@ -109,3 +109,18 @@ fn bits_builtin_row_carries_no_declared_channel() {
             .any(|arg| arg.name == "destination" && arg.value == "f32")
     );
 }
+
+#[test]
+fn conversio_unclaimed_hint_refusals_match_assignment() {
+    for (hint, issue) in [
+        ("Bits", "conversio_via_bits_retired"),
+        ("unrecognized", "conversio_via_unknown_hint"),
+    ] {
+        for source in [
+            format!("incipit {{ sit _ x ← 1 ↦ i32 via {hint} }}"),
+            format!("incipit {{ varia i32 x ← 0\n x ↤ 1 via {hint} }}"),
+        ] {
+            test_support::assert_rejects_with_issue_la(&source, issue);
+        }
+    }
+}
