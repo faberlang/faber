@@ -118,7 +118,7 @@ impl Parser {
     ///
     /// Null-value, numeric, and ordinary string literals receive the targeted equality
     /// diagnostic without consumption. Other malformed type syntax propagates errors.
-    pub(super) fn parse_est_type_rhs(&mut self) -> Result<TypeExpr, ParseError> {
+    pub(super) fn parse_is_type_rhs(&mut self) -> Result<TypeExpr, ParseError> {
         if let Some(error) = self.est_value_literal_error() {
             return Err(error);
         }
@@ -337,7 +337,7 @@ impl Parser {
                 radix_types::numeric_width::sparsa_sugar_width_marker(&name_str)
             {
                 form = TypeFormLevel::SHORT;
-                self.parse_sparsa_width_sugar(&name, width)?
+                self.parse_sparse_width_sugar(&name, width)?
             } else if let Some(width) =
                 radix_types::numeric_width::complex_sugar_width_marker(&name_str)
             {
@@ -513,7 +513,7 @@ impl Parser {
                 if self.eat(&TokenKind::ExitArrow) {
                     let alternate = Box::new(self.parse_type()?);
                     self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
-                    Ok(TypeExprKind::PromissumFailable(success, alternate))
+                    Ok(TypeExprKind::PromiseFailable(success, alternate))
                 } else {
                     if self.eat(&TokenKind::Comma) {
                         return Err(ParseError::structured(
@@ -551,9 +551,9 @@ impl Parser {
                     )
                     .with_arg("issue", "sparsa_figura_after_element"));
                 }
-                let shape = self.parse_figura()?;
+                let shape = self.parse_shape_expr()?;
                 self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
-                Ok(TypeExprKind::Sparsa(elem, shape))
+                Ok(TypeExprKind::Sparse(elem, shape))
             }
             Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Matrix)) => {
                 let elem = Box::new(self.parse_type()?);
@@ -564,7 +564,7 @@ impl Parser {
                     )
                     .with_arg("issue", "matrix_figura_after_element"));
                 }
-                let shape = self.parse_figura()?;
+                let shape = self.parse_shape_expr()?;
                 self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
                 Ok(TypeExprKind::Matrix(elem, shape))
             }
@@ -577,7 +577,7 @@ impl Parser {
                     )
                     .with_arg("issue", "vector_width_after_element"));
                 }
-                let shape = self.parse_figura()?;
+                let shape = self.parse_shape_expr()?;
                 self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
                 Ok(TypeExprKind::Vector(elem, shape))
             }
@@ -634,9 +634,9 @@ impl Parser {
                 // beside both. Which heads take one is decided at lowering.
                 GenericArgExpr::Range(self.parse_range_arg()?)
             } else if head == Some(BuiltinTypeHead::Tuple) {
-                GenericArgExpr::Type(self.parse_iuncta_type_argument(&mut labels)?)
+                GenericArgExpr::Type(self.parse_tuple_type_argument(&mut labels)?)
             } else if path.len() == 1 && head == Some(BuiltinTypeHead::Record) {
-                GenericArgExpr::Type(self.parse_ratio_type_argument(&mut labels)?)
+                GenericArgExpr::Type(self.parse_record_type_argument(&mut labels)?)
             } else if path.len() == 1 && is_bounded_capacity_head(head) {
                 // list/queue/stack/text/ascii spell their capacity in
                 // the type surface itself, so their arguments keep
@@ -920,7 +920,7 @@ impl Parser {
 
     /// Expand a tensor-width head, reading a bracketed shape when present.
     ///
-    /// Without brackets the shape is `FiguraExpr::Infer`, not an empty tuple. Angle arguments
+    /// Without brackets the shape is `ShapeExpr::Infer`, not an empty tuple. Angle arguments
     /// are rejected because the element width is already encoded in the consumed head.
     fn parse_tensor_width_sugar(
         &mut self,
@@ -979,10 +979,10 @@ impl Parser {
         Ok(TypeExprKind::Matrix(Box::new(elem), shape))
     }
 
-    /// Expand a sparse-width head with a bracketed shape or `FiguraExpr::Infer` if omitted.
+    /// Expand a sparse-width head with a bracketed shape or `ShapeExpr::Infer` if omitted.
     ///
     /// Reject angle arguments; do not infer a sparse rank or storage representation here.
-    fn parse_sparsa_width_sugar(
+    fn parse_sparse_width_sugar(
         &mut self,
         name: &Ident,
         width: &str,
@@ -996,7 +996,7 @@ impl Parser {
         } else {
             ShapeExpr::Infer
         };
-        Ok(TypeExprKind::Sparsa(Box::new(elem), shape))
+        Ok(TypeExprKind::Sparse(Box::new(elem), shape))
     }
 
     /// Reject the retired wrapped numeric spelling `number<W>` / `float<W>`.
@@ -1148,11 +1148,11 @@ impl Parser {
     /// requires at least one element and consumes `>`, rejecting trailing commas.
     /// Unlike the named-type argument path, this helper applies no 16-element limit.
     /// Malformed types, missing delimiters, or duplicate labels return errors.
-    pub(super) fn finish_iuncta_type_args_list(&mut self) -> Result<Vec<TypeExpr>, ParseError> {
+    pub(super) fn finish_tuple_type_args_list(&mut self) -> Result<Vec<TypeExpr>, ParseError> {
         let mut args = Vec::new();
         let mut labels = HashSet::new();
         loop {
-            args.push(self.parse_iuncta_type_argument(&mut labels)?);
+            args.push(self.parse_tuple_type_argument(&mut labels)?);
             if !self.consume_item_separator(&TokenKind::GtAscii, "type_arguments")? {
                 break;
             }
@@ -1169,7 +1169,7 @@ impl Parser {
     /// represented by absence. `labels` must be the set for this list and this interner;
     /// a new label is inserted before its colon/type are parsed, and is not rolled back
     /// if the element fails. Duplicate labels return a structured expectation error.
-    fn parse_iuncta_type_argument(
+    fn parse_tuple_type_argument(
         &mut self,
         labels: &mut HashSet<Symbol>,
     ) -> Result<TypeExpr, ParseError> {
@@ -1199,7 +1199,7 @@ impl Parser {
     /// must share `labels` across this one list, using symbols from this parse's interner.
     /// Insertion precedes type parsing and is not undone on failure. Missing labels,
     /// duplicate labels, misplaced `*`, or invalid element types return errors.
-    pub(super) fn parse_ratio_type_argument(
+    pub(super) fn parse_record_type_argument(
         &mut self,
         labels: &mut HashSet<Symbol>,
     ) -> Result<TypeExpr, ParseError> {
@@ -1436,7 +1436,7 @@ impl Parser {
             return Ok(GenericArgExpr::Size(self.parse_shape()?));
         }
         if self.starts_via_generic_arg() {
-            return self.parse_via_generic_arg();
+            return self.parse_policy_generic_arg();
         }
         Ok(GenericArgExpr::Type(self.parse_type()?))
     }
@@ -1486,7 +1486,7 @@ impl Parser {
             return Ok(GenericArgExpr::Size(self.parse_shape()?));
         }
         if self.starts_via_generic_arg() {
-            return self.parse_via_generic_arg();
+            return self.parse_policy_generic_arg();
         }
         Ok(GenericArgExpr::Type(self.parse_type()?))
     }
@@ -1512,19 +1512,19 @@ impl Parser {
     }
 
     /// Consume `via` and one policy identifier, keeping the full span across both tokens.
-    fn parse_via_generic_arg(&mut self) -> Result<GenericArgExpr, ParseError> {
+    fn parse_policy_generic_arg(&mut self) -> Result<GenericArgExpr, ParseError> {
         let via_span = self.current_span();
         self.advance();
         let name = self.parse_ident()?;
         let span = via_span.merge(name.span);
-        Ok(GenericArgExpr::Via { name, span })
+        Ok(GenericArgExpr::Policy { name, span })
     }
 
     /// Parse a figura shape with tensor-only length-range slots enabled for its outer tuple.
     fn parse_tensor_shape(&mut self) -> Result<ShapeExpr, ParseError> {
         let previous = self.tensor_shape_range_context;
         self.tensor_shape_range_context = true;
-        let result = self.parse_figura();
+        let result = self.parse_shape_expr();
         self.tensor_shape_range_context = previous;
         result
     }
@@ -1543,10 +1543,10 @@ impl Parser {
     /// missing delimiters, or exhausted nested depth. Does not check positive extents,
     /// rank, arithmetic overflow, or division by zero; the syntax is not a checked shape.
     pub(super) fn parse_shape(&mut self) -> Result<ShapeExpr, ParseError> {
-        self.parse_figura()
+        self.parse_shape_expr()
     }
 
-    pub(super) fn parse_figura(&mut self) -> Result<ShapeExpr, ParseError> {
+    pub(super) fn parse_shape_expr(&mut self) -> Result<ShapeExpr, ParseError> {
         if self.looks_like_range_arg() {
             return Err(self.invalid_type_error("figura_range_requires_tensor_shape"));
         }
@@ -1588,7 +1588,7 @@ impl Parser {
                     let previous = self.tensor_shape_range_context;
                     self.tensor_shape_range_context = false;
                     let parsed = self.nested(ParseErrorKind::TypeInvalid, span, |parser| {
-                        parser.parse_figura()
+                        parser.parse_shape_expr()
                     });
                     self.tensor_shape_range_context = previous;
                     dims.push(parsed?);

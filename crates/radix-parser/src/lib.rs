@@ -589,7 +589,7 @@ impl Parser {
                 index += 1;
             }
             if !keyword_at(index, TokenKind::Fixum)
-                || !self.fixum_opens_selective_list(&tokens, index + 1)
+                || !self.const_opens_selective_list(&tokens, index + 1)
             {
                 continue;
             }
@@ -641,11 +641,11 @@ impl Parser {
         }
     }
 
-    /// Token-index counterpart of `import_fixum_starts_selective_list`.
+    /// Token-index counterpart of `import_const_starts_selective_list`.
     ///
     /// `index` is just after `fixum`, in a trivia-free token view. Ambiguous name-like forms
     /// are classified using the next token so the scan does not steal a following declaration.
-    fn fixum_opens_selective_list(&self, tokens: &[&radix_lexer::Token], index: usize) -> bool {
+    fn const_opens_selective_list(&self, tokens: &[&radix_lexer::Token], index: usize) -> bool {
         let Some(kind) = tokens.get(index).map(|token| &token.kind) else {
             return true;
         };
@@ -1532,7 +1532,7 @@ impl Parser {
     /// refused `thread_mode_unknown` with the word that was written; a
     /// non-word token (end of input, a closer, punctuation, a literal) is
     /// `thread_mode_missing`. The clause binds no name.
-    pub(crate) fn parse_filum_lane_directive(&mut self) -> Result<Ident, ParseError> {
+    pub(crate) fn parse_thread_lane_directive(&mut self) -> Result<Ident, ParseError> {
         let TokenKind::Ident(sym) = self.peek().kind else {
             return Err(
                 ParseError::structured(ParseErrorKind::Expected, self.current_span())

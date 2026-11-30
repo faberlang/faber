@@ -124,7 +124,7 @@ fn route_of(result: &ParseResult) -> String {
         .annotations
         .iter()
         .find_map(|annotation| match &annotation.kind {
-            AnnotationKind::Ad(ad) => Some(ad.route),
+            AnnotationKind::Route(ad) => Some(ad.route),
             _ => None,
         })
         .expect("structured @ ad annotation");
@@ -161,7 +161,7 @@ fn retired_english_call_annotation_is_not_a_handler() {
             !stmt
                 .annotations
                 .iter()
-                .any(|annotation| matches!(annotation.kind, AnnotationKind::Ad(_))),
+                .any(|annotation| matches!(annotation.kind, AnnotationKind::Route(_))),
             "@ call must not dispatch to the handler annotation"
         );
     }

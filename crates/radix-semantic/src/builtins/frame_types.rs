@@ -595,7 +595,7 @@ pub fn program_needs_frame_types(
             if self.found {
                 return;
             }
-            if matches!(&expr.kind, ExprKind::Ad(_)) {
+            if matches!(&expr.kind, ExprKind::Route(_)) {
                 self.found = true;
                 return;
             }

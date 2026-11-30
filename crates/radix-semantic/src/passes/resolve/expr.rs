@@ -11,7 +11,7 @@ use crate::{
 };
 use radix_hir::DefId;
 use radix_lexer::Interner;
-use radix_syntax::{ClausuraBody, ConversioTarget, Expr, ExprKind, TypeExpr, TypeExprKind};
+use radix_syntax::{ClosureBody, ConversionTarget, Expr, ExprKind, TypeExpr, TypeExprKind};
 
 use super::pattern::{resolve_deep_qualified_variant_path, resolve_two_segment_variant_path};
 use super::stmt::{
@@ -120,7 +120,7 @@ pub(super) fn resolve_expr(
 ) {
     match &expr.kind {
         ExprKind::Ident(ident) => resolve_ident_expr(resolver, interner, ident, errors),
-        ExprKind::Literal(_) | ExprKind::Ego(_) | ExprKind::Insere(_) => {}
+        ExprKind::Literal(_) | ExprKind::Self_(_) | ExprKind::Embed(_) => {}
         // A value-literal keyword is the fallback when no same-named value
         // binding is live; a binding in scope wins and lowering emits its
         // name load. Function-kind bindings stay callable but do not shadow.
@@ -157,34 +157,34 @@ pub(super) fn resolve_expr(
             resolve_expr(resolver, interner, &assign.target, errors);
             resolve_expr(resolver, interner, &assign.value, errors);
         }
-        ExprKind::Verte(verte) => {
+        ExprKind::Ascribe(verte) => {
             resolve_expr(resolver, interner, &verte.expr, errors);
             resolve_type_expr(resolver, interner, &verte.ty, errors);
         }
-        ExprKind::Finge(finge) => resolve_finge_expr(resolver, interner, finge, errors),
-        ExprKind::Clausura(clausura) => resolve_clausura_expr(resolver, interner, clausura, errors),
-        ExprKind::Reducta(reducta) => resolve_reducta_expr(resolver, interner, reducta, errors),
-        ExprKind::CarriedReducta(carried) => {
+        ExprKind::Variant(finge) => resolve_finge_expr(resolver, interner, finge, errors),
+        ExprKind::Closure(clausura) => resolve_clausura_expr(resolver, interner, clausura, errors),
+        ExprKind::Reduce(reducta) => resolve_reducta_expr(resolver, interner, reducta, errors),
+        ExprKind::CarriedReduce(carried) => {
             resolve_expr(resolver, interner, &carried.init, errors);
             resolve_carried_reducta_clauses(resolver, interner, carried, 0, errors);
         }
         ExprKind::Scan(scan) => resolve_scan_expr(resolver, interner, scan, errors),
         ExprKind::Sort(sort) => resolve_sort_expr(resolver, interner, sort, errors),
-        ExprKind::Cede(cede) => resolve_expr(resolver, interner, &cede.expr, errors),
+        ExprKind::Yield(cede) => resolve_expr(resolver, interner, &cede.expr, errors),
         ExprKind::Array(array) => resolve_array_expr(resolver, interner, array, errors),
         ExprKind::Object(object) => resolve_object_expr(resolver, interner, object, errors),
-        ExprKind::Intervallum(range) => resolve_intervallum_expr(resolver, interner, range, errors),
-        ExprKind::Conversio(conversio) => {
+        ExprKind::Range(range) => resolve_intervallum_expr(resolver, interner, range, errors),
+        ExprKind::Conversion(conversio) => {
             resolve_conversio_expr(resolver, interner, conversio, errors);
         }
-        ExprKind::Scriptum(scriptum) => {
+        ExprKind::FormatCall(scriptum) => {
             record_shadowed_builtin(resolver, expr.id, scriptum.symbol);
             for arg in &scriptum.args {
                 resolve_expr(resolver, interner, arg, errors);
             }
         }
-        ExprKind::Lege(lege) => record_shadowed_builtin(resolver, expr.id, lege.symbol),
-        ExprKind::Ad(ad_expr) => {
+        ExprKind::Read(lege) => record_shadowed_builtin(resolver, expr.id, lege.symbol),
+        ExprKind::Route(ad_expr) => {
             if let Some(opener) = &ad_expr.opener {
                 resolve_expr(resolver, interner, opener, errors);
             }
@@ -192,10 +192,10 @@ pub(super) fn resolve_expr(
         // The parser claims marker spellings before lexical bindings are known.
         // Lowering needs a node-keyed decision to recover a winning value load.
         // Functions are excluded for a bare marker, but remain callable above.
-        ExprKind::Vacua(ident) => record_shadowed_marker(resolver, expr.id, ident.name),
+        ExprKind::Empty(ident) => record_shadowed_marker(resolver, expr.id, ident.name),
         // A static initializer body owns its return context; returns and loop
         // control must not accidentally target an enclosing source function.
-        ExprKind::Praefixum(praefixum) => {
+        ExprKind::Comptime(praefixum) => {
             resolver.enter_scope(ScopeKind::Function);
             resolve_block(resolver, interner, &praefixum.body, errors);
             resolver.exit_scope();
@@ -205,7 +205,7 @@ pub(super) fn resolve_expr(
             resolve_expr(resolver, interner, &check.expr, errors);
             resolve_est_type_target(resolver, interner, &check.ty, errors);
         }
-        ExprKind::Iuncta(tuple) => {
+        ExprKind::Tuple(tuple) => {
             for ty in &tuple.type_args {
                 resolve_type_expr(resolver, interner, ty, errors);
             }
@@ -307,7 +307,7 @@ fn resolve_call_expr(
     // A parser-claimed marker is only a fallback when no value binding
     // wins. A call also admits a same-named function: `vacua()` can call
     // that function while a bare `vacua` remains the empty marker.
-    if let ExprKind::Vacua(ident) = &call.callee.kind {
+    if let ExprKind::Empty(ident) = &call.callee.kind {
         record_shadowed_builtin(resolver, call.callee.id, ident.name);
     } else if let ExprKind::Member(callee) = &call.callee.kind {
         // A call through a type name (`Tab.f()`) is not a static read.
@@ -366,7 +366,7 @@ fn resolve_non_null_expr(
 fn resolve_finge_expr(
     resolver: &mut Resolver,
     interner: &Interner,
-    finge: &radix_syntax::FingeExpr,
+    finge: &radix_syntax::VariantExpr,
     errors: &mut Vec<SemanticError>,
 ) {
     resolve_variant_path(resolver, &finge.variant, errors);
@@ -382,7 +382,7 @@ fn resolve_finge_expr(
 fn resolve_clausura_expr(
     resolver: &mut Resolver,
     interner: &Interner,
-    clausura: &radix_syntax::ClausuraExpr,
+    clausura: &radix_syntax::ClosureExpr,
     errors: &mut Vec<SemanticError>,
 ) {
     resolver.enter_scope(ScopeKind::Function);
@@ -407,9 +407,9 @@ fn resolve_clausura_expr(
         resolve_type_expr(resolver, interner, err, errors);
     }
     match &clausura.body {
-        ClausuraBody::Expr(expr) => resolve_expr(resolver, interner, expr, errors),
-        ClausuraBody::Block(block) => resolve_block(resolver, interner, block, errors),
-        ClausuraBody::Fac(stmt) => {
+        ClosureBody::Expr(expr) => resolve_expr(resolver, interner, expr, errors),
+        ClosureBody::Block(block) => resolve_block(resolver, interner, block, errors),
+        ClosureBody::Do(stmt) => {
             resolver.enter_scope(fac_scope_kind(stmt));
             resolve_block(resolver, interner, &stmt.body, errors);
             resolver.exit_scope();
@@ -428,7 +428,7 @@ fn resolve_clausura_expr(
 fn resolve_reducta_expr(
     resolver: &mut Resolver,
     interner: &Interner,
-    reducta: &radix_syntax::ReductaExpr,
+    reducta: &radix_syntax::ReduceExpr,
     errors: &mut Vec<SemanticError>,
 ) {
     resolve_expr(resolver, interner, &reducta.source, errors);
@@ -606,7 +606,7 @@ fn resolve_object_expr(
 fn resolve_intervallum_expr(
     resolver: &mut Resolver,
     interner: &Interner,
-    range: &radix_syntax::IntervallumExpr,
+    range: &radix_syntax::RangeExpr,
     errors: &mut Vec<SemanticError>,
 ) {
     resolve_expr(resolver, interner, &range.start, errors);
@@ -620,14 +620,14 @@ fn resolve_intervallum_expr(
 fn resolve_conversio_expr(
     resolver: &mut Resolver,
     interner: &Interner,
-    conversio: &radix_syntax::ConversioExpr,
+    conversio: &radix_syntax::ConversionExpr,
     errors: &mut Vec<SemanticError>,
 ) {
     resolve_expr(resolver, interner, &conversio.expr, errors);
     // Conversion targets use type-position lookup; a `via` formatting
     // hint is not part of this traversal and must not be mistaken for a
     // lexical type name.
-    let ConversioTarget::Explicit(ty) = &conversio.target;
+    let ConversionTarget::Explicit(ty) = &conversio.target;
     resolve_conversion_target_type(resolver, interner, ty, errors);
     if let Some(recovery) = &conversio.recovery {
         resolve_expr(resolver, interner, recovery, errors);

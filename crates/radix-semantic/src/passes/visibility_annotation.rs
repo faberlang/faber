@@ -49,7 +49,7 @@ pub enum VisibilityTier {
 
 /// Catch the dedicated syntax kind and preserved token forms of the reserved marker.
 fn is_protecta(annotation: &Annotation, interner: &Interner) -> bool {
-    matches!(annotation.kind, AnnotationKind::Protecta)
+    matches!(annotation.kind, AnnotationKind::Protected)
         || radix_syntax::annotation_has_protecta(annotation, interner)
 }
 
@@ -69,9 +69,9 @@ fn tier_for_name(name: &str) -> Option<VisibilityTier> {
 /// own their symbols; unrelated annotation kinds and names return `None`.
 fn visibility_tier(annotation: &Annotation, interner: &Interner) -> Option<VisibilityTier> {
     match &annotation.kind {
-        AnnotationKind::Publica => Some(VisibilityTier::Publica),
-        AnnotationKind::Interna => Some(VisibilityTier::Interna),
-        AnnotationKind::Privata => Some(VisibilityTier::Privata),
+        AnnotationKind::Public => Some(VisibilityTier::Publica),
+        AnnotationKind::Internal => Some(VisibilityTier::Interna),
+        AnnotationKind::Private => Some(VisibilityTier::Privata),
         AnnotationKind::Braced(braced) => tier_for_name(interner.resolve(braced.name.name)),
         AnnotationKind::Statement(stmt) => tier_for_name(interner.resolve(stmt.name.name)),
         _ => None,

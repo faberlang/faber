@@ -11,7 +11,7 @@ use radix_hir::{
     HirBlock, HirBreakableKind, HirExpression, HirExpressionKind, HirId, HirParam, HirParamMode,
 };
 use radix_lexer::{Interner, KeywordPack, Span, TokenKind, lex_with_locale_pack};
-use radix_syntax::{ClausuraBody, ExprKind, StmtKind};
+use radix_syntax::{ClosureBody, ExprKind, StmtKind};
 use radix_types::{DefId, Primitive, TypeId, TypeTable, USER_DEF_ID_BASE};
 
 struct LatinSurface;
@@ -108,7 +108,7 @@ impl KeywordPack for LaPack {
     }
 }
 
-fn parsed_body(code: &str, arity: usize) -> ClausuraBody {
+fn parsed_body(code: &str, arity: usize) -> ClosureBody {
     let parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(code, &LaPack));
     assert!(parsed.success(), "{code}\n{:?}", parsed.errors);
     let program = parsed.program.expect("program");
@@ -122,7 +122,7 @@ fn parsed_body(code: &str, arity: usize) -> ClausuraBody {
     else {
         panic!("expected closure expression: {code}");
     };
-    let ExprKind::Clausura(closure) = expression.expr.kind else {
+    let ExprKind::Closure(closure) = expression.expr.kind else {
         panic!("expected closure: {code}");
     };
     assert_eq!(closure.params.len(), arity, "{code}");
@@ -140,7 +140,7 @@ fn fac_closure_blocks_keep_compact_form_and_marker() {
     ] {
         let code = render(0, block_body(Some(kind)));
         assert!(code.starts_with("() ") && code.contains(marker), "{code}");
-        let ClausuraBody::Fac(fac) = parsed_body(&code, 0) else {
+        let ClosureBody::Do(fac) = parsed_body(&code, 0) else {
             panic!("expected explicit fac body: {code}");
         };
         let expected = match kind {

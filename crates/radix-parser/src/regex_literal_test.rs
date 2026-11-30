@@ -1,6 +1,6 @@
 //! Inline regex literals (ruling d381ae56): `regex /pattern/` (the locale's
 //! regex type word) is the self-typed `Literal::Regex`; `_ /pattern/` builds
-//! the inferred-constructor hole — an `ExprKind::Verte` carrying an `Infer`
+//! the inferred-constructor hole — an `ExprKind::Ascribe` carrying an `Infer`
 //! type over the regex literal, the same node as `_ [ … ]` (ruling
 //! 44def1ae, need). A bare `/` in operand position stays division.
 
@@ -45,7 +45,7 @@ fn regex_type_word_literal_parses() {
 fn inferred_regex_literal_parses() {
     let result = parse_ok_la(r"incipit { sit regex r ← _ /a/ }");
     let init = entry_initializer(&result);
-    let ExprKind::Verte(verte) = &init.kind else {
+    let ExprKind::Ascribe(verte) = &init.kind else {
         panic!("expected inferred hole, got {:?}", init.kind);
     };
     let ExprKind::Literal(Literal::Regex(pattern)) = &verte.expr.kind else {

@@ -3376,7 +3376,7 @@ fn interface_type_from_generic_arg(
         }
         radix_syntax::GenericArgExpr::Size(_)
         | radix_syntax::GenericArgExpr::Range(_)
-        | radix_syntax::GenericArgExpr::Via { .. } => None,
+        | radix_syntax::GenericArgExpr::Policy { .. } => None,
     }
 }
 
@@ -3391,7 +3391,7 @@ fn generic_arg_bare_name(arg: &radix_syntax::GenericArgExpr) -> Option<radix_syn
         },
         radix_syntax::GenericArgExpr::Size(_)
         | radix_syntax::GenericArgExpr::Range(_)
-        | radix_syntax::GenericArgExpr::Via { .. } => None,
+        | radix_syntax::GenericArgExpr::Policy { .. } => None,
     }
 }
 
@@ -3583,7 +3583,7 @@ fn interface_type_from_type_expr(
                 is_pure: func.is_pure,
             }))
         }
-        TypeExprKind::PromissumFailable(success, alternate) => {
+        TypeExprKind::PromiseFailable(success, alternate) => {
             let success = interface_type_from_type_expr(success, interner, type_params, nominal_kinds, ctx)?;
             let alternate = interface_type_from_type_expr(alternate, interner, type_params, nominal_kinds, ctx)?;
             Some(InterfaceTypeSnapshot::PromissumFailable(Box::new(success), Box::new(alternate)))
@@ -3655,7 +3655,7 @@ fn interface_type_from_type_expr(
             )?),
             interface_index_snapshot(figura, interner)?,
         )),
-        TypeExprKind::Sparsa(element, figura) => Some(InterfaceTypeSnapshot::Sparsa(
+        TypeExprKind::Sparse(element, figura) => Some(InterfaceTypeSnapshot::Sparsa(
             Box::new(interface_type_from_type_expr(
                 element,
                 interner,
@@ -3982,9 +3982,9 @@ fn annotations_include_callable_family(
     family: &str,
 ) -> bool {
     annotations.iter().any(|annotation| match &annotation.kind {
-        AnnotationKind::Futura => family == "futura",
+        AnnotationKind::Future => family == "futura",
         AnnotationKind::Cursor => family == "cursor",
-        AnnotationKind::Nucleum(_) => family == "nucleum",
+        AnnotationKind::Kernel(_) => family == "nucleum",
         AnnotationKind::Statement(stmt) => interner.resolve(stmt.name.name) == family,
         AnnotationKind::Braced(braced) => interner.resolve(braced.name.name) == family,
         _ => false,
@@ -4006,7 +4006,7 @@ fn device_contract_from_stmt(
     let bears_entry = stmt
         .annotations
         .iter()
-        .any(|annotation| matches!(annotation.kind, AnnotationKind::Nucleum(_)));
+        .any(|annotation| matches!(annotation.kind, AnnotationKind::Kernel(_)));
     if !bears_entry {
         return None;
     }

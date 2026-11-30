@@ -1374,8 +1374,8 @@ impl FunctionBuilder<'_> {
     fn lower_json_value(&mut self, value: &radix_syntax::JsonValue, span: Span) -> Option<MirOperand> {
         match value {
             radix_syntax::JsonValue::String(sym) => Some(MirOperand::Constant(MirConstant::String(*sym))),
-            radix_syntax::JsonValue::Numerus(value) => Some(MirOperand::Constant(MirConstant::Int(*value))),
-            radix_syntax::JsonValue::Fractus(value) => Some(MirOperand::Constant(MirConstant::Float(*value))),
+            radix_syntax::JsonValue::Int(value) => Some(MirOperand::Constant(MirConstant::Int(*value))),
+            radix_syntax::JsonValue::Float(value) => Some(MirOperand::Constant(MirConstant::Float(*value))),
             radix_syntax::JsonValue::Bool(value) => Some(MirOperand::Constant(MirConstant::Bool(*value))),
             radix_syntax::JsonValue::Null => Some(MirOperand::Constant(MirConstant::Nil)),
             radix_syntax::JsonValue::Object(members) => {

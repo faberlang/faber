@@ -35,11 +35,11 @@ impl Emitter<'_> {
                     if *value { "true" } else { "false" }
                 )
             }
-            JsonValue::Numerus(value) => format!(
+            JsonValue::Int(value) => format!(
                 "faber_valor_numerus(faber_a, {})",
                 crate::expr::c_int64(*value)
             ),
-            JsonValue::Fractus(value) => {
+            JsonValue::Float(value) => {
                 let literal = self.float_literal(*value);
                 format!("faber_valor_fractus(faber_a, {})", literal.text)
             }

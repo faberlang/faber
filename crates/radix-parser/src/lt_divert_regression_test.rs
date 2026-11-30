@@ -180,7 +180,7 @@ fn en_record_declaration_and_constructor_parse() {
         "incipit {\n    sit record<g: int> r ← record<g: int> { g = 1 }\n}",
     );
     let init = incipit_init_expr(&result);
-    let ExprKind::Verte(verte) = &init.kind else {
+    let ExprKind::Ascribe(verte) = &init.kind else {
         panic!("expected Verte constructor, got {:?}", init.kind);
     };
     let TypeExprKind::Named(head, args) = &verte.ty.kind else {

@@ -77,7 +77,7 @@ impl crate::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
     ) -> String {
         let hint_text = self.symbol_to_string(hint);
-        radix_syntax::ConversioPolicy::from_key(&hint_text).map_or(hint_text, |policy| {
+        radix_syntax::ConversionPolicy::from_key(&hint_text).map_or(hint_text, |policy| {
             surface.contextual_keyword(policy.keyword_id()).to_owned()
         })
     }

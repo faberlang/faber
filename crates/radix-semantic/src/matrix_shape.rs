@@ -1,6 +1,6 @@
 //! Matrix shape syntax and literal-dimension queries for semantic analysis.
 //!
-//! Resolution supplies a `FiguraExpr`, resolver, and matching type table; lowering interns a
+//! Resolution supplies a `ShapeExpr`, resolver, and matching type table; lowering interns a
 //! two-element index tuple in row/column order without solving either axis. Axis expressions use
 //! `figura` lowering, so this boundary checks outer arity, not scalar axes, positive extents, or
 //! target-supported sizes. `literal_matrix_shape` additionally requires literal axes that fit in

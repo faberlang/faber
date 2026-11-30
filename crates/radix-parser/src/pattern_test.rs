@@ -186,7 +186,7 @@ discerne sig {
     };
     assert_eq!(result.interner.resolve(*sym), "pg:query");
 
-    let Pattern::Literal(radix_syntax::Literal::Octeti(sym), _) = &stmt.arms[1].patterns[0] else {
+    let Pattern::Literal(radix_syntax::Literal::Bytes(sym), _) = &stmt.arms[1].patterns[0] else {
         panic!("expected octeti literal pattern");
     };
     assert_eq!(result.interner.resolve(*sym), "deadbeef");

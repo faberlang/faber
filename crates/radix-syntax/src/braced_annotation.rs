@@ -177,7 +177,7 @@ pub fn braced_imperium_nomen_strict(
 /// Neither extractor resolves the binding or typechecks the default. For optional
 /// fields, strict extraction rejects wrong shapes while permissive extraction
 /// usually treats them as absent; the boolean's fallback is documented below.
-pub struct BracedOptioView<'a> {
+pub struct BracedOptionView<'a> {
     /// Required `binding` expression, restricted to a bare identifier.
     pub binding: &'a Ident,
     /// `typus` type-position payload; `None` if absent or discarded by permissive extraction.
@@ -206,7 +206,7 @@ pub struct BracedOptioView<'a> {
 pub fn braced_optio_view<'a>(
     braced: &'a BracedAnnotation,
     interner: &Interner,
-) -> Option<BracedOptioView<'a>> {
+) -> Option<BracedOptionView<'a>> {
     if !braced_family_is(braced, interner, AnnotationFamily::Option) {
         return None;
     }
@@ -216,7 +216,7 @@ pub fn braced_optio_view<'a>(
 
     // Keep shape inspection permissive here; callers needing rejection context
     // must use the strict view rather than infer validity from these fallbacks.
-    Some(BracedOptioView {
+    Some(BracedOptionView {
         binding,
         ty: find_field(braced, AnnotationFieldKey::Type, interner).and_then(type_from_field),
         short: find_field(braced, AnnotationFieldKey::Short, interner).and_then(string_from_field),
@@ -244,7 +244,7 @@ pub fn braced_optio_view<'a>(
 pub fn braced_optio_view_strict<'a>(
     braced: &'a BracedAnnotation,
     interner: &Interner,
-) -> BracedView<BracedOptioView<'a>> {
+) -> BracedView<BracedOptionView<'a>> {
     if !braced_family_is(braced, interner, AnnotationFamily::Option) {
         return BracedView::Absent;
     }
@@ -293,7 +293,7 @@ pub fn braced_optio_view_strict<'a>(
 
     // A default remains unevaluated syntax for later semantic checks. Unlike
     // the optional fields above, a non-expression `vel` is simply omitted.
-    BracedView::Valid(BracedOptioView {
+    BracedView::Valid(BracedOptionView {
         binding,
         ty,
         short,
@@ -310,7 +310,7 @@ pub fn braced_optio_view_strict<'a>(
 /// Both extractors require a type-position `typus` and bare-identifier `binding`.
 /// References borrow the annotation; description symbols need its lexer interner.
 /// No binding resolution, rest-operand legality, or type compatibility is checked.
-pub struct BracedOperandusView<'a> {
+pub struct BracedOperandView<'a> {
     /// `ceteri` boolean for rest capture; false if absent, true if malformed in permissive mode.
     pub is_rest: bool,
     /// Required `typus` payload as written, not a resolved semantic type.
@@ -337,7 +337,7 @@ pub struct BracedOperandusView<'a> {
 pub fn braced_operandus_view<'a>(
     braced: &'a BracedAnnotation,
     interner: &Interner,
-) -> Option<BracedOperandusView<'a>> {
+) -> Option<BracedOperandView<'a>> {
     if !braced_family_is(braced, interner, AnnotationFamily::Operand) {
         return None;
     }
@@ -346,7 +346,7 @@ pub fn braced_operandus_view<'a>(
     let binding_field = find_field(braced, AnnotationFieldKey::Binding, interner)?;
     let binding = ident_from_field(binding_field)?;
 
-    Some(BracedOperandusView {
+    Some(BracedOperandView {
         is_rest: find_field(braced, AnnotationFieldKey::Rest, interner)
             .is_some_and(|field| bool_from_field(field).unwrap_or(true)),
         ty,
@@ -374,7 +374,7 @@ pub fn braced_operandus_view<'a>(
 pub fn braced_operandus_view_strict<'a>(
     braced: &'a BracedAnnotation,
     interner: &Interner,
-) -> BracedView<BracedOperandusView<'a>> {
+) -> BracedView<BracedOperandView<'a>> {
     if !braced_family_is(braced, interner, AnnotationFamily::Operand) {
         return BracedView::Absent;
     }
@@ -422,7 +422,7 @@ pub fn braced_operandus_view_strict<'a>(
         Err(error) => return BracedView::Malformed(error),
     };
 
-    BracedView::Valid(BracedOperandusView {
+    BracedView::Valid(BracedOperandView {
         is_rest,
         ty,
         binding,

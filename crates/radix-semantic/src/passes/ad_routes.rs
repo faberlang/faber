@@ -84,7 +84,7 @@ fn ad_annotations(annotations: &[Annotation]) -> impl Iterator<Item = (&Annotati
     annotations
         .iter()
         .filter_map(|annotation| match &annotation.kind {
-            AnnotationKind::Ad(ad) => Some((annotation, ad.route)),
+            AnnotationKind::Route(ad) => Some((annotation, ad.route)),
             _ => None,
         })
 }
@@ -197,7 +197,7 @@ fn check_handler(
     if !func.type_params.is_empty() {
         errors.push(invalid(span, "answer_handler_generic"));
     }
-    if all().any(|a| matches!(a.kind, AnnotationKind::Nucleum(_))) {
+    if all().any(|a| matches!(a.kind, AnnotationKind::Kernel(_))) {
         errors.push(invalid(span, "answer_handler_kernel"));
     }
     if all().any(|a| annotation_named(a, interner, "externa")) {

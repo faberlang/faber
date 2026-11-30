@@ -67,12 +67,12 @@ pub(crate) fn literal_to_hir(
         }),
         Literal::String(value) => Ok(HirLiteral::String(*value)),
         Literal::Ascii(value) => Ok(HirLiteral::Ascii(*value)),
-        Literal::Octeti(value) => Ok(HirLiteral::Octeti(*value)),
+        Literal::Bytes(value) => Ok(HirLiteral::Octeti(*value)),
         // Preserve the absence of flags rather than invent a target-specific default.
         Literal::Regex(pattern) => Ok(HirLiteral::Regex(*pattern, None)),
-        Literal::JsonValor(value) => Ok(HirLiteral::JsonValor(value.clone())),
+        Literal::JsonValue(value) => Ok(HirLiteral::JsonValor(value.clone())),
         Literal::Bool(value) => Ok(HirLiteral::Bool(*value)),
         Literal::Nil => Ok(HirLiteral::Nil),
-        Literal::Forma(_) => Err("forma template literals must lower through forma capture"),
+        Literal::Template(_) => Err("forma template literals must lower through forma capture"),
     }
 }

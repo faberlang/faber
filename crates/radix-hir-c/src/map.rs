@@ -159,7 +159,7 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         use radix_syntax::JsonValue;
         match (value, v) {
-            (JsonValue::Numerus(n), Elem::Int) => self.int(i128::from(*n)),
+            (JsonValue::Int(n), Elem::Int) => self.int(i128::from(*n)),
             (JsonValue::String(symbol), Elem::Text) => {
                 let raw = self.names.resolve_symbol(*symbol);
                 let decoded = radix_codegen_shared::unescape_faber_text(raw);

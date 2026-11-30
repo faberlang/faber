@@ -219,7 +219,7 @@ fn parses_type_position_markers_on_closure_params() {
     let StmtKind::Var(binding) = &program.statements[0].kind else {
         panic!("expected fixum");
     };
-    let ExprKind::Clausura(clausura) = &binding.init.as_ref().expect("init").kind else {
+    let ExprKind::Closure(clausura) = &binding.init.as_ref().expect("init").kind else {
         panic!("expected clausura");
     };
     assert!(matches!(
@@ -704,7 +704,7 @@ fn parses_sparsa_sugar_with_infer_shape() {
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
     };
-    let TypeExprKind::Sparsa(elem, figura) = &func.params[0].ty.kind else {
+    let TypeExprKind::Sparse(elem, figura) = &func.params[0].ty.kind else {
         panic!("expected sparsa sugar type");
     };
     let TypeExprKind::Named(elem_name, _) = &elem.kind else {
@@ -721,7 +721,7 @@ fn parses_sparsa_sugar_with_bracket_shape() {
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
     };
-    let TypeExprKind::Sparsa(elem, figura) = &func.params[0].ty.kind else {
+    let TypeExprKind::Sparse(elem, figura) = &func.params[0].ty.kind else {
         panic!("expected sparsa sugar type");
     };
     let TypeExprKind::Named(elem_name, _) = &elem.kind else {
@@ -741,7 +741,7 @@ fn parses_sparsa_sugar_rank_zero_brackets() {
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
     };
-    let TypeExprKind::Sparsa(_, figura) = &func.params[0].ty.kind else {
+    let TypeExprKind::Sparse(_, figura) = &func.params[0].ty.kind else {
         panic!("expected sparsa sugar type");
     };
     let ShapeExpr::Tuple(dims) = figura else {
@@ -757,7 +757,7 @@ fn parses_sparsa_sugar_unsigned_width() {
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
     };
-    let TypeExprKind::Sparsa(elem, figura) = &func.params[0].ty.kind else {
+    let TypeExprKind::Sparse(elem, figura) = &func.params[0].ty.kind else {
         panic!("expected sparsa sugar type");
     };
     let TypeExprKind::Named(elem_name, _) = &elem.kind else {
@@ -920,7 +920,7 @@ fn parses_sparsa_with_literal_shape() {
         panic!("expected function");
     };
     let ty = &func.params[0].ty;
-    let TypeExprKind::Sparsa(elem, figura) = &ty.kind else {
+    let TypeExprKind::Sparse(elem, figura) = &ty.kind else {
         panic!("expected sparsa type");
     };
     let TypeExprKind::Named(elem_name, _) = &elem.kind else {
@@ -942,7 +942,7 @@ fn parses_sparsa_with_infer_shape_hole() {
         panic!("expected function");
     };
     let ty = &func.params[0].ty;
-    let TypeExprKind::Sparsa(elem, figura) = &ty.kind else {
+    let TypeExprKind::Sparse(elem, figura) = &ty.kind else {
         panic!("expected sparsa type");
     };
     assert!(
@@ -1120,7 +1120,7 @@ fn parses_promissum_failable_type_with_exit_arrow_channel() {
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
     };
-    let TypeExprKind::PromissumFailable(success, alternate) = &func.params[0].ty.kind else {
+    let TypeExprKind::PromiseFailable(success, alternate) = &func.params[0].ty.kind else {
         panic!("expected failable promissum type");
     };
     let TypeExprKind::Named(success, _) = &success.kind else {

@@ -2446,7 +2446,7 @@ fn function_body_contains_ad(
             if self.found {
                 return;
             }
-            if matches!(expr.kind, ExprKind::Ad(_)) {
+            if matches!(expr.kind, ExprKind::Route(_)) {
                 self.found = true;
                 return;
             }

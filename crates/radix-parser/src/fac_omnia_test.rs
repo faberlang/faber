@@ -195,10 +195,10 @@ fn closure_fac_body_accepts_batch_modifier() {
     let radix_syntax::ExprKind::Call(call) = &var.init.as_ref().expect("initializer").kind else {
         panic!("expected closure call");
     };
-    let radix_syntax::ExprKind::Clausura(closure) = &call.args[0].value.kind else {
+    let radix_syntax::ExprKind::Closure(closure) = &call.args[0].value.kind else {
         panic!("expected closure");
     };
-    let radix_syntax::ClausuraBody::Fac(fac) = &closure.body else {
+    let radix_syntax::ClosureBody::Do(fac) = &closure.body else {
         panic!("expected fac closure body");
     };
     assert_eq!(fac.modifier, DoModifier::Batch);

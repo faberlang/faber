@@ -8,7 +8,7 @@
 use crate::test_support::{assert_parse_error_issue_la, parse_ok_la};
 use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
-use radix_syntax::{ConversioExpr, ConversioPolicy, Expr, ExprKind, Literal, StmtKind};
+use radix_syntax::{ConversionExpr, ConversionPolicy, Expr, ExprKind, Literal, StmtKind};
 
 fn initializer(result: &ParseResult, index: usize) -> &Expr {
     let program = result.program.as_ref().expect("program");
@@ -18,37 +18,37 @@ fn initializer(result: &ParseResult, index: usize) -> &Expr {
     var.init.as_deref().expect("initializer")
 }
 
-fn conversion(expr: &Expr) -> &ConversioExpr {
-    let ExprKind::Conversio(conversion) = &expr.kind else {
+fn conversion(expr: &Expr) -> &ConversionExpr {
+    let ExprKind::Conversion(conversion) = &expr.kind else {
         panic!("expected conversio expression, got {:?}", expr.kind);
     };
     conversion
 }
 
-fn via_name(result: &ParseResult, conversion: &ConversioExpr) -> Option<String> {
+fn via_name(result: &ParseResult, conversion: &ConversionExpr) -> Option<String> {
     conversion
         .via
         .as_ref()
         .map(|via| result.interner.resolve(via.word.name).to_owned())
 }
 
-fn via_policy(conversion: &ConversioExpr) -> Option<ConversioPolicy> {
+fn via_policy(conversion: &ConversionExpr) -> Option<ConversionPolicy> {
     conversion.via.as_ref().and_then(|via| via.policy)
 }
 
 #[test]
 fn via_clause_carries_its_hint_and_policy_claim_on_the_conversion() {
     for (hint, expected_policy) in [
-        ("le", Some(ConversioPolicy::Le)),
-        ("be", Some(ConversioPolicy::Be)),
-        ("hex", Some(ConversioPolicy::Hex)),
-        ("bin", Some(ConversioPolicy::Bin)),
-        ("oct", Some(ConversioPolicy::Oct)),
-        ("code", Some(ConversioPolicy::Code)),
-        ("floor", Some(ConversioPolicy::Floor)),
-        ("ceil", Some(ConversioPolicy::Ceil)),
-        ("trunc", Some(ConversioPolicy::Trunc)),
-        ("half_even", Some(ConversioPolicy::HalfEven)),
+        ("le", Some(ConversionPolicy::Le)),
+        ("be", Some(ConversionPolicy::Be)),
+        ("hex", Some(ConversionPolicy::Hex)),
+        ("bin", Some(ConversionPolicy::Bin)),
+        ("oct", Some(ConversionPolicy::Oct)),
+        ("code", Some(ConversionPolicy::Code)),
+        ("floor", Some(ConversionPolicy::Floor)),
+        ("ceil", Some(ConversionPolicy::Ceil)),
+        ("trunc", Some(ConversionPolicy::Trunc)),
+        ("half_even", Some(ConversionPolicy::HalfEven)),
         ("Bits", None),
         ("Floor", None),
         ("unknown_hint", None),
@@ -259,7 +259,7 @@ fn a_translated_pack_chooses_its_own_clause_and_policy_words() {
     assert!(result.success(), "errors: {:?}", result.errors);
     let conv = conversion(initializer(&result, 0));
     assert_eq!(via_name(&result, conv).as_deref(), Some("ست_عشري"));
-    assert_eq!(via_policy(conv), Some(ConversioPolicy::Hex));
+    assert_eq!(via_policy(conv), Some(ConversionPolicy::Hex));
     assert!(conv.recovery.is_some());
 
     let rounded = parse(lex_with_locale_pack(
@@ -272,7 +272,7 @@ fn a_translated_pack_chooses_its_own_clause_and_policy_words() {
         via_name(&rounded, rounded_conv).as_deref(),
         Some("تقريب_لأسفل")
     );
-    assert_eq!(via_policy(rounded_conv), Some(ConversioPolicy::Floor));
+    assert_eq!(via_policy(rounded_conv), Some(ConversionPolicy::Floor));
 
     // An English policy word that the translated pack does not declare stays
     // unclaimed (`policy: None`), preserving the authored word for diagnostics.

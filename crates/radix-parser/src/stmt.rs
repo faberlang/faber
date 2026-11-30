@@ -60,7 +60,7 @@ pub(super) struct LoopBinders {
     pub(super) bindings: Vec<Vec<BindingPattern>>,
     /// Per-binder conversion tails, same shape as `bindings`; `Some` only
     /// after a [`BindingPattern::Ident`] binder that wrote a `↦` tail.
-    pub(super) conversions: Vec<Vec<Option<ConversioTail>>>,
+    pub(super) conversions: Vec<Vec<Option<ConversionTail>>>,
 }
 
 // CONDITIONAL STATEMENTS
@@ -85,18 +85,18 @@ impl Parser {
     /// # Errors
     ///
     /// Returns an error for a missing condition/body, invalid tail, or malformed catch.
-    pub(super) fn parse_si_stmt(&mut self) -> Result<StmtKind, ParseError> {
+    pub(super) fn parse_if_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Si)?;
-        Ok(StmtKind::If(self.parse_si_tail()?))
+        Ok(StmtKind::If(self.parse_if_tail()?))
     }
 
     /// Parse the shared condition/body/catch/tail after `si` or `sin` has been consumed.
     ///
     /// Each catch belongs to the immediately preceding branch, not the whole chain.
-    fn parse_si_tail(&mut self) -> Result<IfStmt, ParseError> {
+    fn parse_if_tail(&mut self) -> Result<IfStmt, ParseError> {
         let cond = Box::new(self.parse_expression()?);
-        let then = self.parse_ergo_body()?;
-        let catch = self.try_parse_cape_stmt()?;
+        let then = self.parse_then_body()?;
+        let catch = self.try_parse_catch_stmt()?;
 
         // Comments and blank lines between branches of one chain sit at the
         // ordinary statement-level divider position. Capture them as
@@ -107,11 +107,11 @@ impl Parser {
         {
             let leading_trivia = self.parse_leading_trivia();
             if self.eat_keyword_ident(TokenKind::Secus) {
-                Some(self.parse_secus_stmt(leading_trivia)?)
+                Some(self.parse_else_stmt(leading_trivia)?)
             } else {
                 self.expect_keyword_ident(TokenKind::Sin)?;
                 Some(ElseClause::ElseIf {
-                    stmt: Box::new(self.parse_si_tail()?),
+                    stmt: Box::new(self.parse_if_tail()?),
                     leading_trivia,
                 })
             }
@@ -132,7 +132,7 @@ impl Parser {
     /// `∴` belongs to closure syntax, so accepting it here would erase a context error.
     /// An `ergo` body is one full `Stmt`, including that statement's own optional clauses;
     /// this makes a catch on a nested statement bind before a catch on the outer branch.
-    fn parse_ergo_body(&mut self) -> Result<IfBody, ParseError> {
+    fn parse_then_body(&mut self) -> Result<IfBody, ParseError> {
         if self.check(&TokenKind::LBrace) {
             Ok(IfBody::Block(self.parse_block()?))
         } else if self.check(&TokenKind::Therefore) {
@@ -148,14 +148,14 @@ impl Parser {
     ///
     /// Reject `secus si` rather than silently treating two statements as a `sin` alias.
     /// The result retains `leading_trivia` for either the braced or single-statement shape.
-    fn parse_secus_stmt(&mut self, leading_trivia: Vec<Trivia>) -> Result<ElseClause, ParseError> {
+    fn parse_else_stmt(&mut self, leading_trivia: Vec<Trivia>) -> Result<ElseClause, ParseError> {
         if self.check_keyword_ident(TokenKind::Si) {
             return Err(self.expected_statement_error("secus_si_else_if"));
         }
 
         if self.check(&TokenKind::LBrace) {
             let body = self.parse_block()?;
-            let catch = self.try_parse_cape_stmt()?;
+            let catch = self.try_parse_catch_stmt()?;
             Ok(ElseClause::Block {
                 body,
                 catch,
@@ -165,7 +165,7 @@ impl Parser {
             Err(self.therefore_wrong_context_error())
         } else if self.eat_keyword_ident(TokenKind::Ergo) {
             let stmt = Box::new(self.parse_stmt()?);
-            let catch = self.try_parse_cape_stmt()?;
+            let catch = self.try_parse_catch_stmt()?;
             Ok(ElseClause::Stmt {
                 stmt,
                 catch,
@@ -202,12 +202,12 @@ impl Parser {
     ///
     /// Records a pre-test loop; condition typing and legal transfers are checked later.
     /// Missing conditions, bodies, or catch components return a `ParseError`.
-    pub(super) fn parse_dum_stmt(&mut self) -> Result<StmtKind, ParseError> {
+    pub(super) fn parse_while_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Dum)?;
 
         let cond = Box::new(self.parse_expression()?);
-        let body = self.parse_ergo_body()?;
-        let catch = self.try_parse_cape_stmt()?;
+        let body = self.parse_then_body()?;
+        let catch = self.try_parse_catch_stmt()?;
 
         Ok(StmtKind::While(WhileStmt { cond, body, catch }))
     }
@@ -218,7 +218,7 @@ impl Parser {
     /// mode and one or more sources joined by `et`/`and`; binders mirror that
     /// grouping. The whole binder series is optional. Parenthesized `and`
     /// remains a boolean operator in a source.
-    pub(super) fn parse_itera_stmt(&mut self) -> Result<StmtKind, ParseError> {
+    pub(super) fn parse_for_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Itera)?;
 
         let LoopClauses {
@@ -232,7 +232,7 @@ impl Parser {
             TokenKind::Ident(sym) if self.keyword_claim_id(sym) == Some(radix_lexer::KeywordId::Filum)
         ) {
             self.advance();
-            Some(self.parse_filum_lane_directive()?)
+            Some(self.parse_thread_lane_directive()?)
         } else {
             None
         };
@@ -248,7 +248,7 @@ impl Parser {
             for source in &clause.sources {
                 if matches!(
                     source.kind,
-                    ExprKind::Sort(_) | ExprKind::Reducta(_) | ExprKind::CarriedReducta(_)
+                    ExprKind::Sort(_) | ExprKind::Reduce(_) | ExprKind::CarriedReduce(_)
                 ) {
                     self.errors.push(
                         ParseError::structured(ParseErrorKind::ExpressionInvalid, source.span)
@@ -275,8 +275,8 @@ impl Parser {
             );
         }
 
-        let body = self.parse_ergo_body()?;
-        let catch = self.try_parse_cape_stmt()?;
+        let body = self.parse_then_body()?;
+        let catch = self.try_parse_catch_stmt()?;
         Ok(StmtKind::For(ForStmt {
             clauses,
             bindings,
@@ -305,7 +305,7 @@ impl Parser {
         let de_mode = self.check_keyword_ident(TokenKind::De);
         if de_mode {
             self.advance();
-            let source = self.parse_itera_source()?;
+            let source = self.parse_for_source()?;
             clauses.push(ForClause {
                 mode: ForMode::Ref,
                 sources: vec![source],
@@ -353,7 +353,7 @@ impl Parser {
                 } else if implied_range_clause {
                     self.parse_implied_range(false)?
                 } else {
-                    self.parse_itera_source()?
+                    self.parse_for_source()?
                 };
                 let mut sources = vec![first_source];
                 while self.eat_identifier_text(radix_lexer::KeywordId::Cum) {
@@ -362,7 +362,7 @@ impl Parser {
                     {
                         self.parse_implied_range(false)?
                     } else {
-                        self.parse_itera_source()?
+                        self.parse_for_source()?
                     };
                     sources.push(source);
                 }
@@ -379,7 +379,7 @@ impl Parser {
         let sort_scope = self.sort_body_barred_at;
         self.sort_body_barred_at = Some(self.expression_contexts.saturating_add(1));
         let apud_result = if self.eat_keyword_ident(TokenKind::Apud) {
-            self.parse_apud_clause()
+            self.parse_coordinate_clause()
         } else {
             Ok(Vec::new())
         };
@@ -432,7 +432,7 @@ impl Parser {
                         .collect()
                 })
                 .collect();
-            let conversions: Vec<Vec<Option<ConversioTail>>> = bindings
+            let conversions: Vec<Vec<Option<ConversionTail>>> = bindings
                 .iter()
                 .map(|group| (0..group.len()).map(|_| None).collect())
                 .collect();
@@ -463,12 +463,12 @@ impl Parser {
             }
 
             let mut binder_groups = Vec::new();
-            let mut conversion_groups: Vec<Vec<Option<ConversioTail>>> = Vec::new();
+            let mut conversion_groups: Vec<Vec<Option<ConversionTail>>> = Vec::new();
             loop {
                 let mut group = Vec::new();
-                let mut tails: Vec<Option<ConversioTail>> = Vec::new();
+                let mut tails: Vec<Option<ConversionTail>> = Vec::new();
                 loop {
-                    let binding = self.parse_itera_binding()?;
+                    let binding = self.parse_for_binding()?;
                     let tail = if self.check(&TokenKind::Conversio) {
                         match &binding {
                             BindingPattern::Ident(_) => {
@@ -529,7 +529,7 @@ impl Parser {
     /// In itera heads a top-level `_` is not a binder: the head may omit the
     /// binder entirely (`PARSE001 underscore_name_refused`). Wildcards remain
     /// valid inside array and object binder patterns.
-    fn parse_itera_binding(&mut self) -> Result<BindingPattern, ParseError> {
+    fn parse_for_binding(&mut self) -> Result<BindingPattern, ParseError> {
         if let TokenKind::Underscore(_) = self.peek().kind {
             let span = self.advance().span;
             return Err(Self::underscore_name_error(span));
@@ -540,7 +540,7 @@ impl Parser {
     /// Parse one source while holding sort/reduction bodies, lockstep joins, and
     /// empty-brace loop bodies for the enclosing clause. Parentheses enter a
     /// deeper expression context where those forms remain unrestricted.
-    fn parse_itera_source(&mut self) -> Result<Expr, ParseError> {
+    fn parse_for_source(&mut self) -> Result<Expr, ParseError> {
         let previous_sort_bar = self.sort_body_barred_at;
         let barrier = self.expression_contexts.saturating_add(1);
         self.sort_body_barred_at = Some(barrier);
@@ -554,7 +554,7 @@ impl Parser {
     /// Shared with expression constructs. Preserves source order without checking name
     /// uniqueness or rank agreement; a missing name or closing bracket returns an error.
     /// A comma always requires another name, so a trailing comma is not accepted.
-    pub(super) fn parse_apud_clause(&mut self) -> Result<Vec<Ident>, ParseError> {
+    pub(super) fn parse_coordinate_clause(&mut self) -> Result<Vec<Ident>, ParseError> {
         self.expect_issue(&TokenKind::LBracket, "apud_coordinates_start")?;
 
         let mut coordinates = vec![self.parse_ident()?];
@@ -582,7 +582,7 @@ impl Parser {
     /// dispatch. Cases remain in source order; an empty case list is allowed and
     /// `default = None` means no authored `ceterum`. The default must be last because
     /// parsing then requires `}`. Missing bodies, closers, or arm introducers fail.
-    pub(super) fn parse_elige_stmt(&mut self) -> Result<StmtKind, ParseError> {
+    pub(super) fn parse_switch_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Elige)?;
 
         let expr = Box::new(self.parse_expression()?);
@@ -596,23 +596,23 @@ impl Parser {
             if self.eat_keyword_ident(TokenKind::Casu) {
                 let start = self.current_span();
                 let value = Box::new(self.parse_expression()?);
-                let body = self.parse_ergo_body()?;
+                let body = self.parse_then_body()?;
                 let span = start.merge(self.previous_span());
                 cases.push(SwitchCase { value, body, span });
             } else if self.eat_keyword_ident(TokenKind::Ceterum) {
                 let start = self.current_span();
-                let body = self.parse_ergo_body()?;
+                let body = self.parse_then_body()?;
                 let span = start.merge(self.previous_span());
                 default = Some(DefaultCase { body, span });
                 break;
             } else {
-                return Err(self.invalid_casu_arm_error());
+                return Err(self.invalid_match_arm_error());
             }
         }
 
         self.expect_issue(&TokenKind::RBrace, "elige_body_end")?;
 
-        let catch = self.try_parse_cape_stmt()?;
+        let catch = self.try_parse_catch_stmt()?;
 
         Ok(StmtKind::Switch(SwitchStmt {
             expr,
@@ -644,11 +644,11 @@ impl Parser {
     /// empty; `default = None` means no authored default. This form has no catch tail.
     /// Missing arm bodies or delimiters return errors; migrated subjects are retained
     /// with accumulated diagnostics for recovery, not certified as valid paths.
-    pub(super) fn parse_discerne_stmt(&mut self) -> Result<StmtKind, ParseError> {
+    pub(super) fn parse_match_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Discerne)?;
 
-        let exhaustive = self.eat_discerne_exhaustive_marker();
-        let subjects = self.parse_discerne_subjects()?;
+        let exhaustive = self.eat_match_exhaustive_marker();
+        let subjects = self.parse_match_subjects()?;
 
         self.expect_issue(&TokenKind::LBrace, "discerne_body_start")?;
 
@@ -659,7 +659,7 @@ impl Parser {
             if self.eat_keyword_ident(TokenKind::Casu) {
                 let start = self.current_span();
                 let patterns = self.parse_patterns()?;
-                let body = self.parse_ergo_body()?;
+                let body = self.parse_then_body()?;
                 let span = start.merge(self.previous_span());
                 arms.push(MatchArm {
                     patterns,
@@ -668,12 +668,12 @@ impl Parser {
                 });
             } else if self.eat_keyword_ident(TokenKind::Ceterum) {
                 let start = self.current_span();
-                let body = self.parse_ergo_body()?;
+                let body = self.parse_then_body()?;
                 let span = start.merge(self.previous_span());
                 default = Some(DefaultCase { body, span });
                 break;
             } else {
-                return Err(self.invalid_casu_arm_error());
+                return Err(self.invalid_match_arm_error());
             }
         }
 
@@ -688,7 +688,7 @@ impl Parser {
     }
 
     /// Claim `omnia` only when another subject word follows; otherwise leave it as a name.
-    fn eat_discerne_exhaustive_marker(&mut self) -> bool {
+    fn eat_match_exhaustive_marker(&mut self) -> bool {
         if !self.check_keyword_ident(TokenKind::Omnia) {
             return false;
         }
@@ -719,11 +719,11 @@ impl Parser {
     ///
     /// A comma is the retired separator: it is reported once for the header
     /// and read as `cum`, so the rest of the header parses without a cascade.
-    fn parse_discerne_subjects(&mut self) -> Result<Vec<Expr>, ParseError> {
+    fn parse_match_subjects(&mut self) -> Result<Vec<Expr>, ParseError> {
         let mut subjects = Vec::new();
         let mut comma_reported = false;
         loop {
-            subjects.push(self.parse_discerne_subject()?);
+            subjects.push(self.parse_match_subject()?);
             if self.eat_identifier_text(radix_lexer::KeywordId::Cum) {
                 continue;
             }
@@ -751,7 +751,7 @@ impl Parser {
     /// Parse one subject: a name or member path (`ego` included), never an
     /// expression. Anything else is parsed as an expression for recovery and
     /// reported as `discerne_subject_not_path`.
-    fn parse_discerne_subject(&mut self) -> Result<Expr, ParseError> {
+    fn parse_match_subject(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let checkpoint = self.checkpoint();
         if self.at_subject_path_start() {
@@ -790,7 +790,7 @@ impl Parser {
             self.advance();
             Expr {
                 id: self.next_id(),
-                kind: ExprKind::Ego(span),
+                kind: ExprKind::Self_(span),
                 span,
             }
         } else {
@@ -817,7 +817,7 @@ impl Parser {
     }
 
     /// Name both legal dispatch-arm introducers at the current token without consuming it.
-    fn invalid_casu_arm_error(&self) -> ParseError {
+    fn invalid_match_arm_error(&self) -> ParseError {
         ParseError::structured(ParseErrorKind::CasuArmInvalid, self.current_span())
             .with_arg("casu", "casu")
             .with_arg("ceterum", "ceterum")
@@ -833,7 +833,7 @@ impl Parser {
     ///
     /// Clauses retain source order. The loop also accepts an empty body; nonempty
     /// coverage is not established here. Missing `si`, conditions, bodies, or `}` fail.
-    pub(super) fn parse_custodi_stmt(&mut self) -> Result<StmtKind, ParseError> {
+    pub(super) fn parse_guard_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Custodi)?;
         self.expect_issue(&TokenKind::LBrace, "custodi_body_start")?;
 
@@ -843,7 +843,7 @@ impl Parser {
             self.expect_keyword_ident(TokenKind::Si)?;
             let start = self.current_span();
             let cond = Box::new(self.parse_expression()?);
-            let body = self.parse_ergo_body()?;
+            let body = self.parse_then_body()?;
             let span = start.merge(self.previous_span());
             clauses.push(GuardClause { cond, body, span });
         }
@@ -864,13 +864,13 @@ impl Parser {
     /// At statement level, a trailing `dum` turns `fac` into a do-while form.
     /// Closure bodies call the shared construct with `allow_while = false` so
     /// expression syntax cannot smuggle in a statement loop.
-    pub(super) fn parse_fac_stmt(&mut self) -> Result<StmtKind, ParseError> {
-        Ok(StmtKind::Do(self.parse_fac_construct(true)?))
+    pub(super) fn parse_do_stmt(&mut self) -> Result<StmtKind, ParseError> {
+        Ok(StmtKind::Do(self.parse_do_construct(true)?))
     }
 
     /// Parse the shared `fac` block at its keyword for a statement or closure body.
     ///
-    /// `allow_while` is true only for the statement route. `FacModifier::None`, `catch = None`,
+    /// `allow_while` is true only for the statement route. `DoModifier::None`, `catch = None`,
     /// and `while_ = None` record absent syntax, not semantic defaults computed here.
     ///
     /// # Errors
@@ -878,7 +878,7 @@ impl Parser {
     /// Rejects repeated or combined modifiers, malformed blocks/catches/conditions, a trailing
     /// `dum` in a closure body, and `cape` after `dum`. Catch must precede the loop condition
     /// so it unambiguously belongs to the block rather than a following statement.
-    pub(super) fn parse_fac_construct(&mut self, allow_while: bool) -> Result<DoStmt, ParseError> {
+    pub(super) fn parse_do_construct(&mut self, allow_while: bool) -> Result<DoStmt, ParseError> {
         self.expect_keyword_ident(TokenKind::Fac)?;
 
         let modifier = if self.eat_keyword_ident(TokenKind::Omnia) {
@@ -907,7 +907,7 @@ impl Parser {
             .with_arg("issue", "fac_modifier_redundant"));
         }
         let body = self.parse_block()?;
-        let catch = self.try_parse_cape_stmt()?;
+        let catch = self.try_parse_catch_stmt()?;
 
         let (while_leading_trivia, while_) = if self.check_keyword_ident(TokenKind::Dum) {
             let leading_trivia = self.parse_leading_trivia();
@@ -956,7 +956,7 @@ impl Parser {
     /// swallowed as its payload. `value = None` means no authored return value,
     /// including before EOF, `}`, or `;`; no terminator is consumed by this helper.
     /// A present but malformed expression fails. Return-context legality is checked later.
-    pub(super) fn parse_redde_stmt(&mut self) -> Result<StmtKind, ParseError> {
+    pub(super) fn parse_return_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Redde)?;
 
@@ -1009,7 +1009,7 @@ impl Parser {
     ///
     /// Keeps the keyword's byte span; no enclosing-loop check occurs here.
     /// Returns an error if the expected introducer is absent.
-    pub(super) fn parse_rumpe_stmt(&mut self) -> Result<StmtKind, ParseError> {
+    pub(super) fn parse_break_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let span = self.current_span();
         self.expect_keyword_ident(TokenKind::Rumpe)?;
         Ok(StmtKind::Break(BreakStmt { span }))
@@ -1025,7 +1025,7 @@ impl Parser {
     ///
     /// Keeps the keyword's byte span; no enclosing-loop check occurs here.
     /// Returns an error if the expected introducer is absent.
-    pub(super) fn parse_perge_stmt(&mut self) -> Result<StmtKind, ParseError> {
+    pub(super) fn parse_continue_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let span = self.current_span();
         self.expect_keyword_ident(TokenKind::Perge)?;
         Ok(StmtKind::Continue(ContinueStmt { span }))
@@ -1033,12 +1033,12 @@ impl Parser {
 
     /// Parse `cede value` as a yield statement.
     ///
-    /// The AST keeps the historical `ExprKind::Cede` carrier so HIR lowering can
+    /// The AST keeps an `ExprKind::Yield` carrier so HIR lowering can
     /// produce the canonical `Yield` operation, but expression parsing no longer
     /// accepts `cede` in initializer, argument, or return-value positions. Allocates an
     /// expression ID for that carrier; the outer statement ID belongs to `parse_stmt`.
     /// Missing or malformed yield values return an error; generator legality is later.
-    pub(super) fn parse_cede_stmt(&mut self) -> Result<StmtKind, ParseError> {
+    pub(super) fn parse_yield_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Cede)?;
         let expr = self.parse_expression()?;
@@ -1047,7 +1047,7 @@ impl Parser {
         Ok(StmtKind::Expr(ExprStmt {
             expr: Box::new(Expr {
                 id,
-                kind: ExprKind::Cede(CedeExpr {
+                kind: ExprKind::Yield(YieldExpr {
                     expr: Box::new(expr),
                 }),
                 span,
@@ -1075,7 +1075,7 @@ impl Parser {
     /// The synthetic inner statement gets a fresh parse-local ID and no annotations or
     /// trivia; the outer dispatcher retains the authored statement's attachments.
     /// A missing value or malformed same-line guard fails; error-channel typing is later.
-    pub(super) fn parse_iace_stmt(&mut self) -> Result<StmtKind, ParseError> {
+    pub(super) fn parse_throw_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Iace)?;
         let value = Box::new(self.parse_expression()?);
@@ -1132,7 +1132,7 @@ impl Parser {
     /// As for guarded `iace`, the synthetic inner statement has a fresh ID and empty
     /// attachments. Missing values or malformed same-line guards return a parse error;
     /// parsing this node does not itself panic or execute its payload.
-    pub(super) fn parse_mori_stmt(&mut self) -> Result<StmtKind, ParseError> {
+    pub(super) fn parse_panic_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Mori)?;
         let value = Box::new(self.parse_expression()?);
@@ -1172,7 +1172,7 @@ impl Parser {
     /// Parse a payload-free `tacet`, retaining the keyword's byte span.
     ///
     /// Fails only if the introducer is absent; contextual legality belongs to analysis.
-    pub(super) fn parse_tacet_stmt(&mut self) -> Result<StmtKind, ParseError> {
+    pub(super) fn parse_pass_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let span = self.current_span();
         self.expect_keyword_ident(TokenKind::Tacet)?;
         Ok(StmtKind::Pass(PassStmt { span }))
@@ -1196,7 +1196,7 @@ impl Parser {
     /// rather than parsed as a separate statement that silently drops it. `message = None`
     /// means no authored failure payload. Malformed conditions or messages also fail;
     /// the parser records assertion syntax without evaluating it.
-    pub(super) fn parse_adfirma_stmt(&mut self) -> Result<StmtKind, ParseError> {
+    pub(super) fn parse_assert_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Adfirma)?;
 
         let cond = Box::new(self.parse_expression()?);
@@ -1301,7 +1301,7 @@ impl Parser {
     /// Keeps a nonempty ordered argument list and the selected output kind. Parsing has
     /// no output side effect. The dispatcher leaves keyword-plus-`(` forms to user calls.
     /// Missing separators, trailing commas at statement boundaries, or invalid values fail.
-    pub(super) fn parse_scribe_stmt(&mut self) -> Result<StmtKind, ParseError> {
+    pub(super) fn parse_output_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let token = self.peek_at(0).clone();
         let kind = if self.eat_keyword_ident(TokenKind::Scribe) {
             OutputKind::Write
@@ -1367,7 +1367,7 @@ impl Parser {
     /// when their clauses are absent, and the body must be braced, not `ergo`. Missing clause
     /// payloads or the body fail; this helper does not enforce top-level placement,
     /// uniqueness, or the type of the exit expression.
-    pub(super) fn parse_incipit_stmt(&mut self) -> Result<StmtKind, ParseError> {
+    pub(super) fn parse_entry_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let keyword_async = if self.eat_keyword_ident(TokenKind::Incipit) {
             false
         } else {
@@ -1456,7 +1456,7 @@ impl Parser {
     ///
     /// The diagnostic points at the introducer rather than any route payload. This helper
     /// never produces a statement; it does not try to reinterpret or recover the route.
-    pub(super) fn parse_ad_stmt(&mut self) -> Result<StmtKind, ParseError> {
+    pub(super) fn parse_route_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let keyword_span = self.current_span();
         self.expect_keyword_ident(TokenKind::Ad)?;
         Err(Self::invalid_statement_error_at(
@@ -1658,7 +1658,7 @@ impl Parser {
     /// across branches, loops, and `fac`. `Ok(None)` consumes nothing when no catch keyword
     /// follows; once `cape` is consumed, a missing binding or braced body returns an error.
     /// The stored span starts at the binding, not at `cape`, and ends after the handler body.
-    fn try_parse_cape_stmt(&mut self) -> Result<Option<CatchClause>, ParseError> {
+    fn try_parse_catch_stmt(&mut self) -> Result<Option<CatchClause>, ParseError> {
         if !self.check_keyword_ident(TokenKind::Cape) {
             return Ok(None);
         }

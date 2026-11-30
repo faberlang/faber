@@ -644,7 +644,7 @@ fn lower_alias_pattern(
 pub fn lower_literal(lowerer: &mut Lowerer, lit: &Literal, span: Span) -> HirPattern {
     lowerer.current_span = span;
     let literal = match lit {
-        Literal::JsonValor(_) => {
+        Literal::JsonValue(_) => {
             lowerer.error("json_valor_pattern");
             HirLiteral::Nil
         }
@@ -652,7 +652,7 @@ pub fn lower_literal(lowerer: &mut Lowerer, lit: &Literal, span: Span) -> HirPat
             lowerer.error("regex_literal_pattern");
             HirLiteral::Nil
         }
-        Literal::Forma(_) => {
+        Literal::Template(_) => {
             lowerer.error("forma_literal_pattern");
             HirLiteral::Nil
         }

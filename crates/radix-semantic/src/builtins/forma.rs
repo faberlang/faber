@@ -153,7 +153,7 @@ pub fn program_uses_forma(program: &radix_syntax::Program, resolver: &Resolver) 
                 return;
             }
             match &expr.kind {
-                ExprKind::Literal(Literal::Forma(_)) => {
+                ExprKind::Literal(Literal::Template(_)) => {
                     self.found = true;
                     return;
                 }

@@ -1,7 +1,7 @@
 //! Width-expression lowering and limited shape recognition for `vector<T, size N>`.
 //!
 //! Widths share the type table's index arena with tensor shapes but denote a single dimension.
-//! Lowering delegates `FiguraExpr` terms after unwrapping a one-element outer surface tuple,
+//! Lowering delegates `ShapeExpr` terms after unwrapping a one-element outer surface tuple,
 //! using the caller's resolver and extending its type table. Syntax symbols must share that
 //! resolver's interner; returned IDs belong to the supplied table. Only the outer tuple arity
 //! is checked here, not every nested term's scalar shape. Errors carry an issue plus explanatory

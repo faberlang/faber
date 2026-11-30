@@ -162,7 +162,7 @@ fn parses_free_and_pure_on_closures_en_and_la() {
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected var decl");
     };
-    let ExprKind::Clausura(closure) = &var.init.as_ref().expect("init").kind else {
+    let ExprKind::Closure(closure) = &var.init.as_ref().expect("init").kind else {
         panic!("expected closure");
     };
     assert!(closure.is_free);
@@ -173,7 +173,7 @@ fn parses_free_and_pure_on_closures_en_and_la() {
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected var decl");
     };
-    let ExprKind::Clausura(closure) = &var.init.as_ref().expect("init").kind else {
+    let ExprKind::Closure(closure) = &var.init.as_ref().expect("init").kind else {
         panic!("expected closure");
     };
     assert!(closure.is_free);

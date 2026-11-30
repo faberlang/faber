@@ -2,7 +2,7 @@
 //!
 //! Contract: `insere` (en `embed`) is a contextual keyword. It is claimed in
 //! expression-primary position directly followed by a string literal, where it
-//! parses to `ExprKind::Insere` carrying the authored path. Whether an embed
+//! parses to `ExprKind::Embed` carrying the authored path. Whether an embed
 //! is legal at that position is lowering's decision, not the parser's.
 //! Without a following string the spelling stays an ordinary identifier.
 
@@ -29,7 +29,7 @@ fn module_constant_initializer_claims_insere() {
         panic!("expected constant var decl");
     };
     let init = decl.init.as_ref().expect("initializer");
-    let ExprKind::Insere(insere) = &init.kind else {
+    let ExprKind::Embed(insere) = &init.kind else {
         panic!("expected insere initializer, got {:?}", init.kind);
     };
     assert_eq!(symbol_name(&result, insere.path), "schema.sql");
@@ -40,7 +40,7 @@ fn genus_static_field_initializer_claims_insere() {
     let init = first_class_field_init_kind(
         "genus Icon {\n    fixum octeti LOGO = insere \"logo.png\"\n}\n",
     );
-    assert!(init.starts_with("Insere("), "got {init}");
+    assert!(init.starts_with("Embed("), "got {init}");
 }
 
 #[test]
@@ -49,7 +49,7 @@ fn every_field_modifier_default_claims_insere() {
         let source = format!("genus G {{\n    {modifier} textus s = insere \"x.txt\"\n}}\n");
         let init = first_class_field_init_kind(&source);
         assert!(
-            init.starts_with("Insere("),
+            init.starts_with("Embed("),
             "modifier `{modifier}`: got {init}"
         );
     }
@@ -58,7 +58,7 @@ fn every_field_modifier_default_claims_insere() {
 #[test]
 fn block_level_constant_claims_insere() {
     let result = parse_ok_la("incipit {\n    fixum textus x = insere \"a.txt\"\n}\n");
-    assert!(format!("{:?}", result.program).contains("Insere("));
+    assert!(format!("{:?}", result.program).contains("Embed("));
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn insere_is_claimed_in_any_expression_position() {
     // only recognizes the shape (keyword directly followed by a string).
     let result =
         parse_ok_la("incipit {\n    varia textus x ← \"a\"\n    x ← insere \"a.txt\"\n}\n");
-    assert!(format!("{:?}", result.program).contains("Insere("));
+    assert!(format!("{:?}", result.program).contains("Embed("));
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn insere_stays_an_identifier_without_a_following_string() {
 #[test]
 fn insere_call_stays_a_call() {
     let result = parse_ok_la("fixum numerus N = insere(3)");
-    assert!(!format!("{:?}", result.program).contains("Insere("));
+    assert!(!format!("{:?}", result.program).contains("Embed("));
 }
 
 #[test]

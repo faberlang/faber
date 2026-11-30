@@ -53,7 +53,7 @@ fn kernel_annotation(stmt: &Stmt) -> KernelTier {
         );
     };
     match &annotation.kind {
-        AnnotationKind::Nucleum(nucleum) => nucleum.tier,
+        AnnotationKind::Kernel(nucleum) => nucleum.tier,
         other => panic!("expected a synthesized nucleum annotation, got {other:?}"),
     }
 }
@@ -151,8 +151,8 @@ fn kernel_head_stacks_authored_annotations_behind_the_marker() {
     let program = result.program.as_ref().expect("program");
     let annotations = &program.statements[0].annotations;
     assert_eq!(annotations.len(), 2, "marker plus authored visibility");
-    assert!(matches!(annotations[0].kind, AnnotationKind::Nucleum(_)));
-    assert!(matches!(annotations[1].kind, AnnotationKind::Publica));
+    assert!(matches!(annotations[0].kind, AnnotationKind::Kernel(_)));
+    assert!(matches!(annotations[1].kind, AnnotationKind::Public));
 }
 
 #[test]
@@ -217,7 +217,7 @@ fn kernel_head_parses_as_a_genus_method_marker() {
     assert_eq!(member.annotations.len(), 1);
     assert!(matches!(
         member.annotations[0].kind,
-        AnnotationKind::Nucleum(_)
+        AnnotationKind::Kernel(_)
     ));
 }
 
@@ -228,7 +228,7 @@ fn english_kernel_head_spellings_parse() {
     assert!(result.errors.is_empty(), "{:?}", result.errors);
     let program = result.program.as_ref().expect("program");
     let stmt = &program.statements[0];
-    let AnnotationKind::Nucleum(nucleum) = &stmt.annotations[0].kind else {
+    let AnnotationKind::Kernel(nucleum) = &stmt.annotations[0].kind else {
         panic!("expected a synthesized nucleum marker under the en surface");
     };
     assert!(matches!(stmt.kind, StmtKind::Func(_)));

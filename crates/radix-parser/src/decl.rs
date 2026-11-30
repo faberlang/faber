@@ -196,18 +196,18 @@ impl Parser {
                 Some(TokenKind::Genus) => self.parse_class_decl()?,
                 Some(TokenKind::Implendum) => self.parse_interface_decl()?,
                 Some(TokenKind::Ordo) => self.parse_enum_decl()?,
-                Some(TokenKind::Sit) => self.parse_sit_decl()?,
+                Some(TokenKind::Sit) => self.parse_let_decl()?,
                 Some(TokenKind::Typus) => self.parse_type_alias_decl()?,
                 Some(TokenKind::Schema) => self.parse_schema_decl()?,
                 Some(TokenKind::Importa) => self.parse_import_decl()?,
-                Some(TokenKind::Proba) => StmtKind::Test(self.parse_proba_case()?),
-                Some(TokenKind::Probandum) => self.parse_probandum_decl()?,
-                Some(TokenKind::Custodi) => self.parse_custodi_stmt()?,
-                Some(TokenKind::Itera) => self.parse_itera_stmt()?,
-                Some(TokenKind::Iace) => self.parse_iace_stmt()?,
-                Some(TokenKind::Mori) => self.parse_mori_stmt()?,
-                Some(TokenKind::Cede) => self.parse_cede_stmt()?,
-                Some(TokenKind::Adfirma) => self.parse_adfirma_stmt()?,
+                Some(TokenKind::Proba) => StmtKind::Test(self.parse_test_case()?),
+                Some(TokenKind::Probandum) => self.parse_describe_decl()?,
+                Some(TokenKind::Custodi) => self.parse_guard_stmt()?,
+                Some(TokenKind::Itera) => self.parse_for_stmt()?,
+                Some(TokenKind::Iace) => self.parse_throw_stmt()?,
+                Some(TokenKind::Mori) => self.parse_panic_stmt()?,
+                Some(TokenKind::Cede) => self.parse_yield_stmt()?,
+                Some(TokenKind::Adfirma) => self.parse_assert_stmt()?,
                 Some(TokenKind::Requirit) => self.parse_require_stmt()?,
                 Some(TokenKind::Reice) => self.parse_reject_stmt()?,
                 // Scribe-family keywords claim statement-initial position only
@@ -216,21 +216,21 @@ impl Parser {
                 Some(TokenKind::Scribe | TokenKind::Nota | TokenKind::Mone | TokenKind::Vide)
                     if self.peek_at(1).kind != TokenKind::LParen =>
                 {
-                    self.parse_scribe_stmt()?
+                    self.parse_output_stmt()?
                 }
-                Some(TokenKind::Incipit) => self.parse_incipit_stmt()?,
+                Some(TokenKind::Incipit) => self.parse_entry_stmt()?,
                 Some(TokenKind::Ex) => self.parse_extract_stmt()?,
-                Some(TokenKind::Discerne) => self.parse_discerne_stmt()?,
-                Some(TokenKind::Dum) => self.parse_dum_stmt()?,
-                Some(TokenKind::Elige) => self.parse_elige_stmt()?,
-                Some(TokenKind::Fac) => self.parse_fac_stmt()?,
-                Some(TokenKind::Si) => self.parse_si_stmt()?,
-                Some(TokenKind::Perge) => self.parse_perge_stmt()?,
-                Some(TokenKind::Redde) => self.parse_redde_stmt()?,
-                Some(TokenKind::Rumpe) => self.parse_rumpe_stmt()?,
-                Some(TokenKind::Tacet) => self.parse_tacet_stmt()?,
-                Some(TokenKind::Ad) => self.parse_ad_stmt()?,
-                Some(TokenKind::Tacebit) => self.parse_tacebit_stmt(start)?,
+                Some(TokenKind::Discerne) => self.parse_match_stmt()?,
+                Some(TokenKind::Dum) => self.parse_while_stmt()?,
+                Some(TokenKind::Elige) => self.parse_switch_stmt()?,
+                Some(TokenKind::Fac) => self.parse_do_stmt()?,
+                Some(TokenKind::Si) => self.parse_if_stmt()?,
+                Some(TokenKind::Perge) => self.parse_continue_stmt()?,
+                Some(TokenKind::Redde) => self.parse_return_stmt()?,
+                Some(TokenKind::Rumpe) => self.parse_break_stmt()?,
+                Some(TokenKind::Tacet) => self.parse_pass_stmt()?,
+                Some(TokenKind::Ad) => self.parse_route_stmt()?,
+                Some(TokenKind::Tacebit) => self.parse_await_discard_stmt(start)?,
                 None if self.at_retired_abstractus_decl() => {
                     return Err(self.inheritance_removed_error(RETIRED_ABSTRACTUS));
                 }
@@ -400,14 +400,14 @@ impl Parser {
             || self.at_kernel_decl_head())
             && annotations
                 .iter()
-                .any(|annotation| self.is_nondum_annotation(annotation));
+                .any(|annotation| self.is_unimplemented_annotation(annotation));
         self.head_under_authored_annotations = true;
         let parsed = self.parse_stmt();
         self.head_under_authored_annotations = false;
         self.nondum_function_pending = false;
         let mut stmt = parsed?;
         if !matches!(stmt.kind, StmtKind::Func(_)) {
-            self.check_nucleum_tier_target(&annotations);
+            self.check_kernel_tier_target(&annotations);
         }
         // A kernel head under a stack of authored annotations reconciles
         // with them here: both heads on one declaration is refused by name,
@@ -926,7 +926,10 @@ impl Parser {
     /// The dispatcher supplies the introducer span while the cursor still points to `tacebit`.
     /// The parser requires an expression, not proof that it is a promise or has a compatible
     /// alternate-exit type; those checks belong to semantic analysis.
-    fn parse_tacebit_stmt(&mut self, start: radix_lexer::Span) -> Result<StmtKind, ParseError> {
+    fn parse_await_discard_stmt(
+        &mut self,
+        start: radix_lexer::Span,
+    ) -> Result<StmtKind, ParseError> {
         self.advance();
         let future = Box::new(self.parse_expression()?);
         let span = start.merge(self.previous_span());
@@ -1061,7 +1064,7 @@ impl Parser {
     /// name ← e` to ask for inference. The type-omitted shorthand (`sit name ←
     /// e`) does not exist: it is `PARSE010 binding_type_slot_required`
     /// (args `keyword`, `name`).
-    fn parse_sit_decl(&mut self) -> Result<StmtKind, ParseError> {
+    fn parse_let_decl(&mut self) -> Result<StmtKind, ParseError> {
         let keyword = self.current_word();
         self.expect_keyword_ident(TokenKind::Sit)?;
 
@@ -1326,7 +1329,7 @@ impl Parser {
             .mode_span
             .map_or(head_span, |mode_span| head_span.merge(mode_span));
         let annotation = Annotation {
-            kind: AnnotationKind::Nucleum(NucleumAnnotation {
+            kind: AnnotationKind::Kernel(KernelAnnotation {
                 tier: mode.tier,
                 braced: false,
             }),
@@ -1420,7 +1423,7 @@ impl Parser {
     fn parse_kernel_mode(&mut self) -> Result<ParsedKernelMode, ParseError> {
         let start = self.current_span();
         if self.check_keyword_ident(TokenKind::Fragment) {
-            return Err(self.retired_nucleum_fragment_error(start));
+            return Err(self.retired_kernel_fragment_error(start));
         }
         let tier = self.parse_kernel_mode_tier()?;
         let mode_span = (tier != KernelTier::Default).then(|| start.merge(self.previous_span()));
@@ -1436,7 +1439,7 @@ impl Parser {
                 Some(TokenKind::Laxus) => KernelTier::Relaxed,
                 Some(TokenKind::Intutus) => KernelTier::Unsafe,
                 Some(TokenKind::Fragment) => {
-                    return Err(self.retired_nucleum_fragment_error(self.current_span()));
+                    return Err(self.retired_kernel_fragment_error(self.current_span()));
                 }
                 Some(TokenKind::Fiet | TokenKind::Fiunt) => break,
                 _ => {
@@ -1482,7 +1485,7 @@ impl Parser {
     ) -> Vec<Annotation> {
         if annotations
             .iter()
-            .any(|annotation| matches!(annotation.kind, AnnotationKind::Nucleum(_)))
+            .any(|annotation| matches!(annotation.kind, AnnotationKind::Kernel(_)))
         {
             self.errors.push(
                 ParseError::structured(ParseErrorKind::AnnotationInvalid, head.span)
@@ -1495,7 +1498,7 @@ impl Parser {
 
     /// Whether `annotation` is the `@ nondum` availability marker, in either
     /// its sugar (`@ nondum [target] ["reason"]`) or braced spelling.
-    fn is_nondum_annotation(&self, annotation: &Annotation) -> bool {
+    fn is_unimplemented_annotation(&self, annotation: &Annotation) -> bool {
         match &annotation.kind {
             AnnotationKind::Statement(stmt) => {
                 radix_syntax::nondum_from_stmt(stmt, &self.interner).is_some()
@@ -1975,7 +1978,7 @@ impl Parser {
             // An `@ nondum` method may omit its block, like a free function.
             self.nondum_function_pending = annotations
                 .iter()
-                .any(|annotation| self.is_nondum_annotation(annotation));
+                .any(|annotation| self.is_unimplemented_annotation(annotation));
             let parsed = self.parse_func_decl();
             let StmtKind::Func(func) = parsed? else {
                 return Err(self.expected_issue_with_keywords(
@@ -1992,12 +1995,12 @@ impl Parser {
             // annotation form either, so the head claims no synthetic one.
             self.nondum_function_pending = annotations
                 .iter()
-                .any(|annotation| self.is_nondum_annotation(annotation));
+                .any(|annotation| self.is_unimplemented_annotation(annotation));
             let (func, head, _) = self.parse_kernel_decl(false)?;
             annotations = self.merge_kernel_head_annotation(annotations, head);
             ClassMemberKind::Method(func)
         } else {
-            self.check_nucleum_tier_target(&annotations);
+            self.check_kernel_tier_target(&annotations);
             let field_start = self.current_span();
             let field = self.parse_field_decl(true)?;
             if field.modifier.is_none() {
@@ -2055,7 +2058,7 @@ impl Parser {
             let leading_trivia = self.parse_leading_trivia();
             let annotations = self.parse_annotations()?;
             // An interface signature declares a contract, not a kernel.
-            self.check_nucleum_tier_target(&annotations);
+            self.check_kernel_tier_target(&annotations);
             let start = self.current_span();
 
             self.expect_keyword_ident(TokenKind::Functio)?;
@@ -2260,7 +2263,7 @@ impl Parser {
     fn parse_enum_decl(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Ordo)?;
         let name = self.parse_decl_name()?;
-        self.reject_sum_type_implet()?;
+        self.reject_sum_type_implements()?;
 
         self.expect_issue(&TokenKind::LBrace, "enum_body_start")?;
 
@@ -2382,7 +2385,7 @@ impl Parser {
         self.expect_keyword_ident(TokenKind::Discretio)?;
         let name = self.parse_decl_name()?;
         let type_params = self.parse_generic_params()?;
-        self.reject_sum_type_implet()?;
+        self.reject_sum_type_implements()?;
 
         self.expect_issue(&TokenKind::LBrace, "union_body_start")?;
 
@@ -2404,7 +2407,7 @@ impl Parser {
                     if self.skip_sum_type_function(Some(start))? {
                         continue;
                     }
-                    self.check_nucleum_tier_target(&annotations);
+                    self.check_kernel_tier_target(&annotations);
                     let field = self.parse_field_decl(false)?;
                     shared_fields.push(UnionField {
                         leading_trivia,
@@ -2440,7 +2443,7 @@ impl Parser {
                     let field_start = self.current_span();
                     let ty = self.parse_type()?;
                     let field_name = self.parse_ident()?;
-                    if self.variant_redeclares_commune_field(field_name.name, &shared_fields) {
+                    if self.variant_redeclares_shared_field(field_name.name, &shared_fields) {
                         return Err(ParseError::structured(
                             ParseErrorKind::Expected,
                             field_name.span,
@@ -2490,7 +2493,7 @@ impl Parser {
 
     /// `ordo` and `discretio` are data only, so an `implet` clause on
     /// the header is rejected with a pointed diagnostic before the body.
-    fn reject_sum_type_implet(&self) -> Result<(), ParseError> {
+    fn reject_sum_type_implements(&self) -> Result<(), ParseError> {
         if self.check_keyword_ident(TokenKind::Implet) {
             return Err(ParseError::structured(
                 ParseErrorKind::DeclarationInvalid,
@@ -2525,7 +2528,7 @@ impl Parser {
     /// Whether a payload name collides with a shared field explicitly marked `@ commune`.
     ///
     /// Unmarked shared fields are not covered by this check; all symbols use this parse's interner.
-    fn variant_redeclares_commune_field(
+    fn variant_redeclares_shared_field(
         &self,
         field_name: radix_lexer::Symbol,
         shared_fields: &[UnionField],
@@ -2535,14 +2538,14 @@ impl Parser {
                 && shared
                     .annotations
                     .iter()
-                    .any(|annotation| self.annotation_is_commune(annotation))
+                    .any(|annotation| self.annotation_is_shared(annotation))
         })
     }
 
     /// Recognize only the normalized, argument-free statement marker `@ commune`.
     ///
     /// A braced annotation or a statement annotation with arguments does not count as this marker.
-    fn annotation_is_commune(&self, annotation: &Annotation) -> bool {
+    fn annotation_is_shared(&self, annotation: &Annotation) -> bool {
         matches!(
             &annotation.kind,
             AnnotationKind::Statement(statement)
@@ -2701,7 +2704,7 @@ impl Parser {
                 let alias = self.parse_ident()?;
                 (ImportKind::Wildcard { alias }, ImportClause::Wildcard)
             } else if self.check_keyword_ident(TokenKind::Fixum)
-                && self.import_fixum_starts_selective_list()
+                && self.import_const_starts_selective_list()
             {
                 self.eat_keyword_ident(TokenKind::Fixum);
                 (
@@ -2996,7 +2999,7 @@ impl Parser {
     /// is closed or continued (`fixum` at EOF, `fixum dic,`), a wildcard or
     /// orphaned `ut` member is attempted, or the first member is followed by
     /// an alias or a declaration keyword.
-    fn import_fixum_starts_selective_list(&self) -> bool {
+    fn import_const_starts_selective_list(&self) -> bool {
         match &self.peek_at(1).kind {
             TokenKind::Eof | TokenKind::Comma | TokenKind::Star | TokenKind::Ut => true,
             // `ut` lexes as an identifier and claims the alias marker by
@@ -3212,7 +3215,7 @@ impl Parser {
     /// A hook header orders `omnia` before `fiet`; `fiunt` is refused by name because a hook
     /// completes once rather than streaming. The authored `fiet` marker records the same
     /// asynchronous hook kind as the legacy single-word `praeparabit`/`postparabit`.
-    fn parse_probandum_decl(&mut self) -> Result<StmtKind, ParseError> {
+    fn parse_describe_decl(&mut self) -> Result<StmtKind, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Probandum)?;
 
@@ -3221,7 +3224,7 @@ impl Parser {
 
         self.expect_issue(&TokenKind::LBrace, "probandum_body_start")?;
 
-        let body = self.parse_probandum_body()?;
+        let body = self.parse_describe_body()?;
 
         self.expect_issue(&TokenKind::RBrace, "probandum_body_end")?;
 
@@ -3240,7 +3243,7 @@ impl Parser {
     /// executing hooks and interpreting async hook kinds belong to test consumers, not parsing.
     /// Any other member start returns `test_case_or_setup` without local synchronization. Nested
     /// suites recurse through this path rather than the ordinary block entry's depth guard.
-    fn parse_probandum_body(&mut self) -> Result<DescribeBody, ParseError> {
+    fn parse_describe_body(&mut self) -> Result<DescribeBody, ParseError> {
         let mut setup = Vec::new();
         let mut tests = Vec::new();
         let mut nested = Vec::new();
@@ -3307,11 +3310,11 @@ impl Parser {
                     span,
                 });
             } else if self.check_keyword_ident(TokenKind::Probandum) {
-                if let StmtKind::Describe(test) = self.parse_probandum_decl()? {
+                if let StmtKind::Describe(test) = self.parse_describe_decl()? {
                     nested.push(test);
                 }
             } else if self.check_keyword_ident(TokenKind::Proba) {
-                let case = self.parse_proba_case()?;
+                let case = self.parse_test_case()?;
                 tests.push(case);
             } else {
                 return Err(
@@ -3335,7 +3338,7 @@ impl Parser {
     ///
     /// Used by both statement dispatch and suite bodies; neither path executes the case. The case
     /// span includes its introducer, modifiers, and block, which may carry recovered diagnostics.
-    fn parse_proba_case(&mut self) -> Result<TestCase, ParseError> {
+    fn parse_test_case(&mut self) -> Result<TestCase, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Proba)?;
 
@@ -3444,7 +3447,7 @@ impl Parser {
             annotations.push(Annotation { kind, span });
         }
 
-        self.check_nucleum_annotation_conflicts(&annotations)?;
+        self.check_kernel_annotation_conflicts(&annotations)?;
         Ok(annotations)
     }
 
@@ -3479,14 +3482,14 @@ impl Parser {
             AnnotationKind::Statement(stmt) => stmt.args.is_empty(),
             AnnotationKind::Braced(_)
             | AnnotationKind::Cli(_)
-            | AnnotationKind::Imperium(_)
-            | AnnotationKind::Optio(_)
-            | AnnotationKind::Operandus(_)
-            | AnnotationKind::RadixTypusDomain(_)
+            | AnnotationKind::Command(_)
+            | AnnotationKind::Option(_)
+            | AnnotationKind::Operand(_)
+            | AnnotationKind::RadixTypeDomain(_)
             | AnnotationKind::RadixLane(_) => false,
             // Braced `@ nucleum { … }` shares the sugar variant; a nucleum is
             // bare only when the form did not end at `}`.
-            AnnotationKind::Nucleum(_) => !matches!(
+            AnnotationKind::Kernel(_) => !matches!(
                 self.tokens.get(self.pos - 1).map(|t| &t.kind),
                 Some(TokenKind::RBrace)
             ),
@@ -3501,13 +3504,13 @@ impl Parser {
     fn bare_annotation_context(&self, kind: &AnnotationKind) -> String {
         let name = match kind {
             AnnotationKind::Statement(stmt) => self.interner.resolve(stmt.name.name),
-            AnnotationKind::Nucleum(_) => AnnotationFamily::Kernel.canonical_name(),
-            AnnotationKind::Publica => AnnotationFamily::Public.canonical_name(),
-            AnnotationKind::Protecta => AnnotationFamily::Protected.canonical_name(),
-            AnnotationKind::Privata => AnnotationFamily::Private.canonical_name(),
-            AnnotationKind::Interna => AnnotationFamily::Internal.canonical_name(),
-            AnnotationKind::Conversio => AnnotationFamily::Conversion.canonical_name(),
-            AnnotationKind::Ad(_) => AnnotationFamily::Route.canonical_name(),
+            AnnotationKind::Kernel(_) => AnnotationFamily::Kernel.canonical_name(),
+            AnnotationKind::Public => AnnotationFamily::Public.canonical_name(),
+            AnnotationKind::Protected => AnnotationFamily::Protected.canonical_name(),
+            AnnotationKind::Private => AnnotationFamily::Private.canonical_name(),
+            AnnotationKind::Internal => AnnotationFamily::Internal.canonical_name(),
+            AnnotationKind::Conversion => AnnotationFamily::Conversion.canonical_name(),
+            AnnotationKind::Route(_) => AnnotationFamily::Route.canonical_name(),
             _ => "annotation",
         };
         format!("@ {name}")
@@ -3629,7 +3632,7 @@ impl Parser {
         // Nucleum is structured in both sugar and braced forms, not an
         // untyped argument or a raw braced field.
         if matches!(annotation_identity, Some(TokenKind::Nucleum)) {
-            return self.parse_nucleum_annotation();
+            return self.parse_kernel_annotation();
         }
 
         // `@ conversion` is a bare marker on the function declaration prefix.
@@ -3646,7 +3649,7 @@ impl Parser {
                     .invalid_annotation_error("unexpected_annotation_token")
                     .with_arg("context", "@ conversio"));
             }
-            return Ok(AnnotationKind::Conversio);
+            return Ok(AnnotationKind::Conversion);
         }
 
         // Route registration needs a typed route/span payload for semantic checks, so it must
@@ -3669,7 +3672,7 @@ impl Parser {
                         .contains_key(radix_lexer::KeywordId::Responsum.canonical_key()),
                 });
         if annotation_dispatchable {
-            return self.parse_ad_annotation();
+            return self.parse_route_annotation();
         }
 
         if AnnotationFamily::from_symbol(name.name, &self.interner)
@@ -3689,30 +3692,30 @@ impl Parser {
 
         match annotation_identity {
             Some(TokenKind::Cli) => return self.parse_cli_annotation(),
-            Some(TokenKind::Imperium) => return self.parse_imperium_annotation(),
-            Some(TokenKind::Optio) => return self.parse_optio_annotation(),
-            Some(TokenKind::Operandus) => return self.parse_operandus_annotation(),
+            Some(TokenKind::Imperium) => return self.parse_command_annotation(),
+            Some(TokenKind::Optio) => return self.parse_option_annotation(),
+            Some(TokenKind::Operandus) => return self.parse_operand_annotation(),
             Some(TokenKind::Radix) if self.next_annotation_ident_is(TokenKind::Typus) => {
-                return self.parse_radix_typus_domain_annotation();
+                return self.parse_radix_type_domain_annotation();
             }
             Some(TokenKind::Radix) if self.next_word_is("lane") => {
                 return self.parse_radix_lane_annotation();
             }
             Some(TokenKind::Publica) => {
                 self.expect_annotation_end("unexpected token after @ publica")?;
-                return Ok(AnnotationKind::Publica);
+                return Ok(AnnotationKind::Public);
             }
             Some(TokenKind::Protecta) => {
                 self.expect_annotation_end("unexpected token after @ protecta")?;
-                return Ok(AnnotationKind::Protecta);
+                return Ok(AnnotationKind::Protected);
             }
             Some(TokenKind::Privata) => {
                 self.expect_annotation_end("unexpected token after @ privata")?;
-                return Ok(AnnotationKind::Privata);
+                return Ok(AnnotationKind::Private);
             }
             Some(TokenKind::Interna) => {
                 self.expect_annotation_end("unexpected token after @ interna")?;
-                return Ok(AnnotationKind::Interna);
+                return Ok(AnnotationKind::Internal);
             }
             _ => {}
         }
@@ -3743,7 +3746,7 @@ impl Parser {
     /// pattern diagnostic. The next non-trivia token must start `functio` or another annotation;
     /// this helper does not follow a remaining stack to validate its eventual declaration.
     /// Top-level placement, handler shape, and reserved-route checks belong to semantic analysis.
-    fn parse_ad_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
+    fn parse_route_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         if self.next_word_is("sed") {
             return Err(self.invalid_annotation_error("answer_pattern_route_deferred"));
         }
@@ -3756,7 +3759,7 @@ impl Parser {
         if !self.check(&TokenKind::At) && self.current_keyword_ident() != Some(TokenKind::Functio) {
             return Err(self.invalid_annotation_error("answer_annotation_requires_functio"));
         }
-        Ok(AnnotationKind::Ad(AdAnnotation { route, route_span }))
+        Ok(AnnotationKind::Route(RouteAnnotation { route, route_span }))
     }
 
     /// Parse a generic annotation record after its normalized family name, entering at `{`.
@@ -3779,7 +3782,7 @@ impl Parser {
             let value = if family == Some(AnnotationFamily::Annotation)
                 && field_key == Some(AnnotationFieldKey::Target)
             {
-                self.parse_annotatio_target_value()?
+                self.parse_annotation_target_value()?
             } else if Self::braced_annotation_field_uses_type(family, field_key) {
                 AnnotationFieldValue::Type(self.parse_type()?)
             } else {
@@ -3831,7 +3834,7 @@ impl Parser {
     /// string-started values use expression syntax. This gives schema consumers an attachment
     /// target without treating a keyword as an ordinary expression. Unknown target names are
     /// not rejected here; only tokens outside these shapes return `annotatio_unknown_target`.
-    fn parse_annotatio_target_value(&mut self) -> Result<AnnotationFieldValue, ParseError> {
+    fn parse_annotation_target_value(&mut self) -> Result<AnnotationFieldValue, ParseError> {
         if self.check_keyword_ident(TokenKind::Functio) {
             let span = self.peek().span;
             self.advance();
@@ -3882,10 +3885,10 @@ impl Parser {
     }
 
     /// Read a subcommand name as one interned string, without constructing command metadata.
-    fn parse_imperium_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
+    fn parse_command_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         let name = self.parse_string()?;
         self.expect_annotation_end("unexpected token after @ imperium name")?;
-        Ok(AnnotationKind::Imperium(ImperiumAnnotation { name }))
+        Ok(AnnotationKind::Command(CommandAnnotation { name }))
     }
 
     /// Parse an option binding and recognized modifiers into structured CLI annotation fields.
@@ -3895,7 +3898,7 @@ impl Parser {
     /// explicit plain `bivalens` type, not inferred from a default. The loop admits `typus` even
     /// though that word normally terminates annotation arguments as a declaration introducer.
     /// Unrecognized same-line modifiers return `invalid_modifier`; schema policy is deferred.
-    fn parse_optio_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
+    fn parse_option_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         let binding = self.parse_ident()?;
         let mut ty = None;
         let mut short = None;
@@ -3926,9 +3929,9 @@ impl Parser {
 
         let flag = ty
             .as_ref()
-            .is_some_and(|ty| self.is_annotation_bivalens_type(ty));
+            .is_some_and(|ty| self.is_annotation_bool_type(ty));
 
-        Ok(AnnotationKind::Optio(OptioAnnotation {
+        Ok(AnnotationKind::Option(OptionAnnotation {
             binding,
             ty,
             short,
@@ -3945,7 +3948,7 @@ impl Parser {
     /// Omitted description/default remain `None`, and the rest/global flags default to false.
     /// Repeated value modifiers overwrite earlier values; an unrecognized argument returns a
     /// named annotation error. CLI arity/default legality is not established by this syntax tree.
-    fn parse_operandus_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
+    fn parse_operand_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         let rest = self.eat_annotation_ident(TokenKind::Ceteri);
         let ty = self.parse_type()?;
         let binding = self.parse_ident()?;
@@ -3967,7 +3970,7 @@ impl Parser {
             }
         }
 
-        Ok(AnnotationKind::Operandus(OperandusAnnotation {
+        Ok(AnnotationKind::Operand(OperandAnnotation {
             is_rest: rest,
             ty,
             binding,
@@ -3981,7 +3984,7 @@ impl Parser {
     ///
     /// Types accumulate until the annotation type-start predicate stops; there is no comma-list
     /// loop here. Empty domains and leftover annotation arguments return named annotation errors.
-    fn parse_radix_typus_domain_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
+    fn parse_radix_type_domain_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         self.expect_annotation_ident(&TokenKind::Typus, "expected 'typus' after @ radix")?;
         let param = self.parse_ident()?;
         self.expect_annotation_ident(&TokenKind::In, "expected 'in' in @ radix typus domain")?;
@@ -3995,9 +3998,10 @@ impl Parser {
             return Err(self.invalid_annotation_error("empty_radix_typus_domain"));
         }
         self.expect_annotation_end("unexpected token after @ radix typus domain")?;
-        Ok(AnnotationKind::RadixTypusDomain(
-            RadixTypusDomainAnnotation { param, allowed },
-        ))
+        Ok(AnnotationKind::RadixTypeDomain(RadixTypeDomainAnnotation {
+            param,
+            allowed,
+        }))
     }
 
     /// Parse the literal `lane` marker and its value, rejecting extra same-line arguments.
@@ -4011,20 +4015,20 @@ impl Parser {
 
     /// Parse kernel annotation sugar or its specialized record form into the same typed marker.
     /// Retired fragment spellings are rejected here; ordinary empty records and tiers remain.
-    fn parse_nucleum_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
+    fn parse_kernel_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         if self.check(&TokenKind::LBrace) {
-            return self.parse_braced_nucleum_annotation();
+            return self.parse_braced_kernel_annotation();
         }
 
         if self.next_annotation_ident_is(TokenKind::Fragment) {
-            return Err(self.retired_nucleum_fragment_error(self.current_span()));
+            return Err(self.retired_kernel_fragment_error(self.current_span()));
         }
         if self.eat_annotation_ident(TokenKind::Lane) {
-            return Err(self.removed_nucleum_lane_error());
+            return Err(self.removed_kernel_lane_error());
         }
-        let tier = self.parse_nucleum_tier()?;
+        let tier = self.parse_kernel_tier()?;
         self.expect_annotation_end("unexpected token after @ nucleum")?;
-        Ok(AnnotationKind::Nucleum(NucleumAnnotation {
+        Ok(AnnotationKind::Kernel(KernelAnnotation {
             tier,
             braced: false,
         }))
@@ -4032,7 +4036,7 @@ impl Parser {
 
     /// Parse the optional tier word after `@ nucleum` (`laxus` / `intutus`,
     /// en `relaxed` / `unsafe`). A second tier word and an unknown word refuse by name.
-    fn parse_nucleum_tier(&mut self) -> Result<KernelTier, ParseError> {
+    fn parse_kernel_tier(&mut self) -> Result<KernelTier, ParseError> {
         let mut tier = KernelTier::Default;
         let mut written = false;
         while self.is_annotation_arg() {
@@ -4041,7 +4045,7 @@ impl Parser {
                 Some(TokenKind::Laxus) => KernelTier::Relaxed,
                 Some(TokenKind::Intutus) => KernelTier::Unsafe,
                 Some(TokenKind::Fragment) => {
-                    return Err(self.retired_nucleum_fragment_error(self.current_span()));
+                    return Err(self.retired_kernel_fragment_error(self.current_span()));
                 }
                 _ => {
                     let TokenKind::Ident(symbol) = self.peek().kind else {
@@ -4066,9 +4070,9 @@ impl Parser {
     ///
     /// Callers exclude ordinary function declarations before calling; this helper does not inspect
     /// the declaration itself or reject default-tier markers. Annotations remain in the tree.
-    fn check_nucleum_tier_target(&mut self, annotations: &[Annotation]) {
+    fn check_kernel_tier_target(&mut self, annotations: &[Annotation]) {
         for annotation in annotations {
-            if let AnnotationKind::Nucleum(nucleum) = &annotation.kind
+            if let AnnotationKind::Kernel(nucleum) = &annotation.kind
                 && nucleum.tier != KernelTier::Default
             {
                 self.errors.push(
@@ -4081,18 +4085,18 @@ impl Parser {
 
     /// Parse a kernel record with the default tier. Empty records remain valid; fragment and
     /// removed-lane fields return their dedicated migration diagnostics.
-    fn parse_braced_nucleum_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
+    fn parse_braced_kernel_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         self.expect_issue(&TokenKind::LBrace, "nucleum_annotation_fields_start")?;
 
         if !self.check(&TokenKind::RBrace) && !self.is_at_end() {
             let field_name = self.parse_annotation_field_name()?;
             let field_name_str = self.interner.resolve(field_name.name).to_owned();
             if field_name_str == "fragment" {
-                return Err(self.retired_nucleum_fragment_error(field_name.span));
+                return Err(self.retired_kernel_fragment_error(field_name.span));
             }
             self.expect_issue(&TokenKind::Eq, "nucleum_annotation_field_value_separator")?;
             if field_name_str == "lane" {
-                return Err(self.removed_nucleum_lane_error());
+                return Err(self.removed_kernel_lane_error());
             }
             return Err(self
                 .invalid_annotation_error("invalid_nucleum_field")
@@ -4100,7 +4104,7 @@ impl Parser {
         }
 
         self.expect_issue(&TokenKind::RBrace, "nucleum_annotation_fields_end")?;
-        Ok(AnnotationKind::Nucleum(NucleumAnnotation {
+        Ok(AnnotationKind::Kernel(KernelAnnotation {
             tier: KernelTier::Default,
             braced: true,
         }))
@@ -4111,7 +4115,7 @@ impl Parser {
     /// Uses the current string token as the removed name when available, otherwise the `id`
     /// placeholder. Consuming the lane marker or field assignment is the caller's responsibility;
     /// this helper neither consumes the value nor records the error.
-    fn removed_nucleum_lane_error(&self) -> ParseError {
+    fn removed_kernel_lane_error(&self) -> ParseError {
         let error = self.invalid_annotation_error("nucleum_lane_removed");
         match self.peek().kind {
             TokenKind::String(symbol) | TokenKind::AsciiString(symbol) => {
@@ -4123,7 +4127,7 @@ impl Parser {
 
     /// Construct the structured migration diagnostic for every retired user-authored fragment
     /// form. The keyword argument uses the active reader surface and the span marks its token.
-    fn retired_nucleum_fragment_error(&self, span: Span) -> ParseError {
+    fn retired_kernel_fragment_error(&self, span: Span) -> ParseError {
         ParseError::structured(ParseErrorKind::AnnotationInvalid, span)
             .with_arg("issue", "nucleum_fragment_mode_retired")
             .with_arg(
@@ -4135,13 +4139,13 @@ impl Parser {
     /// Reject a second kernel marker in a completed annotation stack.
     ///
     /// Reads the stack without mutation; callers decide how to recover the error.
-    fn check_nucleum_annotation_conflicts(
+    fn check_kernel_annotation_conflicts(
         &self,
         annotations: &[Annotation],
     ) -> Result<(), ParseError> {
         let mut nucleum_span = None;
         for annotation in annotations {
-            if let AnnotationKind::Nucleum(_) = &annotation.kind {
+            if let AnnotationKind::Kernel(_) = &annotation.kind {
                 if nucleum_span.is_some() {
                     return Err(ParseError::structured(
                         ParseErrorKind::AnnotationInvalid,
@@ -4370,7 +4374,7 @@ impl Parser {
 
     /// Recognize only a nonnullable `bivalens` name with no access mode or generic arguments.
     /// Type aliases and inferred defaults are deliberately not resolved for CLI flag detection.
-    fn is_annotation_bivalens_type(&self, ty: &TypeExpr) -> bool {
+    fn is_annotation_bool_type(&self, ty: &TypeExpr) -> bool {
         matches!(
             &ty.kind,
             TypeExprKind::Named(_, params)
@@ -4616,7 +4620,7 @@ impl Parser {
                     return Err(self.generic_param_after_via_error());
                 }
                 if seen_magnitudo {
-                    return Err(self.type_param_after_magnitudo_error());
+                    return Err(self.type_param_after_size_error());
                 }
                 let marker = NumericParamMarker {
                     kind: marker_kind,
@@ -4629,7 +4633,7 @@ impl Parser {
                     return Err(self.generic_param_after_via_error());
                 }
                 if seen_magnitudo {
-                    return Err(self.type_param_after_magnitudo_error());
+                    return Err(self.type_param_after_size_error());
                 }
                 (GenericParamKind::Type, self.parse_ident()?, None)
             };
@@ -4906,7 +4910,7 @@ impl Parser {
     }
 
     /// Diagnose a type parameter after the list has entered its size-parameter suffix.
-    fn type_param_after_magnitudo_error(&self) -> ParseError {
+    fn type_param_after_size_error(&self) -> ParseError {
         ParseError::structured(ParseErrorKind::TypeParameterInvalid, self.current_span())
             .with_arg("issue", "type_param_after_magnitudo")
             .with_arg("size_param", "magnitudo")

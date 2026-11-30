@@ -164,7 +164,7 @@ impl Visitor for ExpressionBlockTrivia<'_> {
             StmtKind::If(si) => {
                 claim_catch(si.catch.as_ref(), self.claimed);
                 if let Some(else_) = &si.else_ {
-                    claim_secus(else_, self.claimed);
+                    claim_else(else_, self.claimed);
                 }
             }
             StmtKind::While(dum) => claim_catch(dum.catch.as_ref(), self.claimed),
@@ -181,8 +181,8 @@ impl Visitor for ExpressionBlockTrivia<'_> {
 
     /// Expression-owned fac closures have continuation carriers outside a statement callback.
     fn visit_expr(&mut self, expr: &radix_syntax::Expr) {
-        if let radix_syntax::ExprKind::Clausura(closure) = &expr.kind
-            && let radix_syntax::ClausuraBody::Fac(fac) = &closure.body
+        if let radix_syntax::ExprKind::Closure(closure) = &expr.kind
+            && let radix_syntax::ClosureBody::Do(fac) = &closure.body
         {
             claim_catch(fac.catch.as_ref(), self.claimed);
             claim_trivia(&fac.while_leading_trivia, self.claimed);
@@ -261,14 +261,14 @@ fn claim_stmt(stmt: &Stmt, claimed: &mut HashSet<u32>) {
         | StmtKind::ReturnAwait(_)
         | StmtKind::AwaitDiscard(_)
         | StmtKind::Stop => {}
-        StmtKind::Describe(probandum) => claim_probandum(probandum, claimed),
+        StmtKind::Describe(probandum) => claim_describe(probandum, claimed),
         StmtKind::Test(proba) => claim_block(&proba.body, claimed),
         StmtKind::Block(block) => claim_block(block, claimed),
         StmtKind::If(si) => {
             claim_if_body(&si.then, claimed);
             claim_catch(si.catch.as_ref(), claimed);
             if let Some(else_) = &si.else_ {
-                claim_secus(else_, claimed);
+                claim_else(else_, claimed);
             }
         }
         StmtKind::While(dum) => {
@@ -371,7 +371,7 @@ fn claim_catch(catch: Option<&CatchClause>, claimed: &mut HashSet<u32>) {
 ///
 /// Inter-branch comments belong to the link itself rather than either body's
 /// statements. The generic syntax visitor skips these link trivia fields.
-fn claim_secus(secus: &ElseClause, claimed: &mut HashSet<u32>) {
+fn claim_else(secus: &ElseClause, claimed: &mut HashSet<u32>) {
     match secus {
         ElseClause::ElseIf {
             stmt: si,
@@ -381,7 +381,7 @@ fn claim_secus(secus: &ElseClause, claimed: &mut HashSet<u32>) {
             claim_if_body(&si.then, claimed);
             claim_catch(si.catch.as_ref(), claimed);
             if let Some(else_) = &si.else_ {
-                claim_secus(else_, claimed);
+                claim_else(else_, claimed);
             }
         }
         ElseClause::Block {
@@ -410,7 +410,7 @@ fn claim_secus(secus: &ElseClause, claimed: &mut HashSet<u32>) {
 /// Suite wrappers have no trivia lists of their own. Role-partitioned vectors
 /// need not be merged into source order because claims are set membership only.
 /// Expression-owned blocks still depend on the companion visitor's coverage.
-fn claim_probandum(probandum: &DescribeDecl, claimed: &mut HashSet<u32>) {
+fn claim_describe(probandum: &DescribeDecl, claimed: &mut HashSet<u32>) {
     for setup in &probandum.body.setup {
         claim_block(&setup.body, claimed);
     }
@@ -418,7 +418,7 @@ fn claim_probandum(probandum: &DescribeDecl, claimed: &mut HashSet<u32>) {
         claim_block(&test.body, claimed);
     }
     for nested in &probandum.body.nested {
-        claim_probandum(nested, claimed);
+        claim_describe(nested, claimed);
     }
 }
 

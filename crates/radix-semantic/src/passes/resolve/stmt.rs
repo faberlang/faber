@@ -11,7 +11,7 @@ use crate::{
 use radix_hir::DefId;
 use radix_lexer::Interner;
 use radix_syntax::{
-    AssignOp, BindingPattern, BlockStmt, CatchClause, ConversioTarget, DescribeDecl, Expr,
+    AssignOp, BindingPattern, BlockStmt, CatchClause, ConversionTarget, DescribeDecl, Expr,
     ExprKind, IfBody, IfStmt, Program, Stmt, StmtKind, TypeExpr, TypeExprKind,
 };
 
@@ -173,7 +173,7 @@ fn resolve_var_decl(
     let conversion_assign_init = decl.init.as_ref().is_some_and(|init| {
         matches!(
             &init.kind,
-            ExprKind::Assign(assign) if matches!(assign.op, AssignOp::ConversioAssign)
+            ExprKind::Assign(assign) if matches!(assign.op, AssignOp::ConversionAssign)
         )
     });
     let mutable = decl.mutability == radix_syntax::AstMutability::Mutable;
@@ -888,7 +888,7 @@ fn define_apud_coordinates(
 pub(super) fn resolve_carried_reducta_clauses(
     resolver: &mut Resolver,
     interner: &Interner,
-    expr: &radix_syntax::CarriedReductaExpr,
+    expr: &radix_syntax::CarriedReduceExpr,
     index: usize,
     errors: &mut Vec<SemanticError>,
 ) {
@@ -989,10 +989,10 @@ fn resolve_itera_clauses(
 pub(super) fn resolve_conversio_tail(
     resolver: &mut Resolver,
     interner: &Interner,
-    tail: &radix_syntax::ConversioTail,
+    tail: &radix_syntax::ConversionTail,
     errors: &mut Vec<SemanticError>,
 ) {
-    let ConversioTarget::Explicit(ty) = &tail.target;
+    let ConversionTarget::Explicit(ty) = &tail.target;
     resolve_conversion_target_type(resolver, interner, ty, errors);
     if let Some(recovery) = &tail.recovery {
         resolve_expr(resolver, interner, recovery, errors);

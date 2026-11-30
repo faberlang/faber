@@ -1316,7 +1316,7 @@ functio onero() → vacuum {
     assert!(!local.is_await, "fixum should not set is_await");
 }
 
-// ── F-014: LegeExpr.line preservation (lineam flag) ──
+// ── F-014: ReadExpr.line preservation (lineam flag) ──
 #[test]
 fn preserves_read_line_flag() {
     let source = r"

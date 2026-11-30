@@ -3,7 +3,7 @@
 //! Declaration and statement lowering call `lower_compile_time_initializer` for module
 //! constants, compile-time locals, and genus field defaults. Its nesting counter admits
 //! `insere "path"` throughout the initializer tree; only an initializer whose root is
-//! `ExprKind::Praefixum` takes the build-time-block path. Ordinary expression lowering
+//! `ExprKind::Comptime` takes the build-time-block path. Ordinary expression lowering
 //! rejects `praefixum` in every other position. This is a context check, not a check that
 //! the initializer can actually be evaluated at compile time.
 //!
@@ -24,7 +24,7 @@ use super::Lowerer;
 use crate::SemanticErrorKind;
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::{HirExpression, HirExpressionKind, HirId, HirInsere};
-use radix_syntax::{Expr, ExprKind, InsereExpr};
+use radix_syntax::{EmbedExpr, Expr, ExprKind};
 
 impl Lowerer<'_> {
     /// Lower the initializer of a compile-time binding: a module constant, a
@@ -52,7 +52,7 @@ impl Lowerer<'_> {
     pub(super) fn lower_compile_time_initializer(&mut self, init: &Expr) -> HirExpression {
         self.compile_time_depth += 1;
         let lowered = match &init.kind {
-            ExprKind::Praefixum(praefixum) => {
+            ExprKind::Comptime(praefixum) => {
                 // Bypass ordinary expression rejection only at the initializer root;
                 // the block's children still use normal expression lowering.
                 self.current_span = init.span;
@@ -92,7 +92,7 @@ impl Lowerer<'_> {
     /// and returns `Error`. Otherwise returns `Insere`, without reading a file.
     pub(super) fn lower_insere(
         &mut self,
-        insere: &InsereExpr,
+        insere: &EmbedExpr,
         id: HirId,
         span: radix_lexer::Span,
     ) -> HirExpressionKind {

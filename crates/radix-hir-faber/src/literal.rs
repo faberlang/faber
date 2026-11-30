@@ -348,8 +348,8 @@ impl super::FaberCodegen<'_> {
                 writer.write("]");
             }
             JsonValue::String(sym) => self.write_quoted_symbol(*sym, writer),
-            JsonValue::Numerus(n) => writer.write(&n.to_string()),
-            JsonValue::Fractus(n) => writer.write(&self.format_float_literal(*n)),
+            JsonValue::Int(n) => writer.write(&n.to_string()),
+            JsonValue::Float(n) => writer.write(&self.format_float_literal(*n)),
             JsonValue::Bool(b) => writer.write(if *b { "true" } else { "false" }),
             JsonValue::Null => writer.write("null"),
         }

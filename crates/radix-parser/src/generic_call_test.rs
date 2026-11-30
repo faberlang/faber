@@ -299,7 +299,7 @@ fn generic_call_conversion_keeps_via_on_conversion() {
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected var declaration");
     };
-    let ExprKind::Conversio(conversion) = &var.init.as_ref().expect("initializer").kind else {
+    let ExprKind::Conversion(conversion) = &var.init.as_ref().expect("initializer").kind else {
         panic!("expected conversion");
     };
     let ExprKind::Call(call) = &conversion.expr.kind else {
@@ -455,7 +455,7 @@ fn parses_policy_generic_call_args_and_preserves_spans() {
     let call = first_call_expr(&result);
     assert_eq!(call.type_args.len(), 3);
     match &call.type_args[2] {
-        radix_syntax::GenericArgExpr::Via { name, span } => {
+        radix_syntax::GenericArgExpr::Policy { name, span } => {
             assert_eq!(result.interner.resolve(name.name), "summa");
             assert!(
                 span.start < name.span.start,
@@ -597,7 +597,7 @@ fn rejects_trailing_via_policy_after_call_while_preserving_conversion_and_next_l
     };
     assert!(matches!(
         call.type_args.as_slice(),
-        [radix_syntax::GenericArgExpr::Via { .. }]
+        [radix_syntax::GenericArgExpr::Policy { .. }]
     ));
     assert_eq!(
         conv.interner
@@ -617,7 +617,7 @@ fn indexed_method_policy_and_axis_are_preserved() {
         let call = first_call_expr(&result);
         assert!(matches!(&call.callee.kind, ExprKind::Member(_)));
         assert!(
-            matches!(call.type_args.as_slice(), [radix_syntax::GenericArgExpr::Via { name, .. }] if result.interner.resolve(name.name) == policy)
+            matches!(call.type_args.as_slice(), [radix_syntax::GenericArgExpr::Policy { name, .. }] if result.interner.resolve(name.name) == policy)
         );
         assert_eq!(call.args.len(), 3);
         assert!(call.args[0].axis);

@@ -8,7 +8,7 @@ use crate::test_support::{
 };
 use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
-use radix_syntax::{ExprKind, ReductaOp, StmtKind};
+use radix_syntax::{ExprKind, ReduceOp, StmtKind};
 
 /// The English reader surface for a reduction head, so the joined-source shape
 /// is pinned in both locales.
@@ -132,10 +132,10 @@ fn reduction_node_owns_optional_clauses_and_body() {
     let StmtKind::Expr(statement) = &statement.kind else {
         panic!("expected expression statement");
     };
-    let ExprKind::Reducta(reduction) = &statement.expr.kind else {
+    let ExprKind::Reduce(reduction) = &statement.expr.kind else {
         panic!("expected Reduction node");
     };
-    assert_eq!(reduction.op, ReductaOp::Sum);
+    assert_eq!(reduction.op, ReduceOp::Sum);
     assert_eq!(reduction.apud.len(), 1);
     assert!(reduction.group.is_some());
     assert_eq!(
@@ -175,7 +175,7 @@ fn the_source_is_one_operand_a_parenthesized_expression_or_a_range() {
             statement.expr.kind
         );
     };
-    let ExprKind::Reducta(reduction) = &sum.lhs.kind else {
+    let ExprKind::Reduce(reduction) = &sum.lhs.kind else {
         panic!("expected the reduction on the left of `+`");
     };
     assert!(
@@ -189,7 +189,7 @@ fn the_source_is_one_operand_a_parenthesized_expression_or_a_range() {
     let StmtKind::Expr(statement) = &program.statements[0].kind else {
         panic!("expected an expression statement");
     };
-    let ExprKind::Reducta(reduction) = &statement.expr.kind else {
+    let ExprKind::Reduce(reduction) = &statement.expr.kind else {
         panic!("expected one reduction over a parenthesized source");
     };
     assert!(
@@ -203,11 +203,11 @@ fn the_source_is_one_operand_a_parenthesized_expression_or_a_range() {
     let StmtKind::Expr(statement) = &program.statements[0].kind else {
         panic!("expected an expression statement");
     };
-    let ExprKind::Reducta(reduction) = &statement.expr.kind else {
+    let ExprKind::Reduce(reduction) = &statement.expr.kind else {
         panic!("expected a range reduction");
     };
     assert!(
-        matches!(reduction.source.kind, ExprKind::Intervallum(_)),
+        matches!(reduction.source.kind, ExprKind::Range(_)),
         "{:?}",
         reduction.source.kind
     );
@@ -224,10 +224,10 @@ fn implied_range_sources_preserve_their_zero_start_identity() {
         let StmtKind::Expr(statement) = &program.statements[0].kind else {
             panic!("expected an expression statement");
         };
-        let ExprKind::Reducta(reduction) = &statement.expr.kind else {
+        let ExprKind::Reduce(reduction) = &statement.expr.kind else {
             panic!("expected a Reduction node");
         };
-        let ExprKind::Intervallum(range) = &reduction.source.kind else {
+        let ExprKind::Range(range) = &reduction.source.kind else {
             panic!("expected a range source");
         };
         assert!(range.implied_start);
@@ -246,11 +246,11 @@ fn implied_range_sources_preserve_their_zero_start_identity() {
     let StmtKind::Expr(statement) = &program.statements[0].kind else {
         panic!("expected an expression statement");
     };
-    let ExprKind::Reducta(reduction) = &statement.expr.kind else {
+    let ExprKind::Reduce(reduction) = &statement.expr.kind else {
         panic!("expected a Reduction node");
     };
     assert!(reduction.body.is_none());
-    assert!(matches!(reduction.source.kind, ExprKind::Intervallum(_)));
+    assert!(matches!(reduction.source.kind, ExprKind::Range(_)));
 }
 
 #[test]
@@ -264,7 +264,7 @@ fn body_lookahead_does_not_claim_a_following_call() {
     let StmtKind::Expr(statement) = &function.body.as_ref().unwrap().statements[0].kind else {
         panic!("expected expression statement");
     };
-    let ExprKind::Reducta(reduction) = &statement.expr.kind else {
+    let ExprKind::Reduce(reduction) = &statement.expr.kind else {
         panic!("expected Reduction node");
     };
     assert!(reduction.binding.is_none());
@@ -281,7 +281,7 @@ fn body_lookahead_does_not_claim_a_following_call() {
     let StmtKind::Var(local) = &body.statements[0].kind else {
         panic!("expected a following local declaration");
     };
-    let ExprKind::Reducta(reduction) = &local.init.as_ref().unwrap().kind else {
+    let ExprKind::Reduce(reduction) = &local.init.as_ref().unwrap().kind else {
         panic!("expected a bodiless reduction initializer");
     };
     assert!(reduction.body.is_none());
@@ -315,10 +315,10 @@ fn prima_parses_as_the_first_reduction_operator_after_via() {
     let StmtKind::Expr(statement) = &function.body.as_ref().unwrap().statements[0].kind else {
         panic!("expected expression statement");
     };
-    let ExprKind::Reducta(reduction) = &statement.expr.kind else {
+    let ExprKind::Reduce(reduction) = &statement.expr.kind else {
         panic!("expected Reduction node");
     };
-    assert_eq!(reduction.op, ReductaOp::First);
+    assert_eq!(reduction.op, ReduceOp::First);
     assert!(reduction.body.is_some());
 }
 
@@ -382,7 +382,7 @@ fn no_reduction_operator_owns_a_fallback_clause() {
                     statement.expr.kind
                 );
             };
-            let ExprKind::Reducta(reduction) = &coalesce.lhs.kind else {
+            let ExprKind::Reduce(reduction) = &coalesce.lhs.kind else {
                 panic!("{source}: expected the reduction on the left");
             };
             assert!(
@@ -396,7 +396,7 @@ fn no_reduction_operator_owns_a_fallback_clause() {
 #[test]
 fn lockstep_sources_and_binders_parse_in_latin() {
     let result = parse_ok_la("reducta via summa ex a et b sit x et y { redde x * y }");
-    let ExprKind::Reducta(reduction) = &expression_statement(&result).kind else {
+    let ExprKind::Reduce(reduction) = &expression_statement(&result).kind else {
         panic!("expected a Reduction node");
     };
     assert_eq!(reduction.lockstep.len(), 1);
@@ -419,7 +419,7 @@ fn lockstep_sources_and_binders_parse_in_latin() {
 #[test]
 fn lockstep_sources_and_binders_parse_in_english() {
     let result = parse_ok_en("reduce via sum from a and b let x and y { return x * y }");
-    let ExprKind::Reducta(reduction) = &expression_statement(&result).kind else {
+    let ExprKind::Reduce(reduction) = &expression_statement(&result).kind else {
         panic!("expected a Reduction node");
     };
     assert_eq!(reduction.lockstep.len(), 1);
@@ -460,7 +460,7 @@ fn a_logical_and_on_a_reduction_result_stays_a_binary_operator() {
     let ExprKind::Paren(inner) = &and.lhs.kind else {
         panic!("expected the parenthesized reduction on the left");
     };
-    let ExprKind::Reducta(reduction) = &inner.kind else {
+    let ExprKind::Reduce(reduction) = &inner.kind else {
         panic!("expected a Reduction node inside the parentheses");
     };
     assert!(reduction.lockstep.is_empty());
@@ -474,7 +474,7 @@ fn three_lockstep_sources_end_before_the_next_operator() {
         panic!("expected addition after reduction");
     };
     assert_eq!(sum.op, radix_syntax::BinOp::Add);
-    let ExprKind::Reducta(reduction) = &sum.lhs.kind else {
+    let ExprKind::Reduce(reduction) = &sum.lhs.kind else {
         panic!("expected reduction");
     };
     assert_eq!(reduction.lockstep.len(), 2);
@@ -488,7 +488,7 @@ fn a_tight_reduction_source_still_leaves_the_following_operator() {
         panic!("expected `(reduce via sum from xs) + 1`");
     };
     assert_eq!(sum.op, radix_syntax::BinOp::Add);
-    assert!(matches!(sum.lhs.kind, ExprKind::Reducta(_)));
+    assert!(matches!(sum.lhs.kind, ExprKind::Reduce(_)));
 }
 
 #[test]
@@ -501,7 +501,7 @@ fn a_for_head_still_owns_the_cum_between_its_sources() {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses[0].sources.len(), 2);
-    let ExprKind::Reducta(reduction) = &stmt.clauses[0].sources[0].kind else {
+    let ExprKind::Reduce(reduction) = &stmt.clauses[0].sources[0].kind else {
         panic!("expected the first loop source to be a reduction");
     };
     assert!(reduction.lockstep.is_empty());
@@ -527,11 +527,11 @@ fn a_for_head_owns_the_join_after_a_range_reduction_source() {
             panic!("expected itera: {source}");
         };
         assert_eq!(stmt.clauses[0].sources.len(), 2, "{source}");
-        let ExprKind::Reducta(reduction) = &stmt.clauses[0].sources[0].kind else {
+        let ExprKind::Reduce(reduction) = &stmt.clauses[0].sources[0].kind else {
             panic!("expected reduction: {source}");
         };
         assert!(
-            matches!(reduction.source.kind, ExprKind::Intervallum(_)),
+            matches!(reduction.source.kind, ExprKind::Range(_)),
             "{source}"
         );
         assert!(reduction.lockstep.is_empty(), "{source}");
@@ -553,7 +553,7 @@ fn a_call_argument_after_a_reduction_source_is_not_a_comma_clause() {
         panic!("expected a call");
     };
     assert_eq!(call.args.len(), 2);
-    assert!(matches!(call.args[0].value.kind, ExprKind::Reducta(_)));
+    assert!(matches!(call.args[0].value.kind, ExprKind::Reduce(_)));
 }
 
 #[test]
@@ -617,16 +617,16 @@ fn written_ranges_parse_in_lockstep_heads() {
         } else {
             parse_ok_en(source)
         };
-        let ExprKind::Reducta(reduction) = &expression_statement(&result).kind else {
+        let ExprKind::Reduce(reduction) = &expression_statement(&result).kind else {
             panic!("expected reduction: {source}");
         };
         assert_eq!(reduction.lockstep.len(), 1);
         assert_eq!(
-            matches!(reduction.source.kind, ExprKind::Intervallum(_)),
+            matches!(reduction.source.kind, ExprKind::Range(_)),
             first_range
         );
         assert_eq!(
-            matches!(reduction.lockstep[0].kind, ExprKind::Intervallum(_)),
+            matches!(reduction.lockstep[0].kind, ExprKind::Range(_)),
             !first_range
         );
     }
@@ -657,13 +657,13 @@ fn reduction_binder_conversion_tails_survive_filters_and_compact_bodies() {
     let result = parse_ok_la(
         "reducta via summa ex xs et ys sit x ↦ f32 via hex ⊥ 0 et y ↦ i32 si x ≻ 0 ∴ x + y",
     );
-    let ExprKind::Reducta(reduction) = &expression_statement(&result).kind else {
+    let ExprKind::Reduce(reduction) = &expression_statement(&result).kind else {
         panic!("expected Reducta expression");
     };
     let first = reduction.binding_conversion.as_ref().expect("primary tail");
     assert!(matches!(
         &first.target,
-        radix_syntax::ConversioTarget::Explicit(_)
+        radix_syntax::ConversionTarget::Explicit(_)
     ));
     assert!(first.via.is_some());
     assert!(first.recovery.is_some());
@@ -673,7 +673,7 @@ fn reduction_binder_conversion_tails_survive_filters_and_compact_bodies() {
             .as_ref()
             .expect("lockstep tail")
             .target,
-        radix_syntax::ConversioTarget::Explicit(_)
+        radix_syntax::ConversionTarget::Explicit(_)
     ));
     assert_eq!(reduction.filters.len(), 1);
     let body = reduction.body.as_ref().expect("compact body");
@@ -699,7 +699,7 @@ fn reduction_conversion_recovery_comparisons_preserve_body_and_diagnostic() {
                 .iter()
                 .any(|arg| arg.name == "issue" && arg.value == "comparison_ascii_retired")
         );
-        let ExprKind::Reducta(reduction) = &expression_statement(&result).kind else {
+        let ExprKind::Reduce(reduction) = &expression_statement(&result).kind else {
             panic!("expected reduction: {source}");
         };
         assert!(
@@ -714,7 +714,7 @@ fn reduction_conversion_recovery_comparisons_preserve_body_and_diagnostic() {
     }
     let result =
         parse_ok_la("reducta via summa ex xs sit x ↦ lista<lista<i32>> ⊥ (a ≺ b) si x ≻ 0 ∴ x");
-    let ExprKind::Reducta(reduction) = &expression_statement(&result).kind else {
+    let ExprKind::Reduce(reduction) = &expression_statement(&result).kind else {
         panic!("expected reduction");
     };
     assert!(
@@ -744,14 +744,14 @@ fn for_and_reduce_heads_accept_repeatable_filter_guards() {
     assert_eq!(itera_la.filters.len(), 1);
 
     let red_en = parse_ok_en("reduce via sum from xs let x if x ≻ 0 if x ≺ 10 { return 2 * x }");
-    let ExprKind::Reducta(red) = &expression_statement(&red_en).kind else {
+    let ExprKind::Reduce(red) = &expression_statement(&red_en).kind else {
         panic!("expected reducta expression");
     };
     assert_eq!(red.filters.len(), 2);
     assert!(red.body.is_some());
 
     let red_la = parse_ok_la("reducta via summa ex xs sit x si x ≻ 0 { redde 2 * x }");
-    let ExprKind::Reducta(red_la) = &expression_statement(&red_la).kind else {
+    let ExprKind::Reduce(red_la) = &expression_statement(&red_la).kind else {
         panic!("expected reducta expression");
     };
     assert_eq!(red_la.filters.len(), 1);
@@ -763,7 +763,7 @@ fn for_and_reduce_heads_accept_repeatable_filter_guards() {
         panic!("expected outer itera statement");
     };
     assert_eq!(outer.filters.len(), 1);
-    let ExprKind::Reducta(inner) = &outer.clauses[0].sources[0].kind else {
+    let ExprKind::Reduce(inner) = &outer.clauses[0].sources[0].kind else {
         panic!("expected inner reducta source");
     };
     assert!(inner.filters.is_empty());
@@ -773,13 +773,13 @@ fn for_and_reduce_heads_accept_repeatable_filter_guards() {
 #[test]
 fn parses_glyph_heads_and_compact_therefore_bodies() {
     for (source, expected_op) in [
-        ("∑ ex xs sit x ∴ 2 * x", ReductaOp::Sum),
-        ("∏ ex xs sit x ∴ x + 1", ReductaOp::Product),
-        ("∀ ex xs sit x ∴ x ≻ 0", ReductaOp::All),
-        ("∃ ex xs sit x ∴ x ≡ 0", ReductaOp::Any),
+        ("∑ ex xs sit x ∴ 2 * x", ReduceOp::Sum),
+        ("∏ ex xs sit x ∴ x + 1", ReduceOp::Product),
+        ("∀ ex xs sit x ∴ x ≻ 0", ReduceOp::All),
+        ("∃ ex xs sit x ∴ x ≡ 0", ReduceOp::Any),
     ] {
         let result = parse_ok_la(source);
-        let ExprKind::Reducta(reduction) = &expression_statement(&result).kind else {
+        let ExprKind::Reduce(reduction) = &expression_statement(&result).kind else {
             panic!("expected Reducta for {source}");
         };
         assert_eq!(reduction.op, expected_op);
@@ -789,10 +789,10 @@ fn parses_glyph_heads_and_compact_therefore_bodies() {
     }
 
     let en = parse_ok_en("∑ from s and t let x and y ∴ x * y");
-    let ExprKind::Reducta(lockstep) = &expression_statement(&en).kind else {
+    let ExprKind::Reduce(lockstep) = &expression_statement(&en).kind else {
         panic!("expected lockstep Reducta");
     };
-    assert_eq!(lockstep.op, ReductaOp::Sum);
+    assert_eq!(lockstep.op, ReduceOp::Sum);
     assert_eq!(lockstep.lockstep.len(), 1);
     assert_eq!(lockstep.lockstep_bindings.len(), 1);
     let body = lockstep.body.as_ref().expect("compact body");
@@ -803,18 +803,18 @@ fn parses_glyph_heads_and_compact_therefore_bodies() {
 #[test]
 fn parses_glyph_head_without_body_and_with_implied_range() {
     let bare = parse_ok_en("∀ from flags");
-    let ExprKind::Reducta(reduction) = &expression_statement(&bare).kind else {
+    let ExprKind::Reduce(reduction) = &expression_statement(&bare).kind else {
         panic!("expected Reducta");
     };
-    assert_eq!(reduction.op, ReductaOp::All);
+    assert_eq!(reduction.op, ReduceOp::All);
     assert!(reduction.body.is_none());
 
     let ranged = parse_ok_en("∑ exclusive n let k ∴ k * k");
-    let ExprKind::Reducta(reduction) = &expression_statement(&ranged).kind else {
+    let ExprKind::Reduce(reduction) = &expression_statement(&ranged).kind else {
         panic!("expected Reducta");
     };
-    assert_eq!(reduction.op, ReductaOp::Sum);
-    assert!(matches!(reduction.source.kind, ExprKind::Intervallum(_)));
+    assert_eq!(reduction.op, ReduceOp::Sum);
+    assert!(matches!(reduction.source.kind, ExprKind::Range(_)));
     assert!(reduction.body.is_some());
 }
 

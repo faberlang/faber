@@ -50,7 +50,7 @@ fn assert_invalid_comment_placement(result: &crate::ParseResult, comment_text: &
 
 #[test]
 fn continuation_comments_in_expression_owned_fac_closures_are_claimed() {
-    use radix_syntax::{ClausuraBody, ExprKind, StmtKind, Trivia};
+    use radix_syntax::{ClosureBody, ExprKind, StmtKind, Trivia};
 
     let source = "sit _ f ← textus.mappata(textus s → numerus ⇥ ParseError ∴ fac { redde 0 }\n# handler comment\ncape err { redde 0 })";
     let result = parse_source(source);
@@ -64,10 +64,10 @@ fn continuation_comments_in_expression_owned_fac_closures_are_claimed() {
     let ExprKind::Call(call) = &var.init.as_ref().expect("initializer").kind else {
         panic!("expected mapper call");
     };
-    let ExprKind::Clausura(closure) = &call.args[0].value.kind else {
+    let ExprKind::Closure(closure) = &call.args[0].value.kind else {
         panic!("expected closure argument");
     };
-    let ClausuraBody::Fac(fac) = &closure.body else {
+    let ClosureBody::Do(fac) = &closure.body else {
         panic!("expected fac closure body");
     };
     let catch = fac.catch.as_ref().expect("catch continuation");

@@ -149,7 +149,7 @@ fn assert_coalesces_a_reduction(result: &ParseResult, source: &str) {
     while let radix_syntax::ExprKind::Paren(inner) = &lhs.kind {
         lhs = inner;
     }
-    let radix_syntax::ExprKind::Reducta(reduction) = &lhs.kind else {
+    let radix_syntax::ExprKind::Reduce(reduction) = &lhs.kind else {
         panic!(
             "expected the reduction on the left for {source:?}, got {:?}",
             lhs.kind

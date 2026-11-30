@@ -687,7 +687,7 @@ impl Lowerer<'_> {
             .annotations
             .iter()
             .chain(decl.annotations.iter())
-            .find(|annotation| matches!(annotation.kind, radix_syntax::AnnotationKind::Conversio))
+            .find(|annotation| matches!(annotation.kind, radix_syntax::AnnotationKind::Conversion))
             .map(|annotation| annotation.span)
         {
             self.enroll_conversion_function(
@@ -1610,7 +1610,7 @@ impl Lowerer<'_> {
         match &annotation.kind {
             radix_syntax::AnnotationKind::Statement(stmt) => stmt.family == Some(family),
             radix_syntax::AnnotationKind::Braced(braced) => braced.family == Some(family),
-            radix_syntax::AnnotationKind::Nucleum(_) => {
+            radix_syntax::AnnotationKind::Kernel(_) => {
                 family == radix_syntax::AnnotationFamily::Kernel
             }
             _ => false,

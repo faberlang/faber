@@ -486,7 +486,7 @@ fn lower_type_expr_with_context(
         TypeExprKind::Matrix(elem, figura) => {
             lower_matrix_type_expr(elem, figura, resolver, interner, types)?
         }
-        TypeExprKind::Sparsa(elem, figura) => {
+        TypeExprKind::Sparse(elem, figura) => {
             lower_sparsa_type_expr(elem, figura, resolver, interner, types)?
         }
         TypeExprKind::ParamInt { .. } => types.intern(Type::Error),
@@ -494,7 +494,7 @@ fn lower_type_expr_with_context(
             lower_param_float_type_expr(sign.as_deref(), exp, mant, ty.span, resolver, types)?
         }
         TypeExprKind::Atomic(elem) => lower_atomic_type_expr(elem, resolver, interner, types)?,
-        TypeExprKind::PromissumFailable(success, alternate) => {
+        TypeExprKind::PromiseFailable(success, alternate) => {
             let success = lower_type_expr(success, resolver, interner, types)?;
             let alternate = lower_type_expr(alternate, resolver, interner, types)?;
             types.promissum_failable(success, alternate)

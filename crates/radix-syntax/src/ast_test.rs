@@ -22,8 +22,8 @@ fn via_slot_types_preserve_words_and_parameter_identity() {
         assert_eq!(name.span, Span::new(3, 8));
     }
     assert!(matches!(
-        ReductionOperator::Word(ReductaOp::Sum),
-        ReductionOperator::Word(ReductaOp::Sum)
+        ReductionOperator::Word(ReduceOp::Sum),
+        ReductionOperator::Word(ReduceOp::Sum)
     ));
     assert!(matches!(
         SortOrder::Word(SortDirection::Descending),

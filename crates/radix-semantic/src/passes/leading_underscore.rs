@@ -312,11 +312,11 @@ impl Visitor for Checker<'_> {
     // Closure signatures have no statement declaration hook, so classify their
     // parameters and expression-form catch binding before walking the body.
     fn visit_expr(&mut self, expr: &Expr) {
-        if let ExprKind::Clausura(closure) = &expr.kind {
+        if let ExprKind::Closure(closure) = &expr.kind {
             for param in &closure.params {
                 self.ident(&param.name, DeclarationKind::Parameter);
             }
-            if let radix_syntax::ClausuraBody::Fac(fac) = &closure.body {
+            if let radix_syntax::ClosureBody::Do(fac) = &closure.body {
                 self.catch_binding(fac.catch.as_ref());
             }
         }

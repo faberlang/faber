@@ -321,15 +321,15 @@ fn scan_rust_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
                 }
             }
         }
-        ExprKind::Scriptum(scriptum) => {
+        ExprKind::FormatCall(scriptum) => {
             for arg in &scriptum.args {
                 scan_rust_expr(arg, file, diagnostics);
             }
         }
-        ExprKind::Clausura(clausura) => match &clausura.body {
-            ClausuraBody::Expr(expr) => scan_rust_expr(expr, file, diagnostics),
-            ClausuraBody::Block(block) => scan_rust_block(block, file, diagnostics),
-            ClausuraBody::Fac(stmt) => {
+        ExprKind::Closure(clausura) => match &clausura.body {
+            ClosureBody::Expr(expr) => scan_rust_expr(expr, file, diagnostics),
+            ClosureBody::Block(block) => scan_rust_block(block, file, diagnostics),
+            ClosureBody::Do(stmt) => {
                 scan_rust_block(&stmt.body, file, diagnostics);
                 if let Some(catch) = &stmt.catch {
                     scan_rust_block(&catch.body, file, diagnostics);
@@ -339,42 +339,42 @@ fn scan_rust_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
                 }
             }
         },
-        ExprKind::Conversio(conversio) => {
+        ExprKind::Conversion(conversio) => {
             scan_rust_expr(&conversio.expr, file, diagnostics);
             if let Some(recovery) = &conversio.recovery {
                 scan_rust_expr(recovery, file, diagnostics);
             }
         }
-        ExprKind::Cede(cede) => scan_rust_expr(&cede.expr, file, diagnostics),
-        ExprKind::Verte(verte) => scan_rust_expr(&verte.expr, file, diagnostics),
+        ExprKind::Yield(cede) => scan_rust_expr(&cede.expr, file, diagnostics),
+        ExprKind::Ascribe(verte) => scan_rust_expr(&verte.expr, file, diagnostics),
         ExprKind::TypeCheck(type_check) => {
             scan_rust_expr(&type_check.expr, file, diagnostics);
         }
-        ExprKind::Intervallum(range) => {
+        ExprKind::Range(range) => {
             scan_rust_expr(&range.start, file, diagnostics);
             scan_rust_expr(&range.end, file, diagnostics);
             if let Some(step) = &range.step {
                 scan_rust_expr(step, file, diagnostics);
             }
         }
-        ExprKind::Finge(finge) => {
+        ExprKind::Variant(finge) => {
             for field in &finge.fields {
                 scan_rust_expr(&field.value, file, diagnostics);
             }
         }
-        ExprKind::Iuncta(iuncta) => {
+        ExprKind::Tuple(iuncta) => {
             for expr in &iuncta.elements {
                 scan_rust_expr(expr, file, diagnostics);
             }
         }
-        ExprKind::Praefixum(praefixum) => scan_rust_block(&praefixum.body, file, diagnostics),
+        ExprKind::Comptime(praefixum) => scan_rust_block(&praefixum.body, file, diagnostics),
         // Capture does not hide declarations in its body from target admission checks.
         ExprKind::Trap(trap) => scan_rust_block(&trap.body, file, diagnostics),
         ExprKind::CallDefault(call_default) => {
             scan_rust_expr(&call_default.call, file, diagnostics);
             scan_rust_expr(&call_default.default, file, diagnostics);
         }
-        ExprKind::Reducta(reduction) => {
+        ExprKind::Reduce(reduction) => {
             scan_rust_expr(&reduction.source, file, diagnostics);
             for source in &reduction.lockstep {
                 scan_rust_expr(source, file, diagnostics);
@@ -389,7 +389,7 @@ fn scan_rust_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
                 scan_rust_expr(identity, file, diagnostics);
             }
         }
-        ExprKind::CarriedReducta(reduction) => {
+        ExprKind::CarriedReduce(reduction) => {
             for clause in &reduction.clauses {
                 for source in &clause.sources {
                     scan_rust_expr(source, file, diagnostics);
@@ -420,13 +420,13 @@ fn scan_rust_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
         ExprKind::Paren(expr) => scan_rust_expr(expr, file, diagnostics),
         ExprKind::Format(format) => scan_rust_expr(&format.value, file, diagnostics),
         ExprKind::Literal(_)
-        | ExprKind::Vacua(_)
+        | ExprKind::Empty(_)
         | ExprKind::KeywordLiteral(_)
         | ExprKind::Ident(_)
-        | ExprKind::Lege(_)
-        | ExprKind::Ego(_)
-        | ExprKind::Insere(_)
-        | ExprKind::Ad(_)
+        | ExprKind::Read(_)
+        | ExprKind::Self_(_)
+        | ExprKind::Embed(_)
+        | ExprKind::Route(_)
         | ExprKind::Construct(_) => {}
     }
 }

@@ -343,7 +343,7 @@ fn vacua_claim_is_surface_gated() {
     };
     let init = var.init.as_deref().expect("initializer");
     assert!(
-        matches!(init.kind, ExprKind::Vacua(_)),
+        matches!(init.kind, ExprKind::Empty(_)),
         "registry-direct surface must claim the `vacua` marker"
     );
 

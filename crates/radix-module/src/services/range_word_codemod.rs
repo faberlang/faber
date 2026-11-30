@@ -221,7 +221,7 @@ impl<'a> RangeVisitor<'a> {
 
     /// Record one iteration source's structural facts and, when it qualifies, its splice.
     fn record_source(&mut self, clause_index: usize, source: &Expr) -> Option<Site> {
-        let ExprKind::Intervallum(range) = &source.kind else {
+        let ExprKind::Range(range) = &source.kind else {
             self.sources.push(None);
             return None;
         };

@@ -2362,7 +2362,7 @@ fn walk_exprs<'a>(program: &'a Program, visit: &mut impl FnMut(&'a Expr)) {
                 }
             }
             ExprKind::Paren(inner) => walk_expr(inner, visit),
-            ExprKind::Scriptum(scriptum) => {
+            ExprKind::FormatCall(scriptum) => {
                 for arg in &scriptum.args {
                     walk_expr(arg, visit);
                 }
@@ -2387,7 +2387,7 @@ incipit {
     );
     let mut lege_nodes = Vec::new();
     walk_exprs(&program, &mut |expr| {
-        if matches!(expr.kind, ExprKind::Lege(_)) {
+        if matches!(expr.kind, ExprKind::Read(_)) {
             lege_nodes.push(expr.id);
         }
     });
@@ -2409,7 +2409,7 @@ incipit {
     );
     let mut lege_nodes = Vec::new();
     walk_exprs(&program, &mut |expr| {
-        if matches!(expr.kind, ExprKind::Lege(_)) {
+        if matches!(expr.kind, ExprKind::Read(_)) {
             lege_nodes.push(expr.id);
         }
     });
@@ -2432,7 +2432,7 @@ incipit {
     );
     let mut vacua_nodes = Vec::new();
     walk_exprs(&program, &mut |expr| {
-        if matches!(expr.kind, ExprKind::Vacua(_)) {
+        if matches!(expr.kind, ExprKind::Empty(_)) {
             vacua_nodes.push(expr.id);
         }
     });
@@ -2456,7 +2456,7 @@ incipit {
     let mut vacua_callees = Vec::new();
     walk_exprs(&program, &mut |expr| {
         if let ExprKind::Call(call) = &expr.kind
-            && matches!(call.callee.kind, ExprKind::Vacua(_))
+            && matches!(call.callee.kind, ExprKind::Empty(_))
         {
             vacua_callees.push(call.callee.id);
         }
@@ -2483,7 +2483,7 @@ incipit {
     );
     let mut vacua_nodes = Vec::new();
     walk_exprs(&program, &mut |expr| {
-        if matches!(expr.kind, ExprKind::Vacua(_)) {
+        if matches!(expr.kind, ExprKind::Empty(_)) {
             vacua_nodes.push(expr.id);
         }
     });
@@ -2512,7 +2512,7 @@ functio probe() → lista<numerus> {
     );
     let mut vacua_nodes = Vec::new();
     walk_exprs(&program, &mut |expr| {
-        if matches!(expr.kind, ExprKind::Vacua(_)) {
+        if matches!(expr.kind, ExprKind::Empty(_)) {
             vacua_nodes.push(expr.id);
         }
     });
@@ -2542,7 +2542,7 @@ functio probe() → lista<numerus> {
     );
     let mut vacua_nodes = Vec::new();
     walk_exprs(&program, &mut |expr| {
-        if matches!(expr.kind, ExprKind::Vacua(_)) {
+        if matches!(expr.kind, ExprKind::Empty(_)) {
             vacua_nodes.push(expr.id);
         }
     });
@@ -2572,7 +2572,7 @@ incipit {
     );
     let mut vacua_nodes = Vec::new();
     walk_exprs(&program, &mut |expr| {
-        if matches!(expr.kind, ExprKind::Vacua(_)) {
+        if matches!(expr.kind, ExprKind::Empty(_)) {
             vacua_nodes.push(expr.id);
         }
     });

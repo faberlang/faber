@@ -30,8 +30,8 @@ use handroll::{FxHashMap, FxHashSet};
 use radix_lexer::{Interner, Span};
 use radix_syntax::{
     Annotation, AnnotationFamily, AnnotationKind, BracedAnnotationError, BracedView, EntryStmt,
-    Expr, ExprKind, FuncDecl, GenericArgExpr, Ident, Literal, MemberExpr, OperandusAnnotation,
-    OptioAnnotation, Program, Stmt, StmtKind, TypeExpr, TypeExprKind, braced_cli_nomen,
+    Expr, ExprKind, FuncDecl, GenericArgExpr, Ident, Literal, MemberExpr, OperandAnnotation,
+    OptionAnnotation, Program, Stmt, StmtKind, TypeExpr, TypeExprKind, braced_cli_nomen,
     braced_cli_nomen_strict, braced_imperium_nomen_strict, braced_operandus_view_strict,
     braced_optio_view_strict,
 };
@@ -750,7 +750,7 @@ impl CliBuilder<'_> {
     fn reject_cli_surface_without_owner(&mut self, stmt: &Stmt) {
         for annotation in &stmt.annotations {
             match &annotation.kind {
-                AnnotationKind::Optio(_) | AnnotationKind::Operandus(_) => {
+                AnnotationKind::Option(_) | AnnotationKind::Operand(_) => {
                     self.error(annotation.span, ISSUE_ORPHAN_CLI_SURFACE);
                 }
                 AnnotationKind::Braced(braced) => {
@@ -811,11 +811,11 @@ impl CliBuilder<'_> {
         local: &mut CliSurface,
     ) {
         match &annotation.kind {
-            AnnotationKind::Optio(optio) => {
+            AnnotationKind::Option(optio) => {
                 let option = self.option(optio, annotation.span);
                 self.push_option(option, placement, annotation.span, globals, local);
             }
-            AnnotationKind::Operandus(operandus) => {
+            AnnotationKind::Operand(operandus) => {
                 let operand = self.operand(operandus, annotation.span);
                 self.push_operand(operand, placement, annotation.span, globals, local);
             }
@@ -914,7 +914,7 @@ impl CliBuilder<'_> {
     /// Build the same flag/default contract as sugar after strict braced-field decoding.
     fn option_from_braced(
         &mut self,
-        view: &radix_syntax::BracedOptioView<'_>,
+        view: &radix_syntax::BracedOptionView<'_>,
         span: Span,
     ) -> CliOption {
         let ty = self.optional_cli_type(view.ty, span);
@@ -936,7 +936,7 @@ impl CliBuilder<'_> {
     /// Preserve explicit braced operand types/defaults without synthesizing a boolean default.
     fn operand_from_braced(
         &mut self,
-        view: &radix_syntax::BracedOperandusView<'_>,
+        view: &radix_syntax::BracedOperandView<'_>,
         span: Span,
     ) -> CliOperand {
         CliOperand {
@@ -953,7 +953,7 @@ impl CliBuilder<'_> {
 
     /// Normalize sugared options using the same omitted-type and boolean-default policy as braced
     /// options.
-    fn option(&mut self, optio: &OptioAnnotation, span: Span) -> CliOption {
+    fn option(&mut self, optio: &OptionAnnotation, span: Span) -> CliOption {
         let ty = self.optional_cli_type(optio.ty.as_ref(), span);
         let default = self.option_default(optio.default.as_deref(), &ty);
         CliOption {
@@ -972,7 +972,7 @@ impl CliBuilder<'_> {
 
     /// Capture sugared operand metadata without evaluating defaults or inferring a rest operand
     /// type.
-    fn operand(&mut self, operandus: &OperandusAnnotation, span: Span) -> CliOperand {
+    fn operand(&mut self, operandus: &OperandAnnotation, span: Span) -> CliOperand {
         CliOperand {
             binding: self.ident(&operandus.binding),
             binding_symbol: operandus.binding.name,
@@ -1036,7 +1036,7 @@ impl CliBuilder<'_> {
                     },
                     GenericArgExpr::Size(_)
                     | GenericArgExpr::Range(_)
-                    | GenericArgExpr::Via { .. } => {
+                    | GenericArgExpr::Policy { .. } => {
                         self.error(span, ISSUE_UNSUPPORTED_TYPE_SHAPE);
                         return CliType::Textus;
                     }
@@ -1483,7 +1483,7 @@ impl CliBuilder<'_> {
         annotations
             .iter()
             .find_map(|annotation| match &annotation.kind {
-                AnnotationKind::Imperium(imperium) => Some(imperium.name),
+                AnnotationKind::Command(imperium) => Some(imperium.name),
                 AnnotationKind::Braced(braced) => {
                     match braced_imperium_nomen_strict(braced, self.interner) {
                         BracedView::Valid(nomen) => Some(nomen),

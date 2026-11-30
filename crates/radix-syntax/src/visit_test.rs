@@ -2,8 +2,8 @@ use super::{DepthExceeded, MAX_VISIT_DEPTH, Visitor, walk_expr, walk_stmt, walk_
 use crate::TypeFormLevel;
 use crate::{AstMutability, ExtractField, PathPattern};
 use crate::{
-    AstParamMode, BinOp, BinaryExpr, BindingPattern, BlockStmt, CatchClause, ClausuraBody,
-    ClausuraExpr, ContractRefExpr, DescribeBody, DescribeDecl, DoStmt, ElseClause, Expr, ExprKind,
+    AstParamMode, BinOp, BinaryExpr, BindingPattern, BlockStmt, CatchClause, ClosureBody,
+    ClosureExpr, ContractRefExpr, DescribeBody, DescribeDecl, DoStmt, ElseClause, Expr, ExprKind,
     ForClause, ForMode, ForStmt, FuncDecl, FuncTypeExpr, GenericParamDefault, GenericParamKind,
     Ident, IfBody, IfStmt, Literal, MatchArm, MatchStmt, Param, Pattern, PatternBind, Stmt,
     StmtKind, TypeExpr, TypeExprKind, TypeParam,
@@ -349,7 +349,7 @@ fn walk_probandum_setup() {
     assert_eq!(visitor.blocks, 1, "must visit setup block");
 }
 
-/// A `si` statement with `depth` recursive `SecusClause::Sin` tails: the
+/// A `si` statement with `depth` recursive `ElseClause::ElseIf` tails: the
 /// root condition plus `depth` else-if links.
 fn deep_sin_chain(depth: usize) -> IfStmt {
     let mut stmt = IfStmt {
@@ -402,7 +402,7 @@ fn walk_si_walks_catch_binding_and_body() {
     assert_eq!(visitor.blocks, 2, "must visit then and catch bodies");
 }
 
-/// A recursive `SecusClause::Sin` tail is one recursion level like any
+/// A recursive `ElseClause::ElseIf` tail is one recursion level like any
 /// other: past [`MAX_VISIT_DEPTH`] links the walker must refuse the next
 /// clause instead of descending unbounded.
 #[test]
@@ -618,13 +618,13 @@ fn walk_itera_walks_apud_and_filum_idents() {
 fn walk_clausura_fac_walks_catch_binding_and_body() {
     let closure = Expr {
         id: 0,
-        kind: ExprKind::Clausura(Box::new(ClausuraExpr {
+        kind: ExprKind::Closure(Box::new(ClosureExpr {
             params: vec![],
             is_free: false,
             is_pure: false,
             ret: None,
             err: None,
-            body: ClausuraBody::Fac(DoStmt {
+            body: ClosureBody::Do(DoStmt {
                 modifier: crate::DoModifier::None,
                 body: test_block(),
                 catch: Some(CatchClause {
@@ -734,7 +734,7 @@ fn walk_func_decl_walks_param_alias_and_default() {
 #[test]
 fn shaped_conversion_carrier_walks_operand_type_and_optional_recovery() {
     let mut probe = DepthProbe::new();
-    let mut conversion = crate::ShapedConversioExpr {
+    let mut conversion = crate::ShapedConversionExpr {
         expr: Box::new(lit_expr(1)),
         target: infer_type(),
         via: None,

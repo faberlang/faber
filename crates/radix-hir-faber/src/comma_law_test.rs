@@ -293,12 +293,12 @@ fn expression_item_lists_emit_between_only() {
                 JsonMember {
                     key_span: span(),
                     key: interner.intern("a"),
-                    value: JsonValue::Numerus(1),
+                    value: JsonValue::Int(1),
                 },
                 JsonMember {
                     key_span: span(),
                     key: interner.intern("b"),
-                    value: JsonValue::Numerus(2),
+                    value: JsonValue::Int(2),
                 },
             ],
         ))),
@@ -310,16 +310,15 @@ fn expression_item_lists_emit_between_only() {
         "{ \"a\": 1, \"b\": 2 }"
     );
 
-    let json_array = HirExpression {
-        id: radix_hir::HirId(5),
-        kind: HirExpressionKind::Literal(radix_hir::HirLiteral::JsonValor(JsonValue::Array(vec![
-            JsonValue::Numerus(1),
-            JsonValue::Numerus(2),
-            JsonValue::Numerus(3),
-        ]))),
-        ty: None,
-        span: span(),
-    };
+    let json_array =
+        HirExpression {
+            id: radix_hir::HirId(5),
+            kind: HirExpressionKind::Literal(radix_hir::HirLiteral::JsonValor(JsonValue::Array(
+                vec![JsonValue::Int(1), JsonValue::Int(2), JsonValue::Int(3)],
+            ))),
+            ty: None,
+            span: span(),
+        };
     assert_eq!(
         render_expr(&FaberCodegen::new(&types, &interner), &json_array),
         "[1, 2, 3]"

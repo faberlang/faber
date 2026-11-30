@@ -3,7 +3,7 @@
 use crate::test_support::parse_program_la;
 use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
-use radix_syntax::{ExprKind, ForMode, ReductaOp, StmtKind};
+use radix_syntax::{ExprKind, ForMode, ReduceOp, StmtKind};
 
 struct EnglishRangePack;
 
@@ -67,7 +67,7 @@ fn implied_exclusive_and_inclusive_ranges_preserve_the_zero_start_marker() {
             panic!("expected loop statement");
         };
         assert!(matches!(loop_stmt.clauses[0].mode, ForMode::Range));
-        let ExprKind::Intervallum(range) = &loop_stmt.clauses[0].sources[0].kind else {
+        let ExprKind::Range(range) = &loop_stmt.clauses[0].sources[0].kind else {
             panic!("expected range source");
         };
         assert!(range.implied_start);
@@ -94,11 +94,11 @@ fn reduction_implied_range_preserves_its_identity_on_the_english_surface() {
     let StmtKind::Expr(statement) = &program.statements[0].kind else {
         panic!("expected expression statement");
     };
-    let ExprKind::Reducta(reduction) = &statement.expr.kind else {
+    let ExprKind::Reduce(reduction) = &statement.expr.kind else {
         panic!("expected reduction expression");
     };
-    assert_eq!(reduction.op, ReductaOp::Sum);
-    let ExprKind::Intervallum(range) = &reduction.source.kind else {
+    assert_eq!(reduction.op, ReduceOp::Sum);
+    let ExprKind::Range(range) = &reduction.source.kind else {
         panic!("expected implied range source");
     };
     assert!(range.implied_start);
@@ -121,11 +121,11 @@ fn bodyless_reduction_implied_ranges_keep_the_zero_start_marker() {
         let StmtKind::Expr(statement) = &program.statements[0].kind else {
             panic!("expected expression statement");
         };
-        let ExprKind::Reducta(reduction) = &statement.expr.kind else {
+        let ExprKind::Reduce(reduction) = &statement.expr.kind else {
             panic!("expected reduction expression");
         };
         assert!(reduction.body.is_none());
-        let ExprKind::Intervallum(range) = &reduction.source.kind else {
+        let ExprKind::Range(range) = &reduction.source.kind else {
             panic!("expected implied range source");
         };
         assert!(range.implied_start);
@@ -177,7 +177,7 @@ fn implied_ranges_open_nested_comma_clauses() {
                 .all(|clause| matches!(clause.mode, ForMode::Range))
         );
         for (index, implied) in [first_implied, true].into_iter().enumerate() {
-            let ExprKind::Intervallum(range) = &loop_stmt.clauses[index].sources[0].kind else {
+            let ExprKind::Range(range) = &loop_stmt.clauses[index].sources[0].kind else {
                 panic!("expected range source in clause {index}: {source}");
             };
             assert_eq!(range.implied_start, implied, "clause {index}: {source}");
@@ -260,7 +260,7 @@ fn unbounded_loop_heads_parse_and_implied_infinity_is_refused() {
         let StmtKind::For(loop_stmt) = &program.statements[0].kind else {
             panic!("expected loop statement for `{source}`");
         };
-        let ExprKind::Intervallum(range) = &loop_stmt.clauses[0].sources[0].kind else {
+        let ExprKind::Range(range) = &loop_stmt.clauses[0].sources[0].kind else {
             panic!("expected interval source for `{source}`");
         };
         let expect_implied = !source.contains("range ");

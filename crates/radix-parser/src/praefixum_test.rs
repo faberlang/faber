@@ -16,7 +16,7 @@ fn constant_initializer_parses_block_body() {
         panic!("expected constant var decl");
     };
     let init = decl.init.as_ref().expect("initializer");
-    let ExprKind::Praefixum(praefixum) = &init.kind else {
+    let ExprKind::Comptime(praefixum) = &init.kind else {
         panic!("expected praefixum initializer, got {:?}", init.kind);
     };
     assert_eq!(praefixum.body.statements.len(), 2);

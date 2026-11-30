@@ -1182,7 +1182,7 @@ pub struct ForStmt {
     /// is `Some` only when binder `b` of clause `c` is a [`BindingPattern::Ident`]
     /// with a written `↦` tail (`let j ↦ f32`). The parser refuses a tail after
     /// any other binder kind, and carried `reducta` heads refuse every tail.
-    pub conversions: Vec<Vec<Option<ConversioTail>>>,
+    pub conversions: Vec<Vec<Option<ConversionTail>>>,
     /// Coordinate names grouped by clause, in outer-to-inner order.
     pub apud: Vec<Vec<Ident>>,
     /// Directive word from the optional `filum` clause (always `lane`);
@@ -1590,12 +1590,12 @@ pub enum ExprKind {
     ///
     /// Carries the surface spelling so resolution can prefer a user binding
     /// of the same name (binding-wins).
-    Vacua(Ident),
+    Empty(Ident),
     /// Value-literal keyword written in source: `verum`/`falsum`, `nulla`
     /// (or its `nihil` alias) and `nonnumerus`.
     ///
     /// Carries the surface spelling so resolution can prefer a user binding
-    /// of the same name (binding-wins), exactly like [`ExprKind::Vacua`].
+    /// of the same name (binding-wins), exactly like [`ExprKind::Empty`].
     KeywordLiteral(KeywordLiteralExpr),
     /// Infix operation with precedence already represented by nesting.
     Binary(BinaryExpr),
@@ -1618,36 +1618,36 @@ pub enum ExprKind {
     /// Assignment retaining its source route and recovery metadata.
     Assign(AssignExpr),
     /// Postfix `∷` conversion.
-    Verte(VerteExpr),
+    Ascribe(AscribeExpr),
     /// `finge` variant construction.
-    Finge(FingeExpr),
+    Variant(VariantExpr),
     /// `clausura` closure. Boxed: the variant dominates `ExprKind`'s size
     /// (`clippy::large_enum_variant`); closures are allocated once at parse.
-    Clausura(Box<ClausuraExpr>),
+    Closure(Box<ClosureExpr>),
     /// `cede` yield carrier.
-    Cede(CedeExpr),
+    Yield(YieldExpr),
     /// Ordered array/shape literal.
     Array(ArrayExpr),
     /// Construction/object fields, distinct from constant JSON payloads.
     Object(ObjectExpr),
     /// Range: `x‥y`, `x…y`, `x ante y`, `x usque y`.
-    Intervallum(IntervallumExpr),
+    Range(RangeExpr),
     /// Runtime conversion: `↦ target`.
-    Conversio(ConversioExpr),
+    Conversion(ConversionExpr),
     /// `scriptum` interpolated script.
-    Scriptum(ScriptumExpr),
+    FormatCall(FormatCallExpr),
     /// `lege` input.
-    Lege(LegeExpr),
+    Read(ReadExpr),
     /// Expression-form `ad 'route' (opener)?`.
-    Ad(Box<AdExpr>),
+    Route(Box<RouteExpr>),
     /// `praefixum { … }` build-time initializer body.
-    Praefixum(PraefixumExpr),
+    Comptime(ComptimeExpr),
     /// Build-time file embed `insere "path"` (en `embed`). Semantic lowering
     /// admits it inside compile-time initializer trees, including local constants
     /// and field defaults; typechecking and folding supply the embedded value.
-    Insere(InsereExpr),
+    Embed(EmbedExpr),
     /// `ego` self reference.
-    Ego(Span),
+    Self_(Span),
     /// Explicit grouping retained around the inner expression.
     Paren(Box<Expr>),
     /// Runtime variant check: `expr est <type>`.
@@ -1657,13 +1657,13 @@ pub enum ExprKind {
     /// equality path.
     TypeCheck(TypeCheckExpr),
     /// `iuncta<A, B> [a, b]` tuple construction.
-    Iuncta(IunctaExpr),
+    Tuple(TupleExpr),
     /// Extent-bearing type expression used as a value constructor.
     Construct(TypeExpr),
     /// Owned reduction expression: `reducta via Op ex source ...`.
-    Reducta(Box<ReductaExpr>),
+    Reduce(Box<ReduceExpr>),
     /// Carried-state reduction expression: `reducta ex source cum init ut carry ...`.
-    CarriedReducta(Box<CarriedReductaExpr>),
+    CarriedReduce(Box<CarriedReduceExpr>),
     /// Ordered prefix expression: `scan via Op [total inclusive|exclusive] ...`.
     Scan(Box<ScanExpr>),
     /// Owned sort expression: `ordinata via ascendens ex source [fixum x { key }]`.
@@ -1733,9 +1733,9 @@ pub struct CopyIntoExpr {
 
 /// Source-owned clauses for the closed contextual reduction family.
 #[derive(Debug)]
-pub struct ReductaExpr {
+pub struct ReduceExpr {
     /// Parsed operator identity; operand compatibility is checked later.
-    pub op: ReductaOp,
+    pub op: ReduceOp,
     /// Reduction input expression.
     pub source: Box<Expr>,
     /// Additional lockstep sources joined by `et`; empty for a single-source reduction.
@@ -1754,9 +1754,9 @@ pub struct ReductaExpr {
     /// Additional lockstep binders joined by `et`, in source order after `binding`.
     pub lockstep_bindings: Vec<Ident>,
     /// Conversion tail on the primary binder, or `None` when unwritten.
-    pub binding_conversion: Option<ConversioTail>,
+    pub binding_conversion: Option<ConversionTail>,
     /// Conversion tails for lockstep binders, parallel to `lockstep_bindings`.
-    pub lockstep_binding_conversions: Vec<Option<ConversioTail>>,
+    pub lockstep_binding_conversions: Vec<Option<ConversionTail>>,
     /// Repeatable `si <cond>` filter guards after binders, combined as logical `and`.
     pub filters: Vec<Expr>,
     /// Optional mapped-value/predicate body; absent together with `binding`.
@@ -1767,7 +1767,7 @@ pub struct ReductaExpr {
 
 /// Source-owned shape for a carried-state reduction, not yet executable in HIR.
 #[derive(Debug)]
-pub struct CarriedReductaExpr {
+pub struct CarriedReduceExpr {
     /// Loop clauses in source order; modes and source grouping are retained.
     pub clauses: Vec<ForClause>,
     /// Coordinates grouped by clause, outermost first.
@@ -1792,7 +1792,7 @@ pub struct CarriedReductaExpr {
 #[derive(Debug)]
 pub struct ScanExpr {
     /// Prefix-combine operation; semantic analysis checks scan support.
-    pub op: ReductaOp,
+    pub op: ReduceOp,
     /// Inclusive/exclusive prefix convention; defaults to `Inclusive` when unwritten.
     pub total: ScanTotal,
     /// Ordered-prefix input expression.
@@ -1808,7 +1808,7 @@ pub struct ScanExpr {
     /// Required immutable per-element binder.
     pub binding: Ident,
     /// Optional conversion applied to each source element before it is exposed to the body.
-    pub binding_conversion: Option<ConversioTail>,
+    pub binding_conversion: Option<ConversionTail>,
     /// Required per-element value/predicate block.
     pub body: BlockStmt,
 }
@@ -1829,14 +1829,14 @@ pub enum ScanTotal {
 #[derive(Debug, Clone)]
 pub enum ReductionOperator {
     /// A locale-defined built-in operator.
-    Word(ReductaOp),
+    Word(ReduceOp),
     /// An authored policy parameter name.
     Param(Ident),
 }
 
 /// The ten operations; surface spellings belong to the active locale pack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReductaOp {
+pub enum ReduceOp {
     /// Sum mapped values.
     Sum,
     /// Multiply mapped values.
@@ -1912,7 +1912,7 @@ pub enum SortSourceMode {
 /// The parser requires a nonempty angle-bracket type list; semantic analysis
 /// checks the value count against the declared slot count.
 #[derive(Debug)]
-pub struct IunctaExpr {
+pub struct TupleExpr {
     /// Required, nonempty tuple-slot type list in source order on parser-produced nodes.
     pub type_args: Vec<TypeExpr>,
     /// Tuple-slot values in order; an empty list is representable but does not prove valid arity.
@@ -1997,17 +1997,17 @@ pub enum Literal {
     /// Single-quoted ASCII literal payload in the associated interner.
     Ascii(Symbol),
     /// Backtick/format literal payload in the associated interner.
-    Forma(Symbol),
+    Template(Symbol),
     /// Pipe-delimited byte literal contents as raw hex text and whitespace in
     /// the interner, not decoded bytes; semantic analysis validates hex pairs.
-    Octeti(Symbol),
+    Bytes(Symbol),
     /// Inline regex literal body (`regex /…/` or `_ /…/`): the raw pattern
     /// text between the slashes, exactly as authored, with no suffix flags.
     Regex(Symbol),
     /// Compile-time JSON-shaped object, such as `{ "key": 1 }` or `{}`.
     /// The payload is a constant JSON tree, not the field-initializer syntax
     /// of `Object`. Contextual ascription and typechecking determine its type.
-    JsonValor(JsonValue),
+    JsonValue(JsonValue),
     /// Boolean literal value.
     Bool(bool),
     /// Null literal payload; no source spelling or type is encoded here.
@@ -2041,9 +2041,9 @@ pub enum JsonValue {
     /// String payload in the associated interner.
     String(Symbol),
     /// Signed integer JSON value; parser range checks precede construction.
-    Numerus(i64),
+    Int(i64),
     /// Floating JSON value stored as `f64`.
-    Fractus(f64),
+    Float(f64),
     /// JSON boolean value.
     Bool(bool),
     /// JSON null value, distinct from a missing field.
@@ -2331,7 +2331,7 @@ pub struct AssignExpr {
     /// `via HINT` rounding/codegen hint, legal only on `↤` and written before
     /// the `⊥` default (`a ↤ x via trunc ⊥ 0`). It is the same hint a
     /// `↦ T via HINT` conversion carries, with `T` the assigned cell's type.
-    pub via: Option<ViaClause>,
+    pub via: Option<PolicyClause>,
 }
 
 /// Assignment route, kept distinct until destination type and place facts are available.
@@ -2342,12 +2342,12 @@ pub enum AssignOp {
     /// Conversion-directed assignment `↤` (U+21A4): evaluate the right side,
     /// convert it to the statically known type of the left place through the
     /// `↦` route, then assign. Never normalized into [`AssignOp::Assign`].
-    ConversioAssign,
+    ConversionAssign,
 }
 
 /// A postfix `∷` type ascription/conversion request, distinct from runtime `↦` syntax.
 #[derive(Debug)]
-pub struct VerteExpr {
+pub struct AscribeExpr {
     /// Operand expression retained for later lowering and checking.
     pub expr: Box<Expr>,
     /// Written destination/ascribed type; no resolved target type is stored.
@@ -2356,14 +2356,14 @@ pub struct VerteExpr {
 
 /// Tagged-variant construction with named payload initializers and optional union ascription.
 #[derive(Debug)]
-pub struct FingeExpr {
+pub struct VariantExpr {
     /// Qualified variant path: `[Bonum]` for same-module construction, or
     /// `[pkg, Bonum]` when the variant is reached through an owning union or
     /// an import alias (`finge pkg.Bonum { … }`). The terminal segment names
     /// the variant; a prefix segment names the union (same-module or imported).
     pub variant: Vec<Ident>,
     /// Named payload initializers in source order; empty for no supplied fields.
-    pub fields: Vec<FingeFieldInit>,
+    pub fields: Vec<VariantFieldInit>,
     /// Optional `∷` ascription, accepting a full type annotation, including
     /// qualified imported unions (`∷ pkg.Exitus`). `None` when not written.
     pub cast: Option<TypeExpr>,
@@ -2371,7 +2371,7 @@ pub struct FingeExpr {
 
 /// One named variant payload initializer.
 #[derive(Debug)]
-pub struct FingeFieldInit {
+pub struct VariantFieldInit {
     /// Unresolved name of the variant payload field being initialized.
     pub name: Ident,
     /// Authored value expression, not a constant-folded or typechecked result.
@@ -2382,9 +2382,9 @@ pub struct FingeFieldInit {
 
 /// A closure signature and body before capture analysis or type inference.
 #[derive(Debug)]
-pub struct ClausuraExpr {
+pub struct ClosureExpr {
     /// Value parameters in declaration order; empty for a zero-parameter signature.
-    pub params: Vec<ClausuraParam>,
+    pub params: Vec<ClosureParam>,
     /// Capture-free modifier (`liber` / `free`).
     pub is_free: bool,
     /// Effect-free modifier (`purus` / `pure`).
@@ -2395,12 +2395,12 @@ pub struct ClausuraExpr {
     /// Written alternate-exit type, or `None` when no error type was declared.
     pub err: Option<TypeExpr>,
     /// Authored body; execution and body legality are handled after parsing.
-    pub body: ClausuraBody,
+    pub body: ClosureBody,
 }
 
 /// One explicitly typed closure-parameter slot.
 #[derive(Debug)]
-pub struct ClausuraParam {
+pub struct ClosureParam {
     /// Written closure parameter type.
     pub ty: TypeExpr,
     /// Declared name, unresolved and scoped by the enclosing declaration.
@@ -2411,18 +2411,18 @@ pub struct ClausuraParam {
 
 /// Closure result body form, retaining expression versus block/scoped-block syntax.
 #[derive(Debug)]
-pub enum ClausuraBody {
+pub enum ClosureBody {
     /// Expression result body.
     Expr(Box<Expr>),
     /// Ordinary braced closure body.
     Block(BlockStmt),
     /// Scoped `fac` body with its own modifier and optional control clauses.
-    Fac(DoStmt),
+    Do(DoStmt),
 }
 
 /// A stream-yield expression; callable-posture legality is checked later.
 #[derive(Debug)]
-pub struct CedeExpr {
+pub struct YieldExpr {
     /// Operand expression retained for later lowering and checking.
     pub expr: Box<Expr>,
 }
@@ -2483,7 +2483,7 @@ pub enum ObjectKey {
 
 /// A range value with authored endpoint convention and optional step.
 #[derive(Debug)]
-pub struct IntervallumExpr {
+pub struct RangeExpr {
     /// Written lower/start endpoint expression.
     pub start: Box<Expr>,
     /// Whether the start was synthesized as zero from a range word.
@@ -2507,7 +2507,7 @@ pub enum RangeKind {
 
 /// The ten conversion policy words after `via`; surface spellings belong to the active locale pack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConversioPolicy {
+pub enum ConversionPolicy {
     /// Little-endian byte order (`le`).
     Le,
     /// Big-endian byte order (`be`).
@@ -2530,7 +2530,7 @@ pub enum ConversioPolicy {
     HalfEven,
 }
 
-impl ConversioPolicy {
+impl ConversionPolicy {
     /// Typed canonical keyword identity for this conversion policy.
     #[must_use]
     pub const fn keyword_id(self) -> radix_lexer::KeywordId {
@@ -2594,23 +2594,23 @@ impl ConversioPolicy {
 /// `policy` records the pack-claimed policy identity when the active locale
 /// pack recognizes `word` as a conversion policy keyword.
 #[derive(Debug)]
-pub struct ViaClause {
+pub struct PolicyClause {
     /// Authored word after `via`, with its source span.
     pub word: Ident,
     /// Claimed policy identity under the active locale pack, or `None` if unrecognized.
-    pub policy: Option<ConversioPolicy>,
+    pub policy: Option<ConversionPolicy>,
 }
 
 /// Runtime conversion or clamp request with optional policy hint and failure fallback.
 #[derive(Debug)]
-pub struct ConversioExpr {
+pub struct ConversionExpr {
     /// Operand expression retained for later lowering and checking.
     pub expr: Box<Expr>,
     /// Written target type or clamp-range expression.
-    pub target: ConversioTarget,
+    pub target: ConversionTarget,
     /// Optional `via` hint (`x ↦ u32 via hex`), absent when not written.
     /// The clause selects conversion policy; it is not part of the target type.
-    pub via: Option<ViaClause>,
+    pub via: Option<PolicyClause>,
     /// Inline `⊥` fallback expression, or `None` when no fallback was written.
     pub recovery: Option<Box<Expr>>,
 }
@@ -2620,13 +2620,13 @@ pub struct ConversioExpr {
 /// Its target is always a type, never a scalar conversion's interval target.
 /// This data carrier does not admit the syntax or imply execution support.
 #[derive(Debug)]
-pub struct ShapedConversioExpr {
+pub struct ShapedConversionExpr {
     /// Aggregate operand retained for later checking.
     pub expr: Box<Expr>,
     /// Written scalar target element type.
     pub target: TypeExpr,
     /// Optional authored conversion policy.
-    pub via: Option<ViaClause>,
+    pub via: Option<PolicyClause>,
     /// Optional inline fallback expression.
     pub recovery: Option<Box<Expr>>,
 }
@@ -2636,11 +2636,11 @@ pub struct ShapedConversioExpr {
 /// Same clauses as [`ConversioExpr`] minus the operand, which the head supplies
 /// as the hidden binder. Meaning and checking are the ordinary `↦` conversion.
 #[derive(Debug)]
-pub struct ConversioTail {
+pub struct ConversionTail {
     /// Written target type.
-    pub target: ConversioTarget,
+    pub target: ConversionTarget,
     /// Optional `via` hint (`j ↦ u32 via hex`), absent when not written.
-    pub via: Option<ViaClause>,
+    pub via: Option<PolicyClause>,
     /// Inline `⊥` fallback expression, or `None` when no fallback was written.
     pub recovery: Option<Box<Expr>>,
     /// Source byte span covering the tail from its `↦` to the last written token.
@@ -2649,14 +2649,14 @@ pub struct ConversioTail {
 
 /// Target of a conversio expression.
 #[derive(Debug)]
-pub enum ConversioTarget {
+pub enum ConversionTarget {
     /// Runtime conversion to a declared type (`↦ numerus`, `↦ lista<T>`, …).
     Explicit(TypeExpr),
 }
 
 /// An interpolated script/template invocation preserving its builtin spelling.
 #[derive(Debug)]
-pub struct ScriptumExpr {
+pub struct FormatCallExpr {
     /// Surface spelling that claimed the builtin (`scriptum` or a pack alias).
     pub symbol: Symbol,
     /// Template string payload in the associated interner.
@@ -2667,7 +2667,7 @@ pub struct ScriptumExpr {
 
 /// An input request as syntax only; constructing this node does not read input.
 #[derive(Debug)]
-pub struct LegeExpr {
+pub struct ReadExpr {
     /// Surface spelling that claimed the builtin (`lege`/`lineam` or a pack alias).
     pub symbol: Symbol,
     /// `lineam` marker for line-oriented input.
@@ -2679,7 +2679,7 @@ pub struct LegeExpr {
 
 /// Expression-form stream `ad` (blockless, evaluates to `sermo`).
 #[derive(Debug)]
-pub struct AdExpr {
+pub struct RouteExpr {
     /// Authored route literal payload; no request has been opened.
     pub path: Symbol,
     /// Optional opener expression lowered to Request `data` as `valor`.
@@ -2693,7 +2693,7 @@ pub struct AdExpr {
 /// Semantic lowering requires this as the whole compile-time initializer.
 /// Build-time evaluation, not AST construction, executes its return-producing body.
 #[derive(Debug)]
-pub struct PraefixumExpr {
+pub struct ComptimeExpr {
     /// Authored body; execution and body legality are handled after parsing.
     pub body: BlockStmt,
 }
@@ -2706,7 +2706,7 @@ pub struct PraefixumExpr {
 /// placement; `insere_fold` replaces the embed from those supplied bytes after
 /// typechecking, while presentation retains the path.
 #[derive(Debug)]
-pub struct InsereExpr {
+pub struct EmbedExpr {
     /// Authored file-path string payload, not a loaded file or canonicalized path.
     pub path: Symbol,
     /// Span of the path literal for embed diagnostics.
@@ -2745,7 +2745,7 @@ pub enum GenericArgExpr {
     /// Natural/index/shape syntax, including index inference holes.
     Size(ShapeExpr),
     /// Explicit compile-time policy argument (`via sum`, `via V`).
-    Via {
+    Policy {
         /// Policy name or enclosing policy parameter name.
         name: Ident,
         /// Span covering both the `via` keyword and policy name.
@@ -3013,7 +3013,7 @@ pub enum TypeExprKind {
     /// Indexed tensor: `tensor<T, Figura>`.
     Tensor(Box<TypeExpr>, ShapeExpr),
     /// Indexed sparse tensor: `sparsa<T, Figura>`.
-    Sparsa(Box<TypeExpr>, ShapeExpr),
+    Sparse(Box<TypeExpr>, ShapeExpr),
     /// Register-class vector: `vector<T, size N>`.
     Vector(Box<TypeExpr>, ShapeExpr),
     /// Register-class matrix: `matrix<T, [R, C]>`.
@@ -3021,7 +3021,7 @@ pub enum TypeExprKind {
     /// Storage atomic cell: `atomic<T>`.
     Atomic(Box<TypeExpr>),
     /// Two-channel promise: `promissum<T ⇥ E>`.
-    PromissumFailable(Box<TypeExpr>, Box<TypeExpr>),
+    PromiseFailable(Box<TypeExpr>, Box<TypeExpr>),
     /// Written function type with normal and optional error results.
     Func(FuncTypeExpr),
     /// Inline union: `T ∪ U` (including `T ∪ nihil` for nullables).
@@ -3091,47 +3091,47 @@ pub enum AnnotationKind {
     /// Raw family name and token payload for annotations without a dedicated parsed shape.
     Statement(AnnotationStmt),
     /// `@ radix typus T in textus lista<textus> ...`
-    RadixTypusDomain(RadixTypusDomainAnnotation),
+    RadixTypeDomain(RadixTypeDomainAnnotation),
     /// `@ radix lane "air" / "mir" / "hir-direct"`
     RadixLane(RadixLaneAnnotation),
     /// `@ nucleum` — typed modifier data, not an untyped argument.
-    Nucleum(NucleumAnnotation),
+    Kernel(KernelAnnotation),
     /// `@ conversio` marker on a standalone function declaration. The ordered
     /// concrete `(source, destination)` pair is derived from the function
     /// signature during semantic enrollment; the marker carries no payload.
-    Conversio,
+    Conversion,
     /// `@ ad '<route>'` — compiler-owned route handler registration on a
     /// top-level `functio` (en `@ answer '<route>'`). Legality (placement,
     /// handler shape, reserved routes) is semantic policy, not syntax.
-    Ad(AdAnnotation),
+    Route(RouteAnnotation),
     /// CLI program metadata.
     Cli(CliAnnotation),
     /// CLI command metadata.
-    Imperium(ImperiumAnnotation),
+    Command(CommandAnnotation),
     /// Named CLI option metadata.
-    Optio(OptioAnnotation),
+    Option(OptionAnnotation),
     /// Positional CLI operand metadata.
-    Operandus(OperandusAnnotation),
+    Operand(OperandAnnotation),
     /// Payload-free future/async annotation marker.
-    Futura,
+    Future,
     /// Payload-free cursor/stream annotation marker.
     Cursor,
     /// Payload-free tag annotation marker.
     Tag,
     /// Payload-free exclusive-test marker.
-    Solum,
+    Only,
     /// Payload-free skip marker.
-    Omitte,
+    Skip,
     /// Payload-free measurement marker.
-    Metior,
+    Measure,
     /// Public visibility marker.
-    Publica,
+    Public,
     /// Protected visibility marker; legality depends on attachment context.
-    Protecta,
+    Protected,
     /// Private visibility marker.
-    Privata,
+    Private,
     /// `@ interna` package-internal visibility annotation.
-    Interna,
+    Internal,
     /// `@ name { field = expr, … }`
     Braced(BracedAnnotation),
 }
@@ -3154,7 +3154,7 @@ pub struct AnnotationStmt {
 
 /// Structured type-parameter domain directive; names/types are still unresolved.
 #[derive(Debug)]
-pub struct RadixTypusDomainAnnotation {
+pub struct RadixTypeDomainAnnotation {
     /// Unresolved parameter to which the domain applies.
     pub param: Ident,
     /// Written allowed types in source order; semantic validation checks the domain.
@@ -3272,7 +3272,7 @@ impl KernelTier {
 /// meaning. The removed `lane` binding has no AST shape: the parser rejects
 /// its spelling.
 #[derive(Debug)]
-pub struct NucleumAnnotation {
+pub struct KernelAnnotation {
     /// The kernel safety tier the author chose (`@ nucleum laxus`,
     /// `@ nucleum intutus`); [`KernelTier::Default`] when no tier word is
     /// written. Only the sugar form carries a tier.
@@ -3287,7 +3287,7 @@ pub struct NucleumAnnotation {
 /// The route is the single-quoted ASCII literal, the same literal form as
 /// expression `ad`. Only exact routes exist; pattern routes are deferred.
 #[derive(Debug)]
-pub struct AdAnnotation {
+pub struct RouteAnnotation {
     /// Exact route literal payload in the associated interner.
     pub route: Symbol,
     /// Route-literal span for handler-registration diagnostics.
@@ -3303,14 +3303,14 @@ pub struct CliAnnotation {
 
 /// Structured command-name annotation within a CLI declaration.
 #[derive(Debug)]
-pub struct ImperiumAnnotation {
+pub struct CommandAnnotation {
     /// Authored command-name string payload.
     pub name: Symbol,
 }
 
 /// Structured named CLI option with authored spellings, type, help, and default metadata.
 #[derive(Debug)]
-pub struct OptioAnnotation {
+pub struct OptionAnnotation {
     /// Name introduced by this syntax; semantic resolution allocates its definition.
     pub binding: Ident,
 
@@ -3333,7 +3333,7 @@ pub struct OptioAnnotation {
 
 /// Structured positional CLI operand with type, binding, and optional help/default metadata.
 #[derive(Debug)]
-pub struct OperandusAnnotation {
+pub struct OperandAnnotation {
     /// Whether this positional operand captures the remaining arguments.
     pub is_rest: bool,
     /// Written positional-operand type.

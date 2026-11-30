@@ -39,8 +39,8 @@ pub use type_heads::SyntaxBuiltinTypeHead;
 /// Structured annotation views and promoted statement-form extraction from
 /// `annotation_promotion.rs`.
 pub use annotation_promotion::{
-    AnnotationView, InvalidAnnotationView, NondumView, RadixLaneView, RadixTypusView, VerteView,
-    annotation_has_protecta, braced_nondum_view, braced_radix_lane_view,
+    AnnotationView, InvalidAnnotationView, RadixLaneView, RadixTypeView, TranslateView,
+    UnimplementedView, annotation_has_protecta, braced_nondum_view, braced_radix_lane_view,
     braced_radix_lane_view_strict, braced_radix_typus_view, braced_radix_typus_view_strict,
     braced_verte_view, nondum_from_stmt, radix_lane_from_stmt, verte_from_stmt,
     verte_rust_methodus,
@@ -49,7 +49,7 @@ pub use annotation_promotion::{
 pub use ast::*;
 /// Permissive and strict braced-field views defined in `braced_annotation.rs`.
 pub use braced_annotation::{
-    BracedAnnotationError, BracedOperandusView, BracedOptioView, BracedView, braced_cli_nomen,
+    BracedAnnotationError, BracedOperandView, BracedOptionView, BracedView, braced_cli_nomen,
     braced_cli_nomen_strict, braced_family_is, braced_imperium_nomen, braced_imperium_nomen_strict,
     braced_operandus_view, braced_operandus_view_strict, braced_optio_view,
     braced_optio_view_strict,

@@ -247,12 +247,12 @@ impl Parser {
     ) -> Result<Expr, ParseError> {
         let op = match self.peek().kind {
             TokenKind::Assign => AssignOp::Assign,
-            TokenKind::ConversioAssign => AssignOp::ConversioAssign,
+            TokenKind::ConversioAssign => AssignOp::ConversionAssign,
             _ => return Ok(target),
         };
 
         self.advance();
-        let is_conversion = matches!(op, AssignOp::ConversioAssign);
+        let is_conversion = matches!(op, AssignOp::ConversionAssign);
         let value_marker = if matches!(op, AssignOp::Assign) {
             self.parse_value_marker(Some(TypeMode::Copy))
         } else {
@@ -279,7 +279,7 @@ impl Parser {
             return Err(self.invalid_expression_error("recovery_uses_exit_arrow"));
         }
         let via = if is_conversion {
-            self.parse_via_clause()?
+            self.parse_policy_clause()?
         } else {
             None
         };
@@ -435,7 +435,7 @@ impl Parser {
     /// Fold equality operators while preserving type tests as distinct syntax nodes.
     ///
     /// Comparison expressions are the value operands. `est` and `non est` instead
-    /// consume a type through `parse_est_type_rhs`; this phase does not resolve it.
+    /// consume a type through `parse_is_type_rhs`; this phase does not resolve it.
     /// A bare infix `non` without `est` is an error, as is the reversed `est non`.
     /// Retired inequality spelling records a diagnostic but still produces `NotEq`.
     fn parse_equality(&mut self) -> Result<Expr, ParseError> {
@@ -481,7 +481,7 @@ impl Parser {
             let positive = matches!(op, BinOp::Is);
             if matches!(op, BinOp::Is | BinOp::IsNot) {
                 self.charge_fold(start)?;
-                let ty = self.parse_est_type_rhs()?;
+                let ty = self.parse_is_type_rhs()?;
                 let span = start.merge(self.previous_span());
                 let id = self.next_id();
                 left = Expr {
@@ -925,7 +925,7 @@ impl Parser {
             span: zero_span,
         };
         let expr = self.parse_range_tail(zero, Some(kind), tight, true)?;
-        if let ExprKind::Intervallum(range) = &expr.kind
+        if let ExprKind::Range(range) = &expr.kind
             && Self::is_infinity_bound(&range.end)
         {
             self.errors.push(
@@ -971,7 +971,7 @@ impl Parser {
         let id = self.next_id();
         Ok(Expr {
             id,
-            kind: ExprKind::Intervallum(IntervallumExpr {
+            kind: ExprKind::Range(RangeExpr {
                 start: Box::new(zero),
                 implied_start: true,
                 end: Box::new(end),
@@ -1022,7 +1022,7 @@ impl Parser {
         let id = self.next_id();
         Ok(Expr {
             id,
-            kind: ExprKind::Intervallum(IntervallumExpr {
+            kind: ExprKind::Range(RangeExpr {
                 start: Box::new(left),
                 implied_start,
                 end,
@@ -1256,7 +1256,7 @@ impl Parser {
             } else {
                 BinOp::Coalesce
             };
-            let right = self.parse_vel_rhs()?;
+            let right = self.parse_or_rhs()?;
             left = self.binary_expr(start, left, op, right)?;
         }
 
@@ -1268,7 +1268,7 @@ impl Parser {
     ///
     /// Interval bounds stay unary-tight so broad bound expressions require
     /// parentheses: `maybeRange vel (lo + 1‥hi - 1)`.
-    fn parse_vel_rhs(&mut self) -> Result<Expr, ParseError> {
+    fn parse_or_rhs(&mut self) -> Result<Expr, ParseError> {
         let left = self.parse_unary_inner()?;
         let kind = self.parse_range_kind();
         self.parse_range_tail(left, kind, true, false)
@@ -1753,7 +1753,7 @@ impl Parser {
                     PostfixPayload::Call,
                 )?;
             } else if self.check_keyword(&TokenKind::Verte) {
-                expr = self.parse_verte_postfix(start, expr)?;
+                expr = self.parse_ascription_postfix(start, expr)?;
             } else if has_conversion_postfix {
                 expr = self.parse_conversion_postfix(expr, start)?;
             } else {
@@ -1818,7 +1818,7 @@ impl Parser {
         self.advance();
         let allows_template_labels = matches!(
             &callee.kind,
-            ExprKind::Literal(Literal::String(_) | Literal::Forma(_))
+            ExprKind::Literal(Literal::String(_) | Literal::Template(_))
         );
         let args = self.parse_argument_list(allows_template_labels)?;
         self.expect_issue(&TokenKind::RParen, "call_arguments_end")?;
@@ -2052,12 +2052,12 @@ impl Parser {
     ///
     /// The cursor is on `∷`. This records `Verte` without proving that the operand
     /// has the stated type; checking and constructor interpretation happen later.
-    fn parse_verte_postfix(&mut self, start: Span, expr: Expr) -> Result<Expr, ParseError> {
+    fn parse_ascription_postfix(&mut self, start: Span, expr: Expr) -> Result<Expr, ParseError> {
         self.advance();
         let ty = self.parse_type()?;
         Ok(self.postfix_expr(
             start,
-            ExprKind::Verte(VerteExpr {
+            ExprKind::Ascribe(AscribeExpr {
                 expr: Box::new(expr),
                 ty,
             }),
@@ -2082,7 +2082,7 @@ impl Parser {
         let id = self.next_id();
         Ok(Expr {
             id,
-            kind: ExprKind::Conversio(ConversioExpr {
+            kind: ExprKind::Conversion(ConversionExpr {
                 expr: Box::new(operand),
                 target: tail.target,
                 via: tail.via,
@@ -2101,15 +2101,15 @@ impl Parser {
     pub(super) fn parse_conversion_tail(
         &mut self,
         span_start: Span,
-    ) -> Result<ConversioTail, ParseError> {
+    ) -> Result<ConversionTail, ParseError> {
         let previous_allows_via = self.conversion_rhs_allows_via_at;
         self.conversion_rhs_allows_via_at = Some(self.expression_contexts);
         let target_result = self.parse_type();
         self.conversion_rhs_allows_via_at = previous_allows_via;
         let target_ty = target_result?;
         self.reject_retired_conversion_hint(&target_ty)?;
-        let target = ConversioTarget::Explicit(target_ty);
-        let via = self.parse_via_clause()?;
+        let target = ConversionTarget::Explicit(target_ty);
+        let via = self.parse_policy_clause()?;
         if self.check(&TokenKind::ExitArrow) {
             return Err(self.invalid_expression_error("recovery_uses_exit_arrow"));
         }
@@ -2118,7 +2118,7 @@ impl Parser {
             return Err(self.invalid_expression_error("conversio_recovery_uses_vel"));
         }
         let span = span_start.merge(self.previous_span());
-        Ok(ConversioTail {
+        Ok(ConversionTail {
             target,
             via,
             recovery,
@@ -2214,7 +2214,7 @@ impl Parser {
     /// known, and whether the target takes one, is semantic (lowering). `None`
     /// leaves the cursor unchanged; an authored `via` must have an identifier
     /// hint on that same line or it returns `conversio_via_missing_hint`.
-    fn parse_via_clause(&mut self) -> Result<Option<ViaClause>, ParseError> {
+    fn parse_policy_clause(&mut self) -> Result<Option<PolicyClause>, ParseError> {
         if !self.check_keyword_ident(TokenKind::Via) || self.raw_newline_before_next_word() {
             return Ok(None);
         }
@@ -2227,8 +2227,8 @@ impl Parser {
             self.advance();
             let policy = self
                 .keyword_claim_id(name)
-                .and_then(ConversioPolicy::from_keyword_id);
-            return Ok(Some(ViaClause {
+                .and_then(ConversionPolicy::from_keyword_id);
+            return Ok(Some(PolicyClause {
                 word: Ident { name, span },
                 policy,
             }));
@@ -2411,7 +2411,7 @@ impl Parser {
     }
 
     /// Parse `reducta ex … fer init ut carry …` without lowering its carried state.
-    fn parse_carried_reducta_expr(&mut self) -> Result<Expr, ParseError> {
+    fn parse_carried_reduce_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.advance();
         let LoopClauses {
@@ -2420,19 +2420,19 @@ impl Parser {
             de_mode,
         } = self.parse_loop_clauses()?;
         if self.is_keyword_key(radix_lexer::KeywordId::Pro) {
-            return Err(self.reducta_named_error("reducta_carry_group_refused"));
+            return Err(self.reduce_named_error("reducta_carry_group_refused"));
         }
         if self.is_keyword_key(radix_lexer::KeywordId::Filum) {
-            return Err(self.reducta_named_error("reducta_carry_filum_refused"));
+            return Err(self.reduce_named_error("reducta_carry_filum_refused"));
         }
         if !self.is_keyword_key(radix_lexer::KeywordId::Fer) {
-            return Err(self.reducta_operator_error("reducta_requires_via"));
+            return Err(self.reduce_operator_error("reducta_requires_via"));
         }
         self.advance();
         let init = Box::new(self.parse_expression()?);
         self.expect_keyword_issue(TokenKind::Ut, "reducta_carry_requires_as")?;
         if !matches!(self.peek().kind, TokenKind::Ident(_) | TokenKind::Tag) {
-            return Err(self.reducta_named_error("reducta_carry_requires_as"));
+            return Err(self.reduce_named_error("reducta_carry_requires_as"));
         }
         let carry = self.parse_ident()?;
         let LoopBinders {
@@ -2444,7 +2444,7 @@ impl Parser {
         // has no element-conversion lowering of its own.
         if let Some(tail) = conversions.iter().flatten().flatten().next() {
             return Err(
-                self.reducta_named_error_at("reducta_carry_binder_conversio_refused", tail.span)
+                self.reduce_named_error_at("reducta_carry_binder_conversio_refused", tail.span)
             );
         }
         let mirrors_head = bindings.len() == clauses.len()
@@ -2453,21 +2453,21 @@ impl Parser {
                 .zip(&clauses)
                 .all(|(bindings, clause)| bindings.len() == clause.sources.len());
         if !mirrors_head {
-            return Err(self.reducta_named_error("reducta_carry_binder_arity"));
+            return Err(self.reduce_named_error("reducta_carry_binder_arity"));
         }
         let filters = self.parse_loop_filters()?;
         let previous_depth = self.carried_body_depth;
         self.carried_body_depth = previous_depth.saturating_add(1);
-        let body_result = self.parse_reducta_body();
+        let body_result = self.parse_reduce_body();
         self.carried_body_depth = previous_depth;
         let body = body_result?;
         if self.is_keyword_key(radix_lexer::KeywordId::Vel) {
-            return Err(self.reducta_named_error("reducta_carry_coalesce_refused"));
+            return Err(self.reduce_named_error("reducta_carry_coalesce_refused"));
         }
         let span = start.merge(self.previous_span());
         Ok(Expr {
             id: self.next_id(),
-            kind: ExprKind::CarriedReducta(Box::new(CarriedReductaExpr {
+            kind: ExprKind::CarriedReduce(Box::new(CarriedReduceExpr {
                 clauses,
                 apud,
                 init,
@@ -2487,35 +2487,35 @@ impl Parser {
     /// semantic checking; this does not evaluate the reduction or validate source shape.
     /// A barred loop-source context must not consume the loop's binder as a body.
     /// Missing introducers and unknown operators return named parse errors.
-    fn parse_reducta_expr(&mut self) -> Result<Expr, ParseError> {
+    fn parse_reduce_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.advance();
         if !self.eat_keyword_ident(TokenKind::Via) {
-            return Err(self.reducta_operator_error("reducta_requires_via"));
+            return Err(self.reduce_operator_error("reducta_requires_via"));
         }
         let op = match self.peek().kind {
             TokenKind::Ident(sym) => match self.keyword_claim_id(sym) {
-                Some(radix_lexer::KeywordId::Summa) => ReductaOp::Sum,
-                Some(radix_lexer::KeywordId::Factum) => ReductaOp::Product,
-                Some(radix_lexer::KeywordId::Maxima) => ReductaOp::Max,
-                Some(radix_lexer::KeywordId::Minima) => ReductaOp::Min,
-                Some(radix_lexer::KeywordId::Argmaxima) => ReductaOp::ArgMax,
-                Some(radix_lexer::KeywordId::Argminima) => ReductaOp::ArgMin,
-                Some(radix_lexer::KeywordId::Omnia) => ReductaOp::All,
-                Some(radix_lexer::KeywordId::Quilibet) => ReductaOp::Any,
-                Some(radix_lexer::KeywordId::Numeratio) => ReductaOp::Count,
-                Some(radix_lexer::KeywordId::Prima) => ReductaOp::First,
-                _ => return Err(self.reducta_operator_error("reducta_unknown_operator")),
+                Some(radix_lexer::KeywordId::Summa) => ReduceOp::Sum,
+                Some(radix_lexer::KeywordId::Factum) => ReduceOp::Product,
+                Some(radix_lexer::KeywordId::Maxima) => ReduceOp::Max,
+                Some(radix_lexer::KeywordId::Minima) => ReduceOp::Min,
+                Some(radix_lexer::KeywordId::Argmaxima) => ReduceOp::ArgMax,
+                Some(radix_lexer::KeywordId::Argminima) => ReduceOp::ArgMin,
+                Some(radix_lexer::KeywordId::Omnia) => ReduceOp::All,
+                Some(radix_lexer::KeywordId::Quilibet) => ReduceOp::Any,
+                Some(radix_lexer::KeywordId::Numeratio) => ReduceOp::Count,
+                Some(radix_lexer::KeywordId::Prima) => ReduceOp::First,
+                _ => return Err(self.reduce_operator_error("reducta_unknown_operator")),
             },
-            _ => return Err(self.reducta_operator_error("reducta_unknown_operator")),
+            _ => return Err(self.reduce_operator_error("reducta_unknown_operator")),
         };
         self.advance();
-        self.parse_reducta_after_op(start, op)
+        self.parse_reduce_after_op(start, op)
     }
 
     /// Parse the reduction clauses after the operator (`reducta via Op` or a
     /// glyph head `Σ` / `Π` / `∀` / `∃`).
-    fn parse_reducta_after_op(&mut self, start: Span, op: ReductaOp) -> Result<Expr, ParseError> {
+    fn parse_reduce_after_op(&mut self, start: Span, op: ReduceOp) -> Result<Expr, ParseError> {
         // Captured before the source parses (see `parse_sort_expr`): a loop
         // head's `fixum name {` binder is not this expression's body.
         let body_barred = self.sort_body_barred_at == Some(self.expression_contexts);
@@ -2527,19 +2527,19 @@ impl Parser {
         {
             return Err(error);
         }
-        let source = self.parse_reducta_source(true)?;
+        let source = self.parse_reduce_source(true)?;
         // `et` joins lockstep sources, except at a loop-head depth where the
         // enclosing clause owns it.
         let joins_allowed = !body_barred;
         let mut lockstep = Vec::new();
         if joins_allowed {
             while self.eat_keyword_ident(TokenKind::Et) {
-                let extra = self.parse_reducta_source(false)?;
+                let extra = self.parse_reduce_source(false)?;
                 lockstep.push(extra);
             }
         }
         if self.is_keyword_key(radix_lexer::KeywordId::Fer) {
-            return Err(self.reducta_named_error("reducta_carry_via_exclusive"));
+            return Err(self.reduce_named_error("reducta_carry_via_exclusive"));
         }
         // A comma clause (`, ex …`) belongs to a loop head, never a reduction head.
         if self.check(&TokenKind::Comma)
@@ -2548,17 +2548,17 @@ impl Parser {
                 Some(TokenKind::Ex | TokenKind::Ante | TokenKind::Usque | TokenKind::Ab)
             )
         {
-            return Err(self.reducta_named_error("reducta_comma_clause"));
+            return Err(self.reduce_named_error("reducta_comma_clause"));
         }
         let lockstep_active = !lockstep.is_empty();
         let apud = if self.eat_keyword_ident(TokenKind::Apud) {
-            self.parse_apud_clause()?
+            self.parse_coordinate_clause()?
         } else {
             Vec::new()
         };
         let group = if self.is_keyword_key(radix_lexer::KeywordId::Pro) {
             if lockstep_active {
-                return Err(self.reducta_named_error("reducta_lockstep_group_refused"));
+                return Err(self.reduce_named_error("reducta_lockstep_group_refused"));
             }
             self.advance();
             let group = if self.check(&TokenKind::LBracket) {
@@ -2574,10 +2574,10 @@ impl Parser {
         };
         let thread = if self.is_keyword_key(radix_lexer::KeywordId::Filum) {
             if lockstep_active {
-                return Err(self.reducta_named_error("reducta_lockstep_filum_refused"));
+                return Err(self.reduce_named_error("reducta_lockstep_filum_refused"));
             }
             self.advance();
-            Some(self.parse_filum_lane_directive()?)
+            Some(self.parse_thread_lane_directive()?)
         } else {
             None
         };
@@ -2630,7 +2630,7 @@ impl Parser {
             let binding = Some(binders.remove(0));
             let binding_conversion = conversions.remove(0);
             let filters = self.parse_loop_filters()?;
-            let body = Some(self.parse_reducta_body()?);
+            let body = Some(self.parse_reduce_body()?);
             (
                 mutability,
                 binding,
@@ -2652,7 +2652,7 @@ impl Parser {
             )
         };
         if lockstep_active && !has_body {
-            return Err(self.reducta_named_error_at("reducta_lockstep_requires_body", start));
+            return Err(self.reduce_named_error_at("reducta_lockstep_requires_body", start));
         }
         if has_body {
             let expected = 1 + lockstep.len();
@@ -2671,7 +2671,7 @@ impl Parser {
         let identity = None;
         Ok(Expr {
             id: self.next_id(),
-            kind: ExprKind::Reducta(Box::new(ReductaExpr {
+            kind: ExprKind::Reduce(Box::new(ReduceExpr {
                 op,
                 source: Box::new(source),
                 lockstep,
@@ -2705,16 +2705,16 @@ impl Parser {
         self.expect_keyword_ident(TokenKind::Via)?;
         let op = match self.peek().kind {
             TokenKind::Ident(sym) => match self.keyword_claim_id(sym) {
-                Some(radix_lexer::KeywordId::Summa) => ReductaOp::Sum,
-                Some(radix_lexer::KeywordId::Factum) => ReductaOp::Product,
-                Some(radix_lexer::KeywordId::Maxima) => ReductaOp::Max,
-                Some(radix_lexer::KeywordId::Minima) => ReductaOp::Min,
-                Some(radix_lexer::KeywordId::Argmaxima) => ReductaOp::ArgMax,
-                Some(radix_lexer::KeywordId::Argminima) => ReductaOp::ArgMin,
-                Some(radix_lexer::KeywordId::Prima) => ReductaOp::First,
-                Some(radix_lexer::KeywordId::Omnia) => ReductaOp::All,
-                Some(radix_lexer::KeywordId::Quilibet) => ReductaOp::Any,
-                Some(radix_lexer::KeywordId::Numeratio) => ReductaOp::Count,
+                Some(radix_lexer::KeywordId::Summa) => ReduceOp::Sum,
+                Some(radix_lexer::KeywordId::Factum) => ReduceOp::Product,
+                Some(radix_lexer::KeywordId::Maxima) => ReduceOp::Max,
+                Some(radix_lexer::KeywordId::Minima) => ReduceOp::Min,
+                Some(radix_lexer::KeywordId::Argmaxima) => ReduceOp::ArgMax,
+                Some(radix_lexer::KeywordId::Argminima) => ReduceOp::ArgMin,
+                Some(radix_lexer::KeywordId::Prima) => ReduceOp::First,
+                Some(radix_lexer::KeywordId::Omnia) => ReduceOp::All,
+                Some(radix_lexer::KeywordId::Quilibet) => ReduceOp::Any,
+                Some(radix_lexer::KeywordId::Numeratio) => ReduceOp::Count,
                 _ => return Err(self.scan_operator_error()),
             },
             _ => return Err(self.scan_operator_error()),
@@ -2741,7 +2741,7 @@ impl Parser {
         if !self.eat_keyword_ident(TokenKind::Apud) {
             return Err(self.scan_expected_keyword_error(&[radix_lexer::KeywordId::Apud]));
         }
-        let apud = self.parse_apud_clause()?;
+        let apud = self.parse_coordinate_clause()?;
         let group = if self.is_keyword_key(radix_lexer::KeywordId::Pro) {
             self.advance();
             Some(Box::new(self.parse_expression()?))
@@ -2768,7 +2768,7 @@ impl Parser {
             return Err(self.scan_expected_keyword_error(&[radix_lexer::KeywordId::Filum]));
         }
         self.advance();
-        let thread = self.parse_filum_lane_directive()?;
+        let thread = self.parse_thread_lane_directive()?;
         self.expect_keyword_ident(TokenKind::Sit)?;
         let binding = self.parse_ident()?;
         let binding_conversion = if self.check_keyword(&TokenKind::Conversio) {
@@ -2954,7 +2954,7 @@ impl Parser {
     }
 
     /// Build a named reduction error with the reader's admitted operator spellings.
-    fn reducta_operator_error(&self, issue: &'static str) -> ParseError {
+    fn reduce_operator_error(&self, issue: &'static str) -> ParseError {
         use radix_lexer::KeywordId;
         let operators = [
             KeywordId::Summa,
@@ -2988,7 +2988,7 @@ impl Parser {
     }
 
     /// Parse a reduction body: either a braced block or compact `∴ expr` (`{ return expr }`).
-    fn parse_reducta_body(&mut self) -> Result<BlockStmt, ParseError> {
+    fn parse_reduce_body(&mut self) -> Result<BlockStmt, ParseError> {
         if self.eat(&TokenKind::Therefore) {
             let start = self.previous_span();
             let expr = self.parse_expression()?;
@@ -3089,24 +3089,24 @@ impl Parser {
     /// The first source is introduced by `ex`, or is an implied range word; a
     /// joined source is a bare operand or an implied range. A written range on
     /// either side of a join is refused by the caller.
-    fn parse_reducta_source(&mut self, requires_ex: bool) -> Result<Expr, ParseError> {
+    fn parse_reduce_source(&mut self, requires_ex: bool) -> Result<Expr, ParseError> {
         if self.check_keyword_ident(TokenKind::Ante) || self.check_keyword_ident(TokenKind::Usque) {
             self.parse_implied_range(true)
         } else {
             if requires_ex {
                 self.expect_keyword_issue(TokenKind::Ex, "reducta_source")?;
             }
-            self.parse_vel_rhs()
+            self.parse_or_rhs()
         }
     }
 
     /// Build a named `PARSE001` reduction refusal at the current token.
-    fn reducta_named_error(&self, issue: &'static str) -> ParseError {
-        self.reducta_named_error_at(issue, self.current_span())
+    fn reduce_named_error(&self, issue: &'static str) -> ParseError {
+        self.reduce_named_error_at(issue, self.current_span())
     }
 
     /// Build a named `PARSE001` reduction refusal at a caller-selected span.
-    fn reducta_named_error_at(&self, issue: &'static str, span: Span) -> ParseError {
+    fn reduce_named_error_at(&self, issue: &'static str, span: Span) -> ParseError {
         ParseError::structured(ParseErrorKind::Expected, span).with_arg("issue", issue)
     }
 
@@ -3138,7 +3138,7 @@ impl Parser {
         self.expect_keyword_issue(TokenKind::Ex, "reducta_source")?;
         let _source = self.parse_expression()?;
         if self.eat_keyword_ident(TokenKind::Apud) {
-            self.parse_apud_clause()?;
+            self.parse_coordinate_clause()?;
         }
         if self.is_keyword_key(radix_lexer::KeywordId::Filum) {
             self.advance();
@@ -3191,18 +3191,18 @@ impl Parser {
         if self.is_keyword_key(radix_lexer::KeywordId::Reducta)
             && self.keyword_ident_at(1) == Some(TokenKind::Via)
         {
-            return self.parse_reducta_expr();
+            return self.parse_reduce_expr();
         }
         if let Some(op) = match self.peek().kind {
-            TokenKind::Sigma => Some(ReductaOp::Sum),
-            TokenKind::Pi => Some(ReductaOp::Product),
-            TokenKind::ForAll => Some(ReductaOp::All),
-            TokenKind::Exists => Some(ReductaOp::Any),
+            TokenKind::Sigma => Some(ReduceOp::Sum),
+            TokenKind::Pi => Some(ReduceOp::Product),
+            TokenKind::ForAll => Some(ReduceOp::All),
+            TokenKind::Exists => Some(ReduceOp::Any),
             _ => None,
         } {
             let start = self.current_span();
             self.advance();
-            return self.parse_reducta_after_op(start, op);
+            return self.parse_reduce_after_op(start, op);
         }
         if self.is_keyword_key(radix_lexer::KeywordId::Reducta)
             && matches!(
@@ -3216,7 +3216,7 @@ impl Parser {
                 )
             )
         {
-            return self.parse_carried_reducta_expr();
+            return self.parse_carried_reduce_expr();
         }
         if self.is_keyword_key(radix_lexer::KeywordId::Ordinata)
             && matches!(
@@ -3229,7 +3229,7 @@ impl Parser {
         if let Some(head) = self.retired_reduction_expr_head() {
             return self.parse_retired_reduction_expr(head);
         }
-        if let Some(expr) = self.try_parse_compact_clausura_expr()? {
+        if let Some(expr) = self.try_parse_compact_closure_expr()? {
             return Ok(expr);
         }
 
@@ -3282,7 +3282,7 @@ impl Parser {
                     };
                     return Ok(Expr {
                         id: self.next_id(),
-                        kind: ExprKind::Verte(VerteExpr {
+                        kind: ExprKind::Ascribe(AscribeExpr {
                             expr: Box::new(array),
                             ty,
                         }),
@@ -3358,7 +3358,7 @@ impl Parser {
                 };
                 return Ok(Expr {
                     id,
-                    kind: ExprKind::Verte(VerteExpr {
+                    kind: ExprKind::Ascribe(AscribeExpr {
                         expr: Box::new(literal),
                         ty,
                     }),
@@ -3406,30 +3406,30 @@ impl Parser {
             }
             TokenKind::BacktickString(s) => {
                 self.advance();
-                ExprKind::Literal(Literal::Forma(s))
+                ExprKind::Literal(Literal::Template(s))
             }
             TokenKind::BytesString(s) => {
                 self.advance();
-                ExprKind::Literal(Literal::Octeti(s))
+                ExprKind::Literal(Literal::Bytes(s))
             }
 
             TokenKind::Ident(_) | TokenKind::Tag | TokenKind::Solum => {
                 // `iuncta` is tokenless, so the constructor slot claims the
                 // spelling here — Latin text or a reader-pack surface.
                 if self.check_keyword_ident(TokenKind::Iuncta) {
-                    return self.parse_iuncta_expr();
+                    return self.parse_tuple_expr();
                 }
                 if self.check_keyword_ident(TokenKind::Ego) {
                     let span = self.peek().span;
                     self.advance();
                     return Ok(Expr {
                         id,
-                        kind: ExprKind::Ego(span),
+                        kind: ExprKind::Self_(span),
                         span: start.merge(self.previous_span()),
                     });
                 }
                 if self.check_keyword_ident(TokenKind::Praefixum) {
-                    return self.parse_praefixum_expr();
+                    return self.parse_comptime_expr();
                 }
                 // `insere` (en `embed`) claims the spelling only directly
                 // followed by a string literal, so `insere(21)` and bare
@@ -3438,10 +3438,10 @@ impl Parser {
                 if self.check_keyword_ident(TokenKind::Insere)
                     && let TokenKind::String(path) = self.peek_at(1).kind
                 {
-                    return Ok(self.parse_insere_expr(path));
+                    return Ok(self.parse_embed_expr(path));
                 }
                 if self.check_keyword_ident(TokenKind::Clausura) {
-                    return self.parse_clausura_expr();
+                    return self.parse_closure_expr();
                 }
                 // Capture boundary: `capta { ... }` claims the spelling only
                 // in expression-primary position directly followed by a
@@ -3455,7 +3455,7 @@ impl Parser {
                 // Expression-form `ad` is blockless — a following `{` belongs
                 // to the statement parser.
                 if self.check_keyword_ident(TokenKind::Ad) {
-                    return self.parse_ad_expr();
+                    return self.parse_route_expr();
                 }
                 // `scriptum` is claimed only when followed by `(` so the
                 // spelling stays usable as an ordinary identifier (`discerne
@@ -3463,12 +3463,12 @@ impl Parser {
                 if self.check_keyword_ident(TokenKind::Scriptum)
                     && self.peek_at(1).kind == TokenKind::LParen
                 {
-                    return self.parse_scriptum_expr();
+                    return self.parse_format_call_expr();
                 }
                 if self.check_keyword_ident(TokenKind::Lege)
                     || self.check_keyword_ident(TokenKind::Lineam)
                 {
-                    return self.parse_lege_expr();
+                    return self.parse_read_expr();
                 }
                 if self.check_keyword_ident(TokenKind::Verum)
                     || self.check_keyword_ident(TokenKind::Falsum)
@@ -3514,12 +3514,12 @@ impl Parser {
                 // row) claims — an undeclared Latin `vacua` stays an ordinary
                 // identifier.
                 } else if self.keyword_claim_id(ident.name) == Some(radix_lexer::KeywordId::Vacua) {
-                    ExprKind::Vacua(ident)
-                } else if self.is_ratio_constructor_surface(ident.name)
+                    ExprKind::Empty(ident)
+                } else if self.is_record_constructor_surface(ident.name)
                     && self.check(&TokenKind::LtAscii)
-                    && self.ratio_constructor_head()
+                    && self.record_constructor_head()
                 {
-                    self.parse_ratio_constructor(ident)?
+                    self.parse_record_constructor(ident)?
                 } else if let Some(constructor) =
                     self.try_parse_qualified_typed_constructor(&ident)?
                 {
@@ -3577,7 +3577,7 @@ impl Parser {
                         form,
                         iuncta_label: None,
                     };
-                    ExprKind::Verte(VerteExpr {
+                    ExprKind::Ascribe(AscribeExpr {
                         expr: Box::new(object),
                         ty,
                     })
@@ -3634,7 +3634,7 @@ impl Parser {
                     form: TypeFormLevel::LONG,
                     iuncta_label: None,
                 };
-                ExprKind::Verte(VerteExpr {
+                ExprKind::Ascribe(AscribeExpr {
                     expr: Box::new(array),
                     ty,
                 })
@@ -3668,7 +3668,7 @@ impl Parser {
                     form: TypeFormLevel::LONG,
                     iuncta_label: None,
                 };
-                ExprKind::Verte(VerteExpr {
+                ExprKind::Ascribe(AscribeExpr {
                     expr: Box::new(object),
                     ty,
                 })
@@ -3709,7 +3709,7 @@ impl Parser {
     ///
     /// The English `record` surface maps to canonical `ratio`; unmapped names
     /// remain unchanged, so `record` under Latin is an ordinary identifier.
-    fn is_ratio_constructor_surface(&self, sym: Symbol) -> bool {
+    fn is_record_constructor_surface(&self, sym: Symbol) -> bool {
         let name = self.interner.resolve(sym);
         let latin = self
             .reader_type_latin_keys
@@ -3722,10 +3722,10 @@ impl Parser {
     /// Test a `ratio` constructor after its name, with `<` at the cursor.
     ///
     /// Commit only when tokens after `<` open a labeled element (identifier/tag
-    /// then `:`), as required by `parse_ratio_type_argument`, or the whole-field
+    /// then `:`), as required by `parse_record_type_argument`, or the whole-field
     /// hole (`*` then `>`) followed by construction braces. Anything else, such
     /// as `ratio < 5`, stays an ordinary name followed by operators.
-    fn ratio_constructor_head(&self) -> bool {
+    fn record_constructor_head(&self) -> bool {
         (matches!(self.peek_at(1).kind, TokenKind::Ident(_) | TokenKind::Tag)
             && matches!(self.peek_at(2).kind, TokenKind::Colon))
             || (matches!(self.peek_at(1).kind, TokenKind::Star)
@@ -3740,7 +3740,7 @@ impl Parser {
     /// bindings named `ratio` (or a pack surface like `record`) remain
     /// ordinary identifiers. The head canonicalizes to its Latin identity so
     /// the constructed type matches the annotation path under any reader pack.
-    fn parse_ratio_constructor(&mut self, name: Ident) -> Result<ExprKind, ParseError> {
+    fn parse_record_constructor(&mut self, name: Ident) -> Result<ExprKind, ParseError> {
         let (name, head_kind) = self.classify_unqualified_type_head(name);
         let head_span = name.span;
         self.expect_issue(&TokenKind::LtAscii, "ratio_type_arguments_start")?;
@@ -3756,7 +3756,7 @@ impl Parser {
             let mut labels = HashSet::new();
             loop {
                 type_args.push(GenericArgExpr::Type(
-                    self.parse_ratio_type_argument(&mut labels)?,
+                    self.parse_record_type_argument(&mut labels)?,
                 ));
                 if !self.consume_item_separator(&TokenKind::GtAscii, "ratio_type_arguments")? {
                     break;
@@ -3790,7 +3790,7 @@ impl Parser {
             form: TypeFormLevel::LONG,
             iuncta_label: None,
         };
-        Ok(ExprKind::Verte(VerteExpr {
+        Ok(ExprKind::Ascribe(AscribeExpr {
             expr: Box::new(object),
             ty,
         }))
@@ -3906,7 +3906,7 @@ impl Parser {
                 kind: literal,
                 span: object_start.merge(self.previous_span()),
             };
-            return Ok(Some(ExprKind::Verte(VerteExpr {
+            return Ok(Some(ExprKind::Ascribe(AscribeExpr {
                 expr: Box::new(source),
                 ty,
             })));
@@ -3919,7 +3919,7 @@ impl Parser {
             kind: ExprKind::Object(ObjectExpr { fields }),
             span: type_span.merge(self.previous_span()),
         };
-        Ok(Some(ExprKind::Verte(VerteExpr {
+        Ok(Some(ExprKind::Ascribe(AscribeExpr {
             expr: Box::new(object),
             ty,
         })))
@@ -4008,13 +4008,13 @@ impl Parser {
         let args_span = start.merge(self.previous_span());
         let tuple = Expr {
             id: self.next_id(),
-            kind: ExprKind::Iuncta(IunctaExpr {
+            kind: ExprKind::Tuple(TupleExpr {
                 type_args: Vec::new(),
                 elements,
             }),
             span: args_span,
         };
-        Ok(ExprKind::Verte(VerteExpr {
+        Ok(ExprKind::Ascribe(AscribeExpr {
             expr: Box::new(tuple),
             ty,
         }))
@@ -4090,7 +4090,7 @@ impl Parser {
                 self.expect_field_value_separator()?;
                 let value = Box::new(self.parse_expression()?);
                 let span = field_start.merge(self.previous_span());
-                fields.push(FingeFieldInit { name, value, span });
+                fields.push(VariantFieldInit { name, value, span });
                 if !self.consume_item_separator(&TokenKind::RBrace, "variant_field_initializers")? {
                     break;
                 }
@@ -4114,7 +4114,7 @@ impl Parser {
         let id = self.next_id();
         Ok(Expr {
             id,
-            kind: ExprKind::Finge(FingeExpr {
+            kind: ExprKind::Variant(VariantExpr {
                 variant,
                 fields,
                 cast,
@@ -4129,12 +4129,12 @@ impl Parser {
     /// The value list may be empty; source order is preserved in both vectors.
     /// Their arity/type agreement is not established here. This helper owns both
     /// closing delimiters and propagates malformed-list errors.
-    fn parse_iuncta_expr(&mut self) -> Result<Expr, ParseError> {
+    fn parse_tuple_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Iuncta)?;
 
         self.expect_issue(&TokenKind::LtAscii, "iuncta_type_arguments_start")?;
-        let type_args = self.finish_iuncta_type_args_list()?;
+        let type_args = self.finish_tuple_type_args_list()?;
 
         self.expect_issue(&TokenKind::LBracket, "iuncta_elements_start")?;
         let mut elements = Vec::new();
@@ -4150,7 +4150,7 @@ impl Parser {
         let id = self.next_id();
         Ok(Expr {
             id,
-            kind: ExprKind::Iuncta(IunctaExpr {
+            kind: ExprKind::Tuple(TupleExpr {
                 type_args,
                 elements,
             }),
@@ -4164,7 +4164,7 @@ impl Parser {
     /// arrow, colon, or brace allows an empty list. An expression body follows `:`;
     /// a block body owns its braces through `parse_block`. Missing body/type/name
     /// syntax is returned as a parse error, not speculative fallback.
-    fn parse_clausura_expr(&mut self) -> Result<Expr, ParseError> {
+    fn parse_closure_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Clausura)?;
 
@@ -4179,7 +4179,7 @@ impl Parser {
                 break;
             }
 
-            params.push(self.parse_clausura_param()?);
+            params.push(self.parse_closure_param()?);
 
             if self.check_keyword_ident(TokenKind::Liber)
                 || self.check_keyword_ident(TokenKind::Purus)
@@ -4196,12 +4196,12 @@ impl Parser {
         }
 
         let (is_free, is_pure) = self.parse_callable_purity_modifiers()?;
-        let (ret, err) = self.parse_optional_clausura_signature()?;
+        let (ret, err) = self.parse_optional_closure_signature()?;
 
         let body = if self.eat(&TokenKind::Colon) {
-            ClausuraBody::Expr(Box::new(self.parse_expression()?))
+            ClosureBody::Expr(Box::new(self.parse_expression()?))
         } else if self.check(&TokenKind::LBrace) {
-            ClausuraBody::Block(self.parse_block()?)
+            ClosureBody::Block(self.parse_block()?)
         } else {
             return Err(self.expected_expression_error("closure_body_start"));
         };
@@ -4210,7 +4210,7 @@ impl Parser {
         let id = self.next_id();
         Ok(Expr {
             id,
-            kind: ExprKind::Clausura(Box::new(ClausuraExpr {
+            kind: ExprKind::Closure(Box::new(ClosureExpr {
                 params,
                 is_free,
                 is_pure,
@@ -4232,14 +4232,14 @@ impl Parser {
     /// before a body marker. `Ok(None)` means no candidate or a rolled-back
     /// failure, not a malformed closure already committed by one of these tests.
     /// Rollback does not refund resource budgets or undo interning.
-    fn try_parse_compact_clausura_expr(&mut self) -> Result<Option<Expr>, ParseError> {
-        if !self.can_start_compact_clausura() {
+    fn try_parse_compact_closure_expr(&mut self) -> Result<Option<Expr>, ParseError> {
+        if !self.can_start_compact_closure() {
             return Ok(None);
         }
 
         let saved_pos = self.pos;
         let saved = self.checkpoint();
-        match self.parse_compact_clausura_expr() {
+        match self.parse_compact_closure_expr() {
             Ok(expr) => Ok(Some(expr)),
             Err(err)
                 if matches!(
@@ -4289,8 +4289,8 @@ impl Parser {
     ///
     /// Parentheses always qualify. Other candidates need plausible type/name or
     /// parameter-mode/name slots. This cheap test intentionally admits false
-    /// positives; `try_parse_compact_clausura_expr` decides whether to commit.
-    fn can_start_compact_clausura(&self) -> bool {
+    /// positives; `try_parse_compact_closure_expr` decides whether to commit.
+    fn can_start_compact_closure(&self) -> bool {
         // A tokenless keyword in a param slot is grammar structure (e.g. a
         // control-flow word following a value), not closure-param material.
         // Without this exclusion the speculation would consume `value ceterum`
@@ -4328,18 +4328,18 @@ impl Parser {
     /// Parentheses permit multiple or zero parameters; otherwise exactly one is
     /// parsed. The caller owns speculation and rollback. `ergo` in place of `∴`
     /// returns a wrong-context error that the speculative caller must preserve.
-    fn parse_compact_clausura_expr(&mut self) -> Result<Expr, ParseError> {
+    fn parse_compact_closure_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let params = if self.eat(&TokenKind::LParen) {
-            let params = self.parse_clausura_param_list_until(&TokenKind::RParen)?;
+            let params = self.parse_closure_param_list_until(&TokenKind::RParen)?;
             self.expect_issue(&TokenKind::RParen, "closure_parameters_end")?;
             params
         } else {
-            vec![self.parse_clausura_param()?]
+            vec![self.parse_closure_param()?]
         };
 
         let (is_free, is_pure) = self.parse_callable_purity_modifiers()?;
-        let (ret, err) = self.parse_optional_clausura_signature()?;
+        let (ret, err) = self.parse_optional_closure_signature()?;
         if self.check_keyword_ident(TokenKind::Ergo) {
             return Err(ParseError::structured(
                 ParseErrorKind::ErgoWrongContext,
@@ -4347,13 +4347,13 @@ impl Parser {
             ));
         }
         self.expect_issue(&TokenKind::Therefore, "closure_body_marker")?;
-        let body = self.parse_compact_clausura_body()?;
+        let body = self.parse_compact_closure_body()?;
 
         let span = start.merge(self.previous_span());
         let id = self.next_id();
         Ok(Expr {
             id,
-            kind: ExprKind::Clausura(Box::new(ClausuraExpr {
+            kind: ExprKind::Closure(Box::new(ClosureExpr {
                 params,
                 is_free,
                 is_pure,
@@ -4369,13 +4369,13 @@ impl Parser {
     ///
     /// EOF also stops the loop; the caller must still require its closing token.
     /// Missing/trailing separators and invalid type/name pairs are errors.
-    fn parse_clausura_param_list_until(
+    fn parse_closure_param_list_until(
         &mut self,
         end: &TokenKind,
-    ) -> Result<Vec<ClausuraParam>, ParseError> {
+    ) -> Result<Vec<ClosureParam>, ParseError> {
         let mut params = Vec::new();
         while !self.check(end) && !self.is_at_end() {
-            params.push(self.parse_clausura_param()?);
+            params.push(self.parse_closure_param()?);
             if !self.consume_item_separator(end, "closure_parameters")? {
                 break;
             }
@@ -4387,7 +4387,7 @@ impl Parser {
     ///
     /// No inferred parameter type or name is synthesized; any hole must be part
     /// of the type grammar. Duplicate parameter names are not checked here.
-    fn parse_clausura_param(&mut self) -> Result<ClausuraParam, ParseError> {
+    fn parse_closure_param(&mut self) -> Result<ClosureParam, ParseError> {
         let param_start = self.current_span();
         let ty = self.parse_type_before_name()?;
         let name = if self.check(&TokenKind::Question) {
@@ -4404,7 +4404,7 @@ impl Parser {
                 .push(Self::expected_issue_error("expected_identifier", name.span));
         }
         let span = param_start.merge(self.previous_span());
-        Ok(ClausuraParam { ty, name, span })
+        Ok(ClosureParam { ty, name, span })
     }
 
     /// Parse blockless expression-form `ad` with an ASCII route and optional opener.
@@ -4420,7 +4420,7 @@ impl Parser {
     /// so this function consumes the keyword itself. A missing opener is `None`.
     /// A following `{` is rejected, not consumed as part of this expression;
     /// block-bearing `ad` belongs to statement parsing. No route is opened here.
-    fn parse_ad_expr(&mut self) -> Result<Expr, ParseError> {
+    fn parse_route_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Ad)?;
         let id = self.next_id();
@@ -4451,7 +4451,7 @@ impl Parser {
         let span = start.merge(self.previous_span());
         Ok(Expr {
             id,
-            kind: ExprKind::Ad(Box::new(AdExpr { path, opener, span })),
+            kind: ExprKind::Route(Box::new(RouteExpr { path, opener, span })),
             span,
         })
     }
@@ -4461,7 +4461,7 @@ impl Parser {
     /// Each `None` means that arrow/type pair was absent, not an inferred type
     /// already computed. A present arrow requires a type and propagates its errors.
     /// This helper neither requires nor consumes the following closure-body marker.
-    fn parse_optional_clausura_signature(
+    fn parse_optional_closure_signature(
         &mut self,
     ) -> Result<(Option<TypeExpr>, Option<TypeExpr>), ParseError> {
         let ret = if self.eat(&TokenKind::Arrow) {
@@ -4482,16 +4482,16 @@ impl Parser {
     /// A plain brace body is deliberately refused with a `fac { ... }` hint.
     /// Shared `fac` parsing disables its trailing `dum` loop in this expression
     /// context, while still accepting the block and optional handler.
-    fn parse_compact_clausura_body(&mut self) -> Result<ClausuraBody, ParseError> {
+    fn parse_compact_closure_body(&mut self) -> Result<ClosureBody, ParseError> {
         if self.check_keyword_ident(TokenKind::Fac) {
-            return Ok(ClausuraBody::Fac(self.parse_fac_construct(false)?));
+            return Ok(ClosureBody::Do(self.parse_do_construct(false)?));
         }
         if self.check(&TokenKind::LBrace) {
             return Err(self
                 .invalid_expression_error("closure_block_body")
                 .with_arg("fac_body", "fac { ... }"));
         }
-        Ok(ClausuraBody::Expr(Box::new(self.parse_expression()?)))
+        Ok(ClosureBody::Expr(Box::new(self.parse_expression()?)))
     }
 
     // SPECIAL EXPRESSION FORMS
@@ -4867,7 +4867,7 @@ impl Parser {
     /// reference bindings; malformed members and missing braces are errors.
     fn parse_json_literal(&mut self) -> Result<ExprKind, ParseError> {
         let members = self.parse_json_object_members()?;
-        Ok(ExprKind::Literal(Literal::JsonValor(JsonValue::Object(
+        Ok(ExprKind::Literal(Literal::JsonValue(JsonValue::Object(
             members,
         ))))
     }
@@ -4949,13 +4949,13 @@ impl Parser {
                 // magnitude crosses only through this checked boundary.
                 let n = i64::try_from(n)
                     .map_err(|_| self.json_unexpected_error("json_integer_overflow"))?;
-                Ok(JsonValue::Numerus(n))
+                Ok(JsonValue::Int(n))
             }
             TokenKind::BigInteger(_) => Err(self.json_unexpected_error("json_integer_overflow")),
             TokenKind::FloatText { value, .. } => {
                 let n = *value;
                 self.advance();
-                Ok(JsonValue::Fractus(n))
+                Ok(JsonValue::Float(n))
             }
             TokenKind::Minus => self.parse_json_negative_number(),
             TokenKind::Ident(sym) => {
@@ -5021,13 +5021,13 @@ impl Parser {
                 // i64::MIN magnitude (2^63) is rejected rather than wrapped.
                 let n = i64::try_from(n)
                     .map_err(|_| self.json_unexpected_error("json_integer_underflow"))?;
-                Ok(JsonValue::Numerus(-n))
+                Ok(JsonValue::Int(-n))
             }
             TokenKind::BigInteger(_) => Err(self.json_unexpected_error("json_integer_underflow")),
             TokenKind::FloatText { value, .. } => {
                 let n = -*value;
                 self.advance();
-                Ok(JsonValue::Fractus(n))
+                Ok(JsonValue::Float(n))
             }
             _ => Err(self.json_unexpected_error("expected_json_number_after_minus")),
         }
@@ -5071,7 +5071,7 @@ impl Parser {
             },
             iuncta_label: None,
         };
-        Ok(ExprKind::Verte(VerteExpr {
+        Ok(ExprKind::Ascribe(AscribeExpr {
             expr: Box::new(object),
             ty,
         }))
@@ -5190,7 +5190,7 @@ impl Parser {
     /// require commas and no trailing comma is accepted. Empty `args` means only
     /// the template was authored. The original keyword symbol is retained for
     /// presentation; template placeholder/argument agreement is checked later.
-    fn parse_scriptum_expr(&mut self) -> Result<Expr, ParseError> {
+    fn parse_format_call_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let TokenKind::Ident(symbol) = self.peek().kind else {
             return Err(self.expected_expression_error("scriptum"));
@@ -5231,7 +5231,7 @@ impl Parser {
         let id = self.next_id();
         Ok(Expr {
             id,
-            kind: ExprKind::Scriptum(ScriptumExpr {
+            kind: ExprKind::FormatCall(FormatCallExpr {
                 symbol,
                 template,
                 args,
@@ -5245,7 +5245,7 @@ impl Parser {
     /// Records the original keyword symbol and whether the line form was used.
     /// No parentheses are consumed here; any following call syntax belongs to
     /// the ordinary postfix loop. An unclaimed head returns an expected-word error.
-    fn parse_lege_expr(&mut self) -> Result<Expr, ParseError> {
+    fn parse_read_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         let TokenKind::Ident(symbol) = self.peek().kind else {
             return Err(self.expected_expression_error("lege"));
@@ -5270,7 +5270,7 @@ impl Parser {
         let id = self.next_id();
         Ok(Expr {
             id,
-            kind: ExprKind::Lege(LegeExpr {
+            kind: ExprKind::Read(ReadExpr {
                 symbol,
                 is_line: line,
                 span,
@@ -5289,7 +5289,7 @@ impl Parser {
     /// ```text
     ///   praefixum-expr := `praefixum` block
     /// ```
-    fn parse_praefixum_expr(&mut self) -> Result<Expr, ParseError> {
+    fn parse_comptime_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Praefixum)?;
         if self.check(&TokenKind::LParen) {
@@ -5301,7 +5301,7 @@ impl Parser {
         let id = self.next_id();
         Ok(Expr {
             id,
-            kind: ExprKind::Praefixum(PraefixumExpr { body }),
+            kind: ExprKind::Comptime(ComptimeExpr { body }),
             span,
         })
     }
@@ -5317,14 +5317,14 @@ impl Parser {
     /// ```text
     ///   insere-expr := `insere` STRING
     /// ```
-    fn parse_insere_expr(&mut self, path: Symbol) -> Expr {
+    fn parse_embed_expr(&mut self, path: Symbol) -> Expr {
         let start = self.current_span();
         self.advance();
         let path_span = self.current_span();
         self.advance();
         Expr {
             id: self.next_id(),
-            kind: ExprKind::Insere(InsereExpr { path, path_span }),
+            kind: ExprKind::Embed(EmbedExpr { path, path_span }),
             span: start.merge(path_span),
         }
     }

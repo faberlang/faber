@@ -102,7 +102,7 @@ struct InserePaths<'a> {
 impl Visitor for InserePaths<'_> {
     /// Observe embed expressions reached by the shared visitor, then keep its child traversal.
     fn visit_expr(&mut self, expr: &Expr) {
-        if let ExprKind::Insere(insere) = &expr.kind {
+        if let ExprKind::Embed(insere) = &expr.kind {
             self.paths
                 .push(self.interner.resolve(insere.path).to_owned());
         }

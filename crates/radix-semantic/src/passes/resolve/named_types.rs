@@ -141,7 +141,7 @@ fn generic_type_expr(arg: &GenericArgExpr) -> Option<TypeExpr> {
             form: radix_syntax::TypeFormLevel::LONG,
             iuncta_label: None,
         }),
-        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Via { .. } => None,
+        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Policy { .. } => None,
     }
 }
 
@@ -167,7 +167,7 @@ fn lower_generic_type_arg(
         GenericArgExpr::Size(_) => Err(TypeLowerError::Issue(
             "generic_size_argument_in_type_position",
         )),
-        GenericArgExpr::Via { .. } => Err(TypeLowerError::Issue(
+        GenericArgExpr::Policy { .. } => Err(TypeLowerError::Issue(
             "generic_policy_argument_in_type_position",
         )),
         GenericArgExpr::Range(_) => Err(TypeLowerError::Issue(WidthLowerIssue::RANGED_ARITY)),
@@ -247,7 +247,7 @@ fn lower_generic_index_arg(
             }
             lower_named_index_ident(ident, resolver, types)
         }
-        GenericArgExpr::Type(_) | GenericArgExpr::Via { .. } => {
+        GenericArgExpr::Type(_) | GenericArgExpr::Policy { .. } => {
             Err(TypeLowerError::Issue(ISSUE_FIGURA_TYPE_PARAM_IN_INDEX))
         }
         GenericArgExpr::Range(_) => Err(TypeLowerError::Issue(WidthLowerIssue::RANGED_ARITY)),
@@ -306,7 +306,7 @@ pub(super) fn lower_applied_arg(
         GenericArgExpr::Type(ty) => {
             lower_type_expr(ty, resolver, interner, types).map(AppliedArg::Type)
         }
-        GenericArgExpr::Via { name, .. } => {
+        GenericArgExpr::Policy { name, .. } => {
             let is_policy_param = resolver
                 .lookup(name.name)
                 .and_then(|def_id| resolver.get_symbol(def_id))

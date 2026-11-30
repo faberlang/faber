@@ -157,7 +157,7 @@ fn shape_literal_only_in_entrypoint_exit_is_a_use() {
     let (resolver, mut interner) = registered_resolver();
     let exitus = Expr {
         id: 0,
-        kind: ExprKind::Literal(Literal::Forma(interner.intern("select 1"))),
+        kind: ExprKind::Literal(Literal::Template(interner.intern("select 1"))),
         span: Span::default(),
     };
     assert!(

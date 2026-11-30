@@ -167,7 +167,7 @@ fn subjects_are_names_and_member_paths() {
     let ExprKind::Member(member) = &subjects[0].kind else {
         panic!("expected member subject");
     };
-    assert!(matches!(member.object.kind, ExprKind::Ego(_)));
+    assert!(matches!(member.object.kind, ExprKind::Self_(_)));
 
     let result = parse_ok_la("discerne a.b.c { casu _ { } }");
     let subjects = &discerne_of(&result).subjects;

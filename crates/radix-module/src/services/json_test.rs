@@ -156,7 +156,7 @@ fn presentation_json_escapes_comment_payloads() {
 fn annotation_json_reports_internal_kind() {
     use radix_syntax::AnnotationKind;
 
-    let annotations = vec![crate::syntax::Annotation { kind: AnnotationKind::Interna, span: span(0, 9) }];
+    let annotations = vec![crate::syntax::Annotation { kind: AnnotationKind::Internal, span: span(0, 9) }];
     let json = annotation_json(&annotations);
     assert!(json.contains("\"Interna\""), "missing Interna kind: {json}");
     assert!(json.contains("[0, 9]"), "missing Interna span: {json}");

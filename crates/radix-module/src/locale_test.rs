@@ -1922,7 +1922,7 @@ fn en_empty_named_binding_rhs_claims_as_marker() {
     assert_eq!(result.interner.resolve(name.name), "empty", "binding name `empty` is legal");
     let init = var.init.as_deref().expect("initializer");
     assert!(
-        matches!(init.kind, ExprKind::Vacua(_)),
+        matches!(init.kind, ExprKind::Empty(_)),
         "RHS `empty` must claim as the marker, got {:?}",
         init.kind
     );

@@ -1,8 +1,8 @@
 use super::function_body_contains_ad;
 use radix_module::lexer::{Span, Symbol};
 use radix_module::syntax::{
-    AdExpr, BinOp, BinaryExpr, BlockStmt, Expr, ExprKind, ExprStmt, Literal, MAX_VISIT_DEPTH, Stmt,
-    StmtKind,
+    BinOp, BinaryExpr, BlockStmt, Expr, ExprKind, ExprStmt, Literal, MAX_VISIT_DEPTH, RouteExpr,
+    Stmt, StmtKind,
 };
 
 fn literal() -> Expr {
@@ -59,7 +59,7 @@ fn body_without_host_stream_is_not_failable() {
 fn body_with_host_stream_is_failable() {
     let block = block_with(Expr {
         id: 0,
-        kind: ExprKind::Ad(Box::new(AdExpr {
+        kind: ExprKind::Route(Box::new(RouteExpr {
             path: Symbol(0),
             opener: None,
             span: Span::default(),

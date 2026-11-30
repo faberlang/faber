@@ -60,7 +60,7 @@ pub(super) fn resolve_type_expr(
         }
         TypeExprKind::Tensor(elem, figura)
         | TypeExprKind::Matrix(elem, figura)
-        | TypeExprKind::Sparsa(elem, figura) => {
+        | TypeExprKind::Sparse(elem, figura) => {
             resolve_type_expr(resolver, interner, elem, errors);
             resolve_figura_expr(resolver, interner, figura, errors);
         }
@@ -82,7 +82,7 @@ pub(super) fn resolve_type_expr(
             resolve_figura_expr(resolver, interner, mant, errors);
         }
         TypeExprKind::Atomic(elem) => resolve_type_expr(resolver, interner, elem, errors),
-        TypeExprKind::PromissumFailable(success, alternate) => {
+        TypeExprKind::PromiseFailable(success, alternate) => {
             resolve_type_expr(resolver, interner, success, errors);
             resolve_type_expr(resolver, interner, alternate, errors);
         }
@@ -387,7 +387,7 @@ fn resolve_generic_arg(
         GenericArgExpr::Range(_) => {}
         // Policy arguments are contextual names or enclosing `via` parameters;
         // sort and binding validation run during lowering and typechecking.
-        GenericArgExpr::Via { .. } => {}
+        GenericArgExpr::Policy { .. } => {}
     }
 }
 
@@ -538,7 +538,7 @@ fn generic_arg_span(arg: &GenericArgExpr) -> radix_lexer::Span {
         GenericArgExpr::Size(ShapeExpr::Tuple(dims)) => {
             dims.first().map(generic_figura_span).unwrap_or_default()
         }
-        GenericArgExpr::Via { span, .. } => *span,
+        GenericArgExpr::Policy { span, .. } => *span,
     }
 }
 
@@ -589,7 +589,7 @@ fn generic_arg_named_shape(arg: &GenericArgExpr) -> Option<(&radix_syntax::Ident
             TypeExprKind::Named(ident, nested) => Some((ident, !nested.is_empty())),
             _ => None,
         },
-        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Via { .. } => None,
+        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Policy { .. } => None,
     }
 }
 
@@ -707,7 +707,7 @@ fn capacity_index_issue(
         },
         GenericArgExpr::Size(ShapeExpr::Tuple(_) | ShapeExpr::Range(_))
         | GenericArgExpr::Range(_)
-        | GenericArgExpr::Via { .. } => {
+        | GenericArgExpr::Policy { .. } => {
             return Some(ISSUE_BOUNDED_CAPACITY_NOT_NATURAL);
         }
         GenericArgExpr::Type(TypeExpr {

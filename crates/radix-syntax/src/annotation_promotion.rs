@@ -56,7 +56,7 @@ pub struct InvalidAnnotationView {
 ///
 /// Missing or wrongly shaped fields yield `None`. In a braced view a present invalid
 /// field still has a span; statement views record spans only for accepted tokens.
-pub struct NondumView {
+pub struct UnimplementedView {
     /// First identifier-valued target, or `None` if absent or not an identifier.
     pub target: Option<Symbol>,
     /// First string-valued explanation, or `None` if absent or not a string.
@@ -83,7 +83,7 @@ pub struct RadixLaneView {
 /// The order of repeated `allowed` fields is retained. The permissive producer may
 /// return an empty domain; the strict producer requires at least one well-shaped type.
 /// Neither resolves the parameter or proves that the allowed types are concrete.
-pub struct RadixTypusView<'a> {
+pub struct RadixTypeView<'a> {
     /// Unresolved type-parameter name in the caller's interner.
     pub param: Symbol,
     /// Borrowed type-position payloads in field order; empty is possible only in the permissive
@@ -97,7 +97,7 @@ pub struct RadixTypusView<'a> {
 ///
 /// The braced form may contain both payloads or neither; this view does not enforce
 /// mutual exclusion. Symbols are copied, while `forma_spelling` owns its text.
-pub struct VerteView {
+pub struct TranslateView {
     /// Unvalidated target identifier; target aliases are not normalized.
     pub target: Symbol,
     /// String rename payload, or `None` when missing or not a string.
@@ -124,13 +124,16 @@ pub struct VerteView {
 /// # Panics
 ///
 /// Panics if a symbol inspected through `Interner::resolve` is out of range.
-pub fn braced_nondum_view(braced: &BracedAnnotation, interner: &Interner) -> Option<NondumView> {
+pub fn braced_nondum_view(
+    braced: &BracedAnnotation,
+    interner: &Interner,
+) -> Option<UnimplementedView> {
     if !crate::braced_family_is(braced, interner, AnnotationFamily::Unimplemented) {
         return None;
     }
     let target_field = find_field(braced, AnnotationFieldKey::Target, interner);
     let ratio_field = find_field(braced, AnnotationFieldKey::Reason, interner);
-    Some(NondumView {
+    Some(UnimplementedView {
         target: target_field.and_then(ident_symbol_from_field),
         ratio: ratio_field.and_then(string_from_field),
         target_span: target_field.map(|field| field.span),
@@ -214,7 +217,7 @@ pub fn braced_radix_lane_view_strict(
 pub fn braced_radix_typus_view<'a>(
     braced: &'a BracedAnnotation,
     interner: &Interner,
-) -> Option<RadixTypusView<'a>> {
+) -> Option<RadixTypeView<'a>> {
     if !crate::braced_family_is(braced, interner, AnnotationFamily::Radix) {
         return None;
     }
@@ -231,7 +234,7 @@ pub fn braced_radix_typus_view<'a>(
         .filter(|field| field.key == Some(AnnotationFieldKey::Allowed))
         .filter_map(|field| type_from_field(field))
         .collect();
-    Some(RadixTypusView {
+    Some(RadixTypeView {
         param,
         allowed,
         param_span: param_field.span,
@@ -254,7 +257,7 @@ pub fn braced_radix_typus_view<'a>(
 pub fn braced_radix_typus_view_strict<'a>(
     braced: &'a BracedAnnotation,
     interner: &Interner,
-) -> AnnotationView<RadixTypusView<'a>> {
+) -> AnnotationView<RadixTypeView<'a>> {
     if !crate::braced_family_is(braced, interner, AnnotationFamily::Radix) {
         return AnnotationView::Absent;
     }
@@ -313,7 +316,7 @@ pub fn braced_radix_typus_view_strict<'a>(
         allowed.push(ty);
     }
 
-    AnnotationView::Valid(RadixTypusView {
+    AnnotationView::Valid(RadixTypeView {
         param,
         allowed,
         param_span: param_field.span,
@@ -332,7 +335,7 @@ pub fn braced_radix_typus_view_strict<'a>(
 /// # Panics
 ///
 /// Panics if a symbol inspected through `Interner::resolve` is out of range.
-pub fn braced_verte_view(braced: &BracedAnnotation, interner: &Interner) -> Option<VerteView> {
+pub fn braced_verte_view(braced: &BracedAnnotation, interner: &Interner) -> Option<TranslateView> {
     if !crate::braced_family_is(braced, interner, AnnotationFamily::Translate) {
         return None;
     }
@@ -348,7 +351,7 @@ pub fn braced_verte_view(braced: &BracedAnnotation, interner: &Interner) -> Opti
         .and_then(|_| methodus_field.map(|field| field.span))
         .or_else(|| forma_field.map(|field| field.span))
         .unwrap_or(target_field.span);
-    Some(VerteView {
+    Some(TranslateView {
         target,
         methodus,
         forma_spelling,
@@ -369,7 +372,7 @@ pub fn braced_verte_view(braced: &BracedAnnotation, interner: &Interner) -> Opti
 ///
 /// Panics if a symbol inspected through `Interner::resolve` is out of range.
 #[must_use]
-pub fn nondum_from_stmt(stmt: &AnnotationStmt, _interner: &Interner) -> Option<NondumView> {
+pub fn nondum_from_stmt(stmt: &AnnotationStmt, _interner: &Interner) -> Option<UnimplementedView> {
     if stmt.family != Some(AnnotationFamily::Unimplemented) {
         return None;
     }
@@ -390,7 +393,7 @@ pub fn nondum_from_stmt(stmt: &AnnotationStmt, _interner: &Interner) -> Option<N
             _ => {}
         }
     }
-    Some(NondumView {
+    Some(UnimplementedView {
         target,
         ratio,
         target_span,
@@ -447,7 +450,7 @@ pub fn radix_lane_from_stmt(stmt: &AnnotationStmt, interner: &Interner) -> Optio
 ///
 /// Panics if a symbol inspected through `Interner::resolve` is out of range.
 #[must_use]
-pub fn verte_from_stmt(stmt: &AnnotationStmt, interner: &Interner) -> Option<VerteView> {
+pub fn verte_from_stmt(stmt: &AnnotationStmt, interner: &Interner) -> Option<TranslateView> {
     if stmt.family != Some(AnnotationFamily::Translate) {
         return None;
     }
@@ -457,14 +460,14 @@ pub fn verte_from_stmt(stmt: &AnnotationStmt, interner: &Interner) -> Option<Ver
     };
     let payload = stmt.args.get(1)?;
     match payload.kind {
-        TokenKind::String(methodus) => Some(VerteView {
+        TokenKind::String(methodus) => Some(TranslateView {
             target,
             methodus: Some(methodus),
             forma_spelling: None,
             target_span: target_token.span,
             payload_span: payload.span,
         }),
-        _ if stmt.args.len() > 1 => Some(VerteView {
+        _ if stmt.args.len() > 1 => Some(TranslateView {
             target,
             methodus: None,
             forma_spelling: Some(token_args_to_source(&stmt.args[1..], interner)),
@@ -489,7 +492,7 @@ pub fn verte_from_stmt(stmt: &AnnotationStmt, interner: &Interner) -> Option<Ver
 #[must_use]
 pub fn annotation_has_protecta(annotation: &Annotation, interner: &Interner) -> bool {
     match &annotation.kind {
-        AnnotationKind::Protecta => true,
+        AnnotationKind::Protected => true,
         AnnotationKind::Statement(stmt) => {
             stmt.family == Some(AnnotationFamily::Protected) && stmt.args.is_empty()
         }

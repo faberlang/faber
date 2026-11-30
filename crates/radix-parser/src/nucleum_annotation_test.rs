@@ -125,7 +125,7 @@ fn first_annotation_kind(source: &str) -> AnnotationKindSnapshot {
         "expected one annotation"
     );
     match &program.statements[0].annotations[0].kind {
-        AnnotationKind::Nucleum(_nucleum) => AnnotationKindSnapshot::Nucleum,
+        AnnotationKind::Kernel(_nucleum) => AnnotationKindSnapshot::Nucleum,
         AnnotationKind::Statement(stmt) => AnnotationKindSnapshot::Statement {
             name: symbol_name(&result, stmt.name.name).to_owned(),
             arg_count: stmt.args.len(),
@@ -177,7 +177,7 @@ fn kernel_annotation_preserves_brace_shape() {
     ] {
         let result = parse_ok_la(source);
         let annotation = &result.program.as_ref().unwrap().statements[0].annotations[0];
-        let AnnotationKind::Nucleum(nucleum) = &annotation.kind else {
+        let AnnotationKind::Kernel(nucleum) = &annotation.kind else {
             panic!("expected nucleum annotation");
         };
         assert_eq!(nucleum.braced, expected);
@@ -287,7 +287,7 @@ fn kernel_tier(source: &str) -> radix_syntax::KernelTier {
     let result = parse_ok_la(source);
     let program = result.program.as_ref().expect("program");
     match &program.statements[0].annotations[0].kind {
-        AnnotationKind::Nucleum(nucleum) => nucleum.tier,
+        AnnotationKind::Kernel(nucleum) => nucleum.tier,
         other => panic!("unexpected annotation kind: {other:?}"),
     }
 }

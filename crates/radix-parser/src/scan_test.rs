@@ -1,7 +1,7 @@
 //! Parser pins for the source-shaped ordered prefix expression.
 
 use crate::test_support::{parse_ok_la, parse_program_la};
-use radix_syntax::{BinOp, ExprKind, ReductaOp, ScanTotal, SortDirection, StmtKind};
+use radix_syntax::{BinOp, ExprKind, ReduceOp, ScanTotal, SortDirection, StmtKind};
 
 #[test]
 fn scan_binder_conversion_tail_is_retained_and_type_before_name_is_refused() {
@@ -23,7 +23,7 @@ fn scan_binder_conversion_tail_is_retained_and_type_before_name_is_refused() {
         .expect("head conversion tail");
     assert!(matches!(
         tail.target,
-        radix_syntax::ConversioTarget::Explicit(_)
+        radix_syntax::ConversionTarget::Explicit(_)
     ));
 
     let bad = parse_program_la(
@@ -74,7 +74,7 @@ fn scan_node_keeps_default_inclusive_row_major_order() {
     let ExprKind::Scan(scan) = &statement.value.as_ref().expect("return value").kind else {
         panic!("expected Scan node");
     };
-    assert_eq!(scan.op, ReductaOp::Sum);
+    assert_eq!(scan.op, ReduceOp::Sum);
     assert_eq!(scan.total, ScanTotal::Inclusive);
     assert_eq!(scan.order, SortDirection::Ascending);
     assert_eq!(scan.apud.len(), 1);
@@ -123,9 +123,9 @@ fn trailing_coalesce_wraps_the_whole_scan_expression() {
 #[test]
 fn scan_retains_positional_operators_for_semantic_refusal() {
     for (word, expected) in [
-        ("prima", ReductaOp::First),
-        ("argmaxima", ReductaOp::ArgMax),
-        ("argminima", ReductaOp::ArgMin),
+        ("prima", ReduceOp::First),
+        ("argmaxima", ReduceOp::ArgMax),
+        ("argminima", ReduceOp::ArgMin),
     ] {
         let source = format!(
             "functio t(tensor<numerus, [4]> xs) → tensor<numerus, [4]> {{ redde scan via {word} ex xs apud [i] filum lane sit value {{ redde value }} }}"

@@ -836,7 +836,7 @@ fn reject_misplaced_commune(stmt: &Stmt, interner: &Interner, errors: &mut Vec<S
 
 /// Conversion placement uses the parser's dedicated annotation kind rather than name matching.
 fn annotation_is_conversion(annotation: &Annotation) -> bool {
-    matches!(&annotation.kind, AnnotationKind::Conversio)
+    matches!(&annotation.kind, AnnotationKind::Conversion)
 }
 
 /// `@ conversio` is legal only on a standalone function declaration prefix

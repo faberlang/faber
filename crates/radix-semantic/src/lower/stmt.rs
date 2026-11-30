@@ -51,7 +51,7 @@ use radix_syntax::{Stmt, StmtKind};
 pub(super) struct IteraLowerInput<'a> {
     pub clauses: &'a [radix_syntax::ForClause],
     pub bindings: &'a [Vec<radix_syntax::BindingPattern>],
-    pub conversions: &'a [Vec<Option<radix_syntax::ConversioTail>>],
+    pub conversions: &'a [Vec<Option<radix_syntax::ConversionTail>>],
     pub apud: &'a [Vec<radix_syntax::Ident>],
     pub filum: Option<&'a radix_syntax::Ident>,
     pub mutability: radix_syntax::AstMutability,
@@ -1288,7 +1288,7 @@ impl Lowerer<'_> {
         &mut self,
         authored: &radix_syntax::Ident,
         hidden: radix_hir::DefId,
-        tail: &radix_syntax::ConversioTail,
+        tail: &radix_syntax::ConversionTail,
         mutable: bool,
     ) -> (HirStatement, radix_hir::DefId) {
         let span = tail.span;
@@ -1577,7 +1577,7 @@ impl Lowerer<'_> {
             && let Some(source) = clause
                 .sources
                 .iter()
-                .find(|source| matches!(source.kind, radix_syntax::ExprKind::Intervallum(_)))
+                .find(|source| matches!(source.kind, radix_syntax::ExprKind::Range(_)))
         {
             self.error_with_args_at(
                 vec![radix_diagnostics::DiagnosticArg::new(
@@ -1732,7 +1732,7 @@ impl Lowerer<'_> {
             && let Some(source) = clause
                 .sources
                 .iter()
-                .find(|source| matches!(source.kind, radix_syntax::ExprKind::Intervallum(_)))
+                .find(|source| matches!(source.kind, radix_syntax::ExprKind::Range(_)))
         {
             self.error_with_args_at(
                 vec![radix_diagnostics::DiagnosticArg::new(
@@ -2125,7 +2125,7 @@ impl Lowerer<'_> {
         &mut self,
         authored: &[radix_syntax::BindingPattern],
         bindings: &[(radix_hir::DefId, radix_lexer::Symbol)],
-        conversions: &[Option<radix_syntax::ConversioTail>],
+        conversions: &[Option<radix_syntax::ConversionTail>],
         mutable: bool,
     ) -> Vec<HirStatement> {
         let mut locals = Vec::new();
@@ -2145,7 +2145,7 @@ impl Lowerer<'_> {
     fn lower_itera_name_bindings(
         &mut self,
         source_bindings: &[radix_syntax::BindingPattern],
-        conversions: &[Option<radix_syntax::ConversioTail>],
+        conversions: &[Option<radix_syntax::ConversionTail>],
         unsupported_issue: &'static str,
     ) -> Option<Vec<(radix_hir::DefId, radix_lexer::Symbol)>> {
         let names = self.fresh_itera_conversio_names(source_bindings);
@@ -3089,7 +3089,7 @@ impl Lowerer<'_> {
 
     /// Normalize `fac` to a breakable block or post-tested loop, optionally handled.
     ///
-    /// Shared by statement lowering and `ClausuraBody::Fac` in expression lowering.
+    /// Shared by statement lowering and `ClosureBody::Do` in expression lowering.
     /// The authored body lowers in its own lexical scope. Without `while_`, it
     /// remains a block expression tagged with `Fac`, `FacOmnia`, `FacBatch`, `FacMachina`, or
     /// `FacIdonea` according to the modifier. With `while_`, its statements become
@@ -3223,7 +3223,7 @@ struct IteraElement<'a> {
     name: radix_lexer::Symbol,
     def: radix_hir::DefId,
     syntax: &'a radix_syntax::Expr,
-    tail: Option<&'a radix_syntax::ConversioTail>,
+    tail: Option<&'a radix_syntax::ConversionTail>,
 }
 
 /// Lower a single-source loop body under its coordinate, lane, and element bindings.
@@ -3318,7 +3318,7 @@ fn enter_itera_scope(
 /// names, establish ownership, or ensure that later bindings cannot shadow them.
 fn is_pure_place(expr: &radix_syntax::Expr) -> bool {
     match &expr.kind {
-        radix_syntax::ExprKind::Ident(_) | radix_syntax::ExprKind::Ego(_) => true,
+        radix_syntax::ExprKind::Ident(_) | radix_syntax::ExprKind::Self_(_) => true,
         radix_syntax::ExprKind::Paren(inner) => is_pure_place(inner),
         radix_syntax::ExprKind::Member(member) => is_pure_place(&member.object),
         _ => false,

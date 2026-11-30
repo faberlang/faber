@@ -361,7 +361,7 @@ impl Parser {
             TokenKind::BytesString(sym) => {
                 let span = self.peek().span;
                 self.advance();
-                Some(Pattern::Literal(Literal::Octeti(sym), span))
+                Some(Pattern::Literal(Literal::Bytes(sym), span))
             }
             // verum/falsum are claimed by spelling so boolean literals stay
             // literal patterns instead of falling through to name bindings.

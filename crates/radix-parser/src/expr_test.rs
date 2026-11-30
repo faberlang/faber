@@ -12,7 +12,7 @@ use crate::test_support::{
 };
 use radix_diagnostics::Span;
 use radix_syntax::{
-    AssignOp, BinOp, CallDefaultExpr, ConversioTarget, Expr, ExprKind, JsonValue, Literal,
+    AssignOp, BinOp, CallDefaultExpr, ConversionTarget, Expr, ExprKind, JsonValue, Literal,
     NonNullKind, OptionalChainKind, RangeKind, ShapeExpr, StmtKind, TypeExprKind, TypeFormLevel,
 };
 
@@ -44,10 +44,10 @@ fn conversion_with_up_tack_default_parses() {
         panic!("expected variable declaration");
     };
     let expr = var.init.as_deref().expect("initializer");
-    let ExprKind::Conversio(conversion) = &expr.kind else {
+    let ExprKind::Conversion(conversion) = &expr.kind else {
         panic!("expected conversio expression, got {:?}", expr.kind);
     };
-    assert!(matches!(conversion.target, ConversioTarget::Explicit(_)));
+    assert!(matches!(conversion.target, ConversionTarget::Explicit(_)));
     let recovery = conversion.recovery.as_deref().expect("recovery expression");
     assert!(matches!(recovery.kind, ExprKind::Literal(Literal::Int(0))));
 }
@@ -60,11 +60,11 @@ fn conversion_to_list_bits_sugar_parses_as_explicit_type() {
         let StmtKind::Var(var) = &program.statements[0].kind else {
             panic!("expected variable declaration");
         };
-        let ExprKind::Conversio(conversion) = &var.init.as_deref().expect("initializer").kind
+        let ExprKind::Conversion(conversion) = &var.init.as_deref().expect("initializer").kind
         else {
             panic!("expected conversio");
         };
-        let ConversioTarget::Explicit(target) = &conversion.target;
+        let ConversionTarget::Explicit(target) = &conversion.target;
         let TypeExprKind::Named(list, params) = &target.kind else {
             panic!("expected list type");
         };
@@ -124,10 +124,10 @@ fn conversion_capitalized_user_type_target_parses_as_type() {
         panic!("expected variable declaration");
     };
     let expr = var.init.as_deref().expect("initializer");
-    let ExprKind::Conversio(conversion) = &expr.kind else {
+    let ExprKind::Conversion(conversion) = &expr.kind else {
         panic!("expected conversio expression, got {:?}", expr.kind);
     };
-    assert!(matches!(conversion.target, ConversioTarget::Explicit(_)));
+    assert!(matches!(conversion.target, ConversionTarget::Explicit(_)));
 }
 
 #[test]
@@ -138,10 +138,10 @@ fn conversion_qualified_capitalized_user_type_target_parses_as_type() {
         panic!("expected variable declaration");
     };
     let expr = var.init.as_deref().expect("initializer");
-    let ExprKind::Conversio(conversion) = &expr.kind else {
+    let ExprKind::Conversion(conversion) = &expr.kind else {
         panic!("expected conversio expression, got {:?}", expr.kind);
     };
-    let ConversioTarget::Explicit(target) = &conversion.target;
+    let ConversionTarget::Explicit(target) = &conversion.target;
     assert!(matches!(
         target.kind,
         TypeExprKind::Qualified(ref path, ref params) if path.len() == 2 && params.is_empty()
@@ -158,10 +158,10 @@ fn conversion_to_tokenless_type_keyword_target_parses_as_type() {
         panic!("expected variable declaration");
     };
     let expr = var.init.as_deref().expect("initializer");
-    let ExprKind::Conversio(conversion) = &expr.kind else {
+    let ExprKind::Conversion(conversion) = &expr.kind else {
         panic!("expected conversio expression, got {:?}", expr.kind);
     };
-    assert!(matches!(conversion.target, ConversioTarget::Explicit(_)));
+    assert!(matches!(conversion.target, ConversionTarget::Explicit(_)));
 }
 
 #[test]
@@ -190,10 +190,10 @@ fn conversion_tensor_sugar_target_parses_as_type() {
         panic!("expected variable declaration");
     };
     let expr = var.init.as_deref().expect("initializer");
-    let ExprKind::Conversio(conversion) = &expr.kind else {
+    let ExprKind::Conversion(conversion) = &expr.kind else {
         panic!("expected conversio expression, got {:?}", expr.kind);
     };
-    let ConversioTarget::Explicit(target) = &conversion.target;
+    let ConversionTarget::Explicit(target) = &conversion.target;
     let TypeExprKind::Tensor(elem, figura) = &target.kind else {
         panic!("expected tensor sugar target");
     };
@@ -216,10 +216,10 @@ fn conversion_list_sugar_target_parses_as_type() {
         panic!("expected variable declaration");
     };
     let expr = var.init.as_deref().expect("initializer");
-    let ExprKind::Conversio(conversion) = &expr.kind else {
+    let ExprKind::Conversion(conversion) = &expr.kind else {
         panic!("expected conversio expression, got {:?}", expr.kind);
     };
-    let ConversioTarget::Explicit(target) = &conversion.target;
+    let ConversionTarget::Explicit(target) = &conversion.target;
     let TypeExprKind::Named(list, params) = &target.kind else {
         panic!("expected lista sugar target");
     };
@@ -243,11 +243,11 @@ fn conversion_followed_by_vel_parses_as_nullish_coalesce() {
     };
     assert_eq!(coalesce.op, BinOp::Coalesce);
     let lhs = match &coalesce.lhs.kind {
-        ExprKind::Conversio(_) => &coalesce.lhs,
+        ExprKind::Conversion(_) => &coalesce.lhs,
         ExprKind::Paren(inner) => inner,
         other => panic!("expected conversio left-hand side, got {other:?}"),
     };
-    assert!(matches!(lhs.kind, ExprKind::Conversio(_)));
+    assert!(matches!(lhs.kind, ExprKind::Conversion(_)));
     assert!(matches!(
         coalesce.rhs.kind,
         ExprKind::Literal(Literal::Int(0))
@@ -607,7 +607,7 @@ fn vel_rhs_completes_intervallum_constructor() {
     };
     assert_eq!(coalesce.op, BinOp::Coalesce);
     assert!(
-        matches!(coalesce.rhs.kind, ExprKind::Intervallum(_)),
+        matches!(coalesce.rhs.kind, ExprKind::Range(_)),
         "expected interval constructor RHS, got {:?}",
         coalesce.rhs.kind
     );
@@ -623,7 +623,7 @@ fn range_operator_spellings_match_in_range_and_vel_positions() {
         let StmtKind::Var(var) = &program.statements[0].kind else {
             panic!("expected variable declaration");
         };
-        let ExprKind::Intervallum(range) = &var.init.as_deref().expect("initializer").kind else {
+        let ExprKind::Range(range) = &var.init.as_deref().expect("initializer").kind else {
             panic!("expected interval for `{op}`");
         };
         assert_range_kind(range.kind, inclusive, op);
@@ -636,7 +636,7 @@ fn range_operator_spellings_match_in_range_and_vel_positions() {
         let ExprKind::Binary(coalesce) = &var.init.as_deref().expect("initializer").kind else {
             panic!("expected coalesce for `{op}`");
         };
-        let ExprKind::Intervallum(range) = &coalesce.rhs.kind else {
+        let ExprKind::Range(range) = &coalesce.rhs.kind else {
             panic!("expected fallback interval for `{op}`");
         };
         assert_range_kind(range.kind, inclusive, op);
@@ -714,7 +714,7 @@ fn expression_ad_parses_with_ascii_route_and_opener() {
         panic!("expected variable declaration");
     };
     let expr = var.init.as_deref().expect("initializer");
-    let ExprKind::Ad(ad) = &expr.kind else {
+    let ExprKind::Route(ad) = &expr.kind else {
         panic!("expected ad expression, got {:?}", expr.kind);
     };
     assert_eq!(result.interner.resolve(ad.path), "runtime:echo");
@@ -737,7 +737,7 @@ fn json_literal_of(source: &str) -> JsonValue {
         );
     };
     let init = var.init.as_deref().expect("initializer");
-    let ExprKind::Literal(Literal::JsonValor(value)) = &init.kind else {
+    let ExprKind::Literal(Literal::JsonValue(value)) = &init.kind else {
         panic!("expected JSON valor literal, got {:?}", init.kind);
     };
     value.clone()
@@ -771,10 +771,10 @@ fn json_literal_number_mapping_splits_number_and_float() {
     let JsonValue::Object(members) = value else {
         panic!("expected object")
     };
-    assert!(matches!(members[0].value, JsonValue::Numerus(42)));
-    assert!(matches!(members[1].value, JsonValue::Fractus(_)));
-    assert!(matches!(members[2].value, JsonValue::Numerus(1_000_000)));
-    assert!(matches!(members[3].value, JsonValue::Fractus(_)));
+    assert!(matches!(members[0].value, JsonValue::Int(42)));
+    assert!(matches!(members[1].value, JsonValue::Float(_)));
+    assert!(matches!(members[2].value, JsonValue::Int(1_000_000)));
+    assert!(matches!(members[3].value, JsonValue::Float(_)));
 }
 
 #[test]
@@ -783,8 +783,8 @@ fn json_literal_negative_numbers_assemble_minus_and_magnitude() {
     let JsonValue::Object(members) = value else {
         panic!("expected object")
     };
-    assert!(matches!(members[0].value, JsonValue::Numerus(-7)));
-    assert!(matches!(members[1].value, JsonValue::Fractus(f) if (f - (-3.5)).abs() < f64::EPSILON));
+    assert!(matches!(members[0].value, JsonValue::Int(-7)));
+    assert!(matches!(members[1].value, JsonValue::Float(f) if (f - (-3.5)).abs() < f64::EPSILON));
 }
 
 #[test]
@@ -803,7 +803,7 @@ fn json_literal_nested_objects_and_arrays() {
         panic!("expected array")
     };
     assert_eq!(elements.len(), 4);
-    assert!(matches!(elements[0], JsonValue::Numerus(1)));
+    assert!(matches!(elements[0], JsonValue::Int(1)));
     assert!(matches!(elements[1], JsonValue::String(_)));
     assert!(matches!(elements[2], JsonValue::Bool(false)));
     assert!(matches!(elements[3], JsonValue::Null));
@@ -878,7 +878,7 @@ functio main() → numerus {
     };
     let init = var.init.as_deref().expect("initializer");
     assert!(
-        matches!(init.kind, ExprKind::Verte(_)),
+        matches!(init.kind, ExprKind::Ascribe(_)),
         "genus construction must stay Verte"
     );
 }
@@ -898,7 +898,7 @@ fn parses_ratio_construction_as_verte_with_labeled_type() {
         panic!("expected variable declaration");
     };
     let init = var.init.as_deref().expect("initializer");
-    let ExprKind::Verte(verte) = &init.kind else {
+    let ExprKind::Ascribe(verte) = &init.kind else {
         panic!(
             "expected ratio construction to be Verte, got {:?}",
             init.kind
@@ -967,7 +967,7 @@ fn record_field_list_hole_constructor_parses() {
         panic!("expected variable declaration");
     };
     let init = var.init.as_deref().expect("initializer");
-    let ExprKind::Verte(verte) = &init.kind else {
+    let ExprKind::Ascribe(verte) = &init.kind else {
         panic!(
             "expected ratio hole construction to be Verte, got {:?}",
             init.kind
@@ -998,7 +998,7 @@ fn bare_field_literal_is_marked_and_hole_constructor_is_not() {
         panic!("expected bare binding");
     };
     let bare_init = bare_var.init.as_deref().expect("bare initializer");
-    let ExprKind::Verte(bare_verte) = &bare_init.kind else {
+    let ExprKind::Ascribe(bare_verte) = &bare_init.kind else {
         panic!(
             "expected bare field literal to be Verte, got {:?}",
             bare_init.kind
@@ -1010,7 +1010,7 @@ fn bare_field_literal_is_marked_and_hole_constructor_is_not() {
         panic!("expected hole binding");
     };
     let hole_init = hole_var.init.as_deref().expect("hole initializer");
-    let ExprKind::Verte(hole_verte) = &hole_init.kind else {
+    let ExprKind::Ascribe(hole_verte) = &hole_init.kind else {
         panic!(
             "expected hole constructor to be Verte, got {:?}",
             hole_init.kind
@@ -1060,7 +1060,7 @@ functio main() → vacuum {
         panic!("expected var binding");
     };
     let init = var.init.as_deref().expect("initializer");
-    let ExprKind::Verte(verte) = &init.kind else {
+    let ExprKind::Ascribe(verte) = &init.kind else {
         panic!("expected qualified genus construction to parse as Verte");
     };
     let TypeExprKind::Qualified(path, params) = &verte.ty.kind else {
@@ -1079,11 +1079,11 @@ fn vector_conversion_from_list_literal_parses() {
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
     };
-    let ExprKind::Conversio(conversion) = &var.init.as_deref().expect("initializer").kind else {
+    let ExprKind::Conversion(conversion) = &var.init.as_deref().expect("initializer").kind else {
         panic!("expected vector construction to parse as conversio");
     };
     assert!(matches!(conversion.expr.kind, ExprKind::Array(_)));
-    let ConversioTarget::Explicit(target) = &conversion.target;
+    let ConversionTarget::Explicit(target) = &conversion.target;
     let TypeExprKind::Vector(elem, ShapeExpr::Lift(extent)) = &target.kind else {
         panic!("expected vector conversio target type");
     };
@@ -1101,11 +1101,11 @@ fn matrix_conversion_from_nested_list_literal_parses() {
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
     };
-    let ExprKind::Conversio(conversion) = &var.init.as_deref().expect("initializer").kind else {
+    let ExprKind::Conversion(conversion) = &var.init.as_deref().expect("initializer").kind else {
         panic!("expected matrix construction to parse as conversio");
     };
     assert!(matches!(conversion.expr.kind, ExprKind::Array(_)));
-    let ConversioTarget::Explicit(target) = &conversion.target;
+    let ConversionTarget::Explicit(target) = &conversion.target;
     let TypeExprKind::Matrix(elem, ShapeExpr::Tuple(dims)) = &target.kind else {
         panic!("expected matrix conversio target type");
     };
@@ -1124,11 +1124,11 @@ fn intervallum_materialize_conversion_parses_after_range() {
         panic!("expected variable declaration");
     };
     let expr = var.init.as_deref().expect("initializer");
-    let ExprKind::Conversio(conversion) = &expr.kind else {
+    let ExprKind::Conversion(conversion) = &expr.kind else {
         panic!("expected conversio expression, got {:?}", expr.kind);
     };
-    assert!(matches!(conversion.expr.kind, ExprKind::Intervallum(_)));
-    assert!(matches!(conversion.target, ConversioTarget::Explicit(_)));
+    assert!(matches!(conversion.expr.kind, ExprKind::Range(_)));
+    assert!(matches!(conversion.target, ConversionTarget::Explicit(_)));
 }
 
 // bits-f16 U4 — a chained `↦` folds LEFT: `a ↦ T1 ↦ T2` parses as
@@ -1142,24 +1142,24 @@ fn conversion_chain_folds_left() {
         panic!("expected variable declaration");
     };
     let expr = var.init.as_deref().expect("initializer");
-    let ExprKind::Conversio(outer) = &expr.kind else {
+    let ExprKind::Conversion(outer) = &expr.kind else {
         panic!("expected outer conversio, got {:?}", expr.kind);
     };
     // Outer hop targets f32 — the fold's final type.
-    let ConversioTarget::Explicit(outer_target) = &outer.target;
+    let ConversionTarget::Explicit(outer_target) = &outer.target;
     let TypeExprKind::Named(outer_name, outer_params) = &outer_target.kind else {
         panic!("expected named outer target, got {:?}", outer_target.kind);
     };
     assert_eq!(result.interner.resolve(outer_name.name), "f32");
     assert!(outer_params.is_empty());
     // Left fold: the outer source is itself a conversion, not a bare operand.
-    let ExprKind::Conversio(inner) = &outer.expr.kind else {
+    let ExprKind::Conversion(inner) = &outer.expr.kind else {
         panic!(
             "expected inner conversio under the left fold, got {:?}",
             outer.expr.kind
         );
     };
-    let ConversioTarget::Explicit(inner_target) = &inner.target;
+    let ConversionTarget::Explicit(inner_target) = &inner.target;
     let TypeExprKind::Named(inner_name, inner_params) = &inner_target.kind else {
         panic!("expected named inner target, got {:?}", inner_target.kind);
     };
@@ -1206,11 +1206,11 @@ fn conversion_retired_interval_targets_reject_numeric_ranges_and_parse_named_typ
             panic!("expected variable declaration");
         };
         let expr = var.init.as_deref().expect("initializer");
-        let ExprKind::Conversio(conversion) = &expr.kind else {
+        let ExprKind::Conversion(conversion) = &expr.kind else {
             panic!("expected conversio expression, got {:?}", expr.kind);
         };
         assert!(
-            matches!(conversion.target, ConversioTarget::Explicit(_)),
+            matches!(conversion.target, ConversionTarget::Explicit(_)),
             "expected explicit type target for `{source}`, got {:?}",
             conversion.target
         );
@@ -1244,7 +1244,7 @@ fn parses_tuple_construction_with_two_elements() {
         panic!("expected variable declaration");
     };
     let expr = var.init.as_deref().expect("initializer");
-    let ExprKind::Iuncta(iuncta) = &expr.kind else {
+    let ExprKind::Tuple(iuncta) = &expr.kind else {
         panic!("expected iuncta expression, got {:?}", expr.kind);
     };
     assert_eq!(iuncta.type_args.len(), 2);
@@ -1282,7 +1282,7 @@ fn parses_labeled_tuple_construction() {
         panic!("expected variable declaration");
     };
     let expr = var.init.as_deref().expect("initializer");
-    let ExprKind::Iuncta(iuncta) = &expr.kind else {
+    let ExprKind::Tuple(iuncta) = &expr.kind else {
         panic!("expected iuncta expression, got {:?}", expr.kind);
     };
     assert_eq!(iuncta.type_args.len(), 2);
@@ -1312,7 +1312,7 @@ fn parses_tuple_construction_with_single_element() {
         panic!("expected variable declaration");
     };
     let expr = var.init.as_deref().expect("initializer");
-    let ExprKind::Iuncta(iuncta) = &expr.kind else {
+    let ExprKind::Tuple(iuncta) = &expr.kind else {
         panic!("expected iuncta expression, got {:?}", expr.kind);
     };
     assert_eq!(iuncta.type_args.len(), 1);
@@ -1335,13 +1335,13 @@ fn parses_tuple_construction_with_nested_types() {
         panic!("expected variable declaration");
     };
     let expr = var.init.as_deref().expect("initializer");
-    let ExprKind::Iuncta(outer) = &expr.kind else {
+    let ExprKind::Tuple(outer) = &expr.kind else {
         panic!("expected iuncta expression, got {:?}", expr.kind);
     };
     assert_eq!(outer.type_args.len(), 2);
     assert_eq!(outer.elements.len(), 2);
     // First element is a nested iuncta
-    let ExprKind::Iuncta(inner) = &outer.elements[0].kind else {
+    let ExprKind::Tuple(inner) = &outer.elements[0].kind else {
         panic!("expected nested iuncta expression");
     };
     assert_eq!(inner.type_args.len(), 2);
@@ -1515,7 +1515,7 @@ fn conversion_assign_via_hint_precedes_default_in_declaration() {
         panic!("expected variable declaration");
     };
     let assign = assign_expr(var.init.as_deref().expect("initializer"));
-    assert!(matches!(assign.op, AssignOp::ConversioAssign));
+    assert!(matches!(assign.op, AssignOp::ConversionAssign));
     assert!(assign.via.is_some(), "the via hint must be recorded");
     assert!(assign.recovery.is_some(), "the ⊥ default must still attach");
 }
@@ -1525,7 +1525,7 @@ fn conversion_assign_via_hint_without_default_in_statement() {
     let result = parse_ok_la("a ↤ x via floor");
     let program = result.program.as_ref().expect("program");
     let assign = assign_expr(&expr_stmt(program).expr);
-    assert!(matches!(assign.op, AssignOp::ConversioAssign));
+    assert!(matches!(assign.op, AssignOp::ConversionAssign));
     assert!(assign.via.is_some());
     assert!(assign.recovery.is_none());
 }
@@ -1620,7 +1620,7 @@ fn up_tack_default_binds_looser_than_conversion_target() {
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
     };
-    let ExprKind::Conversio(conversion) = &var.init.as_deref().expect("init").kind else {
+    let ExprKind::Conversion(conversion) = &var.init.as_deref().expect("init").kind else {
         panic!("expected conversio expression");
     };
     assert!(matches!(conversion.expr.kind, ExprKind::Ident(_)));
@@ -1686,7 +1686,7 @@ fn conversion_assign_bare_json_right_side_is_grammar_driven_not_type_driven() {
         "the ↤ operator must be preserved as a distinct assign op"
     );
     assert!(
-        matches!(assign.value.kind, ExprKind::Literal(Literal::JsonValor(_))),
+        matches!(assign.value.kind, ExprKind::Literal(Literal::JsonValue(_))),
         "bare {{ ... }} must parse as a JSON literal, got {:?}",
         assign.value.kind
     );
@@ -1719,7 +1719,7 @@ fn qualified_finge_variant_path_and_cast_parse() {
         panic!("expected variable declaration");
     };
     let expr = var.init.as_deref().expect("initializer");
-    let ExprKind::Finge(finge) = &expr.kind else {
+    let ExprKind::Variant(finge) = &expr.kind else {
         panic!("expected finge expression, got {:?}", expr.kind);
     };
     assert_eq!(
@@ -1746,7 +1746,7 @@ fn qualified_finge_cast_alone_parses() {
         panic!("expected variable declaration");
     };
     let expr = var.init.as_deref().expect("initializer");
-    let ExprKind::Finge(finge) = &expr.kind else {
+    let ExprKind::Variant(finge) = &expr.kind else {
         panic!("expected finge expression, got {:?}", expr.kind);
     };
     assert_eq!(
@@ -1772,7 +1772,7 @@ fn same_module_finge_construction_unchanged() {
         panic!("expected variable declaration");
     };
     let expr = var.init.as_deref().expect("initializer");
-    let ExprKind::Finge(finge) = &expr.kind else {
+    let ExprKind::Variant(finge) = &expr.kind else {
         panic!("expected finge expression, got {:?}", expr.kind);
     };
     assert_eq!(finge.variant.len(), 1);

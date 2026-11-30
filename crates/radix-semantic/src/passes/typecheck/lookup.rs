@@ -1365,8 +1365,8 @@ impl TypeChecker<'_> {
         use radix_syntax::JsonValue;
 
         match value {
-            JsonValue::Numerus(_) => self.types.primitive(Primitive::Numerus),
-            JsonValue::Fractus(_) => self.types.primitive(Primitive::Fractus),
+            JsonValue::Int(_) => self.types.primitive(Primitive::Numerus),
+            JsonValue::Float(_) => self.types.primitive(Primitive::Fractus),
             JsonValue::String(_) => self.types.primitive(Primitive::Textus),
             JsonValue::Bool(_) => self.types.primitive(Primitive::Bivalens),
             JsonValue::Null => self.types.primitive(Primitive::Nihil),
@@ -1407,8 +1407,8 @@ impl TypeChecker<'_> {
                 }
             }
             radix_syntax::JsonValue::String(_)
-            | radix_syntax::JsonValue::Numerus(_)
-            | radix_syntax::JsonValue::Fractus(_)
+            | radix_syntax::JsonValue::Int(_)
+            | radix_syntax::JsonValue::Float(_)
             | radix_syntax::JsonValue::Bool(_)
             | radix_syntax::JsonValue::Null => {}
         }

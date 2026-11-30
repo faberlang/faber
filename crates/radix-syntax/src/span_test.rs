@@ -21,10 +21,10 @@ fn spanned_impls_return_direct_parse_spans() {
 
 #[test]
 fn shaped_conversion_carrier_preserves_type_and_optional_tail() {
-    let shaped = crate::ShapedConversioExpr {
+    let shaped = crate::ShapedConversionExpr {
         expr: Box::new(expr()),
         target: ty(),
-        via: Some(crate::ViaClause {
+        via: Some(crate::PolicyClause {
             word: ident(),
             policy: None,
         }),
@@ -33,7 +33,7 @@ fn shaped_conversion_carrier_preserves_type_and_optional_tail() {
     assert!(matches!(shaped.target.kind, TypeExprKind::Infer));
     assert_eq!(shaped.via.as_ref().unwrap().word.span, Span::new(4, 6));
     assert_eq!(shaped.recovery.as_ref().unwrap().span, Span::new(3, 7));
-    let without_tail = crate::ShapedConversioExpr {
+    let without_tail = crate::ShapedConversionExpr {
         expr: Box::new(expr()),
         target: ty(),
         via: None,
@@ -93,7 +93,7 @@ fn ty() -> TypeExpr {
 
 fn annotation() -> Annotation {
     Annotation {
-        kind: AnnotationKind::Futura,
+        kind: AnnotationKind::Future,
         span: Span::new(6, 11),
     }
 }

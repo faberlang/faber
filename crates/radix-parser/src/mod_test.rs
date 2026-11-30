@@ -14,7 +14,7 @@ use crate::{ParseError, ParseErrorKind, ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{
     AnnotationKind, AstMutability, AstParamMode, AwaitBindingForm, BindingPattern, CallablePosture,
-    ClassMemberKind, ClausuraBody, ElseClause, ExprKind, ForMode, IfBody, ImportKind, JsonValue,
+    ClassMemberKind, ClosureBody, ElseClause, ExprKind, ForMode, IfBody, ImportKind, JsonValue,
     Literal, OutputKind, Pattern, PatternBind, StmtKind, TestHookKind, TestModifier, TypeExprKind,
 };
 
@@ -58,7 +58,7 @@ fn name_holes_parse_in_each_positional_binding_slot_without_binding_a_name() {
     let Some(closure_init) = &closure.init else {
         panic!("expected closure initializer expression");
     };
-    let ExprKind::Clausura(closure_expr) = &closure_init.kind else {
+    let ExprKind::Closure(closure_expr) = &closure_init.kind else {
         panic!("expected closure expression");
     };
     assert_eq!(symbol_name(&result, closure_expr.params[0].name.name), "?");
@@ -296,7 +296,7 @@ fn publica_annotation_stops_before_type_alias_declaration() {
     assert_eq!(program.statements[0].annotations.len(), 1);
     assert!(matches!(
         program.statements[0].annotations[0].kind,
-        AnnotationKind::Publica
+        AnnotationKind::Public
     ));
 }
 
@@ -362,7 +362,7 @@ fn parses_interna_annotation_on_function() {
     assert_eq!(program.statements[0].annotations.len(), 1);
     assert!(matches!(
         program.statements[0].annotations[0].kind,
-        AnnotationKind::Interna
+        AnnotationKind::Internal
     ));
 }
 
@@ -378,7 +378,7 @@ fn parses_interna_annotation_on_class_member() {
     assert_eq!(class.members[0].annotations.len(), 1);
     assert!(matches!(
         class.members[0].annotations[0].kind,
-        AnnotationKind::Interna
+        AnnotationKind::Internal
     ));
 }
 
@@ -445,7 +445,7 @@ functio emit() {}
 
     assert!(matches!(
         &program.statements[1].annotations[0].kind,
-        AnnotationKind::Imperium(command) if symbol_name(&result, command.name) == "emit"
+        AnnotationKind::Command(command) if symbol_name(&result, command.name) == "emit"
     ));
     assert!(
         matches!(
@@ -492,8 +492,7 @@ functio load<T>(textus via) → T {}
     );
 
     let program = result.program.as_ref().expect("program");
-    let AnnotationKind::RadixTypusDomain(domain) = &program.statements[0].annotations[0].kind
-    else {
+    let AnnotationKind::RadixTypeDomain(domain) = &program.statements[0].annotations[0].kind else {
         panic!("expected structured @ radix typus domain annotation");
     };
     assert_eq!(symbol_name(&result, domain.param.name), "T");
@@ -528,7 +527,7 @@ functio numeric<T>(T value) → T {}
     for annotation in &program.statements[0].annotations {
         assert!(matches!(
             annotation.kind,
-            AnnotationKind::RadixTypusDomain(_)
+            AnnotationKind::RadixTypeDomain(_)
         ));
     }
 }
@@ -591,7 +590,7 @@ incipit argumenta args {}
     );
 
     let program = result.program.as_ref().expect("program");
-    let AnnotationKind::Optio(optio) = &program.statements[0].annotations[0].kind else {
+    let AnnotationKind::Option(optio) = &program.statements[0].annotations[0].kind else {
         panic!("expected structured @ optio");
     };
 
@@ -629,7 +628,7 @@ incipit argumenta args {}
     );
 
     let program = result.program.as_ref().expect("program");
-    let AnnotationKind::Optio(optio) = &program.statements[0].annotations[0].kind else {
+    let AnnotationKind::Option(optio) = &program.statements[0].annotations[0].kind else {
         panic!("expected structured @ optio");
     };
 
@@ -650,7 +649,7 @@ incipit argumenta args {}
 "#,
     );
     let program = result.program.as_ref().expect("program");
-    let AnnotationKind::Optio(limit) = &program.statements[0].annotations[0].kind else {
+    let AnnotationKind::Option(limit) = &program.statements[0].annotations[0].kind else {
         panic!("expected structured numeric @ optio");
     };
     let Some(default) = &limit.default else {
@@ -668,7 +667,7 @@ incipit argumenta args {}
 "#,
     );
     let program = result.program.as_ref().expect("program");
-    let AnnotationKind::Optio(strict) = &program.statements[0].annotations[0].kind else {
+    let AnnotationKind::Option(strict) = &program.statements[0].annotations[0].kind else {
         panic!("expected structured boolean @ optio");
     };
     let Some(default) = &strict.default else {
@@ -691,7 +690,7 @@ incipit argumenta args {}
     );
 
     let program = result.program.as_ref().expect("program");
-    let AnnotationKind::Optio(optio) = &program.statements[0].annotations[0].kind else {
+    let AnnotationKind::Option(optio) = &program.statements[0].annotations[0].kind else {
         panic!("expected structured @ optio");
     };
 
@@ -712,7 +711,7 @@ incipit argumenta args {}
     );
 
     let program = result.program.as_ref().expect("program");
-    let AnnotationKind::Operandus(operandus) = &program.statements[0].annotations[0].kind else {
+    let AnnotationKind::Operand(operandus) = &program.statements[0].annotations[0].kind else {
         panic!("expected structured @ operandus");
     };
 
@@ -1960,7 +1959,7 @@ functio main() → numerus {
     let Some(init) = typed_ctor.init.as_deref() else {
         panic!("expected initializer");
     };
-    assert!(matches!(init.kind, ExprKind::Verte(_)));
+    assert!(matches!(init.kind, ExprKind::Ascribe(_)));
 
     // Bare { } is now a JSON value literal (Goal Stage 2 of inline-json-value).
     // The anonymous Faber record { key = expr } is retired.
@@ -1970,12 +1969,12 @@ functio main() → numerus {
     let Some(init) = raw_object.init.as_deref() else {
         panic!("expected initializer");
     };
-    let ExprKind::Literal(Literal::JsonValor(JsonValue::Object(members))) = &init.kind else {
+    let ExprKind::Literal(Literal::JsonValue(JsonValue::Object(members))) = &init.kind else {
         panic!("expected JSON valor object literal, got {:?}", init.kind);
     };
     assert_eq!(members.len(), 2);
-    assert!(matches!(members[0].value, JsonValue::Numerus(10)));
-    assert!(matches!(members[1].value, JsonValue::Numerus(20)));
+    assert!(matches!(members[0].value, JsonValue::Int(10)));
+    assert!(matches!(members[1].value, JsonValue::Int(20)));
 
     // finge variant construction keeps Faber = grammar.
     let StmtKind::Var(finge_var) = &body.statements[2].kind else {
@@ -1984,7 +1983,7 @@ functio main() → numerus {
     let Some(init) = finge_var.init.as_deref() else {
         panic!("expected initializer");
     };
-    let ExprKind::Finge(finge) = &init.kind else {
+    let ExprKind::Variant(finge) = &init.kind else {
         panic!("expected finge expression");
     };
     assert_eq!(finge.fields.len(), 2);
@@ -2024,7 +2023,7 @@ functio facere(vector<f32, magnitudo 3> lanes) → Gen<3> {
         );
     };
     let ret_value = ret.value.as_deref().expect("return value");
-    let ExprKind::Verte(verte) = &ret_value.kind else {
+    let ExprKind::Ascribe(verte) = &ret_value.kind else {
         panic!("expected verte constructor, got {:?}", ret_value.kind);
     };
     let TypeExprKind::Named(head, params) = &verte.ty.kind else {
@@ -2066,7 +2065,7 @@ functio facere() → lista<numerus> {
         );
     };
     let ret_value = ret.value.as_deref().expect("return value");
-    let ExprKind::Verte(verte) = &ret_value.kind else {
+    let ExprKind::Ascribe(verte) = &ret_value.kind else {
         panic!("expected verte constructor, got {:?}", ret_value.kind);
     };
     let ExprKind::Array(array) = &verte.expr.kind else {
@@ -2123,7 +2122,7 @@ functio facere() → lista<lista<numerus>> {
     let ExprKind::Call(call) = &call_stmt.expr.kind else {
         panic!("expected call, got {:?}", call_stmt.expr.kind);
     };
-    let ExprKind::Verte(verte) = &call.args[0].value.kind else {
+    let ExprKind::Ascribe(verte) = &call.args[0].value.kind else {
         panic!(
             "expected verte constructor argument, got {:?}",
             call.args[0].value.kind
@@ -2142,7 +2141,7 @@ functio facere() → lista<lista<numerus>> {
         );
     };
     let ret_value = ret.value.as_deref().expect("return value");
-    let ExprKind::Verte(outer) = &ret_value.kind else {
+    let ExprKind::Ascribe(outer) = &ret_value.kind else {
         panic!("expected verte constructor, got {:?}", ret_value.kind);
     };
     let ExprKind::Array(outer_array) = &outer.expr.kind else {
@@ -2179,7 +2178,7 @@ functio facere(vector<f32, magnitudo 3> lanes) → Gen<3> {
         panic!("expected return statement");
     };
     let ret_value = ret.value.as_deref().expect("return value");
-    let ExprKind::Verte(verte) = &ret_value.kind else {
+    let ExprKind::Ascribe(verte) = &ret_value.kind else {
         panic!("expected verte constructor, got {:?}", ret_value.kind);
     };
     let TypeExprKind::Qualified(path, params) = &verte.ty.kind else {
@@ -2444,7 +2443,7 @@ fn parses_itera_pattern_binder_all_modes() {
         let StmtKind::For(iter_stmt) = &program.statements[0].kind else {
             panic!("expected itera statement for {source}");
         };
-        // IteraMode has no PartialEq; discriminant equality is exact for this
+        // ForMode has no PartialEq; discriminant equality is exact for this
         // fieldless enum and constrains the mode (unlike matches!(mode, mode)).
         assert_eq!(
             std::mem::discriminant(&iter_stmt.clauses[0].mode),
@@ -2865,7 +2864,7 @@ fn parser_scribe_incipit_expectation_issues_carry_surface_args() {
     );
 
     let mut scribe_parser = surface_args_parser("numerus x");
-    let Err(scribe_error) = scribe_parser.parse_scribe_stmt() else {
+    let Err(scribe_error) = scribe_parser.parse_output_stmt() else {
         panic!("non-keyword cursor must not parse as a scribe statement");
     };
     assert_eq!(
@@ -2878,7 +2877,7 @@ fn parser_scribe_incipit_expectation_issues_carry_surface_args() {
     assert_eq!(issue_arg(&scribe_error, "nota"), Some("print"));
 
     let mut incipit_parser = surface_args_parser("numerus x");
-    let Err(incipit_error) = incipit_parser.parse_incipit_stmt() else {
+    let Err(incipit_error) = incipit_parser.parse_entry_stmt() else {
         panic!("non-keyword cursor must not parse as an incipit statement");
     };
     assert_eq!(
@@ -3450,10 +3449,10 @@ fn parses_single_param_implicit_type_closure() {
     let ExprKind::Call(call) = &var.init.as_ref().expect("init").kind else {
         panic!("expected call");
     };
-    let ExprKind::Clausura(closure) = &call.args[0].value.kind else {
+    let ExprKind::Closure(closure) = &call.args[0].value.kind else {
         panic!("expected compact closure");
     };
-    assert!(matches!(closure.body, ClausuraBody::Expr(_)));
+    assert!(matches!(closure.body, ClosureBody::Expr(_)));
 }
 
 #[test]
@@ -3466,10 +3465,10 @@ fn parses_single_param_explicit_type_closure() {
     let ExprKind::Call(call) = &var.init.as_ref().expect("init").kind else {
         panic!("expected call");
     };
-    let ExprKind::Clausura(closure) = &call.args[0].value.kind else {
+    let ExprKind::Closure(closure) = &call.args[0].value.kind else {
         panic!("expected compact closure");
     };
-    assert!(matches!(closure.body, ClausuraBody::Expr(_)));
+    assert!(matches!(closure.body, ClosureBody::Expr(_)));
 }
 
 #[test]
@@ -3482,10 +3481,10 @@ fn parses_multi_param_implicit_type_closure() {
     let ExprKind::Call(call) = &var.init.as_ref().expect("init").kind else {
         panic!("expected call");
     };
-    let ExprKind::Clausura(closure) = &call.args[0].value.kind else {
+    let ExprKind::Closure(closure) = &call.args[0].value.kind else {
         panic!("expected compact closure");
     };
-    assert!(matches!(closure.body, ClausuraBody::Expr(_)));
+    assert!(matches!(closure.body, ClosureBody::Expr(_)));
 }
 
 #[test]
@@ -3499,11 +3498,11 @@ fn parses_multi_param_explicit_type_fac_closure() {
     let ExprKind::Call(call) = &block_var.init.as_ref().expect("init").kind else {
         panic!("expected call");
     };
-    let ExprKind::Clausura(closure) = &call.args[0].value.kind else {
+    let ExprKind::Closure(closure) = &call.args[0].value.kind else {
         panic!("expected compact closure");
     };
     assert_eq!(closure.params.len(), 2);
-    assert!(matches!(closure.body, ClausuraBody::Fac(_)));
+    assert!(matches!(closure.body, ClosureBody::Do(_)));
 }
 
 #[test]
@@ -3518,12 +3517,12 @@ fn parses_fallible_typed_closure() {
     let ExprKind::Call(call) = &fallible_var.init.as_ref().expect("init").kind else {
         panic!("expected call");
     };
-    let ExprKind::Clausura(closure) = &call.args[0].value.kind else {
+    let ExprKind::Closure(closure) = &call.args[0].value.kind else {
         panic!("expected compact closure");
     };
     assert!(closure.ret.is_some());
     assert!(closure.err.is_some());
-    assert!(matches!(closure.body, ClausuraBody::Fac(_)));
+    assert!(matches!(closure.body, ClosureBody::Do(_)));
 }
 
 #[test]
@@ -4745,7 +4744,7 @@ fn parses_cede_as_yield_statement_only() {
     let StmtKind::Expr(expr_stmt) = &body.statements[0].kind else {
         panic!("expected expression statement");
     };
-    assert!(matches!(expr_stmt.expr.kind, ExprKind::Cede(_)));
+    assert!(matches!(expr_stmt.expr.kind, ExprKind::Yield(_)));
 }
 
 #[test]
@@ -5338,7 +5337,7 @@ fn eot_transfer_groups_around_calls_conversions_and_templates() {
         copy.target.kind
     );
     assert!(
-        matches!(copy.value.kind, ExprKind::Conversio(_)),
+        matches!(copy.value.kind, ExprKind::Conversion(_)),
         "value is the complete conversion, got {:?}",
         copy.value.kind
     );
@@ -5609,11 +5608,11 @@ fn with_inferred_constructor_init_result(init: &str, check: impl FnOnce(&ParseRe
 #[test]
 fn inferred_constructor_entries_parse_as_hole_verte_over_json_object() {
     with_inferred_constructor_init("_ { \"a\": 1, \"b\": 2 }", |kind| {
-        let ExprKind::Verte(verte) = kind else {
+        let ExprKind::Ascribe(verte) = kind else {
             panic!("expected Verte");
         };
         assert!(matches!(verte.ty.kind, TypeExprKind::Infer));
-        let ExprKind::Literal(Literal::JsonValor(JsonValue::Object(members))) = &verte.expr.kind
+        let ExprKind::Literal(Literal::JsonValue(JsonValue::Object(members))) = &verte.expr.kind
         else {
             panic!("entries must be the bare-literal JSON members");
         };
@@ -5624,7 +5623,7 @@ fn inferred_constructor_entries_parse_as_hole_verte_over_json_object() {
 #[test]
 fn inferred_constructor_empty_braces_parse_as_hole_verte_over_empty_object() {
     with_inferred_constructor_init("_ { }", |kind| {
-        let ExprKind::Verte(verte) = kind else {
+        let ExprKind::Ascribe(verte) = kind else {
             panic!("expected Verte");
         };
         assert!(matches!(verte.ty.kind, TypeExprKind::Infer));
@@ -5635,7 +5634,7 @@ fn inferred_constructor_empty_braces_parse_as_hole_verte_over_empty_object() {
 #[test]
 fn inferred_constructor_brackets_parse_as_hole_verte_over_array() {
     with_inferred_constructor_init("_ [1, 2]", |kind| {
-        let ExprKind::Verte(verte) = kind else {
+        let ExprKind::Ascribe(verte) = kind else {
             panic!("expected Verte");
         };
         assert!(matches!(verte.ty.kind, TypeExprKind::Infer));
@@ -5646,7 +5645,7 @@ fn inferred_constructor_brackets_parse_as_hole_verte_over_array() {
 #[test]
 fn bare_field_literal_parses_as_hole_verte_over_object() {
     with_inferred_constructor_init("{ x = 1, y = 2 }", |kind| {
-        let ExprKind::Verte(verte) = kind else {
+        let ExprKind::Ascribe(verte) = kind else {
             panic!("expected Verte");
         };
         assert!(matches!(verte.ty.kind, TypeExprKind::Infer));
@@ -5657,7 +5656,7 @@ fn bare_field_literal_parses_as_hole_verte_over_object() {
 #[test]
 fn stated_keyed_constructor_json_parses_as_ascription_of_json_literal() {
     with_inferred_constructor_init_result("json { \"x\": 10 }", |result, kind| {
-        let ExprKind::Verte(verte) = kind else {
+        let ExprKind::Ascribe(verte) = kind else {
             panic!("expected Verte");
         };
         let TypeExprKind::Named(head, args) = &verte.ty.kind else {
@@ -5665,7 +5664,7 @@ fn stated_keyed_constructor_json_parses_as_ascription_of_json_literal() {
         };
         assert_eq!(symbol_name(result, head.name), "json");
         assert!(args.is_empty(), "json takes no type arguments");
-        let ExprKind::Literal(Literal::JsonValor(JsonValue::Object(members))) = &verte.expr.kind
+        let ExprKind::Literal(Literal::JsonValue(JsonValue::Object(members))) = &verte.expr.kind
         else {
             panic!("keyed entries must be the bare-literal JSON members");
         };
@@ -5680,7 +5679,7 @@ fn stated_keyed_constructor_json_parses_as_ascription_of_json_literal() {
 #[test]
 fn stated_keyed_constructor_map_parses_with_type_arguments() {
     with_inferred_constructor_init_result("map<string, int> { \"a\": 1 }", |result, kind| {
-        let ExprKind::Verte(verte) = kind else {
+        let ExprKind::Ascribe(verte) = kind else {
             panic!("expected Verte");
         };
         let TypeExprKind::Named(head, args) = &verte.ty.kind else {
@@ -5696,7 +5695,7 @@ fn stated_keyed_constructor_map_parses_with_type_arguments() {
             })
             .collect();
         assert_eq!(arg_names, ["string", "int"]);
-        let ExprKind::Literal(Literal::JsonValor(JsonValue::Object(members))) = &verte.expr.kind
+        let ExprKind::Literal(Literal::JsonValue(JsonValue::Object(members))) = &verte.expr.kind
         else {
             panic!("keyed entries must be the bare-literal JSON members");
         };
@@ -5711,7 +5710,7 @@ fn stated_keyed_constructor_map_parses_with_type_arguments() {
 #[test]
 fn stated_keyed_constructor_keeps_field_form() {
     with_inferred_constructor_init_result("Point { x = 1 }", |result, kind| {
-        let ExprKind::Verte(verte) = kind else {
+        let ExprKind::Ascribe(verte) = kind else {
             panic!("expected Verte");
         };
         let TypeExprKind::Named(head, args) = &verte.ty.kind else {

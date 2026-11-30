@@ -17,7 +17,7 @@ fn construction_fields(source: &str) -> Vec<&'static str> {
         panic!("expected a binding statement");
     };
     let init = var.init.as_ref().expect("initializer");
-    let ExprKind::Verte(verte) = &init.kind else {
+    let ExprKind::Ascribe(verte) = &init.kind else {
         panic!("expected a construction literal, got {:?}", init.kind);
     };
     let ExprKind::Object(object) = &verte.expr.kind else {

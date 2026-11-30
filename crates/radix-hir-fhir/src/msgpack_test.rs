@@ -1556,3 +1556,21 @@ fn missing_eligibility_facts_are_not_silently_defaulted() {
         matches!(&error, MsgpackError::Decode(detail) if detail.contains("kernel_eligibility"))
     );
 }
+
+#[test]
+fn json_numeric_literals_round_trip_with_english_wire_tags() {
+    for (value, tag) in [
+        (radix_syntax::JsonValue::Int(-7), "Int"),
+        (radix_syntax::JsonValue::Float(1.5), "Float"),
+    ] {
+        let mut bytes = Vec::new();
+        serde::Serialize::serialize(&value, Serializer { out: &mut bytes })
+            .expect("encode JSON literal");
+        let encoded = parse(&bytes);
+        assert_eq!(get(&encoded, &["tag"]), Some(&Value::Str(tag.into())));
+        let decoded = <radix_syntax::JsonValue as serde::Deserialize>::deserialize(encoded)
+            .expect("decode JSON literal");
+        assert_eq!(decoded, value);
+    }
+    assert!(SCHEMA_VERSION >= 107);
+}

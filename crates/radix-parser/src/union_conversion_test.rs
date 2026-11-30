@@ -91,7 +91,7 @@ fn standalone_latin_conversion_marker_parses_in_latin_and_english_surfaces() {
     assert_eq!(result.interner.resolve(func.name.name), "f");
     assert!(matches!(
         program.statements[0].annotations.as_slice(),
-        [annotation] if matches!(annotation.kind, AnnotationKind::Conversio)
+        [annotation] if matches!(annotation.kind, AnnotationKind::Conversion)
     ));
 
     let english = parse_en("@ conversion\nfunctio f(Source err) → Dest { redde finge From(err) }");
@@ -104,7 +104,7 @@ fn standalone_latin_conversion_marker_parses_in_latin_and_english_surfaces() {
         english.program.as_ref().unwrap().statements[0]
             .annotations
             .as_slice(),
-        [annotation] if matches!(annotation.kind, AnnotationKind::Conversio)
+        [annotation] if matches!(annotation.kind, AnnotationKind::Conversion)
     ));
 }
 
@@ -119,7 +119,7 @@ fn conversion_marker_stacks_with_a_preceding_annotation() {
     assert_eq!(program.statements[0].annotations.len(), 2);
     assert!(matches!(
         program.statements[0].annotations[1].kind,
-        AnnotationKind::Conversio
+        AnnotationKind::Conversion
     ));
 }
 

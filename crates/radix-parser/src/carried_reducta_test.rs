@@ -110,7 +110,7 @@ fn carried_reduction_head_shapes_and_stop_statement_parse() {
                 result.errors
             );
         };
-        let ExprKind::CarriedReducta(reduction) = &stmt.expr.kind else {
+        let ExprKind::CarriedReduce(reduction) = &stmt.expr.kind else {
             panic!(
                 "expected carried reduction for {source}: {:?}",
                 stmt.expr.kind
@@ -202,7 +202,7 @@ fn stop_call_on_its_own_line_stays_an_expression_in_carried_body() {
     let StmtKind::Expr(stmt) = &program.statements[0].kind else {
         panic!("expected carried-reduction expression");
     };
-    let ExprKind::CarriedReducta(reduction) = &stmt.expr.kind else {
+    let ExprKind::CarriedReduce(reduction) = &stmt.expr.kind else {
         panic!("expected carried reduction");
     };
     assert_eq!(reduction.body.statements.len(), 2);

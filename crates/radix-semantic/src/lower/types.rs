@@ -1,6 +1,6 @@
 //! Parsed type syntax to semantic types during AST-to-HIR lowering.
 //!
-//! These `Lowerer` methods consume `TypeExpr`/`GenericArgExpr`/`FiguraExpr` nodes using the
+//! These `Lowerer` methods consume `TypeExpr`/`GenericArgExpr`/`ShapeExpr` nodes using the
 //! current resolver, lexical generic/local scopes, locale pack, interner, and type/index arenas.
 //! Syntax symbols and resolver metadata must describe the same lowering run; callers establish
 //! those scopes before entering these methods. Returned `TypeId`s and `IndexId`s belong to that
@@ -69,7 +69,7 @@ fn generic_type_expr(arg: &GenericArgExpr) -> Option<TypeExpr> {
             form: radix_syntax::TypeFormLevel::LONG,
             iuncta_label: None,
         }),
-        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Via { .. } => None,
+        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Policy { .. } => None,
     }
 }
 
@@ -233,13 +233,13 @@ impl Lowerer<'_> {
             TypeExprKind::Tensor(elem, figura) => self.lower_tensor_type(elem, figura),
             TypeExprKind::Vector(elem, figura) => self.lower_vector_type(elem, figura),
             TypeExprKind::Matrix(elem, figura) => self.lower_matrix_type(elem, figura),
-            TypeExprKind::Sparsa(elem, figura) => self.lower_sparsa_type(elem, figura),
+            TypeExprKind::Sparse(elem, figura) => self.lower_sparsa_type(elem, figura),
             TypeExprKind::ParamInt { .. } => self.types.intern(Type::Error),
             TypeExprKind::ParamFloat { sign, exp, mant } => {
                 self.lower_param_float_type(sign.as_deref(), exp, mant)
             }
             TypeExprKind::Atomic(elem) => self.lower_atomic_type(elem),
-            TypeExprKind::PromissumFailable(success, alternate) => {
+            TypeExprKind::PromiseFailable(success, alternate) => {
                 let success = self.lower_nested_type(success);
                 let alternate = self.lower_nested_type(alternate);
                 self.types.promissum_failable(success, alternate)
@@ -669,7 +669,7 @@ impl Lowerer<'_> {
                 self.error("generic_size_argument_in_type_position");
                 self.types.intern(Type::Error)
             }
-            GenericArgExpr::Via { .. } => {
+            GenericArgExpr::Policy { .. } => {
                 self.error("generic_policy_argument_in_type_position");
                 self.types.intern(Type::Error)
             }
@@ -708,7 +708,7 @@ impl Lowerer<'_> {
                 }
                 self.lower_named_index_arg(ident)
             }
-            GenericArgExpr::Type(_) | GenericArgExpr::Via { .. } => {
+            GenericArgExpr::Type(_) | GenericArgExpr::Policy { .. } => {
                 self.error("generic_type_argument_in_size_position");
                 None
             }
@@ -784,7 +784,7 @@ impl Lowerer<'_> {
             }
             GenericArgExpr::Name(_) => AppliedArg::Type(self.lower_generic_type_arg(arg)),
             GenericArgExpr::Type(ty) => AppliedArg::Type(self.lower_nested_type(ty)),
-            GenericArgExpr::Via { name, .. } => {
+            GenericArgExpr::Policy { name, .. } => {
                 AppliedArg::Via(self.lower_generic_policy_arg(name))
             }
             GenericArgExpr::Range(_) => {
@@ -913,7 +913,7 @@ impl Lowerer<'_> {
             .map(|(arg, kind)| {
                 let lowered = match kind {
                     GenericParamKind::Type => match arg {
-                        GenericArgExpr::Size(_) | GenericArgExpr::Via { .. } => {
+                        GenericArgExpr::Size(_) | GenericArgExpr::Policy { .. } => {
                             self.error("generic_argument_kind_mismatch");
                             AppliedArg::Type(self.types.intern(Type::Error))
                         }
@@ -924,7 +924,7 @@ impl Lowerer<'_> {
                         _ => AppliedArg::Type(self.lower_generic_type_arg(arg)),
                     },
                     GenericParamKind::Size => match arg {
-                        GenericArgExpr::Via { .. } => {
+                        GenericArgExpr::Policy { .. } => {
                             self.error("generic_argument_kind_mismatch");
                             AppliedArg::Size(self.types.intern_index(IndexExpr::Unspecified))
                         }
@@ -951,7 +951,7 @@ impl Lowerer<'_> {
                         ),
                     },
                     GenericParamKind::Policy => match arg {
-                        GenericArgExpr::Via { name, .. } => {
+                        GenericArgExpr::Policy { name, .. } => {
                             AppliedArg::Via(self.lower_generic_policy_arg(name))
                         }
                         GenericArgExpr::Type(ty) if matches!(ty.kind, TypeExprKind::Infer) => {
@@ -1767,7 +1767,7 @@ fn generic_arg_is_ascii_format_hint(
             }
             _ => false,
         },
-        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Via { .. } => false,
+        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Policy { .. } => false,
     }
 }
 

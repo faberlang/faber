@@ -32,15 +32,15 @@
 use std::cell::Cell;
 
 use super::ast::{
-    AdExpr, ArrayElement, ArrayExpr, AssignExpr, BinaryExpr, BindingPattern, BlockStmt,
-    CallDefaultExpr, CallExpr, CarriedReductaExpr, CatchClause, ClassMemberKind, ClausuraBody,
-    ClausuraExpr, ConversioExpr, ConversioTail, ConversioTarget, CopyIntoExpr, DoStmt, ElseClause,
-    Expr, ExprKind, FingeExpr, FuncDecl, GenericArgExpr, GenericParamDefault, GradientExpr, Ident,
-    IfBody, ImportKind, IndexExpr, IntervallumExpr, IunctaExpr, LiftExtent, MemberExpr,
-    NonNullExpr, NonNullKind, ObjectExpr, OptionalChainExpr, OptionalChainKind, Pattern,
-    PatternBind, Program, RangeBoundExpr, ReductaExpr, ScanExpr, ScriptumExpr, ShapeExpr,
-    ShapedConversioExpr, SortExpr, Stmt, StmtKind, TernaryExpr, TypeCheckExpr, TypeExpr,
-    TypeExprKind, TypeParam, TypeParamDomain, UnaryExpr, VerteExpr,
+    ArrayElement, ArrayExpr, AscribeExpr, AssignExpr, BinaryExpr, BindingPattern, BlockStmt,
+    CallDefaultExpr, CallExpr, CarriedReduceExpr, CatchClause, ClassMemberKind, ClosureBody,
+    ClosureExpr, ConversionExpr, ConversionTail, ConversionTarget, CopyIntoExpr, DoStmt,
+    ElseClause, Expr, ExprKind, FormatCallExpr, FuncDecl, GenericArgExpr, GenericParamDefault,
+    GradientExpr, Ident, IfBody, ImportKind, IndexExpr, LiftExtent, MemberExpr, NonNullExpr,
+    NonNullKind, ObjectExpr, OptionalChainExpr, OptionalChainKind, Pattern, PatternBind, Program,
+    RangeBoundExpr, RangeExpr, ReduceExpr, RouteExpr, ScanExpr, ShapeExpr, ShapedConversionExpr,
+    SortExpr, Stmt, StmtKind, TernaryExpr, TupleExpr, TypeCheckExpr, TypeExpr, TypeExprKind,
+    TypeParam, TypeParamDomain, UnaryExpr, VariantExpr,
 };
 
 /// Largest zero-based guarded entry depth accepted by the walkers.
@@ -505,16 +505,16 @@ pub fn walk_expr<V: Visitor>(visitor: &mut V, expr: &Expr) {
         ExprKind::Assign(assign) => walk_assign_expr(visitor, assign),
         ExprKind::Array(arr) => walk_array_expr(visitor, arr),
         ExprKind::Object(obj) => walk_object_expr(visitor, obj),
-        ExprKind::Clausura(closure) => walk_clausura_expr(visitor, closure),
-        ExprKind::Cede(cede) => visitor.visit_expr(&cede.expr),
-        ExprKind::Verte(verte) => walk_verte_expr(visitor, verte),
-        ExprKind::Conversio(conversio) => walk_conversio_expr(visitor, conversio),
-        ExprKind::Ad(ad) => walk_ad_expr(visitor, ad),
+        ExprKind::Closure(closure) => walk_clausura_expr(visitor, closure),
+        ExprKind::Yield(cede) => visitor.visit_expr(&cede.expr),
+        ExprKind::Ascribe(verte) => walk_verte_expr(visitor, verte),
+        ExprKind::Conversion(conversio) => walk_conversio_expr(visitor, conversio),
+        ExprKind::Route(ad) => walk_ad_expr(visitor, ad),
         ExprKind::Paren(inner) => visitor.visit_expr(inner),
         ExprKind::Construct(ty) => visitor.visit_type_expr(ty),
-        ExprKind::Iuncta(iuncta) => walk_iuncta_expr(visitor, iuncta),
-        ExprKind::Reducta(reduction) => walk_reducta_expr(visitor, reduction),
-        ExprKind::CarriedReducta(reduction) => walk_carried_reducta_expr(visitor, reduction),
+        ExprKind::Tuple(iuncta) => walk_iuncta_expr(visitor, iuncta),
+        ExprKind::Reduce(reduction) => walk_reducta_expr(visitor, reduction),
+        ExprKind::CarriedReduce(reduction) => walk_carried_reducta_expr(visitor, reduction),
         ExprKind::Scan(scan) => walk_scan_expr(visitor, scan),
         ExprKind::Sort(sort) => walk_sort_expr(visitor, sort),
         // Leaf payloads: spans, interned symbols, and literal values carry no
@@ -522,18 +522,18 @@ pub fn walk_expr<V: Visitor>(visitor: &mut V, expr: &Expr) {
         // spellings, but those denote a user binding only when resolution
         // finds one (binding-wins), which syntax traversal cannot decide, so
         // they are not dispatched as identifier uses here.
-        ExprKind::Vacua(_)
+        ExprKind::Empty(_)
         | ExprKind::KeywordLiteral(_)
         | ExprKind::Literal(_)
-        | ExprKind::Lege(_)
-        | ExprKind::Ego(_)
-        | ExprKind::Insere(_) => {}
+        | ExprKind::Read(_)
+        | ExprKind::Self_(_)
+        | ExprKind::Embed(_) => {}
         ExprKind::OptionalChain(opt) => walk_optional_chain_expr(visitor, opt),
         ExprKind::NonNull(non_null) => walk_non_null_expr(visitor, non_null),
-        ExprKind::Finge(finge) => walk_finge_expr(visitor, finge),
-        ExprKind::Intervallum(intervallum) => walk_intervallum_expr(visitor, intervallum),
-        ExprKind::Scriptum(scriptum) => walk_scriptum_expr(visitor, scriptum),
-        ExprKind::Praefixum(praefixum) => visitor.visit_block(&praefixum.body),
+        ExprKind::Variant(finge) => walk_finge_expr(visitor, finge),
+        ExprKind::Range(intervallum) => walk_intervallum_expr(visitor, intervallum),
+        ExprKind::FormatCall(scriptum) => walk_scriptum_expr(visitor, scriptum),
+        ExprKind::Comptime(praefixum) => visitor.visit_block(&praefixum.body),
         ExprKind::TypeCheck(type_check) => walk_type_check_expr(visitor, type_check),
         ExprKind::CopyInto(copy) => walk_copy_into_expr(visitor, copy),
         ExprKind::Trap(trap) => visitor.visit_block(&trap.body),
@@ -633,7 +633,7 @@ fn walk_object_expr<V: Visitor>(visitor: &mut V, obj: &ObjectExpr) {
 
 /// Parameter types, return and error types, then the body. Helper of [`walk_expr`].
 #[inline(never)]
-fn walk_clausura_expr<V: Visitor>(visitor: &mut V, closure: &ClausuraExpr) {
+fn walk_clausura_expr<V: Visitor>(visitor: &mut V, closure: &ClosureExpr) {
     for param in &closure.params {
         visitor.visit_type_expr(&param.ty);
     }
@@ -644,15 +644,15 @@ fn walk_clausura_expr<V: Visitor>(visitor: &mut V, closure: &ClausuraExpr) {
         visitor.visit_type_expr(err);
     }
     match &closure.body {
-        ClausuraBody::Expr(e) => visitor.visit_expr(e),
-        ClausuraBody::Block(b) => visitor.visit_block(b),
-        ClausuraBody::Fac(fac) => walk_fac_stmt(visitor, fac),
+        ClosureBody::Expr(e) => visitor.visit_expr(e),
+        ClosureBody::Block(b) => visitor.visit_block(b),
+        ClosureBody::Do(fac) => walk_fac_stmt(visitor, fac),
     }
 }
 
 /// The carried expression then its target type. Helper of [`walk_expr`].
 #[inline(never)]
-fn walk_verte_expr<V: Visitor>(visitor: &mut V, verte: &VerteExpr) {
+fn walk_verte_expr<V: Visitor>(visitor: &mut V, verte: &AscribeExpr) {
     visitor.visit_expr(&verte.expr);
     visitor.visit_type_expr(&verte.ty);
 }
@@ -660,9 +660,9 @@ fn walk_verte_expr<V: Visitor>(visitor: &mut V, verte: &VerteExpr) {
 /// The converted expression, its target, then the recovery expression when
 /// one was written. Helper of [`walk_expr`].
 #[inline(never)]
-fn walk_conversio_expr<V: Visitor>(visitor: &mut V, conversio: &ConversioExpr) {
+fn walk_conversio_expr<V: Visitor>(visitor: &mut V, conversio: &ConversionExpr) {
     visitor.visit_expr(&conversio.expr);
-    let ConversioTarget::Explicit(ty) = &conversio.target;
+    let ConversionTarget::Explicit(ty) = &conversio.target;
     visitor.visit_type_expr(ty);
     if let Some(recovery) = &conversio.recovery {
         visitor.visit_expr(recovery);
@@ -673,7 +673,7 @@ fn walk_conversio_expr<V: Visitor>(visitor: &mut V, conversio: &ConversioExpr) {
 ///
 /// The carrier is not yet an expression variant; callers must explicitly invoke
 /// this helper until shaped syntax is admitted.
-pub fn walk_shaped_conversio_expr<V: Visitor>(visitor: &mut V, conversio: &ShapedConversioExpr) {
+pub fn walk_shaped_conversio_expr<V: Visitor>(visitor: &mut V, conversio: &ShapedConversionExpr) {
     visitor.visit_expr(&conversio.expr);
     visitor.visit_type_expr(&conversio.target);
     if let Some(recovery) = &conversio.recovery {
@@ -684,8 +684,8 @@ pub fn walk_shaped_conversio_expr<V: Visitor>(visitor: &mut V, conversio: &Shape
 /// The head-binder conversion tail's target, then the recovery expression when
 /// one was written. Helper of [`walk_stmt`].
 #[inline(never)]
-fn walk_conversio_tail<V: Visitor>(visitor: &mut V, tail: &ConversioTail) {
-    let ConversioTarget::Explicit(ty) = &tail.target;
+fn walk_conversio_tail<V: Visitor>(visitor: &mut V, tail: &ConversionTail) {
+    let ConversionTarget::Explicit(ty) = &tail.target;
     visitor.visit_type_expr(ty);
     if let Some(recovery) = &tail.recovery {
         visitor.visit_expr(recovery);
@@ -694,7 +694,7 @@ fn walk_conversio_tail<V: Visitor>(visitor: &mut V, tail: &ConversioTail) {
 
 /// The opener expression when one was written. Helper of [`walk_expr`].
 #[inline(never)]
-fn walk_ad_expr<V: Visitor>(visitor: &mut V, ad: &AdExpr) {
+fn walk_ad_expr<V: Visitor>(visitor: &mut V, ad: &RouteExpr) {
     if let Some(opener) = &ad.opener {
         visitor.visit_expr(opener);
     }
@@ -702,7 +702,7 @@ fn walk_ad_expr<V: Visitor>(visitor: &mut V, ad: &AdExpr) {
 
 /// Generic argument types then the joined elements. Helper of [`walk_expr`].
 #[inline(never)]
-fn walk_iuncta_expr<V: Visitor>(visitor: &mut V, iuncta: &IunctaExpr) {
+fn walk_iuncta_expr<V: Visitor>(visitor: &mut V, iuncta: &TupleExpr) {
     for ty in &iuncta.type_args {
         visitor.visit_type_expr(ty);
     }
@@ -714,7 +714,7 @@ fn walk_iuncta_expr<V: Visitor>(visitor: &mut V, iuncta: &IunctaExpr) {
 /// Source and any lockstep sources, coordinates, grouping, thread name,
 /// binders, mapped body, then identity. Helper of [`walk_expr`].
 #[inline(never)]
-fn walk_reducta_expr<V: Visitor>(visitor: &mut V, reduction: &ReductaExpr) {
+fn walk_reducta_expr<V: Visitor>(visitor: &mut V, reduction: &ReduceExpr) {
     visitor.visit_expr(&reduction.source);
     for source in &reduction.lockstep {
         visitor.visit_expr(source);
@@ -754,7 +754,7 @@ fn walk_reducta_expr<V: Visitor>(visitor: &mut V, reduction: &ReductaExpr) {
 /// Loop-clause sources, coordinates, the initial value and carry name, the
 /// per-clause binders, then the body. Helper of [`walk_expr`].
 #[inline(never)]
-fn walk_carried_reducta_expr<V: Visitor>(visitor: &mut V, reduction: &CarriedReductaExpr) {
+fn walk_carried_reducta_expr<V: Visitor>(visitor: &mut V, reduction: &CarriedReduceExpr) {
     for clause in &reduction.clauses {
         for source in &clause.sources {
             visitor.visit_expr(source);
@@ -842,7 +842,7 @@ fn walk_non_null_expr<V: Visitor>(visitor: &mut V, non_null: &NonNullExpr) {
 /// Variant path, field values, then the optional cast; field names are not
 /// visited. Helper of [`walk_expr`].
 #[inline(never)]
-fn walk_finge_expr<V: Visitor>(visitor: &mut V, finge: &FingeExpr) {
+fn walk_finge_expr<V: Visitor>(visitor: &mut V, finge: &VariantExpr) {
     for segment in &finge.variant {
         visitor.visit_ident(segment);
     }
@@ -856,7 +856,7 @@ fn walk_finge_expr<V: Visitor>(visitor: &mut V, finge: &FingeExpr) {
 
 /// Start, end, then the step when one was written. Helper of [`walk_expr`].
 #[inline(never)]
-fn walk_intervallum_expr<V: Visitor>(visitor: &mut V, intervallum: &IntervallumExpr) {
+fn walk_intervallum_expr<V: Visitor>(visitor: &mut V, intervallum: &RangeExpr) {
     visitor.visit_expr(&intervallum.start);
     visitor.visit_expr(&intervallum.end);
     if let Some(step) = &intervallum.step {
@@ -866,7 +866,7 @@ fn walk_intervallum_expr<V: Visitor>(visitor: &mut V, intervallum: &IntervallumE
 
 /// Every format argument in stored order. Helper of [`walk_expr`].
 #[inline(never)]
-fn walk_scriptum_expr<V: Visitor>(visitor: &mut V, scriptum: &ScriptumExpr) {
+fn walk_scriptum_expr<V: Visitor>(visitor: &mut V, scriptum: &FormatCallExpr) {
     for arg in &scriptum.args {
         visitor.visit_expr(arg);
     }
@@ -947,14 +947,14 @@ pub fn walk_type_expr<V: Visitor>(visitor: &mut V, ty: &TypeExpr) {
         // type or binding callback for a child that is not present in syntax.
         TypeExprKind::Infer | TypeExprKind::UnionHole | TypeExprKind::FieldListHole => {}
         TypeExprKind::Tensor(elem, figura)
-        | TypeExprKind::Sparsa(elem, figura)
+        | TypeExprKind::Sparse(elem, figura)
         | TypeExprKind::Vector(elem, figura)
         | TypeExprKind::Matrix(elem, figura) => {
             visitor.visit_type_expr(elem);
             walk_figura_expr(visitor, figura);
         }
         TypeExprKind::Atomic(elem) => visitor.visit_type_expr(elem),
-        TypeExprKind::PromissumFailable(success, alternate) => {
+        TypeExprKind::PromiseFailable(success, alternate) => {
             visitor.visit_type_expr(success);
             visitor.visit_type_expr(alternate);
         }
@@ -1006,7 +1006,7 @@ fn walk_generic_arg_expr<V: Visitor>(visitor: &mut V, arg: &GenericArgExpr) {
     match arg {
         GenericArgExpr::Type(ty) => visitor.visit_type_expr(ty),
         GenericArgExpr::Size(figura) => walk_figura_expr(visitor, figura),
-        GenericArgExpr::Via { name, .. } => visitor.visit_ident(name),
+        GenericArgExpr::Policy { name, .. } => visitor.visit_ident(name),
         GenericArgExpr::Name(ident) => visitor.visit_ident(ident),
         GenericArgExpr::Range(range) => {
             for bound in [&range.lo, &range.hi] {
@@ -1142,7 +1142,7 @@ fn walk_catch<V: Visitor>(visitor: &mut V, catch: &CatchClause) {
 }
 
 /// Walk a `fac` block: body, optional `cape` clause, and the optional postfix
-/// `dum` condition. Shared by the statement form and [`ClausuraBody::Fac`],
+/// `dum` condition. Shared by the statement form and [`ClosureBody::Do`],
 /// which stores the same [`FacStmt`].
 fn walk_fac_stmt<V: Visitor>(visitor: &mut V, fac: &DoStmt) {
     visitor.visit_block(&fac.body);

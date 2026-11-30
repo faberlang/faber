@@ -173,5 +173,5 @@ fn declared_type_name_is_not_claimed_in_other_positions() {
     let value = redde.value.as_deref().expect("redde value");
     // Typed construction lowers as a `verte` conversion of the object
     // literal — the declared name is consumed by the ordinary type grammar.
-    assert!(matches!(value.kind, ExprKind::Verte(_)));
+    assert!(matches!(value.kind, ExprKind::Ascribe(_)));
 }

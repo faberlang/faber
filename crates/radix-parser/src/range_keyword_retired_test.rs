@@ -73,7 +73,7 @@ fn interval_kind(result: &ParseResult) -> RangeKind {
     let StmtKind::Var(decl) = &program.statements[0].kind else {
         panic!("expected a binding");
     };
-    let ExprKind::Intervallum(range) = &decl.init.as_ref().expect("initializer").kind else {
+    let ExprKind::Range(range) = &decl.init.as_ref().expect("initializer").kind else {
         panic!("expected an interval");
     };
     range.kind

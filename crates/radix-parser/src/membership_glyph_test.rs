@@ -42,7 +42,7 @@ fn not_element_of_parses_as_not_member() {
 fn element_of_accepts_a_range_right_operand() {
     let bin = binary("sit _ v ← n ∈ 0‥10");
     assert!(matches!(bin.op, BinOp::Member));
-    assert!(matches!(bin.rhs.kind, ExprKind::Intervallum(_)));
+    assert!(matches!(bin.rhs.kind, ExprKind::Range(_)));
 }
 
 #[test]

@@ -38,11 +38,11 @@ fn top_level_fixum_hole_type_parses() {
 fn top_level_fixum_claims_the_embed_and_praefixum_initializers() {
     let result = parse_ok_la("fixum textus S = insere \"nuntius.txt\"");
     let init = first_decl(&result).init.as_ref().expect("initializer");
-    assert!(matches!(init.kind, ExprKind::Insere(_)), "{:?}", init.kind);
+    assert!(matches!(init.kind, ExprKind::Embed(_)), "{:?}", init.kind);
     let result = parse_ok_la("fixum numerus Z = praefixum {\n    redde 7\n}");
     let init = first_decl(&result).init.as_ref().expect("initializer");
     assert!(
-        matches!(init.kind, ExprKind::Praefixum(_)),
+        matches!(init.kind, ExprKind::Comptime(_)),
         "{:?}",
         init.kind
     );
@@ -53,7 +53,7 @@ fn embed_spelling_stays_an_identifier_when_no_string_follows() {
     // Module level without a string path: still an ordinary call.
     let result = parse_ok_la("fixum numerus N = insere(3)");
     let init = first_decl(&result).init.as_ref().expect("initializer");
-    assert!(!matches!(init.kind, ExprKind::Insere(_)), "{:?}", init.kind);
+    assert!(!matches!(init.kind, ExprKind::Embed(_)), "{:?}", init.kind);
 }
 
 #[test]
@@ -63,5 +63,5 @@ fn block_level_constant_claims_the_embed() {
     let result = parse_program_la(
         "functio f() → textus {\n    fixum textus x = insere \"a.txt\"\n    redde x\n}",
     );
-    assert!(format!("{:?}", result.program).contains("Insere("));
+    assert!(format!("{:?}", result.program).contains("Embed("));
 }

@@ -38,9 +38,7 @@ fn generic_type_closers_emit_the_type_contract_issue() {
 #[test]
 fn construction_type_closer_uses_the_same_issue() {
     let mut parser = parser("numerus");
-    let error = parser
-        .finish_iuncta_type_args_list()
-        .expect_err("missing >");
+    let error = parser.finish_tuple_type_args_list().expect_err("missing >");
     assert_issue(&error, "type_arguments_end");
 }
 

@@ -35,8 +35,8 @@ use radix_hir::{
 use radix_lexer::{Interner, Span, Symbol};
 use radix_syntax::{
     Annotation, AnnotationFamily, AnnotationField, AnnotationFieldKey, AnnotationFieldValue,
-    AnnotationKind, AnnotationStmt, BracedAnnotation, CliAnnotation, ImperiumAnnotation,
-    NucleumAnnotation, OperandusAnnotation, OptioAnnotation, RadixTypusDomainAnnotation, TypeExpr,
+    AnnotationKind, AnnotationStmt, BracedAnnotation, CliAnnotation, CommandAnnotation,
+    KernelAnnotation, OperandAnnotation, OptionAnnotation, RadixTypeDomainAnnotation, TypeExpr,
     braced_cli_nomen, braced_imperium_nomen, braced_nondum_view, braced_operandus_view,
     braced_optio_view, braced_radix_lane_view, braced_radix_typus_view, braced_verte_view,
     nondum_from_stmt, radix_lane_from_stmt, verte_from_stmt,
@@ -214,24 +214,24 @@ impl Lowerer<'_> {
             AnnotationKind::Statement(stmt) => {
                 self.lower_statement_annotation(stmt, annotation.span)
             }
-            AnnotationKind::RadixTypusDomain(domain) => {
+            AnnotationKind::RadixTypeDomain(domain) => {
                 self.lower_radix_typus_domain(domain, annotation.span)
             }
             AnnotationKind::RadixLane(lane) => {
                 let radix_sym = self.intern_annotation_family(AnnotationFamily::Radix);
                 self.lower_radix_lane_fields(radix_sym, lane.lane, annotation.span)
             }
-            AnnotationKind::Nucleum(nucleum) => {
+            AnnotationKind::Kernel(nucleum) => {
                 self.lower_nucleum_annotation(nucleum, annotation.span)
             }
             // Standalone `@ conversio` marker; the ordered pair is derived
             // and enrolled from the function signature by `lower_functio`.
-            AnnotationKind::Conversio => {
+            AnnotationKind::Conversion => {
                 self.unit_annotation(AnnotationFamily::Conversion, annotation.span)
             }
             // `@ ad '<route>'` carries one route string; `HirAnnotation::ad_route`
             // reads it. Validation and route collection belong to `passes::ad_routes`.
-            AnnotationKind::Ad(ad) => {
+            AnnotationKind::Route(ad) => {
                 let mut lowered = HirAnnotation::with_fields(
                     self.intern_annotation_family(AnnotationFamily::Route),
                     vec![HirAnnotationField {
@@ -245,35 +245,35 @@ impl Lowerer<'_> {
                 lowered
             }
             AnnotationKind::Cli(cli) => self.lower_cli_annotation(cli, annotation.span),
-            AnnotationKind::Imperium(imperium) => {
+            AnnotationKind::Command(imperium) => {
                 self.lower_imperium_annotation(imperium, annotation.span)
             }
-            AnnotationKind::Optio(optio) => self.lower_optio_annotation(optio, annotation.span),
-            AnnotationKind::Operandus(operandus) => {
+            AnnotationKind::Option(optio) => self.lower_optio_annotation(optio, annotation.span),
+            AnnotationKind::Operand(operandus) => {
                 self.lower_operandus_annotation(operandus, annotation.span)
             }
-            AnnotationKind::Futura => {
+            AnnotationKind::Future => {
                 self.unit_annotation(AnnotationFamily::Future, annotation.span)
             }
             AnnotationKind::Cursor => {
                 self.unit_annotation(AnnotationFamily::Stream, annotation.span)
             }
             AnnotationKind::Tag => self.unit_annotation(AnnotationFamily::Tag, annotation.span),
-            AnnotationKind::Solum => self.unit_annotation(AnnotationFamily::Only, annotation.span),
-            AnnotationKind::Omitte => self.unit_annotation(AnnotationFamily::Skip, annotation.span),
-            AnnotationKind::Metior => {
+            AnnotationKind::Only => self.unit_annotation(AnnotationFamily::Only, annotation.span),
+            AnnotationKind::Skip => self.unit_annotation(AnnotationFamily::Skip, annotation.span),
+            AnnotationKind::Measure => {
                 self.unit_annotation(AnnotationFamily::Measure, annotation.span)
             }
-            AnnotationKind::Publica => {
+            AnnotationKind::Public => {
                 self.unit_annotation(AnnotationFamily::Public, annotation.span)
             }
-            AnnotationKind::Protecta => {
+            AnnotationKind::Protected => {
                 self.unit_annotation(AnnotationFamily::Protected, annotation.span)
             }
-            AnnotationKind::Privata => {
+            AnnotationKind::Private => {
                 self.unit_annotation(AnnotationFamily::Private, annotation.span)
             }
-            AnnotationKind::Interna => {
+            AnnotationKind::Internal => {
                 self.unit_annotation(AnnotationFamily::Internal, annotation.span)
             }
             AnnotationKind::Braced(braced) => self.lower_braced_annotation(braced, annotation.span),
@@ -463,7 +463,7 @@ impl Lowerer<'_> {
     fn lower_braced_optio(
         &mut self,
         family: Symbol,
-        view: &radix_syntax::BracedOptioView<'_>,
+        view: &radix_syntax::BracedOptionView<'_>,
         span: Span,
     ) -> HirAnnotation {
         let mut fields = vec![HirAnnotationField {
@@ -524,7 +524,7 @@ impl Lowerer<'_> {
     fn lower_braced_operandus(
         &mut self,
         family: Symbol,
-        view: &radix_syntax::BracedOperandusView<'_>,
+        view: &radix_syntax::BracedOperandView<'_>,
         span: Span,
     ) -> HirAnnotation {
         let mut fields = Vec::new();
@@ -708,7 +708,7 @@ impl Lowerer<'_> {
     fn lower_braced_radix_typus(
         &mut self,
         family: Symbol,
-        view: radix_syntax::RadixTypusView<'_>,
+        view: radix_syntax::RadixTypeView<'_>,
         span: Span,
     ) -> HirAnnotation {
         let mut fields = vec![HirAnnotationField {
@@ -760,7 +760,7 @@ impl Lowerer<'_> {
     /// Carry nucleus role and non-default safety tier without deciding device-role legality.
     fn lower_nucleum_annotation(
         &mut self,
-        nucleum: &NucleumAnnotation,
+        nucleum: &KernelAnnotation,
         span: Span,
     ) -> HirAnnotation {
         let family = self.intern_annotation_family(AnnotationFamily::Kernel);
@@ -801,7 +801,7 @@ impl Lowerer<'_> {
     /// Normalize command-name sugar into a string `nomen` field; command validation is separate.
     fn lower_imperium_annotation(
         &mut self,
-        imperium: &ImperiumAnnotation,
+        imperium: &CommandAnnotation,
         span: Span,
     ) -> HirAnnotation {
         HirAnnotation {
@@ -820,7 +820,7 @@ impl Lowerer<'_> {
 
     /// Normalize option sugar, preserving optional properties only when supplied.
     /// Types use authored capture and defaults remain HIR expressions, matching the braced path.
-    fn lower_optio_annotation(&mut self, optio: &OptioAnnotation, span: Span) -> HirAnnotation {
+    fn lower_optio_annotation(&mut self, optio: &OptionAnnotation, span: Span) -> HirAnnotation {
         let mut fields = vec![HirAnnotationField {
             name: self.intern_annotation_field(AnnotationFieldKey::Binding),
             value: HirAnnotationValue::Symbol(optio.binding.name),
@@ -881,7 +881,7 @@ impl Lowerer<'_> {
     /// The canonical fields match the braced path, including presence-only rest/global flags.
     fn lower_operandus_annotation(
         &mut self,
-        operandus: &OperandusAnnotation,
+        operandus: &OperandAnnotation,
         span: Span,
     ) -> HirAnnotation {
         let mut fields = Vec::new();
@@ -935,7 +935,7 @@ impl Lowerer<'_> {
     /// Preserve input order here; constraint application handles admission and deduplication.
     fn lower_radix_typus_domain(
         &mut self,
-        domain: &RadixTypusDomainAnnotation,
+        domain: &RadixTypeDomainAnnotation,
         span: Span,
     ) -> HirAnnotation {
         let mut fields = vec![HirAnnotationField {
