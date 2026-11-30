@@ -111,10 +111,28 @@ kind = "bin"
         stats,
         stats_reporter: None,
     };
-    // Both a kernel-free package and a kernel package must preserve preparation errors.
-    for source in [
-        "main { print missing }\n",
-        "@ kernel\n@ public\nfn broken() → i32 { return missing }\nmain { print 0 }\n",
+    // A kernel-free package, a kernel package, and a MIR validation failure must all preserve
+    // their own preparation diagnostics on the stats route.
+    for (source, code, issue) in [
+        ("main { print missing }\n", "SEM008", "undefined_name"),
+        (
+            "@ kernel\n@ public\nfn broken() → i32 { return missing }\nmain { print 0 }\n",
+            "SEM008",
+            "undefined_name",
+        ),
+        (
+            r#"kernel pick(tensor<tuple<f32, i32>, [4]> t, i32 x) → f32 {
+    return t[x][0]
+}
+@ public
+kernel k(tensor<tuple<f32, i32>, [4]> t) → f32 {
+    return pick(t, 1)
+}
+main { print 0 }
+"#,
+            "PKG001",
+            "invalid_mir_tensor_runtime_aggregate_has_no_device_view_projection_contract",
+        ),
     ] {
         std::fs::write(&entry, source).expect("source");
         let result = try_kernel_route(
@@ -133,7 +151,7 @@ kind = "bin"
         assert!(
             diagnostics
                 .iter()
-                .any(|d| d.code == Some("SEM008") && d.issue() == Some("undefined_name")),
+                .any(|d| d.code == Some(code) && d.issue() == Some(issue)),
             "{diagnostics:?}"
         );
         assert!(

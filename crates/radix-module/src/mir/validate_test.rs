@@ -437,6 +437,35 @@ fn rejects_tensor_runtime_aggregate_index_projection() {
 }
 
 #[test]
+fn lowered_kernel_tuple_tensor_index_reports_the_runtime_aggregate_contract() {
+    // The device form projects through a MIR `Index`; a tuple element resolves to the
+    // runtime-carried tensor aggregate, which has no device-view projection contract.
+    let unit = analyze(
+        r#"
+kernel pick(tensor<tuple<f32, i32>, [4]> t, i32 x) → f32 {
+    return t[x][0]
+}
+@ public
+kernel k(tensor<tuple<f32, i32>, [4]> t) → f32 {
+    return pick(t, 1)
+}
+main { print 0 }
+"#,
+    );
+    let errors = lower_analyzed_unit(
+        unit.application_view(),
+        MirLoweringOptions { kernel_lowering: KernelLowering::Device, ..Default::default() },
+    )
+    .expect_err("the tuple-element tensor index has no device-view projection contract");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue == "invalid_mir_tensor_runtime_aggregate_has_no_device_view_projection_contract"),
+        "expected the tensor runtime projection refusal, got {errors:#?}"
+    );
+}
+
+#[test]
 fn rejects_duplicate_local_declarations_with_same_type() {
     let types = TypeTable::new();
     let number = ty(&types, Primitive::Numerus);
