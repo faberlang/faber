@@ -2415,15 +2415,18 @@ impl MirKernelSignature {
         // EDGE: the payload of an optional result comes from the result layout, the one place
         // that decides which scalars a kernel result may carry, rather than from a local
         // nullable unwrap. A payload the kernel ABI does not admit is refused there by name.
-        let result_value_ty = if thread.group.is_none() {
+        let result_layout = if thread.group.is_none() {
             crate::abi::MirKernelResultLayout::for_grid_reduce(function, validation)?
-                .map_or(function.return_ty, |layout| layout.value_ty)
         } else {
-            function.return_ty
+            None
         };
+        let result_value_ty = result_layout.map_or(function.return_ty, |layout| layout.value_ty);
         let return_element_ty =
             buffer_element_type(result_value_ty, validation, allow_host_owned_tensor_entry)?;
-        let return_element_count = buffer_element_count(result_value_ty, validation)?;
+        let return_element_count = match result_layout.map(|layout| layout.shape) {
+            Some(crate::abi::MirKernelResultShape::Tuple { arity }) => u64::from(arity),
+            _ => buffer_element_count(result_value_ty, validation)?,
+        };
         let mut inputs = Vec::with_capacity(params.len());
         for (binding, param) in params.iter().enumerate() {
             let element_ty =
@@ -2489,7 +2492,7 @@ impl MirKernelSignature {
                 z: 1,
             },
             dispatch_size: MirKernelDispatchSize {
-                x: return_element_count,
+                x: result_layout.map_or(return_element_count, |_| 1),
                 y: 1,
                 z: 1,
             },
