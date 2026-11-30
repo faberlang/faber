@@ -813,25 +813,29 @@ fn kernel_diagnostics_carry_the_offending_span() {
     );
 }
 
-// N7e D6: `trapping<float>` is a language rule through the host-type family
-// mechanism; `saturating<float>` is a temporary named refusal.
+// N7e D6, retired for trapping floats: a `trapping<float>` cell is legal in
+// a kernel at every width — its device store faults on a non-finite value, so
+// the device delivers the policy (KIR's own format gates still decide what a
+// target can hold). `saturating<float>` keeps its temporary named refusal.
 
 #[test]
-fn policy_float_trapping_cell_is_a_host_only_family_in_a_kernel() {
+fn policy_float_trapping_cell_is_legal_in_a_kernel_at_every_width() {
     for width in ["f16", "bf16", "f32", "f64"] {
-        expect_kernel_error(
-            &format!(
-                r"
+        let source = format!(
+            r"
 @ nucleum
 @ publica
 functio k(exactus<{width}> x) → vacuum {{
     tacet
 }}
 "
-            ),
-            HOST_TYPE,
-            &[("family", "trapping<float>"), ("site", "parameter")],
         );
+        assert!(
+            kernel_errors(&source).is_empty(),
+            "{width}: {:?}",
+            kernel_errors(&source)
+        );
+        assert_accepts_la(&source);
     }
 }
 

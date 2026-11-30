@@ -292,10 +292,10 @@ impl KernelWalk<'_, '_> {
     }
 
     /// Report the issue that matches a host-only family: atomics are workgroup
-    /// state, the three not-built families keep their own named issues, and
-    /// every other family (including `inf` and `trapping<float>`) is the
-    /// generic host-type refusal. `site` names where the type appeared
-    /// (parameter, return, local, expression).
+    /// state, the not-built families keep their own named issues, and every
+    /// other family (including `inf`) is the generic host-type refusal.
+    /// `site` names where the type appeared (parameter, return, local,
+    /// expression).
     fn check_type(&mut self, ty: TypeId, span: Span, site: &str) {
         let Some(family) = host_only_family(ty, self.env.types, self.env.facts) else {
             return;

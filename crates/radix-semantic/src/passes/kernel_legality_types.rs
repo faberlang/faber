@@ -33,11 +33,6 @@ pub(super) const FAMILY_INF: &str = "inf";
 /// explicit integer width (`i32`, `i64`, etc.).
 pub(super) const FAMILY_INT: &str = "int";
 
-/// Family label of a `trapping<float>` cell: host-only by language rule — a
-/// device has no trap to deliver — and reported under the generic host-type
-/// issue, unlike the not-built families below.
-pub(super) const FAMILY_TRAPPING_FLOAT: &str = "trapping<float>";
-
 /// Family label of a `saturating<float>` cell: admitted by the language, but
 /// its device lowering is not built; a named refusal until it is.
 pub(super) const FAMILY_SATURATING_FLOAT: &str = "saturating<float>";
@@ -126,10 +121,12 @@ impl Walk<'_> {
             | Type::Option(element)
             | Type::Ref(_, element)
             | Type::Alias(_, element) => self.family(*element),
-            // `trapping<float>` is a language rule (a device has no trap to
-            // deliver); `saturating<float>` is refused only until its device
-            // lowering exists.
-            Type::PolicyFloat(FloatPolicy::Trapping, _) => Some(FAMILY_TRAPPING_FLOAT),
+            // A trapping float cell is admitted: its device store faults on a
+            // non-finite value, so the device itself delivers the policy (the
+            // lane store checks; which formats KIR can hold is its own gate).
+            Type::PolicyFloat(FloatPolicy::Trapping, _) => None,
+            // A `saturating<float>` is refused only until its device lowering
+            // exists.
             Type::PolicyFloat(FloatPolicy::Saturating, _) => Some(FAMILY_SATURATING_FLOAT),
             Type::RangedFloat { .. } => Some(FAMILY_RANGED_FLOAT),
             Type::Struct(def) => self.nominal(*def, false),
