@@ -590,6 +590,11 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
     ) -> Result<bool, RunnerError> {
         match receiver {
             Value::Array(cell) => Ok(cell.borrow().iter().any(|item| values_equal(item, &needle))),
+            Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
+                span,
+                "packed complex list contains is not implemented",
+                "runner_complex_list_contains_unsupported",
+            )),
             Value::Set(cell) => Ok(cell.borrow().contains(&needle.to_key(span)?)),
             Value::Map(cell) => Ok(cell.borrow().contains_key(&needle.to_key(span)?)),
             Value::Ledger(cell) => Ok(cell.borrow().contains_key(&needle.to_key(span)?)),

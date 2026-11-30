@@ -387,6 +387,13 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                                 .iter()
                                 .map(|item| item.clone().copied_register_class()),
                         ),
+                        Value::ComplexList(_) => {
+                            return Err(RunnerError::internal_with_issue(
+                                span,
+                                "packed complex list spread is not implemented",
+                                "runner_complex_list_spread_unsupported",
+                            ));
+                        }
                         _ => {
                             return Err(RunnerError::internal(span, "spread operand is not array"));
                         }

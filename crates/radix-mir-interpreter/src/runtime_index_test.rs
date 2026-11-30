@@ -384,3 +384,28 @@ fn complex_list_lift_refuses_even_with_empty_boxed_operand() {
     assert_eq!(error.code, "runner_internal");
     assert_eq!(error.issue, "runner_complex_list_elementwise_unsupported");
 }
+
+#[test]
+fn complex_list_contains_refuses_by_name() {
+    let cell = crate::dense::ComplexListCell::from_values(
+        radix_types::FloatFormat::F32,
+        vec![Value::Complex(1.0, 2.0)],
+    )
+    .unwrap();
+    let error = crate::Runner::<crate::host::BufferHost>::collection_contains(
+        Value::ComplexList(Rc::new(RefCell::new(cell))),
+        Value::Complex(1.0, 2.0),
+        Span::default(),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "runner_internal");
+    assert_eq!(error.issue, "runner_complex_list_contains_unsupported");
+    assert!(
+        crate::Runner::<crate::host::BufferHost>::collection_contains(
+            Value::Array(Rc::new(RefCell::new(vec![Value::Complex(1.0, 2.0)]))),
+            Value::Complex(1.0, 2.0),
+            Span::default(),
+        )
+        .unwrap()
+    );
+}

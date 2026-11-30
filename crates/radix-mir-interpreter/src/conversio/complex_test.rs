@@ -274,8 +274,44 @@ fn complex_list_construct_packs_supported_and_preserves_non_aligned() {
                 cell.borrow().bytes().unwrap(),
                 &[0, 0, 0x80, 0x3f, 0, 0, 0, 0xc0]
             );
+            runner
+                .frames
+                .last_mut()
+                .unwrap()
+                .values
+                .insert(MirValueId(1), Value::ComplexList(cell));
+            let spread = MirAggregate {
+                kind: MirAggregateKind::Array,
+                ty: MirType::semantic(ty),
+                fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Spread(
+                    MirOperand::Value(MirValueId(1)),
+                )]),
+            };
+            let error = runner.eval_construct(&spread, Span::default()).unwrap_err();
+            assert_eq!(error.issue, "runner_complex_list_spread_unsupported");
         } else {
             assert!(matches!(value, Value::Array(_)));
+            runner
+                .frames
+                .last_mut()
+                .unwrap()
+                .values
+                .insert(MirValueId(1), value);
+            let spread = MirAggregate {
+                kind: MirAggregateKind::Array,
+                ty: MirType::semantic(ty),
+                fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Spread(
+                    MirOperand::Value(MirValueId(1)),
+                )]),
+            };
+            let Value::Array(cell) = runner.eval_construct(&spread, Span::default()).unwrap()
+            else {
+                panic!("expected boxed list");
+            };
+            assert!(matches!(
+                cell.borrow().as_slice(),
+                [Value::Complex(1.0, -2.0)]
+            ));
         }
     }
 }
