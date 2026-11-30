@@ -516,13 +516,36 @@ fn integer_lists_widen_by_copy_only_when_every_value_fits() {
     assert_eq!(plan(&f, list_unsigned_word, list_int), copy);
     assert_eq!(plan(&f, list_signed_word, list_int), copy);
     assert_eq!(plan(&f, list_unsigned_byte, list_signed_word), copy);
-    // Narrowing, a sign change, a policy word, and the unrepresentable `u64` stay element
-    // conversions with their own range checks.
-    assert_eq!(plan(&f, list_int, list_unsigned_byte), None);
-    assert_eq!(plan(&f, list_signed_byte, list_unsigned_word), None);
+    // Narrowing and sign changes use checked element conversions; policy words and u64 targets remain declined.
+    assert_eq!(
+        plan(&f, list_int, list_unsigned_byte),
+        Some(Seq::Elements {
+            width: 8,
+            signed: false,
+            float: false,
+            capacity: None
+        })
+    );
+    assert_eq!(
+        plan(&f, list_signed_byte, list_unsigned_word),
+        Some(Seq::Elements {
+            width: 32,
+            signed: false,
+            float: false,
+            capacity: None
+        })
+    );
     assert_eq!(plan(&f, list_unsigned_byte, list_wrapping_byte), None);
     assert_eq!(plan(&f, list_unsigned_word, list_unsigned_64), None);
-    assert_eq!(plan(&f, list_unsigned_64, list_int), None);
+    assert_eq!(
+        plan(&f, list_unsigned_64, list_int),
+        Some(Seq::Elements {
+            width: 64,
+            signed: true,
+            float: false,
+            capacity: None
+        })
+    );
 }
 
 #[test]
@@ -814,11 +837,27 @@ fn same_width_bits_signed_and_float_lists_reinterpret_their_patterns() {
             capacity: None
         })
     );
-    // A signed width change without a matching raw-bits side is not a regroup.
+    // Numeric changes convert values rather than regrouping raw bits.
     let signed_halves = f.types.array(i16_);
-    assert_eq!(plan(&f, signed_halves, signed_bytes), None);
+    assert_eq!(
+        plan(&f, signed_halves, signed_bytes),
+        Some(Seq::Elements {
+            width: 8,
+            signed: true,
+            float: false,
+            capacity: None
+        })
+    );
     let unsigned_bytes_element = f.types.array(u8_);
-    assert_eq!(plan(&f, unsigned_bytes_element, signed_bytes), None);
+    assert_eq!(
+        plan(&f, unsigned_bytes_element, signed_bytes),
+        Some(Seq::Elements {
+            width: 8,
+            signed: true,
+            float: false,
+            capacity: None
+        })
+    );
     // Equal-width reinterpretation checks the target capacity.
     let capacity = f.types.intern_index(radix_types::IndexExpr::Literal(4));
     let bounded_signed = f.types.bounded_array(i8_, capacity);
@@ -2855,4 +2894,43 @@ fn complex_tensor_bytes_are_refused_by_planners() {
     ));
     assert!(super::bytes_tensor_conversion(&table, bytes, tensor).is_none());
     assert!(super::tensor_bytes_conversion(&table, tensor, bytes).is_none());
+}
+
+#[test]
+fn numeric_list_elements_check_bounds_and_reject_unsupported_sources() {
+    let mut f = Fixture::new();
+    let int = f.primitive(Primitive::Numerus);
+    let i8_ = f.sized(Primitive::Numerus, NumericWidth::I8);
+    let f32_ = f.sized(Primitive::Fractus, NumericWidth::F32);
+    let inf = f.sized(Primitive::Numerus, NumericWidth::Inf);
+    let list_int = f.types.array(int);
+    let list_inf = f.types.array(inf);
+    let list_float = f.types.array(f32_);
+    let capacity = f.types.intern_index(radix_types::IndexExpr::Literal(2));
+    let bounded = f.types.bounded_array(i8_, capacity);
+    let bounded_int = f.types.bounded_array(int, capacity);
+    let list_i8 = f.types.array(i8_);
+    let unknown = f.types.intern_index(radix_types::IndexExpr::Unspecified);
+    let unknown_bound = f.types.bounded_array(i8_, unknown);
+    assert_eq!(sequence_conversion(&f.types, list_int, unknown_bound), None);
+    assert_eq!(
+        sequence_conversion(&f.types, list_int, bounded),
+        Some(Seq::Elements {
+            width: 8,
+            signed: true,
+            float: false,
+            capacity: Some(2)
+        })
+    );
+    assert_eq!(
+        sequence_conversion(&f.types, list_inf, list_float),
+        Some(Seq::Elements {
+            width: 32,
+            signed: false,
+            float: true,
+            capacity: None
+        })
+    );
+    // The runner shallow-copies bounded sources rather than converting their elements.
+    assert_eq!(sequence_conversion(&f.types, bounded_int, list_i8), None);
 }

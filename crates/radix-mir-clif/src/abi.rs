@@ -1554,6 +1554,18 @@ pub const LIST_REWIDTH: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, I32, I32, I32],
     ret: Some(Ptr),
 };
+/// Checked per-element numeric list conversions; null indicates a failed conversion.
+pub const LIST_CONVERT_INTEGER: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_convert_integer",
+    params: &[Ptr, I32, I32],
+    ret: Some(Ptr),
+};
+/// Convert numeric list elements to floating-point carriers.
+pub const LIST_CONVERT_FLOAT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_convert_float",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
 /// A scalar read from a list of bytes in the byte order of a flag: (list,
 /// byte count, flags) -> 64 bits. Flag 1 is big-endian, 2 sign-extends, 4
 /// reads an IEEE float and returns it widened to f64 bits. Use byte counts 1,
@@ -3881,6 +3893,8 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_RANGE,
     TEXT_RANGE,
     LIST_REWIDTH,
+    LIST_CONVERT_INTEGER,
+    LIST_CONVERT_FLOAT,
     TEXT_ENCODE,
     TEXT_PACK,
     LIST_DECODE,

@@ -1,0 +1,40 @@
++++ toml
+term = "↦"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal"]
+category = "conversion"
+canonical = false
+summary = "Checked numeric list element conversions and bounded recovery."
+syntax = "list<int> ↦ list<i8>"
+related = ["↦", "lista", "bounded"]
+locale = "en"
+
++++ faber
+main {
+    let list<int> values ← [1, 127, 128]
+    let list<i8> narrow ← values ↦ list<i8> ⊥ [0]
+    print narrow
+    let list<int> long ← [1, 2, 3]
+    let list<i8, size 2> small ← long ↦ list<i8, size 2> ⊥ [0, 0]
+    print small
+    let list<int> fits ← [1, 2]
+    let list<i8, size 2> bounded ← fits ↦ list<i8, size 2>
+    print bounded
+    let list<f64> floats ← fits ↦ list<f64>
+    print floats
+    let list<f32> singles ← floats ↦ list<f32>
+    print singles
+    let list<i8> from_float ← floats ↦ list<i8>
+    print from_float
+    let list<int> literal ← [13, 17, 11, 12, 16, 14, 10, 15] ↦ list<int>
+    print literal
+}
+
++++ text stdout
+[0]
+[0, 0]
+[1, 2]
+[1.0, 2.0]
+[1.0, 2.0]
+[1, 2]
+[13, 17, 11, 12, 16, 14, 10, 15]

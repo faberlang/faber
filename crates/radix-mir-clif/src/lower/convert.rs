@@ -446,6 +446,13 @@ pub(crate) enum Seq {
     /// element kind (0 raw bits, 1 unsigned, 2 signed, 3 IEEE float). `from` and `to` are widths in bits.
     /// Equal widths reinterpret the same pattern, so they need no byte order.
     Rewidth { from: u32, to: u32, kind: i64 },
+    /// Checked numeric element conversion into a fixed-width integer or float.
+    Elements {
+        width: u32,
+        signed: bool,
+        float: bool,
+        capacity: Option<u64>,
+    },
     /// Same-width reinterpretation with an element-count bound.
     BoundedReinterpret {
         width: u32,
@@ -1219,6 +1226,44 @@ pub(crate) fn sequence_conversion(
                 (plan, _) => Some(plan),
             }
         }
+        (Type::Array(from), Type::Array(to) | Type::BoundedArray { element: to, .. })
+            if sequence_copy(table, source, target_type).is_none() && rep_ok(*to) =>
+        {
+            let source_numeric = match num_of(table, *from)? {
+                Num::Int(kind) => kind.policy == IntPolicy::Trap && !kind.ranged,
+                Num::Float(NumericWidth::F32 | NumericWidth::F64) => true,
+                Num::Inf => matches!(
+                    resolve(table, *from),
+                    Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf)
+                ),
+                _ => false,
+            };
+            if !source_numeric {
+                return None;
+            }
+            let (width, signed, float) = match num_of(table, *to)? {
+                Num::Int(kind)
+                    if kind.policy == IntPolicy::Trap
+                        && !kind.ranged
+                        && kind.width != NumericWidth::U64 =>
+                {
+                    (int_bits(kind.width), signed_width(kind.width), false)
+                }
+                Num::Float(NumericWidth::F32) => (32, false, true),
+                Num::Float(NumericWidth::F64) => (64, false, true),
+                _ => return None,
+            };
+            let capacity = match target_type {
+                Type::BoundedArray { capacity, .. } => Some(literal(capacity)?),
+                _ => None,
+            };
+            Some(Seq::Elements {
+                width,
+                signed,
+                float,
+                capacity,
+            })
+        }
         (
             _,
             Type::Array(_)
@@ -1740,6 +1785,34 @@ impl FunctionLower<'_, '_> {
                     Some((failed, Failure::conversion("Failed", "bits list", "textus"))),
                     Rep::Text,
                 )
+            }
+            Seq::Elements {
+                width,
+                signed,
+                float,
+                capacity,
+            } => {
+                let width = self.builder.ins().iconst(types::I32, i64::from(width));
+                let result = if float {
+                    self.call_runtime(&abi::LIST_CONVERT_FLOAT, &[value, width])?
+                } else {
+                    let signed = self.builder.ins().iconst(types::I32, i64::from(signed));
+                    self.call_runtime(&abi::LIST_CONVERT_INTEGER, &[value, width, signed])?
+                }
+                .ok_or_else(|| Decline::new("numeric list result"))?;
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let mut failed = self.builder.ins().icmp(IntCC::Equal, result, zero);
+                if let Some((over, _)) =
+                    self.over_capacity(value, capacity, trap_text::LIST_TO_BOUNDED_FAILED)?
+                {
+                    failed = self.builder.ins().bor(failed, over);
+                }
+                let failure = if capacity.is_some() {
+                    Failure::Static(trap_text::LIST_TO_BOUNDED_FAILED)
+                } else {
+                    Failure::conversion("Failed", "valor", "lista")
+                };
+                (result, Some((failed, failure)), Rep::List)
             }
             Seq::Rewidth { from, to, kind } => {
                 self.sequence_rewidth(conversion, value, from, to, kind)?

@@ -699,8 +699,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_rewidth(
 }
 
 /// Convert numeric list cells to a checked signed or unsigned integer width.
-/// Floats are truncated; returns null if any cell is nonnumeric or does not fit. This helper is
-/// not yet exposed to generated code.
+/// Floats are truncated; returns null if any cell is nonnumeric or does not fit.
 ///
 /// # Safety
 /// `list` is a live runtime list, and any inf cells contain live inf handles.
@@ -753,8 +752,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_convert_integer(
     list_new_from(arena, &out)
 }
 
-/// Convert numeric list cells to binary32 or binary64 float carriers. This helper is
-/// not yet exposed to generated code. Returns null for unsupported cells or widths.
+/// Convert numeric list cells to binary32 or binary64 float carriers. Returns null for unsupported cells or widths.
 ///
 /// # Safety
 /// `list` is a live runtime list, and any inf cells contain live inf handles.
