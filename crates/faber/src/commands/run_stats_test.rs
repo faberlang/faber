@@ -996,6 +996,66 @@ main { print 0 }
     );
 }
 
+/// A CPU run refuses a kernel KIR does not lower at admission, before any launch, so it writes
+/// no stats artifact. The classed `device.kir` rows are pinned by the receipt-to-artifact tests
+/// (`session_dispatch_test`, and the `device_stats_artifact` tests here), which build the receipt
+/// the artifact schema reads.
+#[cfg(feature = "device-runtime")]
+#[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
+fn cpu_kir_only_refusal_writes_no_stats_artifact() {
+    let source = r#"@ public
+kernel project<size N, size K>(tf32[N, K] w, tf32[K] x, mut tf32[N] y) → void {
+    y ⇇ w ⋅ x
+}
+
+main {
+    mut tf32[9, 7] w ← empty
+    let tf32[7] x ← empty
+    mut tf32[9] y ← empty
+    project(w, x, mut y)
+    print 0
+}
+"#;
+    let (_dir, package) = write_package("stats-cpu-kir-refusal", source);
+    let output_dir = tempfile::tempdir().expect("create stats output directory");
+    let stats_file = output_dir.path().join("stats.json");
+    let output = run_faber_with_flags(
+        &package,
+        &[
+            "--device",
+            "cpu",
+            "--stats-file",
+            stats_file.to_str().expect("UTF-8 stats path"),
+        ],
+    );
+    assert!(
+        !output.status.success(),
+        "a kernel KIR does not lower refuses the run: {:?}",
+        output.status
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(69),
+        "the unavailable exits as sysexits EX_UNAVAILABLE: {:?}",
+        output.status
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("E_DEVICE_UNSUPPORTED"),
+        "the admission refusal names its code: {stderr}"
+    );
+    assert!(
+        stderr.contains("launches only through KIR"),
+        "the refusal names the kir-only route: {stderr}"
+    );
+    assert!(
+        !stats_file.exists(),
+        "a failure before launch emits no stats artifact: {}",
+        stats_file.display()
+    );
+}
+
 /// CPU phase values retain measured zero separately from an absent sample.
 #[cfg(feature = "device-runtime")]
 #[test]
