@@ -1123,6 +1123,20 @@ fn bounded_value_reference_exemplars_have_expected_semantics() {
         ),
         (
             include_str!(
+                "../../../../corpus/reference/reject/bounded-value-parameter-return/parameter-return-en.fab"
+            ),
+            false,
+            Some("bounded_buffer_named_place"),
+        ),
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/bounded-value-parameter-return/parameter-return-la.fab"
+            ),
+            true,
+            Some("bounded_buffer_named_place"),
+        ),
+        (
+            include_str!(
                 "../../../../corpus/reference/reject/bounded-buffer-closure-capture/bounded-buffer-closure-capture.fab"
             ),
             false,

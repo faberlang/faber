@@ -1,0 +1,25 @@
++++ toml
+term = "bounded-value-parameter-return"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "redde_stmt", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "expression", "array_literal", "nota_stmt"]
+category = "binding"
+canonical = false
+summary = "Returning a borrowed bounded parameter requires an explicit acquisition."
+syntax = "functio take(lista<numerus, magnitudo 4> a) → lista<numerus, magnitudo 4> { redde a } — rejected"
+related = ["copy", "own", "ref"]
+locale = "la"
+diagnostic = "SEM067:bounded_buffer_named_place"
+diagnostics = ["SEM067:bounded_buffer_named_place"]
+
+[case.expect]
+check_only = true
+
++++ faber
+functio take(lista<numerus, magnitudo 4> a) → lista<numerus, magnitudo 4> {
+    redde a
+}
+
+incipit {
+    sit lista<numerus, magnitudo 4> a ← [1]
+    nota take(a)[0]
+}

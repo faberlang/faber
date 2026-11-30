@@ -1435,7 +1435,9 @@ fixed and ranged `lista<T, 尺寸 N>` / `lista<T, 尺寸 lo ‥ hi>`,
 `textus<尺寸 N>`, `ascii<尺寸 N>`, and bounded queues and stacks.
 
 An acquisition of a bounded buffer from a named place into a binding, field store, construction
-field or container-read binding, or a field return, requires an explicit choice:
+field or container-read binding, or a field return, requires an explicit choice.
+Returning a borrowed parameter itself likewise requires an explicit acquisition;
+owned or copied parameters can be returned as local values. The choices are:
 An explicit copy (la `exemplum`, en `copy`) makes an independent deep copy;
 an explicit move (la `penes`, en `own`) makes the source dead; or
 `從` binds a read-only borrowed view. There is no writable alias in
