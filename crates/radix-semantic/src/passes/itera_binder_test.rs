@@ -706,6 +706,26 @@ functio leaks() → vacuum {
 }
 
 #[test]
+fn joined_range_sources_do_not_see_sibling_binders() {
+    test_support::assert_rejects_with_issue_la(
+        r"
+functio sibling() → vacuum {
+    itera ante 3 cum ante i sit i cum j { nota i, j }
+}
+",
+        "unknown_identifier",
+    );
+    // A comma starts a nested clause, whose source can use the outer binder.
+    let _ = test_support::analyze_ok_la(
+        r"
+functio nested() → vacuum {
+    itera ante 3, ante i sit i, j { nota i, j }
+}
+",
+    );
+}
+
+#[test]
 fn nested_joined_range_clause_retains_inner_lockstep_scope() {
     let unit = test_support::analyze_ok_la(
         r"
