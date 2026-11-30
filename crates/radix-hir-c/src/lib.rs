@@ -513,7 +513,7 @@ impl Codegen for CCodegen<'_> {
 
 /// Whether the C leaf has a lowering for one form recognized by the shared
 /// shaped-lift policy. Float tensor arithmetic, integer-element lifts under the
-/// store-time range rule, elementwise extrema, fixed-vector operators and whole matrix
+/// store-time range rule, numeric comparisons, elementwise extrema, fixed-vector operators and whole matrix
 /// equality fit the current C carrier operations; every other classified shape remains
 /// a shared-issue refusal at the emitter boundary.
 fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpression) -> bool {
@@ -546,6 +546,17 @@ fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpr
                 | HirBinOp::HadamardDiv
         )
     };
+    let is_comparison = |op: &HirBinOp| {
+        matches!(
+            op,
+            HirBinOp::Lt
+                | HirBinOp::Gt
+                | HirBinOp::LtEq
+                | HirBinOp::GtEq
+                | HirBinOp::ApproxEq
+                | HirBinOp::ApproxNotEq
+        )
+    };
     match &expr.kind {
         HirExpressionKind::Binary(op, lhs, rhs) => {
             let (left, right) = (class(lhs), class(rhs));
@@ -556,14 +567,17 @@ fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpr
                         && matches!(op, HirBinOp::And | HirBinOp::Or))
                         || (a == b
                             && is_float_tensor(a)
-                            && matches!(
-                                op,
-                                HirBinOp::Add
-                                    | HirBinOp::Sub
-                                    | HirBinOp::Hadamard
-                                    | HirBinOp::HadamardDiv
-                            ))
-                        || (is_integer_tensor(a) && is_integer_tensor(b) && is_lift_arithmetic(op))
+                            && (is_comparison(op)
+                                || matches!(
+                                    op,
+                                    HirBinOp::Add
+                                        | HirBinOp::Sub
+                                        | HirBinOp::Hadamard
+                                        | HirBinOp::HadamardDiv
+                                )))
+                        || (is_integer_tensor(a)
+                            && is_integer_tensor(b)
+                            && (is_lift_arithmetic(op) || is_comparison(op)))
                 }
                 (Some(Ty::Tensor(element)), Some(scalar))
                 | (Some(scalar), Some(Ty::Tensor(element))) => {
@@ -576,17 +590,18 @@ fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpr
                                 (crate::ty::TensorElem::Float, Ty::Float)
                                     | (crate::ty::TensorElem::Float32, Ty::Float32)
                             )
-                            && matches!(
-                                op,
-                                HirBinOp::Add
-                                    | HirBinOp::Sub
-                                    | HirBinOp::Mul
-                                    | HirBinOp::Div
-                                    | HirBinOp::TrueDiv
-                            ))
+                            && (is_comparison(op)
+                                || matches!(
+                                    op,
+                                    HirBinOp::Add
+                                        | HirBinOp::Sub
+                                        | HirBinOp::Mul
+                                        | HirBinOp::Div
+                                        | HirBinOp::TrueDiv
+                                )))
                         || (is_integer_tensor(element)
                             && is_integer_scalar(scalar)
-                            && is_lift_arithmetic(op))
+                            && (is_lift_arithmetic(op) || is_comparison(op)))
                 }
                 (
                     Some(Ty::Matrix(a, rows, columns)),

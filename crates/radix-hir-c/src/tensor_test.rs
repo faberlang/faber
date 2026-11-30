@@ -846,36 +846,48 @@ fn chained_extrema_temporaries_are_released() {
 }
 
 #[test]
-fn integer_tensor_comparisons_keep_the_shared_lift_refusal() {
-    let op = rejected_shaped_lift(
-        "tensor_int_compare.corpus.fab",
-        "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit tensor<numerus, [2]> a ← [2, 4] ↦ tensor<numerus, [2]>\n    sit tensor<numerus, [2]> b ← [3, 1] ↦ tensor<numerus, [2]>\n    sit tensor<bivalens, [2]> m ← a ≻ b\n    nota m.flatten()\n}\n",
-        &radix_codegen_shared::not_yet_issue(radix_codegen_shared::tensor_lift_gate::ISSUE),
-    );
-    assert_eq!(op, ">");
+fn integer_tensor_comparisons_produce_boolean_tensor() {
+    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit tensor<numerus, [2]> a ← [2, 4] ↦ tensor<numerus, [2]>\n    sit tensor<numerus, [2]> b ← [3, 1] ↦ tensor<numerus, [2]>\n    sit tensor<bivalens, [2]> m ← a ≻ b\n    nota m.flatten()\n}\n";
+    let code = crate::test_support::program("tensor_int_compare.corpus.fab", source);
+    assert_eq!(run_c_code(&code), "[falsum, verum]\n");
 }
 
 #[test]
-fn integer_tensor_comparison_refusals_cover_operators_and_operand_orders() {
-    for (spelling, label) in [
-        ("≺", "<"),
-        ("≻", ">"),
-        ("≼", "≼"),
-        ("≽", "≽"),
-        ("≅", "≅"),
-        ("≇", "≇"),
+fn integer_tensor_comparisons_cover_operators_and_operand_orders() {
+    for (spelling, expected) in [
+        (
+            "≺",
+            ["[verum, falsum]", "[verum, falsum]", "[falsum, verum]"],
+        ),
+        (
+            "≻",
+            ["[falsum, verum]", "[falsum, verum]", "[verum, falsum]"],
+        ),
+        (
+            "≼",
+            ["[verum, falsum]", "[verum, falsum]", "[falsum, verum]"],
+        ),
+        (
+            "≽",
+            ["[falsum, verum]", "[falsum, verum]", "[verum, falsum]"],
+        ),
+        (
+            "≅",
+            ["[falsum, falsum]", "[falsum, falsum]", "[falsum, falsum]"],
+        ),
+        ("≇", ["[verum, verum]", "[verum, verum]", "[verum, verum]"]),
     ] {
-        for (left, right) in [("a", "b"), ("a", "3"), ("3", "a")] {
+        for ((left, right), expected) in [("a", "b"), ("a", "3"), ("3", "a")]
+            .into_iter()
+            .zip(expected)
+        {
             let source = format!(
                 "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {{\n    sit tensor<numerus, [2]> a ← [2, 4] ↦ tensor<numerus, [2]>\n    sit tensor<numerus, [2]> b ← [3, 1] ↦ tensor<numerus, [2]>\n    sit tensor<bivalens, [2]> m ← {left} {spelling} {right}\n    nota m.flatten()\n}}\n"
             );
+            let code = crate::test_support::program("tensor_int_compare_matrix.fab", &source);
             assert_eq!(
-                rejected_shaped_lift(
-                    "tensor_int_compare_matrix.fab",
-                    &source,
-                    radix_codegen_shared::tensor_lift_gate::ISSUE,
-                ),
-                label,
+                run_c_code(&code),
+                format!("{expected}\n"),
                 "{left} {spelling} {right}"
             );
         }
@@ -1761,4 +1773,36 @@ main {
     value.reshape(dims).materialize()
 }";
     assert!(run_c_failure(body).contains("tensor forma element count mismatch"));
+}
+
+#[test]
+fn integer_tensor_comparisons_lift_scalar_orders_and_mixed_widths() {
+    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit tensor<u8, [2]> a ← [1, 3] ↦ tensor<u8, [2]>\n    sit tensor<i16, [2]> b ← [2, 3] ↦ tensor<i16, [2]>\n    sit tensor<bivalens, [2]> c ← a ≺ b\n    sit tensor<bivalens, [2]> d ← 2 ≻ a\n    sit tensor<bivalens, [2]> e ← a ≅ b\n    sit tensor<bivalens, [2]> f ← a ≇ b\n    nota c.flatten()\n    nota d.flatten()\n    nota e.flatten()\n    nota f.flatten()\n}\n";
+    let code = crate::test_support::program("tensor_int_compare.fab", source);
+    assert_eq!(
+        run_c_code(&code),
+        "[verum, falsum]\n[verum, falsum]\n[falsum, verum]\n[verum, falsum]\n"
+    );
+}
+
+#[test]
+fn float_tensor_comparisons_produce_boolean_tensor() {
+    let source = include_str!(
+        "../../../corpus/behavior/tensor-lift/comparisons-produce-a-boolean-tensor/main.fab"
+    );
+    let code = crate::test_support::program("tensor_float_compare.fab", source);
+    assert_eq!(
+        run_c_code(&code),
+        "[falsum, falsum, verum, verum]\n[verum, verum, falsum, falsum]\n[verum, verum, falsum, falsum]\n[falsum, falsum, verum, verum]\n[verum, verum, verum, verum]\n[falsum, falsum, falsum, falsum]\n[verum, verum, verum, verum]\n[falsum, verum, falsum, falsum]\n"
+    );
+}
+
+#[test]
+fn float_tensor_comparisons_nan_and_scalar_first() {
+    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit f32 zero ← 0.0\n    sit f32 nan ← zero ÷ zero\n    sit tensor<f32, [2]> n ← [nan, 1.0] ↦ tensor<f32, [2]>\n    sit tensor<bivalens, [2]> lt ← n ≺ n\n    sit tensor<bivalens, [2]> eq ← n ≅ n\n    sit tensor<bivalens, [2]> ne ← n ≇ n\n    sit tensor<bivalens, [2]> scalar ← 2.0 ≻ n\n    nota lt.flatten()\n    nota eq.flatten()\n    nota ne.flatten()\n    nota scalar.flatten()\n}\n";
+    let code = crate::test_support::program("tensor_float_nan.fab", source);
+    assert_eq!(
+        run_c_code(&code),
+        "[falsum, falsum]\n[falsum, verum]\n[verum, falsum]\n[falsum, verum]\n"
+    );
 }

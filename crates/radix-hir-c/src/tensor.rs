@@ -1953,6 +1953,23 @@ impl Emitter<'_> {
         {
             return self.tensor_integer_binary(op, left, right, l, r, result_ty);
         }
+        if matches!(
+            op,
+            HirBinOp::Lt
+                | HirBinOp::Gt
+                | HirBinOp::LtEq
+                | HirBinOp::GtEq
+                | HirBinOp::ApproxEq
+                | HirBinOp::ApproxNotEq
+        ) && (matches!(
+            l.value,
+            Value::Tensor(TensorElem::Float | TensorElem::Float32)
+        ) || matches!(
+            r.value,
+            Value::Tensor(TensorElem::Float | TensorElem::Float32)
+        )) {
+            return self.tensor_integer_binary(op, left, right, l, r, result_ty);
+        }
         if (matches!(l.value, Value::Tensor(elem) if integer_tensor_elem(elem))
             || matches!(r.value, Value::Tensor(elem) if integer_tensor_elem(elem)))
             && matches!(
@@ -1965,6 +1982,12 @@ impl Emitter<'_> {
                     | HirBinOp::TrueDiv
                     | HirBinOp::Hadamard
                     | HirBinOp::HadamardDiv
+                    | HirBinOp::Lt
+                    | HirBinOp::Gt
+                    | HirBinOp::LtEq
+                    | HirBinOp::GtEq
+                    | HirBinOp::ApproxEq
+                    | HirBinOp::ApproxNotEq
             )
         {
             return self.tensor_integer_binary(op, left, right, l, r, result_ty);
@@ -2065,7 +2088,13 @@ impl Emitter<'_> {
         result_ty: Option<TypeId>,
     ) -> Result<Operand, CodegenError> {
         let tensor_elem = |value: Value| match value {
-            Value::Tensor(elem) if integer_tensor_elem(elem) || elem == TensorElem::Bool => {
+            Value::Tensor(elem)
+                if integer_tensor_elem(elem)
+                    || matches!(
+                        elem,
+                        TensorElem::Bool | TensorElem::Float | TensorElem::Float32
+                    ) =>
+            {
                 Some(elem)
             }
             _ => None,
@@ -2081,7 +2110,17 @@ impl Emitter<'_> {
         let Ty::Tensor(out_elem) = classify(self.types, result_ty)? else {
             return Err(unsupported("integer tensor lift result is not a tensor"));
         };
+        let comparison = matches!(
+            op,
+            HirBinOp::Lt
+                | HirBinOp::Gt
+                | HirBinOp::LtEq
+                | HirBinOp::GtEq
+                | HirBinOp::ApproxEq
+                | HirBinOp::ApproxNotEq
+        );
         if !integer_tensor_elem(out_elem)
+            && !(out_elem == TensorElem::Bool && comparison)
             && !(out_elem == TensorElem::Bool && matches!(op, HirBinOp::And | HirBinOp::Or))
             && !(op == HirBinOp::TrueDiv
                 && matches!(out_elem, TensorElem::Float | TensorElem::Float32))
@@ -2090,10 +2129,20 @@ impl Emitter<'_> {
         }
         if !matches!(
             l.value,
-            Value::Tensor(_) | Value::Int | Value::Exact | Value::Truth
+            Value::Tensor(_)
+                | Value::Int
+                | Value::Exact
+                | Value::Truth
+                | Value::Float
+                | Value::Float32
         ) || !matches!(
             r.value,
-            Value::Tensor(_) | Value::Int | Value::Exact | Value::Truth
+            Value::Tensor(_)
+                | Value::Int
+                | Value::Exact
+                | Value::Truth
+                | Value::Float
+                | Value::Float32
         ) {
             return Err(not_yet("integer tensor lift with a non-integer scalar"));
         }
@@ -2152,6 +2201,10 @@ impl Emitter<'_> {
                 format!("({}) {glyph} ({})", left_operand.text, right_operand.text),
                 Value::Truth,
             )
+        } else if comparison && matches!(left_value, Value::Float | Value::Float32) {
+            self.float_binary(scalar_op, left_operand, right_operand)?
+        } else if comparison {
+            self.comparison(scalar_op, left_operand, right_operand)?
         } else if scalar_op == HirBinOp::TrueDiv {
             self.float_binary(scalar_op, left_operand, right_operand)?
         } else {
@@ -3017,6 +3070,8 @@ fn integer_tensor_elem(elem: TensorElem) -> bool {
 fn tensor_value_class(elem: TensorElem) -> Value {
     match elem {
         TensorElem::Sized(IntWidth::U64) | TensorElem::Modular(IntWidth::U64) => Value::Exact,
+        TensorElem::Float => Value::Float,
+        TensorElem::Float32 => Value::Float32,
         _ => Value::Int,
     }
 }
@@ -3024,11 +3079,12 @@ fn tensor_value_class(elem: TensorElem) -> Value {
 fn tensor_cell_operand(elem: TensorElem, text: &str) -> String {
     match tensor_value_class(elem) {
         Value::Exact => format!("((faber_i128)({text}))"),
+        Value::Float | Value::Float32 => text.to_owned(),
         _ => format!("((int64_t)({text}))"),
     }
 }
 
-/// Whether an expression yields a tensor nobody else holds: arithmetic and grouped reductions
+/// Whether an expression yields a tensor nobody else holds: arithmetic, comparisons and grouped reductions
 /// allocate their own storage, as does the rank-2 tensor transpose. A path, ordinary call, or
 /// field read may alias a stored tensor, so those are never released by the operation that reads them.
 pub(crate) fn is_fresh_tensor(
@@ -3047,6 +3103,12 @@ pub(crate) fn is_fresh_tensor(
                 | HirBinOp::TrueDiv
                 | HirBinOp::Hadamard
                 | HirBinOp::HadamardDiv
+                | HirBinOp::Lt
+                | HirBinOp::Gt
+                | HirBinOp::LtEq
+                | HirBinOp::GtEq
+                | HirBinOp::ApproxEq
+                | HirBinOp::ApproxNotEq
                 | HirBinOp::Dot,
             ..
         ) | HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, ..)
