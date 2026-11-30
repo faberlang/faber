@@ -96,6 +96,21 @@ fn callable_posture_label(posture: CallablePosture) -> &'static str {
 }
 
 impl Lowerer<'_> {
+    /// Reject mutable-reference parameters on explicitly readonly declarations.
+    fn check_readonly_params(&mut self, readonly: bool, params: &[HirParam]) {
+        if readonly {
+            for param in params {
+                if param.mode == HirParamMode::In {
+                    self.push_error(
+                        crate::SemanticErrorKind::TypeMismatch,
+                        vec![DiagnosticArg::new("issue", "readonly_mut_param_forbidden")],
+                        param.span,
+                    );
+                }
+            }
+        }
+    }
+
     /// Lower a module-scope static size into an ordinary compile-time constant item.
     /// It is not an executable implicit-entry local; its value is pre-scanned for
     /// signature type lowering, including signatures written before the declaration.
@@ -651,6 +666,7 @@ impl Lowerer<'_> {
         let body = body.map(|body| self.prepend_modifier_locals(body, modifier_locals));
         let posture = self.resolve_callable_posture(decl.posture, &annotations, stmt.span);
         let qualifiers = callable_qualifiers_from_modifiers(&decl.modifiers);
+        self.check_readonly_params(qualifiers.is_readonly, &params);
 
         if let Some(marker_span) = stmt
             .annotations
@@ -954,6 +970,7 @@ impl Lowerer<'_> {
 
         let posture = self.resolve_callable_posture(method.posture, &annotations, member.span);
         let qualifiers = callable_qualifiers_from_modifiers(&method.modifiers);
+        self.check_readonly_params(qualifiers.is_readonly, &params);
         let nucleum_entry = Self::nucleum_entry_bit(&annotations, self.interner);
 
         let func = HirFunction {
@@ -1222,23 +1239,27 @@ impl Lowerer<'_> {
         let annotations = self.lower_annotations(&method.annotations);
         let posture = self.resolve_callable_posture(method.posture, &annotations, method.span);
         let qualifiers = callable_qualifiers_from_modifiers(&method.modifiers);
+        let def_id = self.next_def_id();
+        let availability = self.lower_availability_from_annotations(&annotations);
+        let params: Vec<_> = method
+            .params
+            .iter()
+            .enumerate()
+            .map(|(ordinal, param)| {
+                self.lower_param(
+                    param,
+                    false,
+                    Some(HirTypeSlot::Parameter(crate::ordinal_u32(ordinal))),
+                )
+            })
+            .collect();
+        self.check_readonly_params(qualifiers.is_readonly, &params);
         HirInterfaceMethod {
-            def_id: self.next_def_id(),
-            availability: self.lower_availability_from_annotations(&annotations),
+            def_id,
+            availability,
             name: method.name.name,
             // Interface signatures keep the declared name; aliases are binding-only.
-            params: method
-                .params
-                .iter()
-                .enumerate()
-                .map(|(ordinal, param)| {
-                    self.lower_param(
-                        param,
-                        false,
-                        Some(HirTypeSlot::Parameter(crate::ordinal_u32(ordinal))),
-                    )
-                })
-                .collect(),
+            params,
             ret_ty: method.ret.as_ref().map(|ty| self.lower_signature_type(ty)),
             err_ty: method.err.as_ref().map(|ty| self.lower_signature_type(ty)),
             posture,

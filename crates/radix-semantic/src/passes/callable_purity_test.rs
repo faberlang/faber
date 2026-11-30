@@ -819,3 +819,38 @@ fn reduction_outer_locals_corpus_checks() {
         result.diagnostics
     );
 }
+
+#[test]
+fn readonly_rejects_mutable_declaration_parameters() {
+    for source in [
+        "functio inspice(varia numerus x) immutata → numerus { redde x }",
+        "genus Lector { functio lege(varia numerus x) immutata → numerus { redde x } }",
+        "implendum Lectum { functio lege(varia numerus x) immutata → numerus }",
+    ] {
+        assert_issue_la(source, "readonly_mut_param_forbidden");
+    }
+    assert_ok_la("functio inspice(varia numerus x) → numerus { redde x }");
+    assert_ok_la("functio inspice(numerus x) immutata → numerus { redde x }");
+}
+
+#[test]
+fn readonly_rejects_unused_mutable_parameters_in_english() {
+    let mut config = crate::PassConfig::base();
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    let result = crate::test_support::analyze_source_with_config(
+        "fn inspect(mut int x, mut int y) readonly → int { return 1 }",
+        config,
+    );
+    let errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|diag| {
+            diag.kind == crate::SemanticErrorKind::TypeMismatch
+                && has_issue(diag, "readonly_mut_param_forbidden")
+        })
+        .collect();
+    assert_eq!(errors.len(), 2, "diagnostics: {:?}", result.diagnostics);
+}
