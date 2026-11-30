@@ -499,8 +499,8 @@ fn kernel_metadata_records_device_body_identity() {
     // Kernel entries carry the artifact skeleton with an empty effect table.
     let unit = analyze("device.fab", kernel_source());
     let metadata = collect_nucleum_metadata(&unit, "device.fab").expect("collect nucleum metadata");
-    #[cfg(feature = "mir-core")]
-    assert_eq!(NUCLEUM_DEVICE_ABI_VERSION, crate::mir::HOST_CALL_ABI_VERSION);
+    // Device-body and host-call ABIs are independent compatibility contracts.
+    assert_eq!(NUCLEUM_DEVICE_ABI_VERSION, 9);
     for name in ["k", "secret"] {
         let body = kernel_item(&metadata, name)
             .body
@@ -591,13 +591,24 @@ fn signature_only_public_kernel_import_fails_closed() {
     metadata
         .require_importable_device_bodies()
         .expect("a private device record is not an export");
-    assert!(metadata.items[0].device_contract().is_none());
+    let contract = metadata.items[0]
+        .device_contract()
+        .expect("private kernel contract");
+    assert_eq!(contract.visibility, crate::file_interface::InterfaceDeviceVisibility::Private);
+    assert!(matches!(contract.body, crate::file_interface::InterfaceBodyChannel::Missing));
+    assert!(!contract.is_composable());
 
     metadata.items = vec![item("open", NucleumVisibility::Public)];
     let err = metadata
         .require_importable_device_bodies()
         .expect_err("signature-only public entry must fail");
     assert!(matches!(&err, NucleumPackageError::SignatureOnlyImport { name, .. } if name == "open"));
+    let contract = metadata.items[0]
+        .device_contract()
+        .expect("public kernel contract");
+    assert_eq!(contract.visibility, crate::file_interface::InterfaceDeviceVisibility::Public);
+    assert!(matches!(contract.body, crate::file_interface::InterfaceBodyChannel::Missing));
+    assert!(!contract.is_composable());
 
     metadata.items = vec![item("secret", NucleumVisibility::Private)];
     metadata
@@ -830,6 +841,28 @@ fn device_body_import_gate_fails_closed_on_missing_tampered_and_stale_bodies() {
         .expect_err("stale body must fail");
     assert!(matches!(&err, NucleumPackageError::IncompatibleBodyVersion { name, .. } if name == "k"));
     assert_eq!(err.reason(), "stale_body_version");
+
+    // A host-call ABI version is not a substitute for the device-body ABI,
+    // even when the compiler version and body digest match.
+    let mut wrong_abi = metadata.clone();
+    wrong_abi
+        .items
+        .iter_mut()
+        .find(|item| item.name == "k")
+        .unwrap()
+        .body
+        .as_mut()
+        .unwrap()
+        .abi_version = crate::mir::HOST_CALL_ABI_VERSION;
+    assert_ne!(crate::mir::HOST_CALL_ABI_VERSION, NUCLEUM_DEVICE_ABI_VERSION);
+    assert!(matches!(
+        wrong_abi.verify_importable_device_bodies(),
+        Err(NucleumPackageError::IncompatibleBodyVersion { name, .. }) if name == "k"
+    ));
+    assert!(matches!(
+        kernel_item(&wrong_abi, "k").device_contract().unwrap().body,
+        crate::file_interface::InterfaceBodyChannel::Missing
+    ));
 
     // The transport bridge degrades every failure to the fail-closed
     // `Missing` channel — never a signature-only callable.

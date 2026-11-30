@@ -54,8 +54,8 @@ pub const NUCLEUM_COMPILER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Device-body ABI generation used by compatibility checks and cache keys.
 ///
-/// Currently matches `crate::mir::HOST_CALL_ABI_VERSION`. This constant keeps the metadata contract
-/// explicit at the package boundary, independently of the envelope schema version.
+/// This is independent of `crate::mir::HOST_CALL_ABI_VERSION`, which versions host-to-region
+/// calls, and of the package envelope schema version.
 pub const NUCLEUM_DEVICE_ABI_VERSION: u32 = 9;
 
 /// One analyzed module plus caller-owned portable metadata for package assembly.
