@@ -1103,7 +1103,7 @@ productions. It is not a second keyword authority.
 | Error | `抛错` | throw |
 | Error | `可抛` | throws marker |
 | Control | `合格` | device-eligibility modifier after `执行` (en `eligible`); contextual |
-| Params | `不变` | immutable modifier |
+| Params | `不变` | explicit readonly callable modifier; receiver and parameters are protected from mutation, local mutable bindings remain permitted |
 | Declarations | `契约` | interface contract |
 | Genus | `实现` | implements |
 | Declarations | `导入` | import |

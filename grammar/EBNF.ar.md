@@ -1103,7 +1103,7 @@ productions. It is not a second keyword authority.
 | Error | `ارم` | throw |
 | Error | `يرمي` | throws marker |
 | Control | `مؤهل` | device-eligibility modifier after `افعل` (en `eligible`); contextual |
-| Params | `ثابتة` | immutable modifier |
+| Params | `ثابتة` | explicit readonly callable modifier; receiver and parameters are protected from mutation, local mutable bindings remain permitted |
 | Declarations | `عقد` | interface contract |
 | Genus | `حقق` | implements |
 | Declarations | `استورد` | import |

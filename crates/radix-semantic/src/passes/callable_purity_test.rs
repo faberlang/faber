@@ -1128,3 +1128,13 @@ fn readonly_requires_receiver_contract() {
         );
     }
 }
+
+#[test]
+fn readonly_allows_async_and_local_mutation() {
+    assert_ok_la(
+        "functio inspice(numerus x) immutata fiet → numerus { varia numerus y ← x y ↑ redde y }",
+    );
+    assert_ok_la(
+        "functio inspice(numerus x) immutata → numerus { varia numerus y ← x y ↑ scribe y redde y }",
+    );
+}

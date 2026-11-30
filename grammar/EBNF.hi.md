@@ -1103,7 +1103,7 @@ productions. It is not a second keyword authority.
 | Error | `इधरफेंको` | throw |
 | Error | `फेंकता` | throws marker |
 | Control | `योग्य` | device-eligibility modifier after `करो` (en `eligible`); contextual |
-| Params | `अपरिवर्तित` | immutable modifier |
+| Params | `अपरिवर्तित` | explicit readonly callable modifier; receiver and parameters are protected from mutation, local mutable bindings remain permitted |
 | Declarations | `अनुबन्ध` | interface contract |
 | Genus | `लागूकरता` | implements |
 | Declarations | `आयात` | import |

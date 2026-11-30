@@ -481,6 +481,7 @@ Type forms:
 - inline unions: `T ∪ U`
 - tagged unions: `union`
 - function types: `(A) → B`, optionally `(A) free pure → B ⇥ E` (la `liber`, `purus`)
+- `readonly` (la `immutata`) after a function or method parameter list declares a non-mutation constraint on its receiver and parameters; it forbids `mut` parameters but permits local `mut` bindings and I/O
 - `free` (la `liber`) and `pure` (la `purus`) postfix modifiers after `(...)` and before `→` on `fn`, closure literals, and function types (`free <: capturing`, `pure <: impure`): `free` forbids capturing enclosing bindings; `pure` forbids `async`/`generator`, host I/O/ambient effects, and calling non-`pure` callables, while permitting local `mut`, explicit `mut` params, `⇥ E`, and runtime-checked traps
 - ownership prefixes on types: `ref T`, `mut T`
 - inferred binding type: `let _ name ← value`, `mut _ name ← value`, `ref _ name ← place`, `const _ NAME = value`; there is no type-omitted declaration (`let name ← value`, `mut name`, `ref name`, `const name` are `PARSE010 binding_type_slot_required`); binders take no type slot

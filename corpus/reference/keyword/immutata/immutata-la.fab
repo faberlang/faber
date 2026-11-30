@@ -1,0 +1,21 @@
++++ toml
+term = "immutata"
+kind = "keyword"
+grammar = ["functio_decl", "func_modifier"]
+category = "function"
+canonical = false
+summary = "A read-only function can change its own local variables."
+syntax = "functio <name>(...) immutata → <type>"
+locale = "la"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio inspice(numerus x) immutata → numerus {
+    varia numerus y ← x
+    y ↑
+    redde y
+}
+
++++ text stdout

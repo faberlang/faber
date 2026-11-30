@@ -1103,7 +1103,7 @@ productions. It is not a second keyword authority.
 | Error | `ném` | throw |
 | Error | `ném_lỗi` | throws marker |
 | Control | `đủ_điều_kiện` | device-eligibility modifier after `làm` (en `eligible`); contextual |
-| Params | `bất_biến` | immutable modifier |
+| Params | `bất_biến` | explicit readonly callable modifier; receiver and parameters are protected from mutation, local mutable bindings remain permitted |
 | Declarations | `giao_ước` | interface contract |
 | Genus | `thực_thi` | implements |
 | Declarations | `nhập` | import |

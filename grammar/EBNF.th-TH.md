@@ -1103,7 +1103,7 @@ productions. It is not a second keyword authority.
 | Error | `โยน` | throw |
 | Error | `โยนผล` | throws marker |
 | Control | `เข้าเกณฑ์` | device-eligibility modifier after `ทำ` (en `eligible`); contextual |
-| Params | `ไม่เปลี่ยนแปลง` | immutable modifier |
+| Params | `ไม่เปลี่ยนแปลง` | explicit readonly callable modifier; receiver and parameters are protected from mutation, local mutable bindings remain permitted |
 | Declarations | `สัญญา` | interface contract |
 | Genus | `เติมเต็ม` | implements |
 | Declarations | `นำเข้า` | import |

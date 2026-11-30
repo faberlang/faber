@@ -1103,7 +1103,7 @@ productions. It is not a second keyword authority.
 | Error | `iace` | throw |
 | Error | `iacit` | throws marker |
 | Control | `idonea` | device-eligibility modifier after `fac` (en `eligible`); contextual |
-| Params | `immutata` | immutable modifier |
+| Params | `immutata` | explicit readonly callable modifier; receiver and parameters are protected from mutation, local mutable bindings remain permitted |
 | Declarations | `implendum` | interface contract |
 | Genus | `implet` | implements |
 | Declarations | `importa` | import |

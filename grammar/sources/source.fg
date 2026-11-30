@@ -827,7 +827,7 @@ tree_sitter_missing = []
 # | Params | `ceteri` | rest |
 # | Params | `errata` | error channel |
 # | Params | `exitus` | exit code |
-# | Params | `immutata` | immutable modifier |
+# | Params | `immutata` | explicit readonly callable modifier; receiver and parameters are protected from mutation, local mutable bindings remain permitted |
 # | Params | `liber` | capture-free closure/callable modifier (en `free`) |
 # | Params | `purus` | effect-free callable modifier (en `pure`) |
 # | Params | `omnia` | all reduction operator / glob |
