@@ -1648,3 +1648,65 @@ fn matrix_conversion_firewall_preserves_staged_scalar_bridges() {
         assert!(result.is_ok(), "{locale}: {:?}", result.diagnostics);
     }
 }
+
+#[test]
+fn matrix_conversion_firewall_typed_declarations() {
+    let cases = [
+        (
+            "la",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../corpus/behavior/matrix-conversio/matrix-declaration-equal-la-rejects/main.fab"
+            )),
+            "matrix_conversion_requires_shaped_arrow",
+        ),
+        (
+            "la",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../corpus/behavior/matrix-conversio/matrix-declaration-mismatch-la-rejects/main.fab"
+            )),
+            "matrix_conversion_shape_mismatch",
+        ),
+        (
+            "en",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../corpus/behavior/matrix-conversio/matrix-declaration-equal-en-rejects/main.fab"
+            )),
+            "matrix_conversion_requires_shaped_arrow",
+        ),
+        (
+            "en",
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../corpus/behavior/matrix-conversio/matrix-declaration-mismatch-en-rejects/main.fab"
+            )),
+            "matrix_conversion_shape_mismatch",
+        ),
+    ];
+    for (locale, fixture, expected) in cases {
+        let source = fixture.split_once("+++ faber\n").unwrap().1;
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                locale,
+            ))
+            .expect("locale pack"),
+        );
+        let result = test_support::analyze_source_with_config(source, config);
+        let issues: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .filter_map(test_support::issue)
+            .collect();
+        assert!(issues.contains(&expected), "{locale}: {issues:?}");
+        if expected == "matrix_conversion_shape_mismatch" {
+            assert!(
+                !issues.contains(&"matrix_conversion_requires_shaped_arrow"),
+                "{locale}: {issues:?}"
+            );
+        }
+    }
+}
