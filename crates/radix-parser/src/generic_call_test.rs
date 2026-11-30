@@ -653,3 +653,15 @@ fn indexed_policy_glyph_is_not_a_generic_argument() {
         );
     }
 }
+
+#[test]
+fn indexed_calls_reject_trailing_policy_without_affecting_conversion() {
+    for source in [
+        "incipit { sit _ x ← dst.scatter(axis 1, ids, src) via summa }",
+        "incipit { sit _ x ← src.gather(axis 1, ids) via summa }",
+    ] {
+        crate::test_support::assert_parse_error_issue_la(source, "call_trailing_via_policy");
+    }
+    let result = parse_ok_la("sit u32 x ↤ dst.scatter<via summa>(axis 1, ids, src) via le");
+    assert!(result.success());
+}
