@@ -1,0 +1,36 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range"]
+canonical = false
+summary = "An empty implied reduction with a body still evaluates and validates its step."
+syntax = "reduce via sum exclusive <end> step <step> let <item> { ... }"
+related = ["reduce", "exclusive"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+fn bound() → int {
+    print "bound"
+    return 0
+}
+
+fn stride() → int {
+    print "step"
+    return -2
+}
+
+main {
+    print reduce via sum exclusive bound() step stride() let i {
+        print "body"
+        return i + 1
+    }
+}
+
++++ text stdout
+bound
+step

@@ -1,0 +1,80 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr", "reducta_expr"]
+canonical = false
+summary = "Implied ranges are ascending even for empty bounds; explicit ranges remain bidirectional."
+syntax = "for exclusive <end> let <item> { ... }"
+related = ["for", "exclusive", "inclusive", "reduce"]
+
++++ faber
+fn negative() → int {
+    print "bound"
+    return -3
+}
+
+fn stride() → int {
+    print "step"
+    return 2
+}
+
+main {
+    for exclusive negative() step stride() let i {
+        print i
+    }
+
+    for inclusive negative() let i {
+        print i
+    }
+
+    for exclusive 0 let i {
+        print i
+    }
+
+    for inclusive 0 let i {
+        print i
+    }
+
+    for exclusive 2, inclusive negative() step stride() let i, j {
+        print i, j
+    }
+
+    print reduce via sum exclusive negative()
+    print reduce via count inclusive 0
+
+    print reduce via product inclusive negative() let i {
+        return i + 1
+    }
+    print reduce via max exclusive negative()
+
+    for range 0 ‥ -3 let i {
+        print i
+    }
+
+    for range 10 … 0 step 5 let i {
+        print i
+    }
+}
+
++++ text stdout
+bound
+step
+bound
+0
+bound
+step
+bound
+0
+1
+bound
+1
+bound
+none
+0
+-1
+-2
+10
+5
+0
