@@ -2188,7 +2188,9 @@ pub enum HirExpressionKind {
         /// en `exclusive`/`inclusive`) instead of authored. Only the lowered
         /// forms carry `true`: an authored `0 ‥ n` keeps `false` so the
         /// two-bound and implied-zero origins stay distinguishable.
-        /// Implied-zero walks ascend only; explicit two-bound ranges remain bidirectional.
+        /// Implied-zero walks ascend only: negative bounds yield no iterations,
+        /// and a nonpositive authored step traps even for an empty range.
+        /// Explicit two-bound ranges remain bidirectional.
         #[serde(default)]
         implied_start: bool,
 
