@@ -58,6 +58,12 @@ main {
         print k
         return k + 1
     }
+    print reduce via sum from 3 ‥ upper_bound() step 2
+    print reduce via sum from lower_bound() … 0 step 2 let k {
+        print k
+        return k
+    }
+    print reduce via sum from 3 ‥ 0 step stride()
     print reduce via count inclusive identity(zero()) step identity(stride()) let k {
         return k ≡ 0
     }
@@ -106,6 +112,14 @@ step
 negative
 step
 0
+end
+4
+start
+3
+1
+4
+step
+6
 zero
 step
 1
