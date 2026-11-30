@@ -54,6 +54,43 @@ incipit {
 }
 
 #[test]
+fn scoped_policy_list_reports_invalid_members_before_the_unsupported_refusal() {
+    for (domain, issue) in [
+        ("[par, impar, par] = par", "policy_domain_duplicate_member"),
+        ("[par, impar] = alia", "policy_arg_outside_domain"),
+    ] {
+        let source = format!(
+            "functio tag<via V ∈ {domain}>(numerus x) → numerus {{ redde x }}\nincipit {{ }}"
+        );
+        let fixture = crate::test_support::analyze_source_la(&source);
+        assert!(
+            fixture.result.diagnostics.iter().any(|diag| {
+                diag.kind == crate::SemanticErrorKind::OperandTypesInvalid
+                    && diag
+                        .args
+                        .iter()
+                        .any(|arg| arg.name == "issue" && arg.value == issue)
+            }),
+            "expected SEM011:{issue}, got {:?}",
+            fixture.result.diagnostics
+        );
+        rejects_with_issue(&fixture, "generic_policy_domain_unsupported");
+    }
+
+    let fixture = crate::test_support::analyze_source_la(
+        "functio tag<via V ∈ [par, impar] = impar>(numerus x) → numerus { redde x }\nincipit { }",
+    );
+    rejects_with_issue(&fixture, "generic_policy_domain_unsupported");
+    assert!(!fixture.result.diagnostics.iter().any(|diag| {
+        diag.args.iter().any(|arg| {
+            arg.name == "issue"
+                && (arg.value == "policy_domain_duplicate_member"
+                    || arg.value == "policy_arg_outside_domain")
+        })
+    }));
+}
+
+#[test]
 fn binds_concrete_policy_and_records_witness() {
     let fixture = crate::test_support::analyze_source_la(
         r"functio tag<via V>(numerus x) → numerus {

@@ -184,6 +184,34 @@ impl Lowerer<'_> {
                 // it by name instead of silently letting the parameter widen
                 // to every policy word.
                 if let Some(domain) = &param.domain {
+                    if let radix_syntax::TypeParamDomain::Members(members) = domain {
+                        for (index, member) in members.iter().enumerate() {
+                            if members[..index]
+                                .iter()
+                                .any(|earlier| earlier.name == member.name)
+                            {
+                                self.push_error(
+                                    crate::SemanticErrorKind::OperandTypesInvalid,
+                                    vec![DiagnosticArg::new(
+                                        "issue",
+                                        "policy_domain_duplicate_member",
+                                    )],
+                                    member.span,
+                                );
+                            }
+                        }
+                        if let Some(radix_syntax::GenericParamDefault::Via(default, _)) =
+                            &param.default
+                        {
+                            if !members.iter().any(|member| member.name == default.name) {
+                                self.push_error(
+                                    crate::SemanticErrorKind::OperandTypesInvalid,
+                                    vec![DiagnosticArg::new("issue", "policy_arg_outside_domain")],
+                                    default.span,
+                                );
+                            }
+                        }
+                    }
                     self.current_span = match domain {
                         radix_syntax::TypeParamDomain::Named(ident) => ident.span,
                         radix_syntax::TypeParamDomain::Members(members) => {

@@ -3176,6 +3176,14 @@ help = "rem explicite converte: 'console.out ⇇ \"§\"(n)', numquam 'console.ou
 message = "invalid operand types"
 help = "use compatible operand types"
 
+[diagnostics.SEM011.issues.policy_domain_duplicate_member]
+message = "membrum dominii consilii iteratur"
+help = "unumquodque membrum consilii semel enumera"
+
+[diagnostics.SEM011.issues.policy_arg_outside_domain]
+message = "argumentum consilii extra dominium declaratum iacet"
+help = "membrum dominii parametri consilii elige"
+
 [diagnostics.SEM011.issues.into_pair_undefined]
 message = "nulla operatio 'in' valorem {value} pro destinato {target} accipit"
 help = "'⇇' pro tensorum deposito utere, aut rem generi iniectionis destinati acceptam trade"
