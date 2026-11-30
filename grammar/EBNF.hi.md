@@ -1452,6 +1452,8 @@ Returning a local at its last use is a move and needs no marker.
 A closure cannot capture a bounded buffer from a named place at all: pass it
 as a closure parameter instead. Acquisition markers do not repair a capture;
 closures otherwise share enclosing scope by reference.
+The explicit-value acquisition rule does not change `paginae`, loop or match
+binders, or array and tuple literal element stores.
 
 ### Variables
 
@@ -1516,22 +1518,25 @@ closures otherwise share enclosing scope by reference.
 
 #### Sharing on bind (`const` is deep)
 
-A plain `←` bind into a writable name shares the source value; `प्रतिलिपि` and
-`स्वामित्व` are the two legal ways to detach it. Binding a shareable payload — a
-collection or a genus value, including an `Option` or alias of one — from a
+A plain `←` bind of an aliasing reference container or genus value into a
+writable name shares the source value; `प्रतिलिपि` and `स्वामित्व` detach it. This also
+applies through an `Option` or alias of a shareable payload. A bounded buffer
+from a named place instead requires an explicit acquisition (SEM067), including
+for `बैठा` targets and `सेवन` field binders; see Values and acquisitions. Binding
+a shareable payload from a
 read-only source (a `बैठा` or `स्थिर` local, or a module constant) into a writable
 `चर` name is `SEM065` `const_shared_into_var`; scalars bind by value and
 are always legal.
 
 | Binding (target `चर b`) | `बैठा` / `स्थिर` / module-constant source | `चर` source |
 | -------------------------- | --------------------------------------- | -------------- |
-| `चर T b ← a` | SEM065 for a shareable payload; scalars bind by value | accepted — `b` shares `a`; writes through `b` land in `a` |
+| `चर T b ← a` | SEM067 for a bounded buffer; otherwise SEM065 for a shareable payload; scalars bind by value | SEM067 for a bounded buffer; otherwise accepted — shareable payloads share, scalars bind by value |
 | `चर T b ← प्रतिलिपि a` (en `copy`) | accepted — `b` is an independent value | accepted — independent value |
 | `चर T b ← स्वामित्व a` (en `own`) | accepted as a takeover; a later use of `a` rejects the bind with SEM057 `unmarked_into_own` | same rule |
-| `सेवन a चर x, बाकी r` (en `from a var x, rest r`) | per binder, the plain-share rule applies to the field's payload: a shareable field of a read-only source is SEM065, scalar fields bind by value | accepted — each binder shares its field; the `बाकी` binder holds the remaining fields as an anonymous record rebuilt from field reads, so it does not trigger SEM065; the source evaluates once |
+| `सेवन a चर x, बाकी r` (en `from a var x, rest r`) | per binder, a bounded-buffer field is SEM067; otherwise a shareable field of a read-only source is SEM065 and scalar fields bind by value | per binder, a bounded-buffer field is SEM067; otherwise shareable fields share and scalar fields bind by value; the `बाकी` binder holds remaining fields as an anonymous record rebuilt from field reads, so it does not trigger SEM065; the source evaluates once |
 
-- An immutable target never triggers SEM065: `बैठा T b ← a` is accepted for
-  every source.
+- An immutable target never triggers SEM065, but `बैठा T b ← a` from a named
+  bounded-buffer place is still refused with SEM067.
 - An unmarked or `से`/`ref` parameter source is outside SEM065; the borrow
   pass tracks the alias and refuses in-place mutation through it (for example
   `append` on such an alias is SEM020
