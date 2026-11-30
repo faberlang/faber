@@ -1913,37 +1913,57 @@ fn fhir_range_facts(unit: &crate::driver::AnalyzedModule) -> Vec<FhirRangeFacts>
 
     let mut ranges = Ranges { facts: Vec::new(), locksteps: 0 };
     ranges.visit_program(&unit.hir);
-    assert_eq!(ranges.locksteps, 1, "list lockstep survives alongside implied ranges");
+    assert_eq!(ranges.locksteps, 5, "list and range locksteps survive alongside implied ranges");
     ranges.facts
 }
 
 #[cfg(all(feature = "hir-fhir", feature = "hir-faber"))]
 fn assert_fhir_range_provenance(unit: &crate::driver::AnalyzedModule) -> Vec<FhirRangeFacts> {
     let facts = fhir_range_facts(unit);
-    assert_eq!(facts.len(), 15, "fixture covers simple, comma-nested loops and reductions");
-    assert_eq!(facts.iter().filter(|fact| fact.implied_start).count(), 13);
+    assert_eq!(facts.len(), 23, "fixture covers simple, comma-nested loops and reductions");
+    assert_eq!(facts.iter().filter(|fact| fact.implied_start).count(), 19);
     assert_eq!(
         facts
             .iter()
             .filter(|fact| fact.kind == radix_hir::HirRangeKind::Exclusive)
             .count(),
-        8
+        13
     );
     assert_eq!(
         facts
             .iter()
             .filter(|fact| fact.kind == radix_hir::HirRangeKind::Inclusive)
             .count(),
-        7
+        10
     );
-    assert_eq!(facts.iter().filter(|fact| fact.step.is_some()).count(), 3);
+    assert_eq!(facts.iter().filter(|fact| fact.step.is_some()).count(), 5);
     assert_eq!(
         facts
             .iter()
             .filter(|fact| fact.step.as_deref() == Some("literal:Int(2)"))
             .count(),
-        3,
+        5,
         "authored steps retain their value"
+    );
+    assert!(
+        facts.windows(2).any(|pair| {
+            pair[0].implied_start
+                && !pair[1].implied_start
+                && pair
+                    .iter()
+                    .all(|fact| fact.end == "literal:Int(5)" && fact.step.as_deref() == Some("literal:Int(2)"))
+        }),
+        "lockstep preserves the order and provenance of stepped implied and explicit ranges"
+    );
+    assert!(
+        facts.windows(2).any(|pair| {
+            !pair[0].implied_start
+                && pair[0].end == "literal:Int(2)"
+                && pair[1].implied_start
+                && pair[1].kind == radix_hir::HirRangeKind::Inclusive
+                && pair[1].end == "literal:Int(1)"
+        }),
+        "explicit-first lockstep retains the following implied range"
     );
     assert!(facts.iter().all(|fact| fact.start == "literal:Int(0)"));
     assert!(

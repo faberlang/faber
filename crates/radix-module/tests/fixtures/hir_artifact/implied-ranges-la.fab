@@ -33,6 +33,22 @@ incipit {
         nota outer, inner
     }
 
+    itera ante 5 per 2 cum 0 ‥ 5 per 2 sit a cum b {
+        nota a, b
+    }
+
+    itera ab 0 ‥ 2 cum usque 1 sit a cum b {
+        nota a, b
+    }
+
+    itera usque 1, ante 2 cum usque 1 sit a, b cum c {
+        nota a, b, c
+    }
+
+    itera ante 2 cum [3, 4] sit a cum b {
+        nota a, b
+    }
+
     itera ex [1, 2] cum [3, 4] sit x cum y {
         nota x, y
     }

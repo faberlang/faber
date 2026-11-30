@@ -274,15 +274,31 @@ impl crate::FaberCodegen<'_> {
         };
         writer.write(env.surface.keyword(TokenKind::Itera));
         writer.write(" ");
-        writer.write(env.surface.keyword(TokenKind::Ex));
-        writer.write(" ");
+        let range_head = sources
+            .first()
+            .is_some_and(|source| matches!(source.kind, HirExpressionKind::Intervallum { .. }));
         for (index, source) in sources.iter().enumerate() {
             if index > 0 {
                 writer.write(" ");
                 writer.write(env.surface.contextual_keyword("cum"));
                 writer.write(" ");
+                if let Some((kind, end, step)) = implied_range_parts(source) {
+                    self.write_implied_range_clause(kind, end, step, 9, env, writer);
+                    continue;
+                }
+                self.write_expr_env(source, env, writer);
+            } else {
+                self.write_itera_clause_source(
+                    if range_head {
+                        HirIteraMode::Ab
+                    } else {
+                        HirIteraMode::Ex
+                    },
+                    source,
+                    env,
+                    writer,
+                );
             }
-            self.write_expr_env(source, env, writer);
         }
         if let Some((_, coordinate_name)) = coordinates.first() {
             writer.write(" ");

@@ -33,6 +33,22 @@ main {
         print outer, inner
     }
 
+    for exclusive 5 step 2 with 0 ‥ 5 step 2 let a with b {
+        print a, b
+    }
+
+    for range 0 ‥ 2 with inclusive 1 let a with b {
+        print a, b
+    }
+
+    for inclusive 1, exclusive 2 with inclusive 1 let a, b with c {
+        print a, b, c
+    }
+
+    for exclusive 2 with [3, 4] let a with b {
+        print a, b
+    }
+
     for from [1, 2] with [3, 4] let x with y {
         print x, y
     }
