@@ -7,7 +7,7 @@ category = "comparison"
 canonical = true
 summary = "Inclusive greater-than-or-equal orders scalars and strings with Orderable dispatch and lifts per element over numeric lists."
 syntax = "<expression> ≽ <expression>"
-related = ["≻", "≼", "≥"]
+related = ["≻", "≼", "≺"]
 locale = "en"
 
 +++ faber
