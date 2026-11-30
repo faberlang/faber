@@ -701,6 +701,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                             Ok(Value::Octeti(bytes))
                         }
                     }
+                    Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
+                        span,
+                        "packed complex list append is not implemented",
+                        "runner_complex_list_append_unsupported",
+                    )),
                     _ => Err(RunnerError::internal(span, "append receiver type mismatch")),
                 }
             }
@@ -726,6 +731,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                             "append_immutable textus requires textus",
                         )),
                     },
+                    Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
+                        span,
+                        "packed complex list append_immutable is not implemented",
+                        "runner_complex_list_append_immutable_unsupported",
+                    )),
                     _ => Err(RunnerError::internal(
                         span,
                         "append_immutable receiver type mismatch",
@@ -761,6 +771,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         };
                         Ok(item.unwrap_or(Value::Nil))
                     }
+                    Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
+                        span,
+                        "packed complex list first_last is not implemented",
+                        "runner_complex_list_first_last_unsupported",
+                    )),
                     _ => Err(RunnerError::internal(
                         span,
                         "first/last receiver type mismatch",
@@ -781,6 +796,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                             Ok(borrow.remove(0))
                         }
                     }
+                    Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
+                        span,
+                        "packed complex list remove_first is not implemented",
+                        "runner_complex_list_remove_first_unsupported",
+                    )),
                     _ => Err(RunnerError::internal(
                         span,
                         "remove_first receiver type mismatch",
@@ -794,6 +814,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 let receiver = self.eval_operand(receiver, span)?;
                 match receiver {
                     Value::Array(cell) => Ok(cell.borrow_mut().pop().unwrap_or(Value::Nil)),
+                    Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
+                        span,
+                        "packed complex list remove_last is not implemented",
+                        "runner_complex_list_remove_last_unsupported",
+                    )),
                     _ => Err(RunnerError::internal(
                         span,
                         "remove_last receiver type mismatch",
@@ -814,6 +839,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     Value::Str(text) => {
                         Ok(Value::Str(text.chars().rev().collect::<String>().into()))
                     }
+                    Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
+                        span,
+                        "packed complex list reverse is not implemented",
+                        "runner_complex_list_reverse_unsupported",
+                    )),
                     _ => Err(RunnerError::internal(
                         span,
                         "reverse receiver type mismatch",
@@ -833,6 +863,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         cell.borrow_mut().reverse();
                         Ok(Value::Unit)
                     }
+                    Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
+                        span,
+                        "packed complex list reverse_in_place is not implemented",
+                        "runner_complex_list_reverse_in_place_unsupported",
+                    )),
                     _ => Err(RunnerError::internal(
                         span,
                         "reverse_in_place receiver type mismatch",
@@ -850,6 +885,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         next.sort_by(super::value::compare_sort_values);
                         Ok(Value::Array(Rc::new(RefCell::new(next))))
                     }
+                    Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
+                        span,
+                        "packed complex list sort is not implemented",
+                        "runner_complex_list_sort_unsupported",
+                    )),
                     _ => Err(RunnerError::internal(span, "sort receiver type mismatch")),
                 }
             }
@@ -867,10 +907,16 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 let [receiver, keys] = args else {
                     return Err(RunnerError::internal(span, "collection sort_by_keys arity"));
                 };
-                let (Value::Array(items), Value::Array(keys)) = (
-                    self.eval_operand(receiver, span)?,
-                    self.eval_operand(keys, span)?,
-                ) else {
+                let items = self.eval_operand(receiver, span)?;
+                let keys = self.eval_operand(keys, span)?;
+                if matches!(items, Value::ComplexList(_)) || matches!(keys, Value::ComplexList(_)) {
+                    return Err(RunnerError::internal_with_issue(
+                        span,
+                        "packed complex list sort_by_keys is not implemented",
+                        "runner_complex_list_sort_by_keys_unsupported",
+                    ));
+                }
+                let (Value::Array(items), Value::Array(keys)) = (items, keys) else {
                     return Err(RunnerError::internal(
                         span,
                         "sort_by_keys operand type mismatch",

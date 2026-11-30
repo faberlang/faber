@@ -466,3 +466,233 @@ fn complex_list_tensor_input_refuses_by_name() {
         vec![Value::Int(3)]
     );
 }
+
+#[test]
+fn complex_list_collection_operations_refuse_by_name() {
+    let mut types = TypeTable::new();
+    let component = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let element = types.complex(component);
+    let list = types.array(element);
+    let capacity = types.intern_index(IndexExpr::Literal(1));
+    let context = MirValidationContext::new(&types);
+    let mut program = MirProgram::new();
+    program.functions.push(MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![],
+        return_ty: MirType::semantic(list),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    });
+    let interner = Interner::new();
+    let mut host = crate::host::BufferHost::default();
+    let mut runner = crate::Runner::new(&program, &context, &types, &interner, &mut host);
+    runner.push_frame(MirFunctionId(0), MirBlockId(0));
+    let packed = crate::dense::ComplexListCell::from_values(
+        radix_types::FloatFormat::F32,
+        vec![Value::Complex(1.0, 2.0)],
+    )
+    .unwrap();
+    let frame = runner.frames.last_mut().unwrap();
+    frame.values.insert(
+        MirValueId(0),
+        Value::ComplexList(Rc::new(RefCell::new(packed))),
+    );
+    frame.values.insert(MirValueId(1), Value::Complex(3.0, 4.0));
+    for (op, issue, binary) in [
+        (
+            MirCollectionOp::Append,
+            "runner_complex_list_append_unsupported",
+            true,
+        ),
+        (
+            MirCollectionOp::AppendImmutable,
+            "runner_complex_list_append_immutable_unsupported",
+            true,
+        ),
+        (
+            MirCollectionOp::First,
+            "runner_complex_list_first_last_unsupported",
+            false,
+        ),
+        (
+            MirCollectionOp::Last,
+            "runner_complex_list_first_last_unsupported",
+            false,
+        ),
+        (
+            MirCollectionOp::RemoveFirst,
+            "runner_complex_list_remove_first_unsupported",
+            false,
+        ),
+        (
+            MirCollectionOp::RemoveLast,
+            "runner_complex_list_remove_last_unsupported",
+            false,
+        ),
+        (
+            MirCollectionOp::Reverse,
+            "runner_complex_list_reverse_unsupported",
+            false,
+        ),
+        (
+            MirCollectionOp::ReverseInPlace,
+            "runner_complex_list_reverse_in_place_unsupported",
+            false,
+        ),
+        (
+            MirCollectionOp::Sort,
+            "runner_complex_list_sort_unsupported",
+            false,
+        ),
+        (
+            MirCollectionOp::Sum,
+            "runner_complex_list_sum_unsupported",
+            false,
+        ),
+        (
+            MirCollectionOp::ArgMax,
+            "runner_complex_list_arg_extremum_unsupported",
+            false,
+        ),
+        (
+            MirCollectionOp::ArgMin,
+            "runner_complex_list_arg_extremum_unsupported",
+            false,
+        ),
+        (
+            MirCollectionOp::SortByKeys,
+            "runner_complex_list_sort_by_keys_unsupported",
+            true,
+        ),
+    ] {
+        let mut args = vec![MirOperand::Value(MirValueId(0))];
+        if binary {
+            args.push(MirOperand::Value(MirValueId(1)));
+        }
+        let call = MirRuntimeCall {
+            intrinsic: MirIntrinsic::Collection(op),
+            args,
+            return_ty: MirType::semantic(list),
+        };
+        let error = runner
+            .eval_runtime_call(&call, Span::default())
+            .unwrap_err();
+        assert_eq!(error.code, "runner_internal");
+        assert_eq!(error.issue, issue);
+    }
+    let error = runner
+        .convert_to_array(
+            runner
+                .frames
+                .last()
+                .unwrap()
+                .values
+                .get(&MirValueId(0))
+                .unwrap()
+                .clone(),
+            list,
+            element,
+            None,
+            &[],
+            Span::default(),
+        )
+        .unwrap_err();
+    assert_eq!(error.issue, "runner_complex_list_conversion_unsupported");
+    let packed = runner
+        .frames
+        .last()
+        .unwrap()
+        .values
+        .get(&MirValueId(0))
+        .unwrap()
+        .clone();
+    let error = runner
+        .convert_to_bounded_array(
+            packed.clone(),
+            list,
+            element,
+            capacity,
+            None,
+            &[],
+            Span::default(),
+        )
+        .unwrap_err();
+    assert_eq!(error.issue, "runner_complex_list_conversion_unsupported");
+    let error = runner
+        .convert_to_ranged_array(
+            packed,
+            list,
+            element,
+            0,
+            Some(1),
+            None,
+            &[],
+            Span::default(),
+        )
+        .unwrap_err();
+    assert_eq!(error.issue, "runner_complex_list_conversion_unsupported");
+    let packed = runner
+        .frames
+        .last()
+        .unwrap()
+        .values
+        .get(&MirValueId(0))
+        .unwrap()
+        .clone();
+    runner
+        .frames
+        .last_mut()
+        .unwrap()
+        .values
+        .insert(MirValueId(1), packed);
+    runner.frames.last_mut().unwrap().values.insert(
+        MirValueId(0),
+        Value::Array(Rc::new(RefCell::new(vec![Value::Int(1)]))),
+    );
+    let call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::SortByKeys),
+        args: vec![
+            MirOperand::Value(MirValueId(0)),
+            MirOperand::Value(MirValueId(1)),
+        ],
+        return_ty: MirType::semantic(list),
+    };
+    let error = runner
+        .eval_runtime_call(&call, Span::default())
+        .unwrap_err();
+    assert_eq!(error.issue, "runner_complex_list_sort_by_keys_unsupported");
+    runner
+        .frames
+        .last_mut()
+        .unwrap()
+        .values
+        .insert(MirValueId(1), Value::Complex(3.0, 4.0));
+    let boxed = Rc::new(RefCell::new(vec![Value::Complex(1.0, 2.0)]));
+    runner
+        .frames
+        .last_mut()
+        .unwrap()
+        .values
+        .insert(MirValueId(0), Value::Array(boxed.clone()));
+    let call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Append),
+        args: vec![
+            MirOperand::Value(MirValueId(0)),
+            MirOperand::Value(MirValueId(1)),
+        ],
+        return_ty: MirType::semantic(list),
+    };
+    runner.eval_runtime_call(&call, Span::default()).unwrap();
+    assert_eq!(
+        *boxed.borrow(),
+        vec![Value::Complex(1.0, 2.0), Value::Complex(3.0, 4.0)]
+    );
+}

@@ -270,6 +270,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         struct_defaults: &[MirStructFieldDefaults],
         span: Span,
     ) -> Result<Value, RunnerError> {
+        if matches!(value, Value::ComplexList(_)) {
+            return Err(RunnerError::internal_with_issue(
+                span,
+                "packed complex list conversion is not implemented",
+                "runner_complex_list_conversion_unsupported",
+            ));
+        }
+
         if let Value::Octeti(bytes) = value {
             return self.convert_octeti_to_lista_u8(bytes, element, recovery, span);
         }
@@ -410,6 +418,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         struct_defaults: &[MirStructFieldDefaults],
         span: Span,
     ) -> Result<Value, RunnerError> {
+        if matches!(value, Value::ComplexList(_)) {
+            return Err(RunnerError::internal_with_issue(
+                span,
+                "packed complex list conversion is not implemented",
+                "runner_complex_list_conversion_unsupported",
+            ));
+        }
+
         let radix_types::IndexExpr::Literal(capacity) = self.types.get_index(capacity) else {
             return Err(RunnerError::internal(
                 span,
@@ -452,6 +468,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         struct_defaults: &[MirStructFieldDefaults],
         span: Span,
     ) -> Result<Value, RunnerError> {
+        if matches!(value, Value::ComplexList(_)) {
+            return Err(RunnerError::internal_with_issue(
+                span,
+                "packed complex list conversion is not implemented",
+                "runner_complex_list_conversion_unsupported",
+            ));
+        }
+
         let Ok(converted) =
             self.convert_to_array_inner(value, source_ty, element, struct_defaults, span)
         else {

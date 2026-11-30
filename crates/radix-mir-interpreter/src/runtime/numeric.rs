@@ -130,6 +130,13 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         let values = match receiver {
             Value::Array(cell) => cell.borrow().clone(),
             Value::Tensor(cell) => self.tensor_logical_values(&cell, span)?,
+            Value::ComplexList(_) => {
+                return Err(RunnerError::internal_with_issue(
+                    span,
+                    "packed complex list sum is not implemented",
+                    "runner_complex_list_sum_unsupported",
+                ));
+            }
             _ => return Err(RunnerError::internal(span, "sum receiver type mismatch")),
         };
 
@@ -216,6 +223,13 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         };
         let values = match self.eval_operand(receiver, span)? {
             Value::Array(cell) => cell.borrow().clone(),
+            Value::ComplexList(_) => {
+                return Err(RunnerError::internal_with_issue(
+                    span,
+                    "packed complex list argmax/argmin is not implemented",
+                    "runner_complex_list_arg_extremum_unsupported",
+                ));
+            }
             _ => {
                 return Err(RunnerError::internal(
                     span,
