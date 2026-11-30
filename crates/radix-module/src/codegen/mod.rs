@@ -550,7 +550,14 @@ pub fn generate_from_analyzed_with_host(
                 if let Some(identity) = analysis.module_identity() {
                     r#gen.set_module_identity(format_module_identity(identity));
                 }
-                register_cross_file_defids(&mut r#gen, hir, analysis.resolver(), analysis.libraries());
+                register_cross_file_defids(
+                    &mut r#gen,
+                    hir,
+                    analysis.resolver(),
+                    analysis.libraries(),
+                    analysis.types(),
+                    &module_interner,
+                );
                 let output = r#gen.generate(hir, analysis.types(), &module_interner)?;
                 Ok(crate::Output::TypeScript(crate::TypeScriptOutput { code: output.code }))
             }
@@ -732,6 +739,10 @@ mod display_tokens_test;
 #[path = "cross_locale_import_names_test.rs"]
 mod cross_locale_import_names_test;
 
+#[cfg(all(test, feature = "hir-ts"))]
+#[path = "ts_shadowed_import_method_test.rs"]
+mod ts_shadowed_import_method_test;
+
 /// Register cross-file `DefIds` from sibling module imports into the TS codegen.
 ///
 /// When a package file imports another local file (`importa ex "./bridge"`),
@@ -775,6 +786,8 @@ fn register_cross_file_defids(
     hir: &HirModule,
     resolver: &crate::semantic::Resolver,
     libraries: &crate::hir::LibraryRegistry,
+    types: &crate::semantic::TypeTable,
+    interner: &crate::lexer::Interner,
 ) {
     let mut enum_bindings = std::collections::HashMap::new();
     for item in &hir.items {
@@ -835,6 +848,23 @@ fn register_cross_file_defids(
     for (owner, member) in resolver.imported_file_failable_methods() {
         r#gen.register_external_failable_method(owner, member);
     }
+    // A method the exporting module emits as `name$m` (it collides with an
+    // instance field there) keeps that spelling at every importing call site;
+    // register the same collision on the nominal's consumer definition.
+    for (struct_def, fields, methods, _) in resolver.imported_file_structs() {
+        let field_names: std::collections::HashSet<_> = fields
+            .iter()
+            .map(|field| interner.resolve(field.name))
+            .collect();
+        for method in methods {
+            if field_names.contains(interner.resolve(method.name))
+                || field_names.contains(interner.resolve(method.surface_name))
+            {
+                r#gen.register_colliding_method(struct_def, method.name);
+                r#gen.register_colliding_method(struct_def, method.surface_name);
+            }
+        }
+    }
     // A `ns.f(..)` call to an imported failable function: the importing
     // module's own function facts do not cover the callee, so its `⇥` channel
     // is read from the file interface.
@@ -857,8 +887,150 @@ fn register_cross_file_defids(
                         .collect();
                     r#gen.register_external_size_params(import_item.def_id, member, external_params);
                 }
+                if let Some((_, requirements)) =
+                    resolver.namespace_file_tensor_edge_policy_requirements_canonical(binding, member)
+                {
+                    let mut policies: Vec<(usize, crate::lexer::Symbol)> = Vec::new();
+                    for requirement in requirements {
+                        let radix_types::Type::Param(policy) = types.get(requirement.policy_type) else {
+                            continue;
+                        };
+                        let index = sig
+                            .type_params
+                            .iter()
+                            .filter(|param| matches!(param.sort, radix_types::GenericParamSort::Typus))
+                            .position(|param| param.name == *policy);
+                        if let Some(index) = index
+                            && !policies.contains(&(index, *policy))
+                        {
+                            policies.push((index, *policy));
+                        }
+                    }
+                    if !policies.is_empty() {
+                        r#gen.register_external_policy_params(import_item.def_id, member, policies);
+                    }
+                }
             }
         }
+    }
+    register_shadowed_namespace_calls(r#gen, hir, resolver, types, interner);
+}
+
+/// Register calls whose path receiver shadows an import binding while its member still names an
+/// exported function of that namespace. A genuine intrinsic method, or a method the receiver's
+/// nominal type declares (locally or in an imported file interface), wins over the namespace
+/// spelling, matching the analyzer's receiver-type guard.
+#[cfg(feature = "hir-ts")]
+fn register_shadowed_namespace_calls(
+    r#gen: &mut ts::TsCodegen<'_>,
+    hir: &HirModule,
+    resolver: &crate::semantic::Resolver,
+    types: &crate::semantic::TypeTable,
+    interner: &crate::lexer::Interner,
+) {
+    use crate::hir::visit::{HirVisitor, walk_expr, walk_program};
+    use crate::hir::{HirExpressionKind, HirItemKind};
+    use std::collections::{HashMap, HashSet};
+
+    let mut imports: HashMap<crate::lexer::Symbol, crate::hir::DefId> = HashMap::new();
+    for item in &hir.items {
+        let HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        if import.selective || import.items.len() != 1 {
+            continue;
+        }
+        let import_item = &import.items[0];
+        imports.insert(import_item.alias.unwrap_or(import_item.name), import_item.def_id);
+    }
+    if imports.is_empty() {
+        return;
+    }
+    let mut local_methods: HashSet<(crate::hir::DefId, crate::lexer::Symbol)> = HashSet::new();
+    for item in &hir.items {
+        match &item.kind {
+            HirItemKind::Struct(strukt) => {
+                for method in &strukt.methods {
+                    local_methods.insert((item.def_id, method.func.name));
+                }
+            }
+            HirItemKind::Interface(interface) => {
+                for method in &interface.methods {
+                    local_methods.insert((item.def_id, method.name));
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut calls = Vec::new();
+    struct Calls<'a> {
+        resolver: &'a crate::semantic::Resolver,
+        types: &'a crate::semantic::TypeTable,
+        interner: &'a crate::lexer::Interner,
+        imports: &'a HashMap<crate::lexer::Symbol, crate::hir::DefId>,
+        local_methods: &'a HashSet<(crate::hir::DefId, crate::lexer::Symbol)>,
+        calls: &'a mut Vec<(crate::hir::DefId, crate::lexer::Symbol, crate::hir::DefId)>,
+    }
+    impl HirVisitor for Calls<'_> {
+        fn visit_expr(&mut self, expr: &crate::hir::HirExpression) {
+            if let HirExpressionKind::MethodCall(receiver, method, _, args, _) = &expr.kind
+                && let HirExpressionKind::Path(def) = &receiver.kind
+                && let Some(symbol) = self.resolver.get_symbol(*def)
+                && matches!(symbol.kind, crate::semantic::SymbolKind::Local)
+                && let Some(import_def) = self.imports.get(&symbol.name)
+                && *import_def != *def
+                && self
+                    .resolver
+                    .namespace_file_function_canonical(symbol.name, *method)
+                    .is_some()
+                && !self.receiver_has_genuine_method(receiver, *method, args.len())
+            {
+                self.calls.push((*def, *method, *import_def));
+            }
+            walk_expr(self, expr);
+        }
+    }
+    impl Calls<'_> {
+        fn receiver_has_genuine_method(
+            &self,
+            receiver: &crate::hir::HirExpression,
+            method: crate::lexer::Symbol,
+            arg_count: usize,
+        ) -> bool {
+            let Some(ty) = receiver.ty else {
+                return false;
+            };
+            let method_name = self.interner.resolve(method);
+            let mut ty = self.types.peel_access_marker(ty).1;
+            while let radix_types::Type::Alias(_, inner) | radix_types::Type::Ref(_, inner) = self.types.get(ty) {
+                ty = *inner;
+            }
+            let normalized = self.types.get(ty);
+            if crate::intrinsics::lookup_method_for_type(normalized, method_name, arg_count).is_some() {
+                return true;
+            }
+            let owner = match normalized {
+                radix_types::Type::Struct(def) | radix_types::Type::Interface(def) => Some(*def),
+                radix_types::Type::Applied(base, _) => match self.types.get(*base) {
+                    radix_types::Type::Struct(def) | radix_types::Type::Interface(def) => Some(*def),
+                    _ => None,
+                },
+                _ => None,
+            };
+            owner.is_some_and(|def| {
+                self.local_methods.contains(&(def, method))
+                    || self
+                        .resolver
+                        .imported_method_canonical_name(def, method)
+                        .is_some()
+            })
+        }
+    }
+    let mut collector =
+        Calls { resolver, types, interner, imports: &imports, local_methods: &local_methods, calls: &mut calls };
+    walk_program(&mut collector, hir);
+    for (binding, method, import_def) in calls {
+        r#gen.register_shadowed_namespace_call(binding, method, import_def);
     }
 }
 
