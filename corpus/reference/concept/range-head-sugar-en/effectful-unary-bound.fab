@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "A negative effectful unary bound is evaluated once on an empty walk."
+syntax = "for exclusive <end> let <item> { … }"
+related = ["itera", "exclusive"]
+
++++ faber
+fn bound() → int {
+    print "bound"
+    return 2
+}
+
+main {
+    for exclusive -bound() let i {
+        print i
+    }
+
+    print "done"
+}
+
++++ text stdout
+bound
+done
