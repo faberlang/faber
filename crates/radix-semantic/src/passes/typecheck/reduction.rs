@@ -1524,7 +1524,7 @@ fn check_range_reduction_expr(
                     | HirReductionOp::Max
                     | HirReductionOp::Min
                     | HirReductionOp::First
-            ) || (op == HirReductionOp::Count && implied_start_range(source)) =>
+            ) || op == HirReductionOp::Count =>
         {
             checker.constant_range_loop_type(source, bound)
         }
@@ -1635,17 +1635,6 @@ fn check_range_reduction_expr(
         return nullable;
     }
     result
-}
-
-/// Whether a written range source is an implied zero-start range (`exclusive` / `inclusive`).
-fn implied_start_range(source: &HirExpression) -> bool {
-    matches!(
-        &source.kind,
-        HirExpressionKind::Intervallum {
-            implied_start: true,
-            ..
-        }
-    )
 }
 
 /// Whether a written range's constant bounds prove it yields at least one value.

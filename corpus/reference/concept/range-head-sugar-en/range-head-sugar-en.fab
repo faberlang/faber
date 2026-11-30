@@ -199,6 +199,8 @@ main {
     print reduce via sum inclusive -3
     print reduce via count inclusive 0
     print reduce via count exclusive -3
+    print reduce via count from 1 ‥ 10 step 2
+    print reduce via count from 0 ‥ -3
     print reduce via product exclusive -3
     print reduce via product inclusive 0
     print reduce via product exclusive 0
@@ -309,6 +311,8 @@ reduction bounds
 0
 1
 0
+5
+3
 1
 0
 1

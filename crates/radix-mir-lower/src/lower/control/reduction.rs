@@ -618,7 +618,7 @@ impl FunctionBuilder<'_> {
             }
         };
         let result_ty = MirType::semantic(expr.ty?);
-        let term = if op == Op::First && body.is_none() {
+        let term = if matches!(op, Op::First | Op::Count) && body.is_none() {
             self.types.primitive(Primitive::Bivalens)
         } else if let Some(body) = body {
             struct TermType(Option<TypeId>);
