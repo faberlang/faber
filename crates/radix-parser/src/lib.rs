@@ -2307,6 +2307,9 @@ mod regex_literal_test;
 mod rounding_glyph_test;
 
 #[cfg(test)]
+#[path = "math_atom_test.rs"]
+mod math_atom_test;
+#[cfg(test)]
 #[path = "math_word_test.rs"]
 mod math_word_test;
 #[cfg(test)]
