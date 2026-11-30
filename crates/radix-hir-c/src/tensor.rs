@@ -6,8 +6,8 @@
 //! integer-element arithmetic under the store-time range rule, unary float math and integer
 //! absolute value, elementwise extrema, materialized rank-two transpose and materialize, and
 //! the whole-tensor reductions `summa` (exact float and checked integer), `mean`, `norm`, and float extrema
-//! use that carrier; integer extrema, `forma`, slices, axis reductions, and other tensor methods
-//! remain named refusals.
+//! use that carrier. Immediately materialized reshapes also copy; other reshapes, all slices,
+//! integer extrema, axis reductions, and other tensor methods remain named refusals.
 
 use crate::Emitter;
 use crate::Local;
@@ -1080,10 +1080,95 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Tensor(elem)).with_effect(effect))
     }
 
+    /// Fuse a reshape whose view is consumed immediately into its materialized copy.
+    fn tensor_materialized_reshape(
+        &mut self,
+        source: &HirExpression,
+        shape: &HirExpression,
+        elem: TensorElem,
+        dropped: bool,
+    ) -> Result<Operand, CodegenError> {
+        let tensor = self.expr(source)?;
+        if tensor.value != Value::Tensor(elem) {
+            return Err(unsupported("tensor receiver element family mismatch"));
+        }
+        let shape = self.expr(shape)?;
+        if shape.value != Value::List(Elem::Int) {
+            return Err(unsupported("tensor extents that are not an integer list"));
+        }
+        self.support.need(Helper::Tensor(elem.family()));
+        self.support.need(Helper::Trap);
+        let marker = elem.marker();
+        let src = format!("faber_t{}", self.temps);
+        self.temps += 1;
+        let dims = format!("faber_t{}", self.temps);
+        self.temps += 1;
+        let out = format!("faber_t{}", self.temps);
+        self.temps += 1;
+        let release = u8::from(is_fresh_tensor(source, self.names, self.types));
+        let trap = crate::trap::c_trap_lit(
+            radix_runtime_contract::tensor::ERR_FORMA_ELEMENT_COUNT,
+            radix_runtime_contract::trap::TrapKind::ProgramLogic,
+        );
+        let invalid_shape = crate::trap::c_trap_lit(
+            radix_runtime_contract::tensor::ERR_FORMA_RESHAPE_COUNT,
+            radix_runtime_contract::trap::TrapKind::ProgramLogic,
+        );
+        let overflow = crate::trap::c_trap_lit(
+            radix_runtime_contract::tensor::ERR_ELEMENT_COUNT_OVERFLOW,
+            radix_runtime_contract::trap::TrapKind::ProgramLogic,
+        );
+        let layout = crate::trap::c_trap_lit(
+            "tensor reshape requires a layout-preserving view",
+            radix_runtime_contract::trap::TrapKind::ProgramLogic,
+        );
+        let finish = if dropped {
+            format!("faber_tensor_{marker}_release(&{out}); (void)0;")
+        } else {
+            format!("{out};")
+        };
+        let text = format!(
+            "(__extension__ ({{ faber_tensor_{marker} {src} = ({}); \
+             faber_list_i64 *{dims} = ({}); \
+             if ({src}.storage == NULL) faber_trap(\"tensor reshape missing storage\"); \
+             for (int64_t axis = 0; axis < {dims}->len; ++axis) \
+                 if ({dims}->items[axis] < 0) {invalid_shape}; \
+             size_t count = 1; \
+             for (int64_t axis = 0; axis < {dims}->len; ++axis) {{ \
+                 uint64_t dimension = (uint64_t){dims}->items[axis]; \
+                 if ((uint64_t)(size_t)dimension != dimension || \
+                     (dimension != 0 && count > SIZE_MAX / (size_t)dimension)) {overflow}; \
+                 count *= (size_t)dimension; \
+             }} \
+             if (count != {src}.storage->data_length) {trap}; \
+             size_t stride = 1; \
+             for (int64_t axis = {dims}->len; axis > 0; --axis) {{ \
+                 uint64_t dimension = (uint64_t){dims}->items[axis - 1]; \
+                 if (dimension > PTRDIFF_MAX || \
+                     (dimension != 0 && stride > (size_t)PTRDIFF_MAX / (size_t)dimension)) {layout}; \
+                 stride *= (size_t)dimension; \
+             }} \
+             faber_tensor_{marker} {out} = faber_tensor_{marker}_from(\
+             (int64_t){src}.storage->data_length, {src}.storage->data, {dims}->len, {dims}->items); \
+             if ({release}u) {{ faber_tensor_{marker}_release(&{src}); }} {finish} }}))",
+            tensor.text, shape.text
+        );
+        Ok(Operand::new(
+            text,
+            if dropped {
+                Value::Void
+            } else {
+                Value::Tensor(elem)
+            },
+        )
+        .with_effect(tensor.effect || shape.effect))
+    }
+
     /// Lower the catalogued count, shape, `accipe`, `ponde`, `reple`, flatten, and rank-two transpose methods.
     /// Elementwise float math and integer absolute value are supported; the whole-tensor
     /// reductions `summa`, `mean`, `norm`, and float extrema lower through per-family helpers.
-    /// Materialize copies the dense carrier into independent storage; unsupported methods refuse.
+    /// Materialize copies the dense carrier into independent storage. An immediately materialized
+    /// reshape is fused into a checked copy; escaping views and unsupported methods refuse.
     pub(crate) fn tensor_method(
         &mut self,
         receiver: &HirExpression,
@@ -1119,6 +1204,46 @@ impl Emitter<'_> {
             .any(|arg| arg.name.is_some() || arg.spread || arg.marker.is_some())
         {
             return Err(not_yet("named, spread, or marked tensor method argument"));
+        }
+        // A view consumed immediately by materialize cannot escape: copy only after
+        // evaluating its shape, while retaining the refusal for observable aliases.
+        if matches!(
+            entry.mir_kind,
+            IntrinsicMirKind::Collection(MirCollectionOp::TensorMaterialize)
+        ) && args.is_empty()
+        {
+            if let HirExpressionKind::MethodCall(source, method, _, shape_args, _) = &receiver.kind
+            {
+                let is_reshape = source
+                    .ty
+                    .and_then(|ty| {
+                        radix_intrinsics::lookup_method_for_type_id(
+                            ty,
+                            self.types,
+                            self.names.resolve_symbol(*method),
+                            shape_args.len(),
+                        )
+                    })
+                    .is_some_and(|entry| {
+                        matches!(
+                            entry.mir_kind,
+                            IntrinsicMirKind::Collection(MirCollectionOp::TensorReshape)
+                        )
+                    });
+                if is_reshape
+                    && shape_args.len() == 1
+                    && shape_args[0].name.is_none()
+                    && !shape_args[0].spread
+                    && shape_args[0].marker.is_none()
+                {
+                    return self.tensor_materialized_reshape(
+                        source,
+                        &shape_args[0].expr,
+                        elem,
+                        result_dropped,
+                    );
+                }
+            }
         }
         let tensor = self.expr(receiver)?;
         if tensor.value != Value::Tensor(elem) {

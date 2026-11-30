@@ -1575,3 +1575,65 @@ fn matrix_length_evaluates_receiver_once() {
     let body = "fn make() → matrix<f32, [2, 2]> {\n    print 42\n    return [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>\n}\nmain {\n    print make().length()\n}";
     assert_eq!(crate::test_support::run_c(body), "42\n4\n");
 }
+
+#[test]
+fn tensor_materialized_reshape_copies_and_checks_count() {
+    let body = "main {
+    mut tf32[2, 2] value ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
+    let list<int> dims ← [4]
+    let tf32[4] copied ← value.reshape(dims).materialize()
+    value.fill(7.0)
+    print copied.flatten()
+    print copied.shape()
+}";
+    assert_eq!(
+        crate::test_support::run_c(body),
+        "[1.0, 2.0, 3.0, 4.0]\n[4]\n"
+    );
+    let body = "main {
+    let tf32[2] value ← [1.0, 2.0] ↦ tensor<f32, [2]>
+    let list<int> dims ← [3]
+    let tf32[3] copied ← value.reshape(dims).materialize()
+    print copied.flatten()
+}";
+    assert!(run_c_failure(body).contains("tensor forma element count mismatch"));
+}
+
+#[test]
+fn tensor_materialized_reshape_handles_empty_and_temporaries() {
+    let body = "main {
+    let tf32[2, 2] value ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
+    let list<int> dims ← [4]
+    value.transpose().reshape(dims).materialize()
+    print value.transpose().reshape(dims).materialize().flatten()
+}";
+    assert_eq!(crate::test_support::run_c(body), "[1.0, 3.0, 2.0, 4.0]\n");
+    let body = "main {
+    let tf32[0, 2] value ← empty
+    let list<int> dims ← [0]
+    let tf32[0] copied ← value.reshape(dims).materialize()
+    print copied.flatten()
+    print copied.shape()
+}";
+    assert_eq!(crate::test_support::run_c(body), "[]\n[0]\n");
+}
+
+#[test]
+fn tensor_materialized_reshape_evaluates_source_once_and_checks_dropped_result() {
+    let body = "fn make() → tf32[2] {
+    print 42
+    return [1.0, 2.0] ↦ tensor<f32, [2]>
+}
+main {
+    let list<int> dims ← [2]
+    let tf32[2] copy ← make().reshape(dims).materialize()
+    print copy.flatten()
+}";
+    assert_eq!(crate::test_support::run_c(body), "42\n[1.0, 2.0]\n");
+    let body = "main {
+    let tf32[2] value ← [1.0, 2.0] ↦ tensor<f32, [2]>
+    let list<int> dims ← [3]
+    value.reshape(dims).materialize()
+}";
+    assert!(run_c_failure(body).contains("tensor forma element count mismatch"));
+}
