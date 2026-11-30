@@ -86,13 +86,26 @@ fn assert_size_witness(fixture: &AnalyzedFixture, binding: &ResolvedGenericBindi
 }
 
 #[test]
-fn defaulted_alias_parameter_rejects_incompatible_argument() {
+fn defaulted_alias_parameter_accepts_matching_argument() {
     let fixture = compile(concat!(
         "typus Alias<T = textus> = T\n",
         "functio use_alias(Alias value) → textus { redde value }\n",
-        "functio g() → textus { redde use_alias(42) }\n",
+        "functio g() → textus { redde use_alias(\"salve\") }\n",
     ));
+    accepts(&fixture);
+}
+
+#[test]
+fn defaulted_alias_parameter_rejects_incompatible_argument() {
+    let source = include_str!(
+        "../../../../../corpus/behavior/named-type-defaults/defaulted-alias-argument-mismatch/main.fab"
+    );
+    let fixture = compile(source.split_once("+++ faber\n").unwrap().1);
     rejects_with_issue(&fixture, "argument_type_mismatch");
+    assert!(fixture.result.diagnostics.iter().any(|diagnostic| {
+        crate::semantic_spec(diagnostic.kind).code == "SEM010"
+            && diagnostic.issue() == Some("argument_type_mismatch")
+    }));
 }
 
 #[test]

@@ -1120,8 +1120,7 @@ impl Lowerer<'_> {
         }
         // Preserve the alias identity while substituting a type-only body. Size witnesses must
         // stay in Applied arguments for index-aware substitution, not enter the type-only map.
-        if symbol_kind == crate::SymbolKind::TypeAlias && has_declared_params && !params.is_empty()
-        {
+        if symbol_kind == crate::SymbolKind::TypeAlias && has_declared_params {
             let descriptors = self
                 .resolver
                 .generic_param_descriptors(def_id)

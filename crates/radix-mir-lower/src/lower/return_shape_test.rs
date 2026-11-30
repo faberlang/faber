@@ -149,13 +149,26 @@ fn stored_failable_async_future_with_caller_validates() {
 fn return_shapes_with_callers_validate() {
     let reference =
         include_str!("../../../../corpus/behavior/const-share-into-var/reference-result-alias-call-runtime/main.fab");
-    lower_source(corpus_body(reference), &["pick", "f", "empty_first"])
-        .unwrap_or_else(|errors| panic!("reference return with caller MIR failed: {errors:?}"));
+    lower_source(
+        corpus_body(reference),
+        &["pick", "pick_second", "f", "empty_first", "second_length"],
+    )
+    .unwrap_or_else(|errors| panic!("reference return with caller MIR failed: {errors:?}"));
 
     let defaults =
         include_str!("../../../../corpus/behavior/named-type-defaults/trailing-defaults-return-call-runtime/main.fab");
-    lower_source(corpus_body(defaults), &["use_alias", "make_box", "make_maybe", "use_contract"])
-        .unwrap_or_else(|errors| panic!("defaulted returns with callers MIR failed: {errors:?}"));
+    lower_source(
+        corpus_body(defaults),
+        &[
+            "use_alias",
+            "use_words",
+            "use_explicit",
+            "make_box",
+            "make_maybe",
+            "use_contract",
+        ],
+    )
+    .unwrap_or_else(|errors| panic!("defaulted returns with callers MIR failed: {errors:?}"));
 }
 
 #[test]
