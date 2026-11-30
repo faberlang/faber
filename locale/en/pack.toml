@@ -6546,7 +6546,7 @@ message = "scan group keys are not a literal key list"
 help = "Use one key expression or a literal list of key expressions; do not pass a list variable"
 
 [diagnostics.SEM010.issues.scan_operator_unsupported]
-message = "scan does not support argmax or argmin"
+message = "scan does not support first, argmax, or argmin"
 help = "use sum, product, max, min, all, any, or count for a scan"
 
 [diagnostics.SEM010.issues.scan_requires_shaped_iterable]

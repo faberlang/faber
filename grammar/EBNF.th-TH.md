@@ -557,7 +557,7 @@ carried_reducta_expr ::= 'ลดรูป' (itera_clause (',' itera_clause)* | '
 # [273] scan_expr
 scan_expr ::= 'scan' 'ผ่านทาง' scan_op ('total' ('inclusive' | 'exclusive'))? 'ออก' expression apud_clause scan_group? scan_order_clause? filum_clause 'กำหนด' IDENTIFIER conversio_tail? block_stmt
 # [274] scan_op
-scan_op ::= 'ผลรวม' | 'ผลคูณ' | 'สูงสุด' | 'ต่ำสุด' | 'ทั้งหมด' | 'ใดก็ได้' | 'นับ'
+scan_op ::= 'ผลรวม' | 'ผลคูณ' | 'สูงสุด' | 'ต่ำสุด' | 'ดัชนีค่าสูงสุด' | 'ดัชนีค่าต่ําสุด' | 'ตัวแรก' | 'ทั้งหมด' | 'ใดก็ได้' | 'นับ'
 # [275] scan_group
 scan_group ::= 'ตาม' expression
 # [276] scan_order_clause

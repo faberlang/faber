@@ -95,3 +95,28 @@ fn first_group_domain(unit: &crate::test_support::AnalyzedFixture) -> HirScanKey
     assert_eq!(domain.key_domains.len(), 1);
     domain.key_domains[0]
 }
+
+#[test]
+fn scan_positional_operators_are_refused_by_typecheck() {
+    for word in ["prima", "argmaxima", "argminima"] {
+        let source = format!(
+            r"
+@ nucleum
+functio prefixes(tensor<f32, [4]> xs) → tensor<f32, [4]> {{
+    redde scan via {word} ex xs apud [i] filum lane sit value {{ redde value }}
+}}
+"
+        );
+        let result = compile_and_get_result_la(&source);
+        assert!(
+            result
+                .result
+                .diagnostics
+                .iter()
+                .any(|d| d.kind == crate::SemanticErrorKind::TypeMismatch
+                    && d.issue() == Some("scan_operator_unsupported")),
+            "{word}: {:?}",
+            result.result.diagnostics
+        );
+    }
+}

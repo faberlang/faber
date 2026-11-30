@@ -28,8 +28,8 @@
 //! Failures accumulate structured diagnostics on the lowerer, usually with an
 //! `Error` expression; some retain recovery structure or an error type instead.
 //! Warnings can accompany a valid node. The semantic coordinator in `lib.rs`
-//! stops before typecheck on error-severity diagnostics. Parser invariants are
-//! still required: unsupported scan operators assert rather than recover.
+//! stops before typecheck on error-severity diagnostics. Unsupported scan
+//! operators are retained for typecheck to reject.
 //! Mutations affect lowering state, the interner, type table, and resolver
 //! metadata; the reader pack is borrowed read-only. This
 //! phase does not print diagnostics, read embedded files, open streams, execute
@@ -121,11 +121,6 @@ const ROUNDING_GLYPH_MARKER: &str = "__faber_glyph_round:";
 /// without a new diagnostic during template reordering. A non-`Error` result
 /// is not a success test; inspect diagnostic severity before continuing to
 /// typecheck. Warnings alone do not invalidate the tree.
-///
-/// # Panics
-///
-/// Panics for a manually constructed scan using `ArgMax`, `ArgMin`, or `First`;
-/// the parser excludes those operators from scan expressions.
 pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
     // Parentheses are not HIR nodes. Lower the inner expression under its own
     // identity so the presentation records keyed to it (an authored `∷`
@@ -434,11 +429,7 @@ fn lower_carried_reducta(
 /// nothing and is carried by no field. `group_domain: None` means no
 /// finite grouping-domain fact has been established yet; typecheck owns it.
 /// No grouping expression is represented by `group: None`.
-///
-/// # Panics
-///
-/// Panics for `ArgMax`, `ArgMin`, or `First`. `parse_scan_expr` in the parser
-/// rejects these operators, although the AST shares the reduction operator enum.
+/// Typecheck rejects operators that are not supported by scans.
 fn lower_scan(
     lowerer: &mut Lowerer,
     scan: &radix_syntax::ScanExpr,
@@ -499,11 +490,9 @@ fn lower_scan(
         radix_syntax::ReductaOp::All => radix_hir::HirReductionOp::All,
         radix_syntax::ReductaOp::Any => radix_hir::HirReductionOp::Any,
         radix_syntax::ReductaOp::Count => radix_hir::HirReductionOp::Count,
-        radix_syntax::ReductaOp::ArgMax
-        | radix_syntax::ReductaOp::ArgMin
-        | radix_syntax::ReductaOp::First => {
-            unreachable!("scan parser admits only value-prefix operators")
-        }
+        radix_syntax::ReductaOp::ArgMax => radix_hir::HirReductionOp::ArgMax,
+        radix_syntax::ReductaOp::ArgMin => radix_hir::HirReductionOp::ArgMin,
+        radix_syntax::ReductaOp::First => radix_hir::HirReductionOp::First,
     };
     let total = match scan.total {
         radix_syntax::ScanTotal::Inclusive => radix_hir::HirScanTotal::Inclusive,

@@ -1,0 +1,17 @@
++++ toml
+term = "scan-via-first"
+kind = "reject"
+category = "tensor"
+grammar = ["scan_expr", "scan_op"]
+locale = "en"
+diagnostics = ["SEM010:scan_operator_unsupported"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+@ kernel
+fn prefixes(tf32[4] xs) → tf32[4] {
+    return scan via first from xs at [i] thread lane let value { return value }
+}

@@ -557,7 +557,7 @@ carried_reducta_expr ::= 'اختزل' (itera_clause (',' itera_clause)* | 'عن'
 # [273] scan_expr
 scan_expr ::= 'scan' 'عبر' scan_op ('total' ('inclusive' | 'exclusive'))? 'من' expression apud_clause scan_group? scan_order_clause? filum_clause 'ليكن' IDENTIFIER conversio_tail? block_stmt
 # [274] scan_op
-scan_op ::= 'المجموع' | 'حاصل_الضرب' | 'الأقصى' | 'الأدنى' | 'الكل' | 'أي' | 'العدّ'
+scan_op ::= 'المجموع' | 'حاصل_الضرب' | 'الأقصى' | 'الأدنى' | 'فهرس_الأكبر' | 'فهرس_الأصغر' | 'الأول' | 'الكل' | 'أي' | 'العدّ'
 # [275] scan_group
 scan_group ::= 'حسب' expression
 # [276] scan_order_clause

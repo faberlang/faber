@@ -1882,7 +1882,8 @@ carried_reducta_expr := 'reducta' (itera_clause (',' itera_clause)* | 'de' expre
 # never captured as an accumulator seed. The total mode defaults to inclusive;
 # grouped keys require a compiler-proven finite domain.
 scan_expr := 'scan' 'via' scan_op ('scan_total' ('scan_inclusive' | 'scan_exclusive'))? 'ex' expression apud_clause scan_group? scan_order_clause? filum_clause 'sit' IDENTIFIER conversio_tail? block_stmt
-scan_op := 'summa' | 'factum' | 'maxima' | 'minima' | 'omnia' | 'quilibet' | 'numeratio'
+# Semantic analysis rejects prima, argmaxima, and argminima for scans.
+scan_op := 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'prima' | 'omnia' | 'quilibet' | 'numeratio'
 scan_group := 'pro' expression
 scan_order_clause := 'scan_order' ('ascendens' | 'descendens')
 # Sort expression. `via` is mandatory and selects the direction; `ex` sorts a

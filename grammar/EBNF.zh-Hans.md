@@ -557,7 +557,7 @@ carried_reducta_expr ::= '归约' (itera_clause (',' itera_clause)* | '借自' e
 # [273] scan_expr
 scan_expr ::= 'scan' '经由' scan_op ('total' ('inclusive' | 'exclusive'))? '取自' expression apud_clause scan_group? scan_order_clause? filum_clause '设' IDENTIFIER conversio_tail? block_stmt
 # [274] scan_op
-scan_op ::= '求和' | '求积' | '最大' | '最小' | '全部' | '任一' | '计数'
+scan_op ::= '求和' | '求积' | '最大' | '最小' | '最大值索引' | '最小值索引' | '第一个' | '全部' | '任一' | '计数'
 # [275] scan_group
 scan_group ::= '按' expression
 # [276] scan_order_clause

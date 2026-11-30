@@ -119,3 +119,28 @@ fn trailing_coalesce_wraps_the_whole_scan_expression() {
     assert_eq!(coalesce.op, BinOp::Coalesce);
     assert!(matches!(&coalesce.lhs.kind, ExprKind::Scan(_)));
 }
+
+#[test]
+fn scan_retains_positional_operators_for_semantic_refusal() {
+    for (word, expected) in [
+        ("prima", ReductaOp::First),
+        ("argmaxima", ReductaOp::ArgMax),
+        ("argminima", ReductaOp::ArgMin),
+    ] {
+        let source = format!(
+            "functio t(tensor<numerus, [4]> xs) → tensor<numerus, [4]> {{ redde scan via {word} ex xs apud [i] filum lane sit value {{ redde value }} }}"
+        );
+        let result = parse_ok_la(&source);
+        let program = result.program.expect("program");
+        let StmtKind::Func(function) = &program.statements[0].kind else {
+            panic!("expected function")
+        };
+        let StmtKind::Redde(statement) = &function.body.as_ref().unwrap().statements[0].kind else {
+            panic!("expected return")
+        };
+        let ExprKind::Scan(scan) = &statement.value.as_ref().unwrap().kind else {
+            panic!("expected scan")
+        };
+        assert_eq!(scan.op, expected);
+    }
+}

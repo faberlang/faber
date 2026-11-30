@@ -557,7 +557,7 @@ carried_reducta_expr ::= 'समेटो' (itera_clause (',' itera_clause)* | '
 # [273] scan_expr
 scan_expr ::= 'scan' 'द्वारा' scan_op ('total' ('inclusive' | 'exclusive'))? 'सेवन' expression apud_clause scan_group? scan_order_clause? filum_clause 'बैठा' IDENTIFIER conversio_tail? block_stmt
 # [274] scan_op
-scan_op ::= 'योग' | 'गुणनफल' | 'अधिकतम' | 'न्यूनतम' | 'सभी' | 'कोई' | 'गिनती'
+scan_op ::= 'योग' | 'गुणनफल' | 'अधिकतम' | 'न्यूनतम' | 'argmax' | 'argmin' | 'पहला' | 'सभी' | 'कोई' | 'गिनती'
 # [275] scan_group
 scan_group ::= 'अनुसार' expression
 # [276] scan_order_clause

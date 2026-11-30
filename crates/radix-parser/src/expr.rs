@@ -2708,6 +2708,9 @@ impl Parser {
                 Some("factum") => ReductaOp::Product,
                 Some("maxima") => ReductaOp::Max,
                 Some("minima") => ReductaOp::Min,
+                Some("argmaxima") => ReductaOp::ArgMax,
+                Some("argminima") => ReductaOp::ArgMin,
+                Some("prima") => ReductaOp::First,
                 Some("omnia") => ReductaOp::All,
                 Some("quilibet") => ReductaOp::Any,
                 Some("numeratio") => ReductaOp::Count,
@@ -2806,13 +2809,16 @@ impl Parser {
         })
     }
 
-    /// Report the scan operator slot using only the reduction operators scans admit.
+    /// Report the reduction words recognized in the scan operator slot.
     fn scan_operator_error(&self) -> ParseError {
         self.scan_expected_keyword_error(&[
             "summa",
             "factum",
             "maxima",
             "minima",
+            "argmaxima",
+            "argminima",
+            "prima",
             "omnia",
             "quilibet",
             "numeratio",

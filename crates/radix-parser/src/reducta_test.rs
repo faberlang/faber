@@ -336,11 +336,14 @@ fn prima_remains_an_ordinary_identifier_outside_the_via_slot() {
 }
 
 #[test]
-fn scan_refuses_the_first_operator() {
+fn scan_parses_the_first_operator_for_semantic_checking() {
     let result = parse_program_la(
         "functio t(tensor<fractus, [4]> xs) → tensor<fractus, [4]> { scan via prima ex xs apud [i] filum lane sit v { redde v } }",
     );
-    assert!(!result.success(), "scan admits only value-prefix operators");
+    assert!(
+        result.success(),
+        "scan operator should reach semantic checking"
+    );
 }
 
 #[test]

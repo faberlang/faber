@@ -1791,7 +1791,7 @@ pub struct CarriedReductaExpr {
 /// identity.
 #[derive(Debug)]
 pub struct ScanExpr {
-    /// Prefix-combine operation; the parser admits only the scan-supported subset.
+    /// Prefix-combine operation; semantic analysis checks scan support.
     pub op: ReductaOp,
     /// Inclusive/exclusive prefix convention; defaults to `Inclusive` when unwritten.
     pub total: ScanTotal,

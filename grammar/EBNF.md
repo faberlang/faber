@@ -557,7 +557,7 @@ carried_reducta_expr ::= 'reducta' (itera_clause (',' itera_clause)* | 'de' expr
 # [273] scan_expr
 scan_expr ::= 'scan' 'via' scan_op ('scan_total' ('scan_inclusive' | 'scan_exclusive'))? 'ex' expression apud_clause scan_group? scan_order_clause? filum_clause 'sit' IDENTIFIER conversio_tail? block_stmt
 # [274] scan_op
-scan_op ::= 'summa' | 'factum' | 'maxima' | 'minima' | 'omnia' | 'quilibet' | 'numeratio'
+scan_op ::= 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'prima' | 'omnia' | 'quilibet' | 'numeratio'
 # [275] scan_group
 scan_group ::= 'pro' expression
 # [276] scan_order_clause

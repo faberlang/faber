@@ -557,7 +557,7 @@ carried_reducta_expr ::= 'rút_gọn' (itera_clause (',' itera_clause)* | 'ra' e
 # [273] scan_expr
 scan_expr ::= 'scan' 'thông_qua' scan_op ('total' ('inclusive' | 'exclusive'))? 'từ' expression apud_clause scan_group? scan_order_clause? filum_clause 'đặt' IDENTIFIER conversio_tail? block_stmt
 # [274] scan_op
-scan_op ::= 'tổng' | 'tích' | 'lớn_nhất' | 'nhỏ_nhất' | 'tất_cả' | 'bất_kỳ' | 'đếm'
+scan_op ::= 'tổng' | 'tích' | 'lớn_nhất' | 'nhỏ_nhất' | 'argmax' | 'argmin' | 'đầu_tiên' | 'tất_cả' | 'bất_kỳ' | 'đếm'
 # [275] scan_group
 scan_group ::= 'theo' expression
 # [276] scan_order_clause

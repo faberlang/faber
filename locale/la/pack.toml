@@ -6971,3 +6971,7 @@ help = "conversio ligaminis reductionis in hoc scopo nondum emittitur"
 [diagnostics.SEM011.issues.slice_view_target_unsupported]
 message = "visus sectionis octetorum in hoc scopo nondum sustinentur"
 help = "utere scopo cum visibus sectionis octetorum: Rust vel CLIF"
+
+[diagnostics.SEM010.issues.scan_operator_unsupported]
+message = "scan non admittit prima, argmaxima, aut argminima"
+help = "ad scan utere summa, factum, maxima, minima, omnia, quilibet, aut numeratio"
