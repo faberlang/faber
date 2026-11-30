@@ -417,3 +417,99 @@ fn conversio_params_rewrite_in_both_forms() {
         vec![conversion.id, assignment.id, forwarded.id]
     );
 }
+
+#[test]
+fn via_slots_forward_symbolic_policy_bindings_without_claiming_concrete_words() {
+    use radix_hir::{HirBlock, HirReductionOp, HirScanTotal, HirSortDirection, HirSortSource};
+    use radix_types::GenericPolicyArg::{Param, Policy};
+
+    let mut interner = Interner::new();
+    let v = interner.intern("V");
+    let w = interner.intern("W");
+    let sum = interner.intern("sum");
+    let bindings = [(v, Param(w)), (w, Policy(sum))];
+    let literal = || HirExpression {
+        id: HirId(0),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
+        ty: None,
+        span: Span::default(),
+    };
+    let mut reduction = HirExpression {
+        kind: HirExpressionKind::Reduction {
+            op: HirReductionOp::Param(v),
+            source: Box::new(literal()),
+            lockstep: vec![],
+            coordinates: vec![],
+            walk_coordinates: vec![],
+            group: None,
+            filum: false,
+            binding: None,
+            filter: None,
+            body: None,
+            identity: None,
+            mutable: false,
+            prelude: vec![],
+            raw_binding: None,
+        },
+        ..literal()
+    };
+    let mut scan = HirExpression {
+        kind: HirExpressionKind::Scan {
+            op: HirReductionOp::Param(v),
+            total: HirScanTotal::Inclusive,
+            source: Box::new(literal()),
+            coordinates: vec![],
+            group: None,
+            group_domain: None,
+            order: HirSortDirection::Ascending,
+            binding: (DefId(0), v),
+            body: HirBlock {
+                statements: vec![],
+                expr: None,
+                span: Span::default(),
+                breakable: None,
+                end: None,
+            },
+        },
+        ..literal()
+    };
+    let mut sort = HirExpression {
+        kind: HirExpressionKind::Sort {
+            direction: HirSortDirection::Param(v),
+            source_mode: HirSortSource::Values,
+            source: Box::new(literal()),
+            binding: None,
+            body: None,
+            mutable: false,
+        },
+        ..literal()
+    };
+    let mut types = TypeTable::default();
+    let mut next_hir = 0;
+    let mut conversion_policy_exprs = vec![];
+    let mut rewriter = InstanceRewriter {
+        type_map: &FxHashMap::default(),
+        index_map: &FxHashMap::default(),
+        policy_bindings: &bindings,
+        size_values: &FxHashMap::default(),
+        integer_envelopes: &FxHashMap::default(),
+        types: &mut types,
+        interner: &mut interner,
+        next_hir: &mut next_hir,
+        conversion_policy_exprs: &mut conversion_policy_exprs,
+    };
+    rewriter.visit_expr_mut(&mut reduction);
+    rewriter.visit_expr_mut(&mut scan);
+    rewriter.visit_expr_mut(&mut sort);
+    assert!(
+        matches!(reduction.kind, HirExpressionKind::Reduction { op: HirReductionOp::Param(name), .. } if name == w)
+    );
+    assert!(
+        matches!(scan.kind, HirExpressionKind::Scan { op: HirReductionOp::Param(name), order: HirSortDirection::Ascending, .. } if name == w)
+    );
+    assert!(
+        matches!(sort.kind, HirExpressionKind::Sort { direction: HirSortDirection::Param(name), .. } if name == w)
+    );
+    assert_eq!(forwarded_policy_param(w, &bindings), w);
+    assert_eq!(forwarded_policy_param(sum, &bindings), sum);
+}

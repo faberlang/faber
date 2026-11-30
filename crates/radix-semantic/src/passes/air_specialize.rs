@@ -1471,6 +1471,18 @@ fn integer_param_envelopes(
         .collect()
 }
 
+/// Forward symbolic via slots simultaneously. Concrete policies remain unresolved until
+/// compatibility checking can select an operator for the specialized expression.
+fn forwarded_policy_param(
+    name: Symbol,
+    bindings: &[(Symbol, radix_types::GenericPolicyArg)],
+) -> Symbol {
+    match radix_types::GenericPolicyArg::Param(name).substitute_bindings(bindings) {
+        radix_types::GenericPolicyArg::Param(forwarded) => forwarded,
+        radix_types::GenericPolicyArg::Policy(_) => name,
+    }
+}
+
 impl HirVisitorMut for InstanceRewriter<'_> {
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
         expr.id = HirId(next_id(self.next_hir));
@@ -1498,6 +1510,16 @@ impl HirVisitorMut for InstanceRewriter<'_> {
             expr.kind = HirExpressionKind::Literal(HirLiteral::Int(value));
         }
         match &mut expr.kind {
+            HirExpressionKind::Reduction { op, .. } | HirExpressionKind::Scan { op, .. } => {
+                if let radix_hir::HirReductionOp::Param(name) = op {
+                    *name = forwarded_policy_param(*name, self.policy_bindings);
+                }
+            }
+            HirExpressionKind::Sort { direction, .. } => {
+                if let radix_hir::HirSortDirection::Param(name) = direction {
+                    *name = forwarded_policy_param(*name, self.policy_bindings);
+                }
+            }
             HirExpressionKind::Call(_, type_args, _, _)
             | HirExpressionKind::MethodCall(_, _, type_args, _, _) => {
                 for type_arg in type_args {
