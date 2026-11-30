@@ -354,8 +354,10 @@ The copy-into rules, each a named diagnostic:
 - A `⇇` target is a place (tensor storage or a `Sink<T>` value), never a call; program output is `print` (la `nota`).
 
 Execution paths: the MIR runner, Cranelift JIT, Rust (`Tensor::write_values`), and Metal/WGSL
-kernels (the value is computed straight into the output buffer) carry it; TS, Go,
-Swift, LLVM, Wasm and sexp fail closed by name. Teaching exemplum:
+kernels (the value is computed straight into the output buffer) carry it. TypeScript and Python
+emit the carrier's `writeValues` call, and Go emits `Impone`; Swift, LLVM, Wasm and sexp
+fail closed by name. See `crates/radix-module/src/codegen/copy_into_emit_test.rs` for
+source-emitter coverage. Teaching exemplum:
 `corpus/reference/operator/transfer/transfer.fab` (negatives `transfer/copy-into-*-reject.fab`).
 
 ## Classes, Interfaces, Unions
