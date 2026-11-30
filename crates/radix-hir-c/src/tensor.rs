@@ -1946,6 +1946,13 @@ impl Emitter<'_> {
         r: Operand,
         result_ty: Option<TypeId>,
     ) -> Result<Operand, CodegenError> {
+        if matches!(op, HirBinOp::And | HirBinOp::Or)
+            && matches!(l.value, Value::Tensor(TensorElem::Bool) | Value::Truth)
+            && matches!(r.value, Value::Tensor(TensorElem::Bool) | Value::Truth)
+            && (matches!(l.value, Value::Tensor(_)) || matches!(r.value, Value::Tensor(_)))
+        {
+            return self.tensor_integer_binary(op, left, right, l, r, result_ty);
+        }
         if (matches!(l.value, Value::Tensor(elem) if integer_tensor_elem(elem))
             || matches!(r.value, Value::Tensor(elem) if integer_tensor_elem(elem)))
             && matches!(
@@ -2058,7 +2065,9 @@ impl Emitter<'_> {
         result_ty: Option<TypeId>,
     ) -> Result<Operand, CodegenError> {
         let tensor_elem = |value: Value| match value {
-            Value::Tensor(elem) if integer_tensor_elem(elem) => Some(elem),
+            Value::Tensor(elem) if integer_tensor_elem(elem) || elem == TensorElem::Bool => {
+                Some(elem)
+            }
             _ => None,
         };
         let (Some(_), Some(result_ty)) = (
@@ -2073,14 +2082,19 @@ impl Emitter<'_> {
             return Err(unsupported("integer tensor lift result is not a tensor"));
         };
         if !integer_tensor_elem(out_elem)
+            && !(out_elem == TensorElem::Bool && matches!(op, HirBinOp::And | HirBinOp::Or))
             && !(op == HirBinOp::TrueDiv
                 && matches!(out_elem, TensorElem::Float | TensorElem::Float32))
         {
             return Err(not_yet("integer tensor lift to an unsupported element"));
         }
-        if !matches!(l.value, Value::Tensor(_) | Value::Int | Value::Exact)
-            || !matches!(r.value, Value::Tensor(_) | Value::Int | Value::Exact)
-        {
+        if !matches!(
+            l.value,
+            Value::Tensor(_) | Value::Int | Value::Exact | Value::Truth
+        ) || !matches!(
+            r.value,
+            Value::Tensor(_) | Value::Int | Value::Exact | Value::Truth
+        ) {
             return Err(not_yet("integer tensor lift with a non-integer scalar"));
         }
         let tensor_left = matches!(l.value, Value::Tensor(_));
@@ -2128,7 +2142,17 @@ impl Emitter<'_> {
             HirBinOp::HadamardDiv => HirBinOp::Div,
             other => other,
         };
-        let value = if scalar_op == HirBinOp::TrueDiv {
+        let value = if matches!(scalar_op, HirBinOp::And | HirBinOp::Or) {
+            let glyph = if scalar_op == HirBinOp::And {
+                "&&"
+            } else {
+                "||"
+            };
+            Operand::new(
+                format!("({}) {glyph} ({})", left_operand.text, right_operand.text),
+                Value::Truth,
+            )
+        } else if scalar_op == HirBinOp::TrueDiv {
             self.float_binary(scalar_op, left_operand, right_operand)?
         } else {
             let modular_origin = matches!(left_elem, Some(TensorElem::Modular(_)))

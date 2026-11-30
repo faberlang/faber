@@ -42,13 +42,53 @@ fn boolean_tensor_not_lifts_and_preserves_source() {
 }
 
 #[test]
-fn boolean_tensor_logic_keeps_the_shared_lift_refusal() {
-    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit lista<bivalens> values ← [verum, falsum]\n    sit tensor<bivalens, [2]> t ← values ↦ tensor<bivalens, [2]>\n    sit tensor<bivalens, [2]> result ← t et t\n    nota result.flatten()\n}\n";
-    rejected_shaped_lift(
-        "tensor_bool_logic.fab",
-        source,
-        radix_codegen_shared::tensor_lift_gate::ISSUE,
+fn boolean_tensor_logic_lifts_both_operators() {
+    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit lista<bivalens> x ← [verum, verum, falsum, falsum]\n    sit lista<bivalens> y ← [verum, falsum, verum, falsum]\n    sit tensor<bivalens, [4]> a ← x ↦ tensor<bivalens, [4]>\n    sit tensor<bivalens, [4]> b ← y ↦ tensor<bivalens, [4]>\n    sit tensor<bivalens, [4]> c ← a et b\n    sit tensor<bivalens, [4]> d ← a aut b\n    sit tensor<bivalens, [4]> e ← a et falsum\n    sit tensor<bivalens, [4]> f ← verum aut b\n    nota c.flatten()\n    nota d.flatten()\n    nota e.flatten()\n    nota f.flatten()\n    nota a.flatten()\n}\n";
+    let code = crate::test_support::program("tensor_bool_logic.fab", source);
+    assert_eq!(
+        run_c_code(&code),
+        "[verum, falsum, falsum, falsum]\n[verum, verum, verum, falsum]\n[falsum, falsum, falsum, falsum]\n[verum, verum, verum, verum]\n[verum, verum, falsum, falsum]\n"
     );
+}
+
+#[test]
+fn boolean_tensor_logic_evaluates_scalar_even_when_cells_decide() {
+    let source = r#"fn side() → bool {
+    print 42
+    return true
+}
+main {
+    let list<bool> values ← [false, false]
+    let tensor<bool, [2]> a ← values ↦ tensor<bool, [2]>
+    let tensor<bool, [2]> b ← a and side()
+    print b.flatten()
+}"#;
+    let code = crate::test_support::program(
+        "tensor_bool_effect.fab",
+        &crate::test_support::inline(source),
+    );
+    assert_eq!(run_c_code(&code), "42\n[false, false]\n");
+}
+
+#[test]
+fn boolean_tensor_logic_evaluates_both_scalar_orders() {
+    let source = r#"fn side(bool value) → bool {
+    print 42
+    return value
+}
+main {
+    let list<bool> values ← [true, true]
+    let tensor<bool, [2]> a ← values ↦ tensor<bool, [2]>
+    let tensor<bool, [2]> b ← a or side(false)
+    let tensor<bool, [2]> c ← side(false) and a
+    print b.flatten()
+    print c.flatten()
+}"#;
+    let code = crate::test_support::program(
+        "tensor_bool_effect_orders.fab",
+        &crate::test_support::inline(source),
+    );
+    assert_eq!(run_c_code(&code), "42\n42\n[true, true]\n[false, false]\n");
 }
 
 #[test]

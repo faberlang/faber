@@ -551,33 +551,39 @@ fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpr
             let (left, right) = (class(lhs), class(rhs));
             match (left, right) {
                 (Some(Ty::Tensor(a)), Some(Ty::Tensor(b))) => {
-                    (a == b
-                        && is_float_tensor(a)
-                        && matches!(
-                            op,
-                            HirBinOp::Add
-                                | HirBinOp::Sub
-                                | HirBinOp::Hadamard
-                                | HirBinOp::HadamardDiv
-                        ))
+                    (a == crate::ty::TensorElem::Bool
+                        && b == a
+                        && matches!(op, HirBinOp::And | HirBinOp::Or))
+                        || (a == b
+                            && is_float_tensor(a)
+                            && matches!(
+                                op,
+                                HirBinOp::Add
+                                    | HirBinOp::Sub
+                                    | HirBinOp::Hadamard
+                                    | HirBinOp::HadamardDiv
+                            ))
                         || (is_integer_tensor(a) && is_integer_tensor(b) && is_lift_arithmetic(op))
                 }
                 (Some(Ty::Tensor(element)), Some(scalar))
                 | (Some(scalar), Some(Ty::Tensor(element))) => {
-                    (is_float_tensor(element)
-                        && matches!(
-                            (element, scalar),
-                            (crate::ty::TensorElem::Float, Ty::Float)
-                                | (crate::ty::TensorElem::Float32, Ty::Float32)
-                        )
-                        && matches!(
-                            op,
-                            HirBinOp::Add
-                                | HirBinOp::Sub
-                                | HirBinOp::Mul
-                                | HirBinOp::Div
-                                | HirBinOp::TrueDiv
-                        ))
+                    (element == crate::ty::TensorElem::Bool
+                        && scalar == Ty::Bool
+                        && matches!(op, HirBinOp::And | HirBinOp::Or))
+                        || (is_float_tensor(element)
+                            && matches!(
+                                (element, scalar),
+                                (crate::ty::TensorElem::Float, Ty::Float)
+                                    | (crate::ty::TensorElem::Float32, Ty::Float32)
+                            )
+                            && matches!(
+                                op,
+                                HirBinOp::Add
+                                    | HirBinOp::Sub
+                                    | HirBinOp::Mul
+                                    | HirBinOp::Div
+                                    | HirBinOp::TrueDiv
+                            ))
                         || (is_integer_tensor(element)
                             && is_integer_scalar(scalar)
                             && is_lift_arithmetic(op))
