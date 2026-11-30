@@ -267,3 +267,109 @@ fn carried_reduce_is_refused_by_name_in_device_lowering() {
         "the refusal must not emit a partial fold"
     );
 }
+
+/// Exercise the device CFG builder without relaxing the device admission guard.
+#[test]
+fn carried_reduce_device_fold_builder_handles_range_and_stop() {
+    for leg in 0..3 {
+        let types = TypeTable::new();
+        let numerus = types.primitive(Primitive::Numerus);
+        let vacuum = types.primitive(Primitive::Vacuum);
+        let carry = DefId(801);
+        let range = HirExpression {
+            id: HirId(801),
+            kind: HirExpressionKind::Intervallum {
+                start: Box::new(int_lit(802, 0, numerus)),
+                end: Box::new(int_lit(803, 3, numerus)),
+                step: None,
+                kind: HirRangeKind::Exclusive,
+                implied_start: false,
+            },
+            ty: None,
+            span: Span::default(),
+        };
+        let nest = HirExpression {
+            id: HirId(804),
+            kind: HirExpressionKind::Itera {
+                mode: HirIteraMode::Ab,
+                coordinates: Vec::new(),
+                filum: None,
+                binding: DefId(802),
+                binding_name: Symbol(802),
+                binding_ty: Some(numerus),
+                mutable: false,
+                iter: Box::new(range),
+                body: HirBlock::simple(
+                    if leg == 0 {
+                        vec![]
+                    } else {
+                        vec![HirStatement {
+                            id: HirId(805),
+                            kind: if leg == 2 {
+                                HirStatementKind::ReduceStop
+                            } else {
+                                HirStatementKind::ReduceNext(int_lit(808, 9, numerus))
+                            },
+                            span: Span::default(),
+                        }]
+                    },
+                    None,
+                    Span::default(),
+                ),
+            },
+            ty: Some(vacuum),
+            span: Span::default(),
+        };
+        let carried = HirExpression {
+            id: HirId(806),
+            kind: HirExpressionKind::CarriedReduce {
+                init: Box::new(int_lit(807, 7, numerus)),
+                carry: (carry, Symbol(801)),
+                state_ty: Some(numerus),
+                levels: 1,
+                nest: Box::new(nest),
+            },
+            ty: Some(numerus),
+            span: Span::default(),
+        };
+        let mut builder = FunctionBuilder::new(&types);
+        builder.device_role = Some(MirDeviceRole::Kernel);
+        builder.context.kernel_lowering = KernelLowering::Device;
+        let entry = builder.fresh_block(Span::default());
+        builder.switch_to(entry);
+        let result = builder
+            .lower_carried_reduce_fold(&carried)
+            .expect("device fold CFG");
+        assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+        let state = builder.bindings.get(&carry).expect("carry bound").local;
+        assert_eq!(result, MirOperand::Place(MirPlace::local(state)));
+        assert!(builder.blocks.len() > 2, "fold must emit loop and exit blocks");
+        let state_stores = builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .filter(
+                |stmt| matches!(&stmt.kind, MirStatementKind::Assign { place, .. } if *place == MirPlace::local(state)),
+            )
+            .count();
+        assert_eq!(
+            state_stores,
+            if leg == 1 { 2 } else { 1 },
+            "only next replaces the initial state"
+        );
+        let exit = builder.current.expect("exit block");
+        if leg == 2 {
+            assert!(
+                builder
+                    .blocks
+                    .iter()
+                    .filter(
+                        |block| matches!(&block.terminator, Some(term) if term.kind == MirTerminatorKind::Goto(exit))
+                    )
+                    .count()
+                    >= 2,
+                "stop and normal completion must reach the exit"
+            );
+        }
+    }
+}

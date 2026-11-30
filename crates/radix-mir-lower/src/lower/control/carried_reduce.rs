@@ -78,7 +78,7 @@ impl FunctionBuilder<'_> {
     /// block. Faults propagate through the enclosing handler/error edges without producing a
     /// final state.
     pub(in crate::lower) fn lower_carried_reduce_expr(&mut self, expr: &HirExpression) -> Option<MirOperand> {
-        let HirExpressionKind::CarriedReduce { init, carry, state_ty, levels, nest } = &expr.kind else {
+        let HirExpressionKind::CarriedReduce { .. } = &expr.kind else {
             return None;
         };
         let span = expr.span;
@@ -91,6 +91,15 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(span, "reducta_carry_check_pending"));
             return None;
         }
+        self.lower_carried_reduce_fold(expr)
+    }
+
+    /// Build the inline fold after the caller has established backend admission.
+    fn lower_carried_reduce_fold(&mut self, expr: &HirExpression) -> Option<MirOperand> {
+        let HirExpressionKind::CarriedReduce { init, carry, state_ty, levels, nest } = &expr.kind else {
+            return None;
+        };
+        let span = expr.span;
         let Some(state_ty_id) = state_ty.or(expr.ty) else {
             self.errors
                 .push(MirError::missing_type(span, "carried reduction state"));
