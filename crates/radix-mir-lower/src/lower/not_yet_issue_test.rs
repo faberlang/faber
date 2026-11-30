@@ -172,3 +172,13 @@ fn parameterized_reduction_is_refused_before_visiting_source() {
             .all(|error| error.issue != "unsupported_mir_lowering_parameterized_reduction_operator_not_yet")
     );
 }
+
+#[test]
+fn attention_source_op_is_refused_but_softmax_is_not() {
+    let span = Span::default();
+    let error = runtime::unsupported_source_collection_op(MirCollectionOp::TensorBatchedAttention, span)
+        .expect("source attention must not emit the fused operation");
+    assert_eq!(error.issue, "unsupported_mir_lowering_source_tensor_attention_lowering_not_yet");
+    assert_eq!(error.span, span);
+    assert!(runtime::unsupported_source_collection_op(MirCollectionOp::TensorSoftmax, span).is_none());
+}

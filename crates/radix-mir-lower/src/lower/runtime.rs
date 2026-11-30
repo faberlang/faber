@@ -45,6 +45,16 @@ mod shape;
 mod tensor_conversion;
 mod text_methods;
 
+// Source attention has a different operand contract from the fused MIR operation.
+// Keep it closed until source lowering can construct the fused operands.
+pub(super) fn unsupported_source_collection_op(op: MirCollectionOp, span: Span) -> Option<MirError> {
+    if op == MirCollectionOp::TensorBatchedAttention {
+        Some(MirError::not_yet(span, "source tensor attention lowering"))
+    } else {
+        None
+    }
+}
+
 /// What hoisting a method-call receiver ahead of its callback produced.
 enum ReceiverHoist {
     /// The receiver can be evaluated where it is written: the callback is inline, or the receiver
@@ -1357,6 +1367,10 @@ impl FunctionBuilder<'_> {
             other => self.lookup_method_for_payload(other, method_name, args.len())?,
         };
         let op = radix_intrinsics::mir_collection_op(entry)?;
+        if let Some(error) = unsupported_source_collection_op(op, span) {
+            self.errors.push(error);
+            return None;
+        }
         if method_name == "softmax" {
             let mask = match self.resolved_catalog_policy_word(span, "mask", "full") {
                 Ok(mask) => mask,
