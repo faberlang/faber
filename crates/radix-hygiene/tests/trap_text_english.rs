@@ -457,6 +457,11 @@ fn scan_interpolation(chars: &mut SourceChars<'_>, out: &mut Extracted) {
                 property = true;
                 expression_start = false;
             }
+            '+' | '-' if chars.peek() == Some(&ch) => {
+                // Prefix operators still expect an operand; postfix operators do not.
+                chars.next();
+                property = false;
+            }
             ')' | ']' => {
                 expression_start = false;
                 property = false;
@@ -804,4 +809,28 @@ fn typescript_interpolation_regex_and_property_division() {
             .collect::<Vec<_>>(),
         ["itera", "ok"]
     );
+}
+
+#[test]
+fn typescript_interpolation_postfix_division_preserves_following_literals() {
+    for source in [
+        r#"`${count++ / 2} ${"numerus"} tail`"#,
+        r#"`${count-- / 2} ${"numerus"} tail`"#,
+        r#"`${++count / 2} ${"numerus"} tail`"#,
+        r#"`${count + /"/.test(x)} ${"numerus"} tail`"#,
+    ] {
+        assert_eq!(
+            quoted_literals(source, Language::TypeScript)
+                .iter()
+                .map(|(_, s)| s.as_str())
+                .collect::<Vec<_>>(),
+            ["numerus"],
+            "{source}"
+        );
+        assert_eq!(
+            template_prose(source).last().unwrap().1,
+            " tail",
+            "{source}"
+        );
+    }
 }
