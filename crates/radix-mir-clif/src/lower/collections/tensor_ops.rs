@@ -3,9 +3,9 @@
 use crate::abi::{self, RuntimeSymbol};
 use crate::lower::{
     Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirBinaryMathFunction,
-    MirBuiltinEdgePolicy, MirCollectionOp, MirLiftOp, MirMathFunction, MirOperand, MirPlace,
-    MirRuntimeCall, NumericWidth, Primitive, Rep, Type, Value, packed_tensor_kind_code, rep_of,
-    resolve, tensor_kind_code, tensor_store_kind_code, types,
+    MirBuiltinEdgePolicy, MirCollectionOp, MirFunctionId, MirLiftOp, MirMathFunction, MirOperand,
+    MirPlace, MirRuntimeCall, NumericWidth, Primitive, Rep, Type, Value, packed_tensor_kind_code,
+    rep_of, resolve, tensor_kind_code, tensor_store_kind_code, types,
 };
 
 use super::scalar::is_unsigned_int_type;
@@ -434,6 +434,57 @@ impl FunctionLower<'_, '_> {
         let resolved = self
             .call_runtime(&abi::device::TENSOR_LIMES_BUILTIN, &[handle, code])?
             .ok_or_else(|| Decline::new("tensor edge resolution result"))?;
+        self.define_result(destination, Some(resolved), Rep::Tensor)
+    }
+
+    /// Resolve a pending shifted view under one user edge policy.
+    ///
+    /// Each callback travels as the address of its function-value shim, which takes the run arena,
+    /// one unused environment word, the policy receiver and the callback arguments. The bridge
+    /// keeps both addresses with the resolved view; a policy without a value transform passes a
+    /// zero code pointer instead of a second shim.
+    ///
+    /// # Errors
+    ///
+    /// Unknown callback IDs, non-tensor receivers and runtime import failures decline.
+    pub(in crate::lower) fn tensor_limes_custom(
+        &mut self,
+        destination: Option<&MirPlace>,
+        remap: MirFunctionId,
+        transform: Option<MirFunctionId>,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let ([receiver], Some(destination)) = (args, destination) else {
+            return Err(Decline::new("tensor edge custom resolution shape"));
+        };
+        let (handle, rep) = self.scalar(receiver)?;
+        if rep != Rep::Tensor {
+            return Err(Decline::new("tensor edge custom resolution receiver"));
+        }
+        let pointer = self.state.pointer;
+        let remap = self.state.value_shim(remap)?;
+        let remap = self
+            .state
+            .module
+            .declare_func_in_func(remap, self.builder.func);
+        let remap = self.builder.ins().func_addr(pointer, remap);
+        let transform = match transform {
+            Some(function) => {
+                let shim = self.state.value_shim(function)?;
+                let reference = self
+                    .state
+                    .module
+                    .declare_func_in_func(shim, self.builder.func);
+                self.builder.ins().func_addr(pointer, reference)
+            }
+            None => self.builder.ins().iconst(types::I64, 0),
+        };
+        let resolved = self
+            .call_runtime(
+                &abi::device::TENSOR_LIMES_CUSTOM,
+                &[handle, remap, transform],
+            )?
+            .ok_or_else(|| Decline::new("tensor edge custom resolution result"))?;
         self.define_result(destination, Some(resolved), Rep::Tensor)
     }
 

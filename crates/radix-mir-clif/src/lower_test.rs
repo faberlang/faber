@@ -4959,6 +4959,137 @@ fn tensor_shift_and_builtin_edge_resolution_stay_lazy_bridge_views() {
     }
 }
 
+/// A user edge policy crosses as two callback addresses: the remap and transform shims are
+/// materialized for the bridge, which keeps both with the resolved view so an in-bounds read
+/// bypasses them. The policy never resolves through the built-in symbol.
+#[test]
+fn custom_edge_policy_resolution_crosses_both_callback_addresses() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let integer = types.primitive(Primitive::Numerus);
+    let offsets = types.array(integer);
+    let extent = types.intern_index(IndexExpr::Literal(3));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(float, shape)));
+    let floats = MirType::semantic(float);
+    let coordinates = MirType::semantic(offsets);
+    let parameter = |id: u32, ty: MirType| MirParam {
+        local: MirLocalId(id),
+        name: None,
+        ty,
+        mode: MirParamMode::Owned,
+        span: sample_span(),
+    };
+    let callback = |id: u32, params: Vec<MirParam>, return_ty: MirType| {
+        let result = params.last().map_or(MirLocalId(0), |param| param.local);
+        MirFunction {
+            id: MirFunctionId(id),
+            source: None,
+            name: None,
+            locals: params
+                .iter()
+                .map(|param| local(param.local.0, param.ty))
+                .collect(),
+            params,
+            temps: Vec::new(),
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        result,
+                    )))),
+                    span: sample_span(),
+                },
+                span: sample_span(),
+            }],
+            return_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: sample_span(),
+        }
+    };
+    // A policy without a value transform passes a zero code pointer, not a second shim.
+    let program_for = |transform: Option<MirFunctionId>| {
+        let mut program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![
+                local(0, tensor),
+                local(1, tensor),
+                local(2, coordinates),
+                local(3, tensor),
+            ],
+            temps: Vec::new(),
+            statements: vec![
+                runtime_call(
+                    MirIntrinsic::Collection(MirCollectionOp::TensorShift),
+                    vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    ],
+                    Some(MirPlace::local(MirLocalId(1))),
+                    tensor,
+                ),
+                runtime_call(
+                    MirIntrinsic::TensorLimes(MirEdgePolicy::Custom {
+                        policy_def: radix_hir::DefId(9),
+                        remap: MirFunctionId(1),
+                        transform,
+                    }),
+                    vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                    Some(MirPlace::local(MirLocalId(3))),
+                    tensor,
+                ),
+            ],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: ty(&types, Primitive::Vacuum),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        program
+            .functions
+            .push(callback(1, vec![parameter(0, coordinates)], coordinates));
+        if transform.is_some() {
+            program.functions.push(callback(
+                2,
+                vec![parameter(0, coordinates), parameter(1, floats)],
+                floats,
+            ));
+        }
+        program
+    };
+    let interner = Interner::new();
+    let route = crate::capability::DeviceRoute::default();
+    let symbol = &crate::abi::device::TENSOR_LIMES_CUSTOM;
+    for transform in [None, Some(MirFunctionId(2))] {
+        let program = program_for(transform);
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
+            device: Some(&route),
+        };
+        let bytes = lower_program(&input).expect("a custom edge policy lowers");
+        assert!(
+            names(&bytes, symbol.name),
+            "{} resolves the custom policy {transform:?}",
+            symbol.name
+        );
+        assert!(crate::abi::device::collects_tensors(symbol));
+        assert!(
+            !names(&bytes, crate::abi::device::TENSOR_LIMES_BUILTIN.name),
+            "a custom policy does not resolve as a built-in"
+        );
+    }
+}
+
 /// A flat list of optional cells fills a tensor under the optional bridge kind: the
 /// scalar from-flat symbol carries the list handle, so each optional cell crosses for
 /// the bridge to decode, and the lanes symbol must not join.

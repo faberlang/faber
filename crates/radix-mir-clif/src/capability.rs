@@ -2025,10 +2025,11 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
-        // A user edge policy invokes compiler-visible MIR callbacks from inside a coordinate read;
-        // the host bridge cannot call back into the image, so a custom resolution stays a named
-        // refusal instead of running with a silently different mapping. Built-in policies resolve
-        // in the bridge from the same descriptor helpers the interpreter uses.
+        // A user edge policy invokes compiler-visible MIR callbacks from inside a coordinate read.
+        // The lowering emits both callback shim addresses, but the host bridge does not serve
+        // them yet, so a custom resolution stays a named refusal instead of running with a
+        // silently different mapping. Built-in policies resolve in the bridge from the same
+        // descriptor helpers the interpreter uses.
         if matches!(
             &call.intrinsic,
             MirIntrinsic::TensorLimes(MirEdgePolicy::Custom { .. })
