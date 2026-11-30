@@ -451,3 +451,147 @@ fn chained_ref_view_blocks_source_move_until_last_use() {
         );
     }
 }
+
+#[test]
+fn bounded_ref_view_closure_capture_reports_name() {
+    for kind in &KINDS {
+        let source = scenario(
+            kind,
+            &[
+                view_bind(kind),
+                format!("let () → void read ← () → void ∴ do {{ {} }}", kind.read_b),
+                "read()".to_owned(),
+            ],
+        );
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = analyze_source_with_config(&source, config);
+        assert!(
+            result.diagnostics.iter().any(|d| {
+                crate::catalog_semantic::semantic_spec(d.kind).code == "SEM054"
+                    && issue(d) == Some("ref_view_escape_closure")
+                    && d.args
+                        .iter()
+                        .any(|arg| arg.name == "name" && arg.value == "b")
+            }),
+            "{}: {:?}",
+            kind.label,
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn nested_bounded_view_capture_is_refused_but_closure_local_is_not() {
+    let nested = "main {
+    mut list<int, size 4> a ← [1]
+    ref list<int, size 4> b ← a
+    let () → void outer ← () → void ∴ do {
+        let () → int inner ← () → int ∴ b[0]
+        print inner()
+    }
+    outer()
+}
+";
+    let found = issues(nested);
+    assert_eq!(
+        found
+            .iter()
+            .filter(|i| *i == "SEM054:ref_view_escape_closure")
+            .count(),
+        2,
+        "{found:?}"
+    );
+    let local = "main {
+    let () → int read ← () → int ∴ do {
+        mut list<int, size 4> a ← [1]
+        ref list<int, size 4> b ← a
+        return b[0]
+    }
+    print read()
+}
+";
+    let found = issues(local);
+    assert!(
+        !found.iter().any(|i| i == "SEM054:ref_view_escape_closure"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn bounded_ref_parameter_closure_capture_reports_name() {
+    for kind in &KINDS {
+        let source = format!(
+            "fn inspect(ref {} b) → void {{\n    let () → void read ← () → void ∴ do {{ {} }}\n    read()\n}}\nmain {{}}\n",
+            kind.ty, kind.read_b
+        );
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = analyze_source_with_config(&source, config);
+        assert!(
+            result.diagnostics.iter().any(|d| {
+                crate::catalog_semantic::semantic_spec(d.kind).code == "SEM054"
+                    && issue(d) == Some("ref_view_escape_closure")
+                    && d.args
+                        .iter()
+                        .any(|arg| arg.name == "name" && arg.value == "b")
+            }),
+            "{}: {:?}",
+            kind.label,
+            result.diagnostics
+        );
+    }
+    let source = "fn inspect(ref list<int> b) → void {\n    let () → void read ← () → void ∴ do { print b.length() }\n    read()\n}\nmain {}\n";
+    assert!(issues(source).is_empty(), "{:?}", issues(source));
+}
+
+#[test]
+fn nested_closure_captures_bounded_ref_closure_parameter() {
+    for kind in &KINDS {
+        let source = format!(
+            "main {{\n    let _ outer ← (ref {} b) → void ∴ do {{\n        let () → void inner ← () → void ∴ do {{ {} }}\n        inner()\n    }}\n}}\n",
+            kind.ty, kind.read_b
+        );
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let result = analyze_source_with_config(&source, config);
+        let captures: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter(|d| {
+                crate::catalog_semantic::semantic_spec(d.kind).code == "SEM054"
+                    && issue(d) == Some("ref_view_escape_closure")
+                    && d.args
+                        .iter()
+                        .any(|arg| arg.name == "name" && arg.value == "b")
+            })
+            .collect();
+        assert_eq!(
+            captures.len(),
+            1,
+            "{}: {:?}",
+            kind.label,
+            result.diagnostics
+        );
+    }
+    let unbounded = "main {\n    let _ outer ← (ref list<int> b) → void ∴ do {\n        let () → void inner ← () → void ∴ do { print b.length() }\n        inner()\n    }\n}\n";
+    assert!(issues(unbounded).is_empty(), "{:?}", issues(unbounded));
+    let direct =
+        "main {\n    let _ read ← (ref list<int, size 4> b) → void ∴ do { print b[0] }\n}\n";
+    assert!(issues(direct).is_empty(), "{:?}", issues(direct));
+}

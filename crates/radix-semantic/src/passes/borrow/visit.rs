@@ -7,7 +7,7 @@
 //! and preserves exact traversal order.
 
 use super::state::{BindingFlags, Rebind};
-use super::views::closure_captures_tensor_view;
+use super::views::{captured_view, closure_captures_tensor_view};
 use super::{
     BorrowChecker, ISSUE_BOUNDED_BUFFER_CAPTURE, ISSUE_TENSOR_VIEW_ESCAPE,
     ISSUE_TENSOR_VIEW_READ_ONLY, own_arg,
@@ -352,6 +352,16 @@ impl BorrowChecker<'_> {
                 span,
             );
         }
+        if let Some(def_id) = captured_view(body, &self.body.aliases.bounded_view_roots) {
+            let name = self
+                .def_spelling(def_id)
+                .unwrap_or_else(|| "<view>".to_owned());
+            self.errors.push(
+                SemanticError::structured(SemanticErrorKind::LifetimeMismatch, span)
+                    .with_arg("issue", "ref_view_escape_closure")
+                    .with_arg("name", name),
+            );
+        }
         self.check_bounded_buffer_captures(body, span);
         // Closure bodies share this checker's outer state and parameter usage
         // summaries; the new scope releases borrows, not moves.
@@ -396,6 +406,12 @@ impl BorrowChecker<'_> {
             self.param_return_is_borrowed(param),
         );
         self.body.ledger.ensure_state(param.def_id);
+        if self.types.is_ref_view(param.ty) && self.types.is_bounded_buffer(param.ty) {
+            self.body
+                .aliases
+                .bounded_view_roots
+                .insert(param.def_id, std::iter::once(param.def_id).collect());
+        }
         if matches!(param.mode, HirParamMode::Owned | HirParamMode::Axis)
             && self.types.peel_access_marker(param.ty).0.is_none()
         {

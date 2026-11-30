@@ -337,16 +337,17 @@ struct TensorViewCaptureFinder<'a> {
     /// Current body's immutable view bindings and their known backing roots.
     views: &'a FxHashMap<DefId, FxHashSet<DefId>>,
     /// Monotone result: at least one path named a tracked view binding.
-    found: bool,
+    found: Option<DefId>,
 }
 
 impl HirVisitor for TensorViewCaptureFinder<'_> {
     /// Include nested expressions/closures: hiding a view one level deeper
     /// must not permit it to escape through an outer closure value.
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if matches!(&expr.kind, HirExpressionKind::Path(def_id) if self.views.contains_key(def_id))
+        if let HirExpressionKind::Path(def_id) = &expr.kind
+            && self.views.contains_key(def_id)
         {
-            self.found = true;
+            self.found = Some(*def_id);
             return;
         }
         walk_expr(self, expr);
@@ -360,10 +361,15 @@ pub(super) fn closure_captures_tensor_view(
     body: &HirExpression,
     views: &FxHashMap<DefId, FxHashSet<DefId>>,
 ) -> bool {
-    let mut finder = TensorViewCaptureFinder {
-        views,
-        found: false,
-    };
+    captured_view(body, views).is_some()
+}
+
+/// Any bounded-view capture is refused: closure escape analysis is not yet available.
+pub(super) fn captured_view(
+    body: &HirExpression,
+    views: &FxHashMap<DefId, FxHashSet<DefId>>,
+) -> Option<DefId> {
+    let mut finder = TensorViewCaptureFinder { views, found: None };
     finder.visit_expr(body);
     finder.found
 }

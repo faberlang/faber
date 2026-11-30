@@ -4922,6 +4922,10 @@ help = "use a reference or clone instead of moving"
 message = "lifetime mismatch"
 help = "ensure borrowed values live long enough"
 
+[diagnostics.SEM054.issues.ref_view_escape_closure]
+message = "bounded ref view{?name| '|'} cannot be captured by a closure"
+help = "pass the source to the closure instead of capturing the view"
+
 [diagnostics.SEM055]
 message = "shadowed variable"
 help = "rename one of the variables"

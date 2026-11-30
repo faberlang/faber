@@ -579,6 +579,12 @@ impl<'a> BorrowChecker<'a> {
             self.param_return_is_borrowed(param),
         );
         self.body.ledger.ensure_state(param.def_id);
+        if self.types.is_ref_view(param.ty) && self.types.is_bounded_buffer(param.ty) {
+            self.body
+                .aliases
+                .bounded_view_roots
+                .insert(param.def_id, std::iter::once(param.def_id).collect());
+        }
         self.note_type_access_flags(param.def_id, param.ty);
         if matches!(param.mode, HirParamMode::In) || self.types.is_mut_view(param.ty) {
             self.body
