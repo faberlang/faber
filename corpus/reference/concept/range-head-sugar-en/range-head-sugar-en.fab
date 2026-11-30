@@ -135,6 +135,12 @@ main {
         print i, j
     }
 
+    print "mixed-origin stepped lockstep"
+
+    for exclusive 5 step 2 with 10 … 0 step 5 let i with j {
+        print i, j
+    }
+
     print "nested negative"
 
     for exclusive -3, inclusive 1 let i, j {
@@ -339,6 +345,10 @@ negative nested implied range
 lockstep implied ranges
 0 0
 1 1
+mixed-origin stepped lockstep
+0 10
+2 5
+4 0
 nested negative
 lockstep negative
 nested and lockstep negative implied ranges
