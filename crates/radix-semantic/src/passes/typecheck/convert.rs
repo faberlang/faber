@@ -997,8 +997,22 @@ impl TypeChecker<'_> {
                 crate::literal_matrix_shape(source_shape, self.types),
                 crate::literal_matrix_shape(target_shape, self.types),
             );
+            let axes_mismatch = match (
+                self.types.get_index(source_shape),
+                self.types.get_index(target_shape),
+            ) {
+                (IndexExpr::Tuple(a), IndexExpr::Tuple(b)) if a.len() == 2 && b.len() == 2 => {
+                    a.iter().zip(b).any(|(a, b)| {
+                        matches!(
+                            (self.types.get_index(*a), self.types.get_index(*b)),
+                            (IndexExpr::Literal(a), IndexExpr::Literal(b)) if a != b
+                        )
+                    })
+                }
+                _ => false,
+            };
             let issue = match shapes {
-                (Some(a), Some(b)) if a != b => "matrix_conversion_shape_mismatch",
+                _ if axes_mismatch => "matrix_conversion_shape_mismatch",
                 (Some(_), Some(_)) => "matrix_conversion_requires_shaped_arrow",
                 _ if self.types.index_equals(source_shape, target_shape) => {
                     "matrix_conversion_requires_shaped_arrow"
