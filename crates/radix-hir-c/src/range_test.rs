@@ -658,6 +658,14 @@ fn lockstep_covers_negative_zero_and_inclusive_zero_bounds() {
     assert_eq!(run_c(empty_negative), "9\n");
 }
 
+/// Stepped ranges align by member index rather than by their numeric values.
+#[test]
+fn lockstep_stepped_implied_and_descending_ranges() {
+    let source =
+        "main {\n for exclusive 5 step 2 with 10 … 0 step 5 let i with j { print i, j }\n}";
+    assert_eq!(run_c(source), "0 10\n2 5\n4 0\n");
+}
+
 /// Explicit two-bound companions keep their authored direction: descending
 /// ranges walk downward while an implied range ascends.
 #[test]
