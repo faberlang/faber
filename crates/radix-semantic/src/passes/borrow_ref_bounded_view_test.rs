@@ -595,3 +595,71 @@ fn nested_closure_captures_bounded_ref_closure_parameter() {
         "main {\n    let _ read ← (ref list<int, size 4> b) → void ∴ do { print b[0] }\n}\n";
     assert!(issues(direct).is_empty(), "{:?}", issues(direct));
 }
+
+#[test]
+fn bounded_view_return_requires_parameter_roots_and_ref_return() {
+    for kind in &KINDS {
+        let local = format!(
+            "fn make() → ref {} {{\n    let {} a ← {}\n    ref {} b ← a\n    return b\n}}\nmain {{}}\n",
+            kind.ty, kind.ty, kind.init, kind.ty
+        );
+        assert_eq!(
+            issues(&local),
+            ["SEM054:ref_view_escape_return"],
+            "{}",
+            kind.label
+        );
+        let param = format!(
+            "fn identity(ref {} a) → ref {} {{\n    ref {} b ← a\n    return b\n}}\nmain {{}}\n",
+            kind.ty, kind.ty, kind.ty
+        );
+        assert!(
+            issues(&param).is_empty(),
+            "{}: {:?}",
+            kind.label,
+            issues(&param)
+        );
+        let unmarked = format!(
+            "fn identity(ref {} a) → {} {{\n    ref {} b ← a\n    return b\n}}\nmain {{}}\n",
+            kind.ty, kind.ty, kind.ty
+        );
+        assert!(
+            issues(&unmarked).contains(&"SEM054:ref_view_escape_return".to_owned()),
+            "{}: {:?}",
+            kind.label,
+            issues(&unmarked)
+        );
+    }
+}
+
+#[test]
+fn bounded_view_return_reports_name_and_closure_uses_own_return_context() {
+    let source = "fn make() → ref list<int, size 4> {
+    let list<int, size 4> a ← [1]
+    ref list<int, size 4> b ← a
+    return b
+}
+main {}";
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap(),
+    );
+    let result = analyze_source_with_config(source, config);
+    assert!(
+        result.diagnostics.iter().any(|d| {
+            crate::catalog_semantic::semantic_spec(d.kind).code == "SEM054"
+                && issue(d) == Some("ref_view_escape_return")
+                && d.args
+                    .iter()
+                    .any(|arg| arg.name == "name" && arg.value == "b")
+        }),
+        "{:?}",
+        result.diagnostics
+    );
+
+    let closure = "main {
+    let _ id ← (ref list<int, size 4> a) → ref list<int, size 4> ∴ a
+}";
+    assert!(issues(closure).is_empty(), "{:?}", issues(closure));
+}

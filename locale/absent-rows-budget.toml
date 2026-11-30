@@ -130,10 +130,11 @@
 # 2026-11-30: +2 each for SEM054 bounded ref view closure capture;
 # +4 each reconciles pre-existing absent rows in the live packs.
 # +2 for the browser glue unresolved-import message and help.
+# 2026-11-30: +2 each for the bounded ref view return diagnostic.
 [budget]
-ar = 1065
-hi = 1066
-"th-TH" = 1066
-vi = 1067
-"zh-Hans" = 1072
-"zh-Hant" = 1074
+ar = 1067
+hi = 1068
+"th-TH" = 1068
+vi = 1069
+"zh-Hans" = 1074
+"zh-Hant" = 1076

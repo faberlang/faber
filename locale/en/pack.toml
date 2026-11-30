@@ -5478,6 +5478,10 @@ help = "finish using the borrow before moving the value"
 message = "lifetime mismatch"
 help = "ensure borrowed values live long enough"
 
+[diagnostics.SEM054.issues.ref_view_escape_return]
+message = "bounded ref view{?name| '|'} cannot be returned beyond its source"
+help = "return a ref view only when its roots are parameters"
+
 [diagnostics.SEM054.issues.ref_view_escape_closure]
 message = "bounded ref view{?name| '|'} cannot be captured by a closure"
 help = "pass the source to the closure instead of capturing the view"

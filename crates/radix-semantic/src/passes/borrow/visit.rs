@@ -105,8 +105,8 @@ impl HirVisitor for BorrowChecker<'_> {
                 recovery,
                 ..
             } => self.visit_conversio_assign(target, source, recovery.as_deref()),
-            HirExpressionKind::Clausura(params, _, _, body) => {
-                self.visit_clausura(params, body, expr.span);
+            HirExpressionKind::Clausura(params, ret_ty, _, body) => {
+                self.visit_clausura(params, *ret_ty, body, expr.span);
             }
             HirExpressionKind::Ref(kind, inner) => self.visit_ref(*kind, inner, expr.span),
             HirExpressionKind::MethodCall(receiver, method, _type_args, args, _) => {
@@ -344,7 +344,13 @@ impl BorrowChecker<'_> {
     }
 
     /// Check closure capture restrictions and traverse its body in an isolated closure frame.
-    fn visit_clausura(&mut self, params: &[HirParam], body: &HirExpression, span: Span) {
+    fn visit_clausura(
+        &mut self,
+        params: &[HirParam],
+        ret_ty: Option<TypeId>,
+        body: &HirExpression,
+        span: Span,
+    ) {
         if closure_captures_tensor_view(body, &self.body.aliases.tensor_view_roots) {
             self.error(
                 SemanticErrorKind::ModeMismatch,
@@ -367,10 +373,17 @@ impl BorrowChecker<'_> {
         // summaries; the new scope releases borrows, not moves.
         let frame = self.body.lexical.enter_closure();
         self.push_scope();
+        let previous_ret = std::mem::replace(&mut self.body.control.ret_ty, ret_ty);
+        let previous_params = std::mem::replace(
+            &mut self.body.control.return_params,
+            params.iter().map(|param| param.def_id).collect(),
+        );
         for param in params {
             self.register_closure_param(param);
         }
         self.check_return_expr(body);
+        self.body.control.ret_ty = previous_ret;
+        self.body.control.return_params = previous_params;
         self.pop_scope();
         self.body.lexical.exit_closure(frame);
     }

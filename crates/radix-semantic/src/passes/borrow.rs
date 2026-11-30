@@ -551,6 +551,7 @@ impl<'a> BorrowChecker<'a> {
             return;
         }
         self.reset();
+        self.body.control.ret_ty = func.ret_ty;
         for tp in &func.type_params {
             if tp.constraint == radix_hir::HirTypeParamConstraint::Page {
                 self.body.control.page_params.insert(tp.name);
@@ -562,6 +563,7 @@ impl<'a> BorrowChecker<'a> {
             BodyKind::Host
         };
         for param in &func.params {
+            self.body.control.return_params.insert(param.def_id);
             self.register_function_param(param);
         }
         if let Some(body) = &func.body {
@@ -783,6 +785,29 @@ impl<'a> BorrowChecker<'a> {
 
     /// A projection or a parameter is not a movable local return.
     fn check_bounded_return(&mut self, value: &HirExpression) {
+        if let HirExpressionKind::Path(view) = value.kind
+            && let Some(roots) = self.body.aliases.bounded_view_roots.get(&view)
+        {
+            let allowed = self
+                .body
+                .control
+                .ret_ty
+                .is_some_and(|ty| self.types.is_ref_view(ty))
+                && roots
+                    .iter()
+                    .all(|root| self.body.control.return_params.contains(root));
+            if !allowed {
+                let name = self
+                    .def_spelling(view)
+                    .unwrap_or_else(|| "<view>".to_owned());
+                self.errors.push(
+                    SemanticError::structured(SemanticErrorKind::LifetimeMismatch, value.span)
+                        .with_arg("issue", "ref_view_escape_return")
+                        .with_arg("name", name),
+                );
+            }
+            return;
+        }
         if let Some(root) = Self::bounded_return_root(value)
             && (!matches!(value.kind, HirExpressionKind::Path(_))
                 || self.body.lexical.bounded_return_params.contains(&root))

@@ -826,6 +826,10 @@ pub(in super::super) struct BodyControl {
     flow_depth: u32,
     /// Consumed by the next expression visit; only value-producing branches rearm it.
     expr_position: ExprPosition,
+    /// Declared return type of the enclosing function.
+    pub(in super::super) ret_ty: Option<TypeId>,
+    /// Parameters belonging to the current function or closure.
+    pub(in super::super) return_params: FxHashSet<DefId>,
     /// Host vs kernel execution domain of the current body.
     pub(in super::super) body_kind: BodyKind,
     /// Active `page P` generic type parameter names in the current function.
