@@ -2045,14 +2045,22 @@ fn implied_range_source_survives_fhir_load_and_faber_reanalysis() {
         // implied-range source decision must not depend on presentation facts:
         // an empty sidecar (no trivia, no authored-form witnesses) restores
         // the range words from the HIR semantic flags alone.
-        let no_presentation_code = crate::codegen::faber::FaberCodegen::new(&original.types, &original.interner)
-            .generate(
-                &original.hir,
-                &crate::codegen::faber::empty_presentation(),
-                &crate::codegen::faber::LocaleKeywordBridge(surface),
-            )
-            .expect("HIR semantic flags suffice without presentation facts")
-            .code;
+        let emit_without_presentation = |unit: &crate::driver::AnalyzedModule| {
+            crate::codegen::faber::FaberCodegen::new(&unit.types, &unit.interner)
+                .generate(
+                    &unit.hir,
+                    &crate::codegen::faber::empty_presentation(),
+                    &crate::codegen::faber::LocaleKeywordBridge(surface),
+                )
+                .expect("HIR semantic flags suffice without presentation facts")
+                .code
+        };
+        let no_presentation_code = emit_without_presentation(&original);
+        assert_eq!(
+            no_presentation_code,
+            emit_without_presentation(&loaded),
+            "loaded HIR emits identical Faber without presentation facts"
+        );
         let reanalyzed_without_presentation = analyze_source(
             &session,
             "no-presentation-implied-ranges.fab",

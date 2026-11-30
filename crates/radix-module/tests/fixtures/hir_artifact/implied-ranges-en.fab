@@ -33,7 +33,7 @@ main {
         print outer, inner
     }
 
-    for from [1, 2] and [3, 4] let x and y {
+    for from [1, 2] with [3, 4] let x with y {
         print x, y
     }
 

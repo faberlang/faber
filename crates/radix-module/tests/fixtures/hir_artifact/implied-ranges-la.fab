@@ -33,7 +33,7 @@ incipit {
         nota outer, inner
     }
 
-    itera ex [1, 2] et [3, 4] sit x et y {
+    itera ex [1, 2] cum [3, 4] sit x cum y {
         nota x, y
     }
 
