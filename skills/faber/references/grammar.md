@@ -661,7 +661,9 @@ Bare `{ key = expr }` field literals are legal: they use the expected type or de
 
 **Format (`¶`) and default (`⊥`):** `value ¶ "spec"` renders a value to `string` — the value is the
 value, `¶` says how it is shown (`"§"(price ¶ ".2")`). Same glyph in every locale (no word twin);
-binds looser than arithmetic, tighter than comparison; does not chain. `⊥` supplies a value when a
+`¶` binds looser than arithmetic, tighter than comparison; it does not chain. Integer specs support
+`d`, `x`, `X`, `b`, `o`, width, alignment and zero-padding (e.g. `n ¶ "07d"`, `n ¶ "08X"`).
+Radix kinds reject precision; negative values use a sign followed by the magnitude. `⊥` supplies a value when a
 conversion or a failable call fails: `let int n ↤ "abc" ⊥ 0` (or `let _ n ← "abc" ↦ int ⊥ 0`), or `let int n ←
 read_count() ⊥ 0` when `read_count` is failable. On a conversion it follows the target immediately (`↦ T ⊥
 expr`, or the right side of `↤`); at a call site it follows the call. `⇥ E` names an error **type** only, never a fallback value.
