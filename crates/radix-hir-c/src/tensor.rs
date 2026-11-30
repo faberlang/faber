@@ -1946,6 +1946,38 @@ impl Emitter<'_> {
         r: Operand,
         result_ty: Option<TypeId>,
     ) -> Result<Operand, CodegenError> {
+        if let (Value::Tensor(a), Value::Tensor(b)) = (l.value, r.value) {
+            if a == b
+                && a != TensorElem::Bool
+                && matches!(
+                    op,
+                    HirBinOp::Eq | HirBinOp::StrictEq | HirBinOp::NotEq | HirBinOp::StrictNotEq
+                )
+            {
+                let effect = l.effect || r.effect;
+                let left_release = u8::from(is_fresh_tensor(left, self.names, self.types));
+                let right_release = u8::from(is_fresh_tensor(right, self.names, self.types));
+                self.support.need(Helper::Tensor(a.family()));
+                self.support.need_bool();
+                let (mut l, mut r) = (l, r);
+                let mut prelude = self.bind(&mut l)?;
+                prelude.push_str(&self.bind(&mut r)?);
+                let (lhs, rhs) = (l.text, r.text);
+                let equal = format!("faber_eq{}", self.temps);
+                let index = format!("faber_i{}", self.temps + 1);
+                self.temps += 2;
+                let marker = a.marker();
+                let negate = if matches!(op, HirBinOp::NotEq | HirBinOp::StrictNotEq) {
+                    "!"
+                } else {
+                    ""
+                };
+                let text = format!(
+                    "(__extension__ ({{ {prelude} bool {equal} = {lhs}.storage != NULL && {rhs}.storage != NULL && faber_tensor_{marker}_rank({lhs}) == faber_tensor_{marker}_rank({rhs}) && (faber_tensor_{marker}_rank({lhs}) == 0 || memcmp(faber_tensor_{marker}_shape({lhs}), faber_tensor_{marker}_shape({rhs}), (size_t)faber_tensor_{marker}_rank({lhs}) * sizeof(int64_t)) == 0); if ({equal}) for (int64_t {index} = 0; {index} < faber_tensor_{marker}_length({lhs}); ++{index}) {equal} = {equal} && (faber_tensor_{marker}_flat_at({lhs}, {index}) == faber_tensor_{marker}_flat_at({rhs}, {index})); if ({left_release}u) faber_tensor_{marker}_release(&{lhs}); if ({right_release}u) faber_tensor_{marker}_release(&{rhs}); {negate}{equal}; }}))"
+                );
+                return Ok(Operand::new(text, Value::Truth).with_effect(effect));
+            }
+        }
         if matches!(op, HirBinOp::And | HirBinOp::Or)
             && matches!(l.value, Value::Tensor(TensorElem::Bool) | Value::Truth)
             && matches!(r.value, Value::Tensor(TensorElem::Bool) | Value::Truth)

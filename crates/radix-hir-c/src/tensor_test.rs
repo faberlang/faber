@@ -895,19 +895,47 @@ fn integer_tensor_comparisons_cover_operators_and_operand_orders() {
 }
 
 #[test]
-fn integer_tensor_equality_keeps_its_separate_refusal() {
-    for spelling in ["≡", "≢"] {
-        let source = format!(
-            "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {{\n    sit tensor<numerus, [2]> a ← [2, 4] ↦ tensor<numerus, [2]>\n    sit tensor<numerus, [2]> b ← [3, 1] ↦ tensor<numerus, [2]>\n    sit bivalens equal ← a {spelling} b\n    nota equal\n}}\n"
-        );
-        assert_eq!(
-            rejected_shaped_lift(
-                "tensor_int_equality.fab",
-                &source,
-                radix_codegen_shared::tensor_lift_gate::EQUALITY_ISSUE,
+fn float_tensor_whole_equality_shapes_and_nan() {
+    for (source, expected) in [
+        (
+            include_str!(
+                "../../../corpus/behavior/tensor-lift/whole-equality-differs-across-run-time-shapes-without-an-error/main.fab"
             ),
-            spelling
+            "falsum\nverum\nverum\n",
+        ),
+        (
+            "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit f32 zero ← 0.0\n    sit f32 nan ← zero ÷ zero\n    sit tensor<f32, [2]> n ← [nan, 1.0] ↦ tensor<f32, [2]>\n    nota n ≡ n\n    nota n ≢ n\n}\n",
+            "falsum\nverum\n",
+        ),
+    ] {
+        let code = crate::test_support::program("tensor_float_equality.fab", source);
+        assert_eq!(run_c_code(&code), expected);
+    }
+}
+
+#[test]
+fn float_tensor_whole_equality_transposed_view() {
+    let body = "main {\n    let list<f32> x ← [1.0, 2.0, 3.0, 4.0]\n    let list<f32> y ← [1.0, 3.0, 2.0, 4.0]\n    let tensor<f32, [2, 2]> a ← x ↦ tensor<f32, [2, 2]>\n    let tensor<f32, [2, 2]> b ← y ↦ tensor<f32, [2, 2]>\n    print a.transpose() ≡ b\n    print a.transpose() ≡ a\n}";
+    let code = crate::test_support::program(
+        "tensor_view_equality.fab",
+        &crate::test_support::inline(body),
+    );
+    assert_eq!(run_c_code(&code), "true\nfalse\n");
+}
+
+#[test]
+fn integer_tensor_whole_equality() {
+    for (spelling, expected) in [("≡", "falsum"), ("≢", "verum")] {
+        let source = format!(
+            "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {{\n    sit tensor<numerus, [2]> a ← [2, 4] ↦ tensor<numerus, [2]>\n    sit tensor<numerus, [2]> b ← [3, 1] ↦ tensor<numerus, [2]>\n    nota a {spelling} b\n    nota a {spelling} a\n}}\n"
         );
+        let code = crate::test_support::program("tensor_int_equality.fab", &source);
+        let inverse = if expected == "falsum" {
+            "verum"
+        } else {
+            "falsum"
+        };
+        assert_eq!(run_c_code(&code), format!("{expected}\n{inverse}\n"));
     }
 }
 

@@ -513,7 +513,7 @@ impl Codegen for CCodegen<'_> {
 
 /// Whether the C leaf has a lowering for one form recognized by the shared
 /// shaped-lift policy. Float tensor arithmetic, integer-element lifts under the
-/// store-time range rule, numeric comparisons, elementwise extrema, fixed-vector operators and whole matrix
+/// store-time range rule, numeric comparisons, elementwise extrema, fixed-vector operators and whole numeric tensor and matrix
 /// equality fit the current C carrier operations; every other classified shape remains
 /// a shared-issue refusal at the emitter boundary.
 fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpression) -> bool {
@@ -562,9 +562,18 @@ fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpr
             let (left, right) = (class(lhs), class(rhs));
             match (left, right) {
                 (Some(Ty::Tensor(a)), Some(Ty::Tensor(b))) => {
-                    (a == crate::ty::TensorElem::Bool
-                        && b == a
-                        && matches!(op, HirBinOp::And | HirBinOp::Or))
+                    (a == b
+                        && (is_float_tensor(a) || is_integer_tensor(a))
+                        && matches!(
+                            op,
+                            HirBinOp::Eq
+                                | HirBinOp::StrictEq
+                                | HirBinOp::NotEq
+                                | HirBinOp::StrictNotEq
+                        ))
+                        || (a == crate::ty::TensorElem::Bool
+                            && b == a
+                            && matches!(op, HirBinOp::And | HirBinOp::Or))
                         || (a == b
                             && is_float_tensor(a)
                             && (is_comparison(op)
