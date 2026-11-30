@@ -268,6 +268,41 @@ fn temp_dir(label: &str) -> PathBuf {
 }
 
 #[test]
+fn compile_package_swift_dispatches_or_reports_unavailable() {
+    let dir = temp_dir("swift-dispatch");
+    fs::create_dir_all(dir.join("src")).expect("create src");
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"swift-dispatch\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    )
+    .expect("write manifest");
+    fs::write(dir.join("src/main.fab"), "main { }\n").expect("write entry");
+    let mut seams = test_seams();
+    seams.emit_swift = |_, _, _| radix_module::CompileResult {
+        output: Some(radix_module::Output::Swift(radix_module::SwiftOutput {
+            code: "swift seam reached".to_owned(),
+        })),
+        diagnostics: vec![],
+    };
+    let config = Config::default().with_target(Target::HirSwift);
+    let result = compile_package(&config, &dir, &seams);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert!(
+        matches!(result.output, Some(radix_module::Output::Swift(output)) if output.code == "swift seam reached")
+    );
+
+    let unavailable = EmissionSeams::with_analysis(test_analysis_seams());
+    let result = compile_package(&config, &dir, &unavailable);
+    assert!(result.output.is_none());
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("package_target_unavailable"))
+    );
+}
+
+#[test]
 fn compile_package_deny_warnings_suppresses_output_after_promotion() {
     let dir = temp_dir("package-deny-warnings");
     fs::create_dir_all(dir.join("src")).expect("create src");
@@ -513,8 +548,8 @@ entry = "main.fab"
 #[cfg(feature = "hir-haskell")]
 #[test]
 fn compile_package_haskell_declines_by_name() {
-    // The haskell target declines a package by name, like swift, llvm and c:
-    // imports are rejected by name today
+    // The haskell target declines a package by name: its codegen rejects
+    // imports by name today
     // (`haskell_target_import_identity_missing`), so sibling units cannot
     // assemble. The plan-gate rejection names the target and that cause —
     // never the removed `package_target_assembly_pending`.
