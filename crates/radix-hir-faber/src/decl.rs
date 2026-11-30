@@ -483,9 +483,9 @@ impl super::FaberCodegen<'_> {
 
     /// Append a localized mode word from the first kernel marker, with a preceding space.
     ///
-    /// A true `fragment` field takes precedence over the safety tier. A default tier or absent
-    /// marker writes nothing. The caller places this slot after signature modifiers and
-    /// before posture; this helper does not check whether the marker's fields are compatible.
+    /// A default tier or absent marker writes nothing. The caller places this slot after
+    /// signature modifiers and before posture; this helper does not check whether the marker's
+    /// fields are compatible.
     fn write_kernel_head_mode(
         &self,
         annotations: &[HirAnnotation],

@@ -35,7 +35,8 @@ locale = "en"
 # Common mistakes:
 #   • writing two tier words (`@ kernel relaxed unsafe`) — `unsafe` already
 #     includes `relaxed`
-#   • putting a tier on a `fragment` or on anything but a kernel function
+#   • putting a tier on anything but a kernel function
+#   • using the retired kernel `fragment` mode — the parser rejects it
 #
 # See also: nucleum, publica
 # =============================================================================

@@ -822,11 +822,10 @@ pub struct InterfaceTensorEdgePolicyRequirement {
 /// that a particular backend can execute it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InterfaceDeviceContract {
-    /// `@ nucleum` compute role or `@ nucleum fragment` composition role.
-    /// Manifest-bound graphics stages use a separate target contract.
+    /// `@ nucleum` compute role. Manifest-bound graphics stages use a separate target contract.
     pub role: InterfaceDeviceRole,
     /// Launch-surface visibility from `@ publica`/`@ public`.
-    /// Only a public `Kernel` is an entry candidate; a `Fragment` remains a composition helper.
+    /// Only a public `Kernel` is an entry candidate.
     /// Visibility alone does not establish body availability or backend support.
     pub visibility: InterfaceDeviceVisibility,
     /// Explicit body availability and source for cross-unit composition.
