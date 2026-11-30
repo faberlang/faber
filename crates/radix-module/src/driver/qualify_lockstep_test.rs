@@ -315,6 +315,14 @@ fn authored_range_lockstep_reaches_qualification() {
             false,
             "main { print reduce via sum from 0 ‥ 4 and exclusive 4 let x and y { return x + y } }",
         ),
+        (
+            false,
+            "main { print reduce via sum exclusive 0 step 2 and inclusive -1 step 3 let x and y { return x + y } }",
+        ),
+        (
+            true,
+            "incipit { nota reducta via summa usque -1 per 3 et ante 0 per 2 sit x et y { redde x + y } }",
+        ),
     ] {
         for target in COMPILING_TARGETS {
             let cfg = Config::default().with_dev_locale_root().with_target(target);

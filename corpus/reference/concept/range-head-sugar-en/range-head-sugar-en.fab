@@ -257,7 +257,12 @@ main {
         return k ≺ 3
     }
     print reduce via sum from 0 ‥ -3
+    print reduce via sum from 3 … 1 step 2
     print reduce via sum inclusive 4 step 2
+    print reduce via count exclusive negative_bound step 2
+    print reduce via count inclusive negative_bound step 2
+    print reduce via count exclusive zero_bound step 2
+    print reduce via count inclusive zero_bound step 2
 
     print "empty reduction body identities"
     print reduce via product inclusive negative_bound let k {
@@ -383,7 +388,12 @@ none
 2
 2
 -3
+4
 6
+0
+0
+0
+1
 empty reduction body identities
 1
 0
