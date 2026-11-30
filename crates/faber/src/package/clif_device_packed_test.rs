@@ -860,7 +860,31 @@ mod packed_tensor_jit_write_traps {
 
     /// Unsigned negative and overflow, signed underflow and overflow: every boundary
     /// class a checked packed write must refuse.
-    const WRITE_TRAPS: [WriteTrap; 4] = [
+    const WRITE_TRAPS: [WriteTrap; 8] = [
+        WriteTrap {
+            name: "u1-rejects-negative",
+            bits: 1,
+            signed: false,
+            value: -1,
+        },
+        WriteTrap {
+            name: "u1-rejects-overflow",
+            bits: 1,
+            signed: false,
+            value: 2,
+        },
+        WriteTrap {
+            name: "i63-rejects-underflow",
+            bits: 63,
+            signed: true,
+            value: -(1_i64 << 62) - 1,
+        },
+        WriteTrap {
+            name: "i63-rejects-overflow",
+            bits: 63,
+            signed: true,
+            value: 1_i64 << 62,
+        },
         WriteTrap {
             name: "u4-rejects-negative",
             bits: 4,
