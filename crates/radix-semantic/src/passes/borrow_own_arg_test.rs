@@ -208,3 +208,9 @@ fn bind_form_own_from_unmarked_behaves_as_before() {
     let live = "    let list<int> a ← [1, 2, 3]\n    let list<int> b ← own a\n    print a.length()\n    print b.length()";
     assert_eq!(main_body(live), ["unmarked_into_own"]);
 }
+
+#[test]
+fn an_element_read_of_a_live_source_after_bind_form_own_is_unmarked_into_own() {
+    let live = "    let list<int, size 4> a ← [1, 2]\n    let list<int, size 4> b ← own a\n    print a[0]\n    print b[0]";
+    assert_eq!(main_body(live), ["unmarked_into_own"]);
+}
