@@ -1217,6 +1217,29 @@ fn matrix_conversion_firewall_distinguishes_shape_mismatch() {
 }
 
 #[test]
+fn matrix_conversion_firewall_mismatch_never_suggests_shaped_arrow() {
+    for source in [
+        "functio convert(matrix<i32, [2, 2]> a) → matrix<f32, [2, 3]> { redde a ↦ matrix<f32, [2, 3]> }",
+        "functio assign(matrix<i32, [2, 2]> a, matrix<f32, [3, 2]> b) { varia matrix<f32, [3, 2]> x ← b\n x ↤ a }",
+    ] {
+        let result = test_support::analyze_source_la(source);
+        let issues: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter_map(test_support::issue)
+            .collect();
+        assert!(
+            issues.contains(&"matrix_conversion_shape_mismatch"),
+            "{issues:?}"
+        );
+        assert!(
+            !issues.contains(&"matrix_conversion_requires_shaped_arrow"),
+            "{issues:?}"
+        );
+    }
+}
+
+#[test]
 fn matrix_conversion_firewall_english_corpus_sources() {
     let cases = [
         (
@@ -1252,6 +1275,15 @@ fn matrix_conversion_firewall_english_corpus_sources() {
             "expected {expected}: {:?}",
             result.diagnostics
         );
+        if expected == "matrix_conversion_shape_mismatch" {
+            assert!(
+                !result.diagnostics.iter().any(|d| {
+                    test_support::issue(d) == Some("matrix_conversion_requires_shaped_arrow")
+                }),
+                "mismatched shapes must not suggest shaped arrows: {:?}",
+                result.diagnostics
+            );
+        }
     }
 }
 
