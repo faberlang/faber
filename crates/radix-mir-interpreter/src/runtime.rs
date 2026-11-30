@@ -64,8 +64,8 @@ use super::cursor::GeneratorCursor;
 use super::dense::{DenseKind, DenseStorage, dense_kind_of_type, packed_int_of_type};
 use super::sermo::SermoView;
 use super::tensor_edge::{
-    BuiltinEdgePolicy, CustomEdgePolicyId, CustomEdgeValueError, TensorEdgeResolution,
-    resolve_custom_value,
+    BuiltinEdgePolicy, CustomEdgePolicyId, RunnerCustomEdgePolicy, TensorEdgeResolution,
+    custom_edge_error, resolve_custom_value,
 };
 use super::value::{
     GradientStorage, LedgerValue, MatrixValue, TensorEdgeOp, TensorInverseMap, TensorValue, Value,
@@ -1986,19 +1986,6 @@ fn vector_to_i64(value: &Value, span: Span) -> Result<Vec<i64>, RunnerError> {
             )),
         })
         .collect()
-}
-
-/// Wrap policy errors at span; retain remap/read/transform runner errors.
-fn custom_edge_error(error: CustomEdgeValueError<RunnerError>, span: Span) -> RunnerError {
-    match error {
-        CustomEdgeValueError::Policy(error) => RunnerError::internal(
-            span,
-            format!("tensor edge policy mapping failed: {error:?}"),
-        ),
-        CustomEdgeValueError::Remap(error)
-        | CustomEdgeValueError::Read(error)
-        | CustomEdgeValueError::Transform(error) => error,
-    }
 }
 
 /// Detect custom-resolved shifts in the lazy edge chain.

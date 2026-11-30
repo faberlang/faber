@@ -5,9 +5,10 @@ use super::{
     BuiltinEdgePolicy, CustomEdgePolicyId, ERR_ACCIPE_INVALID_INDEX, ERR_CREA_INVALID_SHAPE,
     ERR_ELEMENT_COUNT_OVERFLOW, ERR_FORMA_ELEMENT_COUNT, ERR_FORMA_RESHAPE_COUNT,
     ERR_PONDE_INVALID_INDEX, MatrixValue, MirBuiltinEdgePolicy, MirEdgePolicy, MirOperand, MirType,
-    NumericWidth, Rc, RefCell, Runner, RunnerError, Span, TensorEdgeResolution, TensorValue, Type,
-    Value, array_value, matrix_coordinates, tensor_element_count, tensor_flat_offset, tensor_kind,
-    tensor_shape_element_count, tensor_value_kind, tensor_value_typed,
+    NumericWidth, Rc, RefCell, Runner, RunnerCustomEdgePolicy, RunnerError, Span,
+    TensorEdgeResolution, TensorValue, Type, Value, array_value, matrix_coordinates,
+    tensor_element_count, tensor_flat_offset, tensor_kind, tensor_shape_element_count,
+    tensor_value_kind, tensor_value_typed,
 };
 use radix_runtime_contract::trap::Trap;
 
@@ -575,11 +576,11 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 policy_def,
                 remap,
                 transform,
-            } => TensorEdgeResolution::Custom(CustomEdgePolicyId {
+            } => TensorEdgeResolution::Custom(RunnerCustomEdgePolicy::Mir(CustomEdgePolicyId {
                 policy_def: *policy_def,
                 remap: *remap,
                 transform: *transform,
-            }),
+            })),
         };
         if !view.resolve_edge_shift(resolution) {
             return Err(RunnerError::internal(

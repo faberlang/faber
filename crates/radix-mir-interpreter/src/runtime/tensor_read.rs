@@ -2,11 +2,12 @@
 //! preparation, and slices.
 
 use super::{
-    ERR_ACCIPE_INVALID_INDEX, FxHashMap, LedgerValue, MirOperand, Rc, RefCell, Runner, RunnerError,
-    Span, TensorEdgeOp, TensorEdgeResolution, TensorInverseMap, TensorValue, Value,
-    coordinate_fits, coordinates_as_i128, custom_edge_error, inverse_view_coordinate,
-    resolve_custom_value, tensor_extents, tensor_has_custom_edge, tensor_kind, tensor_value_kind,
-    value_needs_tensor_escape_preparation, vector_of_i64, vector_to_i64,
+    ERR_ACCIPE_INVALID_INDEX, FxHashMap, LedgerValue, MirOperand, Rc, RefCell, Runner,
+    RunnerCustomEdgePolicy, RunnerError, Span, TensorEdgeOp, TensorEdgeResolution,
+    TensorInverseMap, TensorValue, Value, coordinate_fits, coordinates_as_i128, custom_edge_error,
+    inverse_view_coordinate, resolve_custom_value, tensor_extents, tensor_has_custom_edge,
+    tensor_kind, tensor_value_kind, value_needs_tensor_escape_preparation, vector_of_i64,
+    vector_to_i64,
 };
 
 impl<H: crate::Host + ?Sized> Runner<'_, H> {
@@ -110,7 +111,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                         };
                         self.tensor_read_edge_chain(tensor, operation_count - 1, &mapped, span)
                     }
-                    TensorEdgeResolution::Custom(policy) => {
+                    TensorEdgeResolution::Custom(RunnerCustomEdgePolicy::Mir(policy)) => {
                         let receiver = Value::Struct(
                             policy.policy_def,
                             Rc::new(RefCell::new(FxHashMap::default())),
@@ -158,6 +159,12 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                         result
                             .map(Some)
                             .map_err(|error| custom_edge_error(error, span))
+                    }
+                    TensorEdgeResolution::Custom(RunnerCustomEdgePolicy::Host(_)) => {
+                        Err(RunnerError::internal(
+                            span,
+                            "host bridge custom tensor edge policy on the interpreter route",
+                        ))
                     }
                 }
             }
