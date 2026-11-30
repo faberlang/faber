@@ -111,6 +111,7 @@ mod shell_interactive_test;
 #[cfg(test)]
 #[path = "shell_test.rs"]
 mod shell_test;
+pub(crate) mod skills;
 mod source;
 #[cfg(all(
     feature = "interpreter",
@@ -575,6 +576,7 @@ fn dispatch(command: Command) {
         }
         Command::Corpus(args) => cmd_corpus(&args),
         Command::Perf(args) => cmd_perf(&args),
+        Command::Skill(args) => skills::run(args),
         Command::Targets => cmd_targets(),
         Command::Library(args) => match args.command {
             crate::cli::LibraryCommand::Check(check_args) => cmd_check_library(&check_args),

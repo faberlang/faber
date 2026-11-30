@@ -387,6 +387,10 @@ pub enum Command {
     /// Run performance benchmarks on a corpus suite, scenario directory, or .fab file
     Perf(PerfArgs),
 
+    /// List, read, or install embedded skills
+    #[command(alias = "skills")]
+    Skill(crate::commands::skills::SkillArgs),
+
     /// Show supported targets and current capability notes
     Targets,
 

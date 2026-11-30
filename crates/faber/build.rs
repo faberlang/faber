@@ -44,6 +44,7 @@ fn main() {
         compile_pack(&locale_root, &artifact_dir, locale);
     }
 
+    embed_skills(&manifest_dir.join("../../skills"), &out_dir);
     embed_reference(&manifest_dir.join("../../corpus/reference"), &out_dir);
     embed_runtime(&manifest_dir.join("../.."), &out_dir);
     embed_clif_runtime_archive(&manifest_dir.join("../.."), &out_dir);
@@ -371,4 +372,41 @@ fn compile_pack(locale_root: &Path, artifact_dir: &Path, locale: &str) {
     fs::write(&dest, bytes).unwrap_or_else(|err| {
         panic!("write {}: {err}", dest.display());
     });
+}
+
+fn embed_skills(root: &Path, out_dir: &Path) {
+    println!("cargo:rerun-if-changed={}", root.display());
+    let root = root.canonicalize().expect("skills directory");
+    let mut files = Vec::new();
+    collect_runtime_files(&root, &mut files);
+    files.sort();
+    let mut generated = String::from("static EMBEDDED_SKILLS: &[(&str, &[u8], bool)] = &[\n");
+    for file in files {
+        let relative = file
+            .strip_prefix(&root)
+            .expect("skill path")
+            .to_str()
+            .expect("utf-8 skill path")
+            .replace('\\', "/");
+        #[cfg(unix)]
+        let executable = {
+            use std::os::unix::fs::PermissionsExt;
+            fs::metadata(&file)
+                .expect("skill metadata")
+                .permissions()
+                .mode()
+                & 0o111
+                != 0
+        };
+        #[cfg(not(unix))]
+        let executable = false;
+        writeln!(
+            generated,
+            "    ({relative:?}, include_bytes!({:?}), {executable}),",
+            file.to_str().expect("utf-8 skill path")
+        )
+        .expect("write String");
+    }
+    generated.push_str("];\n");
+    fs::write(out_dir.join("skills_embedded.rs"), generated).expect("write embedded skills");
 }

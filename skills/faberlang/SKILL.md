@@ -50,6 +50,9 @@ cargo build -p faber                      # product CLI -> target/debug/faber
 cargo run -p faber -- check <path>        # run it without installing
 target/debug/faber doctor                 # resolved library home and library availability
 target/debug/faber targets                # live per-target capabilities of this build
+target/debug/faber skill list             # list skills embedded in the binary
+target/debug/faber skill read faber       # print a skill (optional file path follows)
+target/debug/faber skill install all --dest .agents/skills  # install without overwriting
 cargo test -p <crate>                     # the owning crate first
 cargo test --workspace                    # broad; at closeout
 ```
@@ -78,7 +81,7 @@ rewrites every match to the letter `n` in the output, so `unwrap_or` looks like
 
 The binary embeds the locale packs, the `faber explain` reference (corpus
 exempla whose frontmatter lists `explains`), the runtime support sources, and
-Norma (`lib/norma/src`, `lib/norma/locale`, manifests). After editing any of
+Norma (`lib/norma/src`, `lib/norma/locale`, manifests), and the complete `skills/` tree. After editing any of
 those, rebuild `faber` before judging behavior.
 
 ## Crate map
