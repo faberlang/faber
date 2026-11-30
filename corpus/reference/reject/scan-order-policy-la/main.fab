@@ -1,0 +1,17 @@
++++ toml
+term = "scan-order-policy-la"
+kind = "reject"
+category = "tensor"
+grammar = ["scan_expr", "scan_order_clause"]
+locale = "la"
+diagnostics = ["PARSE001:expected_keyword"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+@ nucleum
+functio prefixes<via V>(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    redde scan via summa ex xs apud [i] order V filum lane sit value { redde value }
+}
