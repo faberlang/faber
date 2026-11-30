@@ -671,6 +671,28 @@ functio unproven(numerus m, numerus n) → vacuum {
 }
 
 #[test]
+fn joined_range_lockstep_negative_and_descending_lengths() {
+    let _ = test_support::analyze_ok_la(
+        r"
+functio empty() → vacuum {
+    itera ante -3 cum usque -1 sit i cum j { nota i, j }
+}
+functio descending() → vacuum {
+    itera ab 3‥0 cum ante 3 sit i cum j { nota i, j }
+}
+",
+    );
+    test_support::assert_rejects_with_issue_la(
+        r"
+functio unequal() → vacuum {
+    itera ab 0‥-3 cum ante -3 sit i cum j { nota i, j }
+}
+",
+        "itera_lockstep_length_mismatch",
+    );
+}
+
+#[test]
 fn joined_range_lockstep_binders_bind_in_the_body_scope_only() {
     test_support::assert_rejects_with_issue_la(
         r"
