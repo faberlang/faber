@@ -823,7 +823,23 @@ fn same_width_bits_signed_and_float_lists_reinterpret_their_patterns() {
     let capacity = f.types.intern_index(radix_types::IndexExpr::Literal(4));
     let bounded_signed = f.types.bounded_array(i8_, capacity);
     let bounded_float = f.types.bounded_array(f32_, capacity);
-    assert_eq!(plan(&f, words, bounded_float), None);
+    assert_eq!(
+        plan(&f, words, bounded_float),
+        Some(Seq::BoundedReinterpret {
+            width: 32,
+            kind: 3,
+            capacity: 4
+        })
+    );
+    let bounded_bits = f.types.bounded_array(b64, capacity);
+    assert_eq!(
+        plan(&f, doubles_f, bounded_bits),
+        Some(Seq::BoundedReinterpret {
+            width: 64,
+            kind: 0,
+            capacity: 4
+        })
+    );
     assert_eq!(
         plan(&f, bytes, bounded_signed),
         Some(Seq::BoundedReinterpret {

@@ -51,6 +51,16 @@ main {
 
     let list<i8, size 2> overflow ← view ↦ list<i8, size 2> ⊥ [0, 0]
     print overflow
+
+    let list<b32> words ← [(1065353216 ↦ u32) ↦ b32, (1073741824 ↦ u32) ↦ b32]
+    let list<f32, size 2> floats ← words ↦ list<f32, size 2>
+    print floats
+    let list<f32, size 1> float_overflow ← words ↦ list<f32, size 1> ⊥ [0.0]
+    print float_overflow
+
+    let list<f64> doubles ← [1.0, 2.0]
+    let list<b64, size 2> patterns ← doubles ↦ list<b64, size 2>
+    print patterns[0] ↦ u64
 }
 
 +++ text stdout
@@ -60,3 +70,6 @@ main {
 [0, 0]
 [-1, -128, 127, 1]
 [0, 0]
+[1.0, 2.0]
+[0.0]
+4607182418800017408

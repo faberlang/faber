@@ -1206,7 +1206,7 @@ pub(crate) fn sequence_conversion(
                         && matches!(resolve(table, source), Type::Array(_))
                         && matches!(
                             (source_cell(table, list_element(table, source)?)?.1, kind),
-                            (0, 2) | (2, 0)
+                            (0, 2 | 3) | (2 | 3, 0)
                         ) =>
                 {
                     Some(Seq::BoundedReinterpret {
