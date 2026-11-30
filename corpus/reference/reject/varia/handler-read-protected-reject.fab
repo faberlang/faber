@@ -1,0 +1,42 @@
++++ toml
+term = "varia"
+kind = "reject"
+grammar = ["fab_file", "program", "fac_stmt", "cape_clause"]
+category = "binding"
+canonical = false
+summary = "A handler cannot read a protected assignment the throw may have skipped."
+syntax = "do { x ← parse() } catch err { print x } / return x — rejected"
+related = ["fac", "cape", "varia"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM058:possibly_uninitialized"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn parse(bool fail) → int ⇥ string {
+    if fail {
+        throw "bad"
+    }
+
+    return 1
+}
+
+fn pick() → int {
+    let int x
+
+    do {
+        x ← parse(true)
+    }
+    catch err {
+        print x
+        return 0
+    }
+
+    return x
+}
+
+main {
+    print pick()
+}
