@@ -62,6 +62,11 @@ impl FunctionBuilder<'_> {
         else {
             return None;
         };
+        if matches!(order, radix_hir::HirSortDirection::Param(_)) {
+            self.errors
+                .push(MirError::not_yet(expr.span, "scan_order_unsupported"));
+            return None;
+        }
         let Some(scan_op) = scan_mir_reduce_op(*op) else {
             self.errors
                 .push(MirError::not_yet(expr.span, "scan_operator_unsupported"));
@@ -402,7 +407,9 @@ fn scan_mir_reduce_op(op: HirReductionOp) -> Option<MirReduceOp> {
         HirReductionOp::All => MirReduceOp::All,
         HirReductionOp::Any => MirReduceOp::Any,
         HirReductionOp::Count => MirReduceOp::Count,
-        HirReductionOp::ArgMax | HirReductionOp::ArgMin | HirReductionOp::First => return None,
+        HirReductionOp::ArgMax | HirReductionOp::ArgMin | HirReductionOp::First | HirReductionOp::Param(_) => {
+            return None;
+        }
     })
 }
 

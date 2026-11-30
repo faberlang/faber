@@ -262,9 +262,10 @@ pub(super) fn check_scan_expr(
         HirReductionOp::Max | HirReductionOp::Min => term_ty,
         // Already refused by name above; the error type keeps the match
         // exhaustive without inventing a positional result shape.
-        HirReductionOp::ArgMax | HirReductionOp::ArgMin | HirReductionOp::First => {
-            checker.error_type
-        }
+        HirReductionOp::ArgMax
+        | HirReductionOp::ArgMin
+        | HirReductionOp::First
+        | HirReductionOp::Param(_) => checker.error_type,
     };
     checker.types.array(output_element);
     let result = checker.types.tensor_with_shape(output_element, shape);

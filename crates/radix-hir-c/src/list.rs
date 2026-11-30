@@ -1472,6 +1472,9 @@ impl Emitter<'_> {
         let descending = match direction {
             radix_hir::HirSortDirection::Ascending => "false",
             radix_hir::HirSortDirection::Descending => "true",
+            radix_hir::HirSortDirection::Param(_) => {
+                return Err(not_yet("parameterized sort direction"));
+            }
         };
         // Each key is computed once, in source order. A stable merge over the cached keys then
         // yields the permutation, so the sort is O(n log n) and ties keep source order in either
@@ -1542,6 +1545,9 @@ impl Emitter<'_> {
             self.elem_suffix(elem)?
         );
         let text = match direction {
+            radix_hir::HirSortDirection::Param(_) => {
+                return Err(not_yet("parameterized sort direction"));
+            }
             radix_hir::HirSortDirection::Ascending => sorted,
             radix_hir::HirSortDirection::Descending => {
                 format!(

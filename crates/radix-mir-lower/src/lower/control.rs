@@ -250,7 +250,7 @@ fn mir_reduce_op(op: radix_hir::HirReductionOp) -> Option<MirReduceOp> {
         radix_hir::HirReductionOp::All => MirReduceOp::All,
         radix_hir::HirReductionOp::Any => MirReduceOp::Any,
         radix_hir::HirReductionOp::Count => MirReduceOp::Count,
-        radix_hir::HirReductionOp::First => return None,
+        radix_hir::HirReductionOp::First | radix_hir::HirReductionOp::Param(_) => return None,
     })
 }
 

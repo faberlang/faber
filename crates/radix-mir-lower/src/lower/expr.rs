@@ -1236,6 +1236,11 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         identity: Option<&HirExpression>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        if matches!(op, radix_hir::HirReductionOp::Param(_)) {
+            self.errors
+                .push(MirError::not_yet(expr.span, "parameterized reduction operator"));
+            return None;
+        }
         if let HirExpressionKind::Reduction { prelude, raw_binding, .. } = &expr.kind {
             if !prelude.is_empty() || raw_binding.is_some() {
                 self.errors

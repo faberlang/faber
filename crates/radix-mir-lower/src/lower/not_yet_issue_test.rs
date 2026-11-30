@@ -120,3 +120,55 @@ fn reduction_prelude_is_refused_before_visiting_source() {
         builder.errors
     );
 }
+
+#[test]
+fn parameterized_reduction_is_refused_before_visiting_source() {
+    use super::expr::HirExpressionLoweringVisitor;
+    use radix_hir::{HirId, HirReductionOp};
+    use radix_lexer::Symbol;
+
+    let types = TypeTable::new();
+    let span = Span::default();
+    let source = HirExpression { id: HirId(1), kind: HirExpressionKind::Literal(HirLiteral::Int(1)), ty: None, span };
+    let mut reduction = HirExpression {
+        id: HirId(2),
+        ty: None,
+        span,
+        kind: HirExpressionKind::Reduction {
+            op: HirReductionOp::Param(Symbol(7)),
+            source: Box::new(source),
+            lockstep: vec![],
+            coordinates: vec![],
+            walk_coordinates: vec![],
+            group: None,
+            filum: false,
+            binding: None,
+            filter: None,
+            body: None,
+            identity: None,
+            mutable: false,
+            prelude: vec![],
+            raw_binding: None,
+        },
+    };
+    let mut builder = FunctionBuilder::new(&types);
+    assert!(builder.lower_expr_value(&reduction).is_none());
+    assert_eq!(builder.errors.len(), 1);
+    assert_eq!(
+        builder.errors[0].issue,
+        "unsupported_mir_lowering_parameterized_reduction_operator_not_yet"
+    );
+
+    let HirExpressionKind::Reduction { op, .. } = &mut reduction.kind else {
+        panic!()
+    };
+    *op = HirReductionOp::Sum;
+    let mut concrete = FunctionBuilder::new(&types);
+    concrete.lower_expr_value(&reduction);
+    assert!(
+        concrete
+            .errors
+            .iter()
+            .all(|error| error.issue != "unsupported_mir_lowering_parameterized_reduction_operator_not_yet")
+    );
+}

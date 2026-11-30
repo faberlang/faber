@@ -14,7 +14,7 @@ use radix_codegen_shared::{CodeWriter, CodegenError};
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::{
     DefId, HirBlock, HirExpression, HirExpressionKind, HirId, HirIteraMode, HirLocal,
-    HirReductionOp, HirScanTotal, HirSortSource, HirStatementKind,
+    HirReductionOp, HirScanTotal, HirSortDirection, HirSortSource, HirStatementKind,
 };
 use radix_lexer::{Symbol, TokenKind};
 
@@ -278,7 +278,10 @@ impl crate::FaberCodegen<'_> {
         writer.write(" ");
         writer.write(surface.keyword(TokenKind::Via));
         writer.write(" ");
-        writer.write(surface.contextual_keyword(op.keyword_key()));
+        match op {
+            HirReductionOp::Param(sym) => writer.write(self.interner.resolve(sym)),
+            _ => writer.write(surface.contextual_keyword(op.keyword_key())),
+        }
     }
 
     /// Emit a primary (`with_from = true`) or lockstep reduction source clause.
@@ -327,7 +330,10 @@ impl crate::FaberCodegen<'_> {
         writer.write(" ");
         writer.write(env.surface.keyword(TokenKind::Via));
         writer.write(" ");
-        writer.write(env.surface.contextual_keyword(op.keyword_key()));
+        match op {
+            HirReductionOp::Param(sym) => writer.write(self.interner.resolve(*sym)),
+            _ => writer.write(env.surface.contextual_keyword(op.keyword_key())),
+        }
         if !matches!(total, HirScanTotal::Inclusive) {
             writer.write(" ");
             writer.write(env.surface.contextual_keyword("scan_total"));
@@ -460,7 +466,10 @@ impl crate::FaberCodegen<'_> {
         writer.write(" ");
         writer.write(env.surface.keyword(TokenKind::Via));
         writer.write(" ");
-        writer.write(env.surface.contextual_keyword(direction.keyword_key()));
+        match direction {
+            HirSortDirection::Param(sym) => writer.write(self.interner.resolve(*sym)),
+            _ => writer.write(env.surface.contextual_keyword(direction.keyword_key())),
+        }
         writer.write(" ");
         writer.write(env.surface.keyword(match source_mode {
             HirSortSource::Values => TokenKind::Ex,

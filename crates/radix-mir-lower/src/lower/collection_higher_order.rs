@@ -916,6 +916,11 @@ impl FunctionBuilder<'_> {
         body: Option<&HirBlock>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        if matches!(direction, radix_hir::HirSortDirection::Param(_)) {
+            self.errors
+                .push(MirError::not_yet(expr.span, "parameterized sort direction"));
+            return None;
+        }
         let Some(source_ty) = source.ty else {
             self.errors
                 .push(MirError::missing_type(source.span, "sort expression source"));

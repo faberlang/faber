@@ -2651,6 +2651,9 @@ pub enum HirSortDirection {
 
     /// Largest first.
     Descending,
+
+    /// Enclosing via parameter; emitters render its authored word. Scan order is never a parameter.
+    Param(Symbol),
 }
 
 impl HirSortDirection {
@@ -2662,6 +2665,7 @@ impl HirSortDirection {
         match self {
             Self::Ascending => "ascendens",
             Self::Descending => "descendens",
+            Self::Param(_) => "",
         }
     }
 }
@@ -2720,6 +2724,9 @@ pub enum HirReductionOp {
 
     /// The first element whose body predicate holds (`prima`); `T ∪ nihil`.
     First,
+
+    /// Enclosing via parameter; emitters render its authored word.
+    Param(Symbol),
 }
 
 /// Whether a prefix output includes its own input element.
@@ -2780,6 +2787,7 @@ impl HirReductionOp {
             Self::Any => "quilibet",
             Self::Count => "numeratio",
             Self::First => "prima",
+            Self::Param(_) => "",
         }
     }
 }

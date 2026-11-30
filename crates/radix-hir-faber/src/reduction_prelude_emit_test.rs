@@ -144,6 +144,8 @@ impl crate::surface::KeywordSurface for Locale {
         use radix_lexer::TokenKind::*;
         match (self.0, kind) {
             (_, Via) => "via",
+            (true, Apud) => "at",
+            (false, Apud) => "apud",
             (true, De) => "ref",
             (false, De) => "de",
             (true, Functio) => "fn",
@@ -288,5 +290,65 @@ fn ordinary_reduction_and_sort_keep_their_binder_bodies() {
             .unwrap()
             .code;
         assert!(output.contains(expected), "{output}");
+    }
+}
+
+#[test]
+fn parameterized_policy_words_are_reemitted_verbatim() {
+    for (source, form) in [
+        (
+            "functio f(tensor<numerus, [4]> xs) → numerus { redde ∑ ex xs sit x ∴ x }",
+            "reduction",
+        ),
+        (
+            "@ nucleum\nfunctio f(tensor<fractus, [4]> xs) → tensor<fractus, [4]> { redde scan via summa ex xs apud [i] filum lane sit value { redde value } }",
+            "scan",
+        ),
+        (
+            "functio f(lista<numerus> xs) { sit lista<numerus> a ← ordinata via ascendens ex xs sit p { redde p } }",
+            "sort",
+        ),
+    ] {
+        let parsed = parse(lex(source));
+        assert!(parsed.success(), "{:?}", parsed.errors);
+        let mut interner = parsed.interner;
+        let analysis = radix_semantic::analyze(
+            parsed.program.as_ref().unwrap(),
+            &PassConfig::base(),
+            &mut interner,
+        );
+        assert!(analysis.success(), "{:?}", analysis.diagnostics);
+        let sym = interner.intern("MyPolicy");
+        let mut hir = analysis.hir.clone().unwrap();
+        let HirItemKind::Function(f) = &mut hir.items[0].kind else {
+            panic!()
+        };
+        let stmt = &mut f.body.as_mut().unwrap().statements[0];
+        let expr = match &mut stmt.kind {
+            HirStatementKind::Redde(Some(expr)) => expr,
+            HirStatementKind::Local(local) => local.init.as_mut().unwrap(),
+            _ => panic!(),
+        };
+        let expr = match &mut expr.kind {
+            HirExpressionKind::Conversio { source, .. } => source.as_mut(),
+            _ => expr,
+        };
+        match &mut expr.kind {
+            HirExpressionKind::Reduction { op, .. } | HirExpressionKind::Scan { op, .. } => {
+                *op = radix_hir::HirReductionOp::Param(sym)
+            }
+            HirExpressionKind::Sort { direction, .. } => {
+                *direction = radix_hir::HirSortDirection::Param(sym)
+            }
+            _ => panic!("{form}: {:?}", expr.kind),
+        }
+        for locale in [Locale(false), Locale(true)] {
+            let output = FaberCodegen::new(&analysis.types, &interner)
+                .generate(&hir, &analysis.presentation, &locale)
+                .unwrap()
+                .code;
+            assert!(output.contains("via MyPolicy"), "{form}: {output}");
+            assert!(!output.contains('∑'), "{form}: {output}");
+        }
     }
 }

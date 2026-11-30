@@ -116,7 +116,15 @@ impl FunctionBuilder<'_> {
         else {
             return None;
         };
-        if matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin | HirReductionOp::First) {
+        if matches!(order, radix_hir::HirSortDirection::Param(_)) {
+            self.errors
+                .push(MirError::not_yet(expr.span, "scan_order_unsupported"));
+            return None;
+        }
+        if matches!(
+            op,
+            HirReductionOp::ArgMax | HirReductionOp::ArgMin | HirReductionOp::First | HirReductionOp::Param(_)
+        ) {
             self.errors
                 .push(MirError::not_yet(expr.span, "scan_operator_unsupported"));
             return None;

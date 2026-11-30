@@ -912,8 +912,8 @@ pub struct FunctionProvenanceTableWire {
 /// dedicated widthless `HirLiteral::Infinity` and `HirLiteral::NaN` variants, and
 /// grouped `HirPresentation` sub-tables with typed expression/def mark enums,
 /// `HirEntryPresentation`, `HirDiscardAwait`, and resolved scoped policy domains on
-/// generic parameters.
-pub const SCHEMA_VERSION: u32 = 104;
+/// generic parameters, and parameterized sort directions and reduction operators.
+pub const SCHEMA_VERSION: u32 = 105;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
