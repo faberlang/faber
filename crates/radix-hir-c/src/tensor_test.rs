@@ -1249,6 +1249,15 @@ fn tensor_math_float_lifts_and_fresh_receiver() {
 }
 
 #[test]
+fn tensor_math_logarithms_and_tangent_leave_receiver_unchanged() {
+    let body = "main {\n    let tensor<f32, [2]> t ← [1.0, 10.0] ↦ tensor<f32, [2]>\n    print t.ln().flatten()\n    print t.log10().flatten()\n    let tensor<f32, [2]> angle ← [0.0, 0.7853982] ↦ tensor<f32, [2]>\n    print angle.tan().flatten()\n    print t.flatten()\n}";
+    assert_eq!(
+        crate::test_support::run_c(body),
+        "[0.0, 2.3025851]\n[0.0, 1.0]\n[0.0, 1.0]\n[1.0, 10.0]\n"
+    );
+}
+
+#[test]
 fn tensor_math_binary64_and_release_flag() {
     let body = "main {\n    let tensor<f64, [2]> t ← [0.0, 1.0] ↦ tensor<f64, [2]>\n    print t.sin().flatten()\n    print t.abs().sqrt().flatten()\n}";
     let code = crate::test_support::program("tensor_math.fab", &crate::test_support::inline(body));
