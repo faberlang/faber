@@ -1577,6 +1577,12 @@ fn matrix_length_evaluates_receiver_once() {
 }
 
 #[test]
+fn matrix_length_uses_both_dimensions() {
+    let body = "main {\n    let matrix<f32, [2, 3]> m ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ matrix<f32, [2, 3]>\n    print m.length()\n}";
+    assert_eq!(crate::test_support::run_c(body), "6\n");
+}
+
+#[test]
 fn tensor_materialized_reshape_copies_and_checks_count() {
     let body = "main {
     mut tf32[2, 2] value ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
