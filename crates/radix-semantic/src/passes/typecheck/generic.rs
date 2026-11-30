@@ -950,6 +950,20 @@ impl TypeChecker<'_> {
                 return Some(self.reject_explicit_args(args));
             }
         }
+        if type_args.len() > typus.len()
+            && size_args.len() >= magnitudo.len()
+            && type_args[typus.len()..]
+                .iter()
+                .take(via.len().saturating_sub(policy_args.len()))
+                .any(|ty| matches!(self.types.get(*ty), Type::Infer(_)))
+        {
+            self.error_issue(
+                SemanticErrorKind::LoweringError,
+                "policy_hole_requires_via",
+                span,
+            );
+            return Some(self.reject_explicit_args(args));
+        }
         if type_args.len() > typus.len() {
             // A caller's own type param handed to a size-only or policy-only callee
             // is a wrong-sort argument; any other extra type has no slot at all.

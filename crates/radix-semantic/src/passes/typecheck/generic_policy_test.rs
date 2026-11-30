@@ -607,3 +607,52 @@ fn bare_policy_hole_in_applied_type_requires_via() {
         "_"
     );
 }
+
+#[test]
+fn bare_policy_hole_in_call_requires_via() {
+    for source in [
+        "functio tag<via V>(numerus x) → numerus { redde x }\nincipit { sit numerus y ← tag<_>(7) }",
+        "functio tag<T, via V>(T x) → T { redde x }\nincipit { sit numerus y ← tag<numerus, _>(7) }",
+        "functio tag<T, magnitudo N, via V>(T x) → T { redde x }\nincipit { sit numerus y ← tag<numerus, magnitudo 4, _>(7) }",
+    ] {
+        let fixture = crate::test_support::analyze_source_la(source);
+        assert!(
+            fixture.result.diagnostics.iter().any(|diagnostic| {
+                crate::semantic_spec(diagnostic.kind).code == "SEM008"
+                    && diagnostic.issue() == Some("policy_hole_requires_via")
+            }),
+            "expected policy hole diagnostic, got {:?}",
+            fixture.result.diagnostics
+        );
+    }
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack"),
+    );
+    let english = crate::test_support::analyze_source_with_config(
+        "fn tag<via V>(int x) → int { return x }\nmain { let int y ← tag<_>(7) }",
+        config,
+    );
+    assert!(
+        english.result.diagnostics.iter().any(|diagnostic| {
+            crate::semantic_spec(diagnostic.kind).code == "SEM008"
+                && diagnostic.issue() == Some("policy_hole_requires_via")
+        }),
+        "English diagnostic: {:?}",
+        english.result.diagnostics
+    );
+    let fixture = crate::test_support::analyze_source_la(
+        "functio tag<T, via V>(T x) → T { redde x }\nincipit { sit numerus y ← tag<_, via summa>(7) }",
+    );
+    accepts(&fixture);
+    assert!(
+        !fixture
+            .result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.issue() == Some("policy_hole_requires_via")),
+        "type hole must not be treated as a policy hole: {:?}",
+        fixture.result.diagnostics
+    );
+}
