@@ -162,3 +162,66 @@ fn tensor_create_without_destination_declines_without_panicking() {
     let error = lower_program(&input).expect_err("tensor create without destination must decline");
     assert_eq!(error.shape, "tensor create without destination");
 }
+
+/// A bare-`fractus` receiver filled from a float constant lowers in both destination
+/// modes: the constant is never a tensor or vector fill source, so it is the scalar
+/// mode without a storage slot to consult. The bound fill binds a fresh result; the
+/// dropped fill keeps the receiver's mutation mode.
+#[test]
+fn tensor_fill_row_broadcast_constant_scalar_operand_lowers_both_modes() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let unit_ty = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let float_id = types.primitive(Primitive::Fractus);
+    let row = types.intern_index(IndexExpr::Literal(2));
+    let column = types.intern_index(IndexExpr::Literal(3));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![row, column]));
+    let tensor_ty = MirType::semantic(types.intern(Type::Tensor(float_id, shape)));
+    let receiver = MirLocalId(0);
+    let out = MirLocalId(1);
+    let locals = |out_bound: bool| {
+        let mut locals = vec![MirLocal {
+            id: receiver,
+            name: None,
+            ty: tensor_ty,
+            mutable: false,
+            span: Span::default(),
+        }];
+        if out_bound {
+            locals.push(MirLocal {
+                id: out,
+                name: None,
+                ty: tensor_ty,
+                mutable: true,
+                span: Span::default(),
+            });
+        }
+        locals
+    };
+    for (mode, destination) in [("bound", true), ("dropped", false)] {
+        let program = tensor_call_program(
+            locals(destination),
+            destination.then(|| MirPlace::local(out)),
+            MirCollectionOp::TensorFill,
+            vec![
+                MirOperand::Place(MirPlace::local(receiver)),
+                MirOperand::Constant(MirConstant::Float(7.5)),
+            ],
+            tensor_ty,
+            unit_ty,
+        );
+        let route = DeviceRoute::default();
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
+            device: Some(&route),
+        };
+        lower_program(&input)
+            .unwrap_or_else(|error| panic!("{mode} constant scalar fill must lower: {error:?}"));
+    }
+}

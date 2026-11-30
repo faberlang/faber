@@ -637,19 +637,29 @@ impl FunctionLower<'_, '_> {
                 "tensor fill record element"
             ));
         }
-        let fill_ty_id = self.operand_type(fill)?.semantic_id();
-        if let Type::Tensor(fill_element, _) = resolve(self.state.input.types, fill_ty_id) {
-            let fill_element = *fill_element;
-            return self.tensor_fill_broadcast(destination, handle, element, fill, fill_element);
-        }
-        if matches!(
-            resolve(self.state.input.types, fill_ty_id),
-            Type::Vector(..)
-        ) {
-            return Err(crate::lower::decline_not_yet!(
-                "tensor_fill_vector_element",
-                "tensor fill vector element"
-            ));
+        // A constant fill operand is never a tensor or vector source, so it is the
+        // scalar mode outright: `operand_type` declines operands without storage.
+        if !matches!(fill, MirOperand::Constant(..)) {
+            let fill_ty_id = self.operand_type(fill)?.semantic_id();
+            if let Type::Tensor(fill_element, _) = resolve(self.state.input.types, fill_ty_id) {
+                let fill_element = *fill_element;
+                return self.tensor_fill_broadcast(
+                    destination,
+                    handle,
+                    element,
+                    fill,
+                    fill_element,
+                );
+            }
+            if matches!(
+                resolve(self.state.input.types, fill_ty_id),
+                Type::Vector(..)
+            ) {
+                return Err(crate::lower::decline_not_yet!(
+                    "tensor_fill_vector_element",
+                    "tensor fill vector element"
+                ));
+            }
         }
         let element_ty = MirType::semantic(element);
         let (value, rep) = self.element_operand(fill, element_ty)?;
