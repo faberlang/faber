@@ -169,6 +169,19 @@ fn lockstep_series_conversion_locals() {
 }
 
 #[test]
+fn joined_range_lockstep_conversion_locals() {
+    // Joined ranges dispatch to lockstep, not the single-source range product.
+    let unit =
+        analyze_ok_la("incipit { itera ab 0‥2 cum 1‥3 sit a ↦ f32 cum b ↦ f32 { nota a, b } }");
+    let expr = unit.hir.as_ref().unwrap().entry.as_ref().unwrap();
+    let HirStatementKind::Expr(expr) = &expr.statements[0].kind else {
+        panic!("loop")
+    };
+    assert!(matches!(expr.kind, HirExpressionKind::IteraLockstep { .. }));
+    assert_series_locals(&unit, expr);
+}
+
+#[test]
 fn range_product_conversion_locals() {
     let unit = analyze_source_la("incipit { itera ab 0‥2 sit a ↦ f32 cum b ↦ f32 { nota a, b } }");
     assert!(
@@ -180,6 +193,7 @@ fn range_product_conversion_locals() {
     let HirStatementKind::Expr(expr) = &expr.statements[0].kind else {
         panic!("loop")
     };
+    assert!(matches!(expr.kind, HirExpressionKind::IteraRange { .. }));
     assert_series_locals(&unit, expr);
 }
 
