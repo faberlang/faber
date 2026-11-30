@@ -5,6 +5,11 @@ fn lockstep_reduction_literal_range_lengths() {
     for (start, end, step, inclusive, ascending, expected) in [
         (0, -3, 1, false, true, Some(0)),
         (0, -3, 1, true, true, Some(0)),
+        (0, -3, 2, false, true, Some(0)),
+        (0, -3, 2, true, true, Some(0)),
+        (0, 0, 2, true, true, Some(1)),
+        (0, 4, 2, false, true, Some(2)),
+        (0, 4, 2, true, true, Some(3)),
         (0, 0, 1, false, true, Some(0)),
         (0, 0, 1, true, true, Some(1)),
         (0, 5, 2, false, true, Some(3)),

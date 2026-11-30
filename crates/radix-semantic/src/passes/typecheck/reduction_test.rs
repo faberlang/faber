@@ -281,6 +281,51 @@ fn range_reduction_first_selects_integer_members_and_requires_boolean_predicates
     );
 }
 
+/// A `first` over an implied unsigned range keeps the member width in its optional
+/// result type, and a nonboolean predicate over an explicit range stays refused.
+#[test]
+fn range_reduction_first_preserves_unsigned_member_type() {
+    use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
+    use radix_hir::visit::{HirVisitor, walk_expr};
+    use radix_hir::{HirExpression, HirExpressionKind, HirReductionOp};
+    use radix_types::{NumericWidth, Primitive, Type};
+
+    struct FirstTypes(Vec<crate::TypeId>);
+    impl HirVisitor for FirstTypes {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if matches!(
+                expr.kind,
+                HirExpressionKind::Reduction {
+                    op: HirReductionOp::First,
+                    ..
+                }
+            ) && let Some(ty) = expr.ty
+            {
+                self.0.push(ty);
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    let result = analyze_ok_la(
+        "incipit { sit u64 n ← 4\n sit u64 ∪ nihil x ← reducta via prima ante n sit i { redde i ≻ 1 } }",
+    );
+    let mut found = FirstTypes(Vec::new());
+    found.visit_program(result.hir.as_ref().expect("hir"));
+    assert_eq!(found.0.len(), 1);
+    let Type::Option(inner) = result.types.get(found.0[0]) else {
+        panic!("first must return an optional member");
+    };
+    assert_eq!(
+        result.types.get(*inner),
+        &Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+    );
+    assert_rejects_with_issue_la(
+        "incipit { nota reducta via prima ex 3 … 0 sit i { redde i } }",
+        "reducta_term_type_not_bool",
+    );
+}
+
 #[test]
 fn range_reduction_first_bodyless_is_optional() {
     use crate::test_support::assert_rejects_with_issue_la;
