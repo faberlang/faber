@@ -347,6 +347,23 @@ fn installed_batch_modifier_rows_are_contextual_in_all_six_locales() {
 }
 
 #[test]
+fn sort_direction_policy_diagnostic_renders_in_en_and_la() {
+    for (locale, asc, desc) in [("en", "asc", "desc"), ("la", "ascendens", "descendens")] {
+        let pack = owned_pack(locale);
+        let issue = "ordina_policy_invalid";
+        assert_issue_template(&pack, "SEM011", issue);
+        let diagnostic = diagnostic_with_code("SEM011", vec![diagnostic_arg("issue", issue)]);
+        let rendered = pack
+            .render_diagnostic_text(&diagnostic)
+            .expect("render")
+            .expect("row");
+        for text in [rendered.message.as_str(), rendered.help.as_deref().expect("help")] {
+            assert!(text.contains(asc) && text.contains(desc), "{locale}: {text}");
+        }
+    }
+}
+
+#[test]
 fn readonly_callable_diagnostic_rows_render_in_en_and_la() {
     for locale in ["en", "la"] {
         let pack = owned_pack(locale);

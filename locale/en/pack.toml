@@ -4406,6 +4406,10 @@ help = "write `x.rope<{magnitudo} dim, {via} half>(pos, table)`"
 message = "`.softmax_causal` was removed; use `.softmax` with `<{via} causal>`"
 help = "write `x.softmax<{via} causal>()`"
 
+[diagnostics.SEM011.issues.ordina_policy_invalid]
+message = "sort direction policy must be `asc` or `desc`"
+help = "use `<via asc>` or `<via desc>`"
+
 [diagnostics.SEM011.issues.rope_policy_invalid]
 message = "rope layout policy must be `{interleaved}` or `{half}`"
 help = "write `x.rope<{magnitudo} dim, {via} {interleaved}>` or `x.rope<{magnitudo} dim, {via} {half}>`"
