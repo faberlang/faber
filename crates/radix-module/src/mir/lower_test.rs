@@ -3016,6 +3016,53 @@ fn lowers_nested_collection_higher_order_synthetic_closures() {
 }
 
 #[test]
+fn routed_u32_case_builds_device_program() {
+    let case = include_str!(
+        "../../../../corpus/behavior/device-programs/unmasked-runtime-sized-routed-u32-matrix-product/main.fab"
+    );
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("+++ text stdout")
+        .unwrap()
+        .0;
+    let session = Session::new(Config::default().with_target(Target::MirClif));
+    let unit =
+        crate::driver::analyze_source(&session, "routed.fab", source, AnalyzeRequest::default()).expect("analysis");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("MIR lowering");
+    let routed = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .find(|function| {
+            function
+                .name
+                .is_some_and(|name| lowered.interner.resolve(name) == "routed_matmul")
+        })
+        .expect("routed_matmul MIR function");
+    let (program, _, _) = radix_kir_lower::device_program::build_device_program(
+        &lowered.validated,
+        &lowered.interner,
+        &radix_mir::device::MirCompanionMap::default(),
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        0,
+        &lowered.device_function_metadata,
+    )
+    .expect("device program");
+    assert!(
+        program
+            .kernels
+            .iter()
+            .any(|kernel| kernel.function == routed.id),
+        "device program must contain routed_matmul: {:?}",
+        program.kernels
+    );
+}
+
+#[test]
 fn production_named_public_kernel_metadata_reaches_device_program_selection() {
     let unit = analyze(
         r"
