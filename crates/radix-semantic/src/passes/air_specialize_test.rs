@@ -318,3 +318,67 @@ incipit {
         "equal policy witnesses are deduplicated: {specialized_names:?}"
     );
 }
+
+#[test]
+fn conversio_params_rewrite_in_both_forms() {
+    use radix_hir::HirConversioTarget;
+    use radix_types::GenericPolicyArg::{Param, Policy};
+
+    let mut interner = Interner::new();
+    let v = interner.intern("V");
+    let w = interner.intern("W");
+    let hex = interner.intern("hex");
+    let marked_v = interner.intern("via V");
+    let marked_w = interner.intern("via W");
+    let missing = interner.intern("via missing");
+    let bindings = [(v, Policy(hex)), (w, Param(v))];
+    let mut types = TypeTable::default();
+    let target_ty = types.primitive(radix_types::Primitive::Numerus);
+    let literal = || HirExpression {
+        id: HirId(0),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
+        ty: None,
+        span: Span::default(),
+    };
+    let mut conversion = HirExpression {
+        kind: HirExpressionKind::Conversio {
+            source: Box::new(literal()),
+            target: HirConversioTarget::Type(target_ty),
+            params: vec![marked_v, hex, missing],
+            recovery: None,
+            route: None,
+            implicit: None,
+        },
+        ..literal()
+    };
+    let mut assignment = HirExpression {
+        kind: HirExpressionKind::ConversioAssign {
+            target: Box::new(literal()),
+            source: Box::new(literal()),
+            params: vec![marked_w],
+            recovery: None,
+        },
+        ..literal()
+    };
+    let mut next_hir = 0;
+    let mut rewriter = InstanceRewriter {
+        type_map: &FxHashMap::default(),
+        index_map: &FxHashMap::default(),
+        policy_bindings: &bindings,
+        size_values: &FxHashMap::default(),
+        integer_envelopes: &FxHashMap::default(),
+        types: &mut types,
+        interner: &mut interner,
+        next_hir: &mut next_hir,
+    };
+    rewriter.visit_expr_mut(&mut conversion);
+    rewriter.visit_expr_mut(&mut assignment);
+    let HirExpressionKind::Conversio { params, .. } = conversion.kind else {
+        panic!()
+    };
+    assert_eq!(params, vec![hex, hex, missing]);
+    let HirExpressionKind::ConversioAssign { params, .. } = assignment.kind else {
+        panic!()
+    };
+    assert_eq!(params, vec![marked_v]); // substitutions are simultaneous, not recursive
+}

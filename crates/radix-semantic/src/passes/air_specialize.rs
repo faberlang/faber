@@ -1375,6 +1375,28 @@ struct InstanceRewriter<'a> {
 }
 
 impl InstanceRewriter<'_> {
+    /// Rewrite marked conversion policy operands without changing concrete hints.
+    fn substitute_conversio_params(&mut self, params: &mut [Symbol]) {
+        for param in params {
+            let raw = self.interner.resolve(*param);
+            let Some(name) = radix_types::parse_explicit_policy(raw) else {
+                continue;
+            };
+            let Some(symbol) = self.interner.lookup(name) else {
+                continue;
+            };
+            let binding = radix_types::GenericPolicyArg::Param(symbol)
+                .substitute_bindings(self.policy_bindings);
+            *param = match binding {
+                radix_types::GenericPolicyArg::Policy(word) => word,
+                radix_types::GenericPolicyArg::Param(name) => {
+                    let marked = radix_types::spell_explicit_policy(self.interner.resolve(name));
+                    self.interner.intern(&marked)
+                }
+            };
+        }
+    }
+
     /// The envelope a computed `signed I` / `unsigned U` value takes in this instance.
     ///
     /// Arithmetic, bitwise, shift and unary results and integer constants typed by the
@@ -1490,6 +1512,7 @@ impl HirVisitorMut for InstanceRewriter<'_> {
             // template's parameters too; the instance converts to the concrete witness.
             HirExpressionKind::Conversio {
                 target: radix_hir::HirConversioTarget::Type(target),
+                params,
                 ..
             } => {
                 *target = substitute_type(
@@ -1500,6 +1523,10 @@ impl HirVisitorMut for InstanceRewriter<'_> {
                     self.types,
                     self.interner,
                 );
+                self.substitute_conversio_params(params);
+            }
+            HirExpressionKind::ConversioAssign { params, .. } => {
+                self.substitute_conversio_params(params);
             }
             _ => {}
         }
