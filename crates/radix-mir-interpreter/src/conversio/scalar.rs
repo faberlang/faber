@@ -1458,6 +1458,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Value::Struct(_, fields) => fields.borrow().iter().try_fold(true, |acc, (_, item)| {
                 Ok(acc && self.json_node_is_safe(item, span)?)
             }),
+            Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
+                span,
+                "packed complex list JSON conversion is not implemented",
+                "runner_complex_list_json_conversion_unsupported",
+            )),
             Value::Function(_)
             | Value::Closure(_, _, _)
             | Value::ClosureEnvironment(_, _)
@@ -1470,7 +1475,6 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             | Value::EnumVariant(_, _)
             | Value::Tuple(_)
             | Value::Complex(_, _)
-            | Value::ComplexList(_)
             | Value::Vector(_)
             | Value::Matrix(_)
             | Value::GradientHandle(_)

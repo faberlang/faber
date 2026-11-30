@@ -590,6 +590,36 @@ fn complex_list_collection_operations_refuse_by_name() {
         assert_eq!(error.code, "runner_internal");
         assert_eq!(error.issue, issue);
     }
+    let packed = runner.frames.last().unwrap().values[&MirValueId(0)].clone();
+    let mut object = FxHashMap::default();
+    object.insert(crate::value::MapKey::Str("items".into()), packed);
+    let error = runner
+        .convert_to_json(
+            Value::Map(Rc::new(RefCell::new(object))),
+            None,
+            Span::default(),
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "runner_internal");
+    assert_eq!(
+        error.issue,
+        "runner_complex_list_json_conversion_unsupported"
+    );
+    let mut object = FxHashMap::default();
+    object.insert(
+        crate::value::MapKey::Str("items".into()),
+        Value::Array(Rc::new(RefCell::new(vec![Value::Int(1)]))),
+    );
+    assert!(
+        runner
+            .convert_to_json(
+                Value::Map(Rc::new(RefCell::new(object))),
+                None,
+                Span::default()
+            )
+            .is_ok()
+    );
+
     runner
         .frames
         .last_mut()
