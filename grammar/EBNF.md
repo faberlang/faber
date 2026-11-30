@@ -121,7 +121,7 @@ parameter ::= 'ceteri'? 'axis'? type_annotation name_slot 'sponte'? ('ut' IDENTI
 # [055] func_modifier
 func_modifier ::= 'argumenta' IDENTIFIER | 'errata' IDENTIFIER | 'exitus' (IDENTIFIER | NATURAL) | 'immutata' | 'iacit' | 'liber' | 'optiones' IDENTIFIER | 'purus'
 # [056] callable_purity
-callable_purity ::= ('liber' | 'purus')+
+callable_purity ::= ('immutata' | 'liber' | 'purus')+
 # [057] callable_posture
 callable_posture ::= ('fiet' 'fiunt'?) | 'fiunt'
 # [058] return_clause

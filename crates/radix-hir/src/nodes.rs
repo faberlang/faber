@@ -519,6 +519,10 @@ pub struct HirFunction {
     #[serde(default)]
     pub is_pure: bool,
 
+    /// Author-enforced read-only callable (`immutata` / `readonly`).
+    #[serde(default)]
+    pub is_readonly: bool,
+
     /// Device classification (`@ nucleum`), shared by every device lane.
     /// Launch eligibility is the visibility gate, not this bit.
     pub is_kernel: bool,
@@ -1057,6 +1061,10 @@ pub struct HirInterfaceMethod {
     /// Effect-free callable (`purus` / `pure`).
     #[serde(default)]
     pub is_pure: bool,
+
+    /// Author-enforced read-only callable (`immutata` / `readonly`).
+    #[serde(default)]
+    pub is_readonly: bool,
 
     /// Source span of the method signature.
     pub span: Span,

@@ -1812,6 +1812,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
                 is_generator: sig.is_generator,
                 is_free: sig.is_free,
                 is_pure: sig.is_pure,
+                is_readonly: sig.is_readonly,
             };
             resolve_type(types, &Type::Func(sig), span, index)
         }

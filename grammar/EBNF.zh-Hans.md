@@ -121,7 +121,7 @@ parameter ::= '其余'? '轴'? type_annotation name_slot '可选'? ('作为' IDE
 # [055] func_modifier
 func_modifier ::= '参数' IDENTIFIER | '勘误' IDENTIFIER | '退出' (IDENTIFIER | NATURAL) | '不变' | '可抛' | '自由' | '可选项' IDENTIFIER | '纯'
 # [056] callable_purity
-callable_purity ::= ('自由' | '纯')+
+callable_purity ::= ('不变' | '自由' | '纯')+
 # [057] callable_posture
 callable_posture ::= ('异步' '流'?) | '流'
 # [058] return_clause

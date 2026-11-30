@@ -249,6 +249,7 @@ fn go_rejects_call_with_stable_slug() {
                 field_walk_instance: false,
                 is_free: false,
                 is_pure: false,
+                is_readonly: false,
             })),
             span: Span::default(),
         }],

@@ -73,6 +73,7 @@ fn emit_float_param_program(surface: &impl KeywordSurface) -> String {
         field_walk_instance: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
     let hir = radix_hir::HirModule {
         items: vec![HirItem {

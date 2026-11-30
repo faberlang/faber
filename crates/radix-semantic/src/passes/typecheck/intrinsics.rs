@@ -1237,6 +1237,7 @@ fn check_byte_slice_view(
             is_generator: false,
             is_free: false,
             is_pure: false,
+            is_readonly: false,
         };
         checker.reject_failable_call(&sig, span);
     }
@@ -1289,6 +1290,7 @@ fn check_registered_intrinsic(
             is_generator: false,
             is_free: false,
             is_pure: false,
+            is_readonly: false,
         };
         checker.check_instantiated_call(&sig, explicit_type_args, args, span, None)
     } else if matches!(
@@ -1317,6 +1319,7 @@ fn check_registered_intrinsic(
                         is_generator: false,
                         is_free: false,
                         is_pure: false,
+                        is_readonly: false,
                     };
                     checker.reject_failable_call(&sig, span);
                 }
@@ -1367,6 +1370,7 @@ fn check_registered_intrinsic(
                                 is_generator: false,
                                 is_free: false,
                                 is_pure: false,
+                                is_readonly: false,
                             };
                             checker.reject_failable_call(&sig, span);
                         }
@@ -1391,6 +1395,7 @@ fn check_registered_intrinsic(
                             is_generator: false,
                             is_free: false,
                             is_pure: false,
+                            is_readonly: false,
                         };
                         checker.reject_failable_call(&sig, span);
                     }
@@ -1419,6 +1424,7 @@ fn check_registered_intrinsic(
                 is_generator: false,
                 is_free: false,
                 is_pure: false,
+                is_readonly: false,
             };
             checker.reject_failable_call(&sig, span);
         }
@@ -1436,6 +1442,7 @@ fn check_registered_intrinsic(
             is_generator: false,
             is_free: false,
             is_pure: false,
+            is_readonly: false,
         };
         checker.check_instantiated_call(&sig, &[], args, span, None)
     } else {
@@ -1734,6 +1741,7 @@ fn simple_sig(params: Vec<TypeId>, ret: TypeId) -> FuncSig {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     }
 }
 

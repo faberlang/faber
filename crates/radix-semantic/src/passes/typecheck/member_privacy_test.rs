@@ -146,6 +146,7 @@ fn imported_interface() -> crate::file_interface::FileInterface {
             device: None,
             is_free: false,
             is_pure: false,
+            is_readonly: false,
         },
         visibility,
         unavailable: Vec::new(),
@@ -167,6 +168,7 @@ fn imported_interface() -> crate::file_interface::FileInterface {
         device: None,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
 
     let mut interface = FileInterface::new();

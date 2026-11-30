@@ -60,6 +60,7 @@ fn decimal_builtin_row_carries_no_declared_channel() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
     let admitted = checker.reject_failable_call(&sig, crate::test_support::test_span());
     assert!(!admitted);

@@ -326,6 +326,7 @@ fn census_rows(types: &mut TypeTable) -> Vec<Type> {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     }));
     rows.push(Type::Applied(
         int64_ty,

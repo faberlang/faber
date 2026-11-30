@@ -1168,11 +1168,12 @@ impl Parser {
         self.current_keyword_ident() == Some(identity)
     }
 
-    /// Parse optional `liber`/`purus` (`free`/`pure`) postfix modifiers in any order,
-    /// rejecting duplicates of either modifier.
-    fn parse_callable_purity_modifiers(&mut self) -> Result<(bool, bool), ParseError> {
+    /// Parse optional `liber`/`purus`/`immutata` (`free`/`pure`/`readonly`) postfix
+    /// modifiers in any order, rejecting duplicates of any modifier.
+    fn parse_callable_purity_modifiers(&mut self) -> Result<(bool, bool, bool), ParseError> {
         let mut is_free = false;
         let mut is_pure = false;
+        let mut is_readonly = false;
         loop {
             if self.eat_keyword_ident(TokenKind::Liber) {
                 if is_free {
@@ -1190,11 +1191,19 @@ impl Parser {
                     ));
                 }
                 is_pure = true;
+            } else if self.eat_keyword_ident(TokenKind::Immutata) {
+                if is_readonly {
+                    return Err(ParseError::structured(
+                        ParseErrorKind::ModifierDuplicate,
+                        self.previous_span(),
+                    ));
+                }
+                is_readonly = true;
             } else {
                 break;
             }
         }
-        Ok((is_free, is_pure))
+        Ok((is_free, is_pure, is_readonly))
     }
 
     /// Whether the current word is the generator posture (`fiunt`).

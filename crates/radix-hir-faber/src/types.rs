@@ -383,6 +383,10 @@ impl super::FaberCodegen<'_> {
                     .collect();
                 let ret = self.type_to_faber(sig.ret, names, surface);
                 let mut signature = format!("({})", params.join(", "));
+                if sig.is_readonly {
+                    signature.push(' ');
+                    signature.push_str(surface.keyword(TokenKind::Immutata));
+                }
                 if sig.is_free {
                     signature.push(' ');
                     signature.push_str(surface.keyword(TokenKind::Liber));

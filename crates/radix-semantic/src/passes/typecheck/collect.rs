@@ -144,6 +144,7 @@ impl TypeChecker<'_> {
             is_generator: func.is_generator,
             is_free: func.is_free,
             is_pure: func.is_pure,
+            is_readonly: func.is_readonly,
         }
     }
 
@@ -361,6 +362,7 @@ impl TypeChecker<'_> {
                         is_generator: method.posture.is_stream(),
                         is_free: method.is_free,
                         is_pure: method.is_pure,
+                        is_readonly: method.is_readonly,
                     },
                     axis: method
                         .params

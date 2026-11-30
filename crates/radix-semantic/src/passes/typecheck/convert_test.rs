@@ -575,6 +575,7 @@ impl RowHarness {
             is_generator: false,
             is_free: false,
             is_pure: false,
+            is_readonly: false,
         }
     }
 
@@ -593,6 +594,7 @@ impl RowHarness {
             is_generator: false,
             is_free: false,
             is_pure: false,
+            is_readonly: false,
         }
     }
 }

@@ -810,7 +810,7 @@ impl Parser {
         }
 
         self.expect_issue(&TokenKind::RParen, "function_type_parameters_end")?;
-        let (is_free, is_pure) = self.parse_callable_purity_modifiers()?;
+        let (is_free, is_pure, is_readonly) = self.parse_callable_purity_modifiers()?;
         self.expect_issue(&TokenKind::Arrow, "function_type_return_arrow")?;
 
         let ret = Box::new(self.parse_type()?);
@@ -824,6 +824,7 @@ impl Parser {
             params,
             is_free,
             is_pure,
+            is_readonly,
             ret,
             err,
         })

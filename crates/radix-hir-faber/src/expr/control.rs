@@ -360,14 +360,14 @@ impl crate::FaberCodegen<'_> {
             }
         }
         self.write_clausura_params(spec.params, lexical_body, env, writer);
-        let (is_free, is_pure) =
+        let (is_readonly, is_free, is_pure) =
             spec.expr
                 .ty
-                .map_or((false, false), |ty| match self.types.get(ty) {
-                    Type::Func(sig) => (sig.is_free, sig.is_pure),
-                    _ => (false, false),
+                .map_or((false, false, false), |ty| match self.types.get(ty) {
+                    Type::Func(sig) => (sig.is_readonly, sig.is_free, sig.is_pure),
+                    _ => (false, false, false),
                 });
-        self.write_callable_purity_modifiers(is_free, is_pure, env.surface, writer);
+        self.write_callable_purity_modifiers(is_readonly, is_free, is_pure, env.surface, writer);
         if let Some(ret) = spec.ret {
             writer.write(" → ");
             let site = HirTypeSite {

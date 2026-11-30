@@ -199,6 +199,7 @@ pub(super) mod imported {
                 device: None,
                 is_free: false,
                 is_pure: false,
+                is_readonly: false,
             }),
         });
         let exports = ["BASE", "seven"]

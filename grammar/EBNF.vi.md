@@ -121,7 +121,7 @@ parameter ::= 'còn_lại'? 'trục'? type_annotation name_slot 'tự_nguyện'?
 # [055] func_modifier
 func_modifier ::= 'đối_số' IDENTIFIER | 'lỗi' IDENTIFIER | 'thoát' (IDENTIFIER | NATURAL) | 'bất_biến' | 'ném_lỗi' | 'tự_do' | 'lựa_chọn' IDENTIFIER | 'thuần'
 # [056] callable_purity
-callable_purity ::= ('tự_do' | 'thuần')+
+callable_purity ::= ('bất_biến' | 'tự_do' | 'thuần')+
 # [057] callable_posture
 callable_posture ::= ('async' 'sinh'?) | 'sinh'
 # [058] return_clause

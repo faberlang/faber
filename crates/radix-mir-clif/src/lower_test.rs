@@ -3598,6 +3598,7 @@ fn optional_parameter_function_value_declines() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     }));
     let program = optional_parameter_program(
         &types,

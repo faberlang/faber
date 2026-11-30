@@ -420,6 +420,7 @@ impl TypeChecker<'_> {
             is_generator: false,
             is_free: false,
             is_pure: false,
+            is_readonly: false,
         }
     }
 
@@ -1528,6 +1529,7 @@ impl TypeChecker<'_> {
             is_generator: false,
             is_free: false,
             is_pure: false,
+            is_readonly: false,
         };
         let mut bind_args = Vec::new();
         let payload_ty =
@@ -1870,6 +1872,7 @@ impl TypeChecker<'_> {
             is_generator: false,
             is_free: false,
             is_pure: false,
+            is_readonly: false,
         };
         self.check_rigid_method_call(&sig, args, span)
     }

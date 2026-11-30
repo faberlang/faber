@@ -2142,6 +2142,7 @@ impl TypeTable {
             (Type::Func(a_sig), Type::Func(b_sig)) => {
                 a_sig.is_free == b_sig.is_free
                     && a_sig.is_pure == b_sig.is_pure
+                    && a_sig.is_readonly == b_sig.is_readonly
                     && self.func_sig_base_equal(a_sig, b_sig)
             }
             (Type::Param(a_name), Type::Param(b_name)) => a_name == b_name,
@@ -2621,10 +2622,12 @@ impl TypeTable {
                 self.bounded_ascii_capacity_is_one(*capacity)
             }
 
-            // Function subtyping: `free <: capturing` and `pure <: impure`.
+            // Function subtyping: `free <: capturing`, `pure <: impure`,
+            // and `readonly <: mutable-capable`.
             (Type::Func(from_sig), Type::Func(to_sig)) => {
                 (!to_sig.is_free || from_sig.is_free)
                     && (!to_sig.is_pure || from_sig.is_pure)
+                    && (!to_sig.is_readonly || from_sig.is_readonly)
                     && self.func_sig_base_equal(from_sig, to_sig)
             }
 
@@ -2632,7 +2635,7 @@ impl TypeTable {
         }
     }
 
-    /// Compare two function signatures ignoring `is_free` and `is_pure` qualifiers.
+    /// Compare two function signatures ignoring `is_free`, `is_pure`, and `is_readonly` qualifiers.
     fn func_sig_base_equal(&self, a_sig: &FuncSig, b_sig: &FuncSig) -> bool {
         a_sig.type_params.len() == b_sig.type_params.len()
             && a_sig
@@ -4408,6 +4411,9 @@ pub struct FuncSig {
     /// Whether the callable is effect-free (`purus` / `pure`).
     #[serde(default)]
     pub is_pure: bool,
+    /// Whether the callable is author-enforced read-only (`immutata` / `readonly`).
+    #[serde(default)]
+    pub is_readonly: bool,
 }
 
 /// A compile-time policy argument, either a policy name or a forwarded parameter.

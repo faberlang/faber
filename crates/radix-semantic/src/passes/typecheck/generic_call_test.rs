@@ -370,6 +370,7 @@ fn math_namespace_interface() -> crate::file_interface::FileInterface {
             }),
             is_free: false,
             is_pure: false,
+            is_readonly: false,
         }),
     });
     interface

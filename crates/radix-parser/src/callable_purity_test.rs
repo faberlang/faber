@@ -236,3 +236,53 @@ fn free_and_pure_remain_usable_as_identifiers() {
         "sit numerus liber ← 1\nsit numerus purus ← 2\nsit numerus summa ← liber + purus",
     );
 }
+
+#[test]
+fn parses_readonly_on_closures_and_function_types_en_and_la() {
+    let en = parse_ok_en("let _ f ← (int x) readonly → int ∴ x");
+    let program = en.program.expect("program");
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected var decl");
+    };
+    let ExprKind::Closure(closure) = &var.init.as_ref().expect("init").kind else {
+        panic!("expected closure");
+    };
+    assert!(closure.is_readonly);
+    assert!(!closure.is_free);
+    assert!(!closure.is_pure);
+
+    let la = parse_ok_la("typus F = (numerus) immutata liber → numerus");
+    let program = la.program.expect("program");
+    let StmtKind::TypeAlias(alias) = &program.statements[0].kind else {
+        panic!("expected type alias");
+    };
+    let TypeExprKind::Func(func_ty) = &alias.ty.kind else {
+        panic!("expected func type");
+    };
+    assert!(func_ty.is_readonly);
+    assert!(func_ty.is_free);
+    assert!(!func_ty.is_pure);
+}
+
+#[test]
+fn rejects_duplicate_readonly_on_closure_and_func_type() {
+    let dup_closure = parse_en("let _ f ← (int x) readonly readonly → int ∴ x");
+    assert!(
+        dup_closure
+            .errors
+            .iter()
+            .any(|e| e.kind == ParseErrorKind::ModifierDuplicate),
+        "expected ModifierDuplicate, got {:?}",
+        dup_closure.errors
+    );
+
+    let dup_ty = parse_la("typus F = (numerus) immutata immutata → numerus");
+    assert!(
+        dup_ty
+            .errors
+            .iter()
+            .any(|e| e.kind == ParseErrorKind::ModifierDuplicate),
+        "expected ModifierDuplicate, got {:?}",
+        dup_ty.errors
+    );
+}

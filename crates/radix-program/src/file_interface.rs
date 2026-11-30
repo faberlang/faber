@@ -710,6 +710,7 @@ fn snapshot_interface_method(
         is_generator: false,
         is_free: method.is_free,
         is_pure: method.is_pure,
+        is_readonly: method.is_readonly,
     };
     let mut callable = snapshot_interface_callable_with_identity(
         &sig,
@@ -875,6 +876,7 @@ fn snapshot_struct_method(
         is_generator: method.func.is_generator,
         is_free: method.func.is_free,
         is_pure: method.func.is_pure,
+        is_readonly: method.func.is_readonly,
     };
     let mut callable = snapshot_interface_callable_with_identity(
         &sig,
@@ -983,6 +985,7 @@ fn snapshot_function(
         is_generator: func.is_generator,
         is_free: func.is_free,
         is_pure: func.is_pure,
+        is_readonly: func.is_readonly,
     };
     let mut callable = snapshot_interface_callable_with_identity(
         &sig,

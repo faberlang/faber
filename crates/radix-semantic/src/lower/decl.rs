@@ -717,6 +717,7 @@ impl Lowerer<'_> {
             field_walk_instance: false,
             is_free: qualifiers.is_free,
             is_pure: qualifiers.is_pure,
+            is_readonly: qualifiers.is_readonly,
         };
 
         Some(HirItem {
@@ -1006,6 +1007,7 @@ impl Lowerer<'_> {
             field_walk_instance: false,
             is_free: qualifiers.is_free,
             is_pure: qualifiers.is_pure,
+            is_readonly: qualifiers.is_readonly,
         };
 
         let method_def_id = self.next_def_id();
@@ -1284,6 +1286,7 @@ impl Lowerer<'_> {
             posture,
             is_free: qualifiers.is_free,
             is_pure: qualifiers.is_pure,
+            is_readonly: qualifiers.is_readonly,
             span: method.span,
         }
     }

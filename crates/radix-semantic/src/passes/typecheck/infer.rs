@@ -1241,24 +1241,31 @@ impl TypeChecker<'_> {
             self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
             return self.error_type;
         }
-        let (is_free, is_pure) = match policy {
+        let (is_free, is_pure, is_readonly) = match policy {
             UnifyPolicy::Assign => {
-                if (!sig_a.is_free && sig_b.is_free) || (!sig_a.is_pure && sig_b.is_pure) {
+                if (!sig_a.is_free && sig_b.is_free)
+                    || (!sig_a.is_pure && sig_b.is_pure)
+                    || (!sig_a.is_readonly && sig_b.is_readonly)
+                {
                     self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
                     return self.error_type;
                 }
-                (sig_b.is_free, sig_b.is_pure)
+                (sig_b.is_free, sig_b.is_pure, sig_b.is_readonly)
             }
             UnifyPolicy::Invariant => {
-                if sig_a.is_free != sig_b.is_free || sig_a.is_pure != sig_b.is_pure {
+                if sig_a.is_free != sig_b.is_free
+                    || sig_a.is_pure != sig_b.is_pure
+                    || sig_a.is_readonly != sig_b.is_readonly
+                {
                     self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
                     return self.error_type;
                 }
-                (sig_b.is_free, sig_b.is_pure)
+                (sig_b.is_free, sig_b.is_pure, sig_b.is_readonly)
             }
             UnifyPolicy::Join => (
                 sig_a.is_free && sig_b.is_free,
                 sig_a.is_pure && sig_b.is_pure,
+                sig_a.is_readonly && sig_b.is_readonly,
             ),
         };
         let mut params = Vec::with_capacity(sig_a.params.len());
@@ -1304,6 +1311,7 @@ impl TypeChecker<'_> {
             is_generator: sig_a.is_generator,
             is_free,
             is_pure,
+            is_readonly,
         })
     }
 

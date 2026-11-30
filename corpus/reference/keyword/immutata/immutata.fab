@@ -2,7 +2,7 @@
 term = "immutata"
 explains = ["immutata"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "func_modifier", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "expression", "literal"]
 category = "function"
 canonical = true
 summary = "Constrains a function not to mutate its receiver or parameters."
@@ -19,6 +19,16 @@ fn inspect(int x) readonly → int {
     mut int y ← x
     y ↑
     return y
+}
+
+# A readonly closure may mutate its own locals but not its captures.
+fn run(int x) → int {
+    let () readonly → int step ← () readonly → int ∴ do {
+        mut int t ← x
+        t ↑
+        return t
+    }
+    return step()
 }
 
 +++ text stdout

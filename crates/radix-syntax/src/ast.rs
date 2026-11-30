@@ -2389,6 +2389,8 @@ pub struct ClosureExpr {
     pub is_free: bool,
     /// Effect-free modifier (`purus` / `pure`).
     pub is_pure: bool,
+    /// Author-enforced read-only modifier (`immutata` / `readonly`).
+    pub is_readonly: bool,
     /// Written success-result type, or `None` when omitted; inference/defaulting is semantic
     /// policy.
     pub ret: Option<TypeExpr>,
@@ -3056,6 +3058,8 @@ pub struct FuncTypeExpr {
     pub is_free: bool,
     /// Effect-free modifier (`purus` / `pure`).
     pub is_pure: bool,
+    /// Author-enforced read-only modifier (`immutata` / `readonly`).
+    pub is_readonly: bool,
     /// Required written success-result type.
     pub ret: Box<TypeExpr>,
     /// Optional written error-channel type; `None` when no alternate-exit type is present.

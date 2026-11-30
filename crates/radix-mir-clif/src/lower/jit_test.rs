@@ -1600,6 +1600,7 @@ fn unit_parameter_crosses_a_function_value_call() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     }));
     let callee = MirFunction {
         id: MirFunctionId(1),
@@ -1709,6 +1710,7 @@ fn unit_parameter_crosses_a_failable_function_value_call() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     }));
     let binary = |id: u32, op, lhs: MirOperand, rhs: MirOperand| MirStatement {
         kind: MirStatementKind::Assign {
@@ -2011,6 +2013,7 @@ fn unit_parameter_crosses_a_captured_closure_call() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     }));
     let environment_id = MirClosureEnvironmentId(1);
     let binary = |id: u32, op, lhs: MirOperand, rhs: MirOperand| MirStatement {

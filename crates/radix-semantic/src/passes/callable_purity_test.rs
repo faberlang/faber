@@ -312,6 +312,7 @@ fn pure_checks_imported_method_contracts() {
                 device: None,
                 is_free: false,
                 is_pure,
+                is_readonly: false,
             },
             visibility: radix_syntax::MemberVisibility::Public,
             unavailable: vec![],
@@ -1137,4 +1138,131 @@ fn readonly_allows_async_and_local_mutation() {
     assert_ok_la(
         "functio inspice(numerus x) immutata → numerus { varia numerus y ← x y ↑ scribe y redde y }",
     );
+}
+
+#[test]
+fn readonly_closure_rejects_mut_params_and_protects_params_and_captures() {
+    // An authored readonly closure refuses `mut` parameters even when unused.
+    assert_issue_la(
+        "functio proba(numerus x) → numerus { sit () → numerus g ← (in numerus y) immutata → numerus ∴ y redde g() }",
+        "readonly_mut_param_forbidden",
+    );
+    // Param and outer-capture writes are refused; its own locals stay mutable.
+    assert_issue_la(
+        "functio proba(numerus x) → numerus { sit () → numerus g ← () immutata → numerus ∴ fac { x ↑ redde x } redde g() }",
+        "readonly_mutation_forbidden",
+    );
+    assert_issue_la(
+        "functio proba(numerus x) → numerus { sit () → numerus g ← (numerus y) immutata → numerus ∴ fac { y ← 2 redde y } redde g() }",
+        "readonly_mutation_forbidden",
+    );
+    assert_ok_la(
+        "functio proba(numerus x) → numerus { sit () → numerus g ← () immutata → numerus ∴ fac { varia numerus y ← x y ↑ redde y } redde g() }",
+    );
+}
+
+#[test]
+fn readonly_is_not_inferred_on_unlabeled_closures() {
+    // Explicit-only: an unlabeled closure may still mutate its captures.
+    assert_ok_la(
+        "functio proba(numerus x) → numerus { sit () → numerus g ← () → numerus ∴ fac { x ↑ redde x } redde g() }",
+    );
+}
+
+#[test]
+fn readonly_receiver_honors_interface_and_imported_contracts() {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap();
+    let analyze = |source: &str| {
+        let mut config = crate::PassConfig::base();
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let _ = &pack;
+        crate::test_support::analyze_source_with_config(source, config)
+            .diagnostics
+            .clone()
+    };
+    // A readonly interface method is a valid contract for a protected receiver.
+    let diagnostics = analyze(
+        "interface Cell { fn read() readonly → int } fn inspect(Cell x) readonly → int { return x.read() }",
+    );
+    assert!(diagnostics.iter().all(|d| !d.is_error()), "{diagnostics:?}");
+    // A non-readonly interface method is refused on a protected receiver.
+    let diagnostics =
+        analyze("interface Cell { fn change() } fn inspect(Cell x) readonly { x.change() }");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| has_issue(d, "readonly_mutation_forbidden")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn readonly_closure_tracks_captured_reference_aliases() {
+    for (body, rejected) in [
+        ("ref Cell y ← x y.value ↑", true),
+        ("ref Cell y ← local y ← x y.value ↑", true),
+        ("ref Cell y ← x change(mut y)", true),
+        (
+            "mut Cell inner ← Cell {} ref Cell y ← inner y.value ↑",
+            false,
+        ),
+    ] {
+        let source = format!(
+            "class Cell {{ mut int value = 0 }} fn change(mut Cell x) {{ x.value ↑ }} fn inspect(Cell x) → int {{ mut Cell local ← Cell {{}} let () → int g ← () readonly → int ∴ do {{ {body} return 0 }} return g() }}"
+        );
+        let mut config = crate::PassConfig::base();
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let diagnostics =
+            &crate::test_support::analyze_source_with_config(&source, config).diagnostics;
+        assert_eq!(
+            diagnostics
+                .iter()
+                .any(|d| has_issue(d, "readonly_mutation_forbidden")),
+            rejected,
+            "{source}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn readonly_closure_rejects_captured_reference_rebind_but_allows_local() {
+    for (declaration, body, rejected) in [
+        // A reference binding captured from an enclosing readonly callable is
+        // protected state, even though rebinding it writes no referent.
+        ("ref Cell y ← x", "y ← x", true),
+        // A reference local declared inside the readonly closure stays mutable.
+        ("", "ref Cell y ← x y ← x", false),
+    ] {
+        let source = format!(
+            "class Cell {{ mut int value = 0 }} fn inspect(Cell x) readonly → int {{ {declaration} let () → int g ← () readonly → int ∴ do {{ {body} return 0 }} return g() }}"
+        );
+        let mut config = crate::PassConfig::base();
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        let diagnostics =
+            &crate::test_support::analyze_source_with_config(&source, config).diagnostics;
+        assert_eq!(
+            diagnostics
+                .iter()
+                .any(|d| has_issue(d, "readonly_mutation_forbidden")),
+            rejected,
+            "{source}: {diagnostics:?}"
+        );
+    }
 }

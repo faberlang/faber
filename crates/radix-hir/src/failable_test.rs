@@ -47,6 +47,7 @@ fn func(
         is_async: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
         test: None,
         field_walk_template: false,
         field_walk_instance: false,

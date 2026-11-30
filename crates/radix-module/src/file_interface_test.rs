@@ -82,6 +82,7 @@ fn failable_generic_callable_round_trips() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
     let func_ty = source_types.intern(Type::Func(sig));
 
@@ -219,6 +220,7 @@ fn callable_snapshot_can_be_constructed_without_source_type_table() {
         device: None,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
     let snapshot = InterfaceTypeSnapshot::Func(callable);
     let mut types = TypeTable::new();
@@ -247,6 +249,7 @@ fn async_callable_import_wraps_declared_return_in_promise() {
         device: None,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
     let snapshot = InterfaceTypeSnapshot::Func(callable);
     let mut types = TypeTable::new();
@@ -277,6 +280,7 @@ fn async_generator_callable_import_wraps_declared_return_in_async_cursor() {
         device: None,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
     let snapshot = InterfaceTypeSnapshot::Func(callable);
     let mut types = TypeTable::new();
@@ -535,6 +539,7 @@ fn reexported_same_module_nominal_callable_remaps_through_parent_interface() {
             device: None,
             is_free: false,
             is_pure: false,
+            is_readonly: false,
         }),
     });
 

@@ -1579,6 +1579,7 @@ functio mensura(lista<numerus> f) → numerus ⇥ FormaError {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     });
     struct SyntheticCalleeRewriter {
         mensura_def: DefId,

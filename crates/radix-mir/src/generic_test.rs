@@ -382,6 +382,7 @@ fn generic_failable_function_type_instantiates_with_error_half() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     }));
 
     // Read-only path: the concrete signature is already interned.
@@ -399,6 +400,7 @@ fn generic_failable_function_type_instantiates_with_error_half() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     }));
 
     let mut bindings = MirGenericBindings::default();
@@ -436,6 +438,7 @@ fn generic_failable_function_type_instantiates_with_error_half() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     }));
     let mut fresh_bindings = MirGenericBindings::default();
     fresh_bindings.insert(Symbol(60), MirType::semantic(fresh_string));
@@ -1653,6 +1656,7 @@ fn func_sig(param: TypeId, ret: TypeId, is_async: bool, is_generator: bool) -> F
         is_generator,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     }
 }
 

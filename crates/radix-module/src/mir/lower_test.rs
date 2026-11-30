@@ -2445,6 +2445,7 @@ fn lowers_imported_nominal_method_to_provider_runtime_call() {
                     device: None,
                     is_free: false,
                     is_pure: false,
+                    is_readonly: false,
                 },
                 visibility: crate::syntax::MemberVisibility::Public,
                 unavailable: Vec::new(),

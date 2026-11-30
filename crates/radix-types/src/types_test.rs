@@ -1428,6 +1428,7 @@ fn f004_func_sig_equals_includes_type_params() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
     let sig_u = FuncSig {
         type_params: vec![type_param(radix_lexer::Symbol(200))], // "U"
@@ -1443,6 +1444,7 @@ fn f004_func_sig_equals_includes_type_params() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
 
     let id_t = types.function(sig_t);
@@ -1479,6 +1481,7 @@ fn f004_func_sig_equal_when_type_params_match() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
     let sig_b = FuncSig {
         type_params: vec![type_param(radix_lexer::Symbol(42))], // same "T"
@@ -1494,6 +1497,7 @@ fn f004_func_sig_equal_when_type_params_match() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
 
     let id_a = types.function(sig_a);
@@ -1628,6 +1632,7 @@ fn gpd2_func_sig_equals_includes_sort_and_default() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
 
     let bare_id = types.function(sig_of(None, GenericParamSort::Type));
@@ -1678,6 +1683,7 @@ fn float_type_param_constraint_equals_only_itself() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
 
     let float_id = types.function(sig_of(TypeParamConstraint::Float));
@@ -2570,6 +2576,7 @@ fn func_sig_params_differing_only_in_sponte_are_not_equal() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
     let sponte_fn = types.function(sig_of(true));
     let defaulted_fn = types.function(sig_of(false));
@@ -2582,7 +2589,7 @@ fn func_sig_params_differing_only_in_sponte_are_not_equal() {
 fn func_sig_free_and_pure_subtyping_lattice() {
     let mut types = TypeTable::new();
     let number = types.primitive(Primitive::Int);
-    let mut sig_of = |is_free: bool, is_pure: bool| {
+    let mut sig_of = |is_free: bool, is_pure: bool, is_readonly: bool| {
         types.function(FuncSig {
             type_params: Vec::new(),
             params: vec![ParamType {
@@ -2597,13 +2604,14 @@ fn func_sig_free_and_pure_subtyping_lattice() {
             is_generator: false,
             is_free,
             is_pure,
+            is_readonly,
         })
     };
 
-    let bare = sig_of(false, false);
-    let free_only = sig_of(true, false);
-    let pure_only = sig_of(false, true);
-    let free_pure = sig_of(true, true);
+    let bare = sig_of(false, false, false);
+    let free_only = sig_of(true, false, false);
+    let pure_only = sig_of(false, true, false);
+    let free_pure = sig_of(true, true, false);
 
     assert!(!types.equals(free_only, bare));
     assert!(!types.equals(pure_only, bare));
@@ -2626,6 +2634,43 @@ fn func_sig_free_and_pure_subtyping_lattice() {
 }
 
 #[test]
+fn func_sig_readonly_subtyping_lattice() {
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Int);
+    let mut sig_of = |is_readonly: bool, is_free: bool, is_pure: bool| {
+        types.function(FuncSig {
+            type_params: Vec::new(),
+            params: vec![ParamType {
+                ty: number,
+                mode: SemanticParamMode::Owned,
+                optional: false,
+                sponte: false,
+            }],
+            ret: number,
+            err: None,
+            is_async: false,
+            is_generator: false,
+            is_free,
+            is_pure,
+            is_readonly,
+        })
+    };
+
+    let bare = sig_of(false, false, false);
+    let readonly_only = sig_of(true, false, false);
+    let readonly_free = sig_of(true, true, false);
+
+    assert!(!types.equals(readonly_only, bare));
+
+    // readonly <: mutable-capable; readonly is orthogonal to free and pure
+    assert!(types.is_assignable(readonly_only, bare));
+    assert!(!types.is_assignable(bare, readonly_only));
+    assert!(types.is_assignable(readonly_free, readonly_only));
+    assert!(types.is_assignable(readonly_free, bare));
+    assert!(!types.is_assignable(readonly_only, readonly_free));
+}
+
+#[test]
 fn func_subtyping_qualifiers_do_not_hide_signature_mismatches() {
     let mut types = TypeTable::new();
     let number = types.primitive(Primitive::Int);
@@ -2645,6 +2690,7 @@ fn func_subtyping_qualifiers_do_not_hide_signature_mismatches() {
             is_generator: false,
             is_free,
             is_pure: false,
+            is_readonly: false,
         })
     };
     let free = sig(number, number, true);

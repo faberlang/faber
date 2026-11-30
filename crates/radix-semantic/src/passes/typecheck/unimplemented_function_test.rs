@@ -254,6 +254,7 @@ fn text_callable() -> InterfaceCallable {
         device: None,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     }
 }
 
@@ -587,6 +588,7 @@ fn socket_interface(gates: Vec<InterfaceUnavailable>) -> FileInterface {
             device: None,
             is_free: false,
             is_pure: false,
+            is_readonly: false,
         },
         visibility: radix_syntax::MemberVisibility::Public,
         unavailable,

@@ -121,7 +121,7 @@ parameter ::= 'ที่เหลือ'? 'แกน'? type_annotation name_slot
 # [055] func_modifier
 func_modifier ::= 'อาร์กิวเมนต์' IDENTIFIER | 'ข้อผิดพลาด' IDENTIFIER | 'ทางออก' (IDENTIFIER | NATURAL) | 'ไม่เปลี่ยนแปลง' | 'โยนผล' | 'อิสระ' | 'ทางเลือก' IDENTIFIER | 'บริสุทธิ์'
 # [056] callable_purity
-callable_purity ::= ('อิสระ' | 'บริสุทธิ์')+
+callable_purity ::= ('ไม่เปลี่ยนแปลง' | 'อิสระ' | 'บริสุทธิ์')+
 # [057] callable_posture
 callable_posture ::= ('อะซิงก์' 'สตรีม'?) | 'สตรีม'
 # [058] return_clause

@@ -14,10 +14,11 @@
 //!   explicit `mut` parameters: assignments (`←`, `↤`, `⇇`), postfix `↑`/`↓`, and
 //!   receiver-mutating method calls that target a binding declared in an
 //!   enclosing callable or closure are rejected (`pure_capture_mutation_forbidden`).
-//! - `immutata` (`readonly`): this pass currently protects declared functions' and
-//!   methods' parameter and receiver roots, including in nested closures. Calls
-//!   require a readonly contract; imported and interface method contracts and
-//!   explicitly readonly closures require additional enforcement.
+//! - `immutata` (`readonly`): protects declared functions' and methods' parameter
+//!   and receiver roots, readonly closures' parameter roots, including in nested
+//!   closures. Calls require a readonly contract: declared, imported, and
+//!   interface method contracts are consulted; callables with no recorded
+//!   contract conservatively count as mutating.
 
 use super::method_receiver_mutation::{self, MutatingMethods, class_def, place_root};
 use crate::{Resolver, SemanticError, SemanticErrorKind, SymbolKind, Type, TypeId, TypeTable};
@@ -25,7 +26,7 @@ use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_local, walk_stmt};
 use radix_hir::{
     DefId, HirArgMarker, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirItemKind,
-    HirLocal, HirModule, HirStatement, HirStatementKind,
+    HirLocal, HirModule, HirParamMode, HirStatement, HirStatementKind,
 };
 use radix_intrinsics::{is_mutating_receiver, lookup_method_for_type_id};
 use radix_lexer::{Interner, Span, Symbol};
@@ -35,6 +36,7 @@ const ISSUE_PURE_HOST_EFFECT_FORBIDDEN: &str = "pure_host_effect_forbidden";
 const ISSUE_PURE_IMPURE_CALL_FORBIDDEN: &str = "pure_impure_call_forbidden";
 const ISSUE_PURE_CAPTURE_MUTATION_FORBIDDEN: &str = "pure_capture_mutation_forbidden";
 const ISSUE_READONLY_MUTATION_FORBIDDEN: &str = "readonly_mutation_forbidden";
+const ISSUE_READONLY_MUT_PARAM_FORBIDDEN: &str = "readonly_mut_param_forbidden";
 const ISSUE_FREE_CLOSURE_CAPTURE_FORBIDDEN: &str = "free_closure_capture_forbidden";
 
 /// Check all functions, struct methods, interface methods, and nested closures in
@@ -48,6 +50,7 @@ pub fn check(
 ) -> Vec<SemanticError> {
     let mut func_purity: FxHashMap<DefId, bool> = FxHashMap::default();
     let mut method_readonly: FxHashSet<(DefId, Symbol)> = FxHashSet::default();
+    let mut interface_method_readonly: FxHashSet<(DefId, Symbol)> = FxHashSet::default();
     let mut method_purity: FxHashMap<(DefId, Symbol), bool> = FxHashMap::default();
     let mut interface_method_purity: FxHashMap<(DefId, Symbol), bool> = FxHashMap::default();
     let mut field_types: FxHashMap<(DefId, Symbol), TypeId> = FxHashMap::default();
@@ -59,12 +62,20 @@ pub fn check(
         for method in methods {
             method_purity.insert((def, method.name), method.sig.is_pure);
             method_purity.insert((def, method.surface_name), method.sig.is_pure);
+            if method.sig.is_readonly {
+                method_readonly.insert((def, method.name));
+                method_readonly.insert((def, method.surface_name));
+            }
         }
     }
     for (def, methods) in resolver.imported_file_interfaces() {
         for method in methods {
             interface_method_purity.insert((def, method.name), method.sig.is_pure);
             interface_method_purity.insert((def, method.surface_name), method.sig.is_pure);
+            if method.sig.is_readonly {
+                interface_method_readonly.insert((def, method.name));
+                interface_method_readonly.insert((def, method.surface_name));
+            }
         }
     }
 
@@ -87,6 +98,9 @@ pub fn check(
             HirItemKind::Interface(iface) => {
                 for method in &iface.methods {
                     interface_method_purity.insert((item.def_id, method.name), method.is_pure);
+                    if method.is_readonly {
+                        interface_method_readonly.insert((item.def_id, method.name));
+                    }
                 }
             }
             _ => {}
@@ -102,6 +116,7 @@ pub fn check(
         func_purity,
         method_purity,
         method_readonly,
+        interface_method_readonly,
         interface_method_purity,
         field_types,
         mutating_methods,
@@ -112,6 +127,7 @@ pub fn check(
         in_pure: false,
         readonly_roots: FxHashSet::default(),
         readonly_aliases: FxHashSet::default(),
+        readonly_depths: Vec::new(),
         block_depth: 0,
         loop_analysis_depth: 0,
     };
@@ -136,6 +152,16 @@ pub fn check(
                     if method.is_pure && (method.posture.is_async() || method.posture.is_stream()) {
                         checker.report(ISSUE_PURE_ASYNC_FORBIDDEN, method.span);
                     }
+                    // A readonly interface contract refuses `mut` parameters:
+                    // implementations could mutate through them.
+                    if method.is_readonly
+                        && method
+                            .params
+                            .iter()
+                            .any(|param| param.mode == HirParamMode::Mut)
+                    {
+                        checker.report(ISSUE_READONLY_MUT_PARAM_FORBIDDEN, method.span);
+                    }
                 }
             }
             _ => {}
@@ -157,6 +183,7 @@ struct PurityChecker<'a> {
     func_purity: FxHashMap<DefId, bool>,
     method_purity: FxHashMap<(DefId, Symbol), bool>,
     method_readonly: FxHashSet<(DefId, Symbol)>,
+    interface_method_readonly: FxHashSet<(DefId, Symbol)>,
     interface_method_purity: FxHashMap<(DefId, Symbol), bool>,
     field_types: FxHashMap<(DefId, Symbol), TypeId>,
     mutating_methods: MutatingMethods,
@@ -167,6 +194,9 @@ struct PurityChecker<'a> {
     in_pure: bool,
     /// Authored readonly declaration parameters and receivers, not local bindings.
     readonly_roots: FxHashSet<DefId>,
+    /// Closure depths of active readonly closures; outer captures below these
+    /// depths are read-only inside their bodies.
+    readonly_depths: Vec<u32>,
     // Conservative provenance for reference locals, retained across control-flow joins.
     readonly_aliases: FxHashSet<DefId>,
     block_depth: u32,
@@ -181,6 +211,7 @@ impl PurityChecker<'_> {
         self.in_pure = in_pure;
         self.readonly_roots.clear();
         self.readonly_aliases.clear();
+        self.readonly_depths.clear();
         self.block_depth = 0;
         self.loop_analysis_depth = 0;
     }
@@ -222,13 +253,32 @@ impl PurityChecker<'_> {
 
     fn is_readonly_place(&self, place: &HirExpression) -> bool {
         place_root(place).is_some_and(|root| {
-            self.readonly_roots.contains(&root) || self.readonly_aliases.contains(&root)
+            self.readonly_roots.contains(&root)
+                || self.readonly_aliases.contains(&root)
+                || self.declared.get(&root).is_some_and(|&decl_depth| {
+                    self.readonly_depths.iter().any(|&depth| decl_depth < depth)
+                })
         })
+    }
+
+    /// Whether a reference alias is a local binding of the innermost active
+    /// readonly callable. A binding captured from an enclosing scope stays
+    /// protected state: rebinding it mutates something outside the callable.
+    fn readonly_alias_is_local(&self, id: DefId) -> bool {
+        let Some(&readonly_depth) = self.readonly_depths.last() else {
+            // No readonly closure is active: the enclosing readonly declared
+            // callable owns every alias it recorded.
+            return true;
+        };
+        self.declared
+            .get(&id)
+            .is_some_and(|&decl_depth| decl_depth >= readonly_depth)
     }
 
     fn check_readonly_mutation(&mut self, place: &HirExpression, span: Span) {
         if self.is_readonly_place(place) {
             self.report(ISSUE_READONLY_MUTATION_FORBIDDEN, span);
+            return;
         }
     }
 
@@ -374,9 +424,12 @@ impl PurityChecker<'_> {
         if let Some(def) = self.struct_def_from_type(ty) {
             return self.method_readonly.contains(&(def, method));
         }
-        if self.interface_def_from_type(ty).is_some() {
-            // Interface and imported signatures do not yet preserve readonly.
-            return false;
+        if let Some(iface_def) = self.interface_def_from_type(ty) {
+            // Interface contracts preserve readonly through FuncSig and the
+            // imported-surface tables; an unknown method counts as mutating.
+            return self
+                .interface_method_readonly
+                .contains(&(iface_def, method));
         }
         lookup_method_for_type_id(ty, self.types, self.interner.resolve(method), arg_count)
             .is_some_and(|entry| !is_mutating_receiver(entry))
@@ -512,10 +565,25 @@ impl HirVisitor for PurityChecker<'_> {
             if qualifiers.is_free {
                 self.free_depths.push(self.closure_depth);
             }
+            if qualifiers.is_readonly {
+                // A readonly closure protects its parameters; its own locals
+                // stay mutable. Parameter identity is unique, so the roots can
+                // stay in the flat set for the rest of the enclosing body.
+                for param in params {
+                    if param.mode == HirParamMode::Mut {
+                        self.report(ISSUE_READONLY_MUT_PARAM_FORBIDDEN, param.span);
+                    }
+                    self.readonly_roots.insert(param.def_id);
+                }
+                self.readonly_depths.push(self.closure_depth);
+            }
             for param in params {
                 self.declared.insert(param.def_id, self.closure_depth);
             }
             self.visit_expr(body);
+            if qualifiers.is_readonly {
+                self.readonly_depths.pop();
+            }
             if qualifiers.is_free {
                 self.free_depths.pop();
             }
@@ -537,9 +605,15 @@ impl HirVisitor for PurityChecker<'_> {
 
         match &expr.kind {
             HirExpressionKind::Assign(target, value) => {
-                // Rebinding a reference local does not write through its referent.
-                if !matches!(&target.kind, HirExpressionKind::Path(id) if self.readonly_aliases.contains(id))
-                {
+                // Rebinding a local reference does not write through its referent,
+                // but a captured reference binding stays protected.
+                let local_alias_rebind = matches!(
+                    &target.kind,
+                    HirExpressionKind::Path(id)
+                        if self.readonly_aliases.contains(id)
+                            && self.readonly_alias_is_local(*id)
+                );
+                if !local_alias_rebind {
                     self.check_readonly_mutation(target, expr.span);
                 }
                 if target

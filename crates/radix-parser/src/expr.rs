@@ -4195,7 +4195,7 @@ impl Parser {
             }
         }
 
-        let (is_free, is_pure) = self.parse_callable_purity_modifiers()?;
+        let (is_free, is_pure, is_readonly) = self.parse_callable_purity_modifiers()?;
         let (ret, err) = self.parse_optional_closure_signature()?;
 
         let body = if self.eat(&TokenKind::Colon) {
@@ -4214,6 +4214,7 @@ impl Parser {
                 params,
                 is_free,
                 is_pure,
+                is_readonly,
                 ret,
                 err,
                 body,
@@ -4338,7 +4339,7 @@ impl Parser {
             vec![self.parse_closure_param()?]
         };
 
-        let (is_free, is_pure) = self.parse_callable_purity_modifiers()?;
+        let (is_free, is_pure, is_readonly) = self.parse_callable_purity_modifiers()?;
         let (ret, err) = self.parse_optional_closure_signature()?;
         if self.check_keyword_ident(TokenKind::Ergo) {
             return Err(ParseError::structured(
@@ -4357,6 +4358,7 @@ impl Parser {
                 params,
                 is_free,
                 is_pure,
+                is_readonly,
                 ret,
                 err,
                 body,

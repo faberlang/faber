@@ -139,6 +139,7 @@ fn build_comprehensive_table() -> (TypeTable, Vec<TypeId>) {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     });
     ids.push(fn_id);
 
@@ -508,6 +509,7 @@ fn compound_reflexivity_holds_exhaustively() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     }));
 
     type_ids.push(table.record([

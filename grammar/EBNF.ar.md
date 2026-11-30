@@ -121,7 +121,7 @@ parameter ::= 'باقي'? 'محور'? type_annotation name_slot 'اختياري'
 # [055] func_modifier
 func_modifier ::= 'وسائط' IDENTIFIER | 'مخطئ' IDENTIFIER | 'مخرج' (IDENTIFIER | NATURAL) | 'ثابتة' | 'يرمي' | 'حر' | 'خيارات' IDENTIFIER | 'نقي'
 # [056] callable_purity
-callable_purity ::= ('حر' | 'نقي')+
+callable_purity ::= ('ثابتة' | 'حر' | 'نقي')+
 # [057] callable_posture
 callable_posture ::= ('غيرمتزامن' 'مولد'?) | 'مولد'
 # [058] return_clause

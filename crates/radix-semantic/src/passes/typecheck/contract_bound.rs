@@ -306,6 +306,7 @@ impl TypeChecker<'_> {
             || expected.is_generator != found.is_generator
             || (expected.is_free && !found.is_free)
             || (expected.is_pure && !found.is_pure)
+            || (expected.is_readonly && !found.is_readonly)
         {
             return false;
         }

@@ -420,6 +420,7 @@ fn closure_params_preserve_sponte_and_defaults() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
         is_kernel: false,
         field_walk_instance: false,
         field_walk_template: false,

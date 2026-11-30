@@ -245,6 +245,7 @@ impl TypeChecker<'_> {
                     is_generator: sig.is_generator,
                     is_free: sig.is_free,
                     is_pure: sig.is_pure,
+                    is_readonly: sig.is_readonly,
                 })
             }
             Type::Tensor(elem, shape) => {

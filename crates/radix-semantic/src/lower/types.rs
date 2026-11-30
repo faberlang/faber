@@ -349,6 +349,7 @@ impl Lowerer<'_> {
             is_generator: false,
             is_free: func.is_free,
             is_pure: func.is_pure,
+            is_readonly: func.is_readonly,
         })
     }
 

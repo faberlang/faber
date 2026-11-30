@@ -51,3 +51,66 @@ incipit {
         types[2]
     );
 }
+
+#[test]
+fn clausura_qualifier_widen_preserves_authored_readonly_signature() {
+    let fixture = analyze_source_la(
+        r#"
+typus Immutata = (numerus) immutata → numerus
+typus Nudus = (numerus) → numerus
+incipit {
+    sit Immutata ∪ nihil a ← (numerus x) immutata → numerus ∴ x + 1
+    sit Nudus ∪ nihil c ← (numerus x) → numerus ∴ x + 3
+}
+"#,
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    let mut closures = Closures::default();
+    closures.visit_program(fixture.hir.as_ref().expect("hir"));
+    let types: Vec<_> = closures.0.iter().map(|id| fixture.types.get(*id)).collect();
+    assert_eq!(types.len(), 2);
+    let sig_readonly = |ty: &Type| match ty {
+        Type::Option(inner) | Type::Ref(_, inner) => matches!(
+            fixture.types.get(*inner),
+            Type::Func(sig) if sig.is_readonly && !sig.is_free && !sig.is_pure
+        ),
+        Type::Func(sig) => sig.is_readonly && !sig.is_free && !sig.is_pure,
+        _ => false,
+    };
+    assert!(sig_readonly(types[0]), "{:?}", types[0]);
+    assert!(
+        matches!(types[1], Type::Option(_) | Type::Union(_)),
+        "{:?}",
+        types[1]
+    );
+}
+
+#[test]
+fn readonly_closure_assigns_to_mutable_capable_target_but_not_reverse() {
+    // readonly <: mutable-capable: a readonly closure value fits a plain
+    // function-type binding, while an unqualified closure does not fit a
+    // readonly binding.
+    let ok = analyze_source_la(
+        r#"
+typus Immutata = (numerus) immutata → numerus
+typus Nudus = (numerus) → numerus
+incipit {
+    sit Nudus ∪ nihil a ← (numerus x) immutata → numerus ∴ x + 1
+}
+"#,
+    );
+    assert!(ok.is_ok(), "{:?}", ok.diagnostics);
+    let refused = analyze_source_la(
+        r#"
+typus Immutata = (numerus) immutata → numerus
+incipit {
+    sit Immutata ∪ nihil a ← (numerus x) → numerus ∴ x + 1
+}
+"#,
+    );
+    assert!(
+        refused.diagnostics.iter().any(|d| d.is_error()),
+        "expected a mismatch, got {:?}",
+        refused.diagnostics
+    );
+}

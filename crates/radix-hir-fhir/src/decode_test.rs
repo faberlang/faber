@@ -102,6 +102,25 @@ fn decode_rejects_schema_v47_after_template_holes_wire_break() {
 }
 
 #[test]
+fn decode_rejects_schema_v107_after_readonly_qualifier_wire_break() {
+    const { assert!(SCHEMA_VERSION >= 108) };
+    // Schema 108 added the authored readonly callable qualifiers (`is_readonly` on
+    // `HirFunction`, `HirInterfaceMethod`, `FuncSig`, and `InterfaceCallable`), so a
+    // v107 payload has a different positional layout. A stale v107 artifact must be
+    // refused at the version gate, not accepted as current or misdecoded.
+    let mut artifact = stub_artifact();
+    artifact.schema_version = 107;
+    let bytes = encode(&artifact).expect("encode schema-v107 artifact");
+    assert!(matches!(
+        decode(&bytes),
+        Err(HirArtifactError::UnsupportedSchemaVersion {
+            found: 107,
+            expected: SCHEMA_VERSION,
+        })
+    ));
+}
+
+#[test]
 fn decode_rejects_a_foreign_wire_shape_with_the_current_version() {
     // A writer whose serialized types differ (a forgotten SCHEMA_VERSION bump)
     // stamps a different derived shape hash; the version matches, so only the
@@ -274,6 +293,7 @@ fn decode_rejects_imported_method_with_dangling_signature_type() {
                                 is_generator: false,
                                 is_free: false,
                                 is_pure: false,
+                                is_readonly: false,
                             },
                             visibility: radix_syntax::MemberVisibility::Public,
                             unavailable: Vec::new(),

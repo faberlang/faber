@@ -336,6 +336,7 @@ fn format_faber_type_for_locale_projects_en_and_la_surfaces() {
         is_generator: false,
         is_free: true,
         is_pure: true,
+        is_readonly: false,
     }));
 
     let en = load_pack("en");

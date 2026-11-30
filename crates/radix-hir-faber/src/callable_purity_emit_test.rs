@@ -14,6 +14,7 @@ impl KeywordSurface for Surface {
         match kind {
             TokenKind::Liber => "free",
             TokenKind::Purus => "pure",
+            TokenKind::Immutata => "readonly",
             _ => panic!("unexpected keyword: {kind:?}"),
         }
     }
@@ -36,6 +37,7 @@ fn sig(ret: radix_types::TypeId) -> FuncSig {
         is_generator: false,
         is_free: true,
         is_pure: true,
+        is_readonly: false,
     }
 }
 
@@ -60,6 +62,7 @@ fn function_declarations_and_interface_methods_emit_both_purity_modifiers() {
         is_generator: false,
         is_free: true,
         is_pure: true,
+        is_readonly: false,
         is_kernel: false,
         field_walk_instance: false,
         field_walk_template: false,
@@ -90,6 +93,7 @@ fn function_declarations_and_interface_methods_emit_both_purity_modifiers() {
         posture: radix_syntax::CallablePosture::SyncFinite,
         is_free: true,
         is_pure: true,
+        is_readonly: false,
         span: Span::new(0, 0),
     };
     let interface = HirInterface {
@@ -166,5 +170,46 @@ fn unqualified_function_types_remain_unqualified() {
     assert_eq!(
         codegen.type_to_faber(function, &FxHashMap::default(), &Surface),
         "() → int"
+    );
+}
+
+#[test]
+fn readonly_modifier_emits_before_free_and_pure() {
+    let types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let mut interner = Interner::new();
+    let function_name = interner.intern("compute");
+    let function = HirFunction {
+        name: function_name,
+        type_params: Vec::new(),
+        params: Vec::new(),
+        cli_args: None,
+        ret_ty: Some(int),
+        err_ty: None,
+        body: None,
+        posture: radix_syntax::CallablePosture::SyncFinite,
+        is_async: false,
+        is_generator: false,
+        is_free: true,
+        is_pure: true,
+        is_readonly: true,
+        is_kernel: false,
+        field_walk_instance: false,
+        field_walk_template: false,
+        test: None,
+    };
+    let codegen = crate::FaberCodegen::new(&types, &interner);
+    let mut writer = CodeWriter::new();
+    codegen.generate_function(
+        &function,
+        &[],
+        None,
+        &FxHashMap::default(),
+        &Surface,
+        &mut writer,
+    );
+    assert_eq!(
+        writer.finish(),
+        "functio compute() readonly free pure → int\n"
     );
 }

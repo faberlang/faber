@@ -370,6 +370,10 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
             let params: Vec<String> = sig.params.iter().map(|p| rec(p.ty)).collect();
             let ret = rec(sig.ret);
             let mut qualifiers = String::new();
+            if sig.is_readonly {
+                qualifiers.push(' ');
+                qualifiers.push_str(kw_word(TokenKind::Immutata));
+            }
             if sig.is_free {
                 qualifiers.push(' ');
                 qualifiers.push_str(kw_word(TokenKind::Liber));

@@ -154,6 +154,7 @@ fn function_type_join_uses_contravariant_params() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
     let func_a = types.function(sig_a.clone());
 
@@ -172,6 +173,7 @@ fn function_type_join_uses_contravariant_params() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
     let func_b = types.function(sig_b);
 
@@ -192,6 +194,7 @@ fn function_type_join_uses_contravariant_params() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     });
 
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
@@ -252,6 +255,7 @@ fn function_qualifier_join_keeps_only_shared_guarantees() {
             is_generator: false,
             is_free,
             is_pure,
+            is_readonly: false,
         })
     };
     let free_pure = sig(true, true);
@@ -313,6 +317,7 @@ fn function_unify_rejects_params_differing_only_in_sponte() {
             is_generator: false,
             is_free: false,
             is_pure: false,
+            is_readonly: false,
         })
     };
     let sponte_fn = sig_of(true);
@@ -365,6 +370,7 @@ fn occurs_in_detects_var_in_type_param_constraints() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
     let func_ty = checker.types.function(sig);
 
@@ -398,6 +404,7 @@ fn occurs_in_ignores_any_constraint() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
     let func_ty = checker.types.function(sig);
 

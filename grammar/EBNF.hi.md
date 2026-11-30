@@ -121,7 +121,7 @@ parameter ::= 'बाकी'? 'अक्ष'? type_annotation name_slot 'स्�
 # [055] func_modifier
 func_modifier ::= 'तर्क' IDENTIFIER | 'त्रुटि' IDENTIFIER | 'निर्गम' (IDENTIFIER | NATURAL) | 'अपरिवर्तित' | 'फेंकता' | 'मुक्त' | 'चयन' IDENTIFIER | 'शुद्ध'
 # [056] callable_purity
-callable_purity ::= ('मुक्त' | 'शुद्ध')+
+callable_purity ::= ('अपरिवर्तित' | 'मुक्त' | 'शुद्ध')+
 # [057] callable_posture
 callable_posture ::= ('async' 'जनक'?) | 'जनक'
 # [058] return_clause

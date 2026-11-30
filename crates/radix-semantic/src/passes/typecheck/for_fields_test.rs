@@ -379,6 +379,7 @@ fn private_genus_field_walk_is_read_checked() {
             device: None,
             is_free: false,
             is_pure: false,
+            is_readonly: false,
         }),
     });
 
@@ -988,6 +989,7 @@ functio count_fields<T>(T res) → numerus {
             device: None,
             is_free: false,
             is_pure: false,
+            is_readonly: false,
         }),
     });
 
@@ -1098,6 +1100,7 @@ fn cross_package_template_call_without_body_reports_template_call_unresolved() {
             device: None,
             is_free: false,
             is_pure: false,
+            is_readonly: false,
         }),
     });
 
@@ -1367,6 +1370,7 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
         field_walk_instance: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
 
     let resolver = crate::Resolver::new();
@@ -1689,6 +1693,7 @@ mod reduction_prelude_remap_test {
             field_walk_instance: false,
             is_free: false,
             is_pure: false,
+            is_readonly: false,
         };
 
         let resolver = Resolver::new();

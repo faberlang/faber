@@ -64,6 +64,7 @@ pub(crate) fn stub_artifact() -> HirArtifact {
             field_walk_instance: false,
             is_free: false,
             is_pure: false,
+            is_readonly: false,
         })),
         span: Span::default(),
     };

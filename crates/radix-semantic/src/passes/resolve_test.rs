@@ -679,6 +679,7 @@ fn imports_function_export_before_struct_alphabetically() {
             device: None,
             is_free: false,
             is_pure: false,
+            is_readonly: false,
         }),
     });
     interface.insert(FileExport {
@@ -736,6 +737,7 @@ fn projects_localized_library_members_by_identity_and_rejects_unmapped_canonical
         device: None,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
     let mut interface = FileInterface::new().with_identity(identity.clone());
     interface.insert(FileExport {
@@ -902,6 +904,7 @@ fn skipped_locale_members_keep_structured_provenance_and_sibling_exports() {
         device: None,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
     let mut interface = FileInterface::new().with_identity(identity);
     interface.insert(FileExport {
@@ -1073,6 +1076,7 @@ fn identity_row_library_members_resolve_under_strict_pack() {
         device: None,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     };
     let mut interface = FileInterface::new().with_identity(identity.clone());
     interface.insert(FileExport {

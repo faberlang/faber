@@ -169,6 +169,7 @@ fn linked_method_call_recovers_failable_callee_type_and_receiver_argument() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     });
     let mut interner = Interner::default();
     let method = interner.intern("load");
@@ -504,6 +505,7 @@ fn synthetic_failable_calls_recover_only_unambiguous_unresolved_cape_types() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     });
     let failable_text = types.function(radix_types::FuncSig {
         type_params: Vec::new(),
@@ -514,6 +516,7 @@ fn synthetic_failable_calls_recover_only_unambiguous_unresolved_cape_types() {
         is_generator: false,
         is_free: false,
         is_pure: false,
+        is_readonly: false,
     });
     let method_types = [(DefId(101), failable_number), (DefId(102), failable_text)]
         .into_iter()
