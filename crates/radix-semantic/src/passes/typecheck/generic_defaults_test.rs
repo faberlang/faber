@@ -86,6 +86,16 @@ fn assert_size_witness(fixture: &AnalyzedFixture, binding: &ResolvedGenericBindi
 }
 
 #[test]
+fn defaulted_alias_parameter_rejects_incompatible_argument() {
+    let fixture = compile(concat!(
+        "typus Alias<T = textus> = T\n",
+        "functio use_alias(Alias value) → textus { redde value }\n",
+        "functio g() → textus { redde use_alias(42) }\n",
+    ));
+    rejects_with_issue(&fixture, "argument_type_mismatch");
+}
+
+#[test]
 fn explicit_type_arg_beats_declared_default() {
     let fixture = compile(
         r"functio pick<T = textus>(T x) → T {
