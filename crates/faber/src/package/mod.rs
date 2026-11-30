@@ -1077,6 +1077,9 @@ mod go_struct_error_test;
 #[cfg(all(test, feature = "hir-go"))]
 mod go_kernel_product_test;
 
+#[cfg(all(test, feature = "hir-go"))]
+mod go_imported_kernel_generic_test;
+
 #[cfg(test)]
 #[path = "../package_text_contract_test.rs"]
 mod text_contract_tests;

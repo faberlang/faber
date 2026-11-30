@@ -60,7 +60,15 @@ fn workspace_root_tracks_manifest_dir() {
             workspace_from_manifest_dir(Path::new(&manifest_dir))
         );
     }
-    assert!(workspace().join("Cargo.toml").is_file());
+    let root = workspace();
+    assert!(root.join("Cargo.toml").is_file());
+    let (roots, count) = scanned_roots(&root);
+    assert!(count > 0);
+    assert!(
+        roots
+            .iter()
+            .any(|path| path == &root.join("crates/radix-hir/src"))
+    );
 }
 
 /// Discover emit/lowering package roots from the workspace manifests' membership,
