@@ -3796,3 +3796,6 @@ mod failable_copy_test;
 #[cfg(test)]
 #[path = "lower/optional_test.rs"]
 mod optional_tests;
+
+#[cfg(test)]
+mod rope_policy_op_test;

@@ -179,11 +179,7 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
-        let op = if layout == "half" {
-            MirCollectionOp::TensorRopeHalf
-        } else {
-            MirCollectionOp::TensorRope
-        };
+        let op = super::rope_layout_op(&layout);
         let [pos, rope_table] = args else {
             self.errors.push(MirError::validation(
                 expr.span,

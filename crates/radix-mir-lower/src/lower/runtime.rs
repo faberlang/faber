@@ -45,6 +45,24 @@ mod shape;
 mod tensor_conversion;
 mod text_methods;
 
+/// Semantic validation restricts layout words to interleaved and half.
+pub(super) fn rope_layout_op(layout: &str) -> MirCollectionOp {
+    if layout == "half" {
+        MirCollectionOp::TensorRopeHalf
+    } else {
+        MirCollectionOp::TensorRope
+    }
+}
+
+/// Semantic validation restricts mask words to full and causal.
+pub(super) fn softmax_mask_op(mask: &str, base: MirCollectionOp) -> MirCollectionOp {
+    if mask == "causal" {
+        MirCollectionOp::TensorCausalMaskedSoftmax
+    } else {
+        base
+    }
+}
+
 // Source attention has a different operand contract from the fused MIR operation.
 // Keep it closed until source lowering can construct the fused operands.
 pub(super) fn unsupported_source_collection_op(op: MirCollectionOp, span: Span) -> Option<MirError> {
@@ -1404,11 +1422,7 @@ impl FunctionBuilder<'_> {
                     return None;
                 }
             };
-            return Some(if mask == "causal" {
-                MirCollectionOp::TensorCausalMaskedSoftmax
-            } else {
-                op
-            });
+            return Some(softmax_mask_op(&mask, op));
         }
         Some(op)
     }
