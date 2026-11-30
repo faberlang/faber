@@ -311,3 +311,100 @@ fn lockstep_reduction_with_equal_shapes_typechecks() {
     );
     assert!(issues.is_empty(), "{issues:?}");
 }
+
+#[test]
+fn euler_runtime_corpus_analyzes_in_both_locales() {
+    for (locale, corpus) in [
+        (
+            "en",
+            include_str!("../../../corpus/behavior/euler-identifier/en-runtime/main.fab"),
+        ),
+        (
+            "la",
+            include_str!("../../../corpus/behavior/euler-identifier/la-runtime/main.fab"),
+        ),
+        (
+            "en",
+            include_str!("../../../corpus/reference/operator-group/math-atom/math-atom.fab"),
+        ),
+    ] {
+        let source = corpus
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split_once("\n+++ text stdout")
+            .unwrap()
+            .0;
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                locale,
+            ))
+            .unwrap(),
+        );
+        let fixture = crate::test_support::analyze_source_with_config(source, config);
+        assert!(
+            fixture.result.success(),
+            "{locale}: {:?}",
+            fixture.result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn euler_unbound_corpus_reports_unknown_identifier_in_both_locales() {
+    for (locale, corpus) in [
+        (
+            "en",
+            include_str!("../../../corpus/behavior/euler-identifier/en-unbound/main.fab"),
+        ),
+        (
+            "la",
+            include_str!("../../../corpus/behavior/euler-identifier/la-unbound/main.fab"),
+        ),
+    ] {
+        let source = corpus.split_once("+++ faber\n").unwrap().1;
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                locale,
+            ))
+            .unwrap(),
+        );
+        let fixture = crate::test_support::analyze_source_with_config(source, config);
+        assert!(
+            fixture
+                .result
+                .diagnostics
+                .iter()
+                .any(|d| d.kind == SemanticErrorKind::VariableUndefined
+                    && d.issue() == Some("unknown_identifier")),
+            "{locale}: {:?}",
+            fixture.result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn euler_runtime_keeps_output_call_refusal() {
+    let corpus = include_str!(
+        "../../../corpus/behavior/resolve/write-family-callee-hints-bare-output-form/main.fab"
+    );
+    let source = corpus.split_once("+++ faber\n").unwrap().1;
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la"))
+            .unwrap(),
+    );
+    let fixture = crate::test_support::analyze_source_with_config(source, config);
+    assert!(
+        fixture
+            .result
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == SemanticErrorKind::VariableUndefined
+                && d.issue() == Some("scribe_callee")),
+        "{:?}",
+        fixture.result.diagnostics
+    );
+}
