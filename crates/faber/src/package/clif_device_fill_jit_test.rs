@@ -79,6 +79,7 @@ struct FillProgram {
     fill_data: Vec<MirConstant>,
     fill_shape: Vec<i64>,
     fill_scalar: Option<MirConstant>,
+    drop_first_fill: bool,
 }
 
 fn fill_row_program(case: &FillProgram, types: &mut TypeTable) -> (MirProgram, TypeTable) {
@@ -202,7 +203,7 @@ fn fill_row_program(case: &FillProgram, types: &mut TypeTable) -> (MirProgram, T
         ),
         // The bound fill must leave the receiver untouched.
         call(
-            Some(place(6)),
+            (!case.drop_first_fill).then_some(place(6)),
             MirIntrinsic::Collection(MirCollectionOp::TensorFill),
             vec![MirOperand::Place(place(0)), fill_operand],
             receiver,
@@ -429,6 +430,7 @@ fn tensor_fill_row_broadcast_real_bridge_jit() {
             fill_shape: case.fill_shape.clone(),
             fill_data: case.fill.iter().copied().map(MirConstant::Float).collect(),
             fill_scalar: case.scalar.then_some(MirConstant::Float(case.fill[0])),
+            drop_first_fill: false,
         };
         run_fill_jit(&fixture);
         return;
@@ -460,19 +462,23 @@ fn tensor_fill_row_broadcast_real_bridge_jit() {
 #[test]
 fn tensor_fill_row_broadcast_real_bridge_jit_rejects_shapes() {
     const CHILD: &str = "FABER_FILL_JIT_INVALID_CASE";
-    let cases: &[(&[i64], &[i64])] = &[
-        (&[2, 3], &[1, 2]),    // wrong rank
-        (&[2, 3], &[3]),       // wrong extent
-        (&[2, 3, 4], &[3, 2]), // same number of cells, wrong prefix
+    let cases: &[(&[i64], &[i64], bool)] = &[
+        (&[2, 3], &[1, 2], false),    // wrong rank
+        (&[2, 3], &[3], false),       // wrong extent
+        (&[2, 3, 4], &[3, 2], false), // same number of cells, wrong prefix
+        (&[2, 3, 4], &[3, 2], true),  // dropped fill checks the prefix too
+        (&[2, 0, 4], &[0, 2], false), // equal empty counts still need matching axes
     ];
     if let Ok(index) = std::env::var(CHILD) {
-        let (receiver_shape, fill_shape) = cases[index.parse::<usize>().expect("case index")];
+        let (receiver_shape, fill_shape, drop_first_fill) =
+            cases[index.parse::<usize>().expect("case index")];
         let count = fill_shape.iter().product::<i64>() as usize;
         let fixture = FillProgram {
             receiver_shape: receiver_shape.to_vec(),
             fill_shape: fill_shape.to_vec(),
             fill_data: vec![MirConstant::Float(1.5); count],
             fill_scalar: None,
+            drop_first_fill,
         };
         run_fill_jit(&fixture);
         panic!("incompatible shape must trap");
