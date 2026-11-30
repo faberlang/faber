@@ -752,7 +752,7 @@ impl<'a> LintContext<'a> {
     /// A container or genus instance: a value a plain bind shares rather than
     /// copies (`const` is deep, so SEM065 fires on exactly these sources).
     fn is_shareable_payload(&self, ty: crate::TypeId) -> bool {
-        if self.types.is_aliasing_container_through_option(ty) {
+        if self.types.binds_by_sharing_through_option(ty) {
             return true;
         }
         match self.types.get(ty) {

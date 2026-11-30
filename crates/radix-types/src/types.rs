@@ -1096,33 +1096,25 @@ impl TypeTable {
         )
     }
 
-    /// Whether `ty` is a container or buffer carrier whose unmarked bind
-    /// aliases its source place.
+    /// Whether `ty` is a container or buffer with a storage handle.
     ///
-    /// This is the one classification both the semantic borrow pass and the
-    /// Rust alias-bind emitter consume, so they cannot disagree on which
-    /// containers alias. Aliases peel; access markers do not (a marked bind
-    /// takes its own acquisition path). Genus and contract instances alias as
-    /// well but are decided by each consumer (the Rust emitter carves out
-    /// `dyn Trait` carriers), and scalars and text are not containers here.
-    ///
-    /// Register-class `vector`/`matrix` values are not containers here: they
-    /// are values, like scalars (see [`Self::is_register_class_value`]), and
-    /// every store of one copies (`b ← a`, `row ← v`, `list.push(v)`; `ref` is
-    /// refused as for scalars). The bounded-buffer explicit values are values
-    /// too (operator ruling, issue 3566): a bounded list, length-range list
-    /// with a maximum, bounded byte buffer, bounded queue or bounded stack
-    /// copies (deep) on every store and never shares, so they are not
-    /// aliasing containers either — see [`Self::is_explicit_value`]. Pages is
-    /// separately excluded from the explicit-value family and stays aliasing.
-    /// An optional container aliases through the option
-    /// ([`Self::is_aliasing_container_through_option`]).
+    /// This broad storage-handle classification includes bounded buffers even
+    /// though their bindings copy rather than share. Use
+    /// [`Self::binds_by_sharing`] when deciding unmarked binding behavior.
+    /// Aliases peel; access markers do not. Register-class vectors and
+    /// matrices are values without container handles.
     #[must_use]
     pub fn is_aliasing_container(&self, ty: TypeId) -> bool {
         match self.get(ty) {
             Type::Alias(_, inner) => self.is_aliasing_container(*inner),
             Type::Array(_)
-            | Type::RangedArray { max: None, .. }
+            | Type::BoundedArray { .. }
+            | Type::RangedArray { .. }
+            | Type::BoundedOcteti { .. }
+            | Type::BoundedTextus { .. }
+            | Type::BoundedAscii { .. }
+            | Type::BoundedQueue { .. }
+            | Type::BoundedStack { .. }
             | Type::Queue(_)
             | Type::Stack(_)
             | Type::Map(..)
@@ -1202,9 +1194,7 @@ impl TypeTable {
         }
     }
 
-    /// [`Self::is_aliasing_container`] peeled through `T ∪ nihil`: an
-    /// unmarked bind of an optional container aliases the container place
-    /// through the option.
+    /// [`Self::is_aliasing_container`] peeled through `T ∪ nihil`.
     #[must_use]
     pub fn is_aliasing_container_through_option(&self, ty: TypeId) -> bool {
         self.is_aliasing_container(ty)

@@ -1,12 +1,11 @@
-//! al2: the shared aliasing-container classification (R1: an unmarked bind
-//! aliases its source), and the bind predicate built on it.
+//! Storage-handle classification and the narrower sharing-bind predicate.
 //!
 //! Register-class `vector`/`matrix` are values, not containers: every store of
 //! one COPIES (operator ruling 7b25889f R1, which retires the 2026-09-30 Q1
 //! aliasing posture for them, and the 2026-11-20 ruling that register types
 //! are values), so neither [`TypeTable::is_aliasing_container`] nor
-//! [`TypeTable::binds_by_sharing`] holds. An optional container aliases
-//! through the option (Q2).
+//! [`TypeTable::binds_by_sharing`] holds. Optional containers retain their
+//! underlying handle and binding classifications.
 
 use crate::index::IndexExpr;
 use crate::{NumericWidth, Primitive, TypeTable};
@@ -149,20 +148,15 @@ fn explicit_value_family_and_options() {
     let cycle = types.intern(Type::Alias(DefId(500), TypeId(next)));
     assert!(!types.is_explicit_value(cycle));
     assert!(!types.is_explicit_value_through_option(cycle));
-    // The bounded explicit values are values, not aliasing containers
-    // (operator ruling, issue 3566): they copy and never share.
-    assert!(!types.is_aliasing_container(family[0]));
+    // Explicit values have handles but copy rather than share.
+    assert!(types.is_aliasing_container(family[0]));
     assert!(types.is_aliasing_container(pages));
 }
 
 #[test]
-fn bounded_explicit_values_are_not_aliasing_containers() {
-    // Operator ruling (issue 3566): the bounded-buffer family is explicit
-    // inline values that copy (deep) rather than share, so neither
-    // [`TypeTable::is_aliasing_container`] nor [`TypeTable::binds_by_sharing`]
-    // holds for any of them. Pages stays buffer-class and aliasing; the
-    // unbounded carriers keep their sharing classification; a length-range
-    // list without a maximum keeps growing and stays aliasing.
+fn bounded_explicit_values_have_handles_but_do_not_bind_by_sharing() {
+    // Bounded handles remain in the broad classification, but never share
+    // through unmarked binds; Pages and unbounded containers still share.
     let mut types = TypeTable::new();
     let int = types.primitive(Primitive::Numerus);
     let n = types.intern_index(IndexExpr::Literal(4));
@@ -181,13 +175,13 @@ fn bounded_explicit_values_are_not_aliasing_containers() {
         let optional = types.option(ty);
         let optional_alias = types.option(alias);
         let alias_option = types.intern(crate::Type::Alias(crate::DefId(200 + i as u32), optional));
-        assert!(!types.is_aliasing_container(alias));
+        assert!(types.is_aliasing_container(alias));
         assert!(!types.binds_by_sharing(alias));
-        assert!(!types.is_aliasing_container(ty));
-        assert!(!types.is_aliasing_container_through_option(optional));
+        assert!(types.is_aliasing_container(ty));
+        assert!(types.is_aliasing_container_through_option(optional));
         assert!(!types.binds_by_sharing(ty));
         assert!(!types.binds_by_sharing_through_option(optional));
-        assert!(!types.is_aliasing_container_through_option(optional_alias));
+        assert!(types.is_aliasing_container_through_option(optional_alias));
         assert!(!types.binds_by_sharing_through_option(optional_alias));
         assert!(!types.binds_by_sharing_through_option(alias_option));
         assert!(!types.binds_by_sharing(marked));

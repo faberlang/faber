@@ -1122,7 +1122,7 @@ impl FunctionBuilder<'_> {
                 Type::Struct(_) | Type::Record(_) | Type::Tuple(_) => return true,
                 _ => {
                     let (marker, bare) = self.types.peel_access_marker(ty);
-                    return self.types.is_aliasing_container(ty)
+                    return self.types.binds_by_sharing(ty)
                         || (marker.is_none() && self.types.is_explicit_value(bare))
                         || self.types.is_register_class_value(ty);
                 }

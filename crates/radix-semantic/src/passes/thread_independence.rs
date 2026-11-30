@@ -918,7 +918,7 @@ fn is_aggregate(
     {
         return false;
     }
-    types.is_aliasing_container(ty)
+    types.binds_by_sharing(ty)
         || matches!(
             types.get(ty),
             Type::Struct(_)
