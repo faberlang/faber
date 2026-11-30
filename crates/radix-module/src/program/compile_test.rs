@@ -3456,6 +3456,26 @@ incipit {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn interface_snapshot_does_not_widen_scoped_policy_parameters() {
+    let (program, interner) = super::parse_program_for_namespace_exports(
+        "producer.fab",
+        r#"@ publica
+functio named<via V ∈ Strategy>(numerus x) → numerus { redde x }
+@ publica
+functio listed<via V ∈ [par, impar] = par>(numerus x) → numerus { redde x }
+@ publica
+functio unrestricted<via V = par>(numerus x) → numerus { redde x }
+"#,
+        Some(&la_locale_pack()),
+    )
+    .expect("parse callable declarations");
+    let interface = super::file_interface_for_program(&program, &interner, None);
+    assert!(!interface.exports.contains_key("named"));
+    assert!(!interface.exports.contains_key("listed"));
+    assert!(interface.exports.contains_key("unrestricted"));
+}
+
+#[test]
 fn file_interface_preserves_generic_declaration_params_in_nested_types() {
     let (program, interner) = super::parse_program_for_namespace_exports(
         "producer.fab",

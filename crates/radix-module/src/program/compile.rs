@@ -3280,8 +3280,9 @@ fn interface_generic_params(
 /// Snapshot ordered callable generic descriptors with symbolic type defaults and literal sizes.
 ///
 /// Constraints are not represented by this syntax path and stay `Any`; absent defaults stay
-/// `None`. If any type default has no portable snapshot, returns `None` for the entire descriptor
-/// list so the enclosing callable is skipped rather than advertised with a different default.
+/// `None`. If a domain or type default has no portable snapshot, returns `None` for the entire
+/// descriptor list so the enclosing callable is skipped rather than advertised with a different
+/// contract.
 fn interface_callable_params(
     params: &[crate::syntax::TypeParam],
     interner: &crate::lexer::Interner,
@@ -3292,6 +3293,11 @@ fn interface_callable_params(
     params
         .iter()
         .map(|param| {
+            // Domain transport is not implemented yet; never advertise a bounded parameter as
+            // unrestricted while constructing a syntax-only interface.
+            if param.domain.is_some() {
+                return None;
+            }
             Some(InterfaceCallableParam {
                 name: interner.resolve(param.name.name).to_owned(),
                 kind: param.kind,
