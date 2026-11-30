@@ -1200,6 +1200,14 @@ impl Emitter<'_> {
                     Ok(Operand::new(text, Value::Tensor(elem)).with_effect(effect))
                 }
             }
+            // Both operations return storage-sharing views in the runner. A dense
+            // snapshot here would hide writes through the source or the view.
+            IntrinsicMirKind::Collection(MirCollectionOp::TensorReshape) => {
+                Err(not_yet("tensor reshape requires an aliasing view carrier"))
+            }
+            IntrinsicMirKind::Collection(MirCollectionOp::TensorSlice) => {
+                Err(not_yet("tensor slice requires an aliasing view carrier"))
+            }
             IntrinsicMirKind::Collection(MirCollectionOp::TensorMaterialize) if args.is_empty() => {
                 let marker = elem.marker();
                 let source = format!("faber_t{}", self.temps);

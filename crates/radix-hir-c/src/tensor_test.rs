@@ -1455,6 +1455,36 @@ fn vector_methods_outside_norm_and_length_keep_their_refusal() {
 }
 
 #[test]
+fn tensor_view_methods_refuse_observable_aliases() {
+    for (name, expression, view_type, refusal) in [
+        (
+            "reshape",
+            "value.reshape([1, 2])",
+            "tf32[1, 2]",
+            "tensor reshape requires an aliasing view carrier",
+        ),
+        (
+            "slice",
+            "value.slice(0, 1)",
+            "tf32[1, 1]",
+            "tensor slice requires an aliasing view carrier",
+        ),
+        (
+            "slice_step",
+            "value.slice(0, 2, 2)",
+            "tf32[1, 1]",
+            "tensor slice requires an aliasing view carrier",
+        ),
+    ] {
+        let source = format!(
+            "main {{\n    mut tf32[2, 1] value ← empty\n    let {view_type} view ← {expression}\n    value.fill(7.0)\n    print view.materialize().flatten()\n}}"
+        );
+        let issue = rejected_construct(&format!("tensor_{name}_view.fab"), &source);
+        assert!(issue.contains(refusal), "{name}: {issue}");
+    }
+}
+
+#[test]
 fn tensor_materialize_copies_and_keeps_source_independent() {
     let body = "main {
     mut tf32[2] value ← empty
