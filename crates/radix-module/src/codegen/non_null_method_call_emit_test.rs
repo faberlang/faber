@@ -70,11 +70,11 @@ fn rust_emits_method_calls_on_the_asserted_payload() {
 #[test]
 fn ts_emits_method_calls_on_the_asserted_payload() {
     let code = emit(Target::HirTypeScript);
-    // The assertion aborts with the runner's `unwrap of none` line (a throw
-    // flagged as an abort) and then the method runs on the narrowed payload.
+    // The assertion raises the runner's `unwrap of none` abort (worded by the
+    // entry handler) and then the method runs on the narrowed payload.
     let unwrap = |name: &str, ty: &str| {
         format!(
-            r#"(({name}) ?? (() => {{ throw Object.assign(new Error("unwrap of none"), {{ __faberAbort: true }}); }})()) as {ty})"#
+            r#"(({name}) ?? (() => {{ throw __faberRaise("unwrap of none", __faberAbortClass("unwrap of none"), true); }})()) as {ty})"#
         )
     };
     let xs = unwrap("l_xs", "Array<number | bigint>");

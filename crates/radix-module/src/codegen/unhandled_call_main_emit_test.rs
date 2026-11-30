@@ -83,10 +83,16 @@ fn rust_aborts_on_an_unhandled_failable_call_in_main() {
 fn ts_throws_on_an_unhandled_failable_call_in_main() {
     let code = emit(Target::HirTypeScript, &format!("{DECLS}{MAIN}"));
     let main = main_body(&code, "(() => {\n");
-    // The unwrap throws an abort-flagged error, which the entry handler words
-    // as the runner's `abort:` line.
-    let unwrap = "if (!r.ok) { throw Object.assign(new Error(typeof r.error === \"string\" ? r.error";
+    // The unwrap raises the runner's trap with the abort class of its error
+    // text, which the entry handler words as the runner's `error:` line.
+    let unwrap = "if (!r.ok) { const t = typeof r.error === \"string\" ? r.error";
     assert_eq!(main.matches(unwrap).count(), 4, "check, two risky, one method:\n{main}");
+    assert_eq!(
+        main.matches("throw __faberRaise(t, __faberAbortClass(t), false)")
+            .count(),
+        4,
+        "check, two risky, one method:\n{main}"
+    );
     assert!(main.contains("})(check(1))"), "{main}");
     assert!(main.contains("})(risky(2))"), "{main}");
     assert!(main.contains("})(l_k.nimm(1))"), "{main}");
@@ -137,7 +143,7 @@ fn python_raises_the_error_from_an_unhandled_failable_call_in_main() {
 fn a_handled_call_in_main_keeps_its_handler_on_every_backend() {
     let source = format!("{DECLS}{HANDLED}");
     let ts = emit(Target::HirTypeScript, &source);
-    assert!(!ts.contains("throw Object.assign(new Error(typeof r.error"), "{ts}");
+    assert!(!ts.contains("throw __faberRaise(t, __faberAbortClass(t)"), "{ts}");
     assert!(ts.contains("const t"), "{ts}");
     let go = emit(Target::HirGo, &source);
     assert!(!go.contains("panic(rt.TrapAbort(err.Error()))"), "{go}");
