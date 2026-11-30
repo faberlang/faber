@@ -265,6 +265,9 @@ struct FilumTermFunction<'a> {
     filum: bool,
     /// Absent for an unnamed element parameter; a local is still allocated.
     binding: Option<&'a (DefId, Symbol)>,
+    /// Binder-conversion prelude with its raw element binder; the parameter carries
+    /// the raw binding and the prelude declares the authored binder inside.
+    conversion: Option<(&'a [HirStatement], &'a (DefId, Symbol))>,
     body: &'a HirBlock,
     element_ty: TypeId,
     /// Already-lowered source, axis extents, and optional identity operands.
@@ -427,6 +430,11 @@ pub(super) struct FilumReduceLowering<'a> {
     /// Explicit identity operand for grid/nested forms; not read by declared form.
     /// `None` adds no explicit identity argument to the runtime node.
     pub(super) identity: Option<&'a HirExpression>,
+    /// Binder-conversion prelude with its raw element binder; `None` for an ordinary
+    /// reduction whose authored binder is the element itself. The prelude runs per
+    /// element ahead of the term: the node's element parameter is the raw binder, and
+    /// the prelude's local initializes the authored binder the term reads.
+    pub(super) conversion: Option<(&'a [HirStatement], &'a (DefId, Symbol))>,
 }
 
 /// One analyzed collection walk; coordinate interpretation depends on its classified kind.

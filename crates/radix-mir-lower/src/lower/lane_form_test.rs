@@ -69,6 +69,88 @@ impl GridReductionFixture {
         }
     }
 
+    /// A well-shaped binder conversion: the raw element binder converts through a
+    /// prelude local into the authored binder, and a term body yields the converted
+    /// binder, so the conversion is shaped exactly as the checker emits one.
+    fn reduction_with_conversion(&self) -> HirExpression {
+        let span = Span::default();
+        let source = HirExpression {
+            id: HirId(1),
+            kind: HirExpressionKind::Path(self.source_def),
+            ty: Some(self.tensor_ty),
+            span,
+        };
+        let authored = (DefId(92), Symbol(8));
+        let raw = (DefId(93), Symbol(9));
+        let prelude = vec![HirStatement {
+            id: HirId(10),
+            kind: HirStatementKind::Local(radix_hir::HirLocal {
+                def_id: authored.0,
+                name: authored.1,
+                ty: Some(self.result_ty),
+                init: Some(HirExpression {
+                    id: HirId(11),
+                    kind: HirExpressionKind::Conversio {
+                        source: Box::new(HirExpression {
+                            id: HirId(12),
+                            kind: HirExpressionKind::Path(raw.0),
+                            ty: Some(self.result_ty),
+                            span,
+                        }),
+                        target: radix_hir::HirConversioTarget::Type(self.result_ty),
+                        params: Vec::new(),
+                        recovery: None,
+                        route: None,
+                        implicit: None,
+                    },
+                    ty: Some(self.result_ty),
+                    span,
+                }),
+                mutable: false,
+                is_await: false,
+                runtime_provided: false,
+                await_store: None,
+                size: radix_hir::HirLocalSize::None,
+            }),
+            span,
+        }];
+        let body = HirBlock::simple(
+            vec![HirStatement {
+                id: HirId(13),
+                kind: HirStatementKind::Redde(Some(HirExpression {
+                    id: HirId(14),
+                    kind: HirExpressionKind::Path(authored.0),
+                    ty: Some(self.result_ty),
+                    span,
+                })),
+                span,
+            }],
+            None,
+            span,
+        );
+        HirExpression {
+            id: HirId(2),
+            ty: Some(self.result_ty),
+            span,
+            kind: HirExpressionKind::Reduction {
+                op: HirReductionOp::Sum,
+                source: Box::new(source),
+                lockstep: vec![],
+                coordinates: vec![(self.coordinate_def, Symbol(3))],
+                walk_coordinates: vec![],
+                group: None,
+                filum: true,
+                binding: Some(authored),
+                filter: None,
+                body: Some(body),
+                identity: None,
+                mutable: false,
+                prelude,
+                raw_binding: Some(raw),
+            },
+        }
+    }
+
     /// A builder with an entry block and the reduction source bound to its tensor local.
     fn bound_builder(&self) -> FunctionBuilder<'_> {
         let mut builder = FunctionBuilder::new(&self.types);
@@ -168,6 +250,98 @@ fn coalesce_route_refuses_carried_fields_and_specializes_without_them() {
         "the coalesce control must lower cleanly: {:?}",
         builder.errors
     );
+
+    // A well-shaped conversion forwards through the probe: the grid node lowers with a
+    // synthetic term function whose element parameter is the raw binder and whose body
+    // runs the prelude local ahead of the term.
+    let reduction = fixture.reduction_with_conversion();
+    let mut builder = fixture.bound_builder();
+    let identity = fixture.literal(HirId(7));
+    let outer = fixture.literal(HirId(8));
+    let lowered = builder.lower_grid_reduce_coalesce(&reduction, &identity, &outer, MirFilumForm::Grid);
+    assert!(
+        lowered.is_some(),
+        "a well-shaped conversion must specialize through the grid node: {:?}",
+        builder.errors
+    );
+    assert!(
+        builder.errors.is_empty(),
+        "the conversion coalesce must lower cleanly: {:?}",
+        builder.errors
+    );
+    let node = builder
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .find_map(|stmt| match &stmt.kind {
+            MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
+                MirIntrinsic::FilumReduce(op) => Some(op),
+                _ => None,
+            },
+            _ => None,
+        })
+        .map(|op| (op.term_captures, op.term_binder, op.term_binder_name))
+        .expect("the conversion coalesce lowers a FilumReduce node");
+    let (term_captures, term_binder, term_binder_name) = node;
+    assert!(term_captures.is_some(), "the term runs as a helper function");
+    assert_eq!(term_binder_name, Some(Symbol(9)), "the node names the raw binder");
+    let functions = builder.take_synthetic_functions();
+    let function = functions
+        .iter()
+        .find(|function| function.return_ty == MirType::semantic(fixture.result_ty))
+        .expect("the grid node carries a synthetic term function");
+    let element_param = function
+        .params
+        .last()
+        .expect("the term function has an element parameter");
+    assert_eq!(element_param.name, Some(Symbol(9)), "the element parameter is the raw binder");
+    assert_eq!(term_binder, element_param.local);
+    assert!(
+        function
+            .locals
+            .iter()
+            .any(|local| local.name == Some(Symbol(8))),
+        "the prelude declares the authored binder inside the helper: {:?}",
+        function.locals
+    );
+    assert!(
+        function.blocks.iter().any(|block| {
+            block.statements.iter().any(|stmt| {
+                matches!(&stmt.kind, MirStatementKind::RuntimeCall { call, .. }
+                    if matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                        if conversion.target_ty == MirType::semantic(fixture.result_ty)))
+            })
+        }),
+        "the helper runs the conversion ahead of the term"
+    );
+    // A fallible conversion cannot use the node while the device conversion
+    // backend does not honor integer recovery.
+    let mut fallible = fixture.reduction_with_conversion();
+    if let HirExpressionKind::Reduction { prelude, .. } = &mut fallible.kind {
+        if let HirStatementKind::Local(local) = &mut prelude[0].kind {
+            if let Some(HirExpression { kind: HirExpressionKind::Conversio { recovery, .. }, .. }) = &mut local.init {
+                *recovery = Some(Box::new(fixture.literal(HirId(15))));
+            } else {
+                panic!("expected conversion")
+            }
+        } else {
+            panic!("expected local")
+        }
+    } else {
+        panic!("expected reduction")
+    }
+    let mut builder = fixture.bound_builder();
+    assert!(
+        builder
+            .lower_grid_reduce_coalesce(&fallible, &identity, &outer, MirFilumForm::Grid)
+            .is_none()
+    );
+    assert!(
+        builder
+            .errors
+            .iter()
+            .any(|error| error.issue == PRELUDE_REFUSAL_ISSUE)
+    );
 }
 
 /// The implicit-store route declines silently, so its caller must fall back to
@@ -223,6 +397,43 @@ fn grid_store_route_refuses_carried_fields_through_the_fallback_and_specializes_
         builder.errors.is_empty(),
         "the store control must lower cleanly: {:?}",
         builder.errors
+    );
+
+    // A well-shaped conversion forwards through the store route too: the implicit store
+    // specializes the grid node with the conversion instead of declining.
+    let reduction = fixture.reduction_with_conversion();
+    let mut builder = fixture.bound_builder();
+    builder.device.lane = Some(LaneRegion {
+        id: reduction.id,
+        lane: MirLocalId(100),
+        coordinate_locals: None,
+        source_local: None,
+        source_field: None,
+        returned_grid_reduction: false,
+    });
+    let lowered =
+        builder.visit_conversio_expr(&reduction, fixture.result_ty, &[], None, Some(store_site()), &reduction);
+    assert!(
+        lowered.is_some(),
+        "a well-shaped conversion must specialize through the store route: {:?}",
+        builder.errors
+    );
+    assert!(
+        builder.errors.is_empty(),
+        "the conversion store must lower cleanly: {:?}",
+        builder.errors
+    );
+    assert!(
+        builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|stmt| {
+                matches!(&stmt.kind, MirStatementKind::RuntimeCall { call, .. }
+                    if matches!(&call.intrinsic, MirIntrinsic::FilumReduce(op)
+                        if op.term_captures.is_some()))
+            }),
+        "the store route lowers the grid node with the converted term helper"
     );
 }
 

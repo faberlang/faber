@@ -4,12 +4,12 @@
 use super::{
     Arc, DefId, FilumCapture, FilumReduceLowering, FilumTermFunction, FunctionBuilder, FxHashSet,
     GRID_REDUCE_WORKGROUP, HirBlock, HirExpression, HirExpressionKind, HirExpressionLoweringVisitor, HirParamMode,
-    HirVisitor, LocalBinding, MirCaptureMode, MirClosureCapture, MirConstant, MirDeviceFunctionMetadata, MirDeviceRole,
-    MirError, MirFilumCoordinate, MirFilumForm, MirFilumGroupKey, MirFilumGroupOp, MirFilumReduceOp, MirFunction,
-    MirFunctionId, MirFunctionOrigin, MirFunctionVisibility, MirIntrinsic, MirKernelShaderStage, MirLocalDecl,
-    MirLocalId, MirOperand, MirParam, MirParamMode, MirStatement, MirSyntheticFunctionIdentity, MirTerminatorKind,
-    MirType, Primitive, Span, Symbol, Type, TypeId, TypeTable, filum_term_type, grouped_key_tensor_reads_are_proven,
-    i64s_from_literal_index, mir_reduce_op, reduction_coordinate_type,
+    HirStatement, HirVisitor, LocalBinding, MirCaptureMode, MirClosureCapture, MirConstant, MirDeviceFunctionMetadata,
+    MirDeviceRole, MirError, MirFilumCoordinate, MirFilumForm, MirFilumGroupKey, MirFilumGroupOp, MirFilumReduceOp,
+    MirFunction, MirFunctionId, MirFunctionOrigin, MirFunctionVisibility, MirIntrinsic, MirKernelShaderStage,
+    MirLocalDecl, MirLocalId, MirOperand, MirParam, MirParamMode, MirStatement, MirSyntheticFunctionIdentity,
+    MirTerminatorKind, MirType, NumericWidth, Primitive, Span, Symbol, Type, TypeId, TypeTable, filum_term_type,
+    grouped_key_tensor_reads_are_proven, i64s_from_literal_index, mir_reduce_op, reduction_coordinate_type,
 };
 use crate::lower::lane_form::grid_result_form;
 use radix_types::{IndexExpr, IndexId, evaluate_index_dimension};
@@ -129,8 +129,19 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         use radix_hir::HirReductionOp as Op;
-        let FilumReduceLowering { op, form, source, group, coordinates, filum, binding, filter, body, identity } =
-            *request;
+        let FilumReduceLowering {
+            op,
+            form,
+            source,
+            group,
+            coordinates,
+            filum,
+            binding,
+            filter,
+            body,
+            identity,
+            conversion,
+        } = *request;
         if filter.is_some() {
             let message = if matches!(op, Op::Max | Op::Min | Op::ArgMax | Op::ArgMin | Op::First) {
                 "filtered extrema reduction has no device KIR lowering yet"
@@ -139,6 +150,45 @@ impl FunctionBuilder<'_> {
             };
             self.errors.push(MirError::not_yet(expr.span, message));
             return None;
+        }
+        // A binder conversion needs the prelude's local to feed the term, so the node
+        // forms require a term body exactly like the sequential fold; a shaped
+        // conversion without one is malformed metadata and refuses.
+        let conversion = match conversion {
+            Some((prelude, raw)) if body.is_some() => Some((prelude, raw)),
+            Some(_) => {
+                self.errors.push(MirError::unsupported(
+                    expr.span,
+                    "reduction binder conversion without a term body",
+                ));
+                return None;
+            }
+            None => None,
+        };
+        // Device conversion lowering does not implement integer narrowing/recovery.
+        // Do not let a node silently discard those semantics; retain the refusal
+        // until the device conversion backend supports them.
+        if let Some((prelude, raw)) = conversion {
+            let safe = matches!(prelude, [HirStatement {
+                kind: radix_hir::HirStatementKind::Local(local), ..
+            }] if binding.is_some_and(|(id, _)| local.def_id == *id)
+            && matches!(&local.init, Some(HirExpression {
+                kind: HirExpressionKind::Conversio {
+                    source, target: radix_hir::HirConversioTarget::Type(target),
+                    params, recovery: None, route: None, implicit: None,
+                }, ..
+            }) if params.is_empty()
+                && matches!(source.kind, HirExpressionKind::Path(id) if id == raw.0)
+                && source.ty.is_some_and(|ty| ty == *target || matches!(self.normalized_type(ty),
+                    Type::Primitive(Primitive::Numerus)
+                    | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::I16 | NumericWidth::I32 | NumericWidth::I64)))
+                && matches!(self.normalized_type(*target),
+                    Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32 | NumericWidth::F64))));
+            if !safe {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "reduction binder conversion prelude"));
+                return None;
+            }
         }
         let Some(reduce_op) = mir_reduce_op(op) else {
             self.errors.push(MirError {
@@ -210,6 +260,7 @@ impl FunctionBuilder<'_> {
                     coordinates,
                     filum,
                     binding,
+                    conversion,
                     body,
                     element_ty,
                     args,
@@ -244,7 +295,17 @@ impl FunctionBuilder<'_> {
         }
         let binder_local = self.next_local_id();
         let binder_ty = MirType::semantic(element_ty);
-        let binder_name = binding.map(|(_, name)| *name);
+        // With a binder conversion the element local carries the raw binder's name and
+        // definition; the prelude statement captured ahead of the term declares the
+        // authored binder's own local, which the term statements then read.
+        let binder_name = match conversion {
+            Some((_, raw)) => Some(raw.1),
+            None => binding.map(|(_, name)| *name),
+        };
+        let element_binder = match conversion {
+            Some((_, raw)) => Some(raw.0),
+            None => binding.map(|(def_id, _)| *def_id),
+        };
         self.storage.locals.push(MirLocalDecl {
             id: binder_local,
             name: binder_name,
@@ -252,11 +313,11 @@ impl FunctionBuilder<'_> {
             mutable: false,
             span: expr.span,
         });
-        if let Some((def_id, _)) = binding {
+        if let Some(def_id) = element_binder {
             saved_bindings.push((
-                *def_id,
+                def_id,
                 self.bindings
-                    .insert(*def_id, LocalBinding { local: binder_local, ty: binder_ty }),
+                    .insert(def_id, LocalBinding { local: binder_local, ty: binder_ty }),
             ));
         }
 
@@ -279,7 +340,13 @@ impl FunctionBuilder<'_> {
                     span: expr.span,
                 });
                 (
-                    self.capture_filum_term_body(body, term_result, term_mir_ty, expr.span),
+                    self.capture_filum_term_body(
+                        body,
+                        conversion.map(|(prelude, _)| prelude),
+                        term_result,
+                        term_mir_ty,
+                        expr.span,
+                    ),
                     term_result,
                 )
             }
@@ -535,6 +602,7 @@ impl FunctionBuilder<'_> {
             coordinates,
             filum,
             binding,
+            conversion,
             body,
             element_ty,
             mut args,
@@ -548,7 +616,15 @@ impl FunctionBuilder<'_> {
         let mut excluded = FxHashSet::default();
         excluded.extend(coordinates.iter().map(|(def_id, _)| *def_id));
         excluded.extend(binding.map(|(def_id, _)| *def_id));
-        let captures = self.collect_block_captures(excluded, body);
+        // A binder conversion reads the raw parameter and declares the authored binder
+        // inside the helper, so neither binder is an outer capture.
+        if let Some((_, raw)) = conversion {
+            excluded.insert(raw.0);
+        }
+        let captures = match conversion {
+            Some((prelude, _)) => self.collect_block_captures_with_prelude(excluded, prelude, body),
+            None => self.collect_block_captures(excluded, body),
+        };
         if captures
             .iter()
             .any(|capture| capture.mode == MirCaptureMode::Shared)
@@ -592,9 +668,16 @@ impl FunctionBuilder<'_> {
                 name: Some(*name),
             })
             .collect();
-        let binder_name = binding.map(|(_, name)| *name);
-        if let Some((def_id, name)) = binding {
-            nested.add_param(*def_id, *name, element_ty, HirParamMode::Owned, span);
+        // With a binder conversion the element parameter carries the raw binder; the
+        // prelude statement prepended to the helper body declares the authored binder
+        // as its own local, so the term statements read the converted value.
+        let element_param = conversion.map(|(_, raw)| *raw).or(binding.copied());
+        let binder_name = match conversion {
+            Some((_, raw)) => Some(raw.1),
+            None => binding.map(|(_, name)| *name),
+        };
+        if let Some((def_id, name)) = element_param {
+            nested.add_param(def_id, name, element_ty, HirParamMode::Owned, span);
         } else {
             let local = nested.next_local_id();
             let ty = MirType::semantic(element_ty);
@@ -608,7 +691,23 @@ impl FunctionBuilder<'_> {
                 .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span });
         }
         let binder_local = nested.storage.params.last()?.local;
-        let blocks = nested.lower_body(body);
+        let blocks = match conversion {
+            Some((prelude, _)) => {
+                let combined = radix_hir::HirBlock {
+                    statements: prelude
+                        .iter()
+                        .cloned()
+                        .chain(body.statements.iter().cloned())
+                        .collect(),
+                    expr: body.expr.clone(),
+                    span: body.span,
+                    breakable: body.breakable.clone(),
+                    end: body.end.clone(),
+                };
+                nested.lower_body(&combined)
+            }
+            None => nested.lower_body(body),
+        };
         let nested_synthetics = nested.take_synthetic_functions();
         let nested_environments = nested.take_closure_environments();
         let nested_metadata = nested.take_device_function_metadata();
@@ -681,7 +780,9 @@ impl FunctionBuilder<'_> {
     }
 
     /// Capture declared-form term statements; `stmt.rs` redirects `redde` to `term_result`.
-    /// Only statements survive, concatenated in allocation order: the body must not
+    /// A binder-conversion prelude is visited ahead of the body, so its local lands in
+    /// the captured statements and initializes the converted binder per element before
+    /// the term runs. Only statements survive, concatenated in allocation order: the body must not
     /// depend on discarded scratch CFG edges. Restore the current block and discard
     /// scratch blocks, but keep allocated storage, value counters, and errors.
     /// No scratch terminator records a missing-term error; the presence of any
@@ -689,6 +790,7 @@ impl FunctionBuilder<'_> {
     pub(super) fn capture_filum_term_body(
         &mut self,
         body: &HirBlock,
+        prelude: Option<&[HirStatement]>,
         term_result: MirLocalId,
         term_mir_ty: MirType,
         span: Span,
@@ -701,7 +803,19 @@ impl FunctionBuilder<'_> {
         self.with_breakable(Some(capture_exit), capture_exit, None, |builder| {
             builder.with_return_target(
                 super::super::ReturnTarget::FilumCapture(FilumCapture { term_result, ty: term_mir_ty }),
-                |builder| builder.visit_block(body),
+                |builder| {
+                    if let Some(prelude) = prelude {
+                        for statement in prelude {
+                            builder.visit_stmt(statement);
+                        }
+                    }
+                    // A prelude that trapped on every path (a failing conversion with no
+                    // recovery) leaves the frontier closed; the term body is unreachable
+                    // and must not be visited into a sealed region.
+                    if builder.current_is_open() {
+                        builder.visit_block(body);
+                    }
+                },
             );
         });
         if !self.blocks[blocks_mark..]

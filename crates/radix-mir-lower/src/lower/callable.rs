@@ -724,6 +724,32 @@ impl FunctionBuilder<'_> {
         collector.captures
     }
 
+    /// The outer bindings a `filum` term block and its binder-conversion prelude read:
+    /// every referenced definition bound in this builder that is not one of `excluded`
+    /// (the term's own coordinate, raw-element, and converted binders).
+    ///
+    /// The prelude is visited first so a conversion recovery reading an outer local
+    /// is captured like a body read. Returns unique captures in first-path-visit
+    /// order, with source places relative to the parent function.
+    pub(super) fn collect_block_captures_with_prelude(
+        &self,
+        excluded: FxHashSet<DefId>,
+        prelude: &[radix_hir::HirStatement],
+        body: &radix_hir::HirBlock,
+    ) -> Vec<MirClosureCapture> {
+        let mut collector = ClosureCaptureCollector {
+            parent: self,
+            params: excluded,
+            seen: FxHashSet::default(),
+            captures: Vec::new(),
+        };
+        for statement in prelude {
+            collector.visit_stmt(statement);
+        }
+        collector.visit_block(body);
+        collector.captures
+    }
+
     /// Reserve immutable storage for the closure-call environment, not a parameter.
     ///
     /// Its ID is local to the nested function; environment metadata tells consumers

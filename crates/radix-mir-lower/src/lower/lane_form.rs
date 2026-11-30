@@ -46,12 +46,29 @@
 use super::control::CollectionIteraKind;
 use super::{
     DefId, FunctionBuilder, HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirExpressionLoweringVisitor, HirId,
-    HirIteraMode, HirVisitor, LocalBinding, LoweringFailure, LoweringProbe, MirBinOp, MirCollectionOp, MirConstant,
-    MirError, MirFilumForm, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirPlace, MirPlaceBase, MirProjection,
-    MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirValueKind, NumericWidth, OpenBlock, Primitive, Span,
-    Symbol, Type, TypeId, TypeTable,
+    HirIteraMode, HirStatement, HirVisitor, LocalBinding, LoweringFailure, LoweringProbe, MirBinOp, MirCollectionOp,
+    MirConstant, MirError, MirFilumForm, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirPlace, MirPlaceBase,
+    MirProjection, MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirValueKind, NumericWidth, OpenBlock,
+    Primitive, Span, Symbol, Type, TypeId, TypeTable,
 };
 use radix_codegen_shared::lane_region::{LaneRegionError, grid_reduction_from_expr, select_lane_region};
+
+/// Split a device reduction's binder-conversion fields.
+///
+/// A nonempty prelude paired with its raw binder is a well-shaped conversion the
+/// node forms lower; fields present without that pair are malformed metadata, and
+/// the `Err` lets each caller keep its own refusal discipline (decline or refuse
+/// by name, both falling back to the ordinary gate's named refusal).
+pub(super) fn reduction_conversion_fields<'a>(
+    prelude: &'a [HirStatement],
+    raw_binding: Option<&'a (DefId, Symbol)>,
+) -> Result<Option<(&'a [HirStatement], &'a (DefId, Symbol))>, ()> {
+    match (raw_binding, prelude.is_empty()) {
+        (Some(raw), false) => Ok(Some((prelude, raw))),
+        (None, true) => Ok(None),
+        _ => Err(()),
+    }
+}
 
 /// Stable issue identifier for a second recognized top-level lane region in one device body.
 ///
@@ -271,8 +288,10 @@ impl FunctionBuilder<'_> {
     ///
     /// # Errors
     /// Returns outer `None` when `source` is not recognized as a grid reduction, or when it
-    /// carries a binder-conversion prelude or raw binding; that decline falls back to ordinary
-    /// conversion, whose reduction visit refuses the fields by name. `Some(Err(_))`
+    /// carries half-shaped binder-conversion fields (a prelude without its raw binder, or the
+    /// raw binder alone); that decline falls back to ordinary conversion, whose reduction visit
+    /// refuses the malformed fields by name. A well-shaped conversion is forwarded to the node.
+    /// `Some(Err(_))`
     /// means the specialized path matched but delegated reduction lowering failed; it must not
     /// fall back to ordinary conversion. `Some(Ok(operand))` is the materialized node result.
     /// Errors and partial MIR/synthetic state from `lower_filum_reduce_expr` remain in the builder.
@@ -298,9 +317,10 @@ impl FunctionBuilder<'_> {
         else {
             return None;
         };
-        if !prelude.is_empty() || raw_binding.is_some() {
-            return None;
-        }
+        let conversion = match reduction_conversion_fields(prelude, raw_binding.as_ref()) {
+            Ok(conversion) => conversion,
+            Err(()) => return None,
+        };
         let identity = match &source.kind {
             HirExpressionKind::Binary(HirBinOp::Coalesce, _, identity) => Some(identity.as_ref()),
             _ => identity.as_deref(),
@@ -318,6 +338,7 @@ impl FunctionBuilder<'_> {
                     filter: filter.as_deref(),
                     body: body.as_ref(),
                     identity,
+                    conversion,
                 },
                 narrowing,
             )
@@ -337,9 +358,10 @@ impl FunctionBuilder<'_> {
     /// # Errors
     /// Returns `None` for a non-reduction/missing lane binder or failed delegated lowering. The
     /// delegated path can append errors, MIR, and synthetic metadata before failing. A reduction
-    /// carrying a binder-conversion prelude or raw binding is refused by name before declining,
-    /// because the callers of this probe early-return and would otherwise discard the fields
-    /// silently instead of reaching the ordinary reduction gate.
+    /// carrying half-shaped binder-conversion fields (a prelude without its raw binder, or the
+    /// raw binder alone) is refused by name before declining, because the callers of this probe
+    /// early-return and would otherwise discard the malformed fields silently instead of reaching
+    /// the ordinary reduction gate. A well-shaped conversion is forwarded to the node.
     pub(super) fn lower_grid_reduce_coalesce(
         &mut self,
         reduction: &HirExpression,
@@ -362,11 +384,14 @@ impl FunctionBuilder<'_> {
         else {
             return None;
         };
-        if !prelude.is_empty() || raw_binding.is_some() {
-            self.errors
-                .push(MirError::not_yet(reduction.span, "reduction binder conversion prelude"));
-            return None;
-        }
+        let conversion = match reduction_conversion_fields(prelude, raw_binding.as_ref()) {
+            Ok(conversion) => conversion,
+            Err(()) => {
+                self.errors
+                    .push(MirError::not_yet(reduction.span, "reduction binder conversion prelude"));
+                return None;
+            }
+        };
         self.lower_filum_reduce_expr(
             &super::control::FilumReduceLowering {
                 op: *op,
@@ -379,6 +404,7 @@ impl FunctionBuilder<'_> {
                 filter: filter.as_deref(),
                 body: body.as_ref(),
                 identity: Some(identity),
+                conversion,
             },
             expr,
         )

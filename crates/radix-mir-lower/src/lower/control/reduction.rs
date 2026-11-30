@@ -86,11 +86,10 @@ impl FunctionBuilder<'_> {
             });
             return None;
         }
-        // A binder conversion lowers on the sequential tensor fold and the range walk, whose
-        // per-iteration leaves bind the raw element, run the prelude locals, and expose the
-        // converted binder to the filter and term. The filum/lane node forms refuse it by
-        // name. The checker pairs a nonempty prelude with a term body; a shaped conversion
-        // without one is malformed metadata and refuses.
+        // Supported binder conversions lower on the sequential tensor fold, range walk,
+        // and filum/lane nodes. Device nodes retain a refusal for conversions their
+        // backends cannot yet execute safely. The checker pairs a nonempty prelude
+        // with a term body; a shaped conversion without one is malformed metadata.
         let conversion = match conversion {
             None => None,
             Some((prelude, raw)) if !prelude.is_empty() && body.is_some() => Some((prelude, raw)),
@@ -112,11 +111,6 @@ impl FunctionBuilder<'_> {
         // A grouped reduction selected as the kernel's lane region takes the grid form even
         // without a `thread lane` term: its term is then the element itself.
         if group.is_some() && !filum && grouped_grid_op && self.is_device_lowering() && self.is_lane_region(expr) {
-            if conversion.is_some() {
-                self.errors
-                    .push(MirError::not_yet(expr.span, "reduction binder conversion prelude"));
-                return None;
-            }
             return self.lower_filum_reduce_expr(
                 &FilumReduceLowering {
                     op,
@@ -129,6 +123,7 @@ impl FunctionBuilder<'_> {
                     filter,
                     body,
                     identity,
+                    conversion,
                 },
                 expr,
             );
@@ -136,11 +131,6 @@ impl FunctionBuilder<'_> {
         // Device lane regions need reduction nodes; host kernels keep sequential folds.
         // Outside grid regions, only ungrouped sums select the declared recipe.
         if filum && self.is_device_lowering() && (group.is_none() || grouped_grid_op) {
-            if conversion.is_some() {
-                self.errors
-                    .push(MirError::not_yet(expr.span, "reduction binder conversion prelude"));
-                return None;
-            }
             let form = if self.is_lane_region(expr) {
                 MirFilumForm::Grid
             } else if self.device.lane.is_some() {
@@ -161,6 +151,7 @@ impl FunctionBuilder<'_> {
                         filter,
                         body,
                         identity,
+                        conversion,
                     },
                     expr,
                 );
@@ -195,11 +186,6 @@ impl FunctionBuilder<'_> {
             // Float sums use the runtime reduction recipe only where a host-kernel or device
             // reduction consumer exists. Ordinary host functions keep the portable sequential
             // fold below, including explicit term bodies; integer sums do too.
-            if conversion.is_some() {
-                self.errors
-                    .push(MirError::not_yet(expr.span, "reduction binder conversion prelude"));
-                return None;
-            }
             let form = if self.is_device_lowering() {
                 MirFilumForm::Declared
             } else {
@@ -217,6 +203,7 @@ impl FunctionBuilder<'_> {
                     filter,
                     body,
                     identity: None,
+                    conversion,
                 },
                 expr,
             );

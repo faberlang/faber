@@ -4272,30 +4272,72 @@ fn host_kernel_tensor_float_binder_conversion_uses_sequential_fold() {
     device.add_test_binding(source_def, MirType::semantic(tensor), false);
     let entry = device.fresh_block(Span::default());
     device.switch_to(entry);
+    let lowered = device
+        .lower_reduction_expr(
+            radix_hir::HirReductionOp::Sum,
+            &source,
+            &[],
+            &[],
+            None,
+            false,
+            Some(&converted_binding),
+            None,
+            Some(&body),
+            None,
+            Some((prelude.as_slice(), &(raw_def, raw_name))),
+            &expr,
+        )
+        .expect("the device node form lowers the converted binder");
+    assert!(device.errors.is_empty(), "device lowering errors: {:?}", device.errors);
+    assert!(matches!(lowered, MirOperand::Place(_)));
+    // The declared node carries the raw binder as its element local and captures the
+    // conversion prelude ahead of the term, so the captured term reads the converted
+    // local the prelude initializes per element.
+    let node = device
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .find_map(|stmt| match &stmt.kind {
+            MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
+                MirIntrinsic::FilumReduce(op) => Some(op),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("the device sum lowers a FilumReduce node");
+    assert_eq!(node.form, MirFilumForm::Declared);
     assert!(
         device
-            .lower_reduction_expr(
-                radix_hir::HirReductionOp::Sum,
-                &source,
-                &[],
-                &[],
-                None,
-                false,
-                Some(&converted_binding),
-                None,
-                Some(&body),
-                None,
-                Some((prelude.as_slice(), &(raw_def, raw_name))),
-                &expr,
-            )
-            .is_none()
+            .storage
+            .locals
+            .iter()
+            .any(|local| local.name == Some(raw_name) && local.ty == MirType::semantic(integer)),
+        "the raw binder names the node's element local: {:?}",
+        device.storage.locals
+    );
+    let converted_local = device
+        .storage
+        .locals
+        .iter()
+        .find(|local| local.name == Some(converted_binding.1) && local.ty == MirType::semantic(float))
+        .map(|local| local.id)
+        .expect("the prelude declares the converted binder local");
+    assert!(
+        node.term_body
+            .iter()
+            .any(|stmt| radix_mir::read_analysis::statement_reads_local(stmt, converted_local)),
+        "the captured term must read the converted binder local"
     );
     assert!(
-        device.errors.iter().any(|error| error
-            .issue
-            .contains("reduction_binder_conversion_prelude_not_yet")),
-        "device reduction nodes must retain their conversion refusal: {:?}",
-        device.errors
+        node.term_body.iter().any(|stmt| {
+            matches!(
+                &stmt.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                        if conversion.target_ty == MirType::semantic(float))
+            )
+        }),
+        "the captured prelude must carry the conversion ahead of the term"
     );
 }
 
