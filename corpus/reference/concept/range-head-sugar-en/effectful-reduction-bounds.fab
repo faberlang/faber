@@ -47,6 +47,8 @@ main {
     print reduce via sum exclusive 0, reduce via sum inclusive negative()
     print reduce via count inclusive zero() step stride()
     print reduce via count exclusive zero() step stride()
+    print reduce via count inclusive negative() step stride()
+    print reduce via sum from lower_bound() … upper_bound() step stride()
 }
 
 +++ text stdout
@@ -78,3 +80,10 @@ step
 zero
 step
 0
+negative
+step
+0
+start
+end
+step
+6
