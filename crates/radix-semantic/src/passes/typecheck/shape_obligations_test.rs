@@ -569,7 +569,7 @@ fn affine_record_field_size_binding_uses_formal_axes_and_checks_repeats() {
     let generic = radix_hir::HirTypeParam {
         domain: None,
         def_id: DefId(9),
-        kind: radix_syntax::GenericParamKind::Magnitudo,
+        kind: radix_syntax::GenericParamKind::Size,
         name: n,
         span: radix_lexer::Span::default(),
         constraint: radix_hir::HirTypeParamConstraint::Any,
@@ -658,7 +658,7 @@ fn list_element_size_binding_is_witnessed_by_the_first_element_after_tensor_axes
     let generic = radix_hir::HirTypeParam {
         domain: None,
         def_id: DefId(9),
-        kind: radix_syntax::GenericParamKind::Magnitudo,
+        kind: radix_syntax::GenericParamKind::Size,
         name: n,
         span: radix_lexer::Span::default(),
         constraint: radix_hir::HirTypeParamConstraint::Any,
@@ -749,7 +749,7 @@ fn size_param(def_id: DefId, name: radix_lexer::Symbol) -> radix_hir::HirTypePar
     radix_hir::HirTypeParam {
         domain: None,
         def_id,
-        kind: radix_syntax::GenericParamKind::Magnitudo,
+        kind: radix_syntax::GenericParamKind::Size,
         name,
         span: radix_lexer::Span::default(),
         constraint: radix_hir::HirTypeParamConstraint::Any,

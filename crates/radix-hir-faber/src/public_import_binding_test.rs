@@ -83,8 +83,8 @@ fn public_import_round_trip_preserves_binding_and_private_elision() {
     let name = interner.intern("text");
     let hir = HirModule {
         items: vec![
-            import_item(1, path, name, Visibility::Publica),
-            import_item(2, path, name, Visibility::Privata),
+            import_item(1, path, name, Visibility::Public),
+            import_item(2, path, name, Visibility::Private),
         ],
         entry: None,
         entry_annotations: Vec::new(),
@@ -125,8 +125,8 @@ fn public_import_round_trip_preserves_binding_and_private_elision() {
     let StmtKind::Import(public_import) = &public_stmt.kind else {
         panic!("expected public import: {}", output.code);
     };
-    assert_eq!(public_import.visibility, Visibility::Publica);
-    assert_eq!(public_import.clause, ImportClause::Sit);
+    assert_eq!(public_import.visibility, Visibility::Public);
+    assert_eq!(public_import.clause, ImportClause::Bind);
     let ImportKind::Named {
         name,
         inferred: false,
@@ -167,7 +167,7 @@ fn target_native_import_re_emits_the_target_word_before_the_path() {
             annotations: Vec::new(),
             kind: HirItemKind::Import(HirImport {
                 path,
-                visibility: Visibility::Privata,
+                visibility: Visibility::Private,
                 items: vec![HirImportItem {
                     def_id,
                     name,

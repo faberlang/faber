@@ -3,7 +3,7 @@
 use crate::test_support::parse_program_la;
 use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
-use radix_syntax::{ExprKind, IteraMode, ReductaOp, StmtKind};
+use radix_syntax::{ExprKind, ForMode, ReductaOp, StmtKind};
 
 struct EnglishRangePack;
 
@@ -63,10 +63,10 @@ fn implied_exclusive_and_inclusive_ranges_preserve_the_zero_start_marker() {
         let result = parse_en(&source);
         assert!(result.success(), "{word}: {:?}", result.errors);
         let program = result.program.as_ref().expect("parsed program");
-        let StmtKind::Itera(loop_stmt) = &program.statements[0].kind else {
+        let StmtKind::For(loop_stmt) = &program.statements[0].kind else {
             panic!("expected loop statement");
         };
-        assert!(matches!(loop_stmt.clauses[0].mode, IteraMode::Ab));
+        assert!(matches!(loop_stmt.clauses[0].mode, ForMode::Range));
         let ExprKind::Intervallum(range) = &loop_stmt.clauses[0].sources[0].kind else {
             panic!("expected range source");
         };
@@ -149,10 +149,10 @@ fn lockstep_sources_accept_implied_ranges_and_explicit_expressions() {
         let result = parse_en(source);
         assert!(result.success(), "{source}: {:?}", result.errors);
         let program = result.program.as_ref().expect("parsed program");
-        let StmtKind::Itera(loop_stmt) = &program.statements[0].kind else {
+        let StmtKind::For(loop_stmt) = &program.statements[0].kind else {
             panic!("expected loop statement");
         };
-        assert!(matches!(loop_stmt.clauses[0].mode, IteraMode::Ab));
+        assert!(matches!(loop_stmt.clauses[0].mode, ForMode::Range));
         assert_eq!(loop_stmt.clauses[0].sources.len(), 2);
     }
 }
@@ -166,7 +166,7 @@ fn implied_ranges_open_nested_comma_clauses() {
         let result = parse_en(source);
         assert!(result.success(), "{source}: {:?}", result.errors);
         let program = result.program.as_ref().expect("parsed program");
-        let StmtKind::Itera(loop_stmt) = &program.statements[0].kind else {
+        let StmtKind::For(loop_stmt) = &program.statements[0].kind else {
             panic!("expected loop statement");
         };
         assert_eq!(loop_stmt.clauses.len(), 2, "{source}");
@@ -174,7 +174,7 @@ fn implied_ranges_open_nested_comma_clauses() {
             loop_stmt
                 .clauses
                 .iter()
-                .all(|clause| matches!(clause.mode, IteraMode::Ab))
+                .all(|clause| matches!(clause.mode, ForMode::Range))
         );
         for (index, implied) in [first_implied, true].into_iter().enumerate() {
             let ExprKind::Intervallum(range) = &loop_stmt.clauses[index].sources[0].kind else {
@@ -257,7 +257,7 @@ fn unbounded_loop_heads_parse_and_implied_infinity_is_refused() {
         let result = parse_en(source);
         assert!(result.success(), "{source}: {:?}", result.errors);
         let program = result.program.as_ref().expect("program");
-        let StmtKind::Itera(loop_stmt) = &program.statements[0].kind else {
+        let StmtKind::For(loop_stmt) = &program.statements[0].kind else {
             panic!("expected loop statement for `{source}`");
         };
         let ExprKind::Intervallum(range) = &loop_stmt.clauses[0].sources[0].kind else {

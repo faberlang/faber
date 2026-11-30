@@ -163,7 +163,7 @@ pub(crate) fn selective_import_artifact() -> HirArtifact {
     // own definition sites; the integrity checker must not require an external resolver snapshot.
     let import = radix_hir::HirImport {
         path: Symbol(2),
-        visibility: radix_syntax::Visibility::Privata,
+        visibility: radix_syntax::Visibility::Private,
         items: vec![
             HirImportItem {
                 def_id: DefId(USER_DEF_ID_BASE + 40),

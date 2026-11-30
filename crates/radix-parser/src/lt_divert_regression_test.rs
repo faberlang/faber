@@ -94,7 +94,7 @@ fn parse_ok_with_en_like_pack(source: &str) -> crate::ParseResult {
 fn incipit_init_expr(result: &crate::ParseResult) -> &radix_syntax::Expr {
     let program = result.program.as_ref().expect("program");
     let stmt = program.statements.last().expect("statement");
-    let StmtKind::Incipit(entry) = &stmt.kind else {
+    let StmtKind::Entry(entry) = &stmt.kind else {
         panic!("expected incipit");
     };
     let IfBody::Block(block) = &entry.body else {

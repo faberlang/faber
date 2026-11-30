@@ -54,10 +54,10 @@ const ISSUE_UNION_MEMBER_VISIBILITY_DIFFERS: &str = "union_member_visibility_dif
 /// fallback arm but cannot be denied by `member_reachable`.
 fn denied_issue(visibility: MemberVisibility, access: MemberAccess) -> &'static str {
     match (visibility, access) {
-        (MemberVisibility::Interna, MemberAccess::Read) => "member_interna_read",
-        (MemberVisibility::Interna, MemberAccess::Write) => "member_interna_write",
-        (MemberVisibility::Interna, MemberAccess::Call) => "member_interna_call",
-        (MemberVisibility::Interna, MemberAccess::Construct) => "member_interna_construct",
+        (MemberVisibility::Internal, MemberAccess::Read) => "member_interna_read",
+        (MemberVisibility::Internal, MemberAccess::Write) => "member_interna_write",
+        (MemberVisibility::Internal, MemberAccess::Call) => "member_interna_call",
+        (MemberVisibility::Internal, MemberAccess::Construct) => "member_interna_construct",
         (_, MemberAccess::Read) => "member_private_read",
         (_, MemberAccess::Write) => "member_private_write",
         (_, MemberAccess::Call) => "member_private_call",
@@ -74,7 +74,7 @@ impl TypeChecker<'_> {
         &self,
         annotations: &[radix_hir::HirAnnotation],
     ) -> MemberVisibility {
-        self.interner.map_or(MemberVisibility::Publica, |interner| {
+        self.interner.map_or(MemberVisibility::Public, |interner| {
             hir_member_visibility(annotations, interner)
         })
     }
@@ -88,9 +88,9 @@ impl TypeChecker<'_> {
     /// before access checks.
     pub(super) fn member_reachable(&self, owner: DefId, visibility: MemberVisibility) -> bool {
         match visibility {
-            MemberVisibility::Publica => true,
-            MemberVisibility::Privata => !self.other_module_structs.contains(&owner),
-            MemberVisibility::Interna => !self.cross_package_structs.contains(&owner),
+            MemberVisibility::Public => true,
+            MemberVisibility::Private => !self.other_module_structs.contains(&owner),
+            MemberVisibility::Internal => !self.cross_package_structs.contains(&owner),
         }
     }
 

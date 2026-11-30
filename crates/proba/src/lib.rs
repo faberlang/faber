@@ -53,7 +53,7 @@ pub struct TestSelection {
 /// the originating module. Names and display paths are not checked for uniqueness. Constructing
 /// this value does not prove that the case can be lowered, selected, or executed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProbaCase {
+pub struct TestCase {
     /// Original module-local HIR definition ID of the synthetic test function.
     /// Linked MIR requires a separate identity map; this is not a MIR function ID.
     pub def_id: DefId,
@@ -214,7 +214,7 @@ fn join_suite_path(suite_path: &str, name: &str) -> String {
 }
 
 /// Attach inventory identity to a skip without running anything.
-fn skipped_result(unit_path: &Path, case: &ProbaCase, reason: String) -> CaseResult {
+fn skipped_result(unit_path: &Path, case: &TestCase, reason: String) -> CaseResult {
     CaseResult::reported(
         unit_path.to_path_buf(),
         case.name.clone(),
@@ -295,7 +295,7 @@ impl ProbaReport {
 /// Panics if a referenced symbol is outside the supplied interner. A different interner with
 /// in-range IDs can silently resolve wrong strings; callers must establish symbol ownership.
 #[must_use]
-pub fn inventory_cases(hir: &HirModule, interner: &Interner) -> Vec<ProbaCase> {
+pub fn inventory_cases(hir: &HirModule, interner: &Interner) -> Vec<TestCase> {
     let mut cases = Vec::new();
     for item in &hir.items {
         let HirItemKind::Function(func) = &item.kind else {
@@ -315,8 +315,8 @@ fn proba_case_from_metadata(
     def_id: DefId,
     test: &HirTestMetadata,
     interner: &Interner,
-) -> ProbaCase {
-    ProbaCase {
+) -> TestCase {
+    TestCase {
         def_id,
         name: interner.resolve(test.name).to_owned(),
         suite_path: test
@@ -361,7 +361,7 @@ fn resolve_modifier(modifier: &HirTestModifier, interner: &Interner) -> ProbaMod
 /// Empty input returns false. Pass the full intended focus scope: the execution APIs use exactly
 /// their supplied case slice, not a package-global inventory.
 #[must_use]
-pub fn has_solum_cases(cases: &[ProbaCase]) -> bool {
+pub fn has_solum_cases(cases: &[TestCase]) -> bool {
     cases.iter().any(|case| {
         case.modifiers
             .iter()
@@ -377,7 +377,7 @@ pub fn has_solum_cases(cases: &[ProbaCase]) -> bool {
 /// therefore permits further checks, not necessarily execution.
 #[must_use]
 pub fn selection_skip_reason(
-    case: &ProbaCase,
+    case: &TestCase,
     selection: &TestSelection,
     has_solum: bool,
 ) -> Option<String> {
@@ -420,7 +420,7 @@ pub fn selection_skip_reason(
 /// not that execution is otherwise permitted. Execution APIs honor these skips even when
 /// `include_ignored` is true; that flag only retains language-selection mismatch rows.
 #[must_use]
-pub fn source_skip_reason(case: &ProbaCase) -> Option<String> {
+pub fn source_skip_reason(case: &TestCase) -> Option<String> {
     for modifier in &case.modifiers {
         match modifier {
             ProbaModifierView::Omitte(reason) => {
@@ -586,7 +586,7 @@ fn solum_in_matches_in(requested: &str, configured: Option<&str>, os: &str) -> b
 /// an empty exact filter matches only an empty path or name. Suite names are not escaped and
 /// source-unit paths are not included. Execution APIs omit mismatches even with `include_ignored`.
 #[must_use]
-pub fn is_harness_filter_match(case: &ProbaCase, filter: Option<&str>, exact: bool) -> bool {
+pub fn is_harness_filter_match(case: &TestCase, filter: Option<&str>, exact: bool) -> bool {
     let Some(filter) = filter else {
         return true;
     };
@@ -643,7 +643,7 @@ impl Attempt {
 /// deadline, and output capture. An executor must not report a body it did not run as completed.
 pub trait CaseExecutor {
     /// Run `case`'s body once, stopping it when `timeout` elapses.
-    fn run_attempt(&mut self, case: &ProbaCase, timeout: Option<Duration>) -> Attempt;
+    fn run_attempt(&mut self, case: &TestCase, timeout: Option<Duration>) -> Attempt;
 }
 
 /// Selection and planning inputs shared by every case in one run.
@@ -673,7 +673,7 @@ pub struct CaseRunOptions<'a> {
 #[must_use]
 pub fn run_proba_cases(
     unit_path: &Path,
-    cases: &[ProbaCase],
+    cases: &[TestCase],
     options: &CaseRunOptions<'_>,
     executor: &mut dyn CaseExecutor,
 ) -> ProbaReport {

@@ -585,7 +585,7 @@ fn lower_path_pattern(lowerer: &mut Lowerer, path: &PathPattern) -> HirPattern {
 /// addressable in the arm body.
 fn lower_pattern_bindings(
     lowerer: &mut Lowerer,
-    bindings: &[radix_syntax::ExField],
+    bindings: &[radix_syntax::ExtractField],
 ) -> Vec<HirPattern> {
     bindings
         .iter()

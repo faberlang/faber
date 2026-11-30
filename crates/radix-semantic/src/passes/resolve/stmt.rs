@@ -11,8 +11,8 @@ use crate::{
 use radix_hir::DefId;
 use radix_lexer::Interner;
 use radix_syntax::{
-    AssignOp, BindingPattern, BlockStmt, CapeClause, ConversioTarget, Expr, ExprKind, IfBody,
-    ProbandumDecl, Program, SiStmt, Stmt, StmtKind, TypeExpr, TypeExprKind,
+    AssignOp, BindingPattern, BlockStmt, CatchClause, ConversioTarget, DescribeDecl, Expr,
+    ExprKind, IfBody, IfStmt, Program, Stmt, StmtKind, TypeExpr, TypeExprKind,
 };
 
 use super::expr::{is_enum_iteration_source, member_segments, resolve_expr};
@@ -51,43 +51,45 @@ pub(super) fn resolve_stmt(
         // and its ordered column metadata is type-level only.
         StmtKind::Schema(_)
         | StmtKind::Enum(_)
-        | StmtKind::Tacet(_)
-        | StmtKind::Siste
+        | StmtKind::Pass(_)
+        | StmtKind::Stop
         | StmtKind::Import(_) => {}
         StmtKind::Union(decl) => resolve_union_decl(resolver, interner, decl, errors),
         StmtKind::Block(block) => resolve_block(resolver, interner, block, errors),
         StmtKind::Expr(expr) => resolve_expr_stmt(resolver, interner, expr, errors),
         StmtKind::IncDec(inc_dec) => resolve_expr(resolver, interner, &inc_dec.target, errors),
-        StmtKind::Si(si) => resolve_si_stmt(resolver, interner, si, errors),
-        StmtKind::Dum(dum) => resolve_dum_stmt(resolver, interner, dum, errors),
-        StmtKind::Itera(itera) => {
+        StmtKind::If(si) => resolve_si_stmt(resolver, interner, si, errors),
+        StmtKind::While(dum) => resolve_dum_stmt(resolver, interner, dum, errors),
+        StmtKind::For(itera) => {
             resolve_itera_clauses(resolver, interner, itera, 0, errors);
             if let Some(catch) = &itera.catch {
                 resolve_catch_binding(resolver, interner, catch, errors);
             }
         }
-        StmtKind::Elige(elige) => resolve_elige_stmt(resolver, interner, elige, errors),
-        StmtKind::Discerne(discerne) => resolve_discerne(resolver, interner, discerne, errors),
-        StmtKind::Custodi(custodi) => {
+        StmtKind::Switch(elige) => resolve_elige_stmt(resolver, interner, elige, errors),
+        StmtKind::Match(discerne) => resolve_discerne(resolver, interner, discerne, errors),
+        StmtKind::Guard(custodi) => {
             for clause in &custodi.clauses {
                 resolve_expr(resolver, interner, &clause.cond, errors);
                 resolve_if_body(resolver, interner, &clause.body, errors);
             }
         }
-        StmtKind::Fac(fac) => resolve_fac_stmt(resolver, interner, fac, errors),
-        StmtKind::Redde(redde) => resolve_redde_stmt(resolver, interner, redde, stmt.span, errors),
-        StmtKind::ReddeFilum(redde_filum) => {
+        StmtKind::Do(fac) => resolve_fac_stmt(resolver, interner, fac, errors),
+        StmtKind::Return(redde) => resolve_redde_stmt(resolver, interner, redde, stmt.span, errors),
+        StmtKind::ReturnThread(redde_filum) => {
             if let Some(value) = &redde_filum.value {
                 resolve_expr(resolver, interner, value, errors);
             }
         }
-        StmtKind::Rumpe(rumpe) => resolve_rumpe_stmt(resolver, rumpe, errors),
-        StmtKind::Perge(perge) => resolve_perge_stmt(resolver, perge, errors),
-        StmtKind::Iace(iace) => resolve_expr(resolver, interner, &iace.value, errors),
-        StmtKind::Mori(mori) => resolve_expr(resolver, interner, &mori.value, errors),
-        StmtKind::Reddet(reddet) => resolve_expr(resolver, interner, &reddet.future, errors),
-        StmtKind::Tacebit(tacebit) => resolve_expr(resolver, interner, &tacebit.future, errors),
-        StmtKind::Adfirma(adfirma) => {
+        StmtKind::Break(rumpe) => resolve_rumpe_stmt(resolver, rumpe, errors),
+        StmtKind::Continue(perge) => resolve_perge_stmt(resolver, perge, errors),
+        StmtKind::Throw(iace) => resolve_expr(resolver, interner, &iace.value, errors),
+        StmtKind::Panic(mori) => resolve_expr(resolver, interner, &mori.value, errors),
+        StmtKind::ReturnAwait(reddet) => resolve_expr(resolver, interner, &reddet.future, errors),
+        StmtKind::AwaitDiscard(tacebit) => {
+            resolve_expr(resolver, interner, &tacebit.future, errors)
+        }
+        StmtKind::Assert(adfirma) => {
             resolve_expr(resolver, interner, &adfirma.cond, errors);
             if let Some(message) = &adfirma.message {
                 resolve_expr(resolver, interner, message, errors);
@@ -101,15 +103,15 @@ pub(super) fn resolve_stmt(
             resolve_expr(resolver, interner, &reject.cond, errors);
             resolve_expr(resolver, interner, &reject.error, errors);
         }
-        StmtKind::Scribe(scribe) => {
+        StmtKind::Output(scribe) => {
             for arg in &scribe.args {
                 resolve_expr(resolver, interner, arg, errors);
             }
         }
-        StmtKind::Incipit(incipit) => resolve_incipit_stmt(resolver, interner, incipit, errors),
-        StmtKind::Probandum(test) => resolve_probandum(resolver, interner, test, errors),
-        StmtKind::Proba(case) => resolve_block(resolver, interner, &case.body, errors),
-        StmtKind::Ex(ex) => resolve_ex_stmt(resolver, interner, ex, errors),
+        StmtKind::Entry(incipit) => resolve_incipit_stmt(resolver, interner, incipit, errors),
+        StmtKind::Describe(test) => resolve_probandum(resolver, interner, test, errors),
+        StmtKind::Test(case) => resolve_block(resolver, interner, &case.body, errors),
+        StmtKind::Extract(ex) => resolve_ex_stmt(resolver, interner, ex, errors),
     }
 }
 
@@ -225,8 +227,8 @@ fn resolve_func_param(
     let binding_name = param.alias.as_ref().unwrap_or(&param.name);
     let is_named = interner.resolve(param.name.name) != "?";
     if is_named {
-        let mutable = param.mode == radix_syntax::AstParamMode::In
-            || param.ty.mode == Some(radix_syntax::TypeMode::In);
+        let mutable = param.mode == radix_syntax::AstParamMode::Mut
+            || param.ty.mode == Some(radix_syntax::TypeMode::Mut);
         define_symbol(
             resolver,
             binding_name.name,
@@ -345,8 +347,8 @@ fn resolve_interface_method(
     for param in &method.params {
         resolve_type_expr(resolver, interner, &param.ty, errors);
         if interner.resolve(param.name.name) != "?" {
-            let mutable = param.mode == radix_syntax::AstParamMode::In
-                || param.ty.mode == Some(radix_syntax::TypeMode::In);
+            let mutable = param.mode == radix_syntax::AstParamMode::Mut
+                || param.ty.mode == Some(radix_syntax::TypeMode::Mut);
             define_symbol(
                 resolver,
                 param.name.name,
@@ -430,7 +432,7 @@ fn resolve_expr_stmt(
 fn resolve_dum_stmt(
     resolver: &mut Resolver,
     interner: &Interner,
-    stmt: &radix_syntax::DumStmt,
+    stmt: &radix_syntax::WhileStmt,
     errors: &mut Vec<SemanticError>,
 ) {
     resolve_expr(resolver, interner, &stmt.cond, errors);
@@ -446,7 +448,7 @@ fn resolve_dum_stmt(
 fn resolve_elige_stmt(
     resolver: &mut Resolver,
     interner: &Interner,
-    stmt: &radix_syntax::EligeStmt,
+    stmt: &radix_syntax::SwitchStmt,
     errors: &mut Vec<SemanticError>,
 ) {
     resolve_expr(resolver, interner, &stmt.expr, errors);
@@ -473,7 +475,7 @@ fn resolve_elige_stmt(
 fn resolve_fac_stmt(
     resolver: &mut Resolver,
     interner: &Interner,
-    stmt: &radix_syntax::FacStmt,
+    stmt: &radix_syntax::DoStmt,
     errors: &mut Vec<SemanticError>,
 ) {
     resolver.enter_scope(fac_scope_kind(stmt));
@@ -493,7 +495,7 @@ fn resolve_fac_stmt(
 fn resolve_redde_stmt(
     resolver: &mut Resolver,
     interner: &Interner,
-    stmt: &radix_syntax::ReddeStmt,
+    stmt: &radix_syntax::ReturnStmt,
     stmt_span: radix_lexer::Span,
     errors: &mut Vec<SemanticError>,
 ) {
@@ -516,7 +518,7 @@ fn resolve_redde_stmt(
 /// Check `rumpe` placement inside a breakable block or loop.
 fn resolve_rumpe_stmt(
     resolver: &Resolver,
-    stmt: &radix_syntax::RumpeStmt,
+    stmt: &radix_syntax::BreakStmt,
     errors: &mut Vec<SemanticError>,
 ) {
     if !resolver.in_breakable() {
@@ -532,7 +534,7 @@ fn resolve_rumpe_stmt(
 /// Check `perge` placement inside a loop.
 fn resolve_perge_stmt(
     resolver: &Resolver,
-    stmt: &radix_syntax::PergeStmt,
+    stmt: &radix_syntax::ContinueStmt,
     errors: &mut Vec<SemanticError>,
 ) {
     if !resolver.in_loop() {
@@ -549,7 +551,7 @@ fn resolve_perge_stmt(
 fn resolve_incipit_stmt(
     resolver: &mut Resolver,
     interner: &Interner,
-    stmt: &radix_syntax::IncipitStmt,
+    stmt: &radix_syntax::EntryStmt,
     errors: &mut Vec<SemanticError>,
 ) {
     resolver.enter_scope(ScopeKind::Function);
@@ -574,7 +576,7 @@ fn resolve_incipit_stmt(
 fn resolve_ex_stmt(
     resolver: &mut Resolver,
     interner: &Interner,
-    stmt: &radix_syntax::ExStmt,
+    stmt: &radix_syntax::ExtractStmt,
     errors: &mut Vec<SemanticError>,
 ) {
     resolve_expr(resolver, interner, &stmt.source, errors);
@@ -747,7 +749,7 @@ pub(super) fn resolve_block(
 /// plain `fac` block (with or without `cape`) is breakable only, so `rumpe`
 /// stops there and `perge` passes through to the enclosing loop. The resolver's
 /// context search stops at a function boundary in either case.
-pub(super) fn fac_scope_kind(stmt: &radix_syntax::FacStmt) -> ScopeKind {
+pub(super) fn fac_scope_kind(stmt: &radix_syntax::DoStmt) -> ScopeKind {
     if stmt.while_.is_some() {
         ScopeKind::Loop
     } else {
@@ -763,7 +765,7 @@ pub(super) fn fac_scope_kind(stmt: &radix_syntax::FacStmt) -> ScopeKind {
 pub(super) fn resolve_catch_binding(
     resolver: &mut Resolver,
     interner: &Interner,
-    catch: &CapeClause,
+    catch: &CatchClause,
     errors: &mut Vec<SemanticError>,
 ) {
     resolver.enter_scope(ScopeKind::Block);
@@ -794,7 +796,7 @@ pub(super) fn resolve_if_body(
         // `ergo` bodies lower to a one-arm block (`lower_ergo_body`), so resolve
         // them in a nested block scope too: bindings must not leak into the
         // enclosing scope and local shadowing must match lowering.
-        IfBody::Ergo(stmt) => {
+        IfBody::Then(stmt) => {
             resolver.enter_scope(ScopeKind::Block);
             resolve_stmt(resolver, interner, stmt, errors);
             resolver.exit_scope();
@@ -809,7 +811,7 @@ pub(super) fn resolve_if_body(
 fn resolve_si_stmt(
     resolver: &mut Resolver,
     interner: &Interner,
-    stmt: &SiStmt,
+    stmt: &IfStmt,
     errors: &mut Vec<SemanticError>,
 ) {
     resolve_expr(resolver, interner, &stmt.cond, errors);
@@ -829,7 +831,7 @@ fn resolve_si_stmt(
 fn resolve_probandum(
     resolver: &mut Resolver,
     interner: &Interner,
-    test: &ProbandumDecl,
+    test: &DescribeDecl,
     errors: &mut Vec<SemanticError>,
 ) {
     resolver.enter_scope(ScopeKind::Module);
@@ -849,10 +851,10 @@ fn resolve_probandum(
 fn resolve_clause_sources(
     resolver: &mut Resolver,
     interner: &Interner,
-    clause: &radix_syntax::IteraClause,
+    clause: &radix_syntax::ForClause,
     errors: &mut Vec<SemanticError>,
 ) {
-    let enum_source = !matches!(clause.mode, radix_syntax::IteraMode::Ab);
+    let enum_source = !matches!(clause.mode, radix_syntax::ForMode::Range);
     for source in &clause.sources {
         if enum_source && is_enum_iteration_source(resolver, source) {
             continue;
@@ -925,7 +927,7 @@ pub(super) fn resolve_carried_reducta_clauses(
 fn resolve_itera_binding_group(
     resolver: &mut Resolver,
     interner: &Interner,
-    stmt: &radix_syntax::IteraStmt,
+    stmt: &radix_syntax::ForStmt,
     group_index: usize,
     bindings: &[BindingPattern],
     errors: &mut Vec<SemanticError>,
@@ -951,7 +953,7 @@ fn resolve_itera_binding_group(
 fn resolve_itera_clauses(
     resolver: &mut Resolver,
     interner: &Interner,
-    stmt: &radix_syntax::IteraStmt,
+    stmt: &radix_syntax::ForStmt,
     index: usize,
     errors: &mut Vec<SemanticError>,
 ) {
@@ -1005,20 +1007,20 @@ pub(super) fn resolve_conversio_tail(
 fn resolve_secus_clause(
     resolver: &mut Resolver,
     interner: &Interner,
-    clause: &radix_syntax::SecusClause,
+    clause: &radix_syntax::ElseClause,
     errors: &mut Vec<SemanticError>,
 ) {
     match clause {
-        radix_syntax::SecusClause::Sin { stmt, .. } => {
+        radix_syntax::ElseClause::ElseIf { stmt, .. } => {
             resolve_si_stmt(resolver, interner, stmt, errors);
         }
-        radix_syntax::SecusClause::Block { body, catch, .. } => {
+        radix_syntax::ElseClause::Block { body, catch, .. } => {
             resolve_block(resolver, interner, body, errors);
             if let Some(catch) = catch {
                 resolve_catch_binding(resolver, interner, catch, errors);
             }
         }
-        radix_syntax::SecusClause::Stmt { stmt, catch, .. } => {
+        radix_syntax::ElseClause::Stmt { stmt, catch, .. } => {
             resolve_stmt(resolver, interner, stmt, errors);
             if let Some(catch) = catch {
                 resolve_catch_binding(resolver, interner, catch, errors);
@@ -1316,9 +1318,9 @@ pub(super) fn define_generic_param(
     errors: &mut Vec<SemanticError>,
 ) {
     let kind = match param.kind {
-        radix_syntax::GenericParamKind::Typus => SymbolKind::TypeParam,
-        radix_syntax::GenericParamKind::Magnitudo => SymbolKind::IndexParam,
-        radix_syntax::GenericParamKind::Via => SymbolKind::PolicyParam,
+        radix_syntax::GenericParamKind::Type => SymbolKind::TypeParam,
+        radix_syntax::GenericParamKind::Size => SymbolKind::IndexParam,
+        radix_syntax::GenericParamKind::Policy => SymbolKind::PolicyParam,
     };
     define_symbol(
         resolver,
@@ -1373,10 +1375,10 @@ fn modifier_bindings(modifiers: &[radix_syntax::FuncModifier]) -> Vec<&radix_syn
     let mut out = Vec::new();
     for modifier in modifiers {
         match modifier {
-            radix_syntax::FuncModifier::Argumenta(ident)
-            | radix_syntax::FuncModifier::Errata(ident)
-            | radix_syntax::FuncModifier::Optiones(ident) => out.push(ident),
-            radix_syntax::FuncModifier::Exitus(radix_syntax::ExitusValue::Name(ident)) => {
+            radix_syntax::FuncModifier::Arguments(ident)
+            | radix_syntax::FuncModifier::Errors(ident)
+            | radix_syntax::FuncModifier::Options(ident) => out.push(ident),
+            radix_syntax::FuncModifier::Exit(radix_syntax::ExitValue::Name(ident)) => {
                 out.push(ident);
             }
             _ => {}

@@ -395,7 +395,7 @@ fn modular_word_lowering_reports_typed_issues() {
     let mut reported = Vec::new();
     let params = [generic_marker_expr(
         "foo",
-        vec![GenericArgExpr::Size(radix_syntax::FiguraExpr::Literal(1))],
+        vec![GenericArgExpr::Size(radix_syntax::ShapeExpr::Literal(1))],
         &mut interner,
     )];
     lower_modular_word(&params, &interner, &mut types, &mut |issue| {

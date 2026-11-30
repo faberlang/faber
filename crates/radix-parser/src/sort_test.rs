@@ -99,7 +99,7 @@ fn itera_binder_is_not_claimed_as_a_sort_body() {
     let StmtKind::Func(function) = &program.statements[0].kind else {
         panic!("expected function");
     };
-    let StmtKind::Itera(itera) = &function.body.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(itera) = &function.body.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera statement");
     };
     let ExprKind::Sort(sort) = &itera.clauses[0].sources[0].kind else {

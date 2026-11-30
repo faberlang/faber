@@ -275,7 +275,7 @@ fn decode_rejects_imported_method_with_dangling_signature_type() {
                                 is_free: false,
                                 is_pure: false,
                             },
-                            visibility: radix_syntax::MemberVisibility::Publica,
+                            visibility: radix_syntax::MemberVisibility::Public,
                             unavailable: Vec::new(),
                         }],
                         is_json: false,

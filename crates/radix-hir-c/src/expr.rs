@@ -1780,7 +1780,7 @@ impl Emitter<'_> {
             || function.err_ty.is_some()
             || function.type_params.len() != type_args.len()
             || function.type_params.iter().any(|param| {
-                param.kind != radix_syntax::GenericParamKind::Typus || param.default.is_some()
+                param.kind != radix_syntax::GenericParamKind::Type || param.default.is_some()
             })
             || type_args.iter().any(|arg| {
                 matches!(
@@ -1925,7 +1925,7 @@ impl Emitter<'_> {
         types: &radix_types::TypeTable,
     ) -> bool {
         if function.type_params.len() != 1
-            || function.type_params[0].kind != radix_syntax::GenericParamKind::Typus
+            || function.type_params[0].kind != radix_syntax::GenericParamKind::Type
             || function.params.len() != 1
             || function.err_ty.is_some()
             || function.cli_args.is_some()

@@ -39,7 +39,7 @@ fn is_field_walk_template(func: &HirFunction, types: &TypeTable) -> bool {
     let typus_params: FxHashSet<Symbol> = func
         .type_params
         .iter()
-        .filter(|param| matches!(param.kind, GenericParamKind::Typus))
+        .filter(|param| matches!(param.kind, GenericParamKind::Type))
         .map(|param| param.name)
         .collect();
     if typus_params.is_empty() {

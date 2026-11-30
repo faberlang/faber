@@ -250,7 +250,7 @@ fn twin_callable_snapshot_preserves_size_params_and_shape_witnesses() {
         callable
             .type_params
             .iter()
-            .all(|param| param.kind == GenericParamKind::Magnitudo)
+            .all(|param| param.kind == GenericParamKind::Size)
     );
     assert_eq!(
         callable.params[0].ty,
@@ -794,7 +794,7 @@ fn callable_import_resolves_nominal_type_param_constraint() {
         type_params: vec![InterfaceCallableParam {
             domain: None,
             name: "T".to_owned(),
-            kind: GenericParamKind::Typus,
+            kind: GenericParamKind::Type,
             constraint: InterfaceTypeParamConstraint::OneOf(vec![InterfaceTypeSnapshot::Nominal(
                 InterfaceNominalType {
                     kind: InterfaceNominalKind::Struct,
@@ -913,7 +913,7 @@ fn file_interface_extracts_and_reimports_class_with_channel_field() {
                 required: true,
                 default: None,
                 modifier: None,
-                visibility: radix_syntax::MemberVisibility::Privata,
+                visibility: radix_syntax::MemberVisibility::Private,
             }],
             methods: Vec::new(),
             annotation_contract: None,
@@ -953,7 +953,7 @@ fn file_interface_extracts_and_reimports_class_with_channel_field() {
     assert_eq!(fields[0].name, consumer_interner.intern("channel"));
     assert_eq!(
         fields[0].visibility,
-        radix_syntax::MemberVisibility::Privata
+        radix_syntax::MemberVisibility::Private
     );
     assert!(matches!(
         consumer_types.get(fields[0].ty),

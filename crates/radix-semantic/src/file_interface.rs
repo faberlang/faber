@@ -2132,9 +2132,9 @@ fn import_interface_callable_inner(
                 Ok(GenericParamDescriptor {
                     name: interner.intern(&param.name),
                     sort: match param.kind {
-                        GenericParamKind::Typus => GenericParamSort::Typus,
-                        GenericParamKind::Magnitudo => GenericParamSort::Magnitudo,
-                        GenericParamKind::Via => GenericParamSort::Via,
+                        GenericParamKind::Type => GenericParamSort::Typus,
+                        GenericParamKind::Size => GenericParamSort::Magnitudo,
+                        GenericParamKind::Policy => GenericParamSort::Via,
                     },
                     constraint: import_type_param_constraint(
                         &param.constraint,
@@ -2265,9 +2265,9 @@ fn snapshot_interface_callable_inner(
                 Ok(InterfaceCallableParam {
                     name: interner.resolve(param.name).to_owned(),
                     kind: match param.sort {
-                        GenericParamSort::Typus => GenericParamKind::Typus,
-                        GenericParamSort::Magnitudo => GenericParamKind::Magnitudo,
-                        GenericParamSort::Via => GenericParamKind::Via,
+                        GenericParamSort::Typus => GenericParamKind::Type,
+                        GenericParamSort::Magnitudo => GenericParamKind::Size,
+                        GenericParamSort::Via => GenericParamKind::Policy,
                     },
                     constraint: snapshot_type_param_constraint(
                         &param.constraint,

@@ -52,7 +52,7 @@ fn monomorphization_runaway_package() {
         };
         let template = make_function(1, Some(source), child);
         let mut program = MirProgram { functions: vec![make_function(0, None, initial)] };
-        let params = vec![MirGenericParam { name, kind: GenericParamKind::Typus, runtime_witness: None }];
+        let params = vec![MirGenericParam { name, kind: GenericParamKind::Type, runtime_witness: None }];
         let mut state = PackageInstantiate {
             types: &mut types,
             type_index: ExistingTypeIndex::default(),

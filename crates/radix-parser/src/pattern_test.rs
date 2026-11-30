@@ -6,7 +6,7 @@
 
 use crate::test_support::parse_ok_la;
 use radix_syntax::{
-    FiguraExpr, GenericArgExpr, IfBody, Pattern, PatternBind, StmtKind, TypeExprKind,
+    GenericArgExpr, IfBody, Pattern, PatternBind, ShapeExpr, StmtKind, TypeExprKind,
 };
 
 #[test]
@@ -20,7 +20,7 @@ discerne event {
     );
 
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Discerne(stmt) = &program.statements[0].kind else {
+    let StmtKind::Match(stmt) = &program.statements[0].kind else {
         panic!("expected discerne statement");
     };
 
@@ -46,7 +46,7 @@ discerne event {
     );
 
     assert!(matches!(stmt.arms[0].patterns[1], Pattern::Wildcard(_)));
-    assert!(matches!(stmt.arms[0].body, IfBody::Ergo(_)));
+    assert!(matches!(stmt.arms[0].body, IfBody::Then(_)));
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn parses_type_pattern_atoms_and_null_member() {
         panic!("expected function");
     };
     let body = func.body.as_ref().expect("body");
-    let StmtKind::Discerne(stmt) = &body.statements[0].kind else {
+    let StmtKind::Match(stmt) = &body.statements[0].kind else {
         panic!("expected discerne statement");
     };
     assert!(matches!(stmt.arms[0].patterns[0], Pattern::Type(_, _)));
@@ -78,7 +78,7 @@ fn bare_width_markers_are_type_patterns() {
         panic!("expected function");
     };
     let body = func.body.as_ref().expect("body");
-    let StmtKind::Discerne(stmt) = &body.statements[0].kind else {
+    let StmtKind::Match(stmt) = &body.statements[0].kind else {
         panic!("expected discerne statement");
     };
     assert!(matches!(
@@ -101,13 +101,13 @@ incipit {
 ",
     );
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Incipit(stmt) = &program.statements[0].kind else {
+    let StmtKind::Entry(stmt) = &program.statements[0].kind else {
         panic!("expected incipit");
     };
     let IfBody::Block(block) = &stmt.body else {
         panic!("expected incipit block");
     };
-    let radix_syntax::StmtKind::Discerne(discerne) = &block.statements[0].kind else {
+    let radix_syntax::StmtKind::Match(discerne) = &block.statements[0].kind else {
         panic!("expected discerne statement");
     };
 
@@ -120,19 +120,19 @@ incipit {
     assert_eq!(args.len(), 2);
     assert!(matches!(
         args[1],
-        GenericArgExpr::Size(FiguraExpr::Lift(ref lift))
+        GenericArgExpr::Size(ShapeExpr::Lift(ref lift))
             if matches!(**lift, radix_syntax::LiftExtent::Infer)
     ));
 
     let Pattern::Type(ty, None) = &discerne.arms[1].patterns[0] else {
         panic!("expected tensor type pattern");
     };
-    let TypeExprKind::Tensor(_, FiguraExpr::Tuple(dims)) = &ty.kind else {
+    let TypeExprKind::Tensor(_, ShapeExpr::Tuple(dims)) = &ty.kind else {
         panic!("expected tensor figura pattern");
     };
     assert_eq!(dims.len(), 2);
-    assert!(matches!(dims[0], FiguraExpr::Literal(2)));
-    assert!(matches!(dims[1], FiguraExpr::Literal(4)));
+    assert!(matches!(dims[0], ShapeExpr::Literal(2)));
+    assert!(matches!(dims[1], ShapeExpr::Literal(4)));
 }
 
 #[test]
@@ -143,13 +143,13 @@ fn derived_width_pattern_bounds_parse_for_semantic_rejection() {
     // `derived_width_list_pattern_is_rejected`).
     let result = parse_ok_la("incipit { discerne value { casu lista<numerus, N+1> ergo tacet } }");
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Incipit(stmt) = &program.statements[0].kind else {
+    let StmtKind::Entry(stmt) = &program.statements[0].kind else {
         panic!("expected incipit");
     };
     let IfBody::Block(block) = &stmt.body else {
         panic!("expected incipit block");
     };
-    let radix_syntax::StmtKind::Discerne(discerne) = &block.statements[0].kind else {
+    let radix_syntax::StmtKind::Match(discerne) = &block.statements[0].kind else {
         panic!("expected discerne statement");
     };
     let Pattern::Type(ty, None) = &discerne.arms[0].patterns[0] else {
@@ -160,7 +160,7 @@ fn derived_width_pattern_bounds_parse_for_semantic_rejection() {
     };
     assert!(matches!(
         args[1],
-        GenericArgExpr::Size(FiguraExpr::Add(_, 1))
+        GenericArgExpr::Size(ShapeExpr::Add(_, 1))
     ));
 }
 
@@ -176,7 +176,7 @@ discerne sig {
     );
 
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Discerne(stmt) = &program.statements[0].kind else {
+    let StmtKind::Match(stmt) = &program.statements[0].kind else {
         panic!("expected discerne statement");
     };
     assert_eq!(stmt.arms.len(), 2);
@@ -195,7 +195,7 @@ discerne sig {
 /// Arm-head patterns of the first `discerne` statement in `source`.
 fn discerne_patterns(result: &crate::ParseResult) -> &[Pattern] {
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Discerne(stmt) = &program.statements[0].kind else {
+    let StmtKind::Match(stmt) = &program.statements[0].kind else {
         panic!("expected discerne statement");
     };
     &stmt.arms[0].patterns

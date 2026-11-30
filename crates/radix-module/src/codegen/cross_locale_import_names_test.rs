@@ -47,7 +47,7 @@ fn socket_interface() -> FileInterface {
                 required: true,
                 default: None,
                 modifier: None,
-                visibility: crate::syntax::MemberVisibility::Publica,
+                visibility: crate::syntax::MemberVisibility::Public,
             }],
             methods: Vec::new(),
             annotation_contract: None,

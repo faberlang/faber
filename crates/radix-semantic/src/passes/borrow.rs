@@ -459,7 +459,7 @@ impl<'a> BorrowChecker<'a> {
                             name: field.name,
                             ty: field.ty,
                             tensor: matches!(self.types.get(field.ty), Type::Tensor(_, _)),
-                            mutable: field.modifier == Some(radix_syntax::FieldModifier::Varia)
+                            mutable: field.modifier == Some(radix_syntax::FieldModifier::Mut)
                                 || self.types.is_mut_view(field.ty),
                         })
                         .collect(),

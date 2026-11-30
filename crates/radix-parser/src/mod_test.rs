@@ -14,9 +14,8 @@ use crate::{ParseError, ParseErrorKind, ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{
     AnnotationKind, AstMutability, AstParamMode, AwaitBindingForm, BindingPattern, CallablePosture,
-    ClassMemberKind, ClausuraBody, ExprKind, IfBody, ImportKind, IteraMode, JsonValue, Literal,
-    Pattern, PatternBind, PraeparaKind, ProbaModifier, ScribeKind, SecusClause, StmtKind,
-    TypeExprKind,
+    ClassMemberKind, ClausuraBody, ElseClause, ExprKind, ForMode, IfBody, ImportKind, JsonValue,
+    Literal, OutputKind, Pattern, PatternBind, StmtKind, TestHookKind, TestModifier, TypeExprKind,
 };
 
 fn generic_arg_type(arg: &radix_syntax::GenericArgExpr) -> &radix_syntax::TypeExpr {
@@ -71,7 +70,7 @@ fn name_holes_parse_in_each_positional_binding_slot_without_binding_a_name() {
     };
     assert!(matches!(elements[0], BindingPattern::NameHole(_)));
     assert!(matches!(elements[2], BindingPattern::NameHole(_)));
-    let StmtKind::Itera(iter) = &statements[4].kind else {
+    let StmtKind::For(iter) = &statements[4].kind else {
         panic!("expected loop");
     };
     assert!(matches!(iter.bindings[0][0], BindingPattern::NameHole(_)));
@@ -836,7 +835,7 @@ fn parses_itera_loop_apud_clause_and_preserves_coordinate_order() {
     ] {
         let result = parse_ok_la(source);
         let program = result.program.as_ref().expect("program");
-        let StmtKind::Itera(iter_stmt) = &program.statements[0].kind else {
+        let StmtKind::For(iter_stmt) = &program.statements[0].kind else {
             panic!("expected itera statement");
         };
         let coordinates = iter_stmt
@@ -1037,7 +1036,7 @@ rumpe
         1,
         "recovery should preserve the following statement"
     );
-    assert!(matches!(program.statements[0].kind, StmtKind::Rumpe(_)));
+    assert!(matches!(program.statements[0].kind, StmtKind::Break(_)));
 }
 
 #[test]
@@ -1058,7 +1057,7 @@ incipit {
         .expect("parser should still produce a program");
     assert_eq!(program.statements.len(), 1);
 
-    let StmtKind::Incipit(entry) = &program.statements[0].kind else {
+    let StmtKind::Entry(entry) = &program.statements[0].kind else {
         panic!("expected incipit statement");
     };
 
@@ -1071,7 +1070,7 @@ incipit {
         1,
         "recovery should preserve valid statements inside the block"
     );
-    assert!(matches!(block.statements[0].kind, StmtKind::Rumpe(_)));
+    assert!(matches!(block.statements[0].kind, StmtKind::Break(_)));
 }
 
 #[test]
@@ -1381,7 +1380,7 @@ fn parses_functio_with_all_modifiers() {
     assert!(func.body.is_some());
     assert!(func.params[0].sponte);
     assert!(matches!(func.params[0].mode, AstParamMode::Owned));
-    assert_eq!(func.params[0].ty.mode, Some(radix_syntax::TypeMode::De));
+    assert_eq!(func.params[0].ty.mode, Some(radix_syntax::TypeMode::Ref));
     assert_eq!(
         symbol_name(&result, func.params[0].alias.as_ref().expect("alias").name),
         "alias"
@@ -1483,7 +1482,7 @@ functio f() → vacuum { }
         panic!("expected import statement");
     };
     assert_eq!(symbol_name(&result, import.path), "norma:json/solve");
-    assert_eq!(import.visibility, radix_syntax::Visibility::Privata);
+    assert_eq!(import.visibility, radix_syntax::Visibility::Private);
     let ImportKind::Named {
         name,
         alias,
@@ -1516,7 +1515,7 @@ nota "importa-minimal"
     };
     assert_eq!(symbol_name(&result, name.name), "chorda");
     assert!(*inferred);
-    assert!(matches!(program.statements[1].kind, StmtKind::Scribe(_)));
+    assert!(matches!(program.statements[1].kind, StmtKind::Output(_)));
 }
 
 #[test]
@@ -1528,7 +1527,7 @@ fn parses_braced_import_defaults() {
     };
 
     assert_eq!(symbol_name(&result, import.path), "norma:chorda");
-    assert_eq!(import.visibility, radix_syntax::Visibility::Privata);
+    assert_eq!(import.visibility, radix_syntax::Visibility::Private);
     let ImportKind::Named {
         name,
         alias,
@@ -1552,7 +1551,7 @@ fn parses_braced_import_alias_and_visibility() {
         panic!("expected import statement");
     };
 
-    assert_eq!(import.visibility, radix_syntax::Visibility::Publica);
+    assert_eq!(import.visibility, radix_syntax::Visibility::Public);
     let ImportKind::Named {
         name,
         alias,
@@ -1867,30 +1866,30 @@ probandum "suite" tag "parser" {
 "#,
     );
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Probandum(test) = &program.statements[0].kind else {
+    let StmtKind::Describe(test) = &program.statements[0].kind else {
         panic!("expected probandum declaration");
     };
     assert_eq!(test.modifiers.len(), 1);
-    assert!(matches!(test.modifiers[0], ProbaModifier::Tag(_)));
+    assert!(matches!(test.modifiers[0], TestModifier::Tag(_)));
     assert_eq!(test.body.setup.len(), 2);
-    assert!(matches!(test.body.setup[0].kind, PraeparaKind::Praepara));
+    assert!(matches!(test.body.setup[0].kind, TestHookKind::Setup));
     assert!(test.body.setup[0].all);
-    assert!(matches!(test.body.setup[1].kind, PraeparaKind::Postpara));
+    assert!(matches!(test.body.setup[1].kind, TestHookKind::Teardown));
     assert_eq!(test.body.tests.len(), 1);
     assert_eq!(test.body.nested.len(), 1);
 
     let case = &test.body.tests[0];
     assert_eq!(case.modifiers.len(), 10);
-    assert!(matches!(case.modifiers[0], ProbaModifier::Erratur));
-    assert!(matches!(case.modifiers[1], ProbaModifier::Omitte(_)));
-    assert!(matches!(case.modifiers[2], ProbaModifier::Futurum(_)));
-    assert!(matches!(case.modifiers[3], ProbaModifier::Solum));
-    assert!(matches!(case.modifiers[4], ProbaModifier::Tag(_)));
-    assert!(matches!(case.modifiers[5], ProbaModifier::Temporis(5)));
-    assert!(matches!(case.modifiers[6], ProbaModifier::Metior));
-    assert!(matches!(case.modifiers[7], ProbaModifier::Repete(2)));
-    assert!(matches!(case.modifiers[8], ProbaModifier::Fragilis(1)));
-    assert!(matches!(case.modifiers[9], ProbaModifier::SolumIn(_)));
+    assert!(matches!(case.modifiers[0], TestModifier::ExpectedFailure));
+    assert!(matches!(case.modifiers[1], TestModifier::Skip(_)));
+    assert!(matches!(case.modifiers[2], TestModifier::Future(_)));
+    assert!(matches!(case.modifiers[3], TestModifier::Only));
+    assert!(matches!(case.modifiers[4], TestModifier::Tag(_)));
+    assert!(matches!(case.modifiers[5], TestModifier::Timeout(5)));
+    assert!(matches!(case.modifiers[6], TestModifier::Measure));
+    assert!(matches!(case.modifiers[7], TestModifier::Repeat(2)));
+    assert!(matches!(case.modifiers[8], TestModifier::Flaky(1)));
+    assert!(matches!(case.modifiers[9], TestModifier::OnlyIn(_)));
 }
 
 #[test]
@@ -1905,13 +1904,16 @@ probandum "suite" {
 "#,
     );
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Probandum(test) = &program.statements[0].kind else {
+    let StmtKind::Describe(test) = &program.statements[0].kind else {
         panic!("expected probandum declaration");
     };
     assert_eq!(test.body.setup.len(), 2);
-    assert!(matches!(test.body.setup[0].kind, PraeparaKind::Praeparabit));
+    assert!(matches!(test.body.setup[0].kind, TestHookKind::SetupAsync));
     assert!(test.body.setup[0].all);
-    assert!(matches!(test.body.setup[1].kind, PraeparaKind::Postparabit));
+    assert!(matches!(
+        test.body.setup[1].kind,
+        TestHookKind::TeardownAsync
+    ));
 }
 
 #[test]
@@ -2015,7 +2017,7 @@ functio facere(vector<f32, magnitudo 3> lanes) → Gen<3> {
     let Some(body) = &func.body else {
         panic!("expected function body");
     };
-    let StmtKind::Redde(ret) = &body.statements[0].kind else {
+    let StmtKind::Return(ret) = &body.statements[0].kind else {
         panic!(
             "expected return statement, got {:?}",
             body.statements[0].kind
@@ -2057,7 +2059,7 @@ functio facere() → lista<numerus> {
     let Some(body) = &func.body else {
         panic!("expected function body");
     };
-    let StmtKind::Redde(ret) = &body.statements[0].kind else {
+    let StmtKind::Return(ret) = &body.statements[0].kind else {
         panic!(
             "expected return statement, got {:?}",
             body.statements[0].kind
@@ -2133,7 +2135,7 @@ functio facere() → lista<lista<numerus>> {
         verte.expr.kind
     );
 
-    let StmtKind::Redde(ret) = &body.statements[2].kind else {
+    let StmtKind::Return(ret) = &body.statements[2].kind else {
         panic!(
             "expected return statement, got {:?}",
             body.statements[2].kind
@@ -2173,7 +2175,7 @@ functio facere(vector<f32, magnitudo 3> lanes) → Gen<3> {
     let Some(body) = &func.body else {
         panic!("expected function body");
     };
-    let StmtKind::Redde(ret) = &body.statements[0].kind else {
+    let StmtKind::Return(ret) = &body.statements[0].kind else {
         panic!("expected return statement");
     };
     let ret_value = ret.value.as_deref().expect("return value");
@@ -2211,7 +2213,7 @@ functio facere(numerus a, numerus b) → boolean {
     let Some(body) = &func.body else {
         panic!("expected function body");
     };
-    let StmtKind::Redde(ret) = &body.statements[0].kind else {
+    let StmtKind::Return(ret) = &body.statements[0].kind else {
         panic!("expected return statement");
     };
     let ret_value = ret.value.as_deref().expect("return value");
@@ -2243,7 +2245,7 @@ functio facere(numerus flag) → boolean {
     let Some(body) = &func.body else {
         panic!("expected function body");
     };
-    let StmtKind::Redde(ret) = &body.statements[0].kind else {
+    let StmtKind::Return(ret) = &body.statements[0].kind else {
         panic!("expected return statement");
     };
     let ret_value = ret.value.as_deref().expect("return value");
@@ -2332,19 +2334,19 @@ fn parses_si_control_flow() {
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 1);
 
-    let StmtKind::Si(if_stmt) = &program.statements[0].kind else {
+    let StmtKind::If(if_stmt) = &program.statements[0].kind else {
         panic!("expected if statement");
     };
-    assert!(matches!(if_stmt.then, IfBody::Ergo(_)));
+    assert!(matches!(if_stmt.then, IfBody::Then(_)));
     assert!(if_stmt.catch.is_some());
-    let SecusClause::Sin { stmt: sin_stmt, .. } = if_stmt.else_.as_ref().expect("else clause")
+    let ElseClause::ElseIf { stmt: sin_stmt, .. } = if_stmt.else_.as_ref().expect("else clause")
     else {
         panic!("expected sin clause");
     };
-    assert!(matches!(sin_stmt.then, IfBody::Ergo(_)));
+    assert!(matches!(sin_stmt.then, IfBody::Then(_)));
     assert!(matches!(
         sin_stmt.else_.as_ref().expect("secus clause"),
-        SecusClause::Stmt { .. }
+        ElseClause::Stmt { .. }
     ));
 }
 
@@ -2357,7 +2359,7 @@ fn parses_dum_while_loop() {
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 1);
 
-    let StmtKind::Dum(while_stmt) = &program.statements[0].kind else {
+    let StmtKind::While(while_stmt) = &program.statements[0].kind else {
         panic!("expected while statement");
     };
     assert!(matches!(while_stmt.body, IfBody::Block(_)));
@@ -2373,12 +2375,12 @@ fn parses_itera_loop() {
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 1);
 
-    let StmtKind::Itera(iter_stmt) = &program.statements[0].kind else {
+    let StmtKind::For(iter_stmt) = &program.statements[0].kind else {
         panic!("expected itera statement");
     };
-    assert!(matches!(iter_stmt.clauses[0].mode, IteraMode::Ab));
+    assert!(matches!(iter_stmt.clauses[0].mode, ForMode::Range));
     assert!(matches!(iter_stmt.mutability, AstMutability::Immutable));
-    assert!(matches!(iter_stmt.body, IfBody::Ergo(_)));
+    assert!(matches!(iter_stmt.body, IfBody::Then(_)));
 }
 
 #[test]
@@ -2388,10 +2390,10 @@ fn parses_itera_array_pattern_binder() {
         .program
         .as_ref()
         .expect("parser should produce a program");
-    let StmtKind::Itera(iter_stmt) = &program.statements[0].kind else {
+    let StmtKind::For(iter_stmt) = &program.statements[0].kind else {
         panic!("expected itera statement");
     };
-    assert!(matches!(iter_stmt.clauses[0].mode, IteraMode::Ex));
+    assert!(matches!(iter_stmt.clauses[0].mode, ForMode::From));
     let BindingPattern::Array {
         elements, is_rest, ..
     } = &iter_stmt.bindings[0][0]
@@ -2414,7 +2416,7 @@ fn parses_itera_object_pattern_binder() {
         .program
         .as_ref()
         .expect("parser should produce a program");
-    let StmtKind::Itera(iter_stmt) = &program.statements[0].kind else {
+    let StmtKind::For(iter_stmt) = &program.statements[0].kind else {
         panic!("expected itera statement");
     };
     let BindingPattern::Object {
@@ -2430,16 +2432,16 @@ fn parses_itera_object_pattern_binder() {
 #[test]
 fn parses_itera_pattern_binder_all_modes() {
     for (source, mode) in [
-        ("itera ex xs sit [a] { nota a }", IteraMode::Ex),
-        ("itera de xs sit [a] { nota a }", IteraMode::De),
-        ("itera ab items sit [a] { nota a }", IteraMode::Ab),
+        ("itera ex xs sit [a] { nota a }", ForMode::From),
+        ("itera de xs sit [a] { nota a }", ForMode::Ref),
+        ("itera ab items sit [a] { nota a }", ForMode::Range),
     ] {
         let result = parse_ok_la(source);
         let program = result
             .program
             .as_ref()
             .expect("parser should produce a program");
-        let StmtKind::Itera(iter_stmt) = &program.statements[0].kind else {
+        let StmtKind::For(iter_stmt) = &program.statements[0].kind else {
             panic!("expected itera statement for {source}");
         };
         // IteraMode has no PartialEq; discriminant equality is exact for this
@@ -2463,7 +2465,7 @@ fn parses_itera_pattern_binder_element_forms() {
         .program
         .as_ref()
         .expect("parser should produce a program");
-    let StmtKind::Itera(iter_stmt) = &program.statements[0].kind else {
+    let StmtKind::For(iter_stmt) = &program.statements[0].kind else {
         panic!("expected itera statement");
     };
     assert!(matches!(iter_stmt.mutability, AstMutability::Mutable));
@@ -2486,7 +2488,7 @@ fn parses_itera_object_pattern_alias() {
         .program
         .as_ref()
         .expect("parser should produce a program");
-    let StmtKind::Itera(iter_stmt) = &program.statements[0].kind else {
+    let StmtKind::For(iter_stmt) = &program.statements[0].kind else {
         panic!("expected itera statement");
     };
     let BindingPattern::Object { fields, .. } = &iter_stmt.bindings[0][0] else {
@@ -2506,7 +2508,7 @@ fn parses_elige_switch() {
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 1);
 
-    let StmtKind::Elige(switch_stmt) = &program.statements[0].kind else {
+    let StmtKind::Switch(switch_stmt) = &program.statements[0].kind else {
         panic!("expected elige statement");
     };
     assert_eq!(switch_stmt.cases.len(), 1);
@@ -2525,7 +2527,7 @@ fn parses_discerne_match() {
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 1);
 
-    let StmtKind::Discerne(match_stmt) = &program.statements[0].kind else {
+    let StmtKind::Match(match_stmt) = &program.statements[0].kind else {
         panic!("expected discerne statement");
     };
     assert!(match_stmt.exhaustive);
@@ -2549,7 +2551,7 @@ fn parses_custodi_guard() {
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 1);
 
-    let StmtKind::Custodi(guard_stmt) = &program.statements[0].kind else {
+    let StmtKind::Guard(guard_stmt) = &program.statements[0].kind else {
         panic!("expected custodi statement");
     };
     assert_eq!(guard_stmt.clauses.len(), 2);
@@ -2564,7 +2566,7 @@ fn parses_fac_do_while() {
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 1);
 
-    let StmtKind::Fac(fac_stmt) = &program.statements[0].kind else {
+    let StmtKind::Do(fac_stmt) = &program.statements[0].kind else {
         panic!("expected fac statement");
     };
     assert!(fac_stmt.catch.is_some());
@@ -2890,7 +2892,7 @@ fn parser_scribe_incipit_expectation_issues_carry_surface_args() {
 fn parses_itera_apud_clause_on_en_at_surface() {
     let result = parse_ok_en("for from m at [i, j] let cell { }");
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Itera(iter_stmt) = &program.statements[0].kind else {
+    let StmtKind::For(iter_stmt) = &program.statements[0].kind else {
         panic!("expected itera statement");
     };
     let coordinates = iter_stmt
@@ -2908,19 +2910,19 @@ fn parses_en_for_range_series_at_surface() {
     // through the same clause/source/binder grouping (`range` = `ab`).
     let result = parse_ok_en("for range 0‥m, range 0‥n, range 0‥k let i, j, p { }");
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Itera(iter_stmt) = &program.statements[0].kind else {
+    let StmtKind::For(iter_stmt) = &program.statements[0].kind else {
         panic!("expected itera statement");
     };
     assert_eq!(
         std::mem::discriminant(&iter_stmt.clauses[0].mode),
-        std::mem::discriminant(&IteraMode::Ab)
+        std::mem::discriminant(&ForMode::Range)
     );
     assert_eq!(iter_stmt.clauses.len(), 3);
     assert!(
         iter_stmt
             .clauses
             .iter()
-            .all(|clause| { matches!(clause.mode, IteraMode::Ab) && clause.sources.len() == 1 })
+            .all(|clause| { matches!(clause.mode, ForMode::Range) && clause.sources.len() == 1 })
     );
     assert_eq!(iter_stmt.bindings.len(), 3);
 }
@@ -2933,7 +2935,7 @@ fn parses_adfirma_assert() {
         .as_ref()
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 1);
-    assert!(matches!(program.statements[0].kind, StmtKind::Adfirma(_)));
+    assert!(matches!(program.statements[0].kind, StmtKind::Assert(_)));
 
     let en = parse_ok_en("assert true panic \"msg\"");
     let en_program = en
@@ -2941,10 +2943,7 @@ fn parses_adfirma_assert() {
         .as_ref()
         .expect("parser should produce a program");
     assert_eq!(en_program.statements.len(), 1);
-    assert!(matches!(
-        en_program.statements[0].kind,
-        StmtKind::Adfirma(_)
-    ));
+    assert!(matches!(en_program.statements[0].kind, StmtKind::Assert(_)));
 }
 
 #[test]
@@ -2960,7 +2959,7 @@ fn parses_adfirma_without_message() {
     let result = parse_ok_la("adfirma verum");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
-    assert!(matches!(program.statements[0].kind, StmtKind::Adfirma(_)));
+    assert!(matches!(program.statements[0].kind, StmtKind::Assert(_)));
 }
 
 #[test]
@@ -3119,7 +3118,7 @@ fn parses_nota_diagnostic() {
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 1);
     match &program.statements[0].kind {
-        StmtKind::Scribe(stmt) => assert!(matches!(stmt.kind, ScribeKind::Nota)),
+        StmtKind::Output(stmt) => assert!(matches!(stmt.kind, OutputKind::Print)),
         _ => panic!("expected nota statement"),
     }
 }
@@ -3133,7 +3132,7 @@ fn parses_vide_diagnostic() {
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 1);
     match &program.statements[0].kind {
-        StmtKind::Scribe(stmt) => assert!(matches!(stmt.kind, ScribeKind::Vide)),
+        StmtKind::Output(stmt) => assert!(matches!(stmt.kind, OutputKind::Debug)),
         _ => panic!("expected vide statement"),
     }
 }
@@ -3147,7 +3146,7 @@ fn parses_mone_diagnostic() {
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 1);
     match &program.statements[0].kind {
-        StmtKind::Scribe(stmt) => assert!(matches!(stmt.kind, ScribeKind::Mone)),
+        StmtKind::Output(stmt) => assert!(matches!(stmt.kind, OutputKind::Warn)),
         _ => panic!("expected mone statement"),
     }
 }
@@ -3161,7 +3160,7 @@ fn parses_scribe_diagnostic() {
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 1);
     match &program.statements[0].kind {
-        StmtKind::Scribe(stmt) => assert!(matches!(stmt.kind, ScribeKind::Scribe)),
+        StmtKind::Output(stmt) => assert!(matches!(stmt.kind, OutputKind::Write)),
         _ => panic!("expected scribe compatibility statement"),
     }
 }
@@ -3173,7 +3172,7 @@ fn statement_initial_bare_nota_stays_scribe() {
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
     match &program.statements[0].kind {
-        StmtKind::Scribe(stmt) => assert!(matches!(stmt.kind, ScribeKind::Nota)),
+        StmtKind::Output(stmt) => assert!(matches!(stmt.kind, OutputKind::Print)),
         other => panic!("expected scribe statement, got {other:?}"),
     }
 }
@@ -3206,7 +3205,7 @@ fn statement_initial_si_with_paren_condition_stays_if() {
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
     assert!(
-        matches!(program.statements[0].kind, StmtKind::Si(_)),
+        matches!(program.statements[0].kind, StmtKind::If(_)),
         "structural `si (x) {{ }}` must stay an if-statement, got {:?}",
         program.statements[0].kind
     );
@@ -3220,7 +3219,7 @@ fn parses_redde_return() {
         .as_ref()
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 1);
-    assert!(matches!(program.statements[0].kind, StmtKind::Redde(_)));
+    assert!(matches!(program.statements[0].kind, StmtKind::Return(_)));
 }
 
 #[test]
@@ -3228,7 +3227,7 @@ fn parses_bare_redde_return() {
     let result = parse_ok_la("redde");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
-    assert!(matches!(program.statements[0].kind, StmtKind::Redde(_)));
+    assert!(matches!(program.statements[0].kind, StmtKind::Return(_)));
 }
 
 #[test]
@@ -3236,7 +3235,7 @@ fn bare_redde_ends_at_newline() {
     let result = parse_ok_la("redde\nf(1)");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 2);
-    let StmtKind::Redde(redde) = &program.statements[0].kind else {
+    let StmtKind::Return(redde) = &program.statements[0].kind else {
         panic!("expected redde, got {:?}", program.statements[0].kind);
     };
     assert!(
@@ -3253,7 +3252,7 @@ fn parses_rumpe_break() {
         .as_ref()
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 1);
-    assert!(matches!(program.statements[0].kind, StmtKind::Rumpe(_)));
+    assert!(matches!(program.statements[0].kind, StmtKind::Break(_)));
 }
 
 #[test]
@@ -3264,7 +3263,7 @@ fn parses_perge_continue() {
         .as_ref()
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 1);
-    assert!(matches!(program.statements[0].kind, StmtKind::Perge(_)));
+    assert!(matches!(program.statements[0].kind, StmtKind::Continue(_)));
 }
 
 #[test]
@@ -3275,7 +3274,7 @@ fn parses_iace_throw() {
         .as_ref()
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 1);
-    assert!(matches!(program.statements[0].kind, StmtKind::Iace(_)));
+    assert!(matches!(program.statements[0].kind, StmtKind::Throw(_)));
 }
 
 #[test]
@@ -3286,7 +3285,7 @@ fn parses_mori_panic() {
         .as_ref()
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 1);
-    assert!(matches!(program.statements[0].kind, StmtKind::Mori(_)));
+    assert!(matches!(program.statements[0].kind, StmtKind::Panic(_)));
 }
 
 #[test]
@@ -3297,7 +3296,7 @@ fn parses_tacet_noop() {
         .as_ref()
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 1);
-    assert!(matches!(program.statements[0].kind, StmtKind::Tacet(_)));
+    assert!(matches!(program.statements[0].kind, StmtKind::Pass(_)));
 }
 
 #[test]
@@ -3362,14 +3361,14 @@ itera ab items sit item ergo redde item
     );
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 3);
-    let StmtKind::Si(stmt) = &program.statements[0].kind else {
+    let StmtKind::If(stmt) = &program.statements[0].kind else {
         panic!("expected si statement");
     };
-    assert!(matches!(stmt.then, IfBody::Ergo(_)));
-    let StmtKind::Dum(stmt) = &program.statements[1].kind else {
+    assert!(matches!(stmt.then, IfBody::Then(_)));
+    let StmtKind::While(stmt) = &program.statements[1].kind else {
         panic!("expected dum statement");
     };
-    assert!(matches!(stmt.body, IfBody::Ergo(_)));
+    assert!(matches!(stmt.body, IfBody::Then(_)));
 }
 
 #[test]
@@ -3427,7 +3426,7 @@ functio f(textus segmentum) → vacuum {
         panic!("expected function");
     };
     let body = func.body.as_ref().expect("function body");
-    assert!(matches!(body.statements[0].kind, StmtKind::Si(_)));
+    assert!(matches!(body.statements[0].kind, StmtKind::If(_)));
 }
 
 #[test]
@@ -3591,28 +3590,28 @@ fac { tacet } cape err {}
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 3);
 
-    let StmtKind::Si(si_stmt) = &program.statements[0].kind else {
+    let StmtKind::If(si_stmt) = &program.statements[0].kind else {
         panic!("expected si");
     };
     assert!(si_stmt.catch.is_some());
-    let SecusClause::Sin {
+    let ElseClause::ElseIf {
         stmt: else_if_stmt, ..
     } = si_stmt.else_.as_ref().expect("sin")
     else {
         panic!("expected sin");
     };
     assert!(else_if_stmt.catch.is_some());
-    let SecusClause::Block { catch, .. } = else_if_stmt.else_.as_ref().expect("secus") else {
+    let ElseClause::Block { catch, .. } = else_if_stmt.else_.as_ref().expect("secus") else {
         panic!("expected secus block");
     };
     assert!(catch.is_some());
 
-    let StmtKind::Dum(dum_stmt) = &program.statements[1].kind else {
+    let StmtKind::While(dum_stmt) = &program.statements[1].kind else {
         panic!("expected dum");
     };
     assert!(dum_stmt.catch.is_some());
 
-    let StmtKind::Fac(fac_stmt) = &program.statements[2].kind else {
+    let StmtKind::Do(fac_stmt) = &program.statements[2].kind else {
         panic!("expected fac");
     };
     assert!(fac_stmt.catch.is_some());
@@ -3937,7 +3936,7 @@ ex source varia nomen ut name, ceteri reliqua
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 3);
 
-    let StmtKind::Incipit(main_stmt) = &program.statements[0].kind else {
+    let StmtKind::Entry(main_stmt) = &program.statements[0].kind else {
         panic!("expected incipit statement");
     };
     assert!(!main_stmt.is_async);
@@ -3945,13 +3944,13 @@ ex source varia nomen ut name, ceteri reliqua
     assert!(main_stmt.exitus.is_some());
     assert!(matches!(main_stmt.body, IfBody::Block(_)));
 
-    let StmtKind::Incipit(async_main) = &program.statements[1].kind else {
+    let StmtKind::Entry(async_main) = &program.statements[1].kind else {
         panic!("expected incipiet statement");
     };
     assert!(async_main.is_async);
     assert!(matches!(async_main.body, IfBody::Block(_)));
 
-    let StmtKind::Ex(extract) = &program.statements[2].kind else {
+    let StmtKind::Extract(extract) = &program.statements[2].kind else {
         panic!("expected ex destructuring statement");
     };
     assert!(matches!(extract.mutability, AstMutability::Mutable));
@@ -3976,7 +3975,7 @@ ex source varia nomen ut name, ceteri reliqua
 fn parses_entry_async_between_arguments_and_exit() {
     let result = parse_ok_la("incipit argumenta args fiet exitus 1 {}");
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Incipit(main_stmt) = &program.statements[0].kind else {
+    let StmtKind::Entry(main_stmt) = &program.statements[0].kind else {
         panic!("expected incipit statement");
     };
     assert!(main_stmt.is_async);
@@ -4332,7 +4331,7 @@ fn parses_tensor_bridge_member_method_names() {
 }",
     );
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Incipit(entry) = &program.statements[0].kind else {
+    let StmtKind::Entry(entry) = &program.statements[0].kind else {
         panic!("expected incipit entry");
     };
     let radix_syntax::IfBody::Block(block) = &entry.body else {
@@ -4383,11 +4382,11 @@ typus Vector<T, magnitudo N> = lista<T>
     assert_eq!(func.type_params.len(), 3);
     assert_eq!(
         func.type_params[0].kind,
-        radix_syntax::GenericParamKind::Typus
+        radix_syntax::GenericParamKind::Type
     );
     assert_eq!(
         func.type_params[1].kind,
-        radix_syntax::GenericParamKind::Magnitudo
+        radix_syntax::GenericParamKind::Size
     );
     let StmtKind::TypeAlias(alias) = &program.statements[1].kind else {
         panic!("expected type alias");
@@ -4426,8 +4425,8 @@ fn parses_generic_type_default() {
     };
     assert_eq!(func.type_params.len(), 1);
     let param = &func.type_params[0];
-    assert_eq!(param.kind, radix_syntax::GenericParamKind::Typus);
-    let Some(radix_syntax::GenericParamDefault::Typus(ty)) = &param.default else {
+    assert_eq!(param.kind, radix_syntax::GenericParamKind::Type);
+    let Some(radix_syntax::GenericParamDefault::Type(ty)) = &param.default else {
         panic!("expected typus default, got {:?}", param.default);
     };
     let TypeExprKind::Named(name, _) = &ty.kind else {
@@ -4445,8 +4444,8 @@ fn parses_generic_size_default() {
     };
     assert_eq!(func.type_params.len(), 1);
     let param = &func.type_params[0];
-    assert_eq!(param.kind, radix_syntax::GenericParamKind::Magnitudo);
-    let Some(radix_syntax::GenericParamDefault::Magnitudo { value, .. }) = &param.default else {
+    assert_eq!(param.kind, radix_syntax::GenericParamKind::Size);
+    let Some(radix_syntax::GenericParamDefault::Size { value, .. }) = &param.default else {
         panic!("expected magnitudo default, got {:?}", param.default);
     };
     assert_eq!(*value, 64);
@@ -4502,14 +4501,14 @@ fn rejects_vel_generic_default_spelling() {
 fn mori_without_si_is_unconditional() {
     let result = parse_ok_la(r#"incipit { mori "boom" }"#);
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
+    let StmtKind::Entry(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
     };
     let IfBody::Block(body) = &incipit.body else {
         panic!("expected incipit block body");
     };
     assert!(
-        matches!(body.statements[0].kind, StmtKind::Mori(_)),
+        matches!(body.statements[0].kind, StmtKind::Panic(_)),
         "mori without si should be unconditional Mori"
     );
 }
@@ -4518,20 +4517,20 @@ fn mori_without_si_is_unconditional() {
 fn mori_with_si_desugars_to_si_block() {
     let result = parse_ok_la(r#"incipit { mori "boom" si x ≺ 0 }"#);
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
+    let StmtKind::Entry(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
     };
     let IfBody::Block(body) = &incipit.body else {
         panic!("expected incipit block body");
     };
-    let StmtKind::Si(si) = &body.statements[0].kind else {
+    let StmtKind::If(si) = &body.statements[0].kind else {
         panic!("expected Si, got {:?}", body.statements[0].kind);
     };
     let IfBody::Block(block) = &si.then else {
         panic!("expected block body");
     };
     assert!(
-        matches!(block.statements[0].kind, StmtKind::Mori(_)),
+        matches!(block.statements[0].kind, StmtKind::Panic(_)),
         "inner statement should be Mori"
     );
 }
@@ -4540,14 +4539,14 @@ fn mori_with_si_desugars_to_si_block() {
 fn iace_without_si_is_unconditional() {
     let result = parse_ok_la(r#"incipit { iace "err" }"#);
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
+    let StmtKind::Entry(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
     };
     let IfBody::Block(body) = &incipit.body else {
         panic!("expected incipit block body");
     };
     assert!(
-        matches!(body.statements[0].kind, StmtKind::Iace(_)),
+        matches!(body.statements[0].kind, StmtKind::Throw(_)),
         "iace without si should be unconditional Iace"
     );
 }
@@ -4556,20 +4555,20 @@ fn iace_without_si_is_unconditional() {
 fn iace_with_si_desugars_to_si_block() {
     let result = parse_ok_la(r#"incipit { iace "err" si ok }"#);
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
+    let StmtKind::Entry(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
     };
     let IfBody::Block(body) = &incipit.body else {
         panic!("expected incipit block body");
     };
-    let StmtKind::Si(si) = &body.statements[0].kind else {
+    let StmtKind::If(si) = &body.statements[0].kind else {
         panic!("expected Si, got {:?}", body.statements[0].kind);
     };
     let IfBody::Block(block) = &si.then else {
         panic!("expected block body");
     };
     assert!(
-        matches!(block.statements[0].kind, StmtKind::Iace(_)),
+        matches!(block.statements[0].kind, StmtKind::Throw(_)),
         "inner statement should be Iace"
     );
 }
@@ -4587,7 +4586,7 @@ fn mori_si_inside_function_body() {
         panic!("expected function");
     };
     let body = func.body.as_ref().expect("function body");
-    let StmtKind::Si(si) = &body.statements[0].kind else {
+    let StmtKind::If(si) = &body.statements[0].kind else {
         panic!(
             "expected Si inside function, got {:?}",
             body.statements[0].kind
@@ -4601,14 +4600,14 @@ fn mori_si_inside_function_body() {
 fn mori_si_with_gt_comparison() {
     let result = parse_ok_la(r#"incipit { mori "bad" si a ≻ b }"#);
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
+    let StmtKind::Entry(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
     };
     let IfBody::Block(body) = &incipit.body else {
         panic!("expected incipit block body");
     };
     assert!(
-        matches!(body.statements[0].kind, StmtKind::Si(_)),
+        matches!(body.statements[0].kind, StmtKind::If(_)),
         "mori si with ≻ should desugar to Si"
     );
 }
@@ -4623,7 +4622,7 @@ fn mori_with_si_on_next_line_stays_unconditional() {
 }"#,
     );
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
+    let StmtKind::Entry(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
     };
     let IfBody::Block(body) = &incipit.body else {
@@ -4631,12 +4630,12 @@ fn mori_with_si_on_next_line_stays_unconditional() {
     };
     // First statement should be unconditional mori
     assert!(
-        matches!(body.statements[0].kind, StmtKind::Mori(_)),
+        matches!(body.statements[0].kind, StmtKind::Panic(_)),
         "mori should be unconditional when si is on next line"
     );
     // Second statement should be the si
     assert!(
-        matches!(body.statements[1].kind, StmtKind::Si(_)),
+        matches!(body.statements[1].kind, StmtKind::If(_)),
         "next-line si should be its own statement"
     );
 }
@@ -4653,14 +4652,14 @@ fn mori_si_inside_ergo_body() {
         panic!("expected function");
     };
     let body = func.body.as_ref().expect("function body");
-    let StmtKind::Si(outer_si) = &body.statements[0].kind else {
+    let StmtKind::If(outer_si) = &body.statements[0].kind else {
         panic!("expected outer Si");
     };
     // The ergo body should be a Si wrapping a Mori
-    let IfBody::Ergo(ergo_stmt) = &outer_si.then else {
+    let IfBody::Then(ergo_stmt) = &outer_si.then else {
         panic!("expected ergo body");
     };
-    let StmtKind::Si(_inner_si) = &ergo_stmt.kind else {
+    let StmtKind::If(_inner_si) = &ergo_stmt.kind else {
         panic!(
             "expected inner Si from mori si guard, got {:?}",
             ergo_stmt.kind
@@ -4672,14 +4671,14 @@ fn mori_si_inside_ergo_body() {
 fn mori_si_with_complex_expression() {
     let result = parse_ok_la(r#"incipit { mori "bad" si x ≺ 0 aut x ≻ 100 }"#);
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
+    let StmtKind::Entry(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
     };
     let IfBody::Block(body) = &incipit.body else {
         panic!("expected incipit block body");
     };
     assert!(
-        matches!(body.statements[0].kind, StmtKind::Si(_)),
+        matches!(body.statements[0].kind, StmtKind::If(_)),
         "mori si with aut expression should desugar to Si"
     );
 }
@@ -4694,13 +4693,13 @@ fn mori_si_does_not_consume_next_si_statement() {
 }"#,
     );
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Custodi(custodi) = &program.statements[0].kind else {
+    let StmtKind::Guard(custodi) = &program.statements[0].kind else {
         panic!("expected custodi");
     };
     assert_eq!(custodi.clauses.len(), 2, "should have two custodi guards");
     // Second guard should still parse — its si was not consumed by the first guard
     assert!(
-        matches!(custodi.clauses[1].body, IfBody::Ergo(_)),
+        matches!(custodi.clauses[1].body, IfBody::Then(_)),
         "second guard should have ergo body"
     );
 }
@@ -4899,7 +4898,7 @@ fn parses_composed_await_return() {
         panic!("expected function");
     };
     let body = func.body.as_ref().expect("body");
-    assert!(matches!(body.statements[0].kind, StmtKind::Reddet(_)));
+    assert!(matches!(body.statements[0].kind, StmtKind::ReturnAwait(_)));
 }
 
 #[test]
@@ -4910,7 +4909,7 @@ fn parses_return_await_en() {
         panic!("expected function");
     };
     let body = func.body.as_ref().expect("body");
-    assert!(matches!(body.statements[0].kind, StmtKind::Reddet(_)));
+    assert!(matches!(body.statements[0].kind, StmtKind::ReturnAwait(_)));
 }
 
 #[test]
@@ -4924,9 +4923,9 @@ fn newline_separates_bare_return_from_await_stmt() {
     assert_eq!(body.statements.len(), 2);
     assert!(matches!(
         &body.statements[0].kind,
-        StmtKind::Redde(ret) if ret.value.is_none()
+        StmtKind::Return(ret) if ret.value.is_none()
     ));
-    assert!(matches!(body.statements[1].kind, StmtKind::Tacebit(_)));
+    assert!(matches!(body.statements[1].kind, StmtKind::AwaitDiscard(_)));
 }
 
 #[test]
@@ -4946,7 +4945,7 @@ fn parses_tacebit_await_discard() {
         panic!("expected function");
     };
     let body = func.body.as_ref().expect("body");
-    assert!(matches!(body.statements[0].kind, StmtKind::Tacebit(_)));
+    assert!(matches!(body.statements[0].kind, StmtKind::AwaitDiscard(_)));
 }
 
 #[test]
@@ -4991,7 +4990,7 @@ fn parses_nested_await_binding_inside_conditional_block() {
         panic!("expected function");
     };
     let body = func.body.as_ref().expect("body");
-    let StmtKind::Si(si) = &body.statements[0].kind else {
+    let StmtKind::If(si) = &body.statements[0].kind else {
         panic!("expected conditional");
     };
     let IfBody::Block(block) = &si.then else {
@@ -5269,7 +5268,7 @@ nota "importa-selective"
     assert_eq!(symbol_name(&result, members[0].name.name), "dic");
     assert_eq!(symbol_name(&result, members[1].name.name), "funde");
     assert!(
-        matches!(program.statements[1].kind, StmtKind::Scribe(_)),
+        matches!(program.statements[1].kind, StmtKind::Output(_)),
         "following declaration must not be consumed as a member"
     );
 }
@@ -5281,7 +5280,7 @@ fn eot_selective_import_visibility_marker_preserved() {
     let StmtKind::Import(import) = &program.statements[0].kind else {
         panic!("expected import statement");
     };
-    assert_eq!(import.visibility, radix_syntax::Visibility::Publica);
+    assert_eq!(import.visibility, radix_syntax::Visibility::Public);
     let ImportKind::Selective { members } = &import.kind else {
         panic!("expected selective import kind, got {:?}", import.kind);
     };
@@ -5595,7 +5594,7 @@ fn with_inferred_constructor_init_result(init: &str, check: impl FnOnce(&ParseRe
         "incipit {{ sit tabula<textus, numerus> m ← {init} }}"
     ));
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Incipit(entry) = &program.statements[0].kind else {
+    let StmtKind::Entry(entry) = &program.statements[0].kind else {
         panic!("expected incipit");
     };
     let IfBody::Block(block) = &entry.body else {
@@ -5743,7 +5742,7 @@ fn output_statement_preserves_authored_word_and_span() {
             parse_ok_la(source)
         };
         let program = result.program.as_ref().expect("program");
-        let StmtKind::Scribe(stmt) = &program.statements[0].kind else {
+        let StmtKind::Output(stmt) = &program.statements[0].kind else {
             panic!("expected output statement")
         };
         assert_eq!(result.interner.resolve(stmt.word.name), expected);

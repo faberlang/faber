@@ -327,14 +327,14 @@ fn math_namespace_interface() -> crate::file_interface::FileInterface {
                 crate::file_interface::InterfaceCallableParam {
                     domain: None,
                     name: "M".to_owned(),
-                    kind: radix_syntax::GenericParamKind::Magnitudo,
+                    kind: radix_syntax::GenericParamKind::Size,
                     constraint: crate::file_interface::InterfaceTypeParamConstraint::Any,
                     default: None,
                 },
                 crate::file_interface::InterfaceCallableParam {
                     domain: None,
                     name: "N".to_owned(),
-                    kind: radix_syntax::GenericParamKind::Magnitudo,
+                    kind: radix_syntax::GenericParamKind::Size,
                     constraint: crate::file_interface::InterfaceTypeParamConstraint::Any,
                     default: None,
                 },

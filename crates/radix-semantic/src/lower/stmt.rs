@@ -49,7 +49,7 @@ use radix_syntax::{Stmt, StmtKind};
 
 /// Borrowed iteration head and body shared by `itera` statements and carried reductions.
 pub(super) struct IteraLowerInput<'a> {
-    pub clauses: &'a [radix_syntax::IteraClause],
+    pub clauses: &'a [radix_syntax::ForClause],
     pub bindings: &'a [Vec<radix_syntax::BindingPattern>],
     pub conversions: &'a [Vec<Option<radix_syntax::ConversioTail>>],
     pub apud: &'a [Vec<radix_syntax::Ident>],
@@ -57,7 +57,7 @@ pub(super) struct IteraLowerInput<'a> {
     pub mutability: radix_syntax::AstMutability,
     pub filters: &'a [radix_syntax::Expr],
     pub body: IteraBodyRef<'a>,
-    pub catch: Option<&'a radix_syntax::CapeClause>,
+    pub catch: Option<&'a radix_syntax::CatchClause>,
     /// Present only when lowering a carried reduction head: `(carry_def_id, carry_name)`.
     pub carried: Option<(radix_hir::DefId, radix_lexer::Symbol)>,
 }
@@ -214,25 +214,25 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
         }
         StmtKind::Expr(expr) => lowerer.lower_expr_stmt(expr),
         StmtKind::IncDec(inc_dec) => lowerer.lower_inc_dec_stmt(inc_dec),
-        StmtKind::Si(if_stmt) => lowerer.lower_si(if_stmt),
-        StmtKind::Dum(while_stmt) => lowerer.lower_dum(while_stmt),
-        StmtKind::Itera(iter_stmt) => lowerer.lower_itera(iter_stmt),
-        StmtKind::Custodi(custodi_stmt) => lowerer.lower_custodi(custodi_stmt),
-        StmtKind::Fac(fac_stmt) => lowerer.lower_fac(fac_stmt),
-        StmtKind::Redde(ret) => lowerer.lower_redde(ret),
-        StmtKind::ReddeFilum(ret) => {
+        StmtKind::If(if_stmt) => lowerer.lower_si(if_stmt),
+        StmtKind::While(while_stmt) => lowerer.lower_dum(while_stmt),
+        StmtKind::For(iter_stmt) => lowerer.lower_itera(iter_stmt),
+        StmtKind::Guard(custodi_stmt) => lowerer.lower_custodi(custodi_stmt),
+        StmtKind::Do(fac_stmt) => lowerer.lower_fac(fac_stmt),
+        StmtKind::Return(ret) => lowerer.lower_redde(ret),
+        StmtKind::ReturnThread(ret) => {
             let value = ret.value.as_deref().map(|value| lowerer.lower_expr(value));
             HirStatementKind::ReddeFilum(value)
         }
-        StmtKind::Rumpe(rumpe) => lowerer.lower_rumpe(rumpe.span),
-        StmtKind::Perge(perge) => lowerer.lower_perge(perge.span),
-        StmtKind::Iace(iace_stmt) => lowerer.lower_iace(iace_stmt),
-        StmtKind::Mori(mori_stmt) => lowerer.lower_mori(mori_stmt),
-        StmtKind::Tacet(_) => HirStatementKind::Tacet,
-        StmtKind::Siste => lowerer.lower_siste(span),
+        StmtKind::Break(rumpe) => lowerer.lower_rumpe(rumpe.span),
+        StmtKind::Continue(perge) => lowerer.lower_perge(perge.span),
+        StmtKind::Throw(iace_stmt) => lowerer.lower_iace(iace_stmt),
+        StmtKind::Panic(mori_stmt) => lowerer.lower_mori(mori_stmt),
+        StmtKind::Pass(_) => HirStatementKind::Tacet,
+        StmtKind::Stop => lowerer.lower_siste(span),
         // `reddet f` returns the awaited future; `tacebit f` awaits it to
         // completion and discards the value, so it stays a plain expression.
-        StmtKind::Reddet(stmt) => {
+        StmtKind::ReturnAwait(stmt) => {
             let future = lowerer.lower_expr(&stmt.future);
             HirStatementKind::Redde(Some(HirExpression {
                 id: lowerer.next_hir_id(),
@@ -241,7 +241,7 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
                 span,
             }))
         }
-        StmtKind::Tacebit(stmt) => {
+        StmtKind::AwaitDiscard(stmt) => {
             let future = lowerer.lower_expr(&stmt.future);
             HirStatementKind::Expr(HirExpression {
                 id: lowerer.next_hir_id(),
@@ -250,14 +250,14 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
                 span,
             })
         }
-        StmtKind::Adfirma(adfirma_stmt) => lowerer.lower_adfirma(adfirma_stmt),
+        StmtKind::Assert(adfirma_stmt) => lowerer.lower_adfirma(adfirma_stmt),
         StmtKind::Require(require_stmt) => lowerer.lower_require(require_stmt),
         StmtKind::Reject(reject_stmt) => lowerer.lower_reject(reject_stmt),
-        StmtKind::Scribe(scribe_stmt) => lowerer.lower_scribe(scribe_stmt),
-        StmtKind::Incipit(incipit_stmt) => lowerer.lower_incipit_stmt(incipit_stmt),
-        StmtKind::Ex(ex_stmt) => lowerer.lower_ex(ex_stmt),
-        StmtKind::Elige(elige_stmt) => lowerer.lower_elige(elige_stmt),
-        StmtKind::Discerne(discerne_stmt) => lowerer.lower_discerne(discerne_stmt),
+        StmtKind::Output(scribe_stmt) => lowerer.lower_scribe(scribe_stmt),
+        StmtKind::Entry(incipit_stmt) => lowerer.lower_incipit_stmt(incipit_stmt),
+        StmtKind::Extract(ex_stmt) => lowerer.lower_ex(ex_stmt),
+        StmtKind::Switch(elige_stmt) => lowerer.lower_elige(elige_stmt),
+        StmtKind::Match(discerne_stmt) => lowerer.lower_discerne(discerne_stmt),
         // A braced statement sequence keeps block shape in HIR: it lowers as
         // a scoped block expression instead of splicing its statements.
         StmtKind::Block(block) => {
@@ -316,7 +316,7 @@ pub fn lower_stmt_expanded(lowerer: &mut Lowerer, stmt: &Stmt) -> Vec<HirStateme
         {
             lowerer.lower_object_destructure_stmt(decl)
         }
-        StmtKind::Ex(stmt) => lowerer.lower_ex_stmt(stmt),
+        StmtKind::Extract(stmt) => lowerer.lower_ex_stmt(stmt),
         _ => vec![lower_stmt(lowerer, stmt)],
     }
 }
@@ -811,7 +811,7 @@ impl Lowerer<'_> {
         &mut self,
         initializer: &radix_syntax::Expr,
         subject: &radix_syntax::Expr,
-        fields: &[radix_syntax::ExField],
+        fields: &[radix_syntax::ExtractField],
         span: Span,
     ) -> Option<HirExpression> {
         let source_ty = self.destructure_source_type(initializer)?;
@@ -914,7 +914,7 @@ impl Lowerer<'_> {
                         .filter_map(|(arg, (name, kind))| match (arg, kind) {
                             (
                                 radix_types::AppliedArg::Type(ty),
-                                radix_syntax::GenericParamKind::Typus,
+                                radix_syntax::GenericParamKind::Type,
                             ) => Some((*name, ty)),
                             _ => None,
                         })
@@ -975,7 +975,7 @@ impl Lowerer<'_> {
                         kinds
                             .get(index)
                             .copied()
-                            .unwrap_or(radix_syntax::GenericParamKind::Typus),
+                            .unwrap_or(radix_syntax::GenericParamKind::Type),
                     )
                 })
                 .collect(),
@@ -1033,7 +1033,7 @@ impl Lowerer<'_> {
     /// All resulting bindings have the extraction's mutability and no explicit type.
     /// No destructuring witness is recorded because this is not a binding pattern.
     /// If there are no field/rest binders, only a necessary subject hoist remains.
-    fn lower_ex_stmt(&mut self, stmt: &radix_syntax::ExStmt) -> Vec<HirStatement> {
+    fn lower_ex_stmt(&mut self, stmt: &radix_syntax::ExtractStmt) -> Vec<HirStatement> {
         let mut out = Vec::new();
         let mutable = stmt.mutability == radix_syntax::AstMutability::Mutable;
         let (hoisted, hoisted_subject) = self.destructure_subject(&stmt.source, false, stmt.span);
@@ -1233,13 +1233,13 @@ impl Lowerer<'_> {
     }
 
     /// Lower `si` as an expression statement.
-    fn lower_si(&mut self, if_stmt: &radix_syntax::SiStmt) -> HirStatementKind {
+    fn lower_si(&mut self, if_stmt: &radix_syntax::IfStmt) -> HirStatementKind {
         let expr = self.lower_si_expr(if_stmt);
         HirStatementKind::Expr(expr)
     }
 
     /// Lower `dum` as loop-like expression HIR, preserving any `cape` handler.
-    fn lower_dum(&mut self, while_stmt: &radix_syntax::DumStmt) -> HirStatementKind {
+    fn lower_dum(&mut self, while_stmt: &radix_syntax::WhileStmt) -> HirStatementKind {
         let cond = self.lower_expr(&while_stmt.cond);
         self.body_frames.push(BodyFrame::Loop);
         let body = self.lower_ergo_body(&while_stmt.body);
@@ -1480,7 +1480,7 @@ impl Lowerer<'_> {
         HirBlock::simple(vec![stmt], None, span)
     }
 
-    fn lower_itera(&mut self, iter_stmt: &radix_syntax::IteraStmt) -> HirStatementKind {
+    fn lower_itera(&mut self, iter_stmt: &radix_syntax::ForStmt) -> HirStatementKind {
         let input = IteraLowerInput {
             clauses: &iter_stmt.clauses,
             bindings: &iter_stmt.bindings,
@@ -1572,7 +1572,7 @@ impl Lowerer<'_> {
         }
         let clause = &iter_stmt.clauses[0];
         let bindings = &iter_stmt.bindings[0];
-        if matches!(clause.mode, radix_syntax::IteraMode::Ex)
+        if matches!(clause.mode, radix_syntax::ForMode::From)
             && clause.sources.len() > 1
             && let Some(source) = clause
                 .sources
@@ -1592,15 +1592,15 @@ impl Lowerer<'_> {
         // a unary range clause keeps the product node, whose arity checker owns
         // its malformed multi-binder shape.
         if clause.sources.len() > 1 || bindings.len() > 1 {
-            if matches!(clause.mode, radix_syntax::IteraMode::Ab) && clause.sources.len() == 1 {
+            if matches!(clause.mode, radix_syntax::ForMode::Range) && clause.sources.len() == 1 {
                 return self.lower_range_product_itera(iter_stmt);
             }
             return self.lower_lockstep_itera(iter_stmt);
         }
         let mode = match clause.mode {
-            radix_syntax::IteraMode::Ex => radix_hir::HirIteraMode::Ex,
-            radix_syntax::IteraMode::De => radix_hir::HirIteraMode::De,
-            radix_syntax::IteraMode::Ab => radix_hir::HirIteraMode::Ab,
+            radix_syntax::ForMode::From => radix_hir::HirIteraMode::Ex,
+            radix_syntax::ForMode::Ref => radix_hir::HirIteraMode::De,
+            radix_syntax::ForMode::Range => radix_hir::HirIteraMode::Ab,
         };
 
         let binding = self.next_def_id();
@@ -1727,7 +1727,7 @@ impl Lowerer<'_> {
             );
             return error_expr(self, self.current_span);
         }
-        if matches!(clause.mode, radix_syntax::IteraMode::Ex)
+        if matches!(clause.mode, radix_syntax::ForMode::From)
             && clause.sources.len() > 1
             && let Some(source) = clause
                 .sources
@@ -1874,9 +1874,9 @@ impl Lowerer<'_> {
             body.statements.splice(0..0, head_locals);
             self.pop_scope();
             let mode = match clause.mode {
-                radix_syntax::IteraMode::Ex => radix_hir::HirIteraMode::Ex,
-                radix_syntax::IteraMode::De => radix_hir::HirIteraMode::De,
-                radix_syntax::IteraMode::Ab => radix_hir::HirIteraMode::Ab,
+                radix_syntax::ForMode::From => radix_hir::HirIteraMode::Ex,
+                radix_syntax::ForMode::Ref => radix_hir::HirIteraMode::De,
+                radix_syntax::ForMode::Range => radix_hir::HirIteraMode::Ab,
             };
             return HirExpression {
                 id: self.next_hir_id(),
@@ -1900,7 +1900,7 @@ impl Lowerer<'_> {
         // its existing malformed multi-binder arity check. Joined range sources
         // lower like `ex` series below: the lockstep node retains them for the
         // typecheck's aligned-walk scope and length laws.
-        if matches!(clause.mode, radix_syntax::IteraMode::Ab) && clause.sources.len() == 1 {
+        if matches!(clause.mode, radix_syntax::ForMode::Range) && clause.sources.len() == 1 {
             if let Some(lane_ident) = iter_stmt.filum.as_ref().filter(|_| lane.is_some()) {
                 self.error_with_args_at(
                     vec![radix_diagnostics::DiagnosticArg::new(
@@ -2265,7 +2265,7 @@ impl Lowerer<'_> {
     /// Inside a carried reduction body, a valued `redde v` becomes `ReduceNext(v)`
     /// and a bare `redde` is refused as `reducta_carry_bare_return`. Nested
     /// closures, term bodies, and thread loops retain ordinary `Redde`.
-    fn lower_redde(&mut self, ret: &radix_syntax::ReddeStmt) -> HirStatementKind {
+    fn lower_redde(&mut self, ret: &radix_syntax::ReturnStmt) -> HirStatementKind {
         for frame in self.body_frames.iter().rev() {
             match frame {
                 BodyFrame::Loop | BodyFrame::Breakable => {}
@@ -2358,7 +2358,7 @@ impl Lowerer<'_> {
     }
 
     /// Lower recoverable `iace` as a throw expression statement.
-    fn lower_iace(&mut self, stmt: &radix_syntax::IaceStmt) -> HirStatementKind {
+    fn lower_iace(&mut self, stmt: &radix_syntax::ThrowStmt) -> HirStatementKind {
         let value = self.lower_expr(&stmt.value);
         HirStatementKind::Expr(HirExpression {
             id: self.next_hir_id(),
@@ -2369,7 +2369,7 @@ impl Lowerer<'_> {
     }
 
     /// Lower unrecoverable `mori` as a panic expression statement.
-    fn lower_mori(&mut self, stmt: &radix_syntax::MoriStmt) -> HirStatementKind {
+    fn lower_mori(&mut self, stmt: &radix_syntax::PanicStmt) -> HirStatementKind {
         let value = self.lower_expr(&stmt.value);
         HirStatementKind::Expr(HirExpression {
             id: self.next_hir_id(),
@@ -2382,7 +2382,7 @@ impl Lowerer<'_> {
     /// Lower `adfirma` with its optional message in the assertion expression.
     /// A missing message stays `None`; condition typing and failure behavior are
     /// checked or implemented later, not by evaluating the assertion here.
-    fn lower_adfirma(&mut self, stmt: &radix_syntax::AdfirmaStmt) -> HirStatementKind {
+    fn lower_adfirma(&mut self, stmt: &radix_syntax::AssertStmt) -> HirStatementKind {
         let cond = self.lower_expr(&stmt.cond);
         HirStatementKind::Expr(HirExpression {
             id: self.next_hir_id(),
@@ -2468,13 +2468,13 @@ impl Lowerer<'_> {
     /// Preserve diagnostic-output kind and argument order in a `Scribe` expression.
     /// `scribe`, `vide`, `mone`, and `nota` remain distinct HIR kinds. Lowering only
     /// constructs the call shape; it neither formats arguments nor writes output.
-    fn lower_scribe(&mut self, stmt: &radix_syntax::ScribeStmt) -> HirStatementKind {
+    fn lower_scribe(&mut self, stmt: &radix_syntax::OutputStmt) -> HirStatementKind {
         let args = stmt.args.iter().map(|arg| self.lower_expr(arg)).collect();
         let kind = match stmt.kind {
-            radix_syntax::ScribeKind::Nota => HirScribeKind::Nota,
-            radix_syntax::ScribeKind::Vide => HirScribeKind::Vide,
-            radix_syntax::ScribeKind::Mone => HirScribeKind::Mone,
-            radix_syntax::ScribeKind::Scribe => HirScribeKind::Scribe,
+            radix_syntax::OutputKind::Print => HirScribeKind::Nota,
+            radix_syntax::OutputKind::Debug => HirScribeKind::Vide,
+            radix_syntax::OutputKind::Warn => HirScribeKind::Mone,
+            radix_syntax::OutputKind::Write => HirScribeKind::Scribe,
         };
         HirStatementKind::Expr(HirExpression {
             id: self.next_hir_id(),
@@ -2494,7 +2494,7 @@ impl Lowerer<'_> {
     /// `init: None, runtime_provided: true`: runtime entry setup supplies its value.
     /// With no argument name, no local is synthesized. Optional `exitus` becomes
     /// the block's tail value; the temporary entry scope is then removed.
-    fn lower_incipit_stmt(&mut self, stmt: &radix_syntax::IncipitStmt) -> HirStatementKind {
+    fn lower_incipit_stmt(&mut self, stmt: &radix_syntax::EntryStmt) -> HirStatementKind {
         self.push_scope();
         let mut args_binding = None;
         if let Some(args) = &stmt.args {
@@ -2544,7 +2544,7 @@ impl Lowerer<'_> {
     /// owned by [`lower_stmt_expanded`], so an `ex` here means the fan-out
     /// step was skipped; record `ex_destructuring_not_expanded` and recover
     /// with an error expression.
-    fn lower_ex(&mut self, _stmt: &radix_syntax::ExStmt) -> HirStatementKind {
+    fn lower_ex(&mut self, _stmt: &radix_syntax::ExtractStmt) -> HirStatementKind {
         self.error("ex_destructuring_not_expanded");
         HirStatementKind::Expr(error_expr(self, self.current_span))
     }
@@ -2555,7 +2555,7 @@ impl Lowerer<'_> {
     /// in a dedicated statement kind for downstream control-flow analysis. An
     /// empty clause list produces an error expression without a diagnostic here;
     /// parser-produced sections are expected to have at least one clause.
-    fn lower_custodi(&mut self, stmt: &radix_syntax::CustodiStmt) -> HirStatementKind {
+    fn lower_custodi(&mut self, stmt: &radix_syntax::GuardStmt) -> HirStatementKind {
         // The grammar requires at least one clause; an empty clause list is a
         // malformed tree, recovered as an error expression with no separate
         // diagnostic because no source shape produces it.
@@ -2577,7 +2577,7 @@ impl Lowerer<'_> {
     }
 
     /// Put the block/loop/handler expression built by `lower_fac_expr` in statement position.
-    fn lower_fac(&mut self, stmt: &radix_syntax::FacStmt) -> HirStatementKind {
+    fn lower_fac(&mut self, stmt: &radix_syntax::DoStmt) -> HirStatementKind {
         let expr = self.lower_fac_expr(stmt);
         HirStatementKind::Expr(expr)
     }
@@ -2590,7 +2590,7 @@ impl Lowerer<'_> {
     /// certifying coverage. The inner match expression's ID is recorded before
     /// optional catch wrapping, allowing re-emission to restore `elige` instead
     /// of spelling a structurally equivalent `discerne`.
-    fn lower_elige(&mut self, elige_stmt: &radix_syntax::EligeStmt) -> HirStatementKind {
+    fn lower_elige(&mut self, elige_stmt: &radix_syntax::SwitchStmt) -> HirStatementKind {
         let scrutinee = self.lower_expr(&elige_stmt.expr);
         let mut arms = Vec::new();
 
@@ -2779,7 +2779,7 @@ impl Lowerer<'_> {
     /// patterns diagnose and install one wildcard; other pattern-count mismatches
     /// diagnose without padding or discarding patterns. Thus even the recovered
     /// node can have unequal subject/pattern counts and is not analysis-ready.
-    fn lower_discerne(&mut self, discerne_stmt: &radix_syntax::DiscerneStmt) -> HirStatementKind {
+    fn lower_discerne(&mut self, discerne_stmt: &radix_syntax::MatchStmt) -> HirStatementKind {
         let scrutinees = match discerne_stmt.subjects.as_slice() {
             // A subject-less `discerne` is malformed; one error scrutinee
             // keeps the node shape so arms still lower.
@@ -2863,7 +2863,7 @@ impl Lowerer<'_> {
     /// Missing handler/else syntax stays `None`. Braced bodies open lexical scopes
     /// through `lower_block`; compact bodies use `lower_ergo_body`'s statement path.
     /// This constructs an untyped conditional and does not check the condition.
-    fn lower_si_expr(&mut self, if_stmt: &radix_syntax::SiStmt) -> HirExpression {
+    fn lower_si_expr(&mut self, if_stmt: &radix_syntax::IfStmt) -> HirExpression {
         let cond = self.lower_expr(&if_stmt.cond);
         let then_block = self.lower_ergo_body(&if_stmt.then);
         let then_catch = if_stmt
@@ -2896,9 +2896,9 @@ impl Lowerer<'_> {
     /// trivia once to the run. Branch-link comments have a distinct presentation owner so the
     /// formatter can place them before `sin`/`secus`, not inside the branch body. An optional
     /// `cape` wraps the complete arm block in a handled tail expression.
-    fn lower_secus_clause(&mut self, clause: &radix_syntax::SecusClause) -> HirBlock {
+    fn lower_secus_clause(&mut self, clause: &radix_syntax::ElseClause) -> HirBlock {
         match clause {
-            radix_syntax::SecusClause::Sin {
+            radix_syntax::ElseClause::ElseIf {
                 stmt,
                 leading_trivia,
             } => {
@@ -2906,7 +2906,7 @@ impl Lowerer<'_> {
                 self.attach_continuation_trivia(leading_trivia, Some(expr.id), stmt.cond.span);
                 self.block_from_expr(expr)
             }
-            radix_syntax::SecusClause::Block {
+            radix_syntax::ElseClause::Block {
                 body,
                 catch,
                 leading_trivia,
@@ -2925,7 +2925,7 @@ impl Lowerer<'_> {
                 self.attach_continuation_trivia(leading_trivia, owner, body.span);
                 block
             }
-            radix_syntax::SecusClause::Stmt {
+            radix_syntax::ElseClause::Stmt {
                 stmt,
                 catch,
                 leading_trivia,
@@ -3014,7 +3014,7 @@ impl Lowerer<'_> {
     /// body's nested lexical scope but cannot leak into the protected expression
     /// or following code. `binding_ty: None` defers the caught error type to
     /// typecheck. The handler retains `catch.span` and any body diagnostics.
-    fn lower_cape_clause(&mut self, catch: &radix_syntax::CapeClause) -> radix_hir::HirCape {
+    fn lower_cape_clause(&mut self, catch: &radix_syntax::CatchClause) -> radix_hir::HirCape {
         self.push_scope();
         let catch_def_id = self.next_def_id();
         self.bind_local(catch.binding.name, catch_def_id);
@@ -3055,7 +3055,7 @@ impl Lowerer<'_> {
     /// `Handled` node; the inner ID remains usable by presentation witnesses.
     fn with_optional_catch(
         &mut self,
-        catch: Option<&radix_syntax::CapeClause>,
+        catch: Option<&radix_syntax::CatchClause>,
         expr: HirExpression,
     ) -> HirExpression {
         if let Some(catch) = catch {
@@ -3107,7 +3107,7 @@ impl Lowerer<'_> {
     /// Body, condition, and handler diagnostics accumulate on the lowerer, with no
     /// rollback. This helper does not check modifier legality or loop transfers;
     /// nested statements retain `lower_stmt`'s parser-structure assumptions.
-    pub(super) fn lower_fac_expr(&mut self, stmt: &radix_syntax::FacStmt) -> HirExpression {
+    pub(super) fn lower_fac_expr(&mut self, stmt: &radix_syntax::DoStmt) -> HirExpression {
         let frame = if stmt.while_.is_some() {
             BodyFrame::Loop
         } else {
@@ -3117,11 +3117,11 @@ impl Lowerer<'_> {
         let mut block = self.lower_block(&stmt.body);
         self.body_frames.pop();
         block.breakable = Some(match stmt.modifier {
-            radix_syntax::FacModifier::Omnia => radix_hir::HirBreakableKind::FacOmnia,
-            radix_syntax::FacModifier::Batch => radix_hir::HirBreakableKind::FacBatch,
-            radix_syntax::FacModifier::Machina => radix_hir::HirBreakableKind::FacMachina,
-            radix_syntax::FacModifier::Idonea => radix_hir::HirBreakableKind::FacIdonea,
-            radix_syntax::FacModifier::None => radix_hir::HirBreakableKind::Fac,
+            radix_syntax::DoModifier::All => radix_hir::HirBreakableKind::FacOmnia,
+            radix_syntax::DoModifier::Batch => radix_hir::HirBreakableKind::FacBatch,
+            radix_syntax::DoModifier::Device => radix_hir::HirBreakableKind::FacMachina,
+            radix_syntax::DoModifier::Eligible => radix_hir::HirBreakableKind::FacIdonea,
+            radix_syntax::DoModifier::None => radix_hir::HirBreakableKind::Fac,
         });
         let expr = if let Some(cond) = &stmt.while_ {
             let cond = self.lower_expr(cond);
@@ -3169,19 +3169,19 @@ impl Lowerer<'_> {
             // the wrapper as a one-shot breakable block. An unmodified loop needs
             // no additional tag: `Loop` already provides its control-flow boundary.
             match stmt.modifier {
-                radix_syntax::FacModifier::Omnia => {
+                radix_syntax::DoModifier::All => {
                     loop_block.breakable = Some(radix_hir::HirBreakableKind::FacOmniaLoop);
                 }
-                radix_syntax::FacModifier::Batch => {
+                radix_syntax::DoModifier::Batch => {
                     loop_block.breakable = Some(radix_hir::HirBreakableKind::FacBatchLoop);
                 }
-                radix_syntax::FacModifier::Machina => {
+                radix_syntax::DoModifier::Device => {
                     loop_block.breakable = Some(radix_hir::HirBreakableKind::FacMachinaLoop);
                 }
-                radix_syntax::FacModifier::Idonea => {
+                radix_syntax::DoModifier::Eligible => {
                     loop_block.breakable = Some(radix_hir::HirBreakableKind::FacIdoneaLoop);
                 }
-                radix_syntax::FacModifier::None => {}
+                radix_syntax::DoModifier::None => {}
             }
             HirExpression {
                 id: self.next_hir_id(),
@@ -3244,7 +3244,7 @@ struct IteraElement<'a> {
 fn enter_itera_scope(
     lowerer: &mut Lowerer,
     iter_stmt: &IteraLowerInput<'_>,
-    clause: &radix_syntax::IteraClause,
+    clause: &radix_syntax::ForClause,
     element: IteraElement<'_>,
 ) -> IteraScopeResult {
     let IteraElement {

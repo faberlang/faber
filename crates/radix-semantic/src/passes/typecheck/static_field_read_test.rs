@@ -94,7 +94,7 @@ mod imported {
             required: false,
             default: None,
             modifier: Some(modifier),
-            visibility: MemberVisibility::Publica,
+            visibility: MemberVisibility::Public,
         }
     }
 
@@ -109,7 +109,7 @@ mod imported {
                 params: Vec::new(),
                 fields: vec![
                     field("Z", FieldModifier::Const),
-                    field("w", FieldModifier::Varia),
+                    field("w", FieldModifier::Mut),
                 ],
                 methods: Vec::new(),
                 annotation_contract: None,

@@ -85,7 +85,7 @@ pub fn program_declaration_surface(program: &Program, interner: &Interner) -> BT
 /// annotations are recovery input, not a request to choose the strictest tier.
 fn statement_tier(stmt: &Stmt, interner: &Interner) -> Option<VisibilityTier> {
     if let StmtKind::Import(decl) = &stmt.kind {
-        return (decl.visibility == Visibility::Publica).then_some(VisibilityTier::Publica);
+        return (decl.visibility == Visibility::Public).then_some(VisibilityTier::Publica);
     }
     Some(statement_export_tier(stmt, interner).unwrap_or(VisibilityTier::Privata))
 }
@@ -106,7 +106,7 @@ fn declared_name(stmt: &Stmt, interner: &Interner) -> Option<String> {
             };
             ident.name
         }
-        StmtKind::Import(decl) if decl.visibility == Visibility::Publica => {
+        StmtKind::Import(decl) if decl.visibility == Visibility::Public => {
             return import_binding(interner, &decl.kind);
         }
         _ => return None,

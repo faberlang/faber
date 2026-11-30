@@ -22,7 +22,7 @@ discerne m {
     );
 
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Discerne(stmt) = &program.statements[0].kind else {
+    let StmtKind::Match(stmt) = &program.statements[0].kind else {
         panic!("expected discerne statement");
     };
 
@@ -74,7 +74,7 @@ discerne m {
     );
 
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Discerne(stmt) = &program.statements[0].kind else {
+    let StmtKind::Match(stmt) = &program.statements[0].kind else {
         panic!("expected discerne statement");
     };
 
@@ -100,7 +100,7 @@ discerne m {
     );
 
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Discerne(stmt) = &program.statements[0].kind else {
+    let StmtKind::Match(stmt) = &program.statements[0].kind else {
         panic!("expected discerne statement");
     };
     assert_eq!(stmt.arms.len(), 1);
@@ -121,7 +121,7 @@ discerne m {
     );
 
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Discerne(stmt) = &program.statements[0].kind else {
+    let StmtKind::Match(stmt) = &program.statements[0].kind else {
         panic!("expected discerne statement");
     };
     let Pattern::Ident(_, Some(PatternBind::Bindings { bindings, .. })) = &stmt.arms[0].patterns[0]

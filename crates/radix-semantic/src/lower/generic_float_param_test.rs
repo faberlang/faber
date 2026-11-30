@@ -31,7 +31,7 @@ fn float_marker_lowers_to_float_constraint_without_changing_parameter_kind() {
     let HirItemKind::Function(function) = &hir.items[0].kind else {
         panic!("expected function HIR item");
     };
-    assert_eq!(function.type_params[0].kind, GenericParamKind::Typus);
+    assert_eq!(function.type_params[0].kind, GenericParamKind::Type);
     assert_eq!(
         function.type_params[0].constraint,
         HirTypeParamConstraint::Float

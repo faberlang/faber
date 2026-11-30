@@ -14,7 +14,7 @@
 
 use super::index::{IndexExpr, IndexId};
 use super::{Resolver, TypeTable};
-use radix_syntax::FiguraExpr;
+use radix_syntax::ShapeExpr;
 
 /// Diagnostic message for a bare matrix name with neither element nor shape arguments.
 pub const MATRIX_INCOMPLETE_MSG: &str =
@@ -38,11 +38,11 @@ pub const MATRIX_SHAPE_TWO_DIM_MSG: &str = "matrix shape must be exactly two dim
 /// first axis-lowering error for invalid names, unsupported lifts, or invalid index arithmetic.
 /// Terms interned before an axis fails remain in `types`; no diagnostic is emitted here.
 pub fn lower_matrix_shape_expr(
-    shape: &FiguraExpr,
+    shape: &ShapeExpr,
     resolver: &Resolver,
     types: &mut TypeTable,
 ) -> Result<IndexId, &'static str> {
-    let FiguraExpr::Tuple(dims) = shape else {
+    let ShapeExpr::Tuple(dims) = shape else {
         return Err(MATRIX_SHAPE_TWO_DIM_MSG);
     };
     if dims.len() != 2 {

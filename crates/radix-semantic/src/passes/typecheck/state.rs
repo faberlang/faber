@@ -864,7 +864,7 @@ impl SizeParamContext {
     pub(crate) fn from_type_params(type_params: &[HirTypeParam]) -> Self {
         let mut ctx = Self::default();
         for param in type_params {
-            if matches!(param.kind, GenericParamKind::Magnitudo) {
+            if matches!(param.kind, GenericParamKind::Size) {
                 ctx.insert(param.name, param.def_id);
             }
         }

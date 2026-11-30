@@ -2010,10 +2010,10 @@ main {
         .iter()
         .find(|import| import.binding == "parent")
         .expect("parent import");
-    assert_eq!(child.visibility, radix::module::syntax::Visibility::Publica);
+    assert_eq!(child.visibility, radix::module::syntax::Visibility::Public);
     assert_eq!(
         parent.visibility,
-        radix::module::syntax::Visibility::Privata
+        radix::module::syntax::Visibility::Private
     );
 }
 

@@ -501,7 +501,7 @@ impl BodyFacts<'_> {
     /// parameter's shape names has no axis to read and keeps the carrier range.
     pub(super) fn bind_size_values(&mut self, function: &HirFunction) {
         for type_param in &function.type_params {
-            if type_param.kind != radix_syntax::GenericParamKind::Magnitudo {
+            if type_param.kind != radix_syntax::GenericParamKind::Size {
                 continue;
             }
             let axis = function

@@ -156,7 +156,7 @@ impl TypeChecker<'_> {
         match self.types.get(resolved) {
             Type::Param(symbol) => {
                 self.fn_scope.generics.kinds.get(symbol)
-                    == Some(&radix_syntax::GenericParamKind::Typus)
+                    == Some(&radix_syntax::GenericParamKind::Type)
             }
             _ => false,
         }
@@ -903,8 +903,7 @@ impl TypeChecker<'_> {
                 if matches!(
                     self.fn_scope.generics.kinds.get(&sym),
                     Some(
-                        radix_syntax::GenericParamKind::Typus
-                            | radix_syntax::GenericParamKind::Magnitudo
+                        radix_syntax::GenericParamKind::Type | radix_syntax::GenericParamKind::Size
                     )
                 ) {
                     self.reject_type_arg_sort(param, span);
@@ -2148,7 +2147,7 @@ impl TypeChecker<'_> {
     /// Whether `sym` names a caller-owned compile-time policy parameter (`via V`).
     fn is_policy_param_symbol(&self, sym: Symbol) -> bool {
         if let Some(kind) = self.fn_scope.generics.kinds.get(&sym) {
-            return *kind == radix_syntax::GenericParamKind::Via;
+            return *kind == radix_syntax::GenericParamKind::Policy;
         }
         self.resolver
             .lookup(sym)
@@ -2196,7 +2195,7 @@ impl TypeChecker<'_> {
     /// resolver covers imported index parameters.
     fn is_size_param_symbol(&self, sym: Symbol) -> bool {
         if let Some(kind) = self.fn_scope.generics.kinds.get(&sym) {
-            return *kind == radix_syntax::GenericParamKind::Magnitudo;
+            return *kind == radix_syntax::GenericParamKind::Size;
         }
         self.resolver
             .lookup(sym)

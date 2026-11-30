@@ -7,7 +7,7 @@ fn call_args(source: &str) -> Vec<(Option<TypeMode>, bool)> {
     let result = parse_ok_la(source);
     let program = result.program.as_ref().expect("program");
     let stmt = program.statements.last().expect("statement");
-    let StmtKind::Incipit(entry) = &stmt.kind else {
+    let StmtKind::Entry(entry) = &stmt.kind else {
         panic!("expected incipit");
     };
     let IfBody::Block(block) = &entry.body else {
@@ -32,10 +32,10 @@ fn parses_each_call_marker() {
     assert_eq!(
         modes,
         vec![
-            Some(TypeMode::In),
+            Some(TypeMode::Mut),
             Some(TypeMode::Own),
             Some(TypeMode::Copy),
-            Some(TypeMode::De),
+            Some(TypeMode::Ref),
             None
         ]
     );
@@ -60,7 +60,7 @@ fn marker_precedes_a_literal_or_list_argument() {
     assert_eq!(
         modes,
         vec![
-            Some(TypeMode::In),
+            Some(TypeMode::Mut),
             Some(TypeMode::Own),
             Some(TypeMode::Copy)
         ]
@@ -71,7 +71,7 @@ fn call_axis_flags(source: &str) -> Vec<(bool, Option<TypeMode>)> {
     let result = parse_ok_la(source);
     let program = result.program.as_ref().expect("program");
     let stmt = program.statements.last().expect("statement");
-    let StmtKind::Incipit(entry) = &stmt.kind else {
+    let StmtKind::Entry(entry) = &stmt.kind else {
         panic!("expected incipit");
     };
     let IfBody::Block(block) = &entry.body else {
@@ -91,7 +91,7 @@ fn axis_marker_parses_before_a_call_argument() {
     let args = call_axis_flags("incipit {\n    f(a, axis 1, varia b)\n}");
     assert_eq!(
         args,
-        vec![(false, None), (true, None), (false, Some(TypeMode::In))]
+        vec![(false, None), (true, None), (false, Some(TypeMode::Mut))]
     );
 }
 

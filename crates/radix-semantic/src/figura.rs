@@ -19,7 +19,7 @@
 use super::index::{IndexExpr, IndexId};
 use super::{Resolver, SymbolKind, TypeTable};
 use radix_lexer::Interner;
-use radix_syntax::{FiguraExpr, LiftExtent};
+use radix_syntax::{LiftExtent, ShapeExpr};
 use radix_types::{
     IndexArithmeticError, compose_index_affine_constant, divide_index_exact,
     evaluate_index_dimension,
@@ -131,17 +131,17 @@ pub(crate) fn resolve_shape_length_range(
 /// include a zero divisor, negative/overflowing concrete extent, non-integral division, and
 /// a non-scalar operand. No source diagnostic is emitted here.
 pub fn lower_figura_expr(
-    figura: &FiguraExpr,
+    figura: &ShapeExpr,
     resolver: &Resolver,
     types: &mut TypeTable,
 ) -> Result<IndexId, &'static str> {
     match figura {
-        FiguraExpr::Infer => {
+        ShapeExpr::Infer => {
             let var = types.fresh_index_infer_var();
             Ok(types.intern_index(IndexExpr::Infer(var)))
         }
-        FiguraExpr::Literal(value) => Ok(types.intern_index(IndexExpr::Literal(*value))),
-        FiguraExpr::Var(ident) => {
+        ShapeExpr::Literal(value) => Ok(types.intern_index(IndexExpr::Literal(*value))),
+        ShapeExpr::Var(ident) => {
             let symbol = resolve_index_param(ident.name, resolver)?;
             match symbol.kind {
                 SymbolKind::IndexParam => Ok(types.intern_index(IndexExpr::Param(ident.name))),
@@ -153,19 +153,19 @@ pub fn lower_figura_expr(
                 _ => Err(FIGURA_NOT_INDEX_PARAM_MSG),
             }
         }
-        FiguraExpr::Lift(extent) => match &**extent {
-            LiftExtent::Infer => lower_figura_expr(&FiguraExpr::Infer, resolver, types),
+        ShapeExpr::Lift(extent) => match &**extent {
+            LiftExtent::Infer => lower_figura_expr(&ShapeExpr::Infer, resolver, types),
             LiftExtent::Literal(value) => Ok(types.intern_index(IndexExpr::Literal(*value))),
             LiftExtent::Name(ident) => {
                 // This resolver-only helper preserves index meaning, not the authored lift.
                 // Runtime values and lift-context admission require the HIR lowerer's scopes.
-                lower_figura_expr(&FiguraExpr::Var(ident.clone()), resolver, types)
+                lower_figura_expr(&ShapeExpr::Var(ident.clone()), resolver, types)
             }
             LiftExtent::Paren(term) => lower_figura_expr(term, resolver, types),
             LiftExtent::Negative { .. } => Err(FIGURA_NOT_INDEX_PARAM_MSG),
             LiftExtent::Shape(_) => Err(FIGURA_LIFT_SHAPE_MSG),
         },
-        FiguraExpr::Range(range) => {
+        ShapeExpr::Range(range) => {
             let (min, max, inclusive) = resolve_shape_length_range(range)?;
             Ok(types.intern_index(IndexExpr::LengthRange {
                 min,
@@ -173,16 +173,16 @@ pub fn lower_figura_expr(
                 inclusive,
             }))
         }
-        FiguraExpr::Add(_, _) | FiguraExpr::Subtract(_, _) => {
+        ShapeExpr::Add(_, _) | ShapeExpr::Subtract(_, _) => {
             lower_figura_affine_expr(figura, resolver, types)
         }
-        FiguraExpr::Divide(value, divisor) => {
+        ShapeExpr::Divide(value, divisor) => {
             // Validate the numerator before dividing: outer affine cancellation must not erase
             // a non-integral inner division or another arithmetic obligation.
             let numerator = lower_figura_expr(value, resolver, types)?;
             divide_index_exact(types, numerator, *divisor).map_err(figura_arithmetic_error_message)
         }
-        FiguraExpr::Tuple(dims) => {
+        ShapeExpr::Tuple(dims) => {
             let lowered = dims
                 .iter()
                 .map(|dim| lower_figura_expr(dim, resolver, types))
@@ -199,7 +199,7 @@ pub fn lower_figura_expr(
 /// Lifts and parenthesized terms stop flattening too, so cancellation does not cross their
 /// separate lowering boundary. A symbolic result retains an affine obligation, not a range proof.
 fn lower_figura_affine_expr(
-    figura: &FiguraExpr,
+    figura: &ShapeExpr,
     resolver: &Resolver,
     types: &mut TypeTable,
 ) -> Result<IndexId, &'static str> {
@@ -225,17 +225,17 @@ fn lower_figura_affine_expr(
 /// # Errors
 /// Returns `IndexArithmeticError::Overflow` if accumulating any visited offset exceeds `i128`.
 pub(crate) fn flatten_figura_affine<'a>(
-    figura: &'a FiguraExpr,
+    figura: &'a ShapeExpr,
     offset: &mut i128,
-) -> Result<&'a FiguraExpr, IndexArithmeticError> {
+) -> Result<&'a ShapeExpr, IndexArithmeticError> {
     match figura {
-        FiguraExpr::Add(value, amount) => {
+        ShapeExpr::Add(value, amount) => {
             *offset = offset
                 .checked_add(i128::from(*amount))
                 .ok_or(IndexArithmeticError::Overflow)?;
             flatten_figura_affine(value, offset)
         }
-        FiguraExpr::Subtract(value, amount) => {
+        ShapeExpr::Subtract(value, amount) => {
             *offset = offset
                 .checked_sub(i128::from(*amount))
                 .ok_or(IndexArithmeticError::Overflow)?;

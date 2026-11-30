@@ -132,7 +132,7 @@ fn assert_roundtrip(
     let HirItemKind::Function(function) = &hir.items[0].kind else {
         panic!("expected function item");
     };
-    assert_eq!(function.type_params[0].kind, GenericParamKind::Via);
+    assert_eq!(function.type_params[0].kind, GenericParamKind::Policy);
 
     let emitted = FaberCodegen::new(&analysis.types, &interner)
         .generate(hir, &analysis.presentation, &locale)
@@ -157,7 +157,7 @@ fn assert_roundtrip(
     let StmtKind::Func(func) = &reparsed_program.statements[0].kind else {
         panic!("expected reparsed function");
     };
-    assert_eq!(func.type_params[0].kind, GenericParamKind::Via);
+    assert_eq!(func.type_params[0].kind, GenericParamKind::Policy);
 }
 
 #[test]

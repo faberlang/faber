@@ -296,7 +296,7 @@ fn imported_shapes() → matrix<f32, [3, 3]> {
     assert!(
         add.type_params
             .iter()
-            .all(|param| param.kind == crate::syntax::GenericParamKind::Magnitudo)
+            .all(|param| param.kind == crate::syntax::GenericParamKind::Size)
     );
     assert_eq!(
         add.params,

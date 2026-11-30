@@ -60,7 +60,7 @@ pub(crate) fn resolve_policy_domain(
         }
     };
 
-    if let Some(GenericParamDefault::Via(member, _)) = default {
+    if let Some(GenericParamDefault::Policy(member, _)) = default {
         if !members.contains(&member.name) {
             errors.push(
                 SemanticError::structured(SemanticErrorKind::OperandTypesInvalid, member.span)

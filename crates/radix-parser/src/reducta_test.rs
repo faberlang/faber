@@ -497,7 +497,7 @@ fn a_for_head_still_owns_the_cum_between_its_sources() {
     // must reach the enclosing clause rather than the reduction's lockstep head.
     let result = parse_program_la("itera ex reducta via summa ex xs cum ys sit x cum y { tacet }");
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Itera(stmt) = &program.statements[0].kind else {
+    let StmtKind::For(stmt) = &program.statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses[0].sources.len(), 2);
@@ -523,7 +523,7 @@ fn a_for_head_owns_the_join_after_a_range_reduction_source() {
     ] {
         let result = parse_program_la(source);
         let program = result.program.as_ref().expect("program");
-        let StmtKind::Itera(stmt) = &program.statements[0].kind else {
+        let StmtKind::For(stmt) = &program.statements[0].kind else {
             panic!("expected itera: {source}");
         };
         assert_eq!(stmt.clauses[0].sources.len(), 2, "{source}");
@@ -678,7 +678,7 @@ fn reduction_binder_conversion_tails_survive_filters_and_compact_bodies() {
     assert_eq!(reduction.filters.len(), 1);
     let body = reduction.body.as_ref().expect("compact body");
     assert_eq!(body.statements.len(), 1);
-    assert!(matches!(body.statements[0].kind, StmtKind::Redde(_)));
+    assert!(matches!(body.statements[0].kind, StmtKind::Return(_)));
 
     let retired = parse_program_la("reducta via summa ex xs et ys sit x et y ↦ 0‥10 ∴ x + y");
     assert!(
@@ -732,13 +732,13 @@ fn reduction_conversion_recovery_comparisons_preserve_body_and_diagnostic() {
 #[test]
 fn for_and_reduce_heads_accept_repeatable_filter_guards() {
     let for_en = parse_ok_en("for from xs let x if x ≻ 0 if x ≺ 10 { print x }");
-    let StmtKind::Itera(itera) = &for_en.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(itera) = &for_en.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera statement");
     };
     assert_eq!(itera.filters.len(), 2);
 
     let for_la = parse_ok_la("itera ex xs sit x si x ≻ 0 { scribe x }");
-    let StmtKind::Itera(itera_la) = &for_la.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(itera_la) = &for_la.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera statement");
     };
     assert_eq!(itera_la.filters.len(), 1);
@@ -759,7 +759,7 @@ fn for_and_reduce_heads_accept_repeatable_filter_guards() {
 
     // Inside a `for` loop source, `sit x si cond { ... }` still belongs to the enclosing `for` loop.
     let nested = parse_program_la("itera ex reducta via summa ex xs sit x si x ≻ 0 { scribe x }");
-    let StmtKind::Itera(outer) = &nested.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(outer) = &nested.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected outer itera statement");
     };
     assert_eq!(outer.filters.len(), 1);
@@ -785,7 +785,7 @@ fn parses_glyph_heads_and_compact_therefore_bodies() {
         assert_eq!(reduction.op, expected_op);
         let body = reduction.body.as_ref().expect("compact body");
         assert_eq!(body.statements.len(), 1);
-        assert!(matches!(body.statements[0].kind, StmtKind::Redde(_)));
+        assert!(matches!(body.statements[0].kind, StmtKind::Return(_)));
     }
 
     let en = parse_ok_en("∑ from s and t let x and y ∴ x * y");
@@ -797,7 +797,7 @@ fn parses_glyph_heads_and_compact_therefore_bodies() {
     assert_eq!(lockstep.lockstep_bindings.len(), 1);
     let body = lockstep.body.as_ref().expect("compact body");
     assert_eq!(body.statements.len(), 1);
-    assert!(matches!(body.statements[0].kind, StmtKind::Redde(_)));
+    assert!(matches!(body.statements[0].kind, StmtKind::Return(_)));
 }
 
 #[test]

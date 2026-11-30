@@ -78,9 +78,9 @@ fn error_expr(lowerer: &mut Lowerer, span: Span) -> HirExpression {
 fn lower_param_mode(mode: AstParamMode) -> HirParamMode {
     match mode {
         AstParamMode::Owned => HirParamMode::Owned,
-        AstParamMode::De => HirParamMode::De,
-        AstParamMode::In => HirParamMode::In,
-        AstParamMode::Ex => HirParamMode::Ex,
+        AstParamMode::Ref => HirParamMode::De,
+        AstParamMode::Mut => HirParamMode::In,
+        AstParamMode::From => HirParamMode::Ex,
         AstParamMode::Axis => HirParamMode::Axis,
     }
 }
@@ -102,8 +102,8 @@ impl Lowerer<'_> {
         if readonly {
             for (param, source) in params.iter().zip(authored) {
                 if param.mode == HirParamMode::In
-                    || source.mode == AstParamMode::In
-                    || source.ty.mode == Some(radix_syntax::TypeMode::In)
+                    || source.mode == AstParamMode::Mut
+                    || source.ty.mode == Some(radix_syntax::TypeMode::Mut)
                 {
                     self.push_error(
                         crate::SemanticErrorKind::TypeMismatch,
@@ -257,15 +257,15 @@ impl Lowerer<'_> {
                     // declared sort, so lowering maps the payload without
                     // re-checking the pairing.
                     default: param.default.as_ref().map(|default| match default {
-                        radix_syntax::GenericParamDefault::Typus(ty) => {
+                        radix_syntax::GenericParamDefault::Type(ty) => {
                             radix_types::SemanticGenericParamDefault::Typus(
                                 self.lower_parameter_type(ty),
                             )
                         }
-                        radix_syntax::GenericParamDefault::Magnitudo { value, .. } => {
+                        radix_syntax::GenericParamDefault::Size { value, .. } => {
                             radix_types::SemanticGenericParamDefault::Magnitudo(*value)
                         }
-                        radix_syntax::GenericParamDefault::Via(member, _) => {
+                        radix_syntax::GenericParamDefault::Policy(member, _) => {
                             radix_types::SemanticGenericParamDefault::Via(member.name)
                         }
                     }),
@@ -1628,7 +1628,7 @@ fn retired_import_clause_form(kind: &ImportKind, clause: ImportClause) -> Option
         (ImportClause::Bare, ImportKind::Named { alias: Some(_), .. }) => Some("name as alias"),
         (ImportClause::Bare, ImportKind::Named { .. }) => Some("name"),
         (ImportClause::Wildcard, ImportKind::Wildcard { .. }) => Some("* as alias"),
-        (ImportClause::Fixum, ImportKind::Selective { .. }) => Some("const"),
+        (ImportClause::Const, ImportKind::Selective { .. }) => Some("const"),
         _ => None,
     }
 }
@@ -1662,9 +1662,9 @@ fn modifier_bindings(
     let mut out = Vec::new();
     for modifier in modifiers {
         match modifier {
-            radix_syntax::FuncModifier::Errata(ident) => out.push((Kind::Errata, ident)),
-            radix_syntax::FuncModifier::Optiones(ident) => out.push((Kind::Optiones, ident)),
-            radix_syntax::FuncModifier::Exitus(radix_syntax::ExitusValue::Name(ident)) => {
+            radix_syntax::FuncModifier::Errors(ident) => out.push((Kind::Errata, ident)),
+            radix_syntax::FuncModifier::Options(ident) => out.push((Kind::Optiones, ident)),
+            radix_syntax::FuncModifier::Exit(radix_syntax::ExitValue::Name(ident)) => {
                 out.push((Kind::Exitus, ident));
             }
             _ => {}
@@ -1679,7 +1679,7 @@ fn command_argument_binding(
     modifiers: &[radix_syntax::FuncModifier],
 ) -> Option<&radix_syntax::Ident> {
     modifiers.iter().find_map(|modifier| match modifier {
-        radix_syntax::FuncModifier::Argumenta(ident) => Some(ident),
+        radix_syntax::FuncModifier::Arguments(ident) => Some(ident),
         _ => None,
     })
 }
@@ -1767,9 +1767,9 @@ fn callable_qualifiers_from_modifiers(
     let mut qualifiers = crate::scope::CallableQualifiers::default();
     for modifier in modifiers {
         match modifier {
-            radix_syntax::FuncModifier::Liber => qualifiers.is_free = true,
-            radix_syntax::FuncModifier::Purus => qualifiers.is_pure = true,
-            radix_syntax::FuncModifier::Immutata => qualifiers.is_readonly = true,
+            radix_syntax::FuncModifier::Free => qualifiers.is_free = true,
+            radix_syntax::FuncModifier::Pure => qualifiers.is_pure = true,
+            radix_syntax::FuncModifier::Unchanged => qualifiers.is_readonly = true,
             _ => {}
         }
     }

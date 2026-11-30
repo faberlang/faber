@@ -123,7 +123,7 @@ fn bare_import_before_async_main_keeps_the_entry_keyword_out_of_the_binding() {
     let program = parsed.program.as_ref().expect("program");
     assert!(program.statements.iter().any(|stmt| matches!(
         &stmt.kind,
-        radix_syntax::StmtKind::Incipit(entry) if entry.is_async
+        radix_syntax::StmtKind::Entry(entry) if entry.is_async
     )));
 }
 

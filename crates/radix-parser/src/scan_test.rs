@@ -11,7 +11,7 @@ fn scan_binder_conversion_tail_is_retained_and_type_before_name_is_refused() {
     let StmtKind::Func(function) = &program.statements[0].kind else {
         panic!("expected function");
     };
-    let StmtKind::Redde(statement) = &function.body.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::Return(statement) = &function.body.as_ref().unwrap().statements[0].kind else {
         panic!("expected return");
     };
     let ExprKind::Scan(scan) = &statement.value.as_ref().expect("return value").kind else {
@@ -68,7 +68,7 @@ fn scan_node_keeps_default_inclusive_row_major_order() {
     let StmtKind::Func(function) = &program.statements[0].kind else {
         panic!("expected function");
     };
-    let StmtKind::Redde(statement) = &function.body.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::Return(statement) = &function.body.as_ref().unwrap().statements[0].kind else {
         panic!("expected return");
     };
     let ExprKind::Scan(scan) = &statement.value.as_ref().expect("return value").kind else {
@@ -91,7 +91,7 @@ fn scan_node_keeps_explicit_total_order_and_group_clauses() {
     let StmtKind::Func(function) = &program.statements[0].kind else {
         panic!("expected function");
     };
-    let StmtKind::Redde(statement) = &function.body.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::Return(statement) = &function.body.as_ref().unwrap().statements[0].kind else {
         panic!("expected return");
     };
     let ExprKind::Scan(scan) = &statement.value.as_ref().expect("return value").kind else {
@@ -110,7 +110,7 @@ fn trailing_coalesce_wraps_the_whole_scan_expression() {
     let StmtKind::Func(function) = &program.statements[0].kind else {
         panic!("expected function");
     };
-    let StmtKind::Redde(statement) = &function.body.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::Return(statement) = &function.body.as_ref().unwrap().statements[0].kind else {
         panic!("expected return");
     };
     let ExprKind::Binary(coalesce) = &statement.value.as_ref().expect("return value").kind else {
@@ -135,7 +135,8 @@ fn scan_retains_positional_operators_for_semantic_refusal() {
         let StmtKind::Func(function) = &program.statements[0].kind else {
             panic!("expected function")
         };
-        let StmtKind::Redde(statement) = &function.body.as_ref().unwrap().statements[0].kind else {
+        let StmtKind::Return(statement) = &function.body.as_ref().unwrap().statements[0].kind
+        else {
             panic!("expected return")
         };
         let ExprKind::Scan(scan) = &statement.value.as_ref().unwrap().kind else {

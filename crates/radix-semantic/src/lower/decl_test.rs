@@ -216,10 +216,10 @@ fn readonly_modifier_is_explicit_in_callable_qualifiers() {
 
     let plain = super::callable_qualifiers_from_modifiers(&[]);
     assert!(!plain.is_readonly);
-    let pure = super::callable_qualifiers_from_modifiers(&[FuncModifier::Purus]);
+    let pure = super::callable_qualifiers_from_modifiers(&[FuncModifier::Pure]);
     assert!(pure.is_pure);
     assert!(!pure.is_readonly);
-    let readonly = super::callable_qualifiers_from_modifiers(&[FuncModifier::Immutata]);
+    let readonly = super::callable_qualifiers_from_modifiers(&[FuncModifier::Unchanged]);
     assert!(readonly.is_readonly);
     assert!(!readonly.is_pure);
     assert!(!readonly.is_free);
@@ -230,7 +230,7 @@ fn readonly_qualifier_survives_closure_side_table() {
     let mut resolver = crate::Resolver::new();
     let id = radix_hir::HirId(1);
     let qualifiers =
-        super::callable_qualifiers_from_modifiers(&[radix_syntax::FuncModifier::Immutata]);
+        super::callable_qualifiers_from_modifiers(&[radix_syntax::FuncModifier::Unchanged]);
     resolver.record_clausura_qualifiers(id, qualifiers);
     assert_eq!(resolver.clausura_qualifiers(id), qualifiers);
     assert!(

@@ -144,11 +144,11 @@ fn fac_closure_blocks_keep_compact_form_and_marker() {
             panic!("expected explicit fac body: {code}");
         };
         let expected = match kind {
-            HirBreakableKind::FacOmnia => radix_syntax::FacModifier::Omnia,
-            HirBreakableKind::FacBatch => radix_syntax::FacModifier::Batch,
-            HirBreakableKind::FacMachina => radix_syntax::FacModifier::Machina,
-            HirBreakableKind::FacIdonea => radix_syntax::FacModifier::Idonea,
-            _ => radix_syntax::FacModifier::None,
+            HirBreakableKind::FacOmnia => radix_syntax::DoModifier::All,
+            HirBreakableKind::FacBatch => radix_syntax::DoModifier::Batch,
+            HirBreakableKind::FacMachina => radix_syntax::DoModifier::Device,
+            HirBreakableKind::FacIdonea => radix_syntax::DoModifier::Eligible,
+            _ => radix_syntax::DoModifier::None,
         };
         assert_eq!(fac.modifier, expected, "{code}");
     }

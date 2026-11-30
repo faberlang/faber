@@ -145,8 +145,8 @@ pub const ISSUE_COPY_NONDUPLICABLE_MEMBER: &str = "copy_nonduplicable_member";
 #[must_use]
 pub fn access_marker_from_type_mode(mode: radix_syntax::TypeMode) -> AccessMarker {
     match mode {
-        radix_syntax::TypeMode::De => AccessMarker::Ref,
-        radix_syntax::TypeMode::In => AccessMarker::Mut,
+        radix_syntax::TypeMode::Ref => AccessMarker::Ref,
+        radix_syntax::TypeMode::Mut => AccessMarker::Mut,
         radix_syntax::TypeMode::Own => AccessMarker::Own,
         radix_syntax::TypeMode::Copy => AccessMarker::Copy,
     }

@@ -62,7 +62,7 @@ fn imported_box_interface() -> FileInterface {
             name: "Box".to_owned(),
             params: vec![InterfaceGenericParam {
                 name: "T".to_owned(),
-                kind: radix_syntax::GenericParamKind::Typus,
+                kind: radix_syntax::GenericParamKind::Type,
             }],
             fields: vec![InterfaceStructField {
                 name: "value".to_owned(),
@@ -70,8 +70,8 @@ fn imported_box_interface() -> FileInterface {
                 optional: true,
                 required: false,
                 default: None,
-                modifier: Some(radix_syntax::FieldModifier::Varia),
-                visibility: radix_syntax::MemberVisibility::Publica,
+                modifier: Some(radix_syntax::FieldModifier::Mut),
+                visibility: radix_syntax::MemberVisibility::Public,
             }],
             methods: Vec::new(),
             annotation_contract: None,

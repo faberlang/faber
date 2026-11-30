@@ -78,7 +78,7 @@ pub fn validate_kernel_imports(
         if is_kernel_glob_import_path(path) {
             // Re-exporting the manifest surface under the importer's own
             // visibility is refused: the glob may only bind a local alias.
-            if matches!(decl.visibility, Visibility::Publica) {
+            if matches!(decl.visibility, Visibility::Public) {
                 errors.push(
                     SemanticError::structured(SemanticErrorKind::ImportAbsent, decl.span)
                         .with_arg("issue", "kernel_glob_reexport")

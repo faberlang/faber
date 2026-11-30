@@ -390,7 +390,7 @@ fn en_print_paren_form_is_user_call_not_scribe() {
     };
     let body = func.body.as_ref().expect("function body");
     assert!(
-        matches!(body.statements[0].kind, StmtKind::Scribe(_)),
+        matches!(body.statements[0].kind, StmtKind::Output(_)),
         "bare `print print` stays the output statement, got {:?}",
         body.statements[0].kind
     );

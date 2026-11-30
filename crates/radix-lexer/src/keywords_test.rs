@@ -497,7 +497,7 @@ fn gregatim_is_a_distinct_fac_modifier_only_keyword_identity() {
     let KeywordScope::Contextual(owners) = spec.scope else {
         panic!("gregatim must be contextual");
     };
-    assert_eq!(owners, &[KeywordOwner::FacModifier]);
+    assert_eq!(owners, &[KeywordOwner::DoModifier]);
     let lexed = crate::lex("gregatim");
     assert!(lexed.success());
     assert!(matches!(lexed.tokens[0].kind, TokenKind::Ident(_)));

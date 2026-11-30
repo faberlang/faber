@@ -143,11 +143,11 @@ pub enum StmtKind {
     /// Import request; resolution is outside syntax.
     Import(ImportDecl),
     /// `probandum` test suite.
-    Probandum(ProbandumDecl),
+    Describe(DescribeDecl),
     /// `proba` test case.
-    Proba(ProbaCase),
+    Test(TestCase),
     /// `ex <expr> fixum|varia <fields>`
-    Ex(ExStmt),
+    Extract(ExtractStmt),
     /// Standalone braced statement sequence.
     Block(BlockStmt),
     /// Expression in statement position.
@@ -155,49 +155,49 @@ pub enum StmtKind {
     /// Postfix `↑` / `↓`.
     IncDec(IncDecStmt),
     /// `si` conditional.
-    Si(SiStmt),
+    If(IfStmt),
     /// `dum` loop.
-    Dum(DumStmt),
+    While(WhileStmt),
     /// `itera` loop.
-    Itera(IteraStmt),
+    For(ForStmt),
     /// Contextual `siste` transfer from a carried-reduction body.
-    Siste,
+    Stop,
     /// `elige` switch.
-    Elige(EligeStmt),
+    Switch(SwitchStmt),
     /// `discerne` pattern match.
-    Discerne(DiscerneStmt),
+    Match(MatchStmt),
     /// `custodi` guard.
-    Custodi(CustodiStmt),
+    Guard(GuardStmt),
     /// `fac` scoped block.
-    Fac(FacStmt),
+    Do(DoStmt),
     /// `redde` return.
-    Redde(ReddeStmt),
+    Return(ReturnStmt),
     /// `redde filum` / `return thread`: end the current lane iteration.
-    ReddeFilum(ReddeFilumStmt),
+    ReturnThread(ReturnThreadStmt),
     /// `rumpe` break.
-    Rumpe(RumpeStmt),
+    Break(BreakStmt),
     /// `perge` continue.
-    Perge(PergeStmt),
+    Continue(ContinueStmt),
     /// `iace` throw.
-    Iace(IaceStmt),
+    Throw(ThrowStmt),
     /// `mori` panic.
-    Mori(MoriStmt),
+    Panic(PanicStmt),
     /// `tacet` explicit noop.
-    Tacet(TacetStmt),
+    Pass(PassStmt),
     /// `adfirma` assert.
-    Adfirma(AdfirmaStmt),
+    Assert(AssertStmt),
     /// `requirit` recoverable guard (en surface `require`).
     Require(RequireStmt),
     /// `reice` recoverable reject guard (en surface `reject`).
     Reject(RejectStmt),
     /// `nota` / `vide` / `mone` / `scribe` diagnostics.
-    Scribe(ScribeStmt),
+    Output(OutputStmt),
     /// `incipit` / `incipiet` entry point.
-    Incipit(IncipitStmt),
+    Entry(EntryStmt),
     /// `reddet future` await-return (`fiet` only).
-    Reddet(ReddetStmt),
+    ReturnAwait(ReturnAwaitStmt),
     /// `tacebit future` await-discard.
-    Tacebit(TacebitStmt),
+    AwaitDiscard(AwaitDiscardStmt),
 }
 
 // =============================================================================
@@ -277,7 +277,7 @@ pub enum BindingPattern {
     /// Named-field destructuring; aliases and optional rest name are retained.
     Object {
         /// Selected source fields and aliases in source order.
-        fields: Vec<ExField>,
+        fields: Vec<ExtractField>,
         /// Optional name capturing unselected fields; `None` when omitted.
         is_rest: Option<Ident>,
         /// Source span of the full destructuring pattern.
@@ -376,11 +376,11 @@ pub struct FuncDecl {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GenericParamKind {
     /// Type parameter (`T`, `U`, …).
-    Typus,
+    Type,
     /// Compile-time size/index parameter (`magnitudo N`).
-    Magnitudo,
+    Size,
     /// Compile-time policy parameter (`via V`).
-    Via,
+    Policy,
 }
 
 /// One generic parameter with its declared sort, optional default, and contract bounds.
@@ -461,17 +461,17 @@ pub enum TypeParamDomain {
 /// Source-shaped default on one generic parameter.
 #[derive(Debug)]
 pub enum GenericParamDefault {
-    /// Type default (`T = type_annotation`), legal on `Typus` parameters.
-    Typus(Box<TypeExpr>),
-    /// Natural-literal default (`magnitudo D = 64`), legal on `Magnitudo`
+    /// Type default (`T = type_annotation`), legal on `Type` parameters.
+    Type(Box<TypeExpr>),
+    /// Natural-literal default (`magnitudo D = 64`), legal on `Size`
     /// parameters; `value` is the magnitude and `span` locates the default.
     /// Runtime expressions and dependent defaults are not part of
     /// the grammar.
-    Magnitudo { value: u64, span: Span },
-    /// Bare policy-member default (`via P = summa`), legal on `Via`
+    Size { value: u64, span: Span },
+    /// Bare policy-member default (`via P = summa`), legal on `Policy`
     /// parameters; the member is unresolved and checked against the
     /// parameter's domain, if any, by semantic analysis.
-    Via(Ident, Span),
+    Policy(Ident, Span),
 }
 
 /// One value-parameter slot, including its declared type and call-facing alias/default.
@@ -511,13 +511,13 @@ pub enum AstParamMode {
     Owned,
 
     /// `de`: shared borrow-like parameter mode.
-    De,
+    Ref,
 
     /// `in`: mutable borrow-like parameter mode.
-    In,
+    Mut,
 
     /// `ex`: explicit move mode.
-    Ex,
+    From,
 
     /// `axis`: the parameter is a number that names an axis. A marker word
     /// before the type (`axis int a`), echoed at the call; not a type.
@@ -532,26 +532,26 @@ pub enum AstParamMode {
 #[derive(Debug)]
 pub enum FuncModifier {
     /// `argumenta NAME` argument binding modifier.
-    Argumenta(Ident),
+    Arguments(Ident),
     /// `errata NAME` error binding modifier.
-    Errata(Ident),
+    Errors(Ident),
     /// `exitus` exit-status name or numeric payload.
-    Exitus(ExitusValue),
+    Exit(ExitValue),
     /// `iacit` throwing marker; carries no explicit error type.
-    Iacit,
+    Throws,
     /// Authored `immutata` callable modifier, interpreted after parsing.
-    Immutata,
+    Unchanged,
     /// `liber` capture-free callable modifier (`en: free`).
-    Liber,
+    Free,
     /// `optiones NAME` option-binding modifier.
-    Optiones(Ident),
+    Options(Ident),
     /// `purus` effect-free callable modifier (`en: pure`).
-    Purus,
+    Pure,
 }
 
 /// Authored exit-status modifier payload; resolving a name or checking a status is deferred.
 #[derive(Debug)]
-pub enum ExitusValue {
+pub enum ExitValue {
     /// Unresolved named exit status.
     Name(Ident),
     /// Written signed numeric exit status; policy/range checking is deferred.
@@ -611,7 +611,7 @@ pub enum ClassMemberKind {
 /// Leading modifier of a `genus` field.
 ///
 /// A field declares exactly one: `sit` (en `let`; per instance, set only at
-/// construction; the variant keeps its historical `Fixum` name), `varia` (per
+/// construction), `varia` (per
 /// instance, reassignable) or `fixum` (en `const`; a type-level compile-time
 /// constant, read-only, `=` initializer required). The retired `generis` (en
 /// `static`) word is `PARSE010 static_member_retired`. `None` is an unmarked
@@ -619,9 +619,9 @@ pub enum ClassMemberKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FieldModifier {
     /// `sit` instance field assigned during construction; the variant name is historical.
-    Fixum,
+    Let,
     /// Reassignable per-instance field.
-    Varia,
+    Mut,
     /// Read-only type-level compile-time constant, written with `=`.
     Const,
 }
@@ -636,11 +636,11 @@ pub enum FieldModifier {
 pub enum MemberVisibility {
     /// Public member; default when no visibility annotation is written.
     #[default]
-    Publica,
+    Public,
     /// Accessible within the declaring package.
-    Interna,
+    Internal,
     /// Accessible within the declaring module and its co-located test section.
-    Privata,
+    Private,
 }
 
 /// A declared field or type-level constant before initializer/type/access validation.
@@ -857,7 +857,7 @@ pub enum ImportClause {
     /// No binding clause; the module binds under the path-derived default name.
     Omitted,
     /// Canonical `sit` marker: one module binding or a braced member pattern.
-    Sit,
+    Bind,
     /// Braced import record (`importa { ex = …, … }`), not a sugar tail.
     Record,
     /// Retired unmarked tail: `import from "x" name [as alias]`.
@@ -865,7 +865,7 @@ pub enum ImportClause {
     /// Retired wildcard tail: `import from "x" * as alias`.
     Wildcard,
     /// Retired member selector: `import from "x" const A, B as C`.
-    Fixum,
+    Const,
 }
 
 /// An import request and binding shape; module loading and path resolution happen elsewhere.
@@ -896,10 +896,10 @@ pub struct ImportDecl {
 pub enum Visibility {
     /// No re-export; the default when no import marker is written.
     /// The parser rejects an explicitly written `privata` import marker.
-    Privata,
+    Private,
 
     /// `publica` import visibility marker: re-export (`pub use`).
-    Publica,
+    Public,
 }
 
 /// Parser-level import binding form.
@@ -947,14 +947,14 @@ pub struct ImportValueBinding {
 
 /// A named test suite with modifiers and grouped setup, test, and nested-suite declarations.
 #[derive(Debug)]
-pub struct ProbandumDecl {
+pub struct DescribeDecl {
     /// Suite-name string symbol in the associated interner.
     pub name: Symbol,
 
     /// Test-suite modifiers that later test lowering interprets.
-    pub modifiers: Vec<ProbaModifier>,
+    pub modifiers: Vec<TestModifier>,
     /// Authored body; execution and body legality are handled after parsing.
-    pub body: ProbandumBody,
+    pub body: DescribeBody,
     /// Source byte span covering this construct.
     pub span: Span,
 }
@@ -964,20 +964,20 @@ pub struct ProbandumDecl {
 /// Each vector retains order within its role; relative order across roles is not
 /// represented. Empty vectors mean that no members of that role were parsed.
 #[derive(Debug)]
-pub struct ProbandumBody {
+pub struct DescribeBody {
     /// Setup and teardown hooks in their source order, partitioned from tests and suites.
-    pub setup: Vec<PraeparaBlock>,
+    pub setup: Vec<TestHookBlock>,
     /// Direct test cases in source order; empty when this suite declares none.
-    pub tests: Vec<ProbaCase>,
+    pub tests: Vec<TestCase>,
     /// Nested suites in source order; empty when none were written.
-    pub nested: Vec<ProbandumDecl>,
+    pub nested: Vec<DescribeDecl>,
 }
 
 /// A suite setup/teardown hook with authored timing and all-tests markers.
 #[derive(Debug)]
-pub struct PraeparaBlock {
+pub struct TestHookBlock {
     /// Authored setup/teardown and sync/async hook category.
-    pub kind: PraeparaKind,
+    pub kind: TestHookKind,
     /// Whether the all-tests marker was written; hook scheduling belongs to the test consumer.
     pub all: bool,
     /// Authored body; execution and body legality are handled after parsing.
@@ -988,22 +988,22 @@ pub struct PraeparaBlock {
 
 /// Setup versus teardown and synchronous versus asynchronous hook spelling.
 #[derive(Debug, Clone, Copy)]
-pub enum PraeparaKind {
+pub enum TestHookKind {
     /// Synchronous setup hook.
-    Praepara,
+    Setup,
     /// Asynchronous setup hook.
-    Praeparabit,
+    SetupAsync,
     /// Synchronous teardown hook.
-    Postpara,
+    Teardown,
     /// Asynchronous teardown hook.
-    Postparabit,
+    TeardownAsync,
 }
 
 /// A test body with its literal name and authored execution-selection modifiers.
 #[derive(Debug)]
-pub struct ProbaCase {
+pub struct TestCase {
     /// Authored modifiers in source order; empty when none were written.
-    pub modifiers: Vec<ProbaModifier>,
+    pub modifiers: Vec<TestModifier>,
     /// Test-name string symbol in the associated interner.
     pub name: Symbol,
     /// Authored body; execution and body legality are handled after parsing.
@@ -1017,28 +1017,28 @@ pub struct ProbaCase {
 /// The AST preserves these modifiers as declared; scheduling behavior, target
 /// filtering, retries, and timing policy are owned by the test backend.
 #[derive(Debug, Clone)]
-pub enum ProbaModifier {
+pub enum TestModifier {
     /// Expected-failure marker.
-    Erratur,
+    ExpectedFailure,
     /// Retry/flakiness count as written; range and execution policy belong to the test consumer.
-    Fragilis(i64),
+    Flaky(i64),
     /// Future-test marker with a reason string symbol.
-    Futurum(Symbol),
+    Future(Symbol),
     /// Measurement marker.
-    Metior,
+    Measure,
     /// Skip marker with a reason string symbol.
-    Omitte(Symbol),
+    Skip(Symbol),
     /// Repetition count as written; scheduling is deferred.
-    Repete(i64),
+    Repeat(i64),
     /// Exclusive-selection marker.
-    Solum,
+    Only,
     /// Environment/target selection string; interpretation is deferred.
-    SolumIn(Symbol),
+    OnlyIn(Symbol),
     /// Tag string symbol used for test selection.
     Tag(Symbol),
     /// Wall-clock timeout in seconds as written; `proba` rejects non-positive values
     /// when constructing its execution plan rather than enforcing the range here.
-    Temporis(i64),
+    Timeout(i64),
 }
 
 // =============================================================================
@@ -1096,15 +1096,15 @@ pub enum IncDecOp {
 
 /// A conditional with a block/single-statement body, optional catch, and optional else chain.
 #[derive(Debug)]
-pub struct SiStmt {
+pub struct IfStmt {
     /// Condition expression; boolean compatibility is checked semantically.
     pub cond: Box<Expr>,
     /// Body for the true branch.
     pub then: IfBody,
     /// Attached error-handler clause, or `None` when no `cape` was written.
-    pub catch: Option<CapeClause>,
+    pub catch: Option<CatchClause>,
     /// Else/else-if continuation, or `None` when absent.
-    pub else_: Option<SecusClause>,
+    pub else_: Option<ElseClause>,
 }
 
 /// Authored body form shared by control-flow statements; preserves braces versus `ergo`.
@@ -1113,16 +1113,16 @@ pub enum IfBody {
     /// Braced body preserving its closing trivia.
     Block(BlockStmt),
     /// Single statement introduced by `ergo`, without a synthetic block.
-    Ergo(Box<Stmt>),
+    Then(Box<Stmt>),
 }
 
 /// An else-chain link with its own leading trivia and any branch-local catch.
 #[derive(Debug)]
-pub enum SecusClause {
+pub enum ElseClause {
     /// An else-if link; `stmt` owns the nested conditional.
-    Sin {
+    ElseIf {
         /// Nested conditional forming the next else-if link.
-        stmt: Box<SiStmt>,
+        stmt: Box<IfStmt>,
         /// Leading trivia (comments and blank lines) before the `sin` branch link.
         leading_trivia: Vec<Trivia>,
     },
@@ -1131,7 +1131,7 @@ pub enum SecusClause {
         /// Braced else body.
         body: BlockStmt,
         /// Attached error-handler clause, or `None` when no `cape` was written.
-        catch: Option<CapeClause>,
+        catch: Option<CatchClause>,
         /// Comments and newlines before this construct, in source order; empty when none attach.
         leading_trivia: Vec<Trivia>,
     },
@@ -1140,7 +1140,7 @@ pub enum SecusClause {
         /// Single else statement.
         stmt: Box<Stmt>,
         /// Attached error-handler clause, or `None` when no `cape` was written.
-        catch: Option<CapeClause>,
+        catch: Option<CatchClause>,
         /// Comments and newlines before this construct, in source order; empty when none attach.
         leading_trivia: Vec<Trivia>,
     },
@@ -1148,20 +1148,20 @@ pub enum SecusClause {
 
 /// A pre-test loop and its optional attached error handler.
 #[derive(Debug)]
-pub struct DumStmt {
+pub struct WhileStmt {
     /// Condition expression; boolean compatibility is checked semantically.
     pub cond: Box<Expr>,
     /// Authored body; execution and body legality are handled after parsing.
     pub body: IfBody,
     /// Attached error-handler clause, or `None` when no `cape` was written.
-    pub catch: Option<CapeClause>,
+    pub catch: Option<CatchClause>,
 }
 
 /// One iteration clause: one mode and its same-level lockstep sources/binders.
 #[derive(Debug)]
-pub struct IteraClause {
+pub struct ForClause {
     /// Source iteration category selected by `ex`, `de`, or `ab`.
-    pub mode: IteraMode,
+    pub mode: ForMode,
     /// Source expressions joined by `and` within this clause.
     pub sources: Vec<Expr>,
 }
@@ -1172,9 +1172,9 @@ pub struct IteraClause {
 /// clause are paired in lockstep. Semantic lowering validates the exact mode and
 /// source shape for each clause.
 #[derive(Debug)]
-pub struct IteraStmt {
+pub struct ForStmt {
     /// Loop clauses, ordered outermost to innermost. `de` has exactly one clause.
-    pub clauses: Vec<IteraClause>,
+    pub clauses: Vec<ForClause>,
     /// Binders grouped clause-by-clause. A group count mismatch is preserved
     /// for the semantic named refusal rather than repaired by the parser.
     pub bindings: Vec<Vec<BindingPattern>>,
@@ -1195,36 +1195,36 @@ pub struct IteraStmt {
     /// Authored body; execution and body legality are handled after parsing.
     pub body: IfBody,
     /// Attached error-handler clause, or `None` when no `cape` was written.
-    pub catch: Option<CapeClause>,
+    pub catch: Option<CatchClause>,
 }
 
 /// Iteration source mode; semantic lowering selects element, key, or range behavior.
 #[derive(Debug, Clone, Copy)]
-pub enum IteraMode {
+pub enum ForMode {
     /// Element/value iteration (`ex`).
-    Ex,
+    From,
     /// Key iteration (`de`) over one source.
-    De,
+    Ref,
     /// Range iteration (`ab`).
-    Ab,
+    Range,
 }
 
 /// Value-switch syntax with ordered cases and optional default and catch clauses.
 #[derive(Debug)]
-pub struct EligeStmt {
+pub struct SwitchStmt {
     /// Subject value evaluated by the switch.
     pub expr: Box<Expr>,
     /// Case clauses in source order; values are checked later.
-    pub cases: Vec<CasuCase>,
+    pub cases: Vec<SwitchCase>,
     /// Fallback clause, or `None` when no default was written.
-    pub default: Option<CeterumDefault>,
+    pub default: Option<DefaultCase>,
     /// Attached error-handler clause, or `None` when no `cape` was written.
-    pub catch: Option<CapeClause>,
+    pub catch: Option<CatchClause>,
 }
 
 /// One value-switch case; the case expression is not a resolved constant here.
 #[derive(Debug)]
-pub struct CasuCase {
+pub struct SwitchCase {
     /// Authored value expression, not a constant-folded or typechecked result.
     pub value: Box<Expr>,
     /// Authored body; execution and body legality are handled after parsing.
@@ -1235,7 +1235,7 @@ pub struct CasuCase {
 
 /// Fallback body shared by switch and pattern-match syntax.
 #[derive(Debug)]
-pub struct CeterumDefault {
+pub struct DefaultCase {
     /// Authored body; execution and body legality are handled after parsing.
     pub body: IfBody,
     /// Source byte span covering this construct.
@@ -1244,20 +1244,20 @@ pub struct CeterumDefault {
 
 /// A multi-subject pattern match before pattern compatibility and coverage analysis.
 #[derive(Debug)]
-pub struct DiscerneStmt {
+pub struct MatchStmt {
     /// `omnia` marker requiring exhaustive semantic coverage.
     pub exhaustive: bool,
     /// Scrutinee expressions in source order; arms match positions against this sequence.
     pub subjects: Vec<Expr>,
     /// Match arms in source order; syntax alone does not establish coverage.
-    pub arms: Vec<CasuArm>,
+    pub arms: Vec<MatchArm>,
     /// Fallback clause, or `None` when no default was written.
-    pub default: Option<CeterumDefault>,
+    pub default: Option<DefaultCase>,
 }
 
 /// One match arm with a pattern per subject and an authored body.
 #[derive(Debug)]
-pub struct CasuArm {
+pub struct MatchArm {
     /// Patterns in subject order; arity and compatibility are semantic obligations.
     pub patterns: Vec<Pattern>,
     /// Authored body; execution and body legality are handled after parsing.
@@ -1319,20 +1319,20 @@ pub enum PatternBind {
         /// Authored reassignment policy for introduced bindings.
         mutability: AstMutability,
         /// Payload-slot selections and optional aliases in source order.
-        bindings: Vec<ExField>,
+        bindings: Vec<ExtractField>,
     },
 }
 
 /// Ordered guard clauses whose lowering determines conditional control flow.
 #[derive(Debug)]
-pub struct CustodiStmt {
+pub struct GuardStmt {
     /// Guard clauses in source order; empty represents no parsed clauses.
-    pub clauses: Vec<CustodiClause>,
+    pub clauses: Vec<GuardClause>,
 }
 
 /// A guard condition and the body associated with that condition.
 #[derive(Debug)]
-pub struct CustodiClause {
+pub struct GuardClause {
     /// Condition expression; boolean compatibility is checked semantically.
     pub cond: Box<Expr>,
     /// Authored body; execution and body legality are handled after parsing.
@@ -1343,31 +1343,31 @@ pub struct CustodiClause {
 
 /// The modifier slot of a `fac` block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FacModifier {
+pub enum DoModifier {
     /// Plain `fac { … }`.
     None,
     /// `fac omnia` (en `do all`): legacy spelling; launches inside defer their
     /// faults to the block's exit.
-    Omnia,
+    All,
     /// `fac gregatim` (en `do batch`): launches inside defer their faults to the
     /// block's exit, retaining this distinct authored spelling.
     Batch,
     /// `fac machina` (en `do device`): a checked device-resident region.
-    Machina,
+    Device,
     /// `fac idonea` (en `do eligible`): active device-eligibility permission.
-    Idonea,
+    Eligible,
 }
 
 /// A scoped `fac` block with optional error handling and post-test loop condition.
 #[derive(Debug)]
-pub struct FacStmt {
+pub struct DoStmt {
     /// The word directly after `fac`: `omnia` (en `do all`), `gregatim`
     /// (en `do batch`), `machina` (en `do device`), or `idonea` (en `do eligible`).
-    pub modifier: FacModifier,
+    pub modifier: DoModifier,
     /// Authored body; execution and body legality are handled after parsing.
     pub body: BlockStmt,
     /// Attached error-handler clause, or `None` when no `cape` was written.
-    pub catch: Option<CapeClause>,
+    pub catch: Option<CatchClause>,
     /// Trivia between the body/handler and the post-test `dum` continuation.
     /// Newline-only trivia affects no formatting; comments remain above `dum`.
     pub while_leading_trivia: Box<[Trivia]>,
@@ -1377,14 +1377,14 @@ pub struct FacStmt {
 
 /// Return syntax with or without an explicitly written success value.
 #[derive(Debug)]
-pub struct ReddeStmt {
+pub struct ReturnStmt {
     /// Success-result expression, or `None` for a valueless return.
     pub value: Option<Box<Expr>>,
 }
 
 /// `redde filum` / `return thread` — end the current thread lane.
 #[derive(Debug)]
-pub struct ReddeFilumStmt {
+pub struct ReturnThreadStmt {
     /// Optional written operand, retained so semantic analysis can diagnose the
     /// forbidden value explicitly; `None` for a valueless thread return.
     pub value: Option<Box<Expr>>,
@@ -1392,35 +1392,35 @@ pub struct ReddeFilumStmt {
 
 /// Unlabeled break syntax; an enclosing breakable context is checked later.
 #[derive(Debug)]
-pub struct RumpeStmt {
+pub struct BreakStmt {
     /// Source byte span covering this construct.
     pub span: Span,
 }
 
 /// Unlabeled continue syntax; an enclosing loop is checked later.
 #[derive(Debug)]
-pub struct PergeStmt {
+pub struct ContinueStmt {
     /// Source byte span covering this construct.
     pub span: Span,
 }
 
 /// A thrown error value for the enclosing recoverable error channel.
 #[derive(Debug)]
-pub struct IaceStmt {
+pub struct ThrowStmt {
     /// Authored value expression, not a constant-folded or typechecked result.
     pub value: Box<Expr>,
 }
 
 /// A fatal failure statement and its authored payload expression.
 #[derive(Debug)]
-pub struct MoriStmt {
+pub struct PanicStmt {
     /// Authored value expression, not a constant-folded or typechecked result.
     pub value: Box<Expr>,
 }
 
 /// An explicit no-operation statement, distinct from trivia-only boundaries.
 #[derive(Debug)]
-pub struct TacetStmt {
+pub struct PassStmt {
     /// Source byte span covering this construct.
     pub span: Span,
 }
@@ -1430,7 +1430,7 @@ pub struct TacetStmt {
 /// Valid only inside a `fiet` body. The operand must be a compatible
 /// `promissum<T>` or `promissum<T ⇥ E>`.
 #[derive(Debug)]
-pub struct ReddetStmt {
+pub struct ReturnAwaitStmt {
     /// Promise-valued operand; callable context and channel compatibility are checked later.
     pub future: Box<Expr>,
     /// Source byte span covering this construct.
@@ -1442,7 +1442,7 @@ pub struct ReddetStmt {
 /// Valid inside `fiet`, `fient`, and `incipiet` bodies. Discards any success `T`
 /// (not only `vacuum`) and propagates a compatible `E`.
 #[derive(Debug)]
-pub struct TacebitStmt {
+pub struct AwaitDiscardStmt {
     /// Promise-valued operand; callable context and channel compatibility are checked later.
     pub future: Box<Expr>,
     /// Source byte span covering this construct.
@@ -1452,7 +1452,7 @@ pub struct TacebitStmt {
 /// An attached catch block introducing a name for the handled error.
 /// Leading trivia is kept on the continuation keyword, separately from the handler body.
 #[derive(Debug)]
-pub struct CapeClause {
+pub struct CatchClause {
     /// Comments and newlines immediately before the continuation keyword.
     pub leading_trivia: Box<[Trivia]>,
     /// Name introduced for the handled error inside the catch body.
@@ -1465,7 +1465,7 @@ pub struct CapeClause {
 
 /// A fatal assertion with an optional diagnostic-message expression.
 #[derive(Debug)]
-pub struct AdfirmaStmt {
+pub struct AssertStmt {
     /// Condition expression; boolean compatibility is checked semantically.
     pub cond: Box<Expr>,
     /// Failure-message expression, or `None` when omitted.
@@ -1500,31 +1500,31 @@ pub struct RejectStmt {
 
 /// A source output/diagnostic statement and ordered argument expressions.
 #[derive(Debug)]
-pub struct ScribeStmt {
+pub struct OutputStmt {
     /// Authored output word and its source span.
     pub word: Ident,
     /// Output family selected by the source keyword.
-    pub kind: ScribeKind,
+    pub kind: OutputKind,
     /// Output arguments in source order; the parser requires at least one expression.
     pub args: Vec<Expr>,
 }
 
 /// Authored output family; output routing is not performed by syntax nodes.
 #[derive(Debug, Clone, Copy)]
-pub enum ScribeKind {
+pub enum OutputKind {
     /// Ordinary `scribe` output.
-    Scribe,
+    Write,
     /// `vide` diagnostic/debug output.
-    Vide,
+    Debug,
     /// `mone` warning output.
-    Mone,
+    Warn,
     /// `nota` informational output.
-    Nota,
+    Print,
 }
 
 /// Module-entry syntax, preserving sync/async posture and optional argument/exit clauses.
 #[derive(Debug)]
-pub struct IncipitStmt {
+pub struct EntryStmt {
     /// Distinguishes `incipiet` from synchronous `incipit`.
     pub is_async: bool,
 
@@ -1538,13 +1538,13 @@ pub struct IncipitStmt {
 
 /// Field destructuring from a source value, with optional aliases and rest binding.
 #[derive(Debug)]
-pub struct ExStmt {
+pub struct ExtractStmt {
     /// Value from which named fields are selected.
     pub source: Box<Expr>,
     /// Authored reassignment policy for introduced bindings.
     pub mutability: AstMutability,
     /// Field entries in source order; empty for an empty field list.
-    pub fields: Vec<ExField>,
+    pub fields: Vec<ExtractField>,
     /// Rest binding, or `None` when no rest name was written.
     pub is_rest: Option<Ident>,
     /// Source byte span covering this construct.
@@ -1553,7 +1553,7 @@ pub struct ExStmt {
 
 /// One selected field and its optional local alias, shared by destructuring forms.
 #[derive(Debug)]
-pub struct ExField {
+pub struct ExtractField {
     /// Selected source field or payload-slot name.
     pub name: Ident,
     /// Local alias from `ut`, or `None` to retain the selected name.
@@ -1769,7 +1769,7 @@ pub struct ReductaExpr {
 #[derive(Debug)]
 pub struct CarriedReductaExpr {
     /// Loop clauses in source order; modes and source grouping are retained.
-    pub clauses: Vec<IteraClause>,
+    pub clauses: Vec<ForClause>,
     /// Coordinates grouped by clause, outermost first.
     pub apud: Vec<Vec<Ident>>,
     /// Initial accumulator value, evaluated before the reduction begins.
@@ -2417,7 +2417,7 @@ pub enum ClausuraBody {
     /// Ordinary braced closure body.
     Block(BlockStmt),
     /// Scoped `fac` body with its own modifier and optional control clauses.
-    Fac(FacStmt),
+    Fac(DoStmt),
 }
 
 /// A stream-yield expression; callable-posture legality is checked later.
@@ -2743,7 +2743,7 @@ pub enum GenericArgExpr {
     /// Written type syntax, including explicit type holes.
     Type(TypeExpr),
     /// Natural/index/shape syntax, including index inference holes.
-    Size(FiguraExpr),
+    Size(ShapeExpr),
     /// Explicit compile-time policy argument (`via sum`, `via V`).
     Via {
         /// Policy name or enclosing policy parameter name.
@@ -2928,10 +2928,10 @@ pub struct TypeExpr {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TypeMode {
     /// `de` / `ref`: shared reference-like mode.
-    De,
+    Ref,
 
     /// `in` / `mut`: mutable reference-like mode.
-    In,
+    Mut,
 
     /// `own` / `penes`: exclusive value; transfer moves.
     Own,
@@ -2942,7 +2942,7 @@ pub enum TypeMode {
 
 /// Type-level tensor shape (Figura) in `tensor<T, Figura>`.
 #[derive(Debug, Clone)]
-pub enum FiguraExpr {
+pub enum ShapeExpr {
     /// Inference hole: `_`.
     Infer,
     /// Compile-time natural literal (including `0`).
@@ -2950,17 +2950,17 @@ pub enum FiguraExpr {
     /// Index variable (`magnitudo N` or repetition in `[N, M]`).
     Var(Ident),
     /// Add a natural constant to an index term (`N + 1`).
-    Add(Box<FiguraExpr>, u64),
+    Add(Box<ShapeExpr>, u64),
     /// Subtract a natural constant from an index term (`N - 1`).
-    Subtract(Box<FiguraExpr>, u64),
+    Subtract(Box<ShapeExpr>, u64),
     /// Divide an index term exactly by a positive natural constant (`D / 2`).
-    Divide(Box<FiguraExpr>, u64),
+    Divide(Box<ShapeExpr>, u64),
     /// Spelled size lift in an extent position: `size <primary>` (la
     /// `magnitudo <primary>`). The lift is a store, so its value is checked
     /// at that extent by semantic analysis.
     Lift(Box<LiftExtent>),
     /// Rank-n shape `[d0, d1, …]`; empty tuple is rank-0 `[]`.
-    Tuple(Vec<FiguraExpr>),
+    Tuple(Vec<ShapeExpr>),
     /// Inclusive/exclusive literal length range used as one tensor shape slot.
     Range(RangeArgExpr),
 }
@@ -2979,11 +2979,11 @@ pub enum LiftExtent {
     /// the unsigned magnitude and `span` covers the negative written extent.
     Negative { value: u64, span: Span },
     /// Parenthesized figura term: `size (H + 1)`.
-    Paren(Box<FiguraExpr>),
+    Paren(Box<ShapeExpr>),
     /// Whole shape: `size [4]`, `size [2, 3]` (empty is rank-0 `[]`). Each
     /// dimension is a figura term; the call-argument position this form
     /// serves admits natural-literal dimensions only.
-    Shape(Vec<FiguraExpr>),
+    Shape(Vec<ShapeExpr>),
 }
 
 /// Syntactic variants inside [`TypeExpr`].
@@ -3011,13 +3011,13 @@ pub enum TypeExprKind {
     /// Qualified named type: `namespace.Type`.
     Qualified(Vec<Ident>, Vec<GenericArgExpr>),
     /// Indexed tensor: `tensor<T, Figura>`.
-    Tensor(Box<TypeExpr>, FiguraExpr),
+    Tensor(Box<TypeExpr>, ShapeExpr),
     /// Indexed sparse tensor: `sparsa<T, Figura>`.
-    Sparsa(Box<TypeExpr>, FiguraExpr),
+    Sparsa(Box<TypeExpr>, ShapeExpr),
     /// Register-class vector: `vector<T, size N>`.
-    Vector(Box<TypeExpr>, FiguraExpr),
+    Vector(Box<TypeExpr>, ShapeExpr),
     /// Register-class matrix: `matrix<T, [R, C]>`.
-    Matrix(Box<TypeExpr>, FiguraExpr),
+    Matrix(Box<TypeExpr>, ShapeExpr),
     /// Storage atomic cell: `atomic<T>`.
     Atomic(Box<TypeExpr>),
     /// Two-channel promise: `promissum<T ⇥ E>`.
@@ -3034,16 +3034,16 @@ pub enum TypeExprKind {
         /// Whether the integer is signed.
         signed: bool,
         /// Written width expression.
-        width: Box<FiguraExpr>,
+        width: Box<ShapeExpr>,
     },
     /// Parameterized binary float: `float[E, M]` (`sign: None`) or `float[S, E, M]`.
     ParamFloat {
         /// Optional sign bit count (`0` or `1` or symbolic `size` extent); `None` means `1`.
-        sign: Option<Box<FiguraExpr>>,
+        sign: Option<Box<ShapeExpr>>,
         /// Exponent bit count `E`.
-        exp: Box<FiguraExpr>,
+        exp: Box<ShapeExpr>,
         /// Mantissa (fraction) bit count `M`.
-        mant: Box<FiguraExpr>,
+        mant: Box<ShapeExpr>,
     },
 }
 

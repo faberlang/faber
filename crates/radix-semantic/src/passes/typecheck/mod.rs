@@ -1237,7 +1237,7 @@ impl<'a> TypeChecker<'a> {
                 .collect();
             let method_visibility = methods
                 .iter()
-                .filter(|method| method.visibility != radix_syntax::MemberVisibility::Publica)
+                .filter(|method| method.visibility != radix_syntax::MemberVisibility::Public)
                 .map(|method| (method.name, method.visibility))
                 .collect();
             for method in &methods {

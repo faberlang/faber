@@ -583,7 +583,7 @@ fn warns_on_unused_import() {
             def_id: radix_hir::DefId(10),
             kind: HirItemKind::Import(HirImport {
                 path: radix_lexer::Symbol(1),
-                visibility: Visibility::Privata,
+                visibility: Visibility::Private,
                 items: vec![HirImportItem {
                     def_id: radix_hir::DefId(11),
                     name: radix_lexer::Symbol(2),
@@ -624,7 +624,7 @@ fn unused_import_warning_points_at_the_import_statement() {
             def_id: radix_hir::DefId(10),
             kind: HirItemKind::Import(HirImport {
                 path: radix_lexer::Symbol(1),
-                visibility: Visibility::Privata,
+                visibility: Visibility::Private,
                 items: vec![HirImportItem {
                     def_id: radix_hir::DefId(11),
                     name: radix_lexer::Symbol(2),

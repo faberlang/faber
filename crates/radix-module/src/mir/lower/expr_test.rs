@@ -78,7 +78,7 @@ fn static_field_read_through_an_imported_class_inlines_the_interface_initializer
                     .expect("portable scalar default"),
                 ),
                 modifier: Some(FieldModifier::Const),
-                visibility: MemberVisibility::Publica,
+                visibility: MemberVisibility::Public,
             }],
             methods: Vec::new(),
             annotation_contract: None,

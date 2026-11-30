@@ -22,7 +22,7 @@ fn est_rhs_kind(result: &ParseResult) -> Option<&'static str> {
         };
         let body = func.body.as_ref()?;
         for stmt in &body.statements {
-            let StmtKind::Redde(redde) = &stmt.kind else {
+            let StmtKind::Return(redde) = &stmt.kind else {
                 continue;
             };
             let value = redde.value.as_deref()?;
@@ -98,7 +98,7 @@ fn est_nihil_is_a_type_test_on_the_null_type() {
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
     };
-    let StmtKind::Redde(redde) = &func.body.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::Return(redde) = &func.body.as_ref().unwrap().statements[0].kind else {
         panic!("expected redde");
     };
     let ExprKind::TypeCheck(check) = &redde.value.as_deref().unwrap().kind else {
@@ -118,7 +118,7 @@ fn non_est_is_a_negative_type_test() {
     let StmtKind::Func(func) = &program.statements[1].kind else {
         panic!("expected function");
     };
-    let StmtKind::Redde(redde) = &func.body.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::Return(redde) = &func.body.as_ref().unwrap().statements[0].kind else {
         panic!("expected redde");
     };
     let ExprKind::TypeCheck(check) = &redde.value.as_deref().unwrap().kind else {
@@ -167,7 +167,7 @@ fn declared_type_name_is_not_claimed_in_other_positions() {
     let ret = func.ret.as_ref().expect("return annotation");
     assert!(matches!(ret.kind, TypeExprKind::Named(..)));
     let body = func.body.as_ref().unwrap();
-    let StmtKind::Redde(redde) = &body.statements[0].kind else {
+    let StmtKind::Return(redde) = &body.statements[0].kind else {
         panic!("expected redde");
     };
     let value = redde.value.as_deref().expect("redde value");

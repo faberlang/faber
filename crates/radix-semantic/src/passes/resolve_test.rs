@@ -695,7 +695,7 @@ fn imports_function_export_before_struct_alphabetically() {
                 required: true,
                 default: None,
                 modifier: None,
-                visibility: radix_syntax::MemberVisibility::Publica,
+                visibility: radix_syntax::MemberVisibility::Public,
             }],
             methods: Vec::new(),
             annotation_contract: None,
@@ -753,7 +753,7 @@ fn projects_localized_library_members_by_identity_and_rejects_unmapped_canonical
             methods: vec![InterfaceMethodExport {
                 name: "length".to_owned(),
                 callable: callable(),
-                visibility: radix_syntax::MemberVisibility::Publica,
+                visibility: radix_syntax::MemberVisibility::Public,
                 unavailable: Vec::new(),
             }],
             annotation_contract: None,
@@ -918,19 +918,19 @@ fn skipped_locale_members_keep_structured_provenance_and_sibling_exports() {
                 required: true,
                 default: None,
                 modifier: None,
-                visibility: radix_syntax::MemberVisibility::Publica,
+                visibility: radix_syntax::MemberVisibility::Public,
             }],
             methods: vec![
                 InterfaceMethodExport {
                     name: "good_method".to_owned(),
                     callable: callable(),
-                    visibility: radix_syntax::MemberVisibility::Publica,
+                    visibility: radix_syntax::MemberVisibility::Public,
                     unavailable: Vec::new(),
                 },
                 InterfaceMethodExport {
                     name: "omitted_method".to_owned(),
                     callable: callable(),
-                    visibility: radix_syntax::MemberVisibility::Publica,
+                    visibility: radix_syntax::MemberVisibility::Public,
                     unavailable: Vec::new(),
                 },
             ],
@@ -1198,7 +1198,7 @@ fn imports_nominal_fields_across_namespaces_before_payloads() {
                 required: true,
                 default: None,
                 modifier: None,
-                visibility: radix_syntax::MemberVisibility::Publica,
+                visibility: radix_syntax::MemberVisibility::Public,
             }],
             methods: Vec::new(),
             annotation_contract: None,
@@ -1266,7 +1266,7 @@ fn ambiguous_nominal_fields_do_not_bind_to_last_namespace() {
                 required: true,
                 default: None,
                 modifier: None,
-                visibility: radix_syntax::MemberVisibility::Publica,
+                visibility: radix_syntax::MemberVisibility::Public,
             }],
             methods: Vec::new(),
             annotation_contract: None,
@@ -2294,18 +2294,18 @@ fn walk_exprs<'a>(program: &'a Program, visit: &mut impl FnMut(&'a Expr)) {
                     walk_expr(init, visit);
                 }
             }
-            StmtKind::Scribe(scribe) => {
+            StmtKind::Output(scribe) => {
                 for arg in &scribe.args {
                     walk_expr(arg, visit);
                 }
             }
-            StmtKind::Incipit(incipit) => match &incipit.body {
+            StmtKind::Entry(incipit) => match &incipit.body {
                 IfBody::Block(block) => {
                     for inner in &block.statements {
                         walk_stmt(inner, visit);
                     }
                 }
-                IfBody::Ergo(inner) => walk_stmt(inner, visit),
+                IfBody::Then(inner) => walk_stmt(inner, visit),
             },
             StmtKind::Block(block) => {
                 for inner in &block.statements {
@@ -3247,7 +3247,7 @@ fn alias_imported_generic_module_static_size() {
                 .into_iter()
                 .map(|name| crate::file_interface::InterfaceGenericParam {
                     name: name.to_owned(),
-                    kind: radix_syntax::GenericParamKind::Magnitudo,
+                    kind: radix_syntax::GenericParamKind::Size,
                 })
                 .collect(),
             name: "Box".to_owned(),

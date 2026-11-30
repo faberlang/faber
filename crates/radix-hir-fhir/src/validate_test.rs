@@ -81,7 +81,7 @@ fn round_trip_preserves_float_generic_constraint() {
     stub_function(&mut artifact).type_params = vec![radix_hir::HirTypeParam {
         domain: None,
         def_id: DefId(USER_DEF_ID_BASE + 1),
-        kind: radix_syntax::GenericParamKind::Typus,
+        kind: radix_syntax::GenericParamKind::Type,
         name: Symbol(1),
         span: Span::default(),
         constraint: radix_hir::HirTypeParamConstraint::Float,
@@ -1097,7 +1097,7 @@ fn generic_alias_named_form_artifact(child: Type) -> crate::artifact::HirArtifac
             type_params: vec![radix_hir::HirTypeParam {
                 domain: None,
                 def_id: param_def,
-                kind: radix_syntax::GenericParamKind::Typus,
+                kind: radix_syntax::GenericParamKind::Type,
                 name: param_symbol,
                 span: Span::default(),
                 constraint: radix_hir::HirTypeParamConstraint::Any,
@@ -1313,7 +1313,7 @@ fn generic_alias_type_artifact(element: Type) -> crate::artifact::HirArtifact {
             type_params: vec![radix_hir::HirTypeParam {
                 domain: None,
                 def_id: param_def,
-                kind: radix_syntax::GenericParamKind::Typus,
+                kind: radix_syntax::GenericParamKind::Type,
                 name: Symbol(2),
                 span: Span::default(),
                 constraint: radix_hir::HirTypeParamConstraint::Any,
@@ -1917,7 +1917,7 @@ fn dangling_type_param_constraint_fails_closed() {
     function.type_params.push(radix_hir::HirTypeParam {
         domain: None,
         def_id: DefId(USER_DEF_ID_BASE + 1),
-        kind: radix_syntax::GenericParamKind::Typus,
+        kind: radix_syntax::GenericParamKind::Type,
         name: Symbol(0),
         span: Span::default(),
         constraint: radix_hir::HirTypeParamConstraint::OneOf(vec![TypeId(99_999)]),
@@ -2224,7 +2224,7 @@ fn collect_generic_alias_params_maps_typus_only() {
                 radix_hir::HirTypeParam {
                     domain: None,
                     def_id: DefId(USER_DEF_ID_BASE + 2),
-                    kind: radix_syntax::GenericParamKind::Typus,
+                    kind: radix_syntax::GenericParamKind::Type,
                     name: Symbol(3),
                     span: Span::default(),
                     constraint: radix_hir::HirTypeParamConstraint::Any,
@@ -2233,7 +2233,7 @@ fn collect_generic_alias_params_maps_typus_only() {
                 radix_hir::HirTypeParam {
                     domain: None,
                     def_id: DefId(USER_DEF_ID_BASE + 3),
-                    kind: radix_syntax::GenericParamKind::Magnitudo,
+                    kind: radix_syntax::GenericParamKind::Size,
                     name: Symbol(4),
                     span: Span::default(),
                     constraint: radix_hir::HirTypeParamConstraint::Any,
@@ -2916,7 +2916,7 @@ fn policy_domain_hir_symbols_validate_on_decode() {
             .push(radix_hir::HirTypeParam {
                 domain: Some(domain),
                 def_id: DefId(USER_DEF_ID_BASE + 1),
-                kind: radix_syntax::GenericParamKind::Via,
+                kind: radix_syntax::GenericParamKind::Policy,
                 name: Symbol(1),
                 span: Span::default(),
                 constraint: radix_hir::HirTypeParamConstraint::Any,
@@ -2940,7 +2940,7 @@ fn policy_domain_hir_symbols_validate_on_decode() {
                 members: vec![Symbol(1)],
             }),
             def_id: DefId(USER_DEF_ID_BASE + 1),
-            kind: radix_syntax::GenericParamKind::Via,
+            kind: radix_syntax::GenericParamKind::Policy,
             name: Symbol(1),
             span: Span::default(),
             constraint: radix_hir::HirTypeParamConstraint::Any,
@@ -3062,7 +3062,7 @@ fn policy_domain_method_descriptor_symbols_validate_on_decode() {
                             name: Symbol(1),
                             surface_name: Symbol(1),
                             sig,
-                            visibility: radix_syntax::MemberVisibility::Publica,
+                            visibility: radix_syntax::MemberVisibility::Public,
                             unavailable: Vec::new(),
                         }],
                         is_json: false,

@@ -35,7 +35,7 @@ use crate::{
 use handroll::FxHashMap;
 use radix_diagnostics::DiagnosticArg;
 use radix_syntax::{
-    FiguraExpr, GenericArgExpr, GenericParamKind, Ident, RangeBoundExpr, RangeKind, TypeExpr,
+    GenericArgExpr, GenericParamKind, Ident, RangeBoundExpr, RangeKind, ShapeExpr, TypeExpr,
     TypeExprKind,
 };
 use radix_types::{
@@ -279,9 +279,9 @@ impl Lowerer<'_> {
     /// Lower a parameterized binary float `float[E, M]` or `float[S, E, M]`.
     fn lower_param_float_type(
         &mut self,
-        sign: Option<&FiguraExpr>,
-        exp: &FiguraExpr,
-        mant: &FiguraExpr,
+        sign: Option<&ShapeExpr>,
+        exp: &ShapeExpr,
+        mant: &ShapeExpr,
     ) -> TypeId {
         let sign_id = match sign {
             Some(dim) => match self.lower_figura_expr(dim) {
@@ -364,7 +364,7 @@ impl Lowerer<'_> {
             && !(allow_scalar_ref_mut
                 && matches!(
                     mode,
-                    radix_syntax::TypeMode::De | radix_syntax::TypeMode::In
+                    radix_syntax::TypeMode::Ref | radix_syntax::TypeMode::Mut
                 ))
         {
             self.error(crate::ISSUE_SCALAR_ACCESS_MARKER);
@@ -551,7 +551,7 @@ impl Lowerer<'_> {
                 seen_modes += 1;
                 if matches!(
                     mode,
-                    radix_syntax::TypeMode::De | radix_syntax::TypeMode::In
+                    radix_syntax::TypeMode::Ref | radix_syntax::TypeMode::Mut
                 ) {
                     marked_member = Some(index);
                 }
@@ -732,10 +732,10 @@ impl Lowerer<'_> {
     /// Unlike figura extent lowering, this path does not admit runtime local value bindings.
     fn lower_named_index_arg(&mut self, ident: &Ident) -> Option<IndexId> {
         match self.lexical_generic_param_kind(ident.name) {
-            Some(GenericParamKind::Magnitudo) => {
+            Some(GenericParamKind::Size) => {
                 Some(self.types.intern_index(IndexExpr::Param(ident.name)))
             }
-            Some(GenericParamKind::Typus) | Some(GenericParamKind::Via) => {
+            Some(GenericParamKind::Type) | Some(GenericParamKind::Policy) => {
                 self.error("generic_type_argument_in_size_position");
                 None
             }
@@ -768,7 +768,7 @@ impl Lowerer<'_> {
             GenericArgExpr::Name(ident)
                 if matches!(
                     self.lexical_generic_param_kind(ident.name),
-                    Some(GenericParamKind::Magnitudo)
+                    Some(GenericParamKind::Size)
                 ) =>
             {
                 AppliedArg::Size(
@@ -860,9 +860,9 @@ impl Lowerer<'_> {
         let kinds: Vec<GenericParamKind> = descriptors
             .iter()
             .map(|param| match param.sort {
-                crate::GenericParamSort::Typus => GenericParamKind::Typus,
-                crate::GenericParamSort::Magnitudo => GenericParamKind::Magnitudo,
-                crate::GenericParamSort::Via => GenericParamKind::Via,
+                crate::GenericParamSort::Typus => GenericParamKind::Type,
+                crate::GenericParamSort::Magnitudo => GenericParamKind::Size,
+                crate::GenericParamSort::Via => GenericParamKind::Policy,
             })
             .collect();
         let mut args = self.lower_applied_args_directed(Some(&kinds[..params.len()]), params);
@@ -912,7 +912,7 @@ impl Lowerer<'_> {
             .zip(kinds.iter())
             .map(|(arg, kind)| {
                 let lowered = match kind {
-                    GenericParamKind::Typus => match arg {
+                    GenericParamKind::Type => match arg {
                         GenericArgExpr::Size(_) | GenericArgExpr::Via { .. } => {
                             self.error("generic_argument_kind_mismatch");
                             AppliedArg::Type(self.types.intern(Type::Error))
@@ -923,7 +923,7 @@ impl Lowerer<'_> {
                         }
                         _ => AppliedArg::Type(self.lower_generic_type_arg(arg)),
                     },
-                    GenericParamKind::Magnitudo => match arg {
+                    GenericParamKind::Size => match arg {
                         GenericArgExpr::Via { .. } => {
                             self.error("generic_argument_kind_mismatch");
                             AppliedArg::Size(self.types.intern_index(IndexExpr::Unspecified))
@@ -939,7 +939,7 @@ impl Lowerer<'_> {
                             if !self.is_declared_index_param(ident.name)
                                 && !matches!(
                                     self.lexical_generic_param_kind(ident.name),
-                                    Some(GenericParamKind::Magnitudo)
+                                    Some(GenericParamKind::Size)
                                 ) =>
                         {
                             self.error("generic_argument_kind_mismatch");
@@ -950,7 +950,7 @@ impl Lowerer<'_> {
                                 .unwrap_or_else(|| self.types.intern_index(IndexExpr::Unspecified)),
                         ),
                     },
-                    GenericParamKind::Via => match arg {
+                    GenericParamKind::Policy => match arg {
                         GenericArgExpr::Via { name, .. } => {
                             AppliedArg::Via(self.lower_generic_policy_arg(name))
                         }
@@ -991,8 +991,8 @@ impl Lowerer<'_> {
     /// Lower an explicit `via <ident>` argument to a forwarded parameter or concrete policy.
     fn lower_generic_policy_arg(&mut self, ident: &Ident) -> radix_types::GenericPolicyArg {
         match self.lexical_generic_param_kind(ident.name) {
-            Some(GenericParamKind::Via) => radix_types::GenericPolicyArg::Param(ident.name),
-            Some(GenericParamKind::Typus | GenericParamKind::Magnitudo) => {
+            Some(GenericParamKind::Policy) => radix_types::GenericPolicyArg::Param(ident.name),
+            Some(GenericParamKind::Type | GenericParamKind::Size) => {
                 self.error("generic_argument_kind_mismatch");
                 radix_types::GenericPolicyArg::Policy(ident.name)
             }
@@ -1020,7 +1020,7 @@ impl Lowerer<'_> {
             || self.is_declared_index_param(ident.name)
             || matches!(
                 self.lexical_generic_param_kind(ident.name),
-                Some(GenericParamKind::Magnitudo)
+                Some(GenericParamKind::Size)
             )
     }
 
@@ -1856,7 +1856,7 @@ impl Lowerer<'_> {
         let mut param_size_indices: FxHashMap<radix_hir::DefId, IndexId> = FxHashMap::default();
         for layer in type_param_scopes {
             for (name, (def_id, kind)) in layer {
-                if *kind == GenericParamKind::Magnitudo {
+                if *kind == GenericParamKind::Size {
                     param_size_indices
                         .entry(*def_id)
                         .or_insert_with(|| self.types.intern_index(IndexExpr::Param(*name)));
@@ -1892,7 +1892,7 @@ impl Lowerer<'_> {
                 .iter()
                 .rev()
                 .find_map(|layer| layer.get(&ident.name).copied())?;
-            (kind == GenericParamKind::Magnitudo)
+            (kind == GenericParamKind::Size)
                 .then(|| param_size_indices.get(&def_id).copied())
                 .flatten()
         };
@@ -2194,7 +2194,7 @@ impl Lowerer<'_> {
     ///
     /// Unbounded integers and shape-lowering failures return an error type. Other element and
     /// shape constraints remain for typechecking; successful shapes may still contain holes.
-    fn lower_tensor_type(&mut self, elem: &TypeExpr, figura: &FiguraExpr) -> TypeId {
+    fn lower_tensor_type(&mut self, elem: &TypeExpr, figura: &ShapeExpr) -> TypeId {
         let elem_ty = self.lower_nested_type(elem);
         if self.reject_unbounded_element(elem_ty) {
             return self.types.intern(Type::Error);
@@ -2216,7 +2216,7 @@ impl Lowerer<'_> {
     /// Construct a vector from an element and scalar-width syntax, without target-width checking.
     ///
     /// Width errors and unbounded integer elements diagnose and return an error type.
-    fn lower_vector_type(&mut self, elem: &TypeExpr, width: &FiguraExpr) -> TypeId {
+    fn lower_vector_type(&mut self, elem: &TypeExpr, width: &ShapeExpr) -> TypeId {
         let elem_ty = self.lower_nested_type(elem);
         if self.reject_unbounded_element(elem_ty) {
             return self.types.intern(Type::Error);
@@ -2233,7 +2233,7 @@ impl Lowerer<'_> {
     /// Construct a matrix with a row/column index pair, leaving target dimensions to typechecking.
     ///
     /// Rejects unbounded integer elements and failed outer-shape/index lowering.
-    fn lower_matrix_type(&mut self, elem: &TypeExpr, shape: &FiguraExpr) -> TypeId {
+    fn lower_matrix_type(&mut self, elem: &TypeExpr, shape: &ShapeExpr) -> TypeId {
         let elem_ty = self.lower_nested_type(elem);
         if self.reject_unbounded_element(elem_ty) {
             return self.types.intern(Type::Error);
@@ -2251,7 +2251,7 @@ impl Lowerer<'_> {
     ///
     /// Unlike the dense constructors, this path explicitly checks `is_tensor_numeric_element`;
     /// nonnumeric/unbounded elements and shape errors diagnose and return an error type.
-    fn lower_sparsa_type(&mut self, elem: &TypeExpr, figura: &FiguraExpr) -> TypeId {
+    fn lower_sparsa_type(&mut self, elem: &TypeExpr, figura: &ShapeExpr) -> TypeId {
         let elem_ty = self.lower_nested_type(elem);
         if self.reject_unbounded_element(elem_ty) {
             return self.types.intern(Type::Error);
@@ -2286,11 +2286,11 @@ impl Lowerer<'_> {
     ///
     /// Other tuple arities fail before lowering. The extent-nesting counter is restored even
     /// when lowering returns an error.
-    fn lower_vector_width_expr(&mut self, width: &FiguraExpr) -> Result<IndexId, &'static str> {
+    fn lower_vector_width_expr(&mut self, width: &ShapeExpr) -> Result<IndexId, &'static str> {
         let extent = match width {
             // The unwrapped single dim is still an extent position.
-            FiguraExpr::Tuple(dims) if dims.len() == 1 => &dims[0],
-            FiguraExpr::Tuple(_) => return Err(crate::VECTOR_WIDTH_SINGLE_DIM_MSG),
+            ShapeExpr::Tuple(dims) if dims.len() == 1 => &dims[0],
+            ShapeExpr::Tuple(_) => return Err(crate::VECTOR_WIDTH_SINGLE_DIM_MSG),
             other => other,
         };
         self.figura_extent_nesting += 1;
@@ -2303,8 +2303,8 @@ impl Lowerer<'_> {
     ///
     /// This context-aware counterpart to `crate::lower_matrix_shape_expr` can use the lowerer's
     /// local runtime bindings. It proves outer arity only; nested tuple axes are not refused here.
-    fn lower_matrix_shape_expr(&mut self, shape: &FiguraExpr) -> Result<IndexId, &'static str> {
-        let FiguraExpr::Tuple(dims) = shape else {
+    fn lower_matrix_shape_expr(&mut self, shape: &ShapeExpr) -> Result<IndexId, &'static str> {
+        let ShapeExpr::Tuple(dims) = shape else {
             return Err(crate::MATRIX_SHAPE_TWO_DIM_MSG);
         };
         if dims.len() != 2 {
@@ -2330,19 +2330,19 @@ impl Lowerer<'_> {
     /// Returns static messages for invalid terms/arithmetic. A bare runtime annotation extent can
     /// also append a diagnostic and still return its runtime index term; success is not an absence
     /// of diagnostics. No partially interned terms are rolled back.
-    fn lower_figura_expr(&mut self, figura: &FiguraExpr) -> Result<IndexId, &'static str> {
+    fn lower_figura_expr(&mut self, figura: &ShapeExpr) -> Result<IndexId, &'static str> {
         match figura {
-            FiguraExpr::Infer => {
+            ShapeExpr::Infer => {
                 let var = self.types.fresh_index_infer_var();
                 Ok(self.types.intern_index(IndexExpr::Infer(var)))
             }
-            FiguraExpr::Literal(value) => Ok(self.types.intern_index(IndexExpr::Literal(*value))),
-            FiguraExpr::Var(ident) => match self.lexical_generic_param_kind(ident.name) {
-                Some(radix_syntax::GenericParamKind::Magnitudo) => {
+            ShapeExpr::Literal(value) => Ok(self.types.intern_index(IndexExpr::Literal(*value))),
+            ShapeExpr::Var(ident) => match self.lexical_generic_param_kind(ident.name) {
+                Some(radix_syntax::GenericParamKind::Size) => {
                     Ok(self.types.intern_index(IndexExpr::Param(ident.name)))
                 }
                 Some(
-                    radix_syntax::GenericParamKind::Typus | radix_syntax::GenericParamKind::Via,
+                    radix_syntax::GenericParamKind::Type | radix_syntax::GenericParamKind::Policy,
                 ) => Err(crate::FIGURA_TYPE_PARAM_IN_INDEX_MSG),
                 None => {
                     // Runtime scalar bindings are valid extent sources in a
@@ -2387,8 +2387,8 @@ impl Lowerer<'_> {
                     }
                 }
             },
-            FiguraExpr::Lift(expr) => self.lower_figura_lift(expr),
-            FiguraExpr::Range(range) => {
+            ShapeExpr::Lift(expr) => self.lower_figura_lift(expr),
+            ShapeExpr::Range(range) => {
                 let (min, max, inclusive) = crate::figura::resolve_shape_length_range(range)?;
                 Ok(self.types.intern_index(IndexExpr::LengthRange {
                     min,
@@ -2396,15 +2396,15 @@ impl Lowerer<'_> {
                     inclusive,
                 }))
             }
-            FiguraExpr::Add(_, _) | FiguraExpr::Subtract(_, _) => {
+            ShapeExpr::Add(_, _) | ShapeExpr::Subtract(_, _) => {
                 self.lower_figura_affine_expr(figura)
             }
-            FiguraExpr::Divide(value, divisor) => {
+            ShapeExpr::Divide(value, divisor) => {
                 let numerator = self.lower_figura_expr(value)?;
                 divide_index_exact(self.types, numerator, *divisor)
                     .map_err(crate::figura::figura_arithmetic_error_message)
             }
-            FiguraExpr::Tuple(dims) => {
+            ShapeExpr::Tuple(dims) => {
                 let lowered = dims
                     .iter()
                     .map(|dim| {
@@ -2432,9 +2432,9 @@ impl Lowerer<'_> {
         // Resolve already checks negative literal lifts. Keep a defensive refusal here and
         // admit explicit scalar crossings without also issuing the bare-value suggestion.
         let figura = match extent {
-            radix_syntax::LiftExtent::Infer => FiguraExpr::Infer,
-            radix_syntax::LiftExtent::Literal(value) => FiguraExpr::Literal(*value),
-            radix_syntax::LiftExtent::Name(ident) => FiguraExpr::Var(ident.clone()),
+            radix_syntax::LiftExtent::Infer => ShapeExpr::Infer,
+            radix_syntax::LiftExtent::Literal(value) => ShapeExpr::Literal(*value),
+            radix_syntax::LiftExtent::Name(ident) => ShapeExpr::Var(ident.clone()),
             radix_syntax::LiftExtent::Paren(term) => (**term).clone(),
             radix_syntax::LiftExtent::Negative { .. } => return Err(FIGURA_LIFT_PRIMARY_MSG),
             radix_syntax::LiftExtent::Shape(_) => return Err(crate::figura::FIGURA_LIFT_SHAPE_MSG),
@@ -2451,7 +2451,7 @@ impl Lowerer<'_> {
     /// overflowing, or nonscalar arithmetic to the shared figura error messages. Adjacent offsets
     /// are combined before evaluation so a temporarily negative subtraction can cancel with a
     /// later addition; division remains a separate exact-arithmetic boundary.
-    fn lower_figura_affine_expr(&mut self, figura: &FiguraExpr) -> Result<IndexId, &'static str> {
+    fn lower_figura_affine_expr(&mut self, figura: &ShapeExpr) -> Result<IndexId, &'static str> {
         let mut offset = 0i128;
         let base_expr = crate::figura::flatten_figura_affine(figura, &mut offset)
             .map_err(crate::figura::figura_arithmetic_error_message)?;

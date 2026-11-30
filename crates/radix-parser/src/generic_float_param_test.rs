@@ -103,16 +103,16 @@ fn parses_latin_and_english_float_markers_on_function_and_kernel_heads() {
     assert!(function.type_params[0].numeric_marker.is_some());
     assert!(matches!(
         function.type_params[0].default,
-        Some(GenericParamDefault::Typus(_))
+        Some(GenericParamDefault::Type(_))
     ));
     let kernel = only_function(&english, 1);
     assert!(kernel.kernel_head);
     assert!(kernel.type_params[0].numeric_marker.is_some());
     assert!(matches!(
         kernel.type_params[0].default,
-        Some(GenericParamDefault::Typus(_))
+        Some(GenericParamDefault::Type(_))
     ));
-    assert_eq!(function.type_params[0].kind, GenericParamKind::Typus);
+    assert_eq!(function.type_params[0].kind, GenericParamKind::Type);
 }
 
 #[test]
@@ -120,7 +120,7 @@ fn lone_float_type_spelling_remains_an_ordinary_type_parameter_name() {
     let result = parse_with_surface("fn f<float>() {}", true);
     assert!(result.success(), "parse errors: {:?}", result.errors);
     let param = &only_function(&result, 0).type_params[0];
-    assert_eq!(param.kind, GenericParamKind::Typus);
+    assert_eq!(param.kind, GenericParamKind::Type);
     assert_eq!(result.interner.resolve(param.name.name), "float");
     assert_eq!(param.numeric_marker, None);
 }

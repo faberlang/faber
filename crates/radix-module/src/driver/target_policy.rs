@@ -47,9 +47,9 @@ fn scan_rust_stmt(stmt: &Stmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
                 }
             }
         }
-        StmtKind::Probandum(test) => scan_rust_probandum(test, file, diagnostics),
-        StmtKind::Proba(test) => scan_rust_block(&test.body, file, diagnostics),
-        StmtKind::Si(if_stmt) => {
+        StmtKind::Describe(test) => scan_rust_probandum(test, file, diagnostics),
+        StmtKind::Test(test) => scan_rust_block(&test.body, file, diagnostics),
+        StmtKind::If(if_stmt) => {
             scan_rust_expr(&if_stmt.cond, file, diagnostics);
             scan_rust_if_body(&if_stmt.then, file, diagnostics);
             if let Some(catch) = &if_stmt.catch {
@@ -59,14 +59,14 @@ fn scan_rust_stmt(stmt: &Stmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
                 scan_rust_else(else_, file, diagnostics);
             }
         }
-        StmtKind::Dum(while_stmt) => {
+        StmtKind::While(while_stmt) => {
             scan_rust_expr(&while_stmt.cond, file, diagnostics);
             scan_rust_if_body(&while_stmt.body, file, diagnostics);
             if let Some(catch) = &while_stmt.catch {
                 scan_rust_block(&catch.body, file, diagnostics);
             }
         }
-        StmtKind::Itera(iter_stmt) => {
+        StmtKind::For(iter_stmt) => {
             for clause in &iter_stmt.clauses {
                 for source in &clause.sources {
                     scan_rust_expr(source, file, diagnostics);
@@ -77,7 +77,7 @@ fn scan_rust_stmt(stmt: &Stmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
                 scan_rust_block(&catch.body, file, diagnostics);
             }
         }
-        StmtKind::Elige(switch_stmt) => {
+        StmtKind::Switch(switch_stmt) => {
             scan_rust_expr(&switch_stmt.expr, file, diagnostics);
             for case in &switch_stmt.cases {
                 scan_rust_expr(&case.value, file, diagnostics);
@@ -90,7 +90,7 @@ fn scan_rust_stmt(stmt: &Stmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
                 scan_rust_block(&catch.body, file, diagnostics);
             }
         }
-        StmtKind::Discerne(match_stmt) => {
+        StmtKind::Match(match_stmt) => {
             for subject in &match_stmt.subjects {
                 scan_rust_expr(subject, file, diagnostics);
             }
@@ -101,13 +101,13 @@ fn scan_rust_stmt(stmt: &Stmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
                 scan_rust_if_body(&default.body, file, diagnostics);
             }
         }
-        StmtKind::Custodi(guard_stmt) => {
+        StmtKind::Guard(guard_stmt) => {
             for clause in &guard_stmt.clauses {
                 scan_rust_expr(&clause.cond, file, diagnostics);
                 scan_rust_if_body(&clause.body, file, diagnostics);
             }
         }
-        StmtKind::Fac(fac_stmt) => {
+        StmtKind::Do(fac_stmt) => {
             scan_rust_block(&fac_stmt.body, file, diagnostics);
             if let Some(catch) = &fac_stmt.catch {
                 scan_rust_block(&catch.body, file, diagnostics);
@@ -116,21 +116,21 @@ fn scan_rust_stmt(stmt: &Stmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
                 scan_rust_expr(cond, file, diagnostics);
             }
         }
-        StmtKind::Redde(ret) => {
+        StmtKind::Return(ret) => {
             if let Some(value) = &ret.value {
                 scan_rust_expr(value, file, diagnostics);
             }
         }
-        StmtKind::ReddeFilum(ret) => {
+        StmtKind::ReturnThread(ret) => {
             if let Some(value) = &ret.value {
                 scan_rust_expr(value, file, diagnostics);
             }
         }
-        StmtKind::Iace(stmt) => {
+        StmtKind::Throw(stmt) => {
             scan_rust_expr(&stmt.value, file, diagnostics);
         }
-        StmtKind::Mori(stmt) => scan_rust_expr(&stmt.value, file, diagnostics),
-        StmtKind::Adfirma(stmt) => {
+        StmtKind::Panic(stmt) => scan_rust_expr(&stmt.value, file, diagnostics),
+        StmtKind::Assert(stmt) => {
             scan_rust_expr(&stmt.cond, file, diagnostics);
             if let Some(message) = &stmt.message {
                 scan_rust_expr(message, file, diagnostics);
@@ -144,12 +144,12 @@ fn scan_rust_stmt(stmt: &Stmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
             scan_rust_expr(&stmt.cond, file, diagnostics);
             scan_rust_expr(&stmt.error, file, diagnostics);
         }
-        StmtKind::Scribe(stmt) => {
+        StmtKind::Output(stmt) => {
             for arg in &stmt.args {
                 scan_rust_expr(arg, file, diagnostics);
             }
         }
-        StmtKind::Incipit(entry) => {
+        StmtKind::Entry(entry) => {
             if let Some(exitus) = &entry.exitus {
                 scan_rust_expr(exitus, file, diagnostics);
             }
@@ -168,19 +168,19 @@ fn scan_rust_stmt(stmt: &Stmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
         | StmtKind::Enum(_)
         | StmtKind::Union(_)
         | StmtKind::Schema(_)
-        | StmtKind::Rumpe(_)
-        | StmtKind::Perge(_)
-        | StmtKind::Tacet(_)
-        | StmtKind::Siste => {}
-        StmtKind::Reddet(stmt) => scan_rust_expr(&stmt.future, file, diagnostics),
+        | StmtKind::Break(_)
+        | StmtKind::Continue(_)
+        | StmtKind::Pass(_)
+        | StmtKind::Stop => {}
+        StmtKind::ReturnAwait(stmt) => scan_rust_expr(&stmt.future, file, diagnostics),
         StmtKind::SizeDecl(decl) => scan_rust_expr(&decl.init, file, diagnostics),
-        StmtKind::Tacebit(stmt) => scan_rust_expr(&stmt.future, file, diagnostics),
-        StmtKind::Ex(stmt) => scan_rust_expr(&stmt.source, file, diagnostics),
+        StmtKind::AwaitDiscard(stmt) => scan_rust_expr(&stmt.future, file, diagnostics),
+        StmtKind::Extract(stmt) => scan_rust_expr(&stmt.source, file, diagnostics),
     }
 }
 
 /// Keep Rust test setup, case bodies, and nested groups inside the traversal surface.
-fn scan_rust_probandum(test: &ProbandumDecl, file: &str, diagnostics: &mut Vec<Diagnostic>) {
+fn scan_rust_probandum(test: &DescribeDecl, file: &str, diagnostics: &mut Vec<Diagnostic>) {
     for setup in &test.body.setup {
         scan_rust_block(&setup.body, file, diagnostics);
     }
@@ -203,14 +203,14 @@ fn scan_rust_block(block: &BlockStmt, file: &str, diagnostics: &mut Vec<Diagnost
 fn scan_rust_if_body(body: &IfBody, file: &str, diagnostics: &mut Vec<Diagnostic>) {
     match body {
         IfBody::Block(block) => scan_rust_block(block, file, diagnostics),
-        IfBody::Ergo(stmt) => scan_rust_stmt(stmt, file, diagnostics),
+        IfBody::Then(stmt) => scan_rust_stmt(stmt, file, diagnostics),
     }
 }
 
 /// Follow alternate branches and catches rather than treating an else chain as a leaf.
-fn scan_rust_else(clause: &SecusClause, file: &str, diagnostics: &mut Vec<Diagnostic>) {
+fn scan_rust_else(clause: &ElseClause, file: &str, diagnostics: &mut Vec<Diagnostic>) {
     match clause {
-        SecusClause::Sin { stmt, .. } => {
+        ElseClause::ElseIf { stmt, .. } => {
             scan_rust_expr(&stmt.cond, file, diagnostics);
             scan_rust_if_body(&stmt.then, file, diagnostics);
             if let Some(catch) = &stmt.catch {
@@ -220,13 +220,13 @@ fn scan_rust_else(clause: &SecusClause, file: &str, diagnostics: &mut Vec<Diagno
                 scan_rust_else(else_, file, diagnostics);
             }
         }
-        SecusClause::Block { body, catch, .. } => {
+        ElseClause::Block { body, catch, .. } => {
             scan_rust_block(body, file, diagnostics);
             if let Some(catch) = catch {
                 scan_rust_block(&catch.body, file, diagnostics);
             }
         }
-        SecusClause::Stmt { stmt, catch, .. } => {
+        ElseClause::Stmt { stmt, catch, .. } => {
             scan_rust_stmt(stmt, file, diagnostics);
             if let Some(catch) = catch {
                 scan_rust_block(&catch.body, file, diagnostics);

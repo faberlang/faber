@@ -147,7 +147,7 @@ impl PolicyUsageCollector<'_> {
             function
                 .type_params
                 .iter()
-                .filter(|param| param.kind == radix_syntax::GenericParamKind::Typus)
+                .filter(|param| param.kind == radix_syntax::GenericParamKind::Type)
                 .map(|param| param.name),
         );
         self.function_type_params.insert(owner, params);
@@ -227,7 +227,7 @@ impl HirVisitor for PolicyUsageCollector<'_> {
                     struct_item
                         .type_params
                         .iter()
-                        .filter(|param| param.kind == radix_syntax::GenericParamKind::Typus)
+                        .filter(|param| param.kind == radix_syntax::GenericParamKind::Type)
                         .map(|param| param.name)
                         .collect(),
                 );
@@ -285,7 +285,7 @@ impl TypeChecker<'_> {
             .generics
             .kinds
             .iter()
-            .filter(|(_, kind)| **kind == radix_syntax::GenericParamKind::Typus)
+            .filter(|(_, kind)| **kind == radix_syntax::GenericParamKind::Type)
             .map(|(symbol, _)| *symbol)
         {
             if type_contains_param(self.types, ty, symbol, &mut FxHashSet::default()) {

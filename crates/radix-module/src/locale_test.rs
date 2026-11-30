@@ -17,7 +17,7 @@ use crate::lexer::{LexError, LexErrorKind, LocaleSuggestion, Span, TokenKind, le
 use crate::locale::TypeBindingKind;
 use crate::parser::{ParseError, ParseErrorKind, parse};
 use crate::semantic::{CollectionKind, Primitive, SemanticError, SemanticErrorKind, TensorFamilyKind};
-use crate::syntax::{BinOp, BindingPattern, ExprKind, FacModifier, StmtKind};
+use crate::syntax::{BinOp, BindingPattern, DoModifier, ExprKind, StmtKind};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
@@ -294,20 +294,20 @@ fn installed_batch_modifier_rows_are_contextual_in_all_six_locales() {
         let parsed = parse(lex_with_locale_pack(&source, &pack));
         assert!(parsed.success(), "{locale} modifier should parse: {:?}", parsed.errors);
         let program = parsed.program.as_ref().expect("fac program");
-        let StmtKind::Fac(fac_stmt) = &program.statements[0].kind else {
+        let StmtKind::Do(fac_stmt) = &program.statements[0].kind else {
             panic!("{locale} should parse a fac statement");
         };
-        assert_eq!(fac_stmt.modifier, FacModifier::Batch, "{locale}");
+        assert_eq!(fac_stmt.modifier, DoModifier::Batch, "{locale}");
 
         let omnia = pack.contextual_keyword_surface("omnia");
         let legacy = format!("{fac} {omnia} {{ {tacet} }}");
         let parsed = parse(lex_with_locale_pack(&legacy, &pack));
         assert!(parsed.success(), "{locale} legacy omnia should parse: {:?}", parsed.errors);
         let program = parsed.program.as_ref().expect("legacy fac program");
-        let StmtKind::Fac(fac_stmt) = &program.statements[0].kind else {
+        let StmtKind::Do(fac_stmt) = &program.statements[0].kind else {
             panic!("{locale} legacy spelling should parse a fac statement");
         };
-        assert_eq!(fac_stmt.modifier, FacModifier::Omnia, "{locale}");
+        assert_eq!(fac_stmt.modifier, DoModifier::All, "{locale}");
 
         let sit = pack.keyword_surface(TokenKind::Sit).expect("localized sit");
         let numerus = pack.type_surface(TypeBindingKind::Primitive(Primitive::Numerus));

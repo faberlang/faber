@@ -449,7 +449,7 @@ fn specialize_with_requests(
                 function.type_params.clear();
             } else {
                 function.type_params.retain(|param| {
-                    param.kind == radix_syntax::GenericParamKind::Magnitudo
+                    param.kind == radix_syntax::GenericParamKind::Size
                         && !index_map.contains_key(&param.name)
                 });
             }
@@ -583,14 +583,14 @@ fn collect_templates(
                         && !function.is_kernel
                         && function.type_params.iter().any(|param| {
                             param.constraint.numeric_family().is_some()
-                                || param.kind == radix_syntax::GenericParamKind::Via
+                                || param.kind == radix_syntax::GenericParamKind::Policy
                         })
                 }
                 SpecializationSelector::NumericAll => {
                     lanes.lane_for(item.def_id) != Some(RadixLane::Air)
                         && function.type_params.iter().any(|param| {
                             param.constraint.numeric_family().is_some()
-                                || param.kind == radix_syntax::GenericParamKind::Via
+                                || param.kind == radix_syntax::GenericParamKind::Policy
                         })
                 }
             };
@@ -917,7 +917,7 @@ fn explicit_binding_vector(
     }
     let size_only = params
         .iter()
-        .all(|param| param.kind == radix_syntax::GenericParamKind::Magnitudo);
+        .all(|param| param.kind == radix_syntax::GenericParamKind::Size);
     if size_only {
         if explicit_args.len() != params.len() {
             return None;
@@ -937,12 +937,12 @@ fn explicit_binding_vector(
 
     let typus_count = params
         .iter()
-        .filter(|param| param.kind == radix_syntax::GenericParamKind::Typus)
+        .filter(|param| param.kind == radix_syntax::GenericParamKind::Type)
         .count();
     if explicit_args.len() != typus_count
         || params
             .iter()
-            .any(|param| param.kind != radix_syntax::GenericParamKind::Typus)
+            .any(|param| param.kind != radix_syntax::GenericParamKind::Type)
     {
         return None;
     }
@@ -995,12 +995,15 @@ fn bindings_have_declared_sorts(
         matches!(
             (param.kind, binding.witness),
             (
-                radix_syntax::GenericParamKind::Typus,
+                radix_syntax::GenericParamKind::Type,
                 GenericWitness::Typus(_)
             ) | (
-                radix_syntax::GenericParamKind::Magnitudo,
+                radix_syntax::GenericParamKind::Size,
                 GenericWitness::Magnitudo(_)
-            ) | (radix_syntax::GenericParamKind::Via, GenericWitness::Via(_))
+            ) | (
+                radix_syntax::GenericParamKind::Policy,
+                GenericWitness::Via(_)
+            )
         )
     })
 }
@@ -1285,7 +1288,7 @@ fn concrete_size_values(
     let mut values = FxHashMap::default();
     for param in params
         .iter()
-        .filter(|param| param.kind == radix_syntax::GenericParamKind::Magnitudo)
+        .filter(|param| param.kind == radix_syntax::GenericParamKind::Size)
     {
         let Some(binding) = bindings.iter().find(|binding| binding.name == param.name) else {
             continue;

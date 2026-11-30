@@ -548,7 +548,7 @@ fn imported_mutator_interface() -> crate::file_interface::FileInterface {
             is_free: false,
             is_pure: false,
         },
-        visibility: radix_syntax::MemberVisibility::Publica,
+        visibility: radix_syntax::MemberVisibility::Public,
         unavailable: Vec::new(),
     };
     let mut interface = FileInterface::new();

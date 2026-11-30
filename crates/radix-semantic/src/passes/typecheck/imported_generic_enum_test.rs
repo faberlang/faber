@@ -18,7 +18,7 @@ fn generic_union_interface() -> FileInterface {
         kind: FileExportKind::Enum(InterfaceNominalExport {
             params: vec![InterfaceGenericParam {
                 name: "T".to_owned(),
-                kind: radix_syntax::GenericParamKind::Typus,
+                kind: radix_syntax::GenericParamKind::Type,
             }],
             name: "Cista".to_owned(),
             methods: Vec::new(),
@@ -33,7 +33,7 @@ fn generic_union_interface() -> FileInterface {
                     required: true,
                     default: None,
                     modifier: None,
-                    visibility: radix_syntax::MemberVisibility::Publica,
+                    visibility: radix_syntax::MemberVisibility::Public,
                 }],
             }],
         }),

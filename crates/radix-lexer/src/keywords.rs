@@ -201,7 +201,7 @@ pub enum KeywordOwner {
     DeclarationMarker,
 
     /// Modifier word directly after `fac` (`omnia` / `gregatim` / `machina` / `idonea`).
-    FacModifier,
+    DoModifier,
 
     /// Route expression in expression or statement position (`ad`).
     RouteExpression,
@@ -1277,11 +1277,11 @@ const SCAN_ORDER: &[KeywordOwner] = &[KeywordOwner::ScanOrder];
 const DECLARATION_MARKER_OR_REDUCTION_OPERATOR: &[KeywordOwner] = &[
     KeywordOwner::DeclarationMarker,
     KeywordOwner::ReductionOperator,
-    KeywordOwner::FacModifier,
+    KeywordOwner::DoModifier,
 ];
 // WHY: `machina` (en `device`) is claimed only directly after `fac`; everywhere
 // else it stays an ordinary identifier, so `let int device ← 1` is legal.
-const FAC_MODIFIER: &[KeywordOwner] = &[KeywordOwner::FacModifier];
+const FAC_MODIFIER: &[KeywordOwner] = &[KeywordOwner::DoModifier];
 const CONVERSION_HINT_REDUCTION_SCAN_HEAD: &[KeywordOwner] = &[
     KeywordOwner::ConversionHint,
     KeywordOwner::ReductionHead,
@@ -3011,7 +3011,7 @@ fn keyword_owner_is_identifier_like(owner: KeywordOwner) -> bool {
         | KeywordOwner::RetiredRangeOperator
         | KeywordOwner::StatementIntroducer
         | KeywordOwner::DeclarationMarker
-        | KeywordOwner::FacModifier
+        | KeywordOwner::DoModifier
         | KeywordOwner::RouteExpression
         | KeywordOwner::ConversionHint
         | KeywordOwner::ConversionPolicy

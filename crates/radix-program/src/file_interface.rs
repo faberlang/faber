@@ -567,7 +567,7 @@ fn snapshot_interface(
                     name,
                     export_identity,
                 )?,
-                visibility: MemberVisibility::Publica,
+                visibility: MemberVisibility::Public,
                 unavailable: Vec::new(),
             })
         })
@@ -663,7 +663,7 @@ fn snapshot_public_field(
         required: true,
         default: None,
         modifier: None,
-        visibility: MemberVisibility::Publica,
+        visibility: MemberVisibility::Public,
     })
     .map_err(|err| interface_error(file_label, label, &err))
 }

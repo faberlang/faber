@@ -7,7 +7,7 @@ fn size_param(def_id: u32, name: u32) -> HirTypeParam {
     HirTypeParam {
         domain: None,
         def_id: radix_hir::DefId(def_id),
-        kind: radix_syntax::GenericParamKind::Magnitudo,
+        kind: radix_syntax::GenericParamKind::Size,
         name: Symbol(name),
         span: Span::default(),
         constraint: HirTypeParamConstraint::Any,

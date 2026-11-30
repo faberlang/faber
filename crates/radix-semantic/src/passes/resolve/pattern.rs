@@ -11,7 +11,7 @@ use crate::{
 };
 use radix_hir::DefId;
 use radix_lexer::Interner;
-use radix_syntax::{DiscerneStmt, Pattern, PatternBind, TypeExprKind};
+use radix_syntax::{MatchStmt, Pattern, PatternBind, TypeExprKind};
 
 use super::expr::{resolve_expr, resolve_variant_ident};
 use super::stmt::{define_symbol, parent_variant_names, resolve_if_body, subject_member_set};
@@ -29,7 +29,7 @@ use super::{
 pub(super) fn resolve_discerne(
     resolver: &mut Resolver,
     interner: &Interner,
-    stmt: &DiscerneStmt,
+    stmt: &MatchStmt,
     errors: &mut Vec<SemanticError>,
 ) {
     for subject in &stmt.subjects {
@@ -116,7 +116,7 @@ fn pattern_member_parent(
 fn discerne_member_sets(
     resolver: &Resolver,
     interner: &Interner,
-    stmt: &DiscerneStmt,
+    stmt: &MatchStmt,
 ) -> Vec<Vec<String>> {
     let parents: handroll::FxHashMap<DefId, DefId> =
         resolver.variant_parents_all().into_iter().collect();

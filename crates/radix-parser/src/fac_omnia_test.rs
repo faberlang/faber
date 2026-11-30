@@ -7,7 +7,7 @@
 use crate::parse;
 use crate::test_support::{assert_parse_error_issue_la, has_arg, parse_ok_la};
 use radix_lexer::KeywordPack;
-use radix_syntax::{FacModifier, StmtKind};
+use radix_syntax::{DoModifier, StmtKind};
 
 #[test]
 fn parses_fac_omnia_with_cape() {
@@ -18,10 +18,10 @@ fn parses_fac_omnia_with_cape() {
         .expect("parser should produce a program");
     assert_eq!(program.statements.len(), 1);
 
-    let StmtKind::Fac(fac_stmt) = &program.statements[0].kind else {
+    let StmtKind::Do(fac_stmt) = &program.statements[0].kind else {
         panic!("expected fac statement");
     };
-    assert_eq!(fac_stmt.modifier, FacModifier::Omnia);
+    assert_eq!(fac_stmt.modifier, DoModifier::All);
     assert!(fac_stmt.catch.is_some());
     assert!(fac_stmt.while_.is_none());
 }
@@ -33,10 +33,10 @@ fn parses_plain_fac_without_omnia() {
         .program
         .as_ref()
         .expect("parser should produce a program");
-    let StmtKind::Fac(fac_stmt) = &program.statements[0].kind else {
+    let StmtKind::Do(fac_stmt) = &program.statements[0].kind else {
         panic!("expected fac statement");
     };
-    assert_eq!(fac_stmt.modifier, FacModifier::None);
+    assert_eq!(fac_stmt.modifier, DoModifier::None);
 }
 
 #[test]
@@ -46,10 +46,10 @@ fn fac_omnia_dum_parses_with_marker_and_condition() {
         .program
         .as_ref()
         .expect("parser should produce a program");
-    let StmtKind::Fac(fac_stmt) = &program.statements[0].kind else {
+    let StmtKind::Do(fac_stmt) = &program.statements[0].kind else {
         panic!("expected fac statement");
     };
-    assert_eq!(fac_stmt.modifier, FacModifier::Omnia);
+    assert_eq!(fac_stmt.modifier, DoModifier::All);
     assert!(fac_stmt.catch.is_some(), "handler must be recorded");
     assert!(fac_stmt.while_.is_some(), "dum condition must be recorded");
 }
@@ -96,10 +96,10 @@ fn english_do_all_parses_through_the_same_flag() {
         result.errors
     );
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Fac(fac_stmt) = &program.statements[0].kind else {
+    let StmtKind::Do(fac_stmt) = &program.statements[0].kind else {
         panic!("expected fac statement");
     };
-    assert_eq!(fac_stmt.modifier, FacModifier::Omnia);
+    assert_eq!(fac_stmt.modifier, DoModifier::All);
     assert!(fac_stmt.catch.is_some());
 }
 
@@ -114,10 +114,10 @@ fn english_do_all_while_parses_through_the_same_flag() {
         result.errors
     );
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Fac(fac_stmt) = &program.statements[0].kind else {
+    let StmtKind::Do(fac_stmt) = &program.statements[0].kind else {
         panic!("expected fac statement");
     };
-    assert_eq!(fac_stmt.modifier, FacModifier::Omnia);
+    assert_eq!(fac_stmt.modifier, DoModifier::All);
     assert!(fac_stmt.while_.is_some());
 }
 
@@ -129,18 +129,18 @@ fn parses_batch_as_distinct_english_and_latin_fac_modifiers() {
     ));
     assert!(english.success(), "{:?}", english.errors);
     let program = english.program.as_ref().expect("English program");
-    let StmtKind::Fac(fac) = &program.statements[0].kind else {
+    let StmtKind::Do(fac) = &program.statements[0].kind else {
         panic!("expected fac statement");
     };
-    assert_eq!(fac.modifier, FacModifier::Batch);
+    assert_eq!(fac.modifier, DoModifier::Batch);
     assert!(fac.catch.is_some());
 
     let latin = parse_ok_la("fac gregatim { tacet } cape err { tacet }");
     let program = latin.program.as_ref().expect("Latin program");
-    let StmtKind::Fac(fac) = &program.statements[0].kind else {
+    let StmtKind::Do(fac) = &program.statements[0].kind else {
         panic!("expected fac statement");
     };
-    assert_eq!(fac.modifier, FacModifier::Batch);
+    assert_eq!(fac.modifier, DoModifier::Batch);
 
     let legacy = parse(radix_lexer::lex_with_locale_pack(
         "do all { pass } catch err { pass }",
@@ -148,10 +148,10 @@ fn parses_batch_as_distinct_english_and_latin_fac_modifiers() {
     ));
     assert!(legacy.success(), "{:?}", legacy.errors);
     let program = legacy.program.as_ref().expect("legacy program");
-    let StmtKind::Fac(fac) = &program.statements[0].kind else {
+    let StmtKind::Do(fac) = &program.statements[0].kind else {
         panic!("expected fac statement");
     };
-    assert_eq!(fac.modifier, FacModifier::Omnia);
+    assert_eq!(fac.modifier, DoModifier::All);
 }
 
 #[test]
@@ -201,17 +201,17 @@ fn closure_fac_body_accepts_batch_modifier() {
     let radix_syntax::ClausuraBody::Fac(fac) = &closure.body else {
         panic!("expected fac closure body");
     };
-    assert_eq!(fac.modifier, FacModifier::Batch);
+    assert_eq!(fac.modifier, DoModifier::Batch);
 }
 
 #[test]
 fn parses_fac_machina_with_cape_and_dum() {
     let result = parse_ok_la("fac machina { tacet } cape err { tacet } dum verum");
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Fac(fac_stmt) = &program.statements[0].kind else {
+    let StmtKind::Do(fac_stmt) = &program.statements[0].kind else {
         panic!("expected fac statement");
     };
-    assert_eq!(fac_stmt.modifier, FacModifier::Machina);
+    assert_eq!(fac_stmt.modifier, DoModifier::Device);
     assert!(fac_stmt.catch.is_some() && fac_stmt.while_.is_some());
 }
 
@@ -239,10 +239,10 @@ fn english_do_device_parses_as_machina() {
     let result = parse(lexed);
     assert!(result.success(), "{:?}", result.errors);
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Fac(fac_stmt) = &program.statements[0].kind else {
+    let StmtKind::Do(fac_stmt) = &program.statements[0].kind else {
         panic!("expected fac statement");
     };
-    assert_eq!(fac_stmt.modifier, FacModifier::Machina);
+    assert_eq!(fac_stmt.modifier, DoModifier::Device);
     assert!(fac_stmt.catch.is_some() && fac_stmt.while_.is_some());
 }
 
@@ -250,10 +250,10 @@ fn english_do_device_parses_as_machina() {
 fn fac_idonea_preserves_handler_and_trailing_condition() {
     let result = parse_ok_la("fac idonea { tacet } cape err { tacet } dum verum");
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Fac(fac) = &program.statements[0].kind else {
+    let StmtKind::Do(fac) = &program.statements[0].kind else {
         panic!("expected fac statement");
     };
-    assert_eq!(fac.modifier, FacModifier::Idonea);
+    assert_eq!(fac.modifier, DoModifier::Eligible);
     assert!(fac.catch.is_some() && fac.while_.is_some());
 }
 
@@ -263,10 +263,10 @@ fn english_do_eligible_uses_the_canonical_modifier() {
     let result = parse(radix_lexer::lex_with_locale_pack(source, &EnFacOmniaPack));
     assert!(result.success(), "{:?}", result.errors);
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Fac(fac) = &program.statements[0].kind else {
+    let StmtKind::Do(fac) = &program.statements[0].kind else {
         panic!("expected fac statement");
     };
-    assert_eq!(fac.modifier, FacModifier::Idonea);
+    assert_eq!(fac.modifier, DoModifier::Eligible);
     assert!(fac.catch.is_some() && fac.while_.is_some());
 }
 

@@ -85,7 +85,7 @@ pub(super) fn infer_concrete_call(
         let mut type_iter = type_args.into_iter();
         for (idx, param) in target_params.iter().enumerate() {
             match param.kind {
-                GenericParamKind::Magnitudo => {
+                GenericParamKind::Size => {
                     if let Some(ty) = size_iter.next()
                         && let Type::Param(sym) = caller_types.get(ty)
                         && let Some(parsed) = parse_explicit_size(caller_interner.resolve(*sym))
@@ -121,7 +121,7 @@ pub(super) fn infer_concrete_call(
                         }
                     }
                 }
-                GenericParamKind::Typus => {
+                GenericParamKind::Type => {
                     if let Some(ty) = type_iter.next()
                         && !type_contains_symbolic(ty, caller_types)
                     {
@@ -129,7 +129,7 @@ pub(super) fn infer_concrete_call(
                             Some((GenericBindingSource::Explicit, GenericWitness::Typus(ty)));
                     }
                 }
-                GenericParamKind::Via => {
+                GenericParamKind::Policy => {
                     if let Some(ty) = policy_iter.next()
                         && let Type::Param(sym) = caller_types.get(ty)
                         && let Some(name) = parse_explicit_policy(caller_interner.resolve(*sym))
@@ -201,7 +201,7 @@ impl CallTypeUnifier<'_> {
         match (self.target_types.get(formal), self.caller_types.get(actual)) {
             (Type::Param(sym), _) => {
                 let name = self.target_interner.resolve(*sym);
-                if let Some(&(idx, GenericParamKind::Typus)) = self.formal_index.get(name)
+                if let Some(&(idx, GenericParamKind::Type)) = self.formal_index.get(name)
                     && !type_contains_symbolic(actual, self.caller_types)
                 {
                     self.bound[idx].get_or_insert((
@@ -296,7 +296,7 @@ impl CallTypeUnifier<'_> {
         ) {
             (IndexExpr::Param(sym), _) => {
                 let name = self.target_interner.resolve(*sym);
-                if let Some(&(idx, GenericParamKind::Magnitudo)) = self.formal_index.get(name)
+                if let Some(&(idx, GenericParamKind::Size)) = self.formal_index.get(name)
                     && !index_contains_symbolic(actual, self.caller_types)
                 {
                     self.bound[idx].get_or_insert((

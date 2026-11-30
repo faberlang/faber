@@ -87,7 +87,7 @@ fn latin_markers_record_signed_and_unsigned_families_on_function_and_kernel_head
     );
     let kernel = only_function(&latin, 1);
     assert!(kernel.kernel_head);
-    assert_eq!(kernel.type_params[0].kind, GenericParamKind::Typus);
+    assert_eq!(kernel.type_params[0].kind, GenericParamKind::Type);
     assert_eq!(
         kernel.type_params[0]
             .numeric_marker
@@ -96,9 +96,9 @@ fn latin_markers_record_signed_and_unsigned_families_on_function_and_kernel_head
     );
     assert!(matches!(
         kernel.type_params[0].default,
-        Some(GenericParamDefault::Typus(_))
+        Some(GenericParamDefault::Type(_))
     ));
-    assert_eq!(kernel.type_params[1].kind, GenericParamKind::Magnitudo);
+    assert_eq!(kernel.type_params[1].kind, GenericParamKind::Size);
 }
 
 #[test]

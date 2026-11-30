@@ -588,7 +588,7 @@ fn socket_interface(gates: Vec<InterfaceUnavailable>) -> FileInterface {
             is_free: false,
             is_pure: false,
         },
-        visibility: radix_syntax::MemberVisibility::Publica,
+        visibility: radix_syntax::MemberVisibility::Public,
         unavailable,
     };
     let mut interface = FileInterface::new();
@@ -605,8 +605,8 @@ fn socket_interface(gates: Vec<InterfaceUnavailable>) -> FileInterface {
                 optional: true,
                 required: false,
                 default: None,
-                modifier: Some(radix_syntax::FieldModifier::Varia),
-                visibility: radix_syntax::MemberVisibility::Publica,
+                modifier: Some(radix_syntax::FieldModifier::Mut),
+                visibility: radix_syntax::MemberVisibility::Public,
             }],
             methods: vec![method("claude", gates), method("lege", Vec::new())],
             annotation_contract: None,

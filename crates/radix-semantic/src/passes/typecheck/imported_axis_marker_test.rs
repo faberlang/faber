@@ -64,7 +64,7 @@ fn axis_rows_method() -> InterfaceMethodExport {
     InterfaceMethodExport {
         name: "rows".to_owned(),
         callable: rows_callable(),
-        visibility: radix_syntax::MemberVisibility::Publica,
+        visibility: radix_syntax::MemberVisibility::Public,
         unavailable: Vec::new(),
     }
 }

@@ -14,7 +14,7 @@ use crate::{
 use radix_hir::DefId;
 use radix_lexer::Interner;
 use radix_syntax::{
-    FiguraExpr, GenericArgExpr, Program, StmtKind, TypeExpr, TypeExprKind, TypeParam,
+    GenericArgExpr, Program, ShapeExpr, StmtKind, TypeExpr, TypeExprKind, TypeParam,
 };
 
 use super::named_types::{lower_applied_arg, lower_named_type};
@@ -117,7 +117,7 @@ fn lower_generic_param_descriptor(
     errors: &mut Vec<SemanticError>,
 ) -> GenericParamDescriptor {
     let default = match &param.default {
-        Some(radix_syntax::GenericParamDefault::Typus(ty)) => {
+        Some(radix_syntax::GenericParamDefault::Type(ty)) => {
             match lower_type_expr(ty, resolver, interner, types) {
                 Ok(default) => Some(SemanticGenericParamDefault::Typus(default)),
                 Err(error) => {
@@ -126,10 +126,10 @@ fn lower_generic_param_descriptor(
                 }
             }
         }
-        Some(radix_syntax::GenericParamDefault::Magnitudo { value, .. }) => {
+        Some(radix_syntax::GenericParamDefault::Size { value, .. }) => {
             Some(SemanticGenericParamDefault::Magnitudo(*value))
         }
-        Some(radix_syntax::GenericParamDefault::Via(member, _)) => {
+        Some(radix_syntax::GenericParamDefault::Policy(member, _)) => {
             Some(SemanticGenericParamDefault::Via(member.name))
         }
         None => None,
@@ -147,9 +147,9 @@ fn lower_generic_param_descriptor(
     GenericParamDescriptor {
         name: param.name.name,
         sort: match param.kind {
-            radix_syntax::GenericParamKind::Typus => GenericParamSort::Typus,
-            radix_syntax::GenericParamKind::Magnitudo => GenericParamSort::Magnitudo,
-            radix_syntax::GenericParamKind::Via => GenericParamSort::Via,
+            radix_syntax::GenericParamKind::Type => GenericParamSort::Typus,
+            radix_syntax::GenericParamKind::Size => GenericParamSort::Magnitudo,
+            radix_syntax::GenericParamKind::Policy => GenericParamSort::Via,
         },
         constraint: crate::TypeParamConstraint::Any,
         default,
@@ -534,8 +534,8 @@ fn lower_func_type_expr(
         let mode = param
             .mode
             .map_or(SemanticParamMode::Owned, |mode| match mode {
-                radix_syntax::TypeMode::De => SemanticParamMode::Ref,
-                radix_syntax::TypeMode::In => SemanticParamMode::MutRef,
+                radix_syntax::TypeMode::Ref => SemanticParamMode::Ref,
+                radix_syntax::TypeMode::Mut => SemanticParamMode::MutRef,
                 radix_syntax::TypeMode::Own | radix_syntax::TypeMode::Copy => {
                     SemanticParamMode::Owned
                 }
@@ -655,7 +655,7 @@ fn apply_type_modifiers(
             && !(allow_scalar_ref_mut
                 && matches!(
                     mode,
-                    radix_syntax::TypeMode::De | radix_syntax::TypeMode::In
+                    radix_syntax::TypeMode::Ref | radix_syntax::TypeMode::Mut
                 ))
         {
             return Err(TypeLowerError::Issue(crate::ISSUE_SCALAR_ACCESS_MARKER));
@@ -792,9 +792,9 @@ pub(crate) fn validate_param_float_indices(
 }
 
 fn lower_param_float_type_expr(
-    sign: Option<&radix_syntax::FiguraExpr>,
-    exp: &radix_syntax::FiguraExpr,
-    mant: &radix_syntax::FiguraExpr,
+    sign: Option<&radix_syntax::ShapeExpr>,
+    exp: &radix_syntax::ShapeExpr,
+    mant: &radix_syntax::ShapeExpr,
     _span: radix_lexer::Span,
     resolver: &Resolver,
     types: &mut TypeTable,
@@ -818,7 +818,7 @@ fn lower_param_float_type_expr(
 /// retain their structured issue/reason through the shared-message adapter.
 fn lower_tensor_type_expr(
     elem: &TypeExpr,
-    figura: &radix_syntax::FiguraExpr,
+    figura: &radix_syntax::ShapeExpr,
     resolver: &Resolver,
     interner: &Interner,
     types: &mut TypeTable,
@@ -836,7 +836,7 @@ fn lower_tensor_type_expr(
 /// vector helper; this does not independently prove target-specific vector support.
 fn lower_vector_type_expr(
     elem: &TypeExpr,
-    width: &FiguraExpr,
+    width: &ShapeExpr,
     resolver: &Resolver,
     interner: &Interner,
     types: &mut TypeTable,
@@ -854,7 +854,7 @@ fn lower_vector_type_expr(
 /// errors; partial element/index internings are not rolled back.
 fn lower_matrix_type_expr(
     elem: &TypeExpr,
-    shape: &FiguraExpr,
+    shape: &ShapeExpr,
     resolver: &Resolver,
     interner: &Interner,
     types: &mut TypeTable,
@@ -872,7 +872,7 @@ fn lower_matrix_type_expr(
 /// membership in addition to rejecting unbounded integers.
 fn lower_sparsa_type_expr(
     elem: &TypeExpr,
-    figura: &radix_syntax::FiguraExpr,
+    figura: &radix_syntax::ShapeExpr,
     resolver: &Resolver,
     interner: &Interner,
     types: &mut TypeTable,

@@ -84,7 +84,7 @@ fn parses_readonly_function_modifier_en_and_la() {
         };
         assert!(matches!(
             func.modifiers.as_slice(),
-            [FuncModifier::Immutata]
+            [FuncModifier::Unchanged]
         ));
     }
 }
@@ -108,14 +108,14 @@ fn parses_readonly_method_modifiers_en_and_la() {
         };
         assert!(matches!(
             method.modifiers.as_slice(),
-            [FuncModifier::Immutata]
+            [FuncModifier::Unchanged]
         ));
         let StmtKind::Interface(interface) = &program.statements[1].kind else {
             panic!("expected interface declaration");
         };
         assert!(matches!(
             interface.methods[0].modifiers.as_slice(),
-            [FuncModifier::Immutata]
+            [FuncModifier::Unchanged]
         ));
     }
 }
@@ -130,12 +130,12 @@ fn parses_free_and_pure_on_fn_en_and_la() {
     assert!(
         func.modifiers
             .iter()
-            .any(|m| matches!(m, FuncModifier::Liber))
+            .any(|m| matches!(m, FuncModifier::Free))
     );
     assert!(
         func.modifiers
             .iter()
-            .any(|m| matches!(m, FuncModifier::Purus))
+            .any(|m| matches!(m, FuncModifier::Pure))
     );
 
     let la = parse_ok_la("functio magica(numerus x) liber purus → numerus { redde x + 1 }");
@@ -146,12 +146,12 @@ fn parses_free_and_pure_on_fn_en_and_la() {
     assert!(
         func.modifiers
             .iter()
-            .any(|m| matches!(m, FuncModifier::Liber))
+            .any(|m| matches!(m, FuncModifier::Free))
     );
     assert!(
         func.modifiers
             .iter()
-            .any(|m| matches!(m, FuncModifier::Purus))
+            .any(|m| matches!(m, FuncModifier::Pure))
     );
 }
 

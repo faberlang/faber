@@ -34,7 +34,7 @@ use faber_cli::input_shape::locale_without_package_error;
 use faber_cli::package;
 use faber_cli::package::{CaseDeviceSession, JitCaseExecutor, run_test_case};
 use proba::{
-    CaseOutcome, CaseResult, CaseRunOptions, ProbaCase, ProbaReport, TestSelection, format_summary,
+    CaseOutcome, CaseResult, CaseRunOptions, ProbaReport, TestCase, TestSelection, format_summary,
     has_solum_cases, inventory_cases, run_proba_cases, source_skip_reason,
 };
 use radix::module::driver::{Config, Session};
@@ -620,14 +620,14 @@ fn record_case_results(
 }
 
 /// Recognize the resolved focus modifier without consulting names or diagnostic locale.
-fn is_solum_case(case: &ProbaCase) -> bool {
+fn is_solum_case(case: &TestCase) -> bool {
     case.modifiers
         .iter()
         .any(|modifier| matches!(modifier, proba::ProbaModifierView::Solum))
 }
 
 /// Retain only source-focused cases in inventory order; a requested focus with no marks is empty.
-fn focused_cases(cases: &[ProbaCase]) -> Vec<ProbaCase> {
+fn focused_cases(cases: &[TestCase]) -> Vec<TestCase> {
     cases
         .iter()
         .filter(|case| is_solum_case(case))
@@ -924,7 +924,7 @@ fn run_package_test_unit_with_options(
 /// and no case is executed. This fallback does not interpret other execution-time modifiers.
 fn blocked_unit_report_with_options(
     unit_path: &Path,
-    cases: &[ProbaCase],
+    cases: &[TestCase],
     options: &TestRunOptions,
     focused: bool,
     reason: &str,
@@ -970,7 +970,7 @@ fn blocked_unit_report_with_options(
 ///
 /// Nonempty groups must all match; empty groups impose no restriction. Focus, source skips,
 /// timeouts, and file-loading patterns are deliberately outside this predicate.
-fn case_matches_options(unit_path: &Path, case: &ProbaCase, options: &TestRunOptions) -> bool {
+fn case_matches_options(unit_path: &Path, case: &TestCase, options: &TestRunOptions) -> bool {
     if let Some(name) = options.name.as_deref()
         && case.name != name
     {
@@ -1008,7 +1008,7 @@ fn case_matches_options(unit_path: &Path, case: &ProbaCase, options: &TestRunOpt
 /// A `file::case` query requires nonempty components and an exact case title or display path,
 /// regardless of `exact`. Unscoped queries use equality with `exact`, substring matching without
 /// it. File matching accepts a normalized full path or path-component suffix, not a glob.
-fn case_query_matches(query: &str, unit_path: &Path, case: &ProbaCase, exact: bool) -> bool {
+fn case_query_matches(query: &str, unit_path: &Path, case: &TestCase, exact: bool) -> bool {
     if let Some((file, case_query)) = query.split_once("::") {
         if file.is_empty() || case_query.is_empty() {
             return false;
@@ -1025,7 +1025,7 @@ fn case_query_matches(query: &str, unit_path: &Path, case: &ProbaCase, exact: bo
 }
 
 /// Source case label used by queries: bare title for a root case, otherwise `suite/name`.
-fn case_display_path(case: &ProbaCase) -> String {
+fn case_display_path(case: &TestCase) -> String {
     if case.suite_path.is_empty() {
         case.name.clone()
     } else {
@@ -1063,7 +1063,7 @@ fn result_is_failure(result: &CaseResult) -> bool {
 ///
 /// Internally these use skipped outcomes with a listing reason and no observations. Renderers
 /// use the separate list flag to print paths or `listed` status rather than execution results.
-fn list_report(unit_path: &Path, cases: &[ProbaCase]) -> ProbaReport {
+fn list_report(unit_path: &Path, cases: &[TestCase]) -> ProbaReport {
     ProbaReport {
         results: cases
             .iter()

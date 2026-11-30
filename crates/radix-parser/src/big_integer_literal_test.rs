@@ -50,7 +50,7 @@ discerne x {
 ",
     );
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Discerne(stmt) = &program.statements[0].kind else {
+    let StmtKind::Match(stmt) = &program.statements[0].kind else {
         panic!("expected discerne: {:?}", program.statements[0].kind);
     };
     assert!(matches!(

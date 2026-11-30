@@ -12,24 +12,24 @@ use crate::figura::{
 use crate::index::{IndexExpr, IndexVar};
 use crate::{Resolver, TypeTable};
 use radix_lexer::Interner;
-use radix_syntax::FiguraExpr;
+use radix_syntax::ShapeExpr;
 
 #[test]
 fn lower_function_literal_tuple_and_infer() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
 
-    let lit = lower_figura_expr(&FiguraExpr::Literal(3), &resolver, &mut types).unwrap();
+    let lit = lower_figura_expr(&ShapeExpr::Literal(3), &resolver, &mut types).unwrap();
     assert!(matches!(types.get_index(lit), IndexExpr::Literal(3)));
 
-    let hole = lower_figura_expr(&FiguraExpr::Infer, &resolver, &mut types).unwrap();
+    let hole = lower_figura_expr(&ShapeExpr::Infer, &resolver, &mut types).unwrap();
     assert!(matches!(
         types.get_index(hole),
         IndexExpr::Infer(IndexVar(0))
     ));
 
     let tuple = lower_figura_expr(
-        &FiguraExpr::Tuple(vec![FiguraExpr::Literal(2), FiguraExpr::Literal(3)]),
+        &ShapeExpr::Tuple(vec![ShapeExpr::Literal(2), ShapeExpr::Literal(3)]),
         &resolver,
         &mut types,
     )
@@ -44,8 +44,8 @@ fn lower_function_literal_tuple_and_infer() {
 fn lower_function_infer_holes_are_distinct_across_calls() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
-    let h0 = lower_figura_expr(&FiguraExpr::Infer, &resolver, &mut types).unwrap();
-    let h1 = lower_figura_expr(&FiguraExpr::Infer, &resolver, &mut types).unwrap();
+    let h0 = lower_figura_expr(&ShapeExpr::Infer, &resolver, &mut types).unwrap();
+    let h1 = lower_figura_expr(&ShapeExpr::Infer, &resolver, &mut types).unwrap();
     assert_ne!(h0, h1);
     assert!(matches!(types.get_index(h0), IndexExpr::Infer(IndexVar(0))));
     assert!(matches!(types.get_index(h1), IndexExpr::Infer(IndexVar(1))));
@@ -76,45 +76,45 @@ fn lower_function_arithmetic_checks_static_naturals_and_division() {
     let resolver = Resolver::new();
 
     let negative = lower_figura_expr(
-        &FiguraExpr::Subtract(Box::new(FiguraExpr::Literal(0)), 1),
+        &ShapeExpr::Subtract(Box::new(ShapeExpr::Literal(0)), 1),
         &resolver,
         &mut types,
     );
     assert_eq!(negative, Err(FIGURA_ARITHMETIC_NEGATIVE_MSG));
 
     let non_integral = lower_figura_expr(
-        &FiguraExpr::Divide(Box::new(FiguraExpr::Literal(5)), 2),
+        &ShapeExpr::Divide(Box::new(ShapeExpr::Literal(5)), 2),
         &resolver,
         &mut types,
     );
     assert_eq!(non_integral, Err(FIGURA_ARITHMETIC_NON_INTEGRAL_MSG));
 
     let zero_divisor = lower_figura_expr(
-        &FiguraExpr::Divide(Box::new(FiguraExpr::Literal(5)), 0),
+        &ShapeExpr::Divide(Box::new(ShapeExpr::Literal(5)), 0),
         &resolver,
         &mut types,
     );
     assert_eq!(zero_divisor, Err(FIGURA_ARITHMETIC_DIVIDE_BY_ZERO_MSG));
 
     let exact = lower_figura_expr(
-        &FiguraExpr::Divide(Box::new(FiguraExpr::Literal(6)), 2),
+        &ShapeExpr::Divide(Box::new(ShapeExpr::Literal(6)), 2),
         &resolver,
         &mut types,
     )
     .expect("exact static division");
     assert!(matches!(types.get_index(exact), IndexExpr::Literal(3)));
 
-    let canceled_subtraction = FiguraExpr::Add(
-        Box::new(FiguraExpr::Subtract(Box::new(FiguraExpr::Literal(0)), 1)),
+    let canceled_subtraction = ShapeExpr::Add(
+        Box::new(ShapeExpr::Subtract(Box::new(ShapeExpr::Literal(0)), 1)),
         1,
     );
     let zero = lower_figura_expr(&canceled_subtraction, &resolver, &mut types)
         .expect("the complete expression is natural");
     assert!(matches!(types.get_index(zero), IndexExpr::Literal(0)));
 
-    let canceled_division = FiguraExpr::Add(
-        Box::new(FiguraExpr::Subtract(
-            Box::new(FiguraExpr::Divide(Box::new(FiguraExpr::Literal(5)), 2)),
+    let canceled_division = ShapeExpr::Add(
+        Box::new(ShapeExpr::Subtract(
+            Box::new(ShapeExpr::Divide(Box::new(ShapeExpr::Literal(5)), 2)),
             1,
         )),
         1,
@@ -182,7 +182,7 @@ fn module_static_size_and_shadowed_bindings() {
             span: Span::default(),
         })
         .unwrap();
-    let expr = FiguraExpr::Var(Ident {
+    let expr = ShapeExpr::Var(Ident {
         name,
         span: Span::default(),
     });

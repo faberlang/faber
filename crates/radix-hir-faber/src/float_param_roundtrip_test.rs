@@ -107,7 +107,7 @@ fn reemit_roundtrip(source: &str, locale: FloatParamLocale) {
     let HirItemKind::Function(function) = &hir.items[0].kind else {
         panic!("expected function HIR item");
     };
-    assert_eq!(function.type_params[0].kind, GenericParamKind::Typus);
+    assert_eq!(function.type_params[0].kind, GenericParamKind::Type);
     assert_eq!(
         function.type_params[0].constraint,
         radix_hir::HirTypeParamConstraint::Float
@@ -140,7 +140,7 @@ fn reemit_roundtrip(source: &str, locale: FloatParamLocale) {
     else {
         panic!("expected re-emitted function AST");
     };
-    assert_eq!(function.type_params[0].kind, GenericParamKind::Typus);
+    assert_eq!(function.type_params[0].kind, GenericParamKind::Type);
     assert!(function.type_params[0].numeric_marker.is_some());
 }
 

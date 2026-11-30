@@ -150,7 +150,7 @@ impl<'a> Module<'a> {
                     .map(|field| StructTensorField {
                         name: field.name,
                         ty: field.ty,
-                        mutable: field.modifier == Some(radix_syntax::FieldModifier::Varia)
+                        mutable: field.modifier == Some(radix_syntax::FieldModifier::Mut)
                             || types.is_mut_view(field.ty),
                     })
                     .collect();
@@ -170,7 +170,7 @@ impl<'a> Module<'a> {
                     .map(|field| StructTensorField {
                         name: field.name,
                         ty: field.ty,
-                        mutable: field.modifier == Some(radix_syntax::FieldModifier::Varia)
+                        mutable: field.modifier == Some(radix_syntax::FieldModifier::Mut)
                             || types.is_mut_view(field.ty),
                     })
                     .collect();

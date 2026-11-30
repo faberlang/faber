@@ -76,9 +76,9 @@ fn only_issue(result: &ParseResult, issue: &str) {
     assert!(has_arg(&result.errors[0], "issue", issue));
 }
 
-fn discerne_of(result: &ParseResult) -> &radix_syntax::DiscerneStmt {
+fn discerne_of(result: &ParseResult) -> &radix_syntax::MatchStmt {
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Discerne(stmt) = &program.statements[0].kind else {
+    let StmtKind::Match(stmt) = &program.statements[0].kind else {
         panic!("expected discerne statement");
     };
     stmt

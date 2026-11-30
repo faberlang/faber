@@ -136,7 +136,7 @@ fn import_unit(hir_name: &str, hir_alias: Option<&str>, binding: &str, decoy: bo
             annotations: Vec::new(),
             kind: HirItemKind::Import(HirImport {
                 path,
-                visibility: Visibility::Privata,
+                visibility: Visibility::Private,
                 items: vec![HirImportItem { def_id: import_item_def_id, name, alias }],
                 selective: false,
                 target: None,
@@ -194,7 +194,7 @@ fn selective_constant_is_recorded_under_its_import_binding() {
             annotations: Vec::new(),
             kind: HirItemKind::Import(HirImport {
                 path: module_path,
-                visibility: Visibility::Privata,
+                visibility: Visibility::Private,
                 items: vec![HirImportItem { def_id: imported_def, name: member, alias: Some(alias) }],
                 selective: true,
                 target: None,
@@ -411,7 +411,7 @@ fn imported_size_generic_struct_registers_ordered_params_and_validates_projectio
     let mut types = TypeTable::new();
     let mut resolver = Resolver::new();
     let param_names = ["D", "QD", "KVD", "F", "H", "C", "P"];
-    let size_param = |name: &str| InterfaceGenericParam { name: name.to_owned(), kind: GenericParamKind::Magnitudo };
+    let size_param = |name: &str| InterfaceGenericParam { name: name.to_owned(), kind: GenericParamKind::Size };
     let tensor = |axes: Vec<&str>| {
         InterfaceTypeSnapshot::Tensor(
             Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Fractus)),
@@ -429,7 +429,7 @@ fn imported_size_generic_struct_registers_ordered_params_and_validates_projectio
         required: true,
         default: None,
         modifier: None,
-        visibility: radix_syntax::MemberVisibility::Publica,
+        visibility: radix_syntax::MemberVisibility::Public,
     };
     let mut interface = FileInterface::new();
     interface.insert(FileExport {
@@ -485,7 +485,7 @@ fn imported_size_generic_struct_registers_ordered_params_and_validates_projectio
             annotations: Vec::new(),
             kind: HirItemKind::Import(HirImport {
                 path,
-                visibility: Visibility::Privata,
+                visibility: Visibility::Private,
                 items: vec![HirImportItem { def_id: import_def, name: binding, alias: None }],
                 selective: false,
                 target: None,
@@ -624,7 +624,7 @@ fn imported_async_failable_receiver_method_awaits_and_validates() {
                     is_free: false,
                     is_pure: false,
                 },
-                visibility: radix_syntax::MemberVisibility::Publica,
+                visibility: radix_syntax::MemberVisibility::Public,
                 unavailable: Vec::new(),
             }],
             annotation_contract: None,
@@ -663,7 +663,7 @@ fn imported_async_failable_receiver_method_awaits_and_validates() {
             annotations: Vec::new(),
             kind: HirItemKind::Import(HirImport {
                 path,
-                visibility: Visibility::Privata,
+                visibility: Visibility::Private,
                 items: vec![HirImportItem { def_id: import_def, name: binding, alias: None }],
                 selective: false,
                 target: None,

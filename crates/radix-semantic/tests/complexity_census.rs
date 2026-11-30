@@ -314,7 +314,7 @@ fn census_norma_tree() -> TreeCensus {
                 .unwrap_or(module.package.as_str())
                 .to_owned(),
             selective: false,
-            visibility: Visibility::Privata,
+            visibility: Visibility::Private,
             import_span: Span::default(),
             module,
         };

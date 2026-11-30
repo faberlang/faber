@@ -71,7 +71,7 @@ fn omitted_clause_marks_the_inferred_default_binding() {
 fn sit_clause_marks_named_and_braced_pattern_forms() {
     let named = parse_en("import from \"./sample\" let chosen\n");
     let decl = import_of(&named);
-    assert_eq!(decl.clause, ImportClause::Sit);
+    assert_eq!(decl.clause, ImportClause::Bind);
     assert!(matches!(
         &decl.kind,
         ImportKind::Named {
@@ -82,7 +82,7 @@ fn sit_clause_marks_named_and_braced_pattern_forms() {
 
     let selective = parse_en("import from \"./sample\" let { a, b as c }\n");
     let decl = import_of(&selective);
-    assert_eq!(decl.clause, ImportClause::Sit);
+    assert_eq!(decl.clause, ImportClause::Bind);
     assert!(matches!(&decl.kind, ImportKind::Selective { .. }));
 }
 
@@ -118,7 +118,7 @@ fn wildcard_and_const_tails_mark_their_retired_clauses() {
 
     let selector = parse_en("import from \"./sample\" const a, b as c\n");
     let decl = import_of(&selector);
-    assert_eq!(decl.clause, ImportClause::Fixum);
+    assert_eq!(decl.clause, ImportClause::Const);
     assert!(matches!(&decl.kind, ImportKind::Selective { .. }));
 }
 
@@ -141,7 +141,7 @@ fn targeted_import_records_its_authored_tail_clause() {
 
     let selector = parse_en("import python \"math\" const sqrt\n");
     let decl = import_of(&selector);
-    assert_eq!(decl.clause, ImportClause::Fixum);
+    assert_eq!(decl.clause, ImportClause::Const);
 }
 
 #[test]
@@ -150,10 +150,10 @@ fn latin_surface_records_the_same_clauses() {
     assert_eq!(import_of(&bare).clause, ImportClause::Bare);
 
     let sit = parse_ok_la("importa ex \"./sample\" sit chosen\n");
-    assert_eq!(import_of(&sit).clause, ImportClause::Sit);
+    assert_eq!(import_of(&sit).clause, ImportClause::Bind);
 
     let fixum = parse_ok_la("importa ex \"./sample\" fixum a, b\n");
-    assert_eq!(import_of(&fixum).clause, ImportClause::Fixum);
+    assert_eq!(import_of(&fixum).clause, ImportClause::Const);
 
     let wildcard = parse_ok_la("importa ex \"./sample\" * ut all\n");
     assert_eq!(import_of(&wildcard).clause, ImportClause::Wildcard);

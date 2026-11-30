@@ -198,11 +198,11 @@ fn alias_provider_interface() -> FileInterface {
             params: vec![
                 InterfaceGenericParam {
                     name: "R".to_owned(),
-                    kind: radix_syntax::GenericParamKind::Magnitudo,
+                    kind: radix_syntax::GenericParamKind::Size,
                 },
                 InterfaceGenericParam {
                     name: "C".to_owned(),
-                    kind: radix_syntax::GenericParamKind::Magnitudo,
+                    kind: radix_syntax::GenericParamKind::Size,
                 },
             ],
             body: InterfaceTypeSnapshot::Matrix(

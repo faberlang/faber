@@ -1017,7 +1017,7 @@ impl PackageInstantiate<'_> {
         let mut shape_args = Vec::new();
         for param in &params {
             match param.kind {
-                radix_syntax::GenericParamKind::Magnitudo => {
+                radix_syntax::GenericParamKind::Size => {
                     let bound = shape_bindings.get(&param.name).copied()?;
                     let concrete = super::monomorphize::resolve_parent_shape_binding(
                         self.types,
@@ -1026,11 +1026,11 @@ impl PackageInstantiate<'_> {
                     )?;
                     shape_args.push(canonical_index(self.types, concrete));
                 }
-                radix_syntax::GenericParamKind::Typus => {
+                radix_syntax::GenericParamKind::Type => {
                     let bound = type_bindings.get(&param.name).copied()?;
                     type_args.push(bound);
                 }
-                radix_syntax::GenericParamKind::Via => {}
+                radix_syntax::GenericParamKind::Policy => {}
             }
         }
         Some(MirMonomorphizationKey { source, type_args, shape_args })
@@ -1262,11 +1262,11 @@ impl PackageInstantiate<'_> {
         }
         let type_params: Vec<_> = params
             .iter()
-            .filter(|param| param.kind == radix_syntax::GenericParamKind::Typus)
+            .filter(|param| param.kind == radix_syntax::GenericParamKind::Type)
             .collect();
         let shape_params: Vec<_> = params
             .iter()
-            .filter(|param| param.kind == radix_syntax::GenericParamKind::Magnitudo)
+            .filter(|param| param.kind == radix_syntax::GenericParamKind::Size)
             .collect();
         // Size and policy markers must not consume slots in the type-argument list.
         let (type_args, size_args): (Vec<MirType>, Vec<MirType>) = explicit
@@ -1442,7 +1442,7 @@ impl PackageInstantiate<'_> {
             .collect::<Vec<_>>();
         let shape_params = params
             .iter()
-            .filter(|param| param.kind == radix_syntax::GenericParamKind::Magnitudo)
+            .filter(|param| param.kind == radix_syntax::GenericParamKind::Size)
             .collect::<Vec<_>>();
         let mut carriers = Vec::new();
         for (index, param) in shape_params.into_iter().enumerate() {
@@ -1566,7 +1566,7 @@ impl PackageInstantiate<'_> {
         let mut shape_args = Vec::new();
         for param in params {
             match param.kind {
-                radix_syntax::GenericParamKind::Magnitudo => {
+                radix_syntax::GenericParamKind::Size => {
                     let Some(bound) = shape_bindings.get(&param.name).copied() else {
                         unresolved(self);
                         return None;
@@ -1606,14 +1606,14 @@ impl PackageInstantiate<'_> {
                     };
                     shape_args.push(canonical_index(self.types, concrete));
                 }
-                radix_syntax::GenericParamKind::Typus => {
+                radix_syntax::GenericParamKind::Type => {
                     let Some(bound) = type_bindings.get(&param.name).copied() else {
                         unresolved(self);
                         return None;
                     };
                     type_args.push(bound);
                 }
-                radix_syntax::GenericParamKind::Via => {}
+                radix_syntax::GenericParamKind::Policy => {}
             }
         }
         Some(MirMonomorphizationKey { source, type_args, shape_args })
@@ -1634,7 +1634,7 @@ impl PackageInstantiate<'_> {
         };
         params
             .iter()
-            .filter(|param| param.kind == radix_syntax::GenericParamKind::Magnitudo)
+            .filter(|param| param.kind == radix_syntax::GenericParamKind::Size)
             .zip(monomorphization.key.shape_args.iter().copied())
             .map(|(param, shape)| (param.name, shape))
             .collect()
@@ -1649,7 +1649,7 @@ impl PackageInstantiate<'_> {
         };
         let mut shape_args = key.shape_args.iter();
         for param in params {
-            if param.kind == radix_syntax::GenericParamKind::Magnitudo
+            if param.kind == radix_syntax::GenericParamKind::Size
                 && let Some(concrete) = shape_args.next().copied()
             {
                 shape_bindings.insert(param.name, concrete);
@@ -1755,7 +1755,7 @@ impl PackageInstantiate<'_> {
         let mut type_bindings = MirGenericBindings::default();
         let mut type_args = key.type_args.iter();
         for param in params {
-            if param.kind == radix_syntax::GenericParamKind::Typus {
+            if param.kind == radix_syntax::GenericParamKind::Type {
                 type_bindings.insert(param.name, *type_args.next()?);
             }
         }

@@ -118,7 +118,7 @@ fn inferred_import_name_collision_requests_explicit_alias() {
     };
     let import = ImportDecl {
         path: interner.intern("norma:chorda"),
-        visibility: Visibility::Privata,
+        visibility: Visibility::Private,
         kind: ImportKind::Named {
             name: ident_sym(sym),
             alias: None,
@@ -446,7 +446,7 @@ fn allows_duplicate_import_module_bindings() {
     let path = interner.intern("helpers");
     let import1 = ImportDecl {
         path,
-        visibility: Visibility::Privata,
+        visibility: Visibility::Private,
         kind: ImportKind::Named {
             name: ident(&mut interner, "item"),
             alias: None,
@@ -458,7 +458,7 @@ fn allows_duplicate_import_module_bindings() {
     };
     let import2 = ImportDecl {
         path,
-        visibility: Visibility::Privata,
+        visibility: Visibility::Private,
         kind: ImportKind::Named {
             name: ident(&mut interner, "item"),
             alias: None,
@@ -487,7 +487,7 @@ fn import_alias_binds_visible_name() {
     let alias = ident(&mut interner, "auxilium");
     let import = ImportDecl {
         path,
-        visibility: Visibility::Privata,
+        visibility: Visibility::Private,
         kind: ImportKind::Named {
             name: item_name,
             alias: Some(alias),

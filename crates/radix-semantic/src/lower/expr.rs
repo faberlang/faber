@@ -668,7 +668,7 @@ impl Lowerer<'_> {
         // resolves it through the size-parameter side table
         // (`size_param_sources`) rather than from runtime storage, converting
         // to the integer value where the consumer needs one.
-        if let Some((def_id, radix_syntax::GenericParamKind::Magnitudo)) =
+        if let Some((def_id, radix_syntax::GenericParamKind::Size)) =
             self.lexical_type_param(ident.name)
         {
             return HirExpressionKind::Path(def_id);
@@ -1100,7 +1100,7 @@ impl Lowerer<'_> {
                 // bracket shape; the long form `vector<f32, size 4>` as the bare
                 // literal. Both spell the same width.
                 let width = match width {
-                    radix_syntax::FiguraExpr::Tuple(dims) if dims.len() == 1 => &dims[0],
+                    radix_syntax::ShapeExpr::Tuple(dims) if dims.len() == 1 => &dims[0],
                     other => other,
                 };
                 let lanes = self.construct_literal_extent(width, span);
@@ -1122,7 +1122,7 @@ impl Lowerer<'_> {
             }
             (radix_syntax::TypeExprKind::Matrix(_, shape), crate::Type::Matrix(element, _)) => {
                 let (rows, cols) = match shape {
-                    radix_syntax::FiguraExpr::Tuple(dims) if dims.len() == 2 => (
+                    radix_syntax::ShapeExpr::Tuple(dims) if dims.len() == 2 => (
                         self.construct_literal_extent(&dims[0], span),
                         self.construct_literal_extent(&dims[1], span),
                     ),
@@ -1153,8 +1153,8 @@ impl Lowerer<'_> {
                 crate::Type::Tensor(element, _),
             ) => {
                 let fill = self.construct_zero(element_ty, element, span);
-                let dims: &[radix_syntax::FiguraExpr] = match figura {
-                    radix_syntax::FiguraExpr::Tuple(dims) => dims,
+                let dims: &[radix_syntax::ShapeExpr] = match figura {
+                    radix_syntax::ShapeExpr::Tuple(dims) => dims,
                     single => std::slice::from_ref(single),
                 };
                 let extents = dims
@@ -1231,13 +1231,13 @@ impl Lowerer<'_> {
     /// values must fit the host `usize` range; failure diagnoses and returns zero.
     fn construct_literal_extent(
         &mut self,
-        dim: &radix_syntax::FiguraExpr,
+        dim: &radix_syntax::ShapeExpr,
         span: radix_lexer::Span,
     ) -> usize {
         match dim {
-            radix_syntax::FiguraExpr::Literal(value) => usize::try_from(*value)
+            radix_syntax::ShapeExpr::Literal(value) => usize::try_from(*value)
                 .unwrap_or_else(|_| self.construct_literal_extent_refusal(span)),
-            radix_syntax::FiguraExpr::Lift(extent) => match &**extent {
+            radix_syntax::ShapeExpr::Lift(extent) => match &**extent {
                 radix_syntax::LiftExtent::Literal(value) => usize::try_from(*value)
                     .unwrap_or_else(|_| self.construct_literal_extent_refusal(span)),
                 radix_syntax::LiftExtent::Paren(term) => self.construct_literal_extent(term, span),
@@ -1267,15 +1267,15 @@ impl Lowerer<'_> {
     /// the annotation, and affine extent terms are a named residual.
     fn construct_extent_expr(
         &mut self,
-        dim: &radix_syntax::FiguraExpr,
+        dim: &radix_syntax::ShapeExpr,
         span: radix_lexer::Span,
     ) -> HirExpression {
         let kind = match dim {
-            radix_syntax::FiguraExpr::Literal(value) => {
+            radix_syntax::ShapeExpr::Literal(value) => {
                 HirExpressionKind::Literal(HirLiteral::Int(*value))
             }
-            radix_syntax::FiguraExpr::Var(ident) => self.lower_nomen(ident),
-            radix_syntax::FiguraExpr::Lift(extent) => match &**extent {
+            radix_syntax::ShapeExpr::Var(ident) => self.lower_nomen(ident),
+            radix_syntax::ShapeExpr::Lift(extent) => match &**extent {
                 radix_syntax::LiftExtent::Literal(value) => {
                     HirExpressionKind::Literal(HirLiteral::Int(*value))
                 }
@@ -1304,7 +1304,7 @@ impl Lowerer<'_> {
                     HirExpressionKind::Error
                 }
             },
-            radix_syntax::FiguraExpr::Infer => {
+            radix_syntax::ShapeExpr::Infer => {
                 self.error_with_args_at(
                     vec![DiagnosticArg::new(
                         "issue",
@@ -1314,11 +1314,11 @@ impl Lowerer<'_> {
                 );
                 HirExpressionKind::Error
             }
-            radix_syntax::FiguraExpr::Add(_, _)
-            | radix_syntax::FiguraExpr::Subtract(_, _)
-            | radix_syntax::FiguraExpr::Divide(_, _)
-            | radix_syntax::FiguraExpr::Tuple(_)
-            | radix_syntax::FiguraExpr::Range(_) => {
+            radix_syntax::ShapeExpr::Add(_, _)
+            | radix_syntax::ShapeExpr::Subtract(_, _)
+            | radix_syntax::ShapeExpr::Divide(_, _)
+            | radix_syntax::ShapeExpr::Tuple(_)
+            | radix_syntax::ShapeExpr::Range(_) => {
                 self.error_with_args_at(
                     vec![DiagnosticArg::new(
                         "issue",
@@ -1364,8 +1364,8 @@ impl Lowerer<'_> {
                         Some(radix_hir::HirArgMarker::Axis)
                     } else {
                         arg.marker.map(|mode| match mode {
-                            radix_syntax::TypeMode::De => radix_hir::HirArgMarker::Ref,
-                            radix_syntax::TypeMode::In => radix_hir::HirArgMarker::Mut,
+                            radix_syntax::TypeMode::Ref => radix_hir::HirArgMarker::Ref,
+                            radix_syntax::TypeMode::Mut => radix_hir::HirArgMarker::Mut,
                             radix_syntax::TypeMode::Own => radix_hir::HirArgMarker::Own,
                             radix_syntax::TypeMode::Copy => radix_hir::HirArgMarker::Copy,
                         })
@@ -2932,7 +2932,7 @@ fn lower_call_generic_arg(lowerer: &mut Lowerer<'_>, arg: &GenericArgExpr) -> Ty
         let operand = lowerer.interner.resolve(name.name).to_owned();
         return call_policy_arg(lowerer, &operand);
     }
-    if let GenericArgExpr::Size(radix_syntax::FiguraExpr::Lift(lift)) = arg
+    if let GenericArgExpr::Size(radix_syntax::ShapeExpr::Lift(lift)) = arg
         && let radix_syntax::LiftExtent::Shape(dims) = lift.as_ref()
     {
         return lower_call_shape_arg(lowerer, dims);
@@ -2947,7 +2947,7 @@ fn lower_call_generic_arg(lowerer: &mut Lowerer<'_>, arg: &GenericArgExpr) -> Ty
         return lowerer.types.intern(crate::Type::Error);
     }
     let spelled_runtime_lift = match arg {
-        GenericArgExpr::Size(radix_syntax::FiguraExpr::Lift(lift)) => match lift.as_ref() {
+        GenericArgExpr::Size(radix_syntax::ShapeExpr::Lift(lift)) => match lift.as_ref() {
             radix_syntax::LiftExtent::Name(ident) => Some(ident.name),
             _ => None,
         },
@@ -3041,7 +3041,7 @@ fn call_arg_unmarked_policy_span(
 fn call_arg_names_caller_policy_param(lowerer: &Lowerer<'_>, name: radix_lexer::Symbol) -> bool {
     if matches!(
         lowerer.lexical_generic_param_kind(name),
-        Some(radix_syntax::GenericParamKind::Via)
+        Some(radix_syntax::GenericParamKind::Policy)
     ) {
         return true;
     }
@@ -3064,9 +3064,7 @@ fn call_arg_unmarked_size_span(
     arg: &GenericArgExpr,
 ) -> Option<radix_lexer::Span> {
     match arg {
-        GenericArgExpr::Size(
-            radix_syntax::FiguraExpr::Lift(_) | radix_syntax::FiguraExpr::Infer,
-        )
+        GenericArgExpr::Size(radix_syntax::ShapeExpr::Lift(_) | radix_syntax::ShapeExpr::Infer)
         | GenericArgExpr::Range(_)
         | GenericArgExpr::Via { .. } => None,
         GenericArgExpr::Size(_) => Some(lowerer.current_span),
@@ -3086,10 +3084,10 @@ fn call_arg_unmarked_size_span(
 /// It travels as one marked `Type::Param` (`magnitudo [2, 3]`), the same
 /// carrier a natural size uses. Every dimension must be a natural literal; a `_` hole,
 /// a name, a run-time lift or a nested term is refused by name.
-fn lower_call_shape_arg(lowerer: &mut Lowerer<'_>, dims: &[radix_syntax::FiguraExpr]) -> TypeId {
+fn lower_call_shape_arg(lowerer: &mut Lowerer<'_>, dims: &[radix_syntax::ShapeExpr]) -> TypeId {
     let mut naturals = Vec::with_capacity(dims.len());
     for dim in dims {
-        let radix_syntax::FiguraExpr::Literal(value) = dim else {
+        let radix_syntax::ShapeExpr::Literal(value) = dim else {
             lowerer.error("size_shape_dimension_unsupported");
             return lowerer.types.intern(crate::Type::Error);
         };
@@ -3145,7 +3143,7 @@ fn call_arg_names_scalar_value(lowerer: &Lowerer<'_>, name: radix_lexer::Symbol)
 fn call_arg_names_caller_size_param(lowerer: &Lowerer<'_>, name: radix_lexer::Symbol) -> bool {
     if matches!(
         lowerer.lexical_generic_param_kind(name),
-        Some(radix_syntax::GenericParamKind::Magnitudo)
+        Some(radix_syntax::GenericParamKind::Size)
     ) {
         return true;
     }

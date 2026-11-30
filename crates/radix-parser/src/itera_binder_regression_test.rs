@@ -3,7 +3,7 @@ use crate::test_support::{
 };
 use crate::{ParseError, ParseErrorKind, ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
-use radix_syntax::{BindingPattern, ExprKind, IfBody, IteraMode, StmtKind};
+use radix_syntax::{BindingPattern, ExprKind, ForMode, IfBody, StmtKind};
 
 struct LoopHeadEnPack;
 
@@ -94,7 +94,7 @@ fn rejects_de_var_reproduction_with_fixed_repair() {
 #[test]
 fn parses_three_lockstep_sources_and_binders_inside_one_clause() {
     let result = parse_ok_la("itera ex ks cum vs cum ts apud [i] sit k cum v cum t { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses.len(), 1);
@@ -107,12 +107,12 @@ fn parses_three_lockstep_sources_and_binders_inside_one_clause() {
 #[test]
 fn comma_opens_nested_clauses_and_binders_stay_grouped() {
     let result = parse_ok_la("itera ex xs, ab 0‥n sit x, i { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses.len(), 2);
-    assert!(matches!(stmt.clauses[0].mode, IteraMode::Ex));
-    assert!(matches!(stmt.clauses[1].mode, IteraMode::Ab));
+    assert!(matches!(stmt.clauses[0].mode, ForMode::From));
+    assert!(matches!(stmt.clauses[1].mode, ForMode::Range));
     assert_eq!(
         stmt.bindings.iter().map(Vec::len).collect::<Vec<_>>(),
         [1, 1]
@@ -125,7 +125,7 @@ fn parses_unparenthesized_boolean_source_without_consuming_and_as_separator() {
         parse_ok_la("itera ex left et right sit value { tacet }"),
         parse_ok_en("for from left and right let value { }"),
     ] {
-        let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+        let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
             panic!("expected itera");
         };
         assert!(matches!(
@@ -135,7 +135,7 @@ fn parses_unparenthesized_boolean_source_without_consuming_and_as_separator() {
     }
 
     let ternary = parse_ok_en("for from a and b ✓ xs ✗ ys let x { }");
-    let StmtKind::Itera(stmt) = &ternary.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &ternary.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     let ExprKind::Ternary(cond_expr) = &stmt.clauses[0].sources[0].kind else {
@@ -153,7 +153,7 @@ fn parses_unparenthesized_boolean_source_without_consuming_and_as_separator() {
 #[test]
 fn english_head_uses_from_range_and_clause_binder_groups() {
     let result = parse_ok_en("for from xs with ys, range 0‥n let x with y, i { }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses.len(), 2);
@@ -167,7 +167,7 @@ fn english_head_uses_from_range_and_clause_binder_groups() {
 #[test]
 fn empty_constructor_loop_sources_are_parenthesized_before_the_body_brace() {
     let result = parse_ok_en("for from (Empty {}) let value { }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert!(matches!(
@@ -176,7 +176,7 @@ fn empty_constructor_loop_sources_are_parenthesized_before_the_body_brace() {
     ));
 
     let binderless_empty_body = parse_ok_en("for from xs {}");
-    let StmtKind::Itera(stmt) = &binderless_empty_body.program.as_ref().unwrap().statements[0].kind
+    let StmtKind::For(stmt) = &binderless_empty_body.program.as_ref().unwrap().statements[0].kind
     else {
         panic!("expected binderless itera with empty body");
     };
@@ -212,7 +212,7 @@ fn a_binderless_head_discards_every_source_and_opens_the_body_at_its_brace() {
         ("for from xs if n ≻ 0 { }", vec![1]),
     ] {
         let result = parse_ok_en(source);
-        let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+        let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
             panic!("expected itera for {source}");
         };
         assert_eq!(
@@ -229,7 +229,7 @@ fn a_binderless_head_discards_every_source_and_opens_the_body_at_its_brace() {
     }
 
     let latin = parse_ok_la("itera ex xs cum ys, ab 0‥n { tacet }");
-    let StmtKind::Itera(stmt) = &latin.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &latin.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected Latin itera");
     };
     assert_eq!(
@@ -277,7 +277,7 @@ fn refuses_underscore_binder_in_itera_head() {
 #[test]
 fn parses_single_clause_apud_and_lane_binders() {
     let result = parse_ok_la("itera ex t apud [i, j] filum lane sit v { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.apud[0].len(), 2);
@@ -290,7 +290,7 @@ fn parses_single_clause_apud_and_lane_binders() {
 #[test]
 fn range_clauses_require_an_explicit_mode_after_each_comma() {
     let result = parse_ok_la("itera ab 0‥m, ab 0‥n sit i, j { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses.len(), 2);
@@ -300,7 +300,7 @@ fn range_clauses_require_an_explicit_mode_after_each_comma() {
 #[test]
 fn range_joined_sources_are_preserved_for_semantic_refusal() {
     let result = parse_ok_en("for range 0‥n with 1‥m let i with j { }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses[0].sources.len(), 2);
@@ -315,7 +315,7 @@ fn mixed_from_source_is_preserved_for_semantic_refusal() {
 #[test]
 fn binder_clause_count_mismatch_is_preserved_for_semantic_refusal() {
     let result = parse_ok_la("itera ex xs sit a, b { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses.len(), 1);
@@ -325,7 +325,7 @@ fn binder_clause_count_mismatch_is_preserved_for_semantic_refusal() {
 #[test]
 fn pattern_binders_are_retained_for_lockstep_refusal() {
     let result = parse_ok_en("for from xs with ys let [x] with y { }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert!(matches!(stmt.bindings[0][0], BindingPattern::Array { .. }));
@@ -334,7 +334,7 @@ fn pattern_binders_are_retained_for_lockstep_refusal() {
 #[test]
 fn at_names_are_assigned_clause_by_clause() {
     let result = parse_ok_en("for from xs with ys, from zs at [i, ii] let x with y, z { }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.apud.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1]);
@@ -400,7 +400,7 @@ fn legacy_comma_sources_are_not_accepted_as_zip_or_product() {
 #[test]
 fn mode_and_source_groups_are_clause_local() {
     let result = parse_ok_la("itera ex a cum b, ab 0‥n, ex c sit x cum y, i, z { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses.len(), 3);
@@ -414,7 +414,7 @@ fn mode_and_source_groups_are_clause_local() {
 #[test]
 fn source_separator_does_not_leak_into_nested_boolean_expression() {
     let result = parse_ok_la("itera ex a et b cum c sit x cum y { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses[0].sources.len(), 2);
@@ -427,7 +427,7 @@ fn source_separator_does_not_leak_into_nested_boolean_expression() {
 #[test]
 fn mutable_policy_covers_every_clause_binder() {
     let result = parse_ok_en("for from xs, range 0‥n let mut x, i { }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert!(matches!(
@@ -439,11 +439,11 @@ fn mutable_policy_covers_every_clause_binder() {
 #[test]
 fn de_remains_single_clause_and_fixed() {
     let result = parse_ok_la("itera de map sit key { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses.len(), 1);
-    assert!(matches!(stmt.clauses[0].mode, IteraMode::De));
+    assert!(matches!(stmt.clauses[0].mode, ForMode::Ref));
 }
 
 #[test]
@@ -457,7 +457,7 @@ fn de_comma_has_dedicated_refusal() {
 #[test]
 fn patterns_remain_available_for_single_source_forms() {
     let result = parse_ok_la("itera ex xs sit [a, b] { nota a }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert!(matches!(stmt.bindings[0][0], BindingPattern::Array { .. }));
@@ -467,7 +467,7 @@ fn patterns_remain_available_for_single_source_forms() {
 fn more_than_two_sources_and_clauses_are_supported() {
     let result =
         parse_ok_la("itera ex a cum b cum c, ex d, ab 0‥n sit x cum y cum z, q, i { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses.len(), 3);
@@ -477,7 +477,7 @@ fn more_than_two_sources_and_clauses_are_supported() {
 #[test]
 fn one_source_boolean_value_needs_parentheses() {
     let result = parse_ok_en("for from (left and right) let x { }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert!(matches!(
@@ -489,7 +489,7 @@ fn one_source_boolean_value_needs_parentheses() {
 #[test]
 fn source_count_mismatch_remains_syntax_for_checker() {
     let result = parse_ok_la("itera ex a cum b sit x { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses[0].sources.len(), 2);
@@ -499,31 +499,31 @@ fn source_count_mismatch_remains_syntax_for_checker() {
 #[test]
 fn nested_clause_order_is_outer_first() {
     let result = parse_ok_la("itera ab 0‥n, ex xs sit i, x { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
-    assert!(matches!(stmt.clauses[0].mode, IteraMode::Ab));
-    assert!(matches!(stmt.clauses[1].mode, IteraMode::Ex));
+    assert!(matches!(stmt.clauses[0].mode, ForMode::Range));
+    assert!(matches!(stmt.clauses[1].mode, ForMode::From));
 }
 
 #[test]
 fn parser_keeps_independent_range_clauses() {
     let result = parse_ok_en("for range 0‥n, range 0‥m let i, j { }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses.len(), 2);
     assert!(
         stmt.clauses
             .iter()
-            .all(|clause| matches!(clause.mode, IteraMode::Ab))
+            .all(|clause| matches!(clause.mode, ForMode::Range))
     );
 }
 
 #[test]
 fn parser_keeps_nested_source_groups_independent() {
     let result = parse_ok_en("for from xs with ys, from zs let x with y, z { }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses[0].sources.len(), 2);
@@ -537,7 +537,7 @@ fn parser_keeps_nested_source_groups_independent() {
 #[test]
 fn parser_accepts_three_source_lockstep_proof() {
     let result = parse_ok_en("for from xs with ys with zs let x with y with z { }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses[0].sources.len(), 3);
@@ -547,7 +547,7 @@ fn parser_accepts_three_source_lockstep_proof() {
 #[test]
 fn parser_preserves_clausewise_coordinates() {
     let result = parse_ok_la("itera ex xs cum ys, ex zs apud [i, ii] sit x cum y, z { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.apud.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1]);
@@ -556,10 +556,10 @@ fn parser_preserves_clausewise_coordinates() {
 #[test]
 fn syntax_does_not_infer_mode_from_source_expression() {
     let result = parse_ok_la("itera ex 0‥n sit i { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
-    assert!(matches!(stmt.clauses[0].mode, IteraMode::Ex));
+    assert!(matches!(stmt.clauses[0].mode, ForMode::From));
 }
 
 #[test]
@@ -573,7 +573,7 @@ fn a_bare_comma_does_not_join_two_sources() {
 #[test]
 fn clause_binder_names_are_not_flattened() {
     let result = parse_ok_la("itera ex a cum b, ex c sit x cum y, z { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     let names: Vec<_> = stmt.bindings.iter().map(Vec::len).collect();
@@ -592,10 +592,10 @@ fn no_range_product_without_repeated_mode() {
 fn en_and_latin_surface_spellings_share_the_same_ast_grouping() {
     let english = parse_ok_en("for from a with b, range 0‥n let x with y, i { }");
     let latin = parse_ok_la("itera ex a cum b, ab 0‥n sit x cum y, i { tacet }");
-    let StmtKind::Itera(en) = &english.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(en) = &english.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected English itera");
     };
-    let StmtKind::Itera(la) = &latin.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(la) = &latin.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected Latin itera");
     };
     assert_eq!(en.clauses.len(), la.clauses.len());
@@ -612,7 +612,7 @@ fn semantic_refusals_are_not_hidden_by_parser_recovery() {
 #[test]
 fn keyword_and_is_logical_inside_source_parentheses() {
     let result = parse_ok_en("for from (left and right) let x { }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert!(matches!(
@@ -624,7 +624,7 @@ fn keyword_and_is_logical_inside_source_parentheses() {
 #[test]
 fn malformed_clause_binder_shape_remains_a_named_checker_case() {
     let result = parse_ok_la("itera ex xs sit a, b { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.bindings.len(), 2);
@@ -645,7 +645,7 @@ fn parse_standalone_from_loop() {
 #[test]
 fn comma_binder_groups_match_source_clause_count() {
     let result = parse_ok_la("itera ex xs, ex ys sit x, y { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses.len(), stmt.bindings.len());
@@ -654,7 +654,7 @@ fn comma_binder_groups_match_source_clause_count() {
 #[test]
 fn lockstep_binder_with_connective_matches_sources() {
     let result = parse_ok_la("itera ex xs cum ys sit x cum y { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses[0].sources.len(), stmt.bindings[0].len());
@@ -663,7 +663,7 @@ fn lockstep_binder_with_connective_matches_sources() {
 #[test]
 fn any_number_of_lockstep_sources_is_retained() {
     let result = parse_ok_la("itera ex a cum b cum c cum d sit w cum x cum y cum z { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses[0].sources.len(), 4);
@@ -672,7 +672,7 @@ fn any_number_of_lockstep_sources_is_retained() {
 #[test]
 fn any_number_of_clauses_is_retained() {
     let result = parse_ok_la("itera ex a, ex b, ex c sit x, y, z { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses.len(), 3);
@@ -689,7 +689,7 @@ fn fixed_de_loop_is_not_a_comma_clause() {
 #[test]
 fn parser_accepts_fixed_de_single_source() {
     let result = parse_ok_la("itera de xs sit x { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses.len(), 1);
@@ -698,11 +698,11 @@ fn parser_accepts_fixed_de_single_source() {
 #[test]
 fn mixed_mode_head_keeps_outer_to_inner_order() {
     let result = parse_ok_la("itera ab 0‥n, ex xs sit i, x { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
-    assert!(matches!(stmt.clauses[0].mode, IteraMode::Ab));
-    assert!(matches!(stmt.clauses[1].mode, IteraMode::Ex));
+    assert!(matches!(stmt.clauses[0].mode, ForMode::Range));
+    assert!(matches!(stmt.clauses[1].mode, ForMode::From));
 }
 
 fn argument<'a>(error: &'a ParseError, name: &str) -> Option<&'a str> {
@@ -782,7 +782,7 @@ fn parses_named_binder_conversion_tails_in_every_head_form() {
         "itera ante 16 sit j ↦ f32 ergo tacet",
     ] {
         let result = parse_program_la(source);
-        let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+        let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
             panic!("expected itera for {source}");
         };
         assert!(
@@ -812,7 +812,7 @@ fn english_head_conversion_tails_stop_before_block() {
         "for exclusive 16 let mut j ↦ f32 { }",
     ] {
         let result = parse_ok_en(source);
-        let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+        let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
             panic!("expected itera for {source}");
         };
         assert!(stmt.conversions[0][0].is_some(), "{source}");
@@ -823,7 +823,7 @@ fn english_head_conversion_tails_stop_before_block() {
 #[test]
 fn parenthesized_head_default_can_be_an_empty_constructor() {
     let result = parse_ok_la("itera ex xs sit j ↦ i32 ⊥ (D {}) { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     let tail = stmt.conversions[0][0].as_ref().expect("conversion tail");
@@ -841,7 +841,7 @@ fn tail_clauses_stop_before_the_body_block() {
         "itera ex xs sit j ↦ u32 via hex { tacet }",
     ] {
         let result = parse_program_la(source);
-        let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+        let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
             panic!("expected itera for {source}");
         };
         assert!(
@@ -859,7 +859,7 @@ fn tail_clauses_stop_before_the_body_block() {
 #[test]
 fn lockstep_tail_sits_only_on_its_own_binder() {
     let result = parse_program_la("itera ex xs cum ys sit x ↦ f32 cum y { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert!(stmt.conversions[0][0].is_some());
@@ -869,7 +869,7 @@ fn lockstep_tail_sits_only_on_its_own_binder() {
 #[test]
 fn comma_nest_keeps_tails_in_their_own_clause() {
     let result = parse_program_la("itera ex xs, ante 5 sit j ↦ f32, i { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert!(stmt.conversions[0][0].is_some());

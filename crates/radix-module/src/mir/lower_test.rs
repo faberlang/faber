@@ -2442,7 +2442,7 @@ fn lowers_imported_nominal_method_to_provider_runtime_call() {
                     is_free: false,
                     is_pure: false,
                 },
-                visibility: crate::syntax::MemberVisibility::Publica,
+                visibility: crate::syntax::MemberVisibility::Public,
                 unavailable: Vec::new(),
             }],
             annotation_contract: None,

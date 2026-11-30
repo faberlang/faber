@@ -69,7 +69,7 @@ fn entry_statement(source: &str) -> radix_syntax::Stmt {
     let result = parse_ok_la(source);
     let program = result.program.expect("program");
     let stmt = program.statements.into_iter().last().expect("statement");
-    let StmtKind::Incipit(entry) = stmt.kind else {
+    let StmtKind::Entry(entry) = stmt.kind else {
         panic!("expected incipit");
     };
     let IfBody::Block(block) = entry.body else {

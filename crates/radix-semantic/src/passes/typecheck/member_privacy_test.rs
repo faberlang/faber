@@ -120,7 +120,7 @@ fn imported_interface() -> crate::file_interface::FileInterface {
         optional: false,
         required: true,
         default: None,
-        modifier: Some(FieldModifier::Varia),
+        modifier: Some(FieldModifier::Mut),
         visibility,
     };
     let const_field = |name: &str, visibility| InterfaceStructField {
@@ -178,13 +178,13 @@ fn imported_interface() -> crate::file_interface::FileInterface {
             params: Vec::new(),
             name: "Arca".to_owned(),
             fields: vec![
-                field("secretum", MemberVisibility::Privata),
-                field("domesticum", MemberVisibility::Interna),
-                field("apertum", MemberVisibility::Publica),
+                field("secretum", MemberVisibility::Private),
+                field("domesticum", MemberVisibility::Internal),
+                field("apertum", MemberVisibility::Public),
             ],
             methods: vec![
-                method("occulta", MemberVisibility::Privata),
-                method("domestica", MemberVisibility::Interna),
+                method("occulta", MemberVisibility::Private),
+                method("domestica", MemberVisibility::Internal),
             ],
             annotation_contract: None,
         }),
@@ -201,10 +201,10 @@ fn imported_interface() -> crate::file_interface::FileInterface {
             params: Vec::new(),
             name: "Domestica".to_owned(),
             fields: vec![
-                field("domesticum", MemberVisibility::Interna),
-                field("apertum", MemberVisibility::Publica),
+                field("domesticum", MemberVisibility::Internal),
+                field("apertum", MemberVisibility::Public),
             ],
-            methods: vec![method("domestica", MemberVisibility::Interna)],
+            methods: vec![method("domestica", MemberVisibility::Internal)],
             annotation_contract: None,
         }),
     });
@@ -220,8 +220,8 @@ fn imported_interface() -> crate::file_interface::FileInterface {
             params: Vec::new(),
             name: "Aperta".to_owned(),
             fields: vec![
-                const_field("CLAVIS", MemberVisibility::Privata),
-                field("apertum", MemberVisibility::Publica),
+                const_field("CLAVIS", MemberVisibility::Private),
+                field("apertum", MemberVisibility::Public),
             ],
             methods: Vec::new(),
             annotation_contract: None,

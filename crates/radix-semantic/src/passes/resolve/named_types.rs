@@ -8,7 +8,7 @@
 use crate::numeric_width::WidthLowerIssue;
 use crate::{CollectionKind, IndexExpr, Primitive, Resolver, SymbolKind, Type, TypeId, TypeTable};
 use radix_lexer::Interner;
-use radix_syntax::{FiguraExpr, GenericArgExpr, TypeExpr, TypeExprKind};
+use radix_syntax::{GenericArgExpr, ShapeExpr, TypeExpr, TypeExprKind};
 use radix_types::{AppliedArg, BuiltinTypeHead, TensorFamilyKind};
 
 use super::lower_types::{TypeLowerError, lower_type_expr, type_lower_error_from_message};
@@ -189,7 +189,7 @@ pub(crate) fn intervallum_step_index(
     arg: &GenericArgExpr,
     types: &mut TypeTable,
 ) -> Result<radix_types::IndexId, &'static str> {
-    let GenericArgExpr::Size(FiguraExpr::Literal(value)) = arg else {
+    let GenericArgExpr::Size(ShapeExpr::Literal(value)) = arg else {
         return Err(ISSUE_INTERVALLUM_STEP_MUST_BE_CONSTANT);
     };
     if *value == 0 {
@@ -543,8 +543,8 @@ fn lower_words_or_pages_named_type(
         return Err(TypeLowerError::Issue(ISSUE_PRIMITIVE_PARAMS));
     };
     let static_name = match arg {
-        GenericArgExpr::Size(FiguraExpr::Var(ident)) | GenericArgExpr::Name(ident) => Some(ident),
-        GenericArgExpr::Size(FiguraExpr::Lift(extent)) => match &**extent {
+        GenericArgExpr::Size(ShapeExpr::Var(ident)) | GenericArgExpr::Name(ident) => Some(ident),
+        GenericArgExpr::Size(ShapeExpr::Lift(extent)) => match &**extent {
             radix_syntax::LiftExtent::Name(ident) => Some(ident),
             _ => None,
         },

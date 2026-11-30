@@ -1852,18 +1852,18 @@ pub fn lower_ranged_list(
 
 /// Evaluate a static dimension expression inside `float[E, M]` / `float[S, E, M]`.
 fn eval_param_float_dim(
-    dim: &radix_syntax::FiguraExpr,
+    dim: &radix_syntax::ShapeExpr,
     size_value: &mut dyn FnMut(&radix_syntax::Ident) -> Option<u64>,
 ) -> Option<u64> {
-    use radix_syntax::FiguraExpr;
+    use radix_syntax::ShapeExpr;
     match dim {
-        FiguraExpr::Literal(value) => Some(*value),
-        FiguraExpr::Var(ident) => size_value(ident),
-        FiguraExpr::Add(inner, rhs) => eval_param_float_dim(inner, size_value)?.checked_add(*rhs),
-        FiguraExpr::Subtract(inner, rhs) => {
+        ShapeExpr::Literal(value) => Some(*value),
+        ShapeExpr::Var(ident) => size_value(ident),
+        ShapeExpr::Add(inner, rhs) => eval_param_float_dim(inner, size_value)?.checked_add(*rhs),
+        ShapeExpr::Subtract(inner, rhs) => {
             eval_param_float_dim(inner, size_value)?.checked_sub(*rhs)
         }
-        FiguraExpr::Divide(inner, rhs) if *rhs > 0 => {
+        ShapeExpr::Divide(inner, rhs) if *rhs > 0 => {
             let lhs = eval_param_float_dim(inner, size_value)?;
             (lhs % rhs == 0).then_some(lhs / rhs)
         }

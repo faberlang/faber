@@ -270,7 +270,7 @@ impl super::FaberCodegen<'_> {
                 writer.write(" ");
             }
             self.write_symbol_literal(import.path, writer);
-            if import.visibility == radix_syntax::Visibility::Publica {
+            if import.visibility == radix_syntax::Visibility::Public {
                 writer.write(" ");
                 writer.write(surface.keyword(TokenKind::Publica));
             }
@@ -311,7 +311,7 @@ impl super::FaberCodegen<'_> {
                     .iter()
                     .all(|item| item.alias.unwrap_or(item.name) == local)
             {
-                if import.visibility == radix_syntax::Visibility::Publica
+                if import.visibility == radix_syntax::Visibility::Public
                     || default_name.as_deref() != Some(self.interner.resolve(local))
                 {
                     writer.write(" ");
@@ -329,7 +329,7 @@ impl super::FaberCodegen<'_> {
                 write_head(writer);
             }
             let local = item.alias.unwrap_or(item.name);
-            if import.visibility == radix_syntax::Visibility::Publica
+            if import.visibility == radix_syntax::Visibility::Public
                 || default_name.as_deref() != Some(self.interner.resolve(local))
             {
                 writer.write(" ");
@@ -755,8 +755,8 @@ impl super::FaberCodegen<'_> {
                 );
                 if let Some(modifier) = field.modifier {
                     writer.write(surface.keyword(match modifier {
-                        radix_syntax::FieldModifier::Fixum => TokenKind::Sit,
-                        radix_syntax::FieldModifier::Varia => TokenKind::Varia,
+                        radix_syntax::FieldModifier::Let => TokenKind::Sit,
+                        radix_syntax::FieldModifier::Mut => TokenKind::Varia,
                         radix_syntax::FieldModifier::Const => TokenKind::Fixum,
                     }));
                     writer.write(" ");
@@ -1327,7 +1327,7 @@ impl super::FaberCodegen<'_> {
                 writer.write(", ");
             }
             match param.kind {
-                GenericParamKind::Typus => {
+                GenericParamKind::Type => {
                     match param.constraint {
                         HirTypeParamConstraint::Float => {
                             writer.write(
@@ -1373,12 +1373,12 @@ impl super::FaberCodegen<'_> {
                         }
                     }
                 }
-                GenericParamKind::Magnitudo => {
+                GenericParamKind::Size => {
                     writer.write(surface.keyword(TokenKind::Magnitudo));
                     writer.write(" ");
                     writer.write(&self.symbol_to_string(param.name));
                 }
-                GenericParamKind::Via => {
+                GenericParamKind::Policy => {
                     writer.write(surface.keyword(TokenKind::Via));
                     writer.write(" ");
                     writer.write(&self.symbol_to_string(param.name));

@@ -19,7 +19,7 @@
 
 use super::{ParseError, ParseErrorKind, Parser};
 use radix_lexer::TokenKind;
-use radix_syntax::{ExField, Ident, Literal, PathPattern, Pattern, PatternBind};
+use radix_syntax::{ExtractField, Ident, Literal, PathPattern, Pattern, PatternBind};
 
 // PATTERN PARSING
 
@@ -223,7 +223,7 @@ impl Parser {
     /// `ergo`, or `cum` reports `item_list_trailing_comma`; a non-boundary without a comma reports
     /// `item_list_missing_separator`. Commas before other invalid heads reach name parsing.
     /// No nested binding shape or constructor-payload arity is checked here.
-    fn parse_pattern_bind_list(&mut self) -> Result<Vec<ExField>, ParseError> {
+    fn parse_pattern_bind_list(&mut self) -> Result<Vec<ExtractField>, ParseError> {
         let mut bindings = Vec::new();
         loop {
             // `?` is the positional name hole: this slot matches and binds nothing.
@@ -248,7 +248,7 @@ impl Parser {
             } else {
                 None
             };
-            bindings.push(ExField { name, alias });
+            bindings.push(ExtractField { name, alias });
             // A bare following name is still a payload selection. Only the extra binder-head
             // lookahead distinguishes a second pattern, whose comma must be diagnosed by the
             // outer list rather than swallowed here as another payload separator.

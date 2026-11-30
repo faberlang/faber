@@ -31,8 +31,8 @@
 use super::{ParseError, ParseErrorKind, Parser};
 use radix_lexer::{KeywordOwner, Span, Symbol, TokenKind};
 use radix_syntax::{
-    FiguraExpr, FuncTypeExpr, GenericArgExpr, Ident, LiftExtent, RangeArgExpr, RangeBoundExpr,
-    RangeKind, TypeExpr, TypeExprKind, TypeFormLevel, TypeMode,
+    FuncTypeExpr, GenericArgExpr, Ident, LiftExtent, RangeArgExpr, RangeBoundExpr, RangeKind,
+    ShapeExpr, TypeExpr, TypeExprKind, TypeFormLevel, TypeMode,
 };
 use radix_types::{BuiltinTypeHead, CollectionKind, IntPolicy, Primitive, TensorFamilyKind};
 use std::collections::HashSet;
@@ -204,9 +204,9 @@ impl Parser {
     fn parse_type_atom(&mut self, start: Span) -> Result<TypeExpr, ParseError> {
         // Access marker: de/in/own/copy (prefix). Nullable is no longer a prefix; use T ∪ nihil.
         let mode = if self.eat_keyword_ident(TokenKind::De) {
-            Some(TypeMode::De)
+            Some(TypeMode::Ref)
         } else if self.eat_keyword_ident(TokenKind::Varia) {
-            Some(TypeMode::In)
+            Some(TypeMode::Mut)
         } else if self.eat_keyword_ident(TokenKind::Own) {
             Some(TypeMode::Own)
         } else if self.eat_keyword_ident(TokenKind::Copy) {
@@ -934,7 +934,7 @@ impl Parser {
         let shape = if self.check(&TokenKind::LBracket) {
             self.parse_tensor_shape()?
         } else {
-            FiguraExpr::Infer
+            ShapeExpr::Infer
         };
         Ok(TypeExprKind::Tensor(Box::new(elem), shape))
     }
@@ -954,7 +954,7 @@ impl Parser {
         let shape = if self.check(&TokenKind::LBracket) {
             self.parse_shape()?
         } else {
-            FiguraExpr::Infer
+            ShapeExpr::Infer
         };
         Ok(TypeExprKind::Vector(Box::new(elem), shape))
     }
@@ -994,7 +994,7 @@ impl Parser {
         let shape = if self.check(&TokenKind::LBracket) {
             self.parse_shape()?
         } else {
-            FiguraExpr::Infer
+            ShapeExpr::Infer
         };
         Ok(TypeExprKind::Sparsa(Box::new(elem), shape))
     }
@@ -1419,7 +1419,7 @@ impl Parser {
                 return Ok(GenericArgExpr::Size(self.parse_shape()?));
             }
             self.advance();
-            return Ok(GenericArgExpr::Size(FiguraExpr::Literal(value)));
+            return Ok(GenericArgExpr::Size(ShapeExpr::Literal(value)));
         }
         if self.check(&TokenKind::LBracket) {
             return Ok(GenericArgExpr::Size(self.parse_shape()?));
@@ -1521,7 +1521,7 @@ impl Parser {
     }
 
     /// Parse a figura shape with tensor-only length-range slots enabled for its outer tuple.
-    fn parse_tensor_shape(&mut self) -> Result<FiguraExpr, ParseError> {
+    fn parse_tensor_shape(&mut self) -> Result<ShapeExpr, ParseError> {
         let previous = self.tensor_shape_range_context;
         self.tensor_shape_range_context = true;
         let result = self.parse_figura();
@@ -1542,11 +1542,11 @@ impl Parser {
     /// Returns structured errors for invalid atoms, nonliteral arithmetic operands,
     /// missing delimiters, or exhausted nested depth. Does not check positive extents,
     /// rank, arithmetic overflow, or division by zero; the syntax is not a checked shape.
-    pub(super) fn parse_shape(&mut self) -> Result<FiguraExpr, ParseError> {
+    pub(super) fn parse_shape(&mut self) -> Result<ShapeExpr, ParseError> {
         self.parse_figura()
     }
 
-    pub(super) fn parse_figura(&mut self) -> Result<FiguraExpr, ParseError> {
+    pub(super) fn parse_figura(&mut self) -> Result<ShapeExpr, ParseError> {
         if self.looks_like_range_arg() {
             return Err(self.invalid_type_error("figura_range_requires_tensor_shape"));
         }
@@ -1554,16 +1554,16 @@ impl Parser {
             // Spelled lift: `size <primary>` (la `magnitudo <primary>`) in an
             // extent position; the value is checked at that store.
             let extent = self.parse_shape_lift_extent()?;
-            return Ok(FiguraExpr::Lift(Box::new(extent)));
+            return Ok(ShapeExpr::Lift(Box::new(extent)));
         }
 
         if matches!(self.peek().kind, TokenKind::Underscore(_)) {
             self.advance();
-            return Ok(FiguraExpr::Infer);
+            return Ok(ShapeExpr::Infer);
         }
 
         if self.check(&TokenKind::LBracket) {
-            return Ok(FiguraExpr::Tuple(self.parse_shape_dimensions()?));
+            return Ok(ShapeExpr::Tuple(self.parse_shape_dimensions()?));
         }
 
         self.parse_shape_additive()
@@ -1571,7 +1571,7 @@ impl Parser {
 
     /// Parse the bracketed dimension list `[ figura (, figura)* ]` (empty
     /// allowed); the caller has checked the opening `[`.
-    fn parse_shape_dimensions(&mut self) -> Result<Vec<FiguraExpr>, ParseError> {
+    fn parse_shape_dimensions(&mut self) -> Result<Vec<ShapeExpr>, ParseError> {
         self.advance();
         let mut dims = Vec::new();
         if !self.check(&TokenKind::RBracket) {
@@ -1582,7 +1582,7 @@ impl Parser {
                     }
                     let mut range = self.parse_range_arg()?;
                     range.sized = false;
-                    dims.push(FiguraExpr::Range(range));
+                    dims.push(ShapeExpr::Range(range));
                 } else {
                     let span = self.current_span();
                     let previous = self.tensor_shape_range_context;
@@ -1606,7 +1606,7 @@ impl Parser {
     ///
     /// Right operands must be literal natural constants, not arbitrary shape expressions;
     /// the AST records operations without computing them or checking underflow.
-    fn parse_shape_additive(&mut self) -> Result<FiguraExpr, ParseError> {
+    fn parse_shape_additive(&mut self) -> Result<ShapeExpr, ParseError> {
         let mut value = self.parse_shape_product()?;
         loop {
             let add = if self.eat(&TokenKind::Plus) {
@@ -1621,9 +1621,9 @@ impl Parser {
             };
             let amount = self.parse_shape_natural_operand()?;
             value = if add {
-                FiguraExpr::Add(Box::new(value), amount)
+                ShapeExpr::Add(Box::new(value), amount)
             } else {
-                FiguraExpr::Subtract(Box::new(value), amount)
+                ShapeExpr::Subtract(Box::new(value), amount)
             };
         }
         Ok(value)
@@ -1633,11 +1633,11 @@ impl Parser {
     ///
     /// Only literal natural divisors are accepted. Zero is retained for later validation,
     /// not diagnosed or divided by during parsing.
-    fn parse_shape_product(&mut self) -> Result<FiguraExpr, ParseError> {
+    fn parse_shape_product(&mut self) -> Result<ShapeExpr, ParseError> {
         let mut value = self.parse_shape_atom()?;
         while self.eat(&TokenKind::Slash) {
             let divisor = self.parse_shape_natural_operand()?;
-            value = FiguraExpr::Divide(Box::new(value), divisor);
+            value = ShapeExpr::Divide(Box::new(value), divisor);
         }
         Ok(value)
     }
@@ -1681,7 +1681,7 @@ impl Parser {
     ///
     /// Parentheses re-enter `parse_shape` under the shared depth guard. Bare `_` and bracket
     /// shapes are handled by that outer entry; they are not arithmetic atoms here.
-    fn parse_shape_atom(&mut self) -> Result<FiguraExpr, ParseError> {
+    fn parse_shape_atom(&mut self) -> Result<ShapeExpr, ParseError> {
         if self.eat(&TokenKind::LParen) {
             let span = self.current_span();
             let value = self.nested(ParseErrorKind::TypeInvalid, span, |parser| {
@@ -1693,10 +1693,10 @@ impl Parser {
 
         if let TokenKind::Integer(value) = self.peek().kind {
             self.advance();
-            return Ok(FiguraExpr::Literal(value));
+            return Ok(ShapeExpr::Literal(value));
         }
 
-        Ok(FiguraExpr::Var(self.parse_ident()?))
+        Ok(ShapeExpr::Var(self.parse_ident()?))
     }
 
     /// Require an integer-token payload for a shape arithmetic right operand.

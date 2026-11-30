@@ -40,8 +40,8 @@ fn parse(source: &str, pack: &dyn KeywordPack) -> ParseResult {
     crate::parse(lex_with_locale_pack(source, pack))
 }
 
-fn thread_return(program: &Program) -> &radix_syntax::ReddeFilumStmt {
-    let StmtKind::ReddeFilum(stmt) = &program.statements[0].kind else {
+fn thread_return(program: &Program) -> &radix_syntax::ReturnThreadStmt {
+    let StmtKind::ReturnThread(stmt) = &program.statements[0].kind else {
         panic!(
             "expected a distinct thread-return statement, got {:?}",
             program.statements[0].kind

@@ -6,13 +6,13 @@
 
 use super::{is_vector_width_shape, literal_vector_width, lower_vector_width_expr};
 use crate::{IndexExpr, Resolver, TypeTable};
-use radix_syntax::FiguraExpr;
+use radix_syntax::ShapeExpr;
 
 #[test]
 fn vector_width_literal_lowers() {
     let resolver = Resolver::new();
     let mut types = TypeTable::new();
-    let width = lower_vector_width_expr(&FiguraExpr::Literal(4), &resolver, &mut types).unwrap();
+    let width = lower_vector_width_expr(&ShapeExpr::Literal(4), &resolver, &mut types).unwrap();
     assert_eq!(*types.get_index(width), IndexExpr::Literal(4));
     assert_eq!(literal_vector_width(width, &types), Some(4));
 }
@@ -22,7 +22,7 @@ fn vector_width_bracket_sugar_lowers_single_dim() {
     let resolver = Resolver::new();
     let mut types = TypeTable::new();
     let width = lower_vector_width_expr(
-        &FiguraExpr::Tuple(vec![FiguraExpr::Literal(4)]),
+        &ShapeExpr::Tuple(vec![ShapeExpr::Literal(4)]),
         &resolver,
         &mut types,
     )
@@ -34,11 +34,11 @@ fn vector_width_bracket_sugar_lowers_single_dim() {
 fn vector_width_shape_accepts_literal_and_single_dim_tuple() {
     let resolver = Resolver::new();
     let mut types = TypeTable::new();
-    let literal = lower_vector_width_expr(&FiguraExpr::Literal(4), &resolver, &mut types).unwrap();
+    let literal = lower_vector_width_expr(&ShapeExpr::Literal(4), &resolver, &mut types).unwrap();
     assert!(is_vector_width_shape(literal, &types));
 
     let bracketed = lower_vector_width_expr(
-        &FiguraExpr::Tuple(vec![FiguraExpr::Literal(4)]),
+        &ShapeExpr::Tuple(vec![ShapeExpr::Literal(4)]),
         &resolver,
         &mut types,
     )
@@ -51,7 +51,7 @@ fn vector_width_rejects_multi_dim_tuple() {
     let resolver = Resolver::new();
     let mut types = TypeTable::new();
     let err = lower_vector_width_expr(
-        &FiguraExpr::Tuple(vec![FiguraExpr::Literal(2), FiguraExpr::Literal(3)]),
+        &ShapeExpr::Tuple(vec![ShapeExpr::Literal(2), ShapeExpr::Literal(3)]),
         &resolver,
         &mut types,
     )
@@ -63,7 +63,7 @@ fn vector_width_rejects_multi_dim_tuple() {
 fn vector_width_rejects_zero() {
     let resolver = Resolver::new();
     let mut types = TypeTable::new();
-    let width = lower_vector_width_expr(&FiguraExpr::Literal(0), &resolver, &mut types).unwrap();
+    let width = lower_vector_width_expr(&ShapeExpr::Literal(0), &resolver, &mut types).unwrap();
     assert_eq!(*types.get_index(width), IndexExpr::Literal(0));
     assert_eq!(literal_vector_width(width, &types), Some(0));
 }
@@ -73,7 +73,7 @@ fn vector_width_tuple_literal_zero() {
     let resolver = Resolver::new();
     let mut types = TypeTable::new();
     let width = lower_vector_width_expr(
-        &FiguraExpr::Tuple(vec![FiguraExpr::Literal(0)]),
+        &ShapeExpr::Tuple(vec![ShapeExpr::Literal(0)]),
         &resolver,
         &mut types,
     )

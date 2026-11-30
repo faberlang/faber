@@ -71,7 +71,7 @@ fn accepts_comment_after_function_head_opening_brace() {
 fn accepts_comment_after_if_opening_brace() {
     let result = crate::test_support::parse_program_la("si verum { # branch\n}\n");
     assert!(result.success(), "{:?}", result.errors);
-    let StmtKind::Si(si) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::If(si) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected conditional");
     };
     let radix_syntax::IfBody::Block(block) = &si.then else {

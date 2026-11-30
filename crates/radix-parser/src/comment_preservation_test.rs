@@ -7,7 +7,7 @@
 
 use crate::ParseErrorKind;
 use crate::test_support::parse_program_la;
-use radix_syntax::{CommentLine, SecusClause, StmtKind, Trivia};
+use radix_syntax::{CommentLine, ElseClause, StmtKind, Trivia};
 
 fn parse_source(source: &str) -> crate::ParseResult {
     parse_program_la(source)
@@ -96,7 +96,7 @@ fn incipit_with_leading_comment() {
     assert!(result.success(), "{:?}", result.errors);
 
     let stmt = &result.program.as_ref().unwrap().statements[0];
-    assert!(matches!(stmt.kind, StmtKind::Incipit(_)));
+    assert!(matches!(stmt.kind, StmtKind::Entry(_)));
     let comments = comment_lines(&stmt.leading_trivia);
     assert_eq!(comments.len(), 1);
     assert_eq!(result.interner.resolve(comments[0].text), " entry note");
@@ -294,11 +294,11 @@ sin verum {
 
     let program = result.program.as_ref().unwrap();
     assert_eq!(program.statements.len(), 1);
-    let StmtKind::Si(si) = &program.statements[0].kind else {
+    let StmtKind::If(si) = &program.statements[0].kind else {
         panic!("expected si statement");
     };
 
-    let SecusClause::Sin {
+    let ElseClause::ElseIf {
         stmt: falsum,
         leading_trivia,
     } = si.else_.as_ref().expect("first sin branch")
@@ -307,7 +307,7 @@ sin verum {
     };
     assert!(comment_lines(leading_trivia).is_empty());
 
-    let SecusClause::Sin {
+    let ElseClause::ElseIf {
         stmt: _,
         leading_trivia,
     } = falsum.else_.as_ref().expect("second sin branch")
@@ -340,11 +340,11 @@ secus {
 
     let program = result.program.as_ref().unwrap();
     assert_eq!(program.statements.len(), 1);
-    let StmtKind::Si(si) = &program.statements[0].kind else {
+    let StmtKind::If(si) = &program.statements[0].kind else {
         panic!("expected si statement");
     };
 
-    let SecusClause::Block { leading_trivia, .. } = si.else_.as_ref().expect("secus branch") else {
+    let ElseClause::Block { leading_trivia, .. } = si.else_.as_ref().expect("secus branch") else {
         panic!("expected secus block");
     };
     let comments = comment_lines(leading_trivia);

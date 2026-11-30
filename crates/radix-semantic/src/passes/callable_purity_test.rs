@@ -313,7 +313,7 @@ fn pure_checks_imported_method_contracts() {
                 is_free: false,
                 is_pure,
             },
-            visibility: radix_syntax::MemberVisibility::Publica,
+            visibility: radix_syntax::MemberVisibility::Public,
             unavailable: vec![],
         };
         let mut interface = FileInterface::new();

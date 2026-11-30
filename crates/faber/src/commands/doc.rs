@@ -426,9 +426,9 @@ fn document_stmt(stmt: &Stmt, interner: &Interner, body: &str) -> Option<DocItem
         StmtKind::Union(decl) => {
             let fields = decl.shared_fields.iter().filter_map(|field| {
                 let visibility = match member_visibility(&field.annotations, interner) {
-                    MemberVisibility::Publica => "publica",
-                    MemberVisibility::Interna => "interna",
-                    MemberVisibility::Privata => return None,
+                    MemberVisibility::Public => "publica",
+                    MemberVisibility::Internal => "interna",
+                    MemberVisibility::Private => return None,
                 };
                 Some(DocMember::new(
                     "field",
@@ -505,9 +505,9 @@ fn class_members(
         .iter()
         .filter_map(|member| {
             let visibility = match member_visibility(&member.annotations, interner) {
-                MemberVisibility::Publica => "publica",
-                MemberVisibility::Interna => "interna",
-                MemberVisibility::Privata => return None,
+                MemberVisibility::Public => "publica",
+                MemberVisibility::Internal => "interna",
+                MemberVisibility::Private => return None,
             };
             let (kind, name, end) = match &member.kind {
                 ClassMemberKind::Field(field) => ("field", field.name.name, member.span.end),

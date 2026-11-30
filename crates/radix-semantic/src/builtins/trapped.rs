@@ -197,7 +197,7 @@ pub fn inject_hir_item(
         .map(|name| HirTypeParam {
             domain: None,
             def_id: resolver.fresh_def_id(),
-            kind: radix_syntax::GenericParamKind::Typus,
+            kind: radix_syntax::GenericParamKind::Type,
             name,
             span: Span::default(),
             constraint: HirTypeParamConstraint::Any,

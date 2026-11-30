@@ -28,8 +28,8 @@ use crate::{ParseError, ParseErrorKind, Parser};
 use radix_diagnostics::PhaseErrorKind;
 use radix_lexer::{LexErrorKind, Span, TokenKind};
 use radix_syntax::{
-    BlockStmt, CapeClause, ClassDecl, ClassMemberKind, FuncDecl, IfBody, ProbandumDecl, Program,
-    SecusClause, Stmt, StmtKind, Trivia,
+    BlockStmt, CatchClause, ClassDecl, ClassMemberKind, DescribeDecl, ElseClause, FuncDecl, IfBody,
+    Program, Stmt, StmtKind, Trivia,
 };
 use radix_syntax::{Visitor, walk_expr, walk_stmt};
 use std::collections::HashSet;
@@ -161,16 +161,16 @@ impl Visitor for ExpressionBlockTrivia<'_> {
         claim_trivia(&stmt.leading_trivia, self.claimed);
         claim_comment(stmt.trailing_comment.as_ref(), self.claimed);
         match &stmt.kind {
-            StmtKind::Si(si) => {
+            StmtKind::If(si) => {
                 claim_catch(si.catch.as_ref(), self.claimed);
                 if let Some(else_) = &si.else_ {
                     claim_secus(else_, self.claimed);
                 }
             }
-            StmtKind::Dum(dum) => claim_catch(dum.catch.as_ref(), self.claimed),
-            StmtKind::Itera(itera) => claim_catch(itera.catch.as_ref(), self.claimed),
-            StmtKind::Elige(elige) => claim_catch(elige.catch.as_ref(), self.claimed),
-            StmtKind::Fac(fac) => {
+            StmtKind::While(dum) => claim_catch(dum.catch.as_ref(), self.claimed),
+            StmtKind::For(itera) => claim_catch(itera.catch.as_ref(), self.claimed),
+            StmtKind::Switch(elige) => claim_catch(elige.catch.as_ref(), self.claimed),
+            StmtKind::Do(fac) => {
                 claim_catch(fac.catch.as_ref(), self.claimed);
                 claim_trivia(&fac.while_leading_trivia, self.claimed);
             }
@@ -244,42 +244,42 @@ fn claim_stmt(stmt: &Stmt, claimed: &mut HashSet<u32>) {
         | StmtKind::SizeDecl(_)
         | StmtKind::TypeAlias(_)
         | StmtKind::Import(_)
-        | StmtKind::Ex(_)
+        | StmtKind::Extract(_)
         | StmtKind::Expr(_)
         | StmtKind::IncDec(_)
-        | StmtKind::Redde(_)
-        | StmtKind::ReddeFilum(_)
-        | StmtKind::Rumpe(_)
-        | StmtKind::Perge(_)
-        | StmtKind::Iace(_)
-        | StmtKind::Mori(_)
-        | StmtKind::Tacet(_)
-        | StmtKind::Adfirma(_)
+        | StmtKind::Return(_)
+        | StmtKind::ReturnThread(_)
+        | StmtKind::Break(_)
+        | StmtKind::Continue(_)
+        | StmtKind::Throw(_)
+        | StmtKind::Panic(_)
+        | StmtKind::Pass(_)
+        | StmtKind::Assert(_)
         | StmtKind::Require(_)
         | StmtKind::Reject(_)
-        | StmtKind::Scribe(_)
-        | StmtKind::Reddet(_)
-        | StmtKind::Tacebit(_)
-        | StmtKind::Siste => {}
-        StmtKind::Probandum(probandum) => claim_probandum(probandum, claimed),
-        StmtKind::Proba(proba) => claim_block(&proba.body, claimed),
+        | StmtKind::Output(_)
+        | StmtKind::ReturnAwait(_)
+        | StmtKind::AwaitDiscard(_)
+        | StmtKind::Stop => {}
+        StmtKind::Describe(probandum) => claim_probandum(probandum, claimed),
+        StmtKind::Test(proba) => claim_block(&proba.body, claimed),
         StmtKind::Block(block) => claim_block(block, claimed),
-        StmtKind::Si(si) => {
+        StmtKind::If(si) => {
             claim_if_body(&si.then, claimed);
             claim_catch(si.catch.as_ref(), claimed);
             if let Some(else_) = &si.else_ {
                 claim_secus(else_, claimed);
             }
         }
-        StmtKind::Dum(dum) => {
+        StmtKind::While(dum) => {
             claim_if_body(&dum.body, claimed);
             claim_catch(dum.catch.as_ref(), claimed);
         }
-        StmtKind::Itera(itera) => {
+        StmtKind::For(itera) => {
             claim_if_body(&itera.body, claimed);
             claim_catch(itera.catch.as_ref(), claimed);
         }
-        StmtKind::Elige(elige) => {
+        StmtKind::Switch(elige) => {
             for case in &elige.cases {
                 claim_if_body(&case.body, claimed);
             }
@@ -288,7 +288,7 @@ fn claim_stmt(stmt: &Stmt, claimed: &mut HashSet<u32>) {
             }
             claim_catch(elige.catch.as_ref(), claimed);
         }
-        StmtKind::Discerne(discerne) => {
+        StmtKind::Match(discerne) => {
             for arm in &discerne.arms {
                 claim_if_body(&arm.body, claimed);
             }
@@ -296,17 +296,17 @@ fn claim_stmt(stmt: &Stmt, claimed: &mut HashSet<u32>) {
                 claim_if_body(&default.body, claimed);
             }
         }
-        StmtKind::Custodi(custodi) => {
+        StmtKind::Guard(custodi) => {
             for clause in &custodi.clauses {
                 claim_if_body(&clause.body, claimed);
             }
         }
-        StmtKind::Fac(fac) => {
+        StmtKind::Do(fac) => {
             claim_block(&fac.body, claimed);
             claim_catch(fac.catch.as_ref(), claimed);
             claim_trivia(&fac.while_leading_trivia, claimed);
         }
-        StmtKind::Incipit(incipit) => claim_if_body(&incipit.body, claimed),
+        StmtKind::Entry(incipit) => claim_if_body(&incipit.body, claimed),
     }
 }
 
@@ -354,13 +354,13 @@ fn claim_block(block: &BlockStmt, claimed: &mut HashSet<u32>) {
 fn claim_if_body(body: &IfBody, claimed: &mut HashSet<u32>) {
     match body {
         IfBody::Block(block) => claim_block(block, claimed),
-        IfBody::Ergo(stmt) => claim_stmt(stmt, claimed),
+        IfBody::Then(stmt) => claim_stmt(stmt, claimed),
     }
 }
 
 /// Include an attached catch continuation, its leading comment run, and handler body; `None` means
 /// there is no catch to inspect.
-fn claim_catch(catch: Option<&CapeClause>, claimed: &mut HashSet<u32>) {
+fn claim_catch(catch: Option<&CatchClause>, claimed: &mut HashSet<u32>) {
     if let Some(catch) = catch {
         claim_trivia(&catch.leading_trivia, claimed);
         claim_block(&catch.body, claimed);
@@ -371,9 +371,9 @@ fn claim_catch(catch: Option<&CapeClause>, claimed: &mut HashSet<u32>) {
 ///
 /// Inter-branch comments belong to the link itself rather than either body's
 /// statements. The generic syntax visitor skips these link trivia fields.
-fn claim_secus(secus: &SecusClause, claimed: &mut HashSet<u32>) {
+fn claim_secus(secus: &ElseClause, claimed: &mut HashSet<u32>) {
     match secus {
-        SecusClause::Sin {
+        ElseClause::ElseIf {
             stmt: si,
             leading_trivia,
         } => {
@@ -384,7 +384,7 @@ fn claim_secus(secus: &SecusClause, claimed: &mut HashSet<u32>) {
                 claim_secus(else_, claimed);
             }
         }
-        SecusClause::Block {
+        ElseClause::Block {
             body,
             catch,
             leading_trivia,
@@ -393,7 +393,7 @@ fn claim_secus(secus: &SecusClause, claimed: &mut HashSet<u32>) {
             claim_block(body, claimed);
             claim_catch(catch.as_ref(), claimed);
         }
-        SecusClause::Stmt {
+        ElseClause::Stmt {
             stmt,
             catch,
             leading_trivia,
@@ -410,7 +410,7 @@ fn claim_secus(secus: &SecusClause, claimed: &mut HashSet<u32>) {
 /// Suite wrappers have no trivia lists of their own. Role-partitioned vectors
 /// need not be merged into source order because claims are set membership only.
 /// Expression-owned blocks still depend on the companion visitor's coverage.
-fn claim_probandum(probandum: &ProbandumDecl, claimed: &mut HashSet<u32>) {
+fn claim_probandum(probandum: &DescribeDecl, claimed: &mut HashSet<u32>) {
     for setup in &probandum.body.setup {
         claim_block(&setup.body, claimed);
     }

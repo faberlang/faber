@@ -12,8 +12,8 @@ use crate::test_support::{
 };
 use radix_diagnostics::Span;
 use radix_syntax::{
-    AssignOp, BinOp, CallDefaultExpr, ConversioTarget, Expr, ExprKind, FiguraExpr, JsonValue,
-    Literal, NonNullKind, OptionalChainKind, RangeKind, StmtKind, TypeExprKind, TypeFormLevel,
+    AssignOp, BinOp, CallDefaultExpr, ConversioTarget, Expr, ExprKind, JsonValue, Literal,
+    NonNullKind, OptionalChainKind, RangeKind, ShapeExpr, StmtKind, TypeExprKind, TypeFormLevel,
 };
 
 fn generic_arg_type(arg: &radix_syntax::GenericArgExpr) -> &radix_syntax::TypeExpr {
@@ -201,11 +201,11 @@ fn conversion_tensor_sugar_target_parses_as_type() {
         panic!("expected tensor element type");
     };
     assert_eq!(result.interner.resolve(elem_name.name), "f32");
-    let FiguraExpr::Tuple(dims) = figura else {
+    let ShapeExpr::Tuple(dims) = figura else {
         panic!("expected tuple Figura");
     };
-    assert!(matches!(dims[0], FiguraExpr::Literal(2)));
-    assert!(matches!(dims[1], FiguraExpr::Literal(2)));
+    assert!(matches!(dims[0], ShapeExpr::Literal(2)));
+    assert!(matches!(dims[1], ShapeExpr::Literal(2)));
 }
 
 #[test]
@@ -888,7 +888,7 @@ fn parses_ratio_construction_as_verte_with_labeled_type() {
     let result =
         parse_ok_la(r"incipit { sit _ point ← ratio<g: f32, w: f32> { g = 1.0, w = 2.0 } }");
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
+    let StmtKind::Entry(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
     };
     let radix_syntax::IfBody::Block(block) = &incipit.body else {
@@ -957,7 +957,7 @@ fn record_field_list_hole_constructor_parses() {
     // constructor builds, with the type back at `FieldListHole`.
     let result = parse_ok_la("incipit { sit ratio<*> p ← ratio<*> { g = 1.0, w = 2 } }");
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
+    let StmtKind::Entry(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
     };
     let radix_syntax::IfBody::Block(block) = &incipit.body else {
@@ -988,7 +988,7 @@ fn bare_field_literal_is_marked_and_hole_constructor_is_not() {
     // checker can default only the bare literal.
     let result = parse_ok_la("incipit { sit _ a ← { x = 1 }\n sit _ b ← _ { x = 1 } }");
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
+    let StmtKind::Entry(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
     };
     let radix_syntax::IfBody::Block(block) = &incipit.body else {
@@ -1025,7 +1025,7 @@ fn ratio_comparison_is_not_a_hole_constructor() {
     // comparison (recovered from the retired ASCII spelling).
     let result = parse_recovering_ascii_comparison_la("incipit { sit bivalens b ← ratio < 5 }");
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
+    let StmtKind::Entry(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
     };
     let radix_syntax::IfBody::Block(block) = &incipit.body else {
@@ -1084,7 +1084,7 @@ fn vector_conversion_from_list_literal_parses() {
     };
     assert!(matches!(conversion.expr.kind, ExprKind::Array(_)));
     let ConversioTarget::Explicit(target) = &conversion.target;
-    let TypeExprKind::Vector(elem, FiguraExpr::Lift(extent)) = &target.kind else {
+    let TypeExprKind::Vector(elem, ShapeExpr::Lift(extent)) = &target.kind else {
         panic!("expected vector conversio target type");
     };
     assert!(matches!(**extent, radix_syntax::LiftExtent::Literal(4)));
@@ -1106,7 +1106,7 @@ fn matrix_conversion_from_nested_list_literal_parses() {
     };
     assert!(matches!(conversion.expr.kind, ExprKind::Array(_)));
     let ConversioTarget::Explicit(target) = &conversion.target;
-    let TypeExprKind::Matrix(elem, FiguraExpr::Tuple(dims)) = &target.kind else {
+    let TypeExprKind::Matrix(elem, ShapeExpr::Tuple(dims)) = &target.kind else {
         panic!("expected matrix conversio target type");
     };
     let TypeExprKind::Named(name, _) = &elem.kind else {
@@ -1234,7 +1234,7 @@ fn conversion_integer_non_range_does_not_discard_token() {
 fn parses_tuple_construction_with_two_elements() {
     let result = parse_ok_la(r#"incipit { sit _ pair ← iuncta<textus, numerus> ["salve", 42] }"#);
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
+    let StmtKind::Entry(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
     };
     let radix_syntax::IfBody::Block(block) = &incipit.body else {
@@ -1272,7 +1272,7 @@ fn parses_labeled_tuple_construction() {
     let result =
         parse_ok_la(r#"incipit { sit _ pair ← iuncta<gx: textus, gw: numerus> ["salve", 42] }"#);
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
+    let StmtKind::Entry(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
     };
     let radix_syntax::IfBody::Block(block) = &incipit.body else {
@@ -1302,7 +1302,7 @@ fn parses_labeled_tuple_construction() {
 fn parses_tuple_construction_with_single_element() {
     let result = parse_ok_la(r#"incipit { sit _ wrap ← iuncta<textus> ["solum"] }"#);
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
+    let StmtKind::Entry(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
     };
     let radix_syntax::IfBody::Block(block) = &incipit.body else {
@@ -1325,7 +1325,7 @@ fn parses_tuple_construction_with_nested_types() {
         r#"incipit { sit _ nested ← iuncta<iuncta<textus, numerus>, textus> [iuncta<textus, numerus> ["a", 1], "b"] }"#,
     );
     let program = result.program.as_ref().expect("program");
-    let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
+    let StmtKind::Entry(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
     };
     let radix_syntax::IfBody::Block(block) = &incipit.body else {

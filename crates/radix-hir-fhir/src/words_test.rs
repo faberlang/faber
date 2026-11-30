@@ -63,7 +63,7 @@ fn word_param_constraint_round_trips_through_fhir() {
         func.type_params.push(HirTypeParam {
             domain: None,
             def_id: radix_hir::DefId(11),
-            kind: GenericParamKind::Typus,
+            kind: GenericParamKind::Type,
             name: sym,
             span: Span::default(),
             constraint: HirTypeParamConstraint::Word,

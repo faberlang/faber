@@ -6,7 +6,7 @@ use radix_syntax::{ExprKind, IfBody, StmtKind, TypeExprKind};
 fn first_call_expr(result: &crate::ParseResult) -> &radix_syntax::CallExpr {
     let program = result.program.as_ref().expect("program");
     let stmt = program.statements.last().expect("statement");
-    let StmtKind::Incipit(entry) = &stmt.kind else {
+    let StmtKind::Entry(entry) = &stmt.kind else {
         panic!("expected incipit");
     };
     let IfBody::Block(block) = &entry.body else {
@@ -98,7 +98,7 @@ fn comparison_expression_still_parses_as_binary() {
     );
     let program = result.program.as_ref().expect("program");
     let stmt = program.statements.last().expect("statement");
-    let StmtKind::Incipit(entry) = &stmt.kind else {
+    let StmtKind::Entry(entry) = &stmt.kind else {
         panic!("expected incipit");
     };
     let IfBody::Block(block) = &entry.body else {
@@ -131,7 +131,7 @@ fn parses_multiple_type_args_on_direct_call() {
 }
 
 fn size_lift(arg: &radix_syntax::GenericArgExpr) -> &radix_syntax::LiftExtent {
-    let radix_syntax::GenericArgExpr::Size(radix_syntax::FiguraExpr::Lift(lift)) = arg else {
+    let radix_syntax::GenericArgExpr::Size(radix_syntax::ShapeExpr::Lift(lift)) = arg else {
         panic!("expected a marked size argument, got {arg:?}");
     };
     lift
@@ -173,8 +173,8 @@ fn parses_whole_shape_after_the_size_marker() {
         panic!("expected a shape operand");
     };
     assert_eq!(dims.len(), 2);
-    assert!(matches!(dims[0], radix_syntax::FiguraExpr::Literal(2)));
-    assert!(matches!(dims[1], radix_syntax::FiguraExpr::Literal(3)));
+    assert!(matches!(dims[0], radix_syntax::ShapeExpr::Literal(2)));
+    assert!(matches!(dims[1], radix_syntax::ShapeExpr::Literal(3)));
 }
 
 #[test]
@@ -237,7 +237,7 @@ fn parses_double_less_than_as_comparison_not_broken_type_args() {
     );
     let program = result.program.as_ref().expect("program");
     let stmt = program.statements.last().expect("statement");
-    let StmtKind::Incipit(entry) = &stmt.kind else {
+    let StmtKind::Entry(entry) = &stmt.kind else {
         panic!("expected incipit")
     };
     let IfBody::Block(block) = &entry.body else {
@@ -385,27 +385,27 @@ functio d<T, magnitudo N, via V>(T x) → T { redde x }",
         };
         func.type_params.iter().map(|p| p.kind).collect()
     };
-    assert_eq!(kinds_of(0), vec![radix_syntax::GenericParamKind::Via]);
+    assert_eq!(kinds_of(0), vec![radix_syntax::GenericParamKind::Policy]);
     assert_eq!(
         kinds_of(1),
         vec![
-            radix_syntax::GenericParamKind::Typus,
-            radix_syntax::GenericParamKind::Via,
+            radix_syntax::GenericParamKind::Type,
+            radix_syntax::GenericParamKind::Policy,
         ]
     );
     assert_eq!(
         kinds_of(2),
         vec![
-            radix_syntax::GenericParamKind::Magnitudo,
-            radix_syntax::GenericParamKind::Via,
+            radix_syntax::GenericParamKind::Size,
+            radix_syntax::GenericParamKind::Policy,
         ]
     );
     assert_eq!(
         kinds_of(3),
         vec![
-            radix_syntax::GenericParamKind::Typus,
-            radix_syntax::GenericParamKind::Magnitudo,
-            radix_syntax::GenericParamKind::Via,
+            radix_syntax::GenericParamKind::Type,
+            radix_syntax::GenericParamKind::Size,
+            radix_syntax::GenericParamKind::Policy,
         ]
     );
     let StmtKind::Func(func_a) = &program.statements[0].kind else {
@@ -413,7 +413,7 @@ functio d<T, magnitudo N, via V>(T x) → T { redde x }",
     };
     assert_eq!(
         func_a.type_params[0].kind,
-        radix_syntax::GenericParamKind::Via
+        radix_syntax::GenericParamKind::Policy
     );
     assert!(
         func_a.type_params[0].span.start < func_a.type_params[0].span.end,
@@ -435,7 +435,7 @@ functio c<via = numerus>(via x) → via { redde x }",
         };
         assert_eq!(
             func.type_params[0].kind,
-            radix_syntax::GenericParamKind::Typus,
+            radix_syntax::GenericParamKind::Type,
             "bare `<via>` stays an ordinary type parameter at {index}"
         );
         assert_eq!(
@@ -491,9 +491,9 @@ fn parses_via_param_default_as_bare_member() {
             panic!("expected function declaration");
         };
         let param = func.type_params.last().expect("policy param");
-        assert_eq!(param.kind, radix_syntax::GenericParamKind::Via);
+        assert_eq!(param.kind, radix_syntax::GenericParamKind::Policy);
         match param.default.as_ref().expect("default") {
-            radix_syntax::GenericParamDefault::Via(member, span) => {
+            radix_syntax::GenericParamDefault::Policy(member, span) => {
                 assert_eq!(
                     crate::test_support::symbol_name(&result, member.name),
                     "summa"
@@ -547,7 +547,7 @@ fn parses_via_param_domain_as_named_enum_or_member_list() {
     let param = func.type_params.last().expect("policy param");
     assert!(param.domain.is_some());
     match param.default.as_ref().expect("default") {
-        radix_syntax::GenericParamDefault::Via(member, _) => assert_eq!(
+        radix_syntax::GenericParamDefault::Policy(member, _) => assert_eq!(
             crate::test_support::symbol_name(&defaulted, member.name),
             "par"
         ),

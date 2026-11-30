@@ -21,7 +21,7 @@
 
 use super::index::{IndexExpr, IndexId};
 use super::{Resolver, TypeTable};
-use radix_syntax::FiguraExpr;
+use radix_syntax::ShapeExpr;
 
 /// Explanation for a vector type missing its complete element/width argument form.
 pub const VECTOR_INCOMPLETE_MSG: &str =
@@ -88,16 +88,16 @@ impl VectorWidthError {
 /// non-size names, type parameters used as sizes, unsupported lifted shape forms, or invalid
 /// concrete shape arithmetic. Unmapped delegated messages use the fallback issue slug.
 pub fn lower_vector_width_expr(
-    width: &FiguraExpr,
+    width: &ShapeExpr,
     resolver: &Resolver,
     types: &mut TypeTable,
 ) -> Result<IndexId, VectorWidthError> {
     match width {
-        FiguraExpr::Tuple(dims) if dims.len() == 1 => {
+        ShapeExpr::Tuple(dims) if dims.len() == 1 => {
             crate::lower_figura_expr(&dims[0], resolver, types)
                 .map_err(VectorWidthError::from_message)
         }
-        FiguraExpr::Tuple(_) => Err(VectorWidthError::new(
+        ShapeExpr::Tuple(_) => Err(VectorWidthError::new(
             VECTOR_WIDTH_SINGLE_DIM_ISSUE,
             VECTOR_WIDTH_SINGLE_DIM_MSG,
         )),

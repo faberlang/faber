@@ -99,7 +99,7 @@ fn norma_holds_no_dead_call_defaults() {
                 .unwrap_or(module.package.as_str())
                 .to_owned(),
             selective: false,
-            visibility: Visibility::Privata,
+            visibility: Visibility::Private,
             import_span: radix_module::lexer::Span::default(),
             module,
         };

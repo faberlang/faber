@@ -2078,11 +2078,11 @@ impl<'a> MirLowerer<'a> {
                         param.is_typus() && matches!(self.types.get(*ty), Type::Param(name) if *name == param.name)
                     }
                     AppliedArg::Size(index) => {
-                        param.kind == radix_syntax::GenericParamKind::Magnitudo
+                        param.kind == radix_syntax::GenericParamKind::Size
                             && matches!(self.types.get_index(*index), IndexExpr::Param(name) if *name == param.name)
                     }
                     AppliedArg::Via(policy) => {
-                        param.kind == radix_syntax::GenericParamKind::Via
+                        param.kind == radix_syntax::GenericParamKind::Policy
                             && matches!(policy, radix_types::GenericPolicyArg::Param(name) if *name == param.name)
                     }
                 })

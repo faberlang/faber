@@ -343,7 +343,7 @@ fn program_with_generic_type_alias() -> HirModule {
                 type_params: vec![HirTypeParam {
                     domain: None,
                     def_id: DefId(2),
-                    kind: GenericParamKind::Typus,
+                    kind: GenericParamKind::Type,
                     name: Symbol(3),
                     span: Span::default(),
                     constraint: HirTypeParamConstraint::Any,

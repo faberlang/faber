@@ -126,7 +126,7 @@ fn imported_point_interface() -> crate::file_interface::FileInterface {
         required: true,
         default: None,
         modifier,
-        visibility: radix_syntax::MemberVisibility::Publica,
+        visibility: radix_syntax::MemberVisibility::Public,
     };
     let mut interface = FileInterface::new();
     interface.insert(FileExport {
@@ -137,8 +137,8 @@ fn imported_point_interface() -> crate::file_interface::FileInterface {
             params: Vec::new(),
             name: "Punctum".to_owned(),
             fields: vec![
-                field("x", Some(radix_syntax::FieldModifier::Fixum)),
-                field("y", Some(radix_syntax::FieldModifier::Varia)),
+                field("x", Some(radix_syntax::FieldModifier::Let)),
+                field("y", Some(radix_syntax::FieldModifier::Mut)),
             ],
             methods: Vec::new(),
             annotation_contract: None,

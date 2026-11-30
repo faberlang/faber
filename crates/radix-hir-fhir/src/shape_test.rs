@@ -185,3 +185,34 @@ fn artifact_shape_covers_nested_presentation_fields() {
         "the artifact header must carry the shape hash as a u64"
     );
 }
+
+#[test]
+fn shared_syntax_wire_enums_use_english_variants() {
+    for (name, registry, expected) in [
+        (
+            "GenericParamKind",
+            trace_registry::<radix_syntax::GenericParamKind>().unwrap(),
+            &["Type", "Size", "Policy"][..],
+        ),
+        (
+            "FieldModifier",
+            trace_registry::<radix_syntax::FieldModifier>().unwrap(),
+            &["Let", "Mut", "Const"][..],
+        ),
+        (
+            "Visibility",
+            trace_registry::<radix_syntax::Visibility>().unwrap(),
+            &["Private", "Public"][..],
+        ),
+    ] {
+        let Some(ContainerFormat::Enum(variants)) = registry.get(name) else {
+            panic!("{name} must be an enum");
+        };
+        let actual: Vec<&str> = variants
+            .values()
+            .map(|variant| variant.name.as_str())
+            .collect();
+        assert_eq!(actual, expected, "wire variants for {name}");
+    }
+    assert!(crate::SCHEMA_VERSION >= 106);
+}

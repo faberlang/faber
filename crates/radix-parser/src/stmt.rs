@@ -44,7 +44,7 @@ pub(super) const RETIRED_CURATA: &str = "curata";
 pub(super) struct LoopClauses {
     /// The loop's comma-separated source clauses; each carries its mode and
     /// its `et`/`and`-joined sources.
-    pub(super) clauses: Vec<IteraClause>,
+    pub(super) clauses: Vec<ForClause>,
     /// One binder-name group per clause, reshaped from the optional `apud`
     /// coordinate clause.
     pub(super) apud: Vec<Vec<Ident>>,
@@ -87,13 +87,13 @@ impl Parser {
     /// Returns an error for a missing condition/body, invalid tail, or malformed catch.
     pub(super) fn parse_si_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Si)?;
-        Ok(StmtKind::Si(self.parse_si_tail()?))
+        Ok(StmtKind::If(self.parse_si_tail()?))
     }
 
     /// Parse the shared condition/body/catch/tail after `si` or `sin` has been consumed.
     ///
     /// Each catch belongs to the immediately preceding branch, not the whole chain.
-    fn parse_si_tail(&mut self) -> Result<SiStmt, ParseError> {
+    fn parse_si_tail(&mut self) -> Result<IfStmt, ParseError> {
         let cond = Box::new(self.parse_expression()?);
         let then = self.parse_ergo_body()?;
         let catch = self.try_parse_cape_stmt()?;
@@ -110,7 +110,7 @@ impl Parser {
                 Some(self.parse_secus_stmt(leading_trivia)?)
             } else {
                 self.expect_keyword_ident(TokenKind::Sin)?;
-                Some(SecusClause::Sin {
+                Some(ElseClause::ElseIf {
                     stmt: Box::new(self.parse_si_tail()?),
                     leading_trivia,
                 })
@@ -119,7 +119,7 @@ impl Parser {
             None
         };
 
-        Ok(SiStmt {
+        Ok(IfStmt {
             cond,
             then,
             catch,
@@ -138,7 +138,7 @@ impl Parser {
         } else if self.check(&TokenKind::Therefore) {
             Err(self.therefore_wrong_context_error())
         } else if self.eat_keyword_ident(TokenKind::Ergo) {
-            Ok(IfBody::Ergo(Box::new(self.parse_stmt()?)))
+            Ok(IfBody::Then(Box::new(self.parse_stmt()?)))
         } else {
             Err(self.missing_block_error())
         }
@@ -148,7 +148,7 @@ impl Parser {
     ///
     /// Reject `secus si` rather than silently treating two statements as a `sin` alias.
     /// The result retains `leading_trivia` for either the braced or single-statement shape.
-    fn parse_secus_stmt(&mut self, leading_trivia: Vec<Trivia>) -> Result<SecusClause, ParseError> {
+    fn parse_secus_stmt(&mut self, leading_trivia: Vec<Trivia>) -> Result<ElseClause, ParseError> {
         if self.check_keyword_ident(TokenKind::Si) {
             return Err(self.expected_statement_error("secus_si_else_if"));
         }
@@ -156,7 +156,7 @@ impl Parser {
         if self.check(&TokenKind::LBrace) {
             let body = self.parse_block()?;
             let catch = self.try_parse_cape_stmt()?;
-            Ok(SecusClause::Block {
+            Ok(ElseClause::Block {
                 body,
                 catch,
                 leading_trivia,
@@ -166,7 +166,7 @@ impl Parser {
         } else if self.eat_keyword_ident(TokenKind::Ergo) {
             let stmt = Box::new(self.parse_stmt()?);
             let catch = self.try_parse_cape_stmt()?;
-            Ok(SecusClause::Stmt {
+            Ok(ElseClause::Stmt {
                 stmt,
                 catch,
                 leading_trivia,
@@ -209,7 +209,7 @@ impl Parser {
         let body = self.parse_ergo_body()?;
         let catch = self.try_parse_cape_stmt()?;
 
-        Ok(StmtKind::Dum(DumStmt { cond, body, catch }))
+        Ok(StmtKind::While(WhileStmt { cond, body, catch }))
     }
 
     /// Parse an `itera` loop and its ownership mode.
@@ -277,7 +277,7 @@ impl Parser {
 
         let body = self.parse_ergo_body()?;
         let catch = self.try_parse_cape_stmt()?;
-        Ok(StmtKind::Itera(IteraStmt {
+        Ok(StmtKind::For(ForStmt {
             clauses,
             bindings,
             conversions,
@@ -306,8 +306,8 @@ impl Parser {
         if de_mode {
             self.advance();
             let source = self.parse_itera_source()?;
-            clauses.push(IteraClause {
-                mode: IteraMode::De,
+            clauses.push(ForClause {
+                mode: ForMode::Ref,
                 sources: vec![source],
             });
             if self.check(&TokenKind::Comma) {
@@ -323,11 +323,11 @@ impl Parser {
                     && (self.check_keyword_ident(TokenKind::Ante)
                         || self.check_keyword_ident(TokenKind::Usque));
                 let mode = if unbounded_range_clause || implied_range_clause {
-                    IteraMode::Ab
+                    ForMode::Range
                 } else if self.eat_keyword_ident(TokenKind::Ex) {
-                    IteraMode::Ex
+                    ForMode::From
                 } else if self.eat_identifier_text(radix_lexer::KeywordId::Ab) {
-                    IteraMode::Ab
+                    ForMode::Range
                 } else if self.check_keyword_ident(TokenKind::De) {
                     return Err(ParseError::structured(
                         ParseErrorKind::Expected,
@@ -366,7 +366,7 @@ impl Parser {
                     };
                     sources.push(source);
                 }
-                clauses.push(IteraClause { mode, sources });
+                clauses.push(ForClause { mode, sources });
                 if !self.eat(&TokenKind::Comma) {
                     break;
                 }
@@ -406,7 +406,7 @@ impl Parser {
     /// Parse the binder series after the optional `filum` marker.
     pub(super) fn parse_loop_binders(
         &mut self,
-        clauses: &[IteraClause],
+        clauses: &[ForClause],
         de_mode: bool,
     ) -> Result<LoopBinders, ParseError> {
         let mutability_span = self.current_span();
@@ -598,12 +598,12 @@ impl Parser {
                 let value = Box::new(self.parse_expression()?);
                 let body = self.parse_ergo_body()?;
                 let span = start.merge(self.previous_span());
-                cases.push(CasuCase { value, body, span });
+                cases.push(SwitchCase { value, body, span });
             } else if self.eat_keyword_ident(TokenKind::Ceterum) {
                 let start = self.current_span();
                 let body = self.parse_ergo_body()?;
                 let span = start.merge(self.previous_span());
-                default = Some(CeterumDefault { body, span });
+                default = Some(DefaultCase { body, span });
                 break;
             } else {
                 return Err(self.invalid_casu_arm_error());
@@ -614,7 +614,7 @@ impl Parser {
 
         let catch = self.try_parse_cape_stmt()?;
 
-        Ok(StmtKind::Elige(EligeStmt {
+        Ok(StmtKind::Switch(SwitchStmt {
             expr,
             cases,
             default,
@@ -661,7 +661,7 @@ impl Parser {
                 let patterns = self.parse_patterns()?;
                 let body = self.parse_ergo_body()?;
                 let span = start.merge(self.previous_span());
-                arms.push(CasuArm {
+                arms.push(MatchArm {
                     patterns,
                     body,
                     span,
@@ -670,7 +670,7 @@ impl Parser {
                 let start = self.current_span();
                 let body = self.parse_ergo_body()?;
                 let span = start.merge(self.previous_span());
-                default = Some(CeterumDefault { body, span });
+                default = Some(DefaultCase { body, span });
                 break;
             } else {
                 return Err(self.invalid_casu_arm_error());
@@ -679,7 +679,7 @@ impl Parser {
 
         self.expect_issue(&TokenKind::RBrace, "discerne_body_end")?;
 
-        Ok(StmtKind::Discerne(DiscerneStmt {
+        Ok(StmtKind::Match(MatchStmt {
             exhaustive,
             subjects,
             arms,
@@ -845,12 +845,12 @@ impl Parser {
             let cond = Box::new(self.parse_expression()?);
             let body = self.parse_ergo_body()?;
             let span = start.merge(self.previous_span());
-            clauses.push(CustodiClause { cond, body, span });
+            clauses.push(GuardClause { cond, body, span });
         }
 
         self.expect_issue(&TokenKind::RBrace, "custodi_body_end")?;
 
-        Ok(StmtKind::Custodi(CustodiStmt { clauses }))
+        Ok(StmtKind::Guard(GuardStmt { clauses }))
     }
 
     /// Parse `fac`, the canonical block form for do/try-style execution.
@@ -865,7 +865,7 @@ impl Parser {
     /// Closure bodies call the shared construct with `allow_while = false` so
     /// expression syntax cannot smuggle in a statement loop.
     pub(super) fn parse_fac_stmt(&mut self) -> Result<StmtKind, ParseError> {
-        Ok(StmtKind::Fac(self.parse_fac_construct(true)?))
+        Ok(StmtKind::Do(self.parse_fac_construct(true)?))
     }
 
     /// Parse the shared `fac` block at its keyword for a statement or closure body.
@@ -878,21 +878,21 @@ impl Parser {
     /// Rejects repeated or combined modifiers, malformed blocks/catches/conditions, a trailing
     /// `dum` in a closure body, and `cape` after `dum`. Catch must precede the loop condition
     /// so it unambiguously belongs to the block rather than a following statement.
-    pub(super) fn parse_fac_construct(&mut self, allow_while: bool) -> Result<FacStmt, ParseError> {
+    pub(super) fn parse_fac_construct(&mut self, allow_while: bool) -> Result<DoStmt, ParseError> {
         self.expect_keyword_ident(TokenKind::Fac)?;
 
         let modifier = if self.eat_keyword_ident(TokenKind::Omnia) {
-            FacModifier::Omnia
+            DoModifier::All
         } else if self.eat_keyword_ident(TokenKind::Gregatim) {
-            FacModifier::Batch
+            DoModifier::Batch
         } else if self.eat_keyword_ident(TokenKind::Machina) {
-            FacModifier::Machina
+            DoModifier::Device
         } else if self.eat_keyword_ident(TokenKind::Idonea) {
-            FacModifier::Idonea
+            DoModifier::Eligible
         } else {
-            FacModifier::None
+            DoModifier::None
         };
-        if modifier != FacModifier::None
+        if modifier != DoModifier::None
             && (self.check_keyword_ident(TokenKind::Omnia)
                 || self.check_keyword_ident(TokenKind::Gregatim)
                 || self.check_keyword_ident(TokenKind::Machina)
@@ -932,7 +932,7 @@ impl Parser {
             (Vec::new(), None)
         };
 
-        Ok(FacStmt {
+        Ok(DoStmt {
             modifier,
             body,
             catch,
@@ -976,14 +976,14 @@ impl Parser {
             } else {
                 None
             };
-            return Ok(StmtKind::ReddeFilum(ReddeFilumStmt { value }));
+            return Ok(StmtKind::ReturnThread(ReturnThreadStmt { value }));
         }
 
         if !self.raw_newline_before_next_word() && self.check_keyword_ident(TokenKind::Tacebit) {
             self.advance();
             let future = Box::new(self.parse_expression()?);
             let span = start.merge(self.previous_span());
-            return Ok(StmtKind::Reddet(ReddetStmt { future, span }));
+            return Ok(StmtKind::ReturnAwait(ReturnAwaitStmt { future, span }));
         }
 
         let value = if !self.is_at_end()
@@ -996,7 +996,7 @@ impl Parser {
             None
         };
 
-        Ok(StmtKind::Redde(ReddeStmt { value }))
+        Ok(StmtKind::Return(ReturnStmt { value }))
     }
 
     /// Parse `rumpe` (loop break).
@@ -1012,7 +1012,7 @@ impl Parser {
     pub(super) fn parse_rumpe_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let span = self.current_span();
         self.expect_keyword_ident(TokenKind::Rumpe)?;
-        Ok(StmtKind::Rumpe(RumpeStmt { span }))
+        Ok(StmtKind::Break(BreakStmt { span }))
     }
 
     /// Parse `perge` (loop continue).
@@ -1028,7 +1028,7 @@ impl Parser {
     pub(super) fn parse_perge_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let span = self.current_span();
         self.expect_keyword_ident(TokenKind::Perge)?;
-        Ok(StmtKind::Perge(PergeStmt { span }))
+        Ok(StmtKind::Continue(ContinueStmt { span }))
     }
 
     /// Parse `cede value` as a yield statement.
@@ -1090,7 +1090,7 @@ impl Parser {
             let inner_id = self.next_id();
             let inner_stmt = Stmt {
                 id: inner_id,
-                kind: StmtKind::Iace(IaceStmt { value }),
+                kind: StmtKind::Throw(ThrowStmt { value }),
                 span: inner_span,
                 annotations: Vec::new(),
                 leading_trivia: Vec::new(),
@@ -1102,14 +1102,14 @@ impl Parser {
                 opener_comment: None,
                 span: inner_span,
             };
-            Ok(StmtKind::Si(SiStmt {
+            Ok(StmtKind::If(IfStmt {
                 cond: Box::new(guard),
                 then: IfBody::Block(body),
                 catch: None,
                 else_: None,
             }))
         } else {
-            Ok(StmtKind::Iace(IaceStmt { value }))
+            Ok(StmtKind::Throw(ThrowStmt { value }))
         }
     }
 
@@ -1146,7 +1146,7 @@ impl Parser {
             let inner_id = self.next_id();
             let inner_stmt = Stmt {
                 id: inner_id,
-                kind: StmtKind::Mori(MoriStmt { value }),
+                kind: StmtKind::Panic(PanicStmt { value }),
                 span: inner_span,
                 annotations: Vec::new(),
                 leading_trivia: Vec::new(),
@@ -1158,14 +1158,14 @@ impl Parser {
                 opener_comment: None,
                 span: inner_span,
             };
-            Ok(StmtKind::Si(SiStmt {
+            Ok(StmtKind::If(IfStmt {
                 cond: Box::new(guard),
                 then: IfBody::Block(body),
                 catch: None,
                 else_: None,
             }))
         } else {
-            Ok(StmtKind::Mori(MoriStmt { value }))
+            Ok(StmtKind::Panic(PanicStmt { value }))
         }
     }
 
@@ -1175,7 +1175,7 @@ impl Parser {
     pub(super) fn parse_tacet_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let span = self.current_span();
         self.expect_keyword_ident(TokenKind::Tacet)?;
-        Ok(StmtKind::Tacet(TacetStmt { span }))
+        Ok(StmtKind::Pass(PassStmt { span }))
     }
 
     // ERROR HANDLING
@@ -1220,7 +1220,7 @@ impl Parser {
             None
         };
 
-        Ok(StmtKind::Adfirma(AdfirmaStmt { cond, message }))
+        Ok(StmtKind::Assert(AssertStmt { cond, message }))
     }
 
     /// Parse `requirit` / `require`.
@@ -1304,13 +1304,13 @@ impl Parser {
     pub(super) fn parse_scribe_stmt(&mut self) -> Result<StmtKind, ParseError> {
         let token = self.peek_at(0).clone();
         let kind = if self.eat_keyword_ident(TokenKind::Scribe) {
-            ScribeKind::Scribe
+            OutputKind::Write
         } else if self.eat_keyword_ident(TokenKind::Vide) {
-            ScribeKind::Vide
+            OutputKind::Debug
         } else if self.eat_keyword_ident(TokenKind::Mone) {
-            ScribeKind::Mone
+            OutputKind::Warn
         } else if self.eat_keyword_ident(TokenKind::Nota) {
-            ScribeKind::Nota
+            OutputKind::Print
         } else {
             return Err(self.expected_issue_with_keywords(
                 "expected_scribe_keyword",
@@ -1348,7 +1348,7 @@ impl Parser {
             }
         }
 
-        Ok(StmtKind::Scribe(ScribeStmt { word, kind, args }))
+        Ok(StmtKind::Output(OutputStmt { word, kind, args }))
     }
 
     // SPECIAL STATEMENTS
@@ -1411,7 +1411,7 @@ impl Parser {
 
         let body = IfBody::Block(self.parse_block()?);
 
-        Ok(StmtKind::Incipit(IncipitStmt {
+        Ok(StmtKind::Entry(EntryStmt {
             is_async: keyword_async || posture_async,
             body,
             args,
@@ -1519,7 +1519,7 @@ impl Parser {
             } else {
                 None
             };
-            fields.push(ExField { name, alias });
+            fields.push(ExtractField { name, alias });
 
             if !self.consume_item_separator_to_boundary("extract_fields")? {
                 break;
@@ -1527,7 +1527,7 @@ impl Parser {
         }
 
         let span = start.merge(self.previous_span());
-        Ok(StmtKind::Ex(ExStmt {
+        Ok(StmtKind::Extract(ExtractStmt {
             source,
             mutability,
             fields,
@@ -1658,7 +1658,7 @@ impl Parser {
     /// across branches, loops, and `fac`. `Ok(None)` consumes nothing when no catch keyword
     /// follows; once `cape` is consumed, a missing binding or braced body returns an error.
     /// The stored span starts at the binding, not at `cape`, and ends after the handler body.
-    fn try_parse_cape_stmt(&mut self) -> Result<Option<CapeClause>, ParseError> {
+    fn try_parse_cape_stmt(&mut self) -> Result<Option<CatchClause>, ParseError> {
         if !self.check_keyword_ident(TokenKind::Cape) {
             return Ok(None);
         }
@@ -1670,7 +1670,7 @@ impl Parser {
         let body = self.parse_block()?;
         let span = start.merge(self.previous_span());
 
-        Ok(Some(CapeClause {
+        Ok(Some(CatchClause {
             leading_trivia: leading_trivia.into_boxed_slice(),
             binding,
             body,

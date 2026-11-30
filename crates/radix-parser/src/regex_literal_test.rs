@@ -18,7 +18,7 @@ fn var_initializer(statement: &Stmt) -> &Expr {
 fn entry_statement(result: &ParseResult) -> &Stmt {
     let program = result.program.as_ref().expect("program");
     let statement = program.statements.first().expect("entry statement");
-    let StmtKind::Incipit(incipit) = &statement.kind else {
+    let StmtKind::Entry(incipit) = &statement.kind else {
         return statement;
     };
     let IfBody::Block(block) = &incipit.body else {
@@ -72,7 +72,7 @@ fn bare_slash_stays_division() {
 fn regex_literal_accepts_member_call_suffix() {
     let result = parse_ok_la(r#"incipit { nota regex /a+/.consentit("aaa") }"#);
     let statement = entry_statement(&result);
-    let StmtKind::Scribe(scribe) = &statement.kind else {
+    let StmtKind::Output(scribe) = &statement.kind else {
         panic!("expected nota statement, got {:?}", statement.kind);
     };
     let expr = scribe.args.first().expect("nota argument");

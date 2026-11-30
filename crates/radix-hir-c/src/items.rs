@@ -1775,7 +1775,7 @@ fn all_size_params(function: &HirFunction) -> bool {
         && function
             .type_params
             .iter()
-            .all(|param| param.kind == radix_syntax::GenericParamKind::Magnitudo)
+            .all(|param| param.kind == radix_syntax::GenericParamKind::Size)
 }
 
 /// Per size parameter, the `(argument, axis)` places whose tensor type names it.
@@ -1784,7 +1784,7 @@ fn size_param_axes(function: &HirFunction, types: &TypeTable) -> Vec<Vec<(usize,
     function
         .type_params
         .iter()
-        .filter(|param| param.kind == radix_syntax::GenericParamKind::Magnitudo)
+        .filter(|param| param.kind == radix_syntax::GenericParamKind::Size)
         .map(|param| {
             let mut places = Vec::new();
             for (argument, parameter) in function.params.iter().enumerate() {

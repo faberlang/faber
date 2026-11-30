@@ -58,7 +58,7 @@ fn load_with_faber_seams(
     )
 }
 use super::{CaseDeviceSession, JitCaseExecutor, run_test_case};
-use proba::{CaseOutcome, CaseRunOptions, ProbaCase, ProbaReport, TestSelection, run_proba_cases};
+use proba::{CaseOutcome, CaseRunOptions, ProbaReport, TestCase, TestSelection, run_proba_cases};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -67,13 +67,13 @@ use std::path::{Path, PathBuf};
 fn run_cases_on_jit(
     validated: &radix::module::mir::ValidatedMir<'_>,
     unit_path: &Path,
-    cases: &[ProbaCase],
+    cases: &[TestCase],
     selection: &TestSelection,
     harness_filter: Option<&str>,
     exact: bool,
     include_ignored: bool,
     default_timeout_secs: Option<u64>,
-    function_for: impl Fn(&ProbaCase) -> Option<radix::module::mir::MirFunctionId>,
+    function_for: impl Fn(&TestCase) -> Option<radix::module::mir::MirFunctionId>,
 ) -> ProbaReport {
     let interner = validated
         .validation()
@@ -101,7 +101,7 @@ fn run_cases_on_jit(
 fn run_proba_on_validated_with_function_ids(
     validated: &radix::module::mir::ValidatedMir<'_>,
     module_path: &Path,
-    cases: &[ProbaCase],
+    cases: &[TestCase],
     function_ids: &radix::program::mir::TestFunctionIds,
     selection: &TestSelection,
     harness_filter: Option<&str>,

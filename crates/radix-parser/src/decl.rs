@@ -145,7 +145,7 @@ impl Parser {
                     && self.carried_stop_ends_statement() =>
                 {
                     self.advance();
-                    StmtKind::Siste
+                    StmtKind::Stop
                 }
                 Some(TokenKind::Discretio) => self.parse_union_decl()?,
                 Some(TokenKind::Fixum | TokenKind::Varia) => self.parse_var_decl()?,
@@ -200,7 +200,7 @@ impl Parser {
                 Some(TokenKind::Typus) => self.parse_type_alias_decl()?,
                 Some(TokenKind::Schema) => self.parse_schema_decl()?,
                 Some(TokenKind::Importa) => self.parse_import_decl()?,
-                Some(TokenKind::Proba) => StmtKind::Proba(self.parse_proba_case()?),
+                Some(TokenKind::Proba) => StmtKind::Test(self.parse_proba_case()?),
                 Some(TokenKind::Probandum) => self.parse_probandum_decl()?,
                 Some(TokenKind::Custodi) => self.parse_custodi_stmt()?,
                 Some(TokenKind::Itera) => self.parse_itera_stmt()?,
@@ -930,7 +930,7 @@ impl Parser {
         self.advance();
         let future = Box::new(self.parse_expression()?);
         let span = start.merge(self.previous_span());
-        Ok(StmtKind::Tacebit(TacebitStmt { future, span }))
+        Ok(StmtKind::AwaitDiscard(AwaitDiscardStmt { future, span }))
     }
 
     /// Parse the size-binding tail after the immutable/writable declaration word.
@@ -1218,7 +1218,7 @@ impl Parser {
             } else {
                 None
             };
-            fields.push(ExField { name, alias });
+            fields.push(ExtractField { name, alias });
 
             if !self.consume_item_separator(&TokenKind::RBrace, "object_binding_pattern")? {
                 break;
@@ -1634,17 +1634,17 @@ impl Parser {
         loop {
             if self.eat_keyword_ident(TokenKind::Argumenta) {
                 let name = self.parse_ident()?;
-                modifiers.push(FuncModifier::Argumenta(name));
+                modifiers.push(FuncModifier::Arguments(name));
             } else if self.at_retired_curata_modifier() {
                 return Err(self.allocator_surface_removed_error(super::stmt::RETIRED_CURATA));
             } else if self.eat_keyword_ident(TokenKind::Errata) {
                 let name = self.parse_ident()?;
-                modifiers.push(FuncModifier::Errata(name));
+                modifiers.push(FuncModifier::Errors(name));
             } else if self.eat_keyword_ident(TokenKind::Exitus) {
                 let value = if let TokenKind::Integer(n) = self.peek().kind {
                     self.advance();
                     match i64::try_from(n) {
-                        Ok(n) => ExitusValue::Number(n),
+                        Ok(n) => ExitValue::Number(n),
                         Err(_) => {
                             return Err(ParseError::structured(
                                 ParseErrorKind::Unexpected,
@@ -1654,20 +1654,20 @@ impl Parser {
                         }
                     }
                 } else {
-                    ExitusValue::Name(self.parse_ident()?)
+                    ExitValue::Name(self.parse_ident()?)
                 };
-                modifiers.push(FuncModifier::Exitus(value));
+                modifiers.push(FuncModifier::Exit(value));
             } else if self.eat_keyword_ident(TokenKind::Immutata) {
-                modifiers.push(FuncModifier::Immutata);
+                modifiers.push(FuncModifier::Unchanged);
             } else if self.eat_keyword_ident(TokenKind::Iacit) {
-                modifiers.push(FuncModifier::Iacit);
+                modifiers.push(FuncModifier::Throws);
             } else if self.eat_keyword_ident(TokenKind::Liber) {
-                modifiers.push(FuncModifier::Liber);
+                modifiers.push(FuncModifier::Free);
             } else if self.eat_keyword_ident(TokenKind::Optiones) {
                 let name = self.parse_ident()?;
-                modifiers.push(FuncModifier::Optiones(name));
+                modifiers.push(FuncModifier::Options(name));
             } else if self.eat_keyword_ident(TokenKind::Purus) {
-                modifiers.push(FuncModifier::Purus);
+                modifiers.push(FuncModifier::Pure);
             } else {
                 break;
             }
@@ -1868,8 +1868,8 @@ impl Parser {
     /// `retired_field_modifier_issue` so the parser can name them.
     fn current_field_modifier(&self) -> Option<FieldModifier> {
         match self.current_keyword_ident()? {
-            TokenKind::Sit => Some(FieldModifier::Fixum),
-            TokenKind::Varia => Some(FieldModifier::Varia),
+            TokenKind::Sit => Some(FieldModifier::Let),
+            TokenKind::Varia => Some(FieldModifier::Mut),
             TokenKind::Fixum => Some(FieldModifier::Const),
             _ => None,
         }
@@ -1885,7 +1885,7 @@ impl Parser {
     ) -> Option<(&'static str, FieldModifier)> {
         match self.current_keyword_ident()? {
             TokenKind::Generis => Some(("static_member_retired", FieldModifier::Const)),
-            TokenKind::De if genus_member => Some(("ref_field_refused", FieldModifier::Fixum)),
+            TokenKind::De if genus_member => Some(("ref_field_refused", FieldModifier::Let)),
             _ => None,
         }
     }
@@ -2670,9 +2670,9 @@ impl Parser {
         }
         let explicit_visibility = self.check_keyword_ident(TokenKind::Publica);
         let visibility = if self.eat_keyword_ident(TokenKind::Publica) {
-            Visibility::Publica
+            Visibility::Public
         } else {
-            Visibility::Privata
+            Visibility::Private
         };
 
         let (kind, clause) =
@@ -2683,7 +2683,7 @@ impl Parser {
                         ImportKind::Selective {
                             members: self.parse_braced_selective_import_members()?,
                         },
-                        ImportClause::Sit,
+                        ImportClause::Bind,
                     )
                 } else {
                     let name = self.parse_decl_name()?;
@@ -2693,7 +2693,7 @@ impl Parser {
                             alias: None,
                             inferred: false,
                         },
-                        ImportClause::Sit,
+                        ImportClause::Bind,
                     )
                 }
             } else if self.eat(&TokenKind::Star) {
@@ -2708,7 +2708,7 @@ impl Parser {
                     ImportKind::Selective {
                         members: self.parse_selective_import_members()?,
                     },
-                    ImportClause::Fixum,
+                    ImportClause::Const,
                 )
             } else if Self::is_import_binding_name(&self.peek().kind)
                 && !self.at_following_import_decl()
@@ -2768,7 +2768,7 @@ impl Parser {
 
         let mut path = None;
         let mut path_span = None;
-        let mut visibility = Visibility::Privata;
+        let mut visibility = Visibility::Private;
         let mut name = None;
         let mut alias = None;
         let mut wildcard_alias = None;
@@ -2901,7 +2901,7 @@ impl Parser {
     /// Read the sole explicit visibility value, `publica`; omission elsewhere means private.
     fn parse_import_visibility_value(&mut self) -> Result<Visibility, ParseError> {
         if self.eat_keyword_ident(TokenKind::Publica) {
-            Ok(Visibility::Publica)
+            Ok(Visibility::Public)
         } else {
             Err(self.invalid_import_error("invalid_import_visibility"))
         }
@@ -3226,7 +3226,7 @@ impl Parser {
         self.expect_issue(&TokenKind::RBrace, "probandum_body_end")?;
 
         let span = start.merge(self.previous_span());
-        Ok(StmtKind::Probandum(ProbandumDecl {
+        Ok(StmtKind::Describe(DescribeDecl {
             name,
             modifiers,
             body,
@@ -3240,7 +3240,7 @@ impl Parser {
     /// executing hooks and interpreting async hook kinds belong to test consumers, not parsing.
     /// Any other member start returns `test_case_or_setup` without local synchronization. Nested
     /// suites recurse through this path rather than the ordinary block entry's depth guard.
-    fn parse_probandum_body(&mut self) -> Result<ProbandumBody, ParseError> {
+    fn parse_probandum_body(&mut self) -> Result<DescribeBody, ParseError> {
         let mut setup = Vec::new();
         let mut tests = Vec::new();
         let mut nested = Vec::new();
@@ -3253,13 +3253,13 @@ impl Parser {
             {
                 let start = self.current_span();
                 let mut kind = if self.eat_keyword_ident(TokenKind::Praepara) {
-                    PraeparaKind::Praepara
+                    TestHookKind::Setup
                 } else if self.eat_keyword_ident(TokenKind::Praeparabit) {
-                    PraeparaKind::Praeparabit
+                    TestHookKind::SetupAsync
                 } else if self.eat_keyword_ident(TokenKind::Postpara) {
-                    PraeparaKind::Postpara
+                    TestHookKind::Teardown
                 } else if self.eat_keyword_ident(TokenKind::Postparabit) {
-                    PraeparaKind::Postparabit
+                    TestHookKind::TeardownAsync
                 } else {
                     return Err(self.expected_issue_with_keywords(
                         "expected_praepara_hook",
@@ -3293,21 +3293,21 @@ impl Parser {
                 };
                 if posture_async {
                     kind = match kind {
-                        PraeparaKind::Praepara => PraeparaKind::Praeparabit,
-                        PraeparaKind::Postpara => PraeparaKind::Postparabit,
+                        TestHookKind::Setup => TestHookKind::SetupAsync,
+                        TestHookKind::Teardown => TestHookKind::TeardownAsync,
                         other => other,
                     };
                 }
                 let body = self.parse_block()?;
                 let span = start.merge(self.previous_span());
-                setup.push(PraeparaBlock {
+                setup.push(TestHookBlock {
                     kind,
                     all,
                     body,
                     span,
                 });
             } else if self.check_keyword_ident(TokenKind::Probandum) {
-                if let StmtKind::Probandum(test) = self.parse_probandum_decl()? {
+                if let StmtKind::Describe(test) = self.parse_probandum_decl()? {
                     nested.push(test);
                 }
             } else if self.check_keyword_ident(TokenKind::Proba) {
@@ -3324,7 +3324,7 @@ impl Parser {
             }
         }
 
-        Ok(ProbandumBody {
+        Ok(DescribeBody {
             setup,
             tests,
             nested,
@@ -3335,7 +3335,7 @@ impl Parser {
     ///
     /// Used by both statement dispatch and suite bodies; neither path executes the case. The case
     /// span includes its introducer, modifiers, and block, which may carry recovered diagnostics.
-    fn parse_proba_case(&mut self) -> Result<ProbaCase, ParseError> {
+    fn parse_proba_case(&mut self) -> Result<TestCase, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Proba)?;
 
@@ -3346,7 +3346,7 @@ impl Parser {
         let body = self.parse_block()?;
 
         let span = start.merge(self.previous_span());
-        Ok(ProbaCase {
+        Ok(TestCase {
             modifiers,
             name,
             body,
@@ -3359,36 +3359,36 @@ impl Parser {
     /// Stops before the first unrecognized word without consuming it; an empty vector means no
     /// modifiers. Payload syntax is checked here, but runner policy and modifier compatibility
     /// are not. String payloads stay interned and integer payloads must fit `i64`.
-    fn parse_test_modifiers(&mut self) -> Result<Vec<ProbaModifier>, ParseError> {
+    fn parse_test_modifiers(&mut self) -> Result<Vec<TestModifier>, ParseError> {
         let mut modifiers = Vec::new();
         loop {
             if self.eat_keyword_ident(TokenKind::Erratur) {
-                modifiers.push(ProbaModifier::Erratur);
+                modifiers.push(TestModifier::ExpectedFailure);
             } else if self.eat_keyword_ident(TokenKind::Omitte) {
                 let reason = self.parse_string()?;
-                modifiers.push(ProbaModifier::Omitte(reason));
+                modifiers.push(TestModifier::Skip(reason));
             } else if self.eat_keyword_ident(TokenKind::Futurum) {
                 let reason = self.parse_string()?;
-                modifiers.push(ProbaModifier::Futurum(reason));
+                modifiers.push(TestModifier::Future(reason));
             } else if self.eat_keyword_ident(TokenKind::Solum) {
-                modifiers.push(ProbaModifier::Solum);
+                modifiers.push(TestModifier::Only);
             } else if self.eat_keyword_ident(TokenKind::Tag) {
                 let tag = self.parse_string()?;
-                modifiers.push(ProbaModifier::Tag(tag));
+                modifiers.push(TestModifier::Tag(tag));
             } else if self.eat_keyword_ident(TokenKind::Temporis) {
                 let n = self.parse_test_modifier_integer("temporis")?;
-                modifiers.push(ProbaModifier::Temporis(n));
+                modifiers.push(TestModifier::Timeout(n));
             } else if self.eat_keyword_ident(TokenKind::Metior) {
-                modifiers.push(ProbaModifier::Metior);
+                modifiers.push(TestModifier::Measure);
             } else if self.eat_keyword_ident(TokenKind::Repete) {
                 let n = self.parse_test_modifier_integer("repete")?;
-                modifiers.push(ProbaModifier::Repete(n));
+                modifiers.push(TestModifier::Repeat(n));
             } else if self.eat_keyword_ident(TokenKind::Fragilis) {
                 let n = self.parse_test_modifier_integer("fragilis")?;
-                modifiers.push(ProbaModifier::Fragilis(n));
+                modifiers.push(TestModifier::Flaky(n));
             } else if self.eat_keyword_ident(TokenKind::SolumIn) {
                 let env = self.parse_string()?;
-                modifiers.push(ProbaModifier::SolumIn(env));
+                modifiers.push(TestModifier::OnlyIn(env));
             } else {
                 break;
             }
@@ -4604,13 +4604,13 @@ impl Parser {
             let (kind, name, numeric_marker) = if self.starts_via_generic_param() {
                 self.advance();
                 seen_via = true;
-                (GenericParamKind::Via, self.parse_ident()?, None)
+                (GenericParamKind::Policy, self.parse_ident()?, None)
             } else if self.eat_keyword_ident(TokenKind::Magnitudo) {
                 if seen_via {
                     return Err(self.generic_param_after_via_error());
                 }
                 seen_magnitudo = true;
-                (GenericParamKind::Magnitudo, self.parse_ident()?, None)
+                (GenericParamKind::Size, self.parse_ident()?, None)
             } else if let Some(marker_kind) = self.starts_numeric_type_param() {
                 if seen_via {
                     return Err(self.generic_param_after_via_error());
@@ -4623,7 +4623,7 @@ impl Parser {
                     span: self.current_span(),
                 };
                 self.advance();
-                (GenericParamKind::Typus, self.parse_ident()?, Some(marker))
+                (GenericParamKind::Type, self.parse_ident()?, Some(marker))
             } else {
                 if seen_via {
                     return Err(self.generic_param_after_via_error());
@@ -4631,7 +4631,7 @@ impl Parser {
                 if seen_magnitudo {
                     return Err(self.type_param_after_magnitudo_error());
                 }
-                (GenericParamKind::Typus, self.parse_ident()?, None)
+                (GenericParamKind::Type, self.parse_ident()?, None)
             };
 
             // A type parameter may name contracts its witnesses must
@@ -4639,7 +4639,7 @@ impl Parser {
             // several bounds join with `∩` only. Size parameters take no
             // bound; `implet` after one fails at the separator below.
             let mut bounds = Vec::new();
-            if kind == GenericParamKind::Typus
+            if kind == GenericParamKind::Type
                 && numeric_marker.is_none()
                 && self.eat_keyword_ident(TokenKind::Implet)
             {
@@ -4657,7 +4657,7 @@ impl Parser {
             // bare-member default, so `via P ∈ MyEnum = a` reads `<domain> = <default>`.
             let mut domain = None;
             let mut domain_end = name.span;
-            if kind == GenericParamKind::Via && self.eat(&TokenKind::ElementOf) {
+            if kind == GenericParamKind::Policy && self.eat(&TokenKind::ElementOf) {
                 domain = Some(self.parse_type_param_domain()?);
                 domain_end = match domain.as_ref() {
                     Some(TypeParamDomain::Named(ident)) => ident.span,
@@ -4773,27 +4773,27 @@ impl Parser {
             return Err(self.generic_default_missing_value_error(kind, name));
         }
         match kind {
-            GenericParamKind::Typus => {
+            GenericParamKind::Type => {
                 if let TokenKind::Integer(_) = self.peek().kind {
                     return Err(self.generic_default_wrong_class_error(kind, name));
                 }
-                Ok(GenericParamDefault::Typus(Box::new(self.parse_type()?)))
+                Ok(GenericParamDefault::Type(Box::new(self.parse_type()?)))
             }
-            GenericParamKind::Magnitudo => {
+            GenericParamKind::Size => {
                 if let TokenKind::Integer(value) = self.peek().kind {
                     let span = self.current_span();
                     self.advance();
-                    return Ok(GenericParamDefault::Magnitudo { value, span });
+                    return Ok(GenericParamDefault::Size { value, span });
                 }
                 Err(self.generic_default_wrong_class_error(kind, name))
             }
-            GenericParamKind::Via => {
+            GenericParamKind::Policy => {
                 if !matches!(self.peek().kind, TokenKind::Ident(_)) {
                     return Err(self.generic_default_wrong_class_error(kind, name));
                 }
                 let member = self.parse_ident()?;
                 let span = member.span;
-                Ok(GenericParamDefault::Via(member, span))
+                Ok(GenericParamDefault::Policy(member, span))
             }
         }
     }
@@ -4801,18 +4801,18 @@ impl Parser {
     /// Canonical sort key carried in wrong-class diagnostics, independent of reader locale.
     fn generic_default_sort(kind: GenericParamKind) -> &'static str {
         match kind {
-            GenericParamKind::Typus => radix_lexer::KeywordId::Typus.canonical_key(),
-            GenericParamKind::Magnitudo => radix_lexer::KeywordId::Magnitudo.canonical_key(),
-            GenericParamKind::Via => radix_lexer::KeywordId::Via.canonical_key(),
+            GenericParamKind::Type => radix_lexer::KeywordId::Typus.canonical_key(),
+            GenericParamKind::Size => radix_lexer::KeywordId::Magnitudo.canonical_key(),
+            GenericParamKind::Policy => radix_lexer::KeywordId::Via.canonical_key(),
         }
     }
 
     /// Diagnostic payload-class key for a missing type or natural-literal default.
     fn generic_default_expectation(kind: GenericParamKind) -> &'static str {
         match kind {
-            GenericParamKind::Typus => "type_annotation",
-            GenericParamKind::Magnitudo => "natural_literal",
-            GenericParamKind::Via => "policy_member",
+            GenericParamKind::Type => "type_annotation",
+            GenericParamKind::Size => "natural_literal",
+            GenericParamKind::Policy => "policy_member",
         }
     }
 

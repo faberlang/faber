@@ -749,7 +749,7 @@ fn inject_scrinium(
             type_params: vec![radix_hir::HirTypeParam {
                 domain: None,
                 def_id: resolver.fresh_def_id(),
-                kind: radix_syntax::GenericParamKind::Typus,
+                kind: radix_syntax::GenericParamKind::Type,
                 name: payload_param,
                 span: Span::default(),
                 constraint: radix_hir::HirTypeParamConstraint::Any,
@@ -829,7 +829,7 @@ fn inject_directional_view(
             type_params: vec![radix_hir::HirTypeParam {
                 domain: None,
                 def_id: resolver.fresh_def_id(),
-                kind: radix_syntax::GenericParamKind::Typus,
+                kind: radix_syntax::GenericParamKind::Type,
                 name: payload_param,
                 span: Span::default(),
                 constraint: radix_hir::HirTypeParamConstraint::Any,

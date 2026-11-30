@@ -39,8 +39,8 @@ fn field_records_each_modifier() {
     assert_eq!(
         modifiers,
         vec![
-            Some(FieldModifier::Fixum),
-            Some(FieldModifier::Varia),
+            Some(FieldModifier::Let),
+            Some(FieldModifier::Mut),
             Some(FieldModifier::Const),
         ]
     );
@@ -53,7 +53,7 @@ fn modifier_keeps_sponte_and_default() {
     );
     assert_eq!(
         modifiers,
-        vec![Some(FieldModifier::Varia), Some(FieldModifier::Fixum)]
+        vec![Some(FieldModifier::Mut), Some(FieldModifier::Let)]
     );
 }
 

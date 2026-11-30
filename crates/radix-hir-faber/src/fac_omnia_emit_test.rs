@@ -163,7 +163,7 @@ fn assert_fac_modifier(
     code: &str,
     english: bool,
     expect_catch: bool,
-    modifier: radix_syntax::FacModifier,
+    modifier: radix_syntax::DoModifier,
 ) {
     let lexed = if english {
         radix_lexer::lex_with_locale_pack(code, &EnPack)
@@ -182,7 +182,7 @@ fn assert_fac_modifier(
         1,
         "emitted fac omnia form must re-parse as one statement, got:\n{code}"
     );
-    let StmtKind::Fac(fac) = &program.statements[0].kind else {
+    let StmtKind::Do(fac) = &program.statements[0].kind else {
         panic!("expected a fac statement, got:\n{code}");
     };
     assert_eq!(
@@ -207,7 +207,7 @@ fn batch_marker_round_trips_and_defers_faults_without_becoming_a_device_region()
         &LatinSurface,
     );
     assert!(latin.starts_with("fac gregatim {"), "{latin}");
-    assert_fac_modifier(&latin, false, false, radix_syntax::FacModifier::Batch);
+    assert_fac_modifier(&latin, false, false, radix_syntax::DoModifier::Batch);
 
     let english = ctx.render(
         &expr(HirExpressionKind::Block(fac_block(
@@ -217,7 +217,7 @@ fn batch_marker_round_trips_and_defers_faults_without_becoming_a_device_region()
         &EnSurface,
     );
     assert!(english.starts_with("do batch {"), "{english}");
-    assert_fac_modifier(&english, true, false, radix_syntax::FacModifier::Batch);
+    assert_fac_modifier(&english, true, false, radix_syntax::DoModifier::Batch);
 
     assert!(HirBreakableKind::FacBatch.defers_faults());
     assert!(HirBreakableKind::FacBatchLoop.defers_faults());

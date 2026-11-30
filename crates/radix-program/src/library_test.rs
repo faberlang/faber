@@ -325,7 +325,7 @@ fn norma_http_generates_ordinary_rust_module() {
     let import = crate::LibraryImportBinding {
         binding: "http".to_owned(),
         selective: false,
-        visibility: radix_module::syntax::Visibility::Publica,
+        visibility: radix_module::syntax::Visibility::Public,
         import_span: radix_module::lexer::Span::new(0, 0),
         module,
     };
@@ -358,7 +358,7 @@ fn library_surfaces_for(
     let import = crate::LibraryImportBinding {
         binding: "visibilis".to_owned(),
         selective: false,
-        visibility: radix_module::syntax::Visibility::Publica,
+        visibility: radix_module::syntax::Visibility::Public,
         import_span: radix_module::lexer::Span::new(0, 0),
         module,
     };
@@ -479,7 +479,7 @@ fn undeclared_reader_import(label: &str) -> (PathBuf, crate::LibraryImportBindin
     let import = crate::LibraryImportBinding {
         binding: "nuda".to_owned(),
         selective: false,
-        visibility: radix_module::syntax::Visibility::Publica,
+        visibility: radix_module::syntax::Visibility::Public,
         import_span: radix_module::lexer::Span::new(0, 0),
         module,
     };
@@ -561,7 +561,7 @@ fn transitive_mixed_import_bindings_and_namespace_conflicts() {
     let make = |name: &str, binding: &str, selective: bool| crate::LibraryImportBinding {
         binding: binding.to_owned(),
         selective,
-        visibility: radix_module::syntax::Visibility::Privata,
+        visibility: radix_module::syntax::Visibility::Private,
         import_span: radix_module::lexer::Span::default(),
         module: resolver.resolve(&format!("probe:{name}")).unwrap().unwrap(),
     };

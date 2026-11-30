@@ -667,7 +667,7 @@ impl<'a> LoweringContextCollector<'a> {
                 if field.sponte {
                     nullable_fields.insert(field.name);
                 }
-                if field.modifier == Some(radix_syntax::FieldModifier::Varia) {
+                if field.modifier == Some(radix_syntax::FieldModifier::Mut) {
                     mutable_fields.insert(field.name);
                 }
             }
@@ -841,7 +841,7 @@ impl<'a> LoweringContextCollector<'a> {
                 if field.optional {
                     nullable_fields.insert(field.name);
                 }
-                if field.modifier == Some(radix_syntax::FieldModifier::Varia) {
+                if field.modifier == Some(radix_syntax::FieldModifier::Mut) {
                     mutable_fields.insert(field.name);
                 }
             }

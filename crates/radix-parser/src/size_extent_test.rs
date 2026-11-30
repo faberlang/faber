@@ -2,7 +2,7 @@
 
 use super::{ParseResult, parse};
 use radix_lexer::{KeywordPack, lex_with_locale_pack};
-use radix_syntax::{FiguraExpr, LiftExtent, StmtKind, TypeExprKind};
+use radix_syntax::{LiftExtent, ShapeExpr, StmtKind, TypeExprKind};
 
 struct EnSizePack;
 
@@ -48,11 +48,11 @@ fn spelled_lift_extent_parses_as_lift_shape() {
     let TypeExprKind::Tensor(_, figura) = &ty.kind else {
         panic!("expected tensor type with extents");
     };
-    let FiguraExpr::Tuple(dims) = figura else {
+    let ShapeExpr::Tuple(dims) = figura else {
         panic!("expected tuple shape");
     };
-    assert!(matches!(dims[0], FiguraExpr::Literal(2)));
-    let FiguraExpr::Lift(extent) = &dims[1] else {
+    assert!(matches!(dims[0], ShapeExpr::Literal(2)));
+    let ShapeExpr::Lift(extent) = &dims[1] else {
         panic!("expected spelled lift in second extent");
     };
     assert!(matches!(&**extent, LiftExtent::Name(_)));
@@ -70,7 +70,7 @@ fn spelled_lift_inference_hole_parses_distinctly() {
     let TypeExprKind::Named(_, args) = &ty.kind else {
         panic!("expected named list type");
     };
-    let radix_syntax::GenericArgExpr::Size(FiguraExpr::Lift(extent)) = &args[1] else {
+    let radix_syntax::GenericArgExpr::Size(ShapeExpr::Lift(extent)) = &args[1] else {
         panic!("expected a spelled size-hole argument");
     };
     assert!(matches!(&**extent, LiftExtent::Infer));
@@ -90,10 +90,10 @@ fn static_spelled_lift_literal_parses() {
     let TypeExprKind::Tensor(_, figura) = &ty.kind else {
         panic!("expected tensor type with extents");
     };
-    let FiguraExpr::Tuple(dims) = figura else {
+    let ShapeExpr::Tuple(dims) = figura else {
         panic!("expected tuple shape");
     };
-    let FiguraExpr::Lift(extent) = &dims[1] else {
+    let ShapeExpr::Lift(extent) = &dims[1] else {
         panic!("expected spelled lift in second extent");
     };
     assert!(matches!(&**extent, LiftExtent::Literal(3)));
@@ -113,19 +113,19 @@ fn parenthesized_spelled_lift_term_parses() {
     let TypeExprKind::Tensor(_, figura) = &ty.kind else {
         panic!("expected tensor type with extents");
     };
-    let FiguraExpr::Tuple(dims) = figura else {
+    let ShapeExpr::Tuple(dims) = figura else {
         panic!("expected tuple shape");
     };
-    let FiguraExpr::Lift(extent) = &dims[1] else {
+    let ShapeExpr::Lift(extent) = &dims[1] else {
         panic!("expected spelled lift in second extent");
     };
     let LiftExtent::Paren(term) = &**extent else {
         panic!("expected parenthesized lift term, got {extent:?}");
     };
-    let FiguraExpr::Subtract(base, amount) = &**term else {
+    let ShapeExpr::Subtract(base, amount) = &**term else {
         panic!("expected subtraction term, got {term:?}");
     };
-    assert!(matches!(&**base, FiguraExpr::Var(_)));
+    assert!(matches!(&**base, ShapeExpr::Var(_)));
     assert_eq!(*amount, 1);
 }
 

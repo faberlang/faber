@@ -752,7 +752,7 @@ impl TypeChecker<'_> {
                     _ => continue,
                 };
                 let Some(ordinal) = type_params.iter().position(|param| {
-                    param.name == symbol && param.kind == radix_syntax::GenericParamKind::Magnitudo
+                    param.name == symbol && param.kind == radix_syntax::GenericParamKind::Size
                 }) else {
                     continue;
                 };

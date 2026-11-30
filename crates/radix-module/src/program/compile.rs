@@ -52,8 +52,8 @@ use crate::semantic::numeric_width::BitsWidth;
 use crate::semantic::passes::visibility_annotation::{VisibilityTier, member_visibility};
 use crate::semantic::{ContractFieldType, InstansPrecision, NumericWidth, Primitive, SemanticParamMode, Type};
 use crate::syntax::{
-    Annotation, AnnotationFieldValue, AnnotationKind, AstParamMode, ClassDecl, ClassMemberKind, ExprKind, FiguraExpr,
-    Literal, Program, Stmt, StmtKind, TypeExpr, TypeExprKind,
+    Annotation, AnnotationFieldValue, AnnotationKind, AstParamMode, ClassDecl, ClassMemberKind, ExprKind, Literal,
+    Program, ShapeExpr, Stmt, StmtKind, TypeExpr, TypeExprKind,
 };
 use handroll::FxHashMap;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1450,7 +1450,7 @@ fn apply_tensor_edge_policy_requirements(interface: &mut FileInterface, provider
                 if !callable
                     .type_params
                     .iter()
-                    .any(|param| param.kind == crate::syntax::GenericParamKind::Typus && param.name == policy_param)
+                    .any(|param| param.kind == crate::syntax::GenericParamKind::Type && param.name == policy_param)
                 {
                     return None;
                 }
@@ -2865,11 +2865,11 @@ fn func_export_from_stmt(
             is_free: decl
                 .modifiers
                 .iter()
-                .any(|m| matches!(m, crate::syntax::FuncModifier::Liber)),
+                .any(|m| matches!(m, crate::syntax::FuncModifier::Free)),
             is_pure: decl
                 .modifiers
                 .iter()
-                .any(|m| matches!(m, crate::syntax::FuncModifier::Purus)),
+                .any(|m| matches!(m, crate::syntax::FuncModifier::Pure)),
         }),
     })
 }
@@ -2975,14 +2975,14 @@ fn class_export_from_stmt(
                     is_free: method
                         .modifiers
                         .iter()
-                        .any(|m| matches!(m, crate::syntax::FuncModifier::Liber)),
+                        .any(|m| matches!(m, crate::syntax::FuncModifier::Free)),
                     is_pure: method
                         .modifiers
                         .iter()
-                        .any(|m| matches!(m, crate::syntax::FuncModifier::Purus)),
+                        .any(|m| matches!(m, crate::syntax::FuncModifier::Pure)),
                 },
                 visibility: match member_visibility(&member.annotations, interner) {
-                    crate::syntax::MemberVisibility::Publica => member_visibility(&method.annotations, interner),
+                    crate::syntax::MemberVisibility::Public => member_visibility(&method.annotations, interner),
                     visibility => visibility,
                 },
                 unavailable: unavailable_gates_from_annotations(&member.annotations, interner),
@@ -3125,7 +3125,7 @@ fn union_export_from_stmt(
                             required: true,
                             default: None,
                             modifier: None,
-                            visibility: crate::syntax::MemberVisibility::Publica,
+                            visibility: crate::syntax::MemberVisibility::Public,
                         })
                     })
                     .collect::<Vec<_>>();
@@ -3149,7 +3149,7 @@ fn union_export_from_stmt(
                     required: true,
                     default: None,
                     modifier: None,
-                    visibility: crate::syntax::MemberVisibility::Publica,
+                    visibility: crate::syntax::MemberVisibility::Public,
                 })
             })
             .collect::<Vec<_>>();
@@ -3272,9 +3272,9 @@ fn var_export_from_stmt(
 fn semantic_param_mode(mode: AstParamMode) -> SemanticParamMode {
     match mode {
         AstParamMode::Owned | AstParamMode::Axis => SemanticParamMode::Owned,
-        AstParamMode::De => SemanticParamMode::Ref,
-        AstParamMode::In => SemanticParamMode::MutRef,
-        AstParamMode::Ex => SemanticParamMode::Move,
+        AstParamMode::Ref => SemanticParamMode::Ref,
+        AstParamMode::Mut => SemanticParamMode::MutRef,
+        AstParamMode::From => SemanticParamMode::Move,
     }
 }
 
@@ -3325,7 +3325,7 @@ fn interface_callable_params(
                 kind: param.kind,
                 constraint: InterfaceTypeParamConstraint::Any,
                 default: match &param.default {
-                    Some(crate::syntax::GenericParamDefault::Typus(expr)) => {
+                    Some(crate::syntax::GenericParamDefault::Type(expr)) => {
                         Some(InterfaceGenericParamDefault::Typus(Box::new(interface_type_from_type_expr(
                             expr,
                             interner,
@@ -3334,10 +3334,10 @@ fn interface_callable_params(
                             ctx,
                         )?)))
                     }
-                    Some(crate::syntax::GenericParamDefault::Magnitudo { value, .. }) => {
+                    Some(crate::syntax::GenericParamDefault::Size { value, .. }) => {
                         Some(InterfaceGenericParamDefault::Magnitudo(*value))
                     }
-                    Some(crate::syntax::GenericParamDefault::Via(member, _)) => {
+                    Some(crate::syntax::GenericParamDefault::Policy(member, _)) => {
                         Some(InterfaceGenericParamDefault::Via(interner.resolve(member.name).to_owned()))
                     }
                     None => None,
@@ -3684,11 +3684,11 @@ fn interface_type_from_type_expr(
 /// arithmetic is folded only after natural-range and exactness checks. `None` rejects inference
 /// holes, negative/whole-shape lifts, zero or inexact literal division, and arithmetic overflow;
 /// symbolic division remains structured for later semantic handling.
-fn interface_index_snapshot(figura: &FiguraExpr, interner: &crate::lexer::Interner) -> Option<InterfaceIndexSnapshot> {
+fn interface_index_snapshot(figura: &ShapeExpr, interner: &crate::lexer::Interner) -> Option<InterfaceIndexSnapshot> {
     match figura {
-        FiguraExpr::Literal(value) => Some(InterfaceIndexSnapshot::Literal(*value)),
-        FiguraExpr::Var(ident) => Some(InterfaceIndexSnapshot::Param(interner.resolve(ident.name).to_owned())),
-        FiguraExpr::Add(_, _) | FiguraExpr::Subtract(_, _) => {
+        ShapeExpr::Literal(value) => Some(InterfaceIndexSnapshot::Literal(*value)),
+        ShapeExpr::Var(ident) => Some(InterfaceIndexSnapshot::Param(interner.resolve(ident.name).to_owned())),
+        ShapeExpr::Add(_, _) | ShapeExpr::Subtract(_, _) => {
             let mut offset = 0i128;
             let base = interface_figura_affine_base(figura, &mut offset)?;
             let base = interface_index_snapshot(base, interner)?;
@@ -3701,7 +3701,7 @@ fn interface_index_snapshot(figura: &FiguraExpr, interner: &crate::lexer::Intern
                 base => Some(InterfaceIndexSnapshot::Affine { base: Box::new(base), offset }),
             }
         }
-        FiguraExpr::Divide(value, divisor) => {
+        ShapeExpr::Divide(value, divisor) => {
             if *divisor == 0 {
                 return None;
             }
@@ -3714,12 +3714,12 @@ fn interface_index_snapshot(figura: &FiguraExpr, interner: &crate::lexer::Intern
                 numerator => Some(InterfaceIndexSnapshot::Divide { numerator: Box::new(numerator), divisor: *divisor }),
             }
         }
-        FiguraExpr::Tuple(dims) => dims
+        ShapeExpr::Tuple(dims) => dims
             .iter()
             .map(|dim| interface_index_snapshot(dim, interner))
             .collect::<Option<Vec<_>>>()
             .map(InterfaceIndexSnapshot::Tuple),
-        FiguraExpr::Lift(lift) => match &**lift {
+        ShapeExpr::Lift(lift) => match &**lift {
             // A spelled size lift snapshots like its payload: a literal
             // folds and a name stays symbolic (same as `Var`).
             radix_syntax::LiftExtent::Literal(value) => Some(InterfaceIndexSnapshot::Literal(*value)),
@@ -3732,7 +3732,7 @@ fn interface_index_snapshot(figura: &FiguraExpr, interner: &crate::lexer::Intern
             radix_syntax::LiftExtent::Negative { .. } | radix_syntax::LiftExtent::Shape(_) => None,
             radix_syntax::LiftExtent::Paren(inner) => interface_index_snapshot(inner, interner),
         },
-        FiguraExpr::Range(range) => {
+        ShapeExpr::Range(range) => {
             let to_end = |bound: &crate::syntax::RangeBoundExpr| match bound {
                 crate::syntax::RangeBoundExpr::Literal { value, .. } => Some(radix_types::RangeEnd::Value(*value)),
                 crate::syntax::RangeBoundExpr::Unbounded { negative: true, .. } => Some(radix_types::RangeEnd::NegInf),
@@ -3747,20 +3747,20 @@ fn interface_index_snapshot(figura: &FiguraExpr, interner: &crate::lexer::Intern
             let (min, max) = radix_types::resolve_ranged_list(low, high, inclusive).ok()?;
             Some(InterfaceIndexSnapshot::LengthRange { min, max, inclusive })
         }
-        FiguraExpr::Infer => None,
+        ShapeExpr::Infer => None,
     }
 }
 
 /// Peel nested additions/subtractions into a checked signed offset and return the residual base.
 /// Mutates the caller's accumulator; overflow returns `None`, so callers must discard that partial
 /// offset on failure. Natural-range validation happens after combining it with any literal base.
-fn interface_figura_affine_base<'a>(figura: &'a FiguraExpr, offset: &mut i128) -> Option<&'a FiguraExpr> {
+fn interface_figura_affine_base<'a>(figura: &'a ShapeExpr, offset: &mut i128) -> Option<&'a ShapeExpr> {
     match figura {
-        FiguraExpr::Add(value, amount) => {
+        ShapeExpr::Add(value, amount) => {
             *offset = offset.checked_add(i128::from(*amount))?;
             interface_figura_affine_base(value, offset)
         }
-        FiguraExpr::Subtract(value, amount) => {
+        ShapeExpr::Subtract(value, amount) => {
             *offset = offset.checked_sub(i128::from(*amount))?;
             interface_figura_affine_base(value, offset)
         }
@@ -3963,13 +3963,13 @@ fn interface_method_from_ast(
             is_free: method
                 .modifiers
                 .iter()
-                .any(|m| matches!(m, crate::syntax::FuncModifier::Liber)),
+                .any(|m| matches!(m, crate::syntax::FuncModifier::Free)),
             is_pure: method
                 .modifiers
                 .iter()
-                .any(|m| matches!(m, crate::syntax::FuncModifier::Purus)),
+                .any(|m| matches!(m, crate::syntax::FuncModifier::Pure)),
         },
-        visibility: crate::syntax::MemberVisibility::Publica,
+        visibility: crate::syntax::MemberVisibility::Public,
         unavailable: Vec::new(),
     })
 }

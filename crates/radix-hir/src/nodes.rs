@@ -722,7 +722,7 @@ impl HirTypeParam {
     /// Whether this parameter lowers to a backend type parameter.
     #[must_use]
     pub fn is_typus(&self) -> bool {
-        self.kind == GenericParamKind::Typus
+        self.kind == GenericParamKind::Type
     }
 
     /// Type parameters only — size/index parameters are compile-time facts for a later phase.
@@ -736,9 +736,9 @@ impl HirTypeParam {
         GenericParamDescriptor {
             name: self.name,
             sort: match self.kind {
-                GenericParamKind::Typus => GenericParamSort::Typus,
-                GenericParamKind::Magnitudo => GenericParamSort::Magnitudo,
-                GenericParamKind::Via => GenericParamSort::Via,
+                GenericParamKind::Type => GenericParamSort::Typus,
+                GenericParamKind::Size => GenericParamSort::Magnitudo,
+                GenericParamKind::Policy => GenericParamSort::Via,
             },
             constraint: match &self.constraint {
                 HirTypeParamConstraint::Any => TypeParamConstraint::Any,
@@ -878,8 +878,8 @@ pub struct HirField {
     /// Authored leading modifier: `sit` (read-only per instance, assigned only
     /// during construction), `varia` (reassignable), or `fixum` (a type-level
     /// compile-time constant, not per instance). `None` is an unmarked field.
-    /// The `FieldModifier` variant names are historical: source `sit` maps to
-    /// `FieldModifier::Fixum` and source `fixum` to `FieldModifier::Const`.
+    /// Source `sit` maps to `FieldModifier::Let` and source `fixum` to
+    /// `FieldModifier::Const`.
     pub modifier: Option<FieldModifier>,
 
     /// Post-name declaration marker: the field is voluntary in object literals / construction.
@@ -906,7 +906,7 @@ impl HirField {
     /// construction, never reassigned afterwards.
     #[must_use]
     pub fn is_fixum(&self) -> bool {
-        self.modifier == Some(FieldModifier::Fixum)
+        self.modifier == Some(FieldModifier::Let)
     }
 }
 

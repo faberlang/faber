@@ -560,7 +560,7 @@ fn imported_authored_type_carries_named_heads() {
                     required: true,
                     default: None,
                     modifier: None,
-                    visibility: radix_syntax::MemberVisibility::Publica,
+                    visibility: radix_syntax::MemberVisibility::Public,
                 }],
                 methods: Vec::new(),
                 annotation_contract: None,

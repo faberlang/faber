@@ -22,7 +22,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
 use std::time::{Duration, Instant};
 
-use proba::{Attempt, AttemptVerdict, CaseExecutor, ProbaCase};
+use proba::{Attempt, AttemptVerdict, CaseExecutor, TestCase};
 use radix_mir::MirFunctionId;
 
 /// Exit status a child uses to say it refused to run: its image could not be built.
@@ -44,7 +44,7 @@ pub type ChildRun<'a> = dyn Fn(MirFunctionId) -> std::convert::Infallible + 'a;
 /// Executes proba cases by forking a JIT child per attempt.
 pub struct JitCaseExecutor<'a> {
     /// Finds the merged MIR function for a case, or `None` when linking did not produce one.
-    function_for: Box<dyn Fn(&ProbaCase) -> Option<MirFunctionId> + 'a>,
+    function_for: Box<dyn Fn(&TestCase) -> Option<MirFunctionId> + 'a>,
     /// Builds and runs one case's image inside the child.
     child: Box<ChildRun<'a>>,
 }
@@ -52,7 +52,7 @@ pub struct JitCaseExecutor<'a> {
 impl<'a> JitCaseExecutor<'a> {
     /// Build an executor from a case-to-function lookup and the child's build-and-run step.
     pub fn new(
-        function_for: impl Fn(&ProbaCase) -> Option<MirFunctionId> + 'a,
+        function_for: impl Fn(&TestCase) -> Option<MirFunctionId> + 'a,
         child: impl Fn(MirFunctionId) -> std::convert::Infallible + 'a,
     ) -> Self {
         Self {
@@ -63,7 +63,7 @@ impl<'a> JitCaseExecutor<'a> {
 }
 
 impl CaseExecutor for JitCaseExecutor<'_> {
-    fn run_attempt(&mut self, case: &ProbaCase, timeout: Option<Duration>) -> Attempt {
+    fn run_attempt(&mut self, case: &TestCase, timeout: Option<Duration>) -> Attempt {
         let Some(function) = (self.function_for)(case) else {
             return Attempt::without_output(AttemptVerdict::Refused(format!(
                 "proba case {:?} has no lowered MIR function (def #{})",

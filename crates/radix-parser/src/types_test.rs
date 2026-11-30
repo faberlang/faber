@@ -5,7 +5,7 @@
 use crate::ParseErrorKind;
 use crate::test_support::args_have_no_legacy_message;
 use crate::test_support::{parse_ok_la, parse_program_la};
-use radix_syntax::{ClassMemberKind, ExprKind, FiguraExpr, GenericArgExpr, StmtKind, TypeExprKind};
+use radix_syntax::{ClassMemberKind, ExprKind, GenericArgExpr, ShapeExpr, StmtKind, TypeExprKind};
 
 fn parse_errors_include_issue(source: &str, kind: ParseErrorKind, issue: &str) {
     let result = parse_program_la(source);
@@ -196,11 +196,11 @@ fn parses_type_position_markers_on_fn_type_params() {
     };
     assert!(matches!(
         func.params[0].mode,
-        Some(radix_syntax::TypeMode::De)
+        Some(radix_syntax::TypeMode::Ref)
     ));
     assert!(matches!(
         func.params[1].mode,
-        Some(radix_syntax::TypeMode::In)
+        Some(radix_syntax::TypeMode::Mut)
     ));
     assert!(matches!(
         func.params[2].mode,
@@ -224,7 +224,7 @@ fn parses_type_position_markers_on_closure_params() {
     };
     assert!(matches!(
         clausura.params[0].ty.mode,
-        Some(radix_syntax::TypeMode::De)
+        Some(radix_syntax::TypeMode::Ref)
     ));
     assert!(matches!(
         clausura.params[1].ty.mode,
@@ -244,7 +244,7 @@ fn union_type_preserves_member_modes_when_flattening() {
         panic!("expected union type");
     };
     assert_eq!(members.len(), 2);
-    assert!(matches!(members[0].mode, Some(radix_syntax::TypeMode::De)));
+    assert!(matches!(members[0].mode, Some(radix_syntax::TypeMode::Ref)));
     assert!(members[1].mode.is_none());
 
     let TypeExprKind::Named(name, _) = &members[1].kind else {
@@ -295,11 +295,11 @@ fn parses_tensor_with_literal_and_infer_shape() {
         panic!("expected element type");
     };
     assert_eq!(result.interner.resolve(elem_name.name), "f32");
-    let FiguraExpr::Tuple(dims) = figura else {
+    let ShapeExpr::Tuple(dims) = figura else {
         panic!("expected tuple figura");
     };
-    assert!(matches!(dims[0], FiguraExpr::Literal(2)));
-    assert!(matches!(dims[1], FiguraExpr::Literal(3)));
+    assert!(matches!(dims[0], ShapeExpr::Literal(2)));
+    assert!(matches!(dims[1], ShapeExpr::Literal(3)));
 }
 
 #[test]
@@ -309,11 +309,11 @@ fn parses_bare_length_ranges_only_in_tensor_shape_slots() {
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
     };
-    let TypeExprKind::Tensor(_, FiguraExpr::Tuple(dims)) = &func.params[0].ty.kind else {
+    let TypeExprKind::Tensor(_, ShapeExpr::Tuple(dims)) = &func.params[0].ty.kind else {
         panic!("expected tensor shape tuple");
     };
-    assert!(matches!(dims[0], FiguraExpr::Var(_)));
-    let FiguraExpr::Range(range) = &dims[1] else {
+    assert!(matches!(dims[0], ShapeExpr::Var(_)));
+    let ShapeExpr::Range(range) = &dims[1] else {
         panic!("expected bare length range");
     };
     assert!(!range.sized);
@@ -338,11 +338,11 @@ fn parses_tensor_shape_length_range_through_width_sugar() {
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
     };
-    let TypeExprKind::Tensor(_, FiguraExpr::Tuple(dims)) = &func.params[0].ty.kind else {
+    let TypeExprKind::Tensor(_, ShapeExpr::Tuple(dims)) = &func.params[0].ty.kind else {
         panic!("expected tensor sugar shape");
     };
-    assert!(matches!(dims[0], FiguraExpr::Infer));
-    assert!(matches!(dims[1], FiguraExpr::Range(_)));
+    assert!(matches!(dims[0], ShapeExpr::Infer));
+    assert!(matches!(dims[1], ShapeExpr::Range(_)));
 }
 
 #[test]
@@ -352,14 +352,14 @@ fn parses_affine_tensor_dimensions_with_division_precedence() {
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
     };
-    let TypeExprKind::Tensor(_, FiguraExpr::Tuple(dims)) = &func.params[0].ty.kind else {
+    let TypeExprKind::Tensor(_, ShapeExpr::Tuple(dims)) = &func.params[0].ty.kind else {
         panic!("expected tensor shape tuple");
     };
-    assert!(matches!(&dims[0], FiguraExpr::Subtract(_, 1)));
-    let FiguraExpr::Add(divided, 3) = &dims[1] else {
+    assert!(matches!(&dims[0], ShapeExpr::Subtract(_, 1)));
+    let ShapeExpr::Add(divided, 3) = &dims[1] else {
         panic!("expected addition after division");
     };
-    assert!(matches!(divided.as_ref(), FiguraExpr::Divide(_, 2)));
+    assert!(matches!(divided.as_ref(), ShapeExpr::Divide(_, 2)));
 }
 
 #[test]
@@ -432,7 +432,7 @@ fn types_test_parses_queue_and_stack_bounded_type_forms() {
                 (GenericArgExpr::Name(name), expected) => {
                     assert_eq!(result.interner.resolve(name.name), expected);
                 }
-                (GenericArgExpr::Size(FiguraExpr::Literal(value)), "8") => {
+                (GenericArgExpr::Size(ShapeExpr::Literal(value)), "8") => {
                     assert_eq!(*value, 8);
                 }
                 (other, expected) => {
@@ -497,7 +497,7 @@ fn parses_tensor_with_infer_shape_hole() {
     let TypeExprKind::Tensor(_, figura) = &func.params[0].ty.kind else {
         panic!("expected tensor type");
     };
-    assert!(matches!(figura, FiguraExpr::Infer));
+    assert!(matches!(figura, ShapeExpr::Infer));
 }
 
 #[test]
@@ -545,7 +545,7 @@ fn generic_applied_arg_preserves_literal_as_source_value() {
     };
     assert!(matches!(
         params[0],
-        GenericArgExpr::Size(FiguraExpr::Literal(3)),
+        GenericArgExpr::Size(ShapeExpr::Literal(3)),
     ));
 }
 
@@ -563,7 +563,7 @@ fn parses_tensor_sugar_with_infer_shape() {
         panic!("expected width element type");
     };
     assert_eq!(result.interner.resolve(elem_name.name), "f32");
-    assert!(matches!(figura, FiguraExpr::Infer));
+    assert!(matches!(figura, ShapeExpr::Infer));
 }
 
 #[test]
@@ -580,11 +580,11 @@ fn parses_tensor_sugar_with_bracket_shape() {
         panic!("expected width element type");
     };
     assert_eq!(result.interner.resolve(elem_name.name), "i64");
-    let FiguraExpr::Tuple(dims) = figura else {
+    let ShapeExpr::Tuple(dims) = figura else {
         panic!("expected tuple figura");
     };
-    assert!(matches!(dims[0], FiguraExpr::Literal(2)));
-    assert!(matches!(dims[1], FiguraExpr::Literal(3)));
+    assert!(matches!(dims[0], ShapeExpr::Literal(2)));
+    assert!(matches!(dims[1], ShapeExpr::Literal(3)));
 }
 
 #[test]
@@ -603,7 +603,7 @@ fn parses_vector_long_form() {
     assert_eq!(result.interner.resolve(elem_name.name), "f32");
     assert!(elem_params.is_empty());
     // The long form's lane count follows the `magnitudo` marker.
-    let FiguraExpr::Lift(extent) = width else {
+    let ShapeExpr::Lift(extent) = width else {
         panic!("expected a spelled size lift");
     };
     assert!(matches!(**extent, radix_syntax::LiftExtent::Literal(4)));
@@ -623,10 +623,10 @@ fn parses_vector_sugar_bracket_form() {
         panic!("expected sugar element");
     };
     assert_eq!(result.interner.resolve(sugar_elem_name.name), "f32");
-    let FiguraExpr::Tuple(dims) = sugar_width else {
+    let ShapeExpr::Tuple(dims) = sugar_width else {
         panic!("expected bracket width");
     };
-    assert!(matches!(dims[0], FiguraExpr::Literal(4)));
+    assert!(matches!(dims[0], ShapeExpr::Literal(4)));
 }
 
 #[test]
@@ -644,11 +644,11 @@ fn parses_matrix_long_form() {
     };
     assert_eq!(result.interner.resolve(elem_name.name), "f32");
     assert!(elem_params.is_empty());
-    let FiguraExpr::Tuple(dims) = shape else {
+    let ShapeExpr::Tuple(dims) = shape else {
         panic!("expected matrix shape");
     };
-    assert!(matches!(dims[0], FiguraExpr::Literal(4)));
-    assert!(matches!(dims[1], FiguraExpr::Literal(4)));
+    assert!(matches!(dims[0], ShapeExpr::Literal(4)));
+    assert!(matches!(dims[1], ShapeExpr::Literal(4)));
 }
 
 #[test]
@@ -665,11 +665,11 @@ fn parses_matrix_sugar_bracket_form() {
         panic!("expected sugar element");
     };
     assert_eq!(result.interner.resolve(sugar_elem_name.name), "f32");
-    let FiguraExpr::Tuple(dims) = sugar_shape else {
+    let ShapeExpr::Tuple(dims) = sugar_shape else {
         panic!("expected matrix sugar shape");
     };
-    assert!(matches!(dims[0], FiguraExpr::Literal(3)));
-    assert!(matches!(dims[1], FiguraExpr::Literal(2)));
+    assert!(matches!(dims[0], ShapeExpr::Literal(3)));
+    assert!(matches!(dims[1], ShapeExpr::Literal(2)));
 }
 
 #[test]
@@ -691,7 +691,7 @@ fn parses_tensor_sugar_rank_zero_brackets() {
     let TypeExprKind::Tensor(_, figura) = &func.params[0].ty.kind else {
         panic!("expected tensor sugar type");
     };
-    let FiguraExpr::Tuple(dims) = figura else {
+    let ShapeExpr::Tuple(dims) = figura else {
         panic!("expected rank-0 tuple figura");
     };
     assert!(dims.is_empty());
@@ -711,7 +711,7 @@ fn parses_sparsa_sugar_with_infer_shape() {
         panic!("expected width element type");
     };
     assert_eq!(result.interner.resolve(elem_name.name), "f32");
-    assert!(matches!(figura, FiguraExpr::Infer));
+    assert!(matches!(figura, ShapeExpr::Infer));
 }
 
 #[test]
@@ -728,10 +728,10 @@ fn parses_sparsa_sugar_with_bracket_shape() {
         panic!("expected width element type");
     };
     assert_eq!(result.interner.resolve(elem_name.name), "i64");
-    let FiguraExpr::Tuple(dims) = figura else {
+    let ShapeExpr::Tuple(dims) = figura else {
         panic!("expected tuple figura");
     };
-    assert!(matches!(dims[0], FiguraExpr::Var(_)));
+    assert!(matches!(dims[0], ShapeExpr::Var(_)));
 }
 
 #[test]
@@ -744,7 +744,7 @@ fn parses_sparsa_sugar_rank_zero_brackets() {
     let TypeExprKind::Sparsa(_, figura) = &func.params[0].ty.kind else {
         panic!("expected sparsa sugar type");
     };
-    let FiguraExpr::Tuple(dims) = figura else {
+    let ShapeExpr::Tuple(dims) = figura else {
         panic!("expected rank-0 tuple figura");
     };
     assert!(dims.is_empty());
@@ -764,10 +764,10 @@ fn parses_sparsa_sugar_unsigned_width() {
         panic!("expected width element type");
     };
     assert_eq!(result.interner.resolve(elem_name.name), "u32");
-    let FiguraExpr::Tuple(dims) = figura else {
+    let ShapeExpr::Tuple(dims) = figura else {
         panic!("expected tuple figura");
     };
-    assert!(matches!(dims[0], FiguraExpr::Literal(4)));
+    assert!(matches!(dims[0], ShapeExpr::Literal(4)));
 }
 
 #[test]
@@ -927,11 +927,11 @@ fn parses_sparsa_with_literal_shape() {
         panic!("expected element type");
     };
     assert_eq!(result.interner.resolve(elem_name.name), "f32");
-    let FiguraExpr::Tuple(dims) = figura else {
+    let ShapeExpr::Tuple(dims) = figura else {
         panic!("expected tuple figura");
     };
-    assert!(matches!(dims[0], FiguraExpr::Literal(2)));
-    assert!(matches!(dims[1], FiguraExpr::Literal(3)));
+    assert!(matches!(dims[0], ShapeExpr::Literal(2)));
+    assert!(matches!(dims[1], ShapeExpr::Literal(3)));
 }
 
 #[test]
@@ -948,7 +948,7 @@ fn parses_sparsa_with_infer_shape_hole() {
     assert!(
         matches!(&elem.kind, TypeExprKind::Named(n, _) if result.interner.resolve(n.name) == "f32")
     );
-    assert!(matches!(figura, FiguraExpr::Infer));
+    assert!(matches!(figura, ShapeExpr::Infer));
 }
 
 // =============================================================================
@@ -1730,10 +1730,10 @@ fn param_int_accepts_width_and_bare_heads() {
             panic!()
         };
         assert!(
-            matches!(&f.params[0].ty.kind, TypeExprKind::ParamInt { signed: true, width } if matches!(**width, FiguraExpr::Literal(8)))
+            matches!(&f.params[0].ty.kind, TypeExprKind::ParamInt { signed: true, width } if matches!(**width, ShapeExpr::Literal(8)))
         );
         assert!(
-            matches!(&f.params[1].ty.kind, TypeExprKind::ParamInt { signed: false, width } if matches!(**width, FiguraExpr::Var(_)))
+            matches!(&f.params[1].ty.kind, TypeExprKind::ParamInt { signed: false, width } if matches!(**width, ShapeExpr::Var(_)))
         );
         let expected_heads = if english {
             [

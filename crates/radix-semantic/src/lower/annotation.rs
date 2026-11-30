@@ -1006,7 +1006,7 @@ impl Lowerer<'_> {
                 self.error("radix_typus_unknown_generic");
                 continue;
             };
-            if type_params[param_index].kind != radix_syntax::GenericParamKind::Typus {
+            if type_params[param_index].kind != radix_syntax::GenericParamKind::Type {
                 self.current_span = param_field.span;
                 self.error("radix_typus_non_type_param");
                 continue;

@@ -53,7 +53,7 @@ fn emit_float_param_program(surface: &impl KeywordSurface) -> String {
         type_params: vec![HirTypeParam {
             domain: None,
             def_id: DefId(USER_DEF_ID_BASE + 1),
-            kind: GenericParamKind::Typus,
+            kind: GenericParamKind::Type,
             name,
             span: Span::default(),
             constraint: HirTypeParamConstraint::Float,

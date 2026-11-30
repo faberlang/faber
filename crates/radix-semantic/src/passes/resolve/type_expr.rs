@@ -6,7 +6,7 @@
 
 use crate::{CollectionKind, Primitive, Resolver, SemanticError, SemanticErrorKind, SymbolKind};
 use radix_lexer::Interner;
-use radix_syntax::{FiguraExpr, GenericArgExpr, TypeExpr, TypeExprKind};
+use radix_syntax::{GenericArgExpr, ShapeExpr, TypeExpr, TypeExprKind};
 use radix_types::{BuiltinTypeHead, TensorFamilyKind};
 
 use super::named_types::resolve_static_size_for_type;
@@ -29,15 +29,15 @@ use super::{
 /// Literals, names, and bare holes in the long vector form require `size`. The
 /// width-prefixed `vf32`/`vf32[_]` forms and a spelled lift or tuple extent are not
 /// bare counts; their shape restrictions are checked separately.
-fn vector_width_is_bare_count(figura: &radix_syntax::FiguraExpr) -> bool {
+fn vector_width_is_bare_count(figura: &radix_syntax::ShapeExpr) -> bool {
     matches!(
         figura,
-        FiguraExpr::Infer
-            | FiguraExpr::Literal(_)
-            | FiguraExpr::Var(_)
-            | FiguraExpr::Add(..)
-            | FiguraExpr::Subtract(..)
-            | FiguraExpr::Divide(..)
+        ShapeExpr::Infer
+            | ShapeExpr::Literal(_)
+            | ShapeExpr::Var(_)
+            | ShapeExpr::Add(..)
+            | ShapeExpr::Subtract(..)
+            | ShapeExpr::Divide(..)
     )
 }
 
@@ -115,12 +115,12 @@ fn resolve_vector_type_expr(
     interner: &Interner,
     ty: &TypeExpr,
     elem: &TypeExpr,
-    figura: &FiguraExpr,
+    figura: &ShapeExpr,
     errors: &mut Vec<SemanticError>,
 ) {
     resolve_type_expr(resolver, interner, elem, errors);
     if ty.form == radix_syntax::TypeFormLevel::LONG && vector_width_is_bare_count(figura) {
-        let issue = if matches!(figura, FiguraExpr::Infer) {
+        let issue = if matches!(figura, ShapeExpr::Infer) {
             ISSUE_CAPACITY_HOLE_REQUIRES_SIZE
         } else {
             crate::numeric_width::WidthLowerIssue::VECTOR_WIDTH_NEEDS_SIZE
@@ -269,7 +269,7 @@ fn resolve_words_or_pages_type_params(
 ) {
     match params {
         [] => errors.push(lowering_error(ISSUE_PRIMITIVE_PARAMS, name.span)),
-        [GenericArgExpr::Size(FiguraExpr::Lift(extent))]
+        [GenericArgExpr::Size(ShapeExpr::Lift(extent))]
             if is_unshadowed_static_lift(resolver, extent) => {}
         [count] => {
             validate_count_param(
@@ -440,22 +440,22 @@ fn resolve_named_generic_arg_ident(
 fn resolve_figura_expr(
     resolver: &mut Resolver,
     interner: &Interner,
-    figura: &radix_syntax::FiguraExpr,
+    figura: &radix_syntax::ShapeExpr,
     errors: &mut Vec<SemanticError>,
 ) {
     match figura {
-        FiguraExpr::Infer | FiguraExpr::Literal(_) | FiguraExpr::Range(_) => {}
-        FiguraExpr::Add(value, _)
-        | radix_syntax::FiguraExpr::Subtract(value, _)
-        | radix_syntax::FiguraExpr::Divide(value, _) => {
+        ShapeExpr::Infer | ShapeExpr::Literal(_) | ShapeExpr::Range(_) => {}
+        ShapeExpr::Add(value, _)
+        | radix_syntax::ShapeExpr::Subtract(value, _)
+        | radix_syntax::ShapeExpr::Divide(value, _) => {
             resolve_figura_expr(resolver, interner, value, errors);
         }
-        radix_syntax::FiguraExpr::Tuple(dims) => {
+        radix_syntax::ShapeExpr::Tuple(dims) => {
             for dim in dims {
                 resolve_figura_expr(resolver, interner, dim, errors);
             }
         }
-        radix_syntax::FiguraExpr::Var(ident) => {
+        radix_syntax::ShapeExpr::Var(ident) => {
             let Some(def_id) = resolver.lookup(ident.name) else {
                 errors.push(undefined_type_error(ISSUE_FIGURA_UNKNOWN_INDEX, ident.span));
                 return;
@@ -476,7 +476,7 @@ fn resolve_figura_expr(
                 ));
             }
         }
-        radix_syntax::FiguraExpr::Lift(extent) => {
+        radix_syntax::ShapeExpr::Lift(extent) => {
             resolve_lift_extent(resolver, interner, extent, errors);
         }
     }
@@ -503,7 +503,7 @@ fn resolve_lift_extent(
             resolve_figura_expr(
                 resolver,
                 interner,
-                &radix_syntax::FiguraExpr::Var(ident.clone()),
+                &radix_syntax::ShapeExpr::Var(ident.clone()),
                 errors,
             );
         }
@@ -526,18 +526,16 @@ fn resolve_lift_extent(
 fn generic_arg_span(arg: &GenericArgExpr) -> radix_lexer::Span {
     match arg {
         GenericArgExpr::Type(ty) => ty.span,
-        GenericArgExpr::Size(FiguraExpr::Infer | FiguraExpr::Literal(_)) => {
+        GenericArgExpr::Size(ShapeExpr::Infer | ShapeExpr::Literal(_)) => {
             radix_lexer::Span::default()
         }
-        GenericArgExpr::Size(FiguraExpr::Range(range)) | GenericArgExpr::Range(range) => range.span,
-        GenericArgExpr::Size(FiguraExpr::Var(ident)) | GenericArgExpr::Name(ident) => ident.span,
-        GenericArgExpr::Size(FiguraExpr::Lift(extent)) => lift_extent_span(extent),
+        GenericArgExpr::Size(ShapeExpr::Range(range)) | GenericArgExpr::Range(range) => range.span,
+        GenericArgExpr::Size(ShapeExpr::Var(ident)) | GenericArgExpr::Name(ident) => ident.span,
+        GenericArgExpr::Size(ShapeExpr::Lift(extent)) => lift_extent_span(extent),
         GenericArgExpr::Size(
-            FiguraExpr::Add(value, _)
-            | FiguraExpr::Subtract(value, _)
-            | FiguraExpr::Divide(value, _),
+            ShapeExpr::Add(value, _) | ShapeExpr::Subtract(value, _) | ShapeExpr::Divide(value, _),
         ) => generic_figura_span(value),
-        GenericArgExpr::Size(FiguraExpr::Tuple(dims)) => {
+        GenericArgExpr::Size(ShapeExpr::Tuple(dims)) => {
             dims.first().map(generic_figura_span).unwrap_or_default()
         }
         GenericArgExpr::Via { span, .. } => *span,
@@ -548,16 +546,16 @@ fn generic_arg_span(arg: &GenericArgExpr) -> radix_lexer::Span {
 ///
 /// Spanless literals/holes and empty tuples yield `Span::default()`; arithmetic
 /// inherits its operand's span rather than constructing a synthetic full range.
-fn generic_figura_span(figura: &FiguraExpr) -> radix_lexer::Span {
+fn generic_figura_span(figura: &ShapeExpr) -> radix_lexer::Span {
     match figura {
-        FiguraExpr::Infer | FiguraExpr::Literal(_) => radix_lexer::Span::default(),
-        FiguraExpr::Range(range) => range.span,
-        FiguraExpr::Var(ident) => ident.span,
-        FiguraExpr::Lift(extent) => lift_extent_span(extent),
-        FiguraExpr::Add(value, _)
-        | FiguraExpr::Subtract(value, _)
-        | FiguraExpr::Divide(value, _) => generic_figura_span(value),
-        FiguraExpr::Tuple(dims) => dims.first().map(generic_figura_span).unwrap_or_default(),
+        ShapeExpr::Infer | ShapeExpr::Literal(_) => radix_lexer::Span::default(),
+        ShapeExpr::Range(range) => range.span,
+        ShapeExpr::Var(ident) => ident.span,
+        ShapeExpr::Lift(extent) => lift_extent_span(extent),
+        ShapeExpr::Add(value, _) | ShapeExpr::Subtract(value, _) | ShapeExpr::Divide(value, _) => {
+            generic_figura_span(value)
+        }
+        ShapeExpr::Tuple(dims) => dims.first().map(generic_figura_span).unwrap_or_default(),
     }
 }
 
@@ -653,7 +651,7 @@ fn validate_count_param(
 ) {
     let issue = match param {
         // A spelled literal count is the sugar for `size 0…N`.
-        GenericArgExpr::Size(FiguraExpr::Lift(extent))
+        GenericArgExpr::Size(ShapeExpr::Lift(extent))
             if matches!(**extent, radix_syntax::LiftExtent::Literal(_)) =>
         {
             return;
@@ -663,7 +661,7 @@ fn validate_count_param(
     let issue = issue.or_else(|| {
         let marked_or_hole = matches!(
             param,
-            GenericArgExpr::Size(FiguraExpr::Lift(_) | FiguraExpr::Infer)
+            GenericArgExpr::Size(ShapeExpr::Lift(_) | ShapeExpr::Infer)
                 | GenericArgExpr::Type(TypeExpr {
                     kind: TypeExprKind::Infer,
                     ..
@@ -695,21 +693,19 @@ fn capacity_index_issue(
     interner: &Interner,
 ) -> Option<&'static str> {
     let (ident, nested) = match param {
-        GenericArgExpr::Size(FiguraExpr::Infer | FiguraExpr::Literal(_)) => return None,
+        GenericArgExpr::Size(ShapeExpr::Infer | ShapeExpr::Literal(_)) => return None,
         GenericArgExpr::Type(TypeExpr {
             kind: TypeExprKind::Infer,
             ..
         }) => return Some(ISSUE_CAPACITY_HOLE_REQUIRES_SIZE),
-        GenericArgExpr::Size(FiguraExpr::Var(ident)) | GenericArgExpr::Name(ident) => {
-            (ident, false)
-        }
-        GenericArgExpr::Size(FiguraExpr::Lift(extent)) => match &**extent {
+        GenericArgExpr::Size(ShapeExpr::Var(ident)) | GenericArgExpr::Name(ident) => (ident, false),
+        GenericArgExpr::Size(ShapeExpr::Lift(extent)) => match &**extent {
             radix_syntax::LiftExtent::Infer => return None,
             // A spelled lift as a capacity behaves like its name payload.
             radix_syntax::LiftExtent::Name(ident) => (ident, false),
             _ => return Some(ISSUE_BOUNDED_CAPACITY_NOT_NATURAL),
         },
-        GenericArgExpr::Size(FiguraExpr::Tuple(_) | FiguraExpr::Range(_))
+        GenericArgExpr::Size(ShapeExpr::Tuple(_) | ShapeExpr::Range(_))
         | GenericArgExpr::Range(_)
         | GenericArgExpr::Via { .. } => {
             return Some(ISSUE_BOUNDED_CAPACITY_NOT_NATURAL);
@@ -719,7 +715,7 @@ fn capacity_index_issue(
             ..
         }) => (ident, !nested.is_empty()),
         GenericArgExpr::Size(
-            FiguraExpr::Add(_, _) | FiguraExpr::Subtract(_, _) | FiguraExpr::Divide(_, _),
+            ShapeExpr::Add(_, _) | ShapeExpr::Subtract(_, _) | ShapeExpr::Divide(_, _),
         )
         | GenericArgExpr::Type(_) => return Some(ISSUE_BOUNDED_CAPACITY_NOT_NATURAL),
     };

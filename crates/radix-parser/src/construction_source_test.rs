@@ -83,5 +83,5 @@ fn next_line_ex_stays_an_extraction_statement() {
     let result = parse_ok_la("sit _ q ← Punctum { x = 1 }\nex q sit x\n");
     let program = result.program.expect("program");
     assert_eq!(program.statements.len(), 2);
-    assert!(matches!(program.statements[1].kind, StmtKind::Ex(_)));
+    assert!(matches!(program.statements[1].kind, StmtKind::Extract(_)));
 }

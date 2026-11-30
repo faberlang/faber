@@ -37,7 +37,7 @@ fn plain_field(name: &str, ty: InterfaceTypeSnapshot) -> InterfaceStructField {
         required: true,
         default: None,
         modifier: None,
-        visibility: MemberVisibility::Publica,
+        visibility: MemberVisibility::Public,
     }
 }
 
@@ -189,13 +189,13 @@ fn partial_import_skips_poison_members_without_blocking_valid_siblings() {
                 InterfaceMethodExport {
                     name: "bad_method".to_owned(),
                     callable: plain_callable(missing_ty.clone()),
-                    visibility: MemberVisibility::Publica,
+                    visibility: MemberVisibility::Public,
                     unavailable: Vec::new(),
                 },
                 InterfaceMethodExport {
                     name: "good_method".to_owned(),
                     callable: plain_callable(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
-                    visibility: MemberVisibility::Publica,
+                    visibility: MemberVisibility::Public,
                     unavailable: Vec::new(),
                 },
             ],
@@ -352,14 +352,14 @@ fn interface_contract_metadata_function_metadata_and_ad_routes_install() {
             name: "Ring".to_owned(),
             params: vec![InterfaceGenericParam {
                 name: "T".to_owned(),
-                kind: GenericParamKind::Typus,
+                kind: GenericParamKind::Type,
             }],
             variants: Vec::new(),
             shared_fields: Vec::new(),
             methods: vec![InterfaceMethodExport {
                 name: "zero".to_owned(),
                 callable: plain_callable(InterfaceTypeSnapshot::Param("T".to_owned())),
-                visibility: MemberVisibility::Publica,
+                visibility: MemberVisibility::Public,
                 unavailable: Vec::new(),
             }],
             radix_contract: Some("ring".to_owned()),
@@ -373,7 +373,7 @@ fn interface_contract_metadata_function_metadata_and_ad_routes_install() {
     policy_callable.type_params.push(InterfaceCallableParam {
         domain: None,
         name: "V".to_owned(),
-        kind: GenericParamKind::Via,
+        kind: GenericParamKind::Policy,
         constraint: InterfaceTypeParamConstraint::Any,
         default: None,
     });

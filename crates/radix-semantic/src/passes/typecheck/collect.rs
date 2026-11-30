@@ -218,7 +218,7 @@ impl TypeChecker<'_> {
                 self.instance_method_defs.insert((def_id, method.func.name));
             }
             let visibility = self.hir_member_visibility(&method.annotations);
-            if visibility != radix_syntax::MemberVisibility::Publica {
+            if visibility != radix_syntax::MemberVisibility::Public {
                 method_visibility.insert(method.func.name, visibility);
             }
             if method.func.is_kernel {
@@ -448,7 +448,7 @@ impl TypeChecker<'_> {
                     required: !sponte,
                     span,
                     modifier: None,
-                    visibility: radix_syntax::MemberVisibility::Publica,
+                    visibility: radix_syntax::MemberVisibility::Public,
                 },
             );
         }
@@ -528,7 +528,7 @@ impl TypeChecker<'_> {
                     required: true,
                     span,
                     modifier: None,
-                    visibility: radix_syntax::MemberVisibility::Publica,
+                    visibility: radix_syntax::MemberVisibility::Public,
                 },
             );
             fields.insert(
@@ -539,7 +539,7 @@ impl TypeChecker<'_> {
                     required: true,
                     span,
                     modifier: None,
-                    visibility: radix_syntax::MemberVisibility::Publica,
+                    visibility: radix_syntax::MemberVisibility::Public,
                 },
             );
         }

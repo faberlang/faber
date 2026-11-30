@@ -2,7 +2,7 @@ use super::program_uses_forma;
 use crate::{Resolver, TypeTable};
 use radix_lexer::{Interner, Span};
 use radix_syntax::{
-    BinOp, BinaryExpr, Expr, ExprKind, ExprStmt, Ident, IfBody, IncipitStmt, Literal,
+    BinOp, BinaryExpr, EntryStmt, Expr, ExprKind, ExprStmt, Ident, IfBody, Literal,
     MAX_VISIT_DEPTH, MemberExpr, Program, Stmt, StmtKind,
 };
 
@@ -135,9 +135,9 @@ fn entrypoint_with_exit(exitus: Expr) -> Program {
     Program {
         statements: vec![Stmt {
             id: 0,
-            kind: StmtKind::Incipit(IncipitStmt {
+            kind: StmtKind::Entry(EntryStmt {
                 is_async: false,
-                body: IfBody::Ergo(Box::new(body)),
+                body: IfBody::Then(Box::new(body)),
                 args: None,
                 exitus: Some(Box::new(exitus)),
             }),

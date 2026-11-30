@@ -5,13 +5,13 @@
 use super::*;
 use clap::Parser;
 use faber_cli::package::DeviceChoice;
-use proba::{CaseOutcome, ProbaCase, ProbaModifierView};
+use proba::{CaseOutcome, ProbaModifierView, TestCase};
 use radix::module::hir::DefId;
 use radix::module::lexer::Span;
 use std::path::Path;
 
-fn case(name: &str, suite: &str, modifiers: Vec<ProbaModifierView>) -> ProbaCase {
-    ProbaCase {
+fn case(name: &str, suite: &str, modifiers: Vec<ProbaModifierView>) -> TestCase {
+    TestCase {
         def_id: DefId(0),
         name: name.to_owned(),
         suite_path: suite.to_owned(),

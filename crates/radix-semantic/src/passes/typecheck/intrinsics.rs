@@ -552,7 +552,7 @@ fn reject_tensor_policy_args(
                 .generics
                 .kinds
                 .get(&operand)
-                .is_some_and(|kind| *kind == radix_syntax::GenericParamKind::Via)
+                .is_some_and(|kind| *kind == radix_syntax::GenericParamKind::Policy)
                 || checker
                     .resolver
                     .lookup(operand)

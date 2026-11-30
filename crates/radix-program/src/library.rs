@@ -2333,7 +2333,7 @@ fn public_library_imports(
     )
     .0
     .into_iter()
-    .filter(|binding| binding.visibility == Visibility::Publica)
+    .filter(|binding| binding.visibility == Visibility::Public)
     .collect::<Vec<_>>();
     if let Some(error) = take_first_error(&mut diagnostics) {
         return Err(error);

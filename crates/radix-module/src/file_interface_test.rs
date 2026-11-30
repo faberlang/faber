@@ -199,7 +199,7 @@ fn callable_snapshot_can_be_constructed_without_source_type_table() {
         type_params: vec![InterfaceCallableParam {
             domain: None,
             name: "T".to_owned(),
-            kind: crate::syntax::GenericParamKind::Typus,
+            kind: crate::syntax::GenericParamKind::Type,
             constraint: InterfaceTypeParamConstraint::Any,
             default: None,
         }],
@@ -374,7 +374,7 @@ fn conflicting_kind_snapshot_fails_closed_through_canonical_key() {
                 required: true,
                 default: None,
                 modifier: None,
-                visibility: crate::syntax::MemberVisibility::Publica,
+                visibility: crate::syntax::MemberVisibility::Public,
             }],
             methods: Vec::new(),
             annotation_contract: None,
@@ -599,7 +599,7 @@ fn strict_locale_pack_keeps_supported_struct_fields_without_field_rows() {
                     required: true,
                     default: None,
                     modifier: None,
-                    visibility: crate::syntax::MemberVisibility::Publica,
+                    visibility: crate::syntax::MemberVisibility::Public,
                 },
                 InterfaceStructField {
                     name: "unsupported".to_owned(),
@@ -608,7 +608,7 @@ fn strict_locale_pack_keeps_supported_struct_fields_without_field_rows() {
                     required: true,
                     default: None,
                     modifier: None,
-                    visibility: crate::syntax::MemberVisibility::Publica,
+                    visibility: crate::syntax::MemberVisibility::Public,
                 },
             ],
             methods: Vec::new(),
@@ -682,7 +682,7 @@ fn file_interface_preserves_generic_size_decl_kinds_on_import() {
         name: "Vector".to_owned(),
         kind: FileExportKind::TypeAlias(InterfaceAliasExport {
             name: "Vector".to_owned(),
-            params: vec![InterfaceGenericParam { name: "N".to_owned(), kind: GenericParamKind::Magnitudo }],
+            params: vec![InterfaceGenericParam { name: "N".to_owned(), kind: GenericParamKind::Size }],
             body: InterfaceTypeSnapshot::Vector(
                 Box::new(InterfaceTypeSnapshot::SizedNumeric(Primitive::Fractus, NumericWidth::F32)),
                 InterfaceIndexSnapshot::Param("N".to_owned()),
@@ -694,7 +694,7 @@ fn file_interface_preserves_generic_size_decl_kinds_on_import() {
         kind: FileExportKind::Struct(InterfaceStructExport {
             is_json: false,
             implements: Vec::new(),
-            params: vec![InterfaceGenericParam { name: "N".to_owned(), kind: GenericParamKind::Magnitudo }],
+            params: vec![InterfaceGenericParam { name: "N".to_owned(), kind: GenericParamKind::Size }],
             name: "Box".to_owned(),
             fields: Vec::new(),
             methods: Vec::new(),
@@ -715,11 +715,11 @@ fn file_interface_preserves_generic_size_decl_kinds_on_import() {
 
     assert_eq!(
         resolver.namespace_file_decl_param_kinds(interner.intern("math"), interner.intern("Vector")),
-        Some(vec![GenericParamKind::Magnitudo])
+        Some(vec![GenericParamKind::Size])
     );
     assert_eq!(
         resolver.namespace_file_decl_param_kinds(interner.intern("math"), interner.intern("Box")),
-        Some(vec![GenericParamKind::Magnitudo])
+        Some(vec![GenericParamKind::Size])
     );
     assert_eq!(
         resolver.namespace_file_decl_param_kinds(interner.intern("math"), interner.intern("missing")),

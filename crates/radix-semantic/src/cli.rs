@@ -29,11 +29,11 @@ use crate::{SemanticError, SemanticErrorKind};
 use handroll::{FxHashMap, FxHashSet};
 use radix_lexer::{Interner, Span};
 use radix_syntax::{
-    Annotation, AnnotationFamily, AnnotationKind, BracedAnnotationError, BracedView, Expr,
-    ExprKind, FuncDecl, GenericArgExpr, Ident, IncipitStmt, Literal, MemberExpr,
-    OperandusAnnotation, OptioAnnotation, Program, Stmt, StmtKind, TypeExpr, TypeExprKind,
-    braced_cli_nomen, braced_cli_nomen_strict, braced_imperium_nomen_strict,
-    braced_operandus_view_strict, braced_optio_view_strict,
+    Annotation, AnnotationFamily, AnnotationKind, BracedAnnotationError, BracedView, EntryStmt,
+    Expr, ExprKind, FuncDecl, GenericArgExpr, Ident, Literal, MemberExpr, OperandusAnnotation,
+    OptioAnnotation, Program, Stmt, StmtKind, TypeExpr, TypeExprKind, braced_cli_nomen,
+    braced_cli_nomen_strict, braced_imperium_nomen_strict, braced_operandus_view_strict,
+    braced_optio_view_strict,
 };
 use radix_types::{BuiltinTypeHead, Primitive};
 
@@ -449,7 +449,7 @@ struct CliBuilder<'a> {
 /// Assembly state kept together so recovered root data is moved into one coherent program.
 struct RootCliProgramInput<'a> {
     entry_stmt: &'a Stmt,
-    entry: &'a IncipitStmt,
+    entry: &'a EntryStmt,
     cli_name: radix_lexer::Symbol,
     entry_args: String,
     mode: CliMode,
@@ -517,7 +517,7 @@ impl CliBuilder<'_> {
     }
 
     /// Preserve a missing root binding as an empty sentinel so other CLI checks can continue.
-    fn entry_args(&mut self, entry: &IncipitStmt, span: Span) -> String {
+    fn entry_args(&mut self, entry: &EntryStmt, span: Span) -> String {
         if let Some(args) = &entry.args {
             self.ident(args)
         } else {
@@ -545,7 +545,7 @@ impl CliBuilder<'_> {
         commands: &[CliCommand],
         single: &CliSurface,
         entry_span: Span,
-        entry: &IncipitStmt,
+        entry: &EntryStmt,
     ) -> CliMode {
         if commands.is_empty() {
             return CliMode::SingleCommand;
@@ -653,7 +653,7 @@ impl CliBuilder<'_> {
     fn find_cli_stmt<'a>(
         &mut self,
         program: &'a Program,
-    ) -> Option<(&'a Stmt, &'a IncipitStmt, radix_lexer::Symbol)> {
+    ) -> Option<(&'a Stmt, &'a EntryStmt, radix_lexer::Symbol)> {
         let mut found = None;
         for stmt in &program.statements {
             for annotation in &stmt.annotations {
@@ -674,7 +674,7 @@ impl CliBuilder<'_> {
                 let Some(cli_name) = cli_name else {
                     continue;
                 };
-                let StmtKind::Incipit(entry) = &stmt.kind else {
+                let StmtKind::Entry(entry) = &stmt.kind else {
                     self.error(annotation.span, ISSUE_CLI_ON_NON_INCIPIT);
                     continue;
                 };
@@ -1622,7 +1622,7 @@ fn has_cli_annotation(annotations: &[Annotation], interner: &Interner) -> bool {
 /// Borrow the first CLI argument modifier; absence is retained rather than diagnosed for commands.
 fn command_argument_binding(modifiers: &[radix_syntax::FuncModifier]) -> Option<&Ident> {
     modifiers.iter().find_map(|modifier| match modifier {
-        radix_syntax::FuncModifier::Argumenta(ident) => Some(ident),
+        radix_syntax::FuncModifier::Arguments(ident) => Some(ident),
         _ => None,
     })
 }

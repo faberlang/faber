@@ -213,9 +213,9 @@ fn check_genus_member_annotations(
 /// Translate a parsed tier to the member access model without applying defaults.
 fn member_visibility_for_tier(tier: VisibilityTier) -> MemberVisibility {
     match tier {
-        VisibilityTier::Publica => MemberVisibility::Publica,
-        VisibilityTier::Interna => MemberVisibility::Interna,
-        VisibilityTier::Privata => MemberVisibility::Privata,
+        VisibilityTier::Publica => MemberVisibility::Public,
+        VisibilityTier::Interna => MemberVisibility::Internal,
+        VisibilityTier::Privata => MemberVisibility::Private,
     }
 }
 
@@ -235,7 +235,7 @@ pub fn member_visibility(annotations: &[Annotation], interner: &Interner) -> Mem
     annotations
         .iter()
         .find_map(|annotation| visibility_tier(annotation, interner))
-        .map_or(MemberVisibility::Publica, member_visibility_for_tier)
+        .map_or(MemberVisibility::Public, member_visibility_for_tier)
 }
 
 /// Extract a member's visibility from normalized HIR annotation families.
@@ -256,7 +256,7 @@ pub fn hir_member_visibility(
     annotations
         .iter()
         .find_map(|annotation| tier_for_name(interner.resolve(annotation.family)))
-        .map_or(MemberVisibility::Publica, member_visibility_for_tier)
+        .map_or(MemberVisibility::Public, member_visibility_for_tier)
 }
 
 /// Canonical annotation spelling of a member visibility, for diagnostic arguments.
@@ -265,9 +265,9 @@ pub fn hir_member_visibility(
 #[must_use]
 pub fn member_visibility_spelling(visibility: MemberVisibility) -> String {
     match visibility {
-        MemberVisibility::Publica => tier_spelling(VisibilityTier::Publica),
-        MemberVisibility::Interna => tier_spelling(VisibilityTier::Interna),
-        MemberVisibility::Privata => tier_spelling(VisibilityTier::Privata),
+        MemberVisibility::Public => tier_spelling(VisibilityTier::Publica),
+        MemberVisibility::Internal => tier_spelling(VisibilityTier::Interna),
+        MemberVisibility::Private => tier_spelling(VisibilityTier::Privata),
     }
 }
 

@@ -46,7 +46,7 @@ fn shape_error_interface() -> FileInterface {
         required: true,
         default: None,
         modifier: None,
-        visibility: radix_syntax::MemberVisibility::Publica,
+        visibility: radix_syntax::MemberVisibility::Public,
     };
     interface.insert(FileExport {
         name: "ShapeError".to_owned(),
@@ -71,7 +71,7 @@ fn shape_error_interface() -> FileInterface {
                             required: true,
                             default: None,
                             modifier: None,
-                            visibility: radix_syntax::MemberVisibility::Publica,
+                            visibility: radix_syntax::MemberVisibility::Public,
                         },
                         InterfaceStructField {
                             name: "actual".to_owned(),
@@ -80,7 +80,7 @@ fn shape_error_interface() -> FileInterface {
                             required: true,
                             default: None,
                             modifier: None,
-                            visibility: radix_syntax::MemberVisibility::Publica,
+                            visibility: radix_syntax::MemberVisibility::Public,
                         },
                     ],
                 },

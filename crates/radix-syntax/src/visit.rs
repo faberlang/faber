@@ -33,12 +33,12 @@ use std::cell::Cell;
 
 use super::ast::{
     AdExpr, ArrayElement, ArrayExpr, AssignExpr, BinaryExpr, BindingPattern, BlockStmt,
-    CallDefaultExpr, CallExpr, CapeClause, CarriedReductaExpr, ClassMemberKind, ClausuraBody,
-    ClausuraExpr, ConversioExpr, ConversioTail, ConversioTarget, CopyIntoExpr, Expr, ExprKind,
-    FacStmt, FiguraExpr, FingeExpr, FuncDecl, GenericArgExpr, GenericParamDefault, GradientExpr,
-    Ident, IfBody, ImportKind, IndexExpr, IntervallumExpr, IunctaExpr, LiftExtent, MemberExpr,
+    CallDefaultExpr, CallExpr, CarriedReductaExpr, CatchClause, ClassMemberKind, ClausuraBody,
+    ClausuraExpr, ConversioExpr, ConversioTail, ConversioTarget, CopyIntoExpr, DoStmt, ElseClause,
+    Expr, ExprKind, FingeExpr, FuncDecl, GenericArgExpr, GenericParamDefault, GradientExpr, Ident,
+    IfBody, ImportKind, IndexExpr, IntervallumExpr, IunctaExpr, LiftExtent, MemberExpr,
     NonNullExpr, NonNullKind, ObjectExpr, OptionalChainExpr, OptionalChainKind, Pattern,
-    PatternBind, Program, RangeBoundExpr, ReductaExpr, ScanExpr, ScriptumExpr, SecusClause,
+    PatternBind, Program, RangeBoundExpr, ReductaExpr, ScanExpr, ScriptumExpr, ShapeExpr,
     ShapedConversioExpr, SortExpr, Stmt, StmtKind, TernaryExpr, TypeCheckExpr, TypeExpr,
     TypeExprKind, TypeParam, TypeParamDomain, UnaryExpr, VerteExpr,
 };
@@ -259,7 +259,7 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
         StmtKind::Block(block) => visitor.visit_block(block),
         StmtKind::Expr(expr_stmt) => visitor.visit_expr(&expr_stmt.expr),
         StmtKind::IncDec(inc_dec) => visitor.visit_expr(&inc_dec.target),
-        StmtKind::Si(if_stmt) => {
+        StmtKind::If(if_stmt) => {
             visitor.visit_expr(&if_stmt.cond);
             walk_if_body(visitor, &if_stmt.then);
             if let Some(catch) = &if_stmt.catch {
@@ -269,14 +269,14 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
                 walk_secus_clause(visitor, else_);
             }
         }
-        StmtKind::Dum(while_stmt) => {
+        StmtKind::While(while_stmt) => {
             visitor.visit_expr(&while_stmt.cond);
             walk_if_body(visitor, &while_stmt.body);
             if let Some(catch) = &while_stmt.catch {
                 walk_catch(visitor, catch);
             }
         }
-        StmtKind::Itera(iter_stmt) => {
+        StmtKind::For(iter_stmt) => {
             for clause in &iter_stmt.clauses {
                 for source in &clause.sources {
                     visitor.visit_expr(source);
@@ -308,8 +308,8 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
                 walk_catch(visitor, catch);
             }
         }
-        StmtKind::Siste => {}
-        StmtKind::Ex(extract_stmt) => {
+        StmtKind::Stop => {}
+        StmtKind::Extract(extract_stmt) => {
             visitor.visit_expr(&extract_stmt.source);
             for field in &extract_stmt.fields {
                 visitor.visit_ident(&field.name);
@@ -321,19 +321,19 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
                 visitor.visit_ident(rest);
             }
         }
-        StmtKind::Redde(ret) => {
+        StmtKind::Return(ret) => {
             if let Some(value) = &ret.value {
                 visitor.visit_expr(value);
             }
         }
-        StmtKind::ReddeFilum(ret) => {
+        StmtKind::ReturnThread(ret) => {
             if let Some(value) = &ret.value {
                 visitor.visit_expr(value);
             }
         }
-        StmtKind::Proba(test) => visitor.visit_block(&test.body),
-        StmtKind::Iace(throw) => visitor.visit_expr(&throw.value),
-        StmtKind::Mori(panic) => visitor.visit_expr(&panic.value),
+        StmtKind::Test(test) => visitor.visit_block(&test.body),
+        StmtKind::Throw(throw) => visitor.visit_expr(&throw.value),
+        StmtKind::Panic(panic) => visitor.visit_expr(&panic.value),
         StmtKind::Interface(decl) => {
             visitor.visit_ident(&decl.name);
             for method in &decl.methods {
@@ -385,7 +385,7 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
                 }
             }
         },
-        StmtKind::Probandum(decl) => {
+        StmtKind::Describe(decl) => {
             for setup in &decl.body.setup {
                 visitor.visit_block(&setup.body);
             }
@@ -398,7 +398,7 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
                 }
             }
         }
-        StmtKind::Elige(stmt) => {
+        StmtKind::Switch(stmt) => {
             visitor.visit_expr(&stmt.expr);
             for case in &stmt.cases {
                 visitor.visit_expr(&case.value);
@@ -411,7 +411,7 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
                 walk_catch(visitor, catch);
             }
         }
-        StmtKind::Discerne(stmt) => {
+        StmtKind::Match(stmt) => {
             for subject in &stmt.subjects {
                 visitor.visit_expr(subject);
             }
@@ -425,17 +425,17 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
                 walk_if_body(visitor, &default.body);
             }
         }
-        StmtKind::Custodi(stmt) => {
+        StmtKind::Guard(stmt) => {
             for clause in &stmt.clauses {
                 visitor.visit_expr(&clause.cond);
                 walk_if_body(visitor, &clause.body);
             }
         }
-        StmtKind::Fac(stmt) => walk_fac_stmt(visitor, stmt),
+        StmtKind::Do(stmt) => walk_fac_stmt(visitor, stmt),
         // Break, continue, and the empty statement carry only spans, so this
         // arm is a deliberate leaf rather than an omission.
-        StmtKind::Rumpe(_) | StmtKind::Perge(_) | StmtKind::Tacet(_) => {}
-        StmtKind::Adfirma(stmt) => {
+        StmtKind::Break(_) | StmtKind::Continue(_) | StmtKind::Pass(_) => {}
+        StmtKind::Assert(stmt) => {
             visitor.visit_expr(&stmt.cond);
             if let Some(msg) = &stmt.message {
                 visitor.visit_expr(msg);
@@ -449,12 +449,12 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
             visitor.visit_expr(&stmt.cond);
             visitor.visit_expr(&stmt.error);
         }
-        StmtKind::Scribe(stmt) => {
+        StmtKind::Output(stmt) => {
             for arg in &stmt.args {
                 visitor.visit_expr(arg);
             }
         }
-        StmtKind::Incipit(stmt) => {
+        StmtKind::Entry(stmt) => {
             walk_if_body(visitor, &stmt.body);
             if let Some(args) = &stmt.args {
                 visitor.visit_ident(args);
@@ -463,8 +463,8 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
                 visitor.visit_expr(exitus);
             }
         }
-        StmtKind::Reddet(stmt) => visitor.visit_expr(&stmt.future),
-        StmtKind::Tacebit(stmt) => visitor.visit_expr(&stmt.future),
+        StmtKind::ReturnAwait(stmt) => visitor.visit_expr(&stmt.future),
+        StmtKind::AwaitDiscard(stmt) => visitor.visit_expr(&stmt.future),
     }
 }
 
@@ -1024,17 +1024,17 @@ fn walk_generic_arg_expr<V: Visitor>(visitor: &mut V, arg: &GenericArgExpr) {
 ///
 /// Arithmetic constants and literal/negative lifted extents have no syntax-node
 /// callback. Tuple and lifted-shape dimensions retain their stored order.
-fn walk_figura_expr<V: Visitor>(visitor: &mut V, figura: &FiguraExpr) {
+fn walk_figura_expr<V: Visitor>(visitor: &mut V, figura: &ShapeExpr) {
     let Some(_frame) = DepthFrame::enter(visitor) else {
         return;
     };
     match figura {
-        FiguraExpr::Infer | FiguraExpr::Literal(_) | FiguraExpr::Range(_) => {}
-        FiguraExpr::Var(ident) => visitor.visit_ident(ident),
-        FiguraExpr::Add(value, _)
-        | FiguraExpr::Subtract(value, _)
-        | FiguraExpr::Divide(value, _) => walk_figura_expr(visitor, value),
-        FiguraExpr::Lift(extent) => match &**extent {
+        ShapeExpr::Infer | ShapeExpr::Literal(_) | ShapeExpr::Range(_) => {}
+        ShapeExpr::Var(ident) => visitor.visit_ident(ident),
+        ShapeExpr::Add(value, _) | ShapeExpr::Subtract(value, _) | ShapeExpr::Divide(value, _) => {
+            walk_figura_expr(visitor, value)
+        }
+        ShapeExpr::Lift(extent) => match &**extent {
             LiftExtent::Infer | LiftExtent::Literal(_) | LiftExtent::Negative { .. } => {}
             LiftExtent::Name(ident) => visitor.visit_ident(ident),
             LiftExtent::Paren(term) => walk_figura_expr(visitor, term),
@@ -1044,7 +1044,7 @@ fn walk_figura_expr<V: Visitor>(visitor: &mut V, figura: &FiguraExpr) {
                 }
             }
         },
-        FiguraExpr::Tuple(dims) => {
+        ShapeExpr::Tuple(dims) => {
             for dim in dims {
                 walk_figura_expr(visitor, dim);
             }
@@ -1068,12 +1068,12 @@ pub fn walk_block<V: Visitor>(visitor: &mut V, block: &BlockStmt) {
 
 /// Preserve the appropriate block or statement callback for either body shape.
 ///
-/// `IfBody::Ergo` stores the single-statement shorthand rather than a synthetic
+/// `IfBody::Then` stores the single-statement shorthand rather than a synthetic
 /// block, so wrapping it would invent a block callback absent from the AST.
 fn walk_if_body<V: Visitor>(visitor: &mut V, body: &IfBody) {
     match body {
         IfBody::Block(block) => visitor.visit_block(block),
-        IfBody::Ergo(stmt) => visitor.visit_stmt(stmt),
+        IfBody::Then(stmt) => visitor.visit_stmt(stmt),
     }
 }
 
@@ -1123,9 +1123,9 @@ fn walk_type_param<V: Visitor>(visitor: &mut V, type_param: &TypeParam) {
         None => {}
     }
     match &type_param.default {
-        Some(GenericParamDefault::Typus(ty)) => visitor.visit_type_expr(ty),
-        Some(GenericParamDefault::Via(member, _)) => visitor.visit_ident(member),
-        Some(GenericParamDefault::Magnitudo { .. }) | None => {}
+        Some(GenericParamDefault::Type(ty)) => visitor.visit_type_expr(ty),
+        Some(GenericParamDefault::Policy(member, _)) => visitor.visit_ident(member),
+        Some(GenericParamDefault::Size { .. }) | None => {}
     }
     for bound in &type_param.bounds {
         visitor.visit_ident(&bound.name);
@@ -1136,7 +1136,7 @@ fn walk_type_param<V: Visitor>(visitor: &mut V, type_param: &TypeParam) {
 }
 
 /// Visit a `cape` clause's binding identifier and body block.
-fn walk_catch<V: Visitor>(visitor: &mut V, catch: &CapeClause) {
+fn walk_catch<V: Visitor>(visitor: &mut V, catch: &CatchClause) {
     visitor.visit_ident(&catch.binding);
     visitor.visit_block(&catch.body);
 }
@@ -1144,7 +1144,7 @@ fn walk_catch<V: Visitor>(visitor: &mut V, catch: &CapeClause) {
 /// Walk a `fac` block: body, optional `cape` clause, and the optional postfix
 /// `dum` condition. Shared by the statement form and [`ClausuraBody::Fac`],
 /// which stores the same [`FacStmt`].
-fn walk_fac_stmt<V: Visitor>(visitor: &mut V, fac: &FacStmt) {
+fn walk_fac_stmt<V: Visitor>(visitor: &mut V, fac: &DoStmt) {
     visitor.visit_block(&fac.body);
     if let Some(catch) = &fac.catch {
         walk_catch(visitor, catch);
@@ -1161,12 +1161,12 @@ fn walk_fac_stmt<V: Visitor>(visitor: &mut V, fac: &FacStmt) {
 /// own depth frame, so a recursive `Sin` tail is bounded like any other
 /// recursion: past [`MAX_VISIT_DEPTH`] links the next clause reports
 /// [`DepthExceeded`] and prunes that descent.
-fn walk_secus_clause<V: Visitor>(visitor: &mut V, clause: &SecusClause) {
+fn walk_secus_clause<V: Visitor>(visitor: &mut V, clause: &ElseClause) {
     let Some(_frame) = DepthFrame::enter(visitor) else {
         return;
     };
     match clause {
-        SecusClause::Sin { stmt, .. } => {
+        ElseClause::ElseIf { stmt, .. } => {
             visitor.visit_expr(&stmt.cond);
             walk_if_body(visitor, &stmt.then);
             if let Some(catch) = &stmt.catch {
@@ -1176,13 +1176,13 @@ fn walk_secus_clause<V: Visitor>(visitor: &mut V, clause: &SecusClause) {
                 walk_secus_clause(visitor, else_);
             }
         }
-        SecusClause::Block { body, catch, .. } => {
+        ElseClause::Block { body, catch, .. } => {
             visitor.visit_block(body);
             if let Some(catch) = catch {
                 walk_catch(visitor, catch);
             }
         }
-        SecusClause::Stmt { stmt, catch, .. } => {
+        ElseClause::Stmt { stmt, catch, .. } => {
             visitor.visit_stmt(stmt);
             if let Some(catch) = catch {
                 walk_catch(visitor, catch);

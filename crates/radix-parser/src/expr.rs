@@ -2995,7 +2995,7 @@ impl Parser {
             let span = start.merge(expr.span);
             let return_stmt = Stmt {
                 id: self.next_id(),
-                kind: StmtKind::Redde(ReddeStmt {
+                kind: StmtKind::Return(ReturnStmt {
                     value: Some(Box::new(expr)),
                 }),
                 span,
@@ -4603,9 +4603,9 @@ impl Parser {
     /// `None` consumes nothing; `Some(mode)` consumes only the marker word.
     fn parse_argument_marker(&mut self) -> Option<TypeMode> {
         let mode = if self.check_keyword_ident(TokenKind::De) {
-            TypeMode::De
+            TypeMode::Ref
         } else if self.check_keyword_ident(TokenKind::Varia) {
-            TypeMode::In
+            TypeMode::Mut
         } else if self.check_keyword_ident(TokenKind::Own) {
             TypeMode::Own
         } else if self.check_keyword_ident(TokenKind::Copy) {

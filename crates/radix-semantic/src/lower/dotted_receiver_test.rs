@@ -38,7 +38,7 @@ fn console_interface() -> FileInterface {
             is_free: false,
             is_pure: false,
         },
-        visibility: MemberVisibility::Publica,
+        visibility: MemberVisibility::Public,
         unavailable: Vec::new(),
     };
 

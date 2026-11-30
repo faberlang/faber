@@ -504,7 +504,7 @@ fn resolve_caller_imports(
                                         binding_name.to_owned()
                                     },
                                     selective: import.selective,
-                                    visibility: radix_module::syntax::Visibility::Privata,
+                                    visibility: radix_module::syntax::Visibility::Private,
                                     import_span: item.span,
                                     module: resolved_module,
                                 });

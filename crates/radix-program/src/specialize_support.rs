@@ -50,7 +50,7 @@ pub(crate) fn generic_numeric_params(
         .type_params
         .iter()
         .any(|param| {
-            param.constraint.numeric_family().is_some() || param.kind == GenericParamKind::Via
+            param.constraint.numeric_family().is_some() || param.kind == GenericParamKind::Policy
         })
         .then(|| function.type_params.clone())
 }
@@ -68,7 +68,7 @@ pub(crate) fn is_uninstantiated_numeric_template(
         return false;
     }
     function.type_params.iter().any(|param| {
-        param.constraint.numeric_family().is_some() || param.kind == GenericParamKind::Via
+        param.constraint.numeric_family().is_some() || param.kind == GenericParamKind::Policy
     })
 }
 
@@ -154,7 +154,7 @@ pub(crate) fn infer_concrete_call(
         let mut type_iter = type_args.into_iter();
         for (idx, param) in target_params.iter().enumerate() {
             match param.kind {
-                GenericParamKind::Magnitudo => {
+                GenericParamKind::Size => {
                     if let Some(ty) = size_iter.next()
                         && let Type::Param(sym) = caller_types.get(ty)
                     {
@@ -203,7 +203,7 @@ pub(crate) fn infer_concrete_call(
                         }
                     }
                 }
-                GenericParamKind::Typus => {
+                GenericParamKind::Type => {
                     if let Some(ty) = type_iter.next()
                         && !type_contains_symbolic(ty, caller_types, require_concrete_sizes)
                     {
@@ -211,7 +211,7 @@ pub(crate) fn infer_concrete_call(
                             Some((GenericBindingSource::Explicit, GenericWitness::Typus(ty)));
                     }
                 }
-                GenericParamKind::Via => {
+                GenericParamKind::Policy => {
                     if let Some(ty) = policy_iter.next()
                         && let Type::Param(sym) = caller_types.get(ty)
                     {
@@ -250,7 +250,7 @@ pub(crate) fn infer_concrete_call(
     for (param, entry) in target_params.iter().zip(bound) {
         let (source, witness) = match entry {
             Some(pair) => pair,
-            None if !require_concrete_sizes && param.kind == GenericParamKind::Magnitudo => {
+            None if !require_concrete_sizes && param.kind == GenericParamKind::Size => {
                 // Leave uninferred runtime size parameters symbolic on numeric-generic templates.
                 let sym = caller_interner.intern(target_interner.resolve(param.name));
                 (
@@ -360,7 +360,7 @@ pub(crate) fn rehome_bindings_for_target(
         .iter()
         .map(|param| {
             let witness = match param.kind {
-                GenericParamKind::Magnitudo => {
+                GenericParamKind::Size => {
                     let ty = size_args.next()?;
                     let Type::Param(symbol) = source_types.get(ty) else {
                         return None;
@@ -378,7 +378,7 @@ pub(crate) fn rehome_bindings_for_target(
                         ExplicitSize::Shape(_) | ExplicitSize::Name(_) => return None,
                     }
                 }
-                GenericParamKind::Typus => {
+                GenericParamKind::Type => {
                     let ty = type_args.next()?;
                     GenericWitness::Typus(import_semantic_type_basic(
                         &source_types,
@@ -387,7 +387,7 @@ pub(crate) fn rehome_bindings_for_target(
                         &mut imported,
                     ))
                 }
-                GenericParamKind::Via => {
+                GenericParamKind::Policy => {
                     let ty = policy_args.next()?;
                     let Type::Param(symbol) = source_types.get(ty) else {
                         return None;
@@ -849,9 +849,9 @@ pub(crate) fn import_semantic_type_basic(
 
 fn witness_sort(witness: GenericWitness) -> GenericParamKind {
     match witness {
-        GenericWitness::Typus(_) => GenericParamKind::Typus,
-        GenericWitness::Magnitudo(_) => GenericParamKind::Magnitudo,
-        GenericWitness::Via(_) => GenericParamKind::Via,
+        GenericWitness::Typus(_) => GenericParamKind::Type,
+        GenericWitness::Magnitudo(_) => GenericParamKind::Size,
+        GenericWitness::Via(_) => GenericParamKind::Policy,
     }
 }
 
@@ -877,7 +877,7 @@ impl CallTypeUnifier<'_> {
         match (self.target_types.get(formal), self.caller_types.get(actual)) {
             (Type::Param(sym), _) => {
                 let name = self.target_interner.resolve(*sym);
-                if let Some(&(idx, GenericParamKind::Typus)) = self.formal_index.get(name)
+                if let Some(&(idx, GenericParamKind::Type)) = self.formal_index.get(name)
                     && !type_contains_symbolic(
                         actual,
                         self.caller_types,
@@ -976,7 +976,7 @@ impl CallTypeUnifier<'_> {
         ) {
             (IndexExpr::Param(sym), _) => {
                 let name = self.target_interner.resolve(*sym);
-                if let Some(&(idx, GenericParamKind::Magnitudo)) = self.formal_index.get(name)
+                if let Some(&(idx, GenericParamKind::Size)) = self.formal_index.get(name)
                     && (!self.require_concrete_sizes
                         || !index_contains_symbolic(actual, self.caller_types))
                 {

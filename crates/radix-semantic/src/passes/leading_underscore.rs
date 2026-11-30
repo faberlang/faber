@@ -20,8 +20,8 @@ use crate::{SemanticError, SemanticErrorKind, WarningKind};
 use radix_lexer::Interner;
 
 use radix_syntax::{
-    BindingPattern, ClassMemberKind, ExField, Expr, ExprKind, FieldDecl, FuncDecl, Ident, Param,
-    Pattern, PatternBind, Program, Stmt, StmtKind, Visitor, walk_expr, walk_stmt,
+    BindingPattern, ClassMemberKind, Expr, ExprKind, ExtractField, FieldDecl, FuncDecl, Ident,
+    Param, Pattern, PatternBind, Program, Stmt, StmtKind, Visitor, walk_expr, walk_stmt,
 };
 
 const ISSUE_LEADING_UNDERSCORE: &str = "leading_underscore";
@@ -140,7 +140,7 @@ impl Checker<'_> {
     }
 
     /// An `ex` / pattern field binds its alias when written, else its name.
-    fn ex_field(&mut self, field: &ExField) {
+    fn ex_field(&mut self, field: &ExtractField) {
         self.ident(
             field.alias.as_ref().unwrap_or(&field.name),
             DeclarationKind::Local,
@@ -206,7 +206,7 @@ impl Checker<'_> {
     }
 
     /// A missing catch clause introduces no binding to inspect.
-    fn catch_binding(&mut self, catch: Option<&radix_syntax::CapeClause>) {
+    fn catch_binding(&mut self, catch: Option<&radix_syntax::CatchClause>) {
         if let Some(catch) = catch {
             self.ident(&catch.binding, DeclarationKind::Local);
         }
@@ -271,7 +271,7 @@ impl Checker<'_> {
                     }
                 }
             }
-            StmtKind::Ex(stmt) => {
+            StmtKind::Extract(stmt) => {
                 for field in &stmt.fields {
                     self.ex_field(field);
                 }
@@ -279,7 +279,7 @@ impl Checker<'_> {
                     self.ident(rest, DeclarationKind::Local);
                 }
             }
-            StmtKind::Itera(stmt) => {
+            StmtKind::For(stmt) => {
                 for group in &stmt.bindings {
                     for binding in group {
                         self.binding(binding, DeclarationKind::Local);
@@ -287,17 +287,17 @@ impl Checker<'_> {
                 }
                 self.catch_binding(stmt.catch.as_ref());
             }
-            StmtKind::Discerne(stmt) => {
+            StmtKind::Match(stmt) => {
                 for arm in &stmt.arms {
                     for pattern in &arm.patterns {
                         self.pattern(pattern);
                     }
                 }
             }
-            StmtKind::Si(stmt) => self.catch_binding(stmt.catch.as_ref()),
-            StmtKind::Dum(stmt) => self.catch_binding(stmt.catch.as_ref()),
-            StmtKind::Elige(stmt) => self.catch_binding(stmt.catch.as_ref()),
-            StmtKind::Fac(stmt) => self.catch_binding(stmt.catch.as_ref()),
+            StmtKind::If(stmt) => self.catch_binding(stmt.catch.as_ref()),
+            StmtKind::While(stmt) => self.catch_binding(stmt.catch.as_ref()),
+            StmtKind::Switch(stmt) => self.catch_binding(stmt.catch.as_ref()),
+            StmtKind::Do(stmt) => self.catch_binding(stmt.catch.as_ref()),
             _ => {}
         }
     }

@@ -102,7 +102,7 @@ fn file_interface_preserves_generic_size_producer_declarations() {
             name: "Vector".to_owned(),
             params: vec![InterfaceGenericParam {
                 name: "N".to_owned(),
-                kind: GenericParamKind::Magnitudo,
+                kind: GenericParamKind::Size,
             }],
             body: InterfaceTypeSnapshot::Vector(
                 Box::new(InterfaceTypeSnapshot::SizedNumeric(
@@ -126,7 +126,7 @@ fn file_interface_preserves_generic_size_producer_declarations() {
         wrapper.params,
         vec![InterfaceGenericParam {
             name: "T".to_owned(),
-            kind: GenericParamKind::Typus,
+            kind: GenericParamKind::Type,
         }]
     );
 }

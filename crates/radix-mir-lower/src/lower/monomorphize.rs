@@ -873,9 +873,9 @@ impl TemplateTables {
                         .map(|param| super::MirGenericParam {
                             name: param.name,
                             kind: match param.kind {
-                                ParamKind::Typus => radix_syntax::GenericParamKind::Typus,
-                                ParamKind::Magnitudo => radix_syntax::GenericParamKind::Magnitudo,
-                                ParamKind::Via => radix_syntax::GenericParamKind::Via,
+                                ParamKind::Typus => radix_syntax::GenericParamKind::Type,
+                                ParamKind::Magnitudo => radix_syntax::GenericParamKind::Size,
+                                ParamKind::Via => radix_syntax::GenericParamKind::Policy,
                             },
                             runtime_witness: param.runtime_witness,
                         })
@@ -3897,9 +3897,9 @@ fn generic_param_names(params: &[radix_hir::HirTypeParam]) -> Vec<OrderedParam> 
         .map(|param| OrderedParam {
             name: param.name,
             kind: match param.kind {
-                radix_syntax::GenericParamKind::Typus => ParamKind::Typus,
-                radix_syntax::GenericParamKind::Magnitudo => ParamKind::Magnitudo,
-                radix_syntax::GenericParamKind::Via => ParamKind::Via,
+                radix_syntax::GenericParamKind::Type => ParamKind::Typus,
+                radix_syntax::GenericParamKind::Size => ParamKind::Magnitudo,
+                radix_syntax::GenericParamKind::Policy => ParamKind::Via,
             },
             runtime_witness: None,
         })

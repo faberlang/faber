@@ -20,7 +20,7 @@
 use crate::lexer::{self, Token, TokenKind};
 use crate::locale::{KeywordSurface, LocalePack};
 use crate::parser;
-use crate::syntax::{DepthExceeded, Expr, ExprKind, IteraMode, Literal, RangeKind, StmtKind, Visitor, walk_stmt};
+use crate::syntax::{DepthExceeded, Expr, ExprKind, ForMode, Literal, RangeKind, StmtKind, Visitor, walk_stmt};
 
 /// Result of rewriting one source document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,9 +292,9 @@ impl Visitor for RangeVisitor<'_> {
     }
 
     fn visit_stmt(&mut self, stmt: &crate::syntax::Stmt) {
-        if let StmtKind::Itera(itera) = &stmt.kind {
+        if let StmtKind::For(itera) = &stmt.kind {
             for clause in &itera.clauses {
-                if !matches!(clause.mode, IteraMode::Ab) {
+                if !matches!(clause.mode, ForMode::Range) {
                     continue;
                 }
                 let mut head_qualified = false;

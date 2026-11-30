@@ -265,7 +265,7 @@ fn selective_import_survives_module_hir_load() {
         def_id: radix_types::DefId(radix_types::USER_DEF_ID_BASE + 42),
         kind: radix_hir::HirItemKind::Import(HirImport {
             path: radix_lexer::Symbol(2),
-            visibility: radix_syntax::Visibility::Privata,
+            visibility: radix_syntax::Visibility::Private,
             items: vec![
                 HirImportItem {
                     def_id: radix_types::DefId(radix_types::USER_DEF_ID_BASE + 40),
@@ -1436,7 +1436,7 @@ fn serialize_load_roundtrip_ok() {
                 domain: None,
                 def_id: radix_types::DefId(radix_types::USER_DEF_ID_BASE + 1),
                 name: radix_lexer::Symbol(1),
-                kind: radix_syntax::GenericParamKind::Typus,
+                kind: radix_syntax::GenericParamKind::Type,
                 constraint: radix_hir::HirTypeParamConstraint::Any,
                 span: radix_lexer::Span::default(),
                 default: None,

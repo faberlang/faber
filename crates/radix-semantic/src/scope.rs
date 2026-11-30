@@ -3032,7 +3032,7 @@ impl Resolver {
                                                 optional: false,
                                                 required: true,
                                                 modifier: None,
-                                                visibility: radix_syntax::MemberVisibility::Publica,
+                                                visibility: radix_syntax::MemberVisibility::Public,
                                                 init: None,
                                             })
                                             .collect(),

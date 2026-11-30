@@ -13,7 +13,7 @@ fn session() -> Session {
     Session::new(Config::default().with_latin_locale())
 }
 
-fn cases_of(source: &str) -> Vec<ProbaCase> {
+fn cases_of(source: &str) -> Vec<TestCase> {
     let analysis = analyze_prepared_program_name(&session(), "proba_test.fab", source)
         .unwrap_or_else(|err| panic!("source should analyze: {err:?}"));
     inventory_cases(&analysis.hir, &analysis.interner)
@@ -45,7 +45,7 @@ impl Script {
 }
 
 impl CaseExecutor for Script {
-    fn run_attempt(&mut self, case: &ProbaCase, timeout: Option<Duration>) -> Attempt {
+    fn run_attempt(&mut self, case: &TestCase, timeout: Option<Duration>) -> Attempt {
         self.attempts
             .borrow_mut()
             .push((case.name.clone(), timeout));

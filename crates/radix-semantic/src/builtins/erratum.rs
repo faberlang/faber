@@ -138,7 +138,7 @@ pub fn inject_hir_item(
             type_params: vec![HirTypeParam {
                 domain: None,
                 def_id: resolver.fresh_def_id(),
-                kind: radix_syntax::GenericParamKind::Typus,
+                kind: radix_syntax::GenericParamKind::Type,
                 name: payload_param,
                 span: Span::default(),
                 constraint: HirTypeParamConstraint::Any,

@@ -122,14 +122,14 @@ fn carried_reduction_head_shapes_and_stop_statement_parse() {
         );
         assert_eq!(reduction.bindings.len(), reduction.clauses.len());
         if source.contains("if condition then stop") {
-            let StmtKind::Si(if_stmt) = &reduction.body.statements[0].kind else {
+            let StmtKind::If(if_stmt) = &reduction.body.statements[0].kind else {
                 panic!("expected conditional carrying stop");
             };
             assert!(
-                matches!(if_stmt.then, IfBody::Ergo(ref nested) if matches!(nested.kind, StmtKind::Siste))
+                matches!(if_stmt.then, IfBody::Then(ref nested) if matches!(nested.kind, StmtKind::Stop))
             );
         } else {
-            assert!(matches!(reduction.body.statements[0].kind, StmtKind::Siste));
+            assert!(matches!(reduction.body.statements[0].kind, StmtKind::Stop));
         }
     }
 }

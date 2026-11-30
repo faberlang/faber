@@ -19,7 +19,7 @@ fn discerne_first_arm_pattern(
         panic!("expected function");
     };
     let body = func.body.as_ref().expect("body");
-    let StmtKind::Discerne(stmt) = &body.statements[0].kind else {
+    let StmtKind::Match(stmt) = &body.statements[0].kind else {
         panic!("expected discerne statement");
     };
     &stmt.arms[arm_index].patterns[0]

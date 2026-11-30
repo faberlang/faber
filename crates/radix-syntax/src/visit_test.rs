@@ -1,14 +1,14 @@
 use super::{DepthExceeded, MAX_VISIT_DEPTH, Visitor, walk_expr, walk_stmt, walk_type_expr};
 use crate::TypeFormLevel;
-use crate::{AstMutability, ExField, PathPattern};
+use crate::{AstMutability, ExtractField, PathPattern};
 use crate::{
-    AstParamMode, BinOp, BinaryExpr, BindingPattern, BlockStmt, CapeClause, CasuArm, ClausuraBody,
-    ClausuraExpr, ContractRefExpr, DiscerneStmt, Expr, ExprKind, FacStmt, FuncDecl, FuncTypeExpr,
-    GenericParamDefault, GenericParamKind, Ident, IfBody, IteraClause, IteraMode, IteraStmt,
-    Literal, Param, Pattern, PatternBind, ProbandumBody, ProbandumDecl, SecusClause, SiStmt, Stmt,
+    AstParamMode, BinOp, BinaryExpr, BindingPattern, BlockStmt, CatchClause, ClausuraBody,
+    ClausuraExpr, ContractRefExpr, DescribeBody, DescribeDecl, DoStmt, ElseClause, Expr, ExprKind,
+    ForClause, ForMode, ForStmt, FuncDecl, FuncTypeExpr, GenericParamDefault, GenericParamKind,
+    Ident, IfBody, IfStmt, Literal, MatchArm, MatchStmt, Param, Pattern, PatternBind, Stmt,
     StmtKind, TypeExpr, TypeExprKind, TypeParam,
 };
-use crate::{PraeparaBlock, PraeparaKind};
+use crate::{TestHookBlock, TestHookKind};
 use radix_lexer::{Span, Symbol};
 
 /// Visitor that records depth-limit hits instead of panicking.
@@ -319,12 +319,12 @@ fn walk_func_decl_err() {
 
 #[test]
 fn walk_probandum_setup() {
-    let probandum = ProbandumDecl {
+    let probandum = DescribeDecl {
         name: Symbol(1),
         modifiers: vec![],
-        body: ProbandumBody {
-            setup: vec![PraeparaBlock {
-                kind: PraeparaKind::Praepara,
+        body: DescribeBody {
+            setup: vec![TestHookBlock {
+                kind: TestHookKind::Setup,
                 all: false,
                 body: test_block(),
                 span: Span::new(0, 1),
@@ -336,7 +336,7 @@ fn walk_probandum_setup() {
     };
     let stmt = Stmt {
         id: 0,
-        kind: StmtKind::Probandum(probandum),
+        kind: StmtKind::Describe(probandum),
         span: Span::new(0, 1),
         annotations: vec![],
         leading_trivia: vec![],
@@ -351,8 +351,8 @@ fn walk_probandum_setup() {
 
 /// A `si` statement with `depth` recursive `SecusClause::Sin` tails: the
 /// root condition plus `depth` else-if links.
-fn deep_sin_chain(depth: usize) -> SiStmt {
-    let mut stmt = SiStmt {
+fn deep_sin_chain(depth: usize) -> IfStmt {
+    let mut stmt = IfStmt {
         cond: Box::new(lit_expr(0)),
         then: IfBody::Block(test_block()),
         catch: None,
@@ -360,11 +360,11 @@ fn deep_sin_chain(depth: usize) -> SiStmt {
     };
     for i in 0..depth {
         let id = u32::try_from(i.saturating_add(1)).unwrap_or(u32::MAX);
-        stmt = SiStmt {
+        stmt = IfStmt {
             cond: Box::new(lit_expr(id)),
             then: IfBody::Block(test_block()),
             catch: None,
-            else_: Some(SecusClause::Sin {
+            else_: Some(ElseClause::ElseIf {
                 stmt: Box::new(stmt),
                 leading_trivia: Vec::new(),
             }),
@@ -375,10 +375,10 @@ fn deep_sin_chain(depth: usize) -> SiStmt {
 
 #[test]
 fn walk_si_walks_catch_binding_and_body() {
-    let si = SiStmt {
+    let si = IfStmt {
         cond: Box::new(lit_expr(0)),
         then: IfBody::Block(test_block()),
-        catch: Some(CapeClause {
+        catch: Some(CatchClause {
             leading_trivia: Vec::new().into_boxed_slice(),
             binding: test_ident(1),
             body: test_block(),
@@ -388,7 +388,7 @@ fn walk_si_walks_catch_binding_and_body() {
     };
     let stmt = Stmt {
         id: 0,
-        kind: StmtKind::Si(si),
+        kind: StmtKind::If(si),
         span: Span::new(0, 1),
         annotations: vec![],
         leading_trivia: vec![],
@@ -410,7 +410,7 @@ fn sin_tail_chain_beyond_max_depth_fails_closed() {
     let si = deep_sin_chain(MAX_VISIT_DEPTH + 10);
     let stmt = Stmt {
         id: 0,
-        kind: StmtKind::Si(si),
+        kind: StmtKind::If(si),
         span: Span::new(0, 1),
         annotations: vec![],
         leading_trivia: vec![],
@@ -433,7 +433,7 @@ fn sin_tail_chain_within_max_depth_walks_clean() {
     let si = deep_sin_chain(MAX_VISIT_DEPTH / 4);
     let stmt = Stmt {
         id: 0,
-        kind: StmtKind::Si(si),
+        kind: StmtKind::If(si),
         span: Span::new(0, 1),
         annotations: vec![],
         leading_trivia: vec![],
@@ -454,11 +454,11 @@ fn walk_discern_patterns() {
         bind: Some(PatternBind::Bindings {
             mutability: AstMutability::Immutable,
             bindings: vec![
-                ExField {
+                ExtractField {
                     name: test_ident(5),
                     alias: Some(test_ident(6)),
                 },
-                ExField {
+                ExtractField {
                     name: test_ident(7),
                     alias: None,
                 },
@@ -467,10 +467,10 @@ fn walk_discern_patterns() {
         span: Span::new(0, 1),
     });
 
-    let discerne = DiscerneStmt {
+    let discerne = MatchStmt {
         exhaustive: false,
         subjects: vec![],
-        arms: vec![CasuArm {
+        arms: vec![MatchArm {
             patterns: vec![ident_pattern, path_pattern],
             body: IfBody::Block(test_block()),
             span: Span::new(0, 1),
@@ -479,7 +479,7 @@ fn walk_discern_patterns() {
     };
     let stmt = Stmt {
         id: 0,
-        kind: StmtKind::Discerne(discerne),
+        kind: StmtKind::Match(discerne),
         span: Span::new(0, 1),
         annotations: vec![],
         leading_trivia: vec![],
@@ -579,9 +579,9 @@ fn plain_param(ty: u32, name: u32) -> Param {
 /// element binder, in source order.
 #[test]
 fn walk_itera_walks_apud_and_filum_idents() {
-    let itera = IteraStmt {
-        clauses: vec![IteraClause {
-            mode: IteraMode::Ex,
+    let itera = ForStmt {
+        clauses: vec![ForClause {
+            mode: ForMode::From,
             sources: vec![lit_expr(0)],
         }],
         apud: vec![vec![test_ident(10), test_ident(11)]],
@@ -595,7 +595,7 @@ fn walk_itera_walks_apud_and_filum_idents() {
     };
     let stmt = Stmt {
         id: 0,
-        kind: StmtKind::Itera(itera),
+        kind: StmtKind::For(itera),
         span: Span::new(0, 1),
         annotations: vec![],
         leading_trivia: vec![],
@@ -624,10 +624,10 @@ fn walk_clausura_fac_walks_catch_binding_and_body() {
             is_pure: false,
             ret: None,
             err: None,
-            body: ClausuraBody::Fac(FacStmt {
-                modifier: crate::FacModifier::None,
+            body: ClausuraBody::Fac(DoStmt {
+                modifier: crate::DoModifier::None,
                 body: test_block(),
-                catch: Some(CapeClause {
+                catch: Some(CatchClause {
                     leading_trivia: Vec::new().into_boxed_slice(),
                     binding: test_ident(1),
                     body: test_block(),
@@ -685,10 +685,10 @@ fn walk_type_expr_func_walks_err() {
 fn walk_func_decl_walks_type_params() {
     let mut decl = plain_func(19);
     decl.type_params = vec![TypeParam {
-        kind: GenericParamKind::Typus,
+        kind: GenericParamKind::Type,
         name: test_ident(20),
         numeric_marker: None,
-        default: Some(GenericParamDefault::Typus(Box::new(named_type(21)))),
+        default: Some(GenericParamDefault::Type(Box::new(named_type(21)))),
         domain: None,
         bounds: vec![ContractRefExpr {
             name: test_ident(22),
@@ -754,8 +754,8 @@ fn param_int_walker_visits_width_names_for_both_signednesses() {
         let mut ty = infer_type();
         ty.kind = TypeExprKind::ParamInt {
             signed,
-            width: Box::new(crate::FiguraExpr::Add(
-                Box::new(crate::FiguraExpr::Var(test_ident(42))),
+            width: Box::new(crate::ShapeExpr::Add(
+                Box::new(crate::ShapeExpr::Var(test_ident(42))),
                 1,
             )),
         };

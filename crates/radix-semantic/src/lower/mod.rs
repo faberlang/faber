@@ -164,8 +164,8 @@ use radix_hir::{
 };
 use radix_lexer::{Interner, Span, Symbol};
 use radix_syntax::{
-    BlockStmt, GenericParamKind, IncipitStmt, PraeparaBlock, PraeparaKind, ProbaCase,
-    ProbaModifier, ProbandumDecl, Program, Stmt, StmtKind, Trivia, TypeMode,
+    BlockStmt, DescribeDecl, EntryStmt, GenericParamKind, Program, Stmt, StmtKind, TestCase,
+    TestHookBlock, TestHookKind, TestModifier, Trivia, TypeMode,
 };
 
 /// Map a type-position access marker onto the HIR parameter-mode fact.
@@ -176,8 +176,8 @@ use radix_syntax::{
 /// to `Owned` (owned-by-callee), the same mode an unmarked parameter takes.
 pub(super) fn type_mode_hir_param_mode(mode: TypeMode) -> HirParamMode {
     match mode {
-        TypeMode::De => HirParamMode::De,
-        TypeMode::In => HirParamMode::In,
+        TypeMode::Ref => HirParamMode::De,
+        TypeMode::Mut => HirParamMode::In,
         TypeMode::Own | TypeMode::Copy => HirParamMode::Owned,
     }
 }
@@ -189,8 +189,8 @@ pub(super) fn type_mode_hir_param_mode(mode: TypeMode) -> HirParamMode {
 /// value ownership. No type is interned by either mapping helper.
 pub(super) fn type_mode_semantic_param_mode(mode: TypeMode) -> SemanticParamMode {
     match mode {
-        TypeMode::De => SemanticParamMode::Ref,
-        TypeMode::In => SemanticParamMode::MutRef,
+        TypeMode::Ref => SemanticParamMode::Ref,
+        TypeMode::Mut => SemanticParamMode::MutRef,
         TypeMode::Own | TypeMode::Copy => SemanticParamMode::Owned,
     }
 }
@@ -510,7 +510,7 @@ impl<'a> Lowerer<'a> {
     /// True when `name` is a body-visible `typus` (type) generic parameter.
     pub(super) fn is_lexical_type_param(&self, name: Symbol) -> bool {
         self.lexical_generic_param_kind(name)
-            .is_some_and(|kind| kind == GenericParamKind::Typus)
+            .is_some_and(|kind| kind == GenericParamKind::Type)
     }
 
     /// The declared kind (`typus` or `magnitudo`) of a body-visible generic
@@ -581,7 +581,7 @@ impl<'a> Lowerer<'a> {
         for stmt in &program.statements {
             self.current_span = stmt.span;
 
-            if let StmtKind::Incipit(entry_stmt) = &stmt.kind {
+            if let StmtKind::Entry(entry_stmt) = &stmt.kind {
                 let (block, annotations, args_name, is_async) =
                     self.lower_incipit_entry(stmt, entry_stmt);
                 entry_annotations = annotations;
@@ -592,7 +592,7 @@ impl<'a> Lowerer<'a> {
                 let lowered_items = self.lower_stmt_items(stmt);
                 // A suite holding no case lowers to no item; it is still a
                 // declaration, never an executable statement for the entry.
-                let is_suite = matches!(&stmt.kind, StmtKind::Probandum(_));
+                let is_suite = matches!(&stmt.kind, StmtKind::Describe(_));
                 if lowered_items.is_empty() && !is_suite {
                     // Keep one scope across all implicit-entry statements so a local
                     // introduced by an earlier statement resolves in later ones.
@@ -613,9 +613,9 @@ impl<'a> Lowerer<'a> {
                             | StmtKind::TypeAlias(_)
                             | StmtKind::Schema(_)
                             | StmtKind::Import(_)
-                            | StmtKind::Proba(_)
-                            | StmtKind::Probandum(_)
-                            | StmtKind::Incipit(_)
+                            | StmtKind::Test(_)
+                            | StmtKind::Describe(_)
+                            | StmtKind::Entry(_)
                     ) {
                         beside_entry_spans.push(stmt.span);
                     }
@@ -685,7 +685,7 @@ impl<'a> Lowerer<'a> {
     fn lower_incipit_entry(
         &mut self,
         stmt: &Stmt,
-        entry_stmt: &IncipitStmt,
+        entry_stmt: &EntryStmt,
     ) -> (HirBlock, Vec<HirAnnotation>, Option<Symbol>, bool) {
         let entry_trivia = Self::hir_trivia(&stmt.leading_trivia);
         let start_anchor = self.register_attachment(HirTriviaOwnerKind::Entry, None, entry_trivia);
@@ -1205,8 +1205,8 @@ impl<'a> Lowerer<'a> {
             StmtKind::TypeAlias(decl) => self.lower_typus(stmt, decl).into_iter().collect(),
             StmtKind::Schema(decl) => self.lower_schema(stmt, decl).into_iter().collect(),
             StmtKind::Import(decl) => self.lower_importa(stmt, decl).into_iter().collect(),
-            StmtKind::Proba(case) => vec![self.lower_proba_item(case, &[], &[], &[])],
-            StmtKind::Probandum(suite) => {
+            StmtKind::Test(case) => vec![self.lower_proba_item(case, &[], &[], &[])],
+            StmtKind::Describe(suite) => {
                 let mut items = Vec::new();
                 self.lower_probandum_items(suite, &[], &[], &[], &mut items);
                 items
@@ -1222,9 +1222,9 @@ impl<'a> Lowerer<'a> {
     /// semantic analysis. Only `omnia` hooks flow into nested suites.
     fn lower_probandum_items(
         &mut self,
-        suite: &ProbandumDecl,
-        inherited_setup: &[&PraeparaBlock],
-        inherited_modifiers: &[ProbaModifier],
+        suite: &DescribeDecl,
+        inherited_setup: &[&TestHookBlock],
+        inherited_modifiers: &[TestModifier],
         suite_path: &[Symbol],
         out: &mut Vec<HirItem>,
     ) {
@@ -1241,10 +1241,10 @@ impl<'a> Lowerer<'a> {
             .map(|setup| HirTestHook {
                 suite_path: combined_suite_path.clone(),
                 kind: match setup.kind {
-                    PraeparaKind::Praepara => HirTestHookKind::Praepara,
-                    PraeparaKind::Praeparabit => HirTestHookKind::Praeparabit,
-                    PraeparaKind::Postpara => HirTestHookKind::Postpara,
-                    PraeparaKind::Postparabit => HirTestHookKind::Postparabit,
+                    TestHookKind::Setup => HirTestHookKind::Praepara,
+                    TestHookKind::SetupAsync => HirTestHookKind::Praeparabit,
+                    TestHookKind::Teardown => HirTestHookKind::Postpara,
+                    TestHookKind::TeardownAsync => HirTestHookKind::Postparabit,
                 },
                 all: setup.all,
                 body: self.lower_block(&setup.body),
@@ -1298,9 +1298,9 @@ impl<'a> Lowerer<'a> {
     /// construct; cleanup is not arranged on early returns or alternate exits.
     fn lower_proba_item(
         &mut self,
-        case: &ProbaCase,
-        inherited_setup: &[&PraeparaBlock],
-        inherited_modifiers: &[ProbaModifier],
+        case: &TestCase,
+        inherited_setup: &[&TestHookBlock],
+        inherited_modifiers: &[TestModifier],
         suite_path: &[Symbol],
     ) -> HirItem {
         let def_id = self.next_def_id();
@@ -1311,10 +1311,7 @@ impl<'a> Lowerer<'a> {
         // typecheck and codegen can use the normal function path.
         let mut stmts = Vec::new();
         for setup in inherited_setup {
-            if matches!(
-                setup.kind,
-                PraeparaKind::Praepara | PraeparaKind::Praeparabit
-            ) {
+            if matches!(setup.kind, TestHookKind::Setup | TestHookKind::SetupAsync) {
                 stmts.extend(self.lower_block(&setup.body).statements);
             }
         }
@@ -1328,7 +1325,7 @@ impl<'a> Lowerer<'a> {
         for setup in inherited_setup {
             if matches!(
                 setup.kind,
-                PraeparaKind::Postpara | PraeparaKind::Postparabit
+                TestHookKind::Teardown | TestHookKind::TeardownAsync
             ) {
                 stmts.extend(self.lower_block(&setup.body).statements);
             }
@@ -1378,23 +1375,23 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Map every test modifier onto its HIR twin, one for one.
-    fn lower_test_modifiers(modifiers: &[ProbaModifier]) -> Vec<HirTestModifier> {
+    fn lower_test_modifiers(modifiers: &[TestModifier]) -> Vec<HirTestModifier> {
         modifiers.iter().map(Self::lower_test_modifier).collect()
     }
 
     /// Preserve test-selection metadata without interpreting harness policy.
-    fn lower_test_modifier(modifier: &ProbaModifier) -> HirTestModifier {
+    fn lower_test_modifier(modifier: &TestModifier) -> HirTestModifier {
         match modifier {
-            ProbaModifier::Erratur => HirTestModifier::Erratur,
-            ProbaModifier::Omitte(reason) => HirTestModifier::Omitte(*reason),
-            ProbaModifier::Futurum(reason) => HirTestModifier::Futurum(*reason),
-            ProbaModifier::Solum => HirTestModifier::Solum,
-            ProbaModifier::Tag(tag) => HirTestModifier::Tag(*tag),
-            ProbaModifier::Temporis(n) => HirTestModifier::Temporis(*n),
-            ProbaModifier::Metior => HirTestModifier::Metior,
-            ProbaModifier::Repete(n) => HirTestModifier::Repete(*n),
-            ProbaModifier::Fragilis(n) => HirTestModifier::Fragilis(*n),
-            ProbaModifier::SolumIn(env) => HirTestModifier::SolumIn(*env),
+            TestModifier::ExpectedFailure => HirTestModifier::Erratur,
+            TestModifier::Skip(reason) => HirTestModifier::Omitte(*reason),
+            TestModifier::Future(reason) => HirTestModifier::Futurum(*reason),
+            TestModifier::Only => HirTestModifier::Solum,
+            TestModifier::Tag(tag) => HirTestModifier::Tag(*tag),
+            TestModifier::Timeout(n) => HirTestModifier::Temporis(*n),
+            TestModifier::Measure => HirTestModifier::Metior,
+            TestModifier::Repeat(n) => HirTestModifier::Repete(*n),
+            TestModifier::Flaky(n) => HirTestModifier::Fragilis(*n),
+            TestModifier::OnlyIn(env) => HirTestModifier::SolumIn(*env),
         }
     }
 
@@ -1408,7 +1405,7 @@ impl<'a> Lowerer<'a> {
     fn lower_ergo_body(&mut self, body: &radix_syntax::IfBody) -> HirBlock {
         match body {
             radix_syntax::IfBody::Block(block) => self.lower_block(block),
-            radix_syntax::IfBody::Ergo(stmt) => {
+            radix_syntax::IfBody::Then(stmt) => {
                 let stmts = stmt::lower_stmt_expanded(self, stmt);
                 self.attach_stmt_trivia(stmt, &stmts);
                 HirBlock::simple(stmts, None, self.current_span)

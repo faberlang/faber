@@ -258,7 +258,7 @@ fn ref_local_reads_through_a_place() {
     let decl = first_local(&result);
     assert_eq!(decl.mutability, Mutability::Mutable, "the name re-points");
     let ty = decl.ty.as_ref().expect("ref local type");
-    assert_eq!(ty.mode, Some(TypeMode::De));
+    assert_eq!(ty.mode, Some(TypeMode::Ref));
 }
 
 #[test]
@@ -402,13 +402,13 @@ fn field_modifiers(result: &ParseResult) -> Vec<Option<radix_syntax::FieldModifi
 
 #[test]
 fn let_and_mut_field_modifiers_parse_in_english_and_latin() {
-    use radix_syntax::FieldModifier::{Fixum, Varia};
+    use radix_syntax::FieldModifier::{Let, Mut};
     let english = parse_en("class P {\n    let int x\n    mut int y = 3\n}\n");
     assert!(english.success(), "{:?}", english.errors);
-    assert_eq!(field_modifiers(&english), vec![Some(Fixum), Some(Varia)]);
+    assert_eq!(field_modifiers(&english), vec![Some(Let), Some(Mut)]);
     let latin = parse_program_la("genus P {\n    sit numerus x\n    varia numerus y = 3\n}\n");
     assert!(latin.success(), "{:?}", latin.errors);
-    assert_eq!(field_modifiers(&latin), vec![Some(Fixum), Some(Varia)]);
+    assert_eq!(field_modifiers(&latin), vec![Some(Let), Some(Mut)]);
 }
 
 #[test]

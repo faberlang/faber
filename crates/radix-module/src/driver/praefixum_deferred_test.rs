@@ -87,7 +87,7 @@ fn box_contract() -> ModuleImportContract {
                 required: true,
                 default: None,
                 modifier: None,
-                visibility: crate::syntax::MemberVisibility::Publica,
+                visibility: crate::syntax::MemberVisibility::Public,
             }],
             methods: vec![InterfaceMethodExport {
                 name: "get".to_owned(),
@@ -104,7 +104,7 @@ fn box_contract() -> ModuleImportContract {
                     is_free: false,
                     is_pure: false,
                 },
-                visibility: crate::syntax::MemberVisibility::Publica,
+                visibility: crate::syntax::MemberVisibility::Public,
                 unavailable: Vec::new(),
             }],
             annotation_contract: None,

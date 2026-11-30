@@ -299,7 +299,7 @@ pub(super) fn analyze_kernel(
         let uniform_locals = function
             .type_params
             .iter()
-            .filter(|param| param.kind == radix_syntax::GenericParamKind::Magnitudo)
+            .filter(|param| param.kind == radix_syntax::GenericParamKind::Size)
             .map(|param| param.def_id)
             .chain(function.params.iter().filter_map(|param| {
                 is_prelaunch_scalar_param_ty(ctx.types, param.ty).then_some(param.def_id)
@@ -320,7 +320,7 @@ pub(super) fn analyze_kernel(
             size_params_by_name: function
                 .type_params
                 .iter()
-                .filter(|param| param.kind == radix_syntax::GenericParamKind::Magnitudo)
+                .filter(|param| param.kind == radix_syntax::GenericParamKind::Size)
                 .map(|param| (param.name, param.def_id))
                 .collect(),
             prelaunch,

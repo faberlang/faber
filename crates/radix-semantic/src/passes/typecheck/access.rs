@@ -221,7 +221,7 @@ impl TypeChecker<'_> {
                 .iter()
                 .filter(|member| {
                     self.declared_field_modifier(**member, name)
-                        .is_some_and(|modifier| modifier != radix_syntax::FieldModifier::Varia)
+                        .is_some_and(|modifier| modifier != radix_syntax::FieldModifier::Mut)
                 })
                 .map(|member| self.display_union_constituent(*member))
                 .collect::<Vec<_>>();
@@ -239,7 +239,7 @@ impl TypeChecker<'_> {
             return;
         }
         match self.declared_field_modifier(object_ty, name) {
-            Some(radix_syntax::FieldModifier::Fixum) => {
+            Some(radix_syntax::FieldModifier::Let) => {
                 self.immutable_assignment_with_args(
                     "assignment_to_fixum_field",
                     span,

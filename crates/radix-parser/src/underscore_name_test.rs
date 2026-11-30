@@ -63,7 +63,7 @@ fn assert_en_issue(source: &str, issue: &str) {
 #[test]
 fn range_loop_binder_is_optional() {
     let result = parse_ok_la("itera ab 0 ‥ 512 { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+    let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera");
     };
     assert!(

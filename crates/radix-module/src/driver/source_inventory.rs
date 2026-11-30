@@ -19,7 +19,7 @@
 use super::{ParsedSourceBody, Session, parse_frontend_source};
 use crate::diagnostics::{Diagnostic, Span};
 use crate::lexer::Interner;
-use crate::syntax::{ProbandumDecl, Program, StmtKind};
+use crate::syntax::{DescribeDecl, Program, StmtKind};
 use std::collections::BTreeMap;
 
 /// One counted construct: how many times it appears and where it first does.
@@ -98,7 +98,7 @@ pub(crate) fn inventory(program: &Program, interner: &Interner) -> Inventory {
     let mut inv = Inventory::new();
     for stmt in &program.statements {
         bump(&mut inv, "", format!("top:{}", kind_name(&stmt.kind)), stmt.span);
-        if let StmtKind::Probandum(decl) = &stmt.kind {
+        if let StmtKind::Describe(decl) = &stmt.kind {
             count_suite(&mut inv, "", decl, interner);
         }
     }
@@ -132,7 +132,7 @@ pub(crate) fn lost(source: &Inventory, output: &Inventory) -> Vec<LostConstruct>
 
 /// Extend the suite path before counting hooks, named tests, and child-suite declarations.
 /// Bodies stay opaque so this guard remains independent of HIR meaning fingerprinting.
-fn count_suite(inv: &mut Inventory, parent: &str, decl: &ProbandumDecl, interner: &Interner) {
+fn count_suite(inv: &mut Inventory, parent: &str, decl: &DescribeDecl, interner: &Interner) {
     let here = format!("{parent}/{}", interner.resolve(decl.name));
     for hook in &decl.body.setup {
         bump(inv, &here, format!("hook:{:?}:all={}", hook.kind, hook.all), hook.span);
@@ -171,34 +171,34 @@ fn kind_name(kind: &StmtKind) -> &'static str {
         StmtKind::Enum(_) => "enum",
         StmtKind::Union(_) => "union",
         StmtKind::Import(_) => "import",
-        StmtKind::Probandum(_) => "probandum",
-        StmtKind::Proba(_) => "proba",
-        StmtKind::Ex(_) => "ex",
+        StmtKind::Describe(_) => "probandum",
+        StmtKind::Test(_) => "proba",
+        StmtKind::Extract(_) => "ex",
         StmtKind::Block(_) => "block",
         StmtKind::Expr(_) => "expr",
         StmtKind::IncDec(_) => "incdec",
-        StmtKind::Si(_) => "si",
-        StmtKind::Dum(_) => "dum",
-        StmtKind::Itera(_) => "itera",
-        StmtKind::Siste => "siste",
-        StmtKind::Elige(_) => "elige",
-        StmtKind::Discerne(_) => "discerne",
-        StmtKind::Custodi(_) => "custodi",
-        StmtKind::Fac(_) => "fac",
-        StmtKind::Redde(_) => "redde",
-        StmtKind::ReddeFilum(_) => "redde_filum",
-        StmtKind::Rumpe(_) => "rumpe",
-        StmtKind::Perge(_) => "perge",
-        StmtKind::Iace(_) => "iace",
-        StmtKind::Mori(_) => "mori",
-        StmtKind::Tacet(_) => "tacet",
-        StmtKind::Adfirma(_) => "adfirma",
+        StmtKind::If(_) => "si",
+        StmtKind::While(_) => "dum",
+        StmtKind::For(_) => "itera",
+        StmtKind::Stop => "siste",
+        StmtKind::Switch(_) => "elige",
+        StmtKind::Match(_) => "discerne",
+        StmtKind::Guard(_) => "custodi",
+        StmtKind::Do(_) => "fac",
+        StmtKind::Return(_) => "redde",
+        StmtKind::ReturnThread(_) => "redde_filum",
+        StmtKind::Break(_) => "rumpe",
+        StmtKind::Continue(_) => "perge",
+        StmtKind::Throw(_) => "iace",
+        StmtKind::Panic(_) => "mori",
+        StmtKind::Pass(_) => "tacet",
+        StmtKind::Assert(_) => "adfirma",
         StmtKind::Require(_) => "require",
         StmtKind::Reject(_) => "reject",
-        StmtKind::Scribe(_) => "scribe",
-        StmtKind::Incipit(_) => "incipit",
-        StmtKind::Reddet(_) => "reddet",
-        StmtKind::Tacebit(_) => "tacebit",
+        StmtKind::Output(_) => "scribe",
+        StmtKind::Entry(_) => "incipit",
+        StmtKind::ReturnAwait(_) => "reddet",
+        StmtKind::AwaitDiscard(_) => "tacebit",
     }
 }
 
