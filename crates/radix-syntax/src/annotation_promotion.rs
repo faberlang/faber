@@ -18,10 +18,10 @@
 //! [`verte_rust_methodus`] is a spelling selector, not a backend-availability check.
 
 use crate::{
-    Annotation, AnnotationField, AnnotationFieldValue, AnnotationKind, AnnotationStmt,
-    BracedAnnotation, TypeExpr,
+    Annotation, AnnotationFamily, AnnotationField, AnnotationFieldKey, AnnotationFieldValue,
+    AnnotationKind, AnnotationStmt, BracedAnnotation, TypeExpr,
 };
-use radix_lexer::{Interner, Symbol, Token, TokenKind};
+use radix_lexer::{Interner, KeywordId, Symbol, Token, TokenKind};
 
 /// Recognition outcome that keeps an unrelated form distinct from invalid recognized syntax.
 ///
@@ -125,11 +125,11 @@ pub struct VerteView {
 ///
 /// Panics if a symbol inspected through `Interner::resolve` is out of range.
 pub fn braced_nondum_view(braced: &BracedAnnotation, interner: &Interner) -> Option<NondumView> {
-    if !crate::braced_family_is(braced, interner, "nondum") {
+    if !crate::braced_family_is(braced, interner, AnnotationFamily::Unimplemented) {
         return None;
     }
-    let target_field = find_field(braced, "target", interner);
-    let ratio_field = find_field(braced, "ratio", interner);
+    let target_field = find_field(braced, AnnotationFieldKey::Target, interner);
+    let ratio_field = find_field(braced, AnnotationFieldKey::Reason, interner);
     Some(NondumView {
         target: target_field.and_then(ident_symbol_from_field),
         ratio: ratio_field.and_then(string_from_field),
@@ -153,10 +153,10 @@ pub fn braced_radix_lane_view(
     braced: &BracedAnnotation,
     interner: &Interner,
 ) -> Option<RadixLaneView> {
-    if !crate::braced_family_is(braced, interner, "radix") {
+    if !crate::braced_family_is(braced, interner, AnnotationFamily::Radix) {
         return None;
     }
-    let lane_field = find_field(braced, "lane", interner)?;
+    let lane_field = find_field(braced, AnnotationFieldKey::Lane, interner)?;
     let lane = string_from_field(lane_field)?;
     Some(RadixLaneView {
         lane,
@@ -180,10 +180,10 @@ pub fn braced_radix_lane_view_strict(
     braced: &BracedAnnotation,
     interner: &Interner,
 ) -> AnnotationView<RadixLaneView> {
-    if !crate::braced_family_is(braced, interner, "radix") {
+    if !crate::braced_family_is(braced, interner, AnnotationFamily::Radix) {
         return AnnotationView::Absent;
     }
-    let Some(lane_field) = find_field(braced, "lane", interner) else {
+    let Some(lane_field) = find_field(braced, AnnotationFieldKey::Lane, interner) else {
         return AnnotationView::Absent;
     };
     match string_from_field(lane_field) {
@@ -215,20 +215,20 @@ pub fn braced_radix_typus_view<'a>(
     braced: &'a BracedAnnotation,
     interner: &Interner,
 ) -> Option<RadixTypusView<'a>> {
-    if !crate::braced_family_is(braced, interner, "radix") {
+    if !crate::braced_family_is(braced, interner, AnnotationFamily::Radix) {
         return None;
     }
     // A lane field claims the directive even when its value is invalid; do not reinterpret it
     // as a type domain and hide the lane error from the strict lane recognizer.
-    if find_field(braced, "lane", interner).is_some() {
+    if find_field(braced, AnnotationFieldKey::Lane, interner).is_some() {
         return None;
     }
-    let param_field = find_field(braced, "param", interner)?;
+    let param_field = find_field(braced, AnnotationFieldKey::Param, interner)?;
     let param = ident_symbol_from_field(param_field)?;
     let allowed = braced
         .fields
         .iter()
-        .filter(|field| interner.resolve(field.name.name) == "allowed")
+        .filter(|field| field.key == Some(AnnotationFieldKey::Allowed))
         .filter_map(|field| type_from_field(field))
         .collect();
     Some(RadixTypusView {
@@ -255,16 +255,16 @@ pub fn braced_radix_typus_view_strict<'a>(
     braced: &'a BracedAnnotation,
     interner: &Interner,
 ) -> AnnotationView<RadixTypusView<'a>> {
-    if !crate::braced_family_is(braced, interner, "radix") {
+    if !crate::braced_family_is(braced, interner, AnnotationFamily::Radix) {
         return AnnotationView::Absent;
     }
     // A lane field claims the directive even when its value is invalid; do not reinterpret it
     // as a type domain and hide the lane error from the strict lane recognizer.
-    if find_field(braced, "lane", interner).is_some() {
+    if find_field(braced, AnnotationFieldKey::Lane, interner).is_some() {
         return AnnotationView::Absent;
     }
-    if find_field(braced, "param", interner).is_none()
-        && find_field(braced, "allowed", interner).is_none()
+    if find_field(braced, AnnotationFieldKey::Param, interner).is_none()
+        && find_field(braced, AnnotationFieldKey::Allowed, interner).is_none()
     {
         return AnnotationView::Malformed(InvalidAnnotationView {
             annotation: "@ radix",
@@ -273,7 +273,7 @@ pub fn braced_radix_typus_view_strict<'a>(
         });
     }
 
-    let Some(param_field) = find_field(braced, "param", interner) else {
+    let Some(param_field) = find_field(braced, AnnotationFieldKey::Param, interner) else {
         return AnnotationView::Malformed(InvalidAnnotationView {
             annotation: "@ radix typus",
             issue: "missing_type_param",
@@ -291,7 +291,7 @@ pub fn braced_radix_typus_view_strict<'a>(
     let allowed_fields = braced
         .fields
         .iter()
-        .filter(|field| interner.resolve(field.name.name) == "allowed")
+        .filter(|field| field.key == Some(AnnotationFieldKey::Allowed))
         .collect::<Vec<_>>();
     if allowed_fields.is_empty() {
         return AnnotationView::Malformed(InvalidAnnotationView {
@@ -333,14 +333,14 @@ pub fn braced_radix_typus_view_strict<'a>(
 ///
 /// Panics if a symbol inspected through `Interner::resolve` is out of range.
 pub fn braced_verte_view(braced: &BracedAnnotation, interner: &Interner) -> Option<VerteView> {
-    if !crate::braced_family_is(braced, interner, "verte") {
+    if !crate::braced_family_is(braced, interner, AnnotationFamily::Translate) {
         return None;
     }
-    let target_field = find_field(braced, "target", interner)?;
+    let target_field = find_field(braced, AnnotationFieldKey::Target, interner)?;
     let target = ident_symbol_from_field(target_field)?;
-    let methodus_field = find_field(braced, "methodus", interner);
+    let methodus_field = find_field(braced, AnnotationFieldKey::Method, interner);
     let methodus = methodus_field.and_then(string_from_field);
-    let forma_field = find_field(braced, "forma", interner);
+    let forma_field = find_field(braced, AnnotationFieldKey::Template, interner);
     let forma_spelling = forma_field
         .and_then(string_from_field)
         .map(|sym| interner.resolve(sym).to_owned());
@@ -369,8 +369,8 @@ pub fn braced_verte_view(braced: &BracedAnnotation, interner: &Interner) -> Opti
 ///
 /// Panics if a symbol inspected through `Interner::resolve` is out of range.
 #[must_use]
-pub fn nondum_from_stmt(stmt: &AnnotationStmt, interner: &Interner) -> Option<NondumView> {
-    if interner.resolve(stmt.name.name) != "nondum" {
+pub fn nondum_from_stmt(stmt: &AnnotationStmt, _interner: &Interner) -> Option<NondumView> {
+    if stmt.family != Some(AnnotationFamily::Unimplemented) {
         return None;
     }
     let mut target = None;
@@ -411,14 +411,14 @@ pub fn nondum_from_stmt(stmt: &AnnotationStmt, interner: &Interner) -> Option<No
 /// Panics if a symbol inspected through `Interner::resolve` is out of range.
 #[must_use]
 pub fn radix_lane_from_stmt(stmt: &AnnotationStmt, interner: &Interner) -> Option<RadixLaneView> {
-    if interner.resolve(stmt.name.name) != "radix" {
+    if stmt.family != Some(AnnotationFamily::Radix) {
         return None;
     }
     let directive = stmt.args.first()?;
     let TokenKind::Ident(symbol) = directive.kind else {
         return None;
     };
-    if interner.resolve(symbol) != "lane" {
+    if AnnotationFieldKey::from_symbol(symbol, interner) != Some(AnnotationFieldKey::Lane) {
         return None;
     }
     let value = stmt.args.get(1)?;
@@ -448,7 +448,7 @@ pub fn radix_lane_from_stmt(stmt: &AnnotationStmt, interner: &Interner) -> Optio
 /// Panics if a symbol inspected through `Interner::resolve` is out of range.
 #[must_use]
 pub fn verte_from_stmt(stmt: &AnnotationStmt, interner: &Interner) -> Option<VerteView> {
-    if interner.resolve(stmt.name.name) != "verte" {
+    if stmt.family != Some(AnnotationFamily::Translate) {
         return None;
     }
     let target_token = stmt.args.first()?;
@@ -491,10 +491,11 @@ pub fn annotation_has_protecta(annotation: &Annotation, interner: &Interner) -> 
     match &annotation.kind {
         AnnotationKind::Protecta => true,
         AnnotationKind::Statement(stmt) => {
-            interner.resolve(stmt.name.name) == "protecta" && stmt.args.is_empty()
+            stmt.family == Some(AnnotationFamily::Protected) && stmt.args.is_empty()
         }
         AnnotationKind::Braced(braced) => {
-            crate::braced_family_is(braced, interner, "protecta") && braced.fields.is_empty()
+            crate::braced_family_is(braced, interner, AnnotationFamily::Protected)
+                && braced.fields.is_empty()
         }
         _ => false,
     }
@@ -535,13 +536,10 @@ pub fn verte_rust_methodus(annotation: &Annotation, interner: &Interner) -> Opti
 // Unknown fields remain available in the original annotation.
 fn find_field<'a>(
     braced: &'a BracedAnnotation,
-    name: &str,
-    interner: &Interner,
+    key: AnnotationFieldKey,
+    _interner: &Interner,
 ) -> Option<&'a AnnotationField> {
-    braced
-        .fields
-        .iter()
-        .find(|field| interner.resolve(field.name.name) == name)
+    braced.fields.iter().find(|field| field.key == Some(key))
 }
 
 // Accept only an ordinary string literal expression, not an identifier or type payload.
@@ -605,9 +603,9 @@ fn token_to_source(token: &Token, interner: &Interner) -> String {
         // Preserve the numeric spelling route used by float tokens; exact digit text is not
         // retained in this legacy template projection.
         TokenKind::FloatText { value, .. } => value.to_string(),
-        TokenKind::Verum => "verum".to_owned(),
-        TokenKind::Falsum => "falsum".to_owned(),
-        TokenKind::Nulla => "nihil".to_owned(),
+        TokenKind::Verum => KeywordId::Verum.canonical_key().to_owned(),
+        TokenKind::Falsum => KeywordId::Falsum.canonical_key().to_owned(),
+        TokenKind::Nulla => KeywordId::Nulla.canonical_key().to_owned(),
         TokenKind::LParen => "(".to_owned(),
         TokenKind::RParen => ")".to_owned(),
         TokenKind::Comma => ",".to_owned(),

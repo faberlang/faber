@@ -2272,41 +2272,26 @@ impl Parser {
         }
 
         matches!(
-            name,
-            "ascii"
-                | "textus"
-                | "numerus"
-                | "fractus"
-                | "bivalens"
-                | "nihil"
-                | "vacuum"
-                | "numquam"
-                | "ignotum"
-                | "saturatus"
-                | "exactus"
-                | "littera"
-                | "regex"
-                | "json"
-                | "valor"
-                | "instans"
-                | "lista"
-                | "tabula"
-                | "tabulae"
-                | "copia"
-                | "promissum"
-                | "cursor"
-                | "queue"
-                | "stack"
-                | "tensor"
-                | "vector"
-                | "matrix"
-                | "intervallum"
-                | "sparsa"
-                | "series"
-                | "ratio"
-                | "verba"
-                | "paginae"
-                | "complexus"
+            radix_types::BuiltinTypeHead::from_canonical_name(name),
+            Some(
+                radix_types::BuiltinTypeHead::Primitive(_)
+                    | radix_types::BuiltinTypeHead::Collection(_)
+                    | radix_types::BuiltinTypeHead::TensorFamily(
+                        radix_types::TensorFamilyKind::Tensor
+                            | radix_types::TensorFamilyKind::Vector
+                            | radix_types::TensorFamilyKind::Matrix
+                            | radix_types::TensorFamilyKind::Intervallum
+                            | radix_types::TensorFamilyKind::Sparsa
+                    )
+                    | radix_types::BuiltinTypeHead::IntPolicy(
+                        radix_types::IntPolicy::Saturating | radix_types::IntPolicy::Trapping
+                    )
+                    | radix_types::BuiltinTypeHead::Series
+                    | radix_types::BuiltinTypeHead::Record
+                    | radix_types::BuiltinTypeHead::Words
+                    | radix_types::BuiltinTypeHead::Pages
+                    | radix_types::BuiltinTypeHead::Complex
+            )
         )
     }
 
@@ -2364,7 +2349,16 @@ impl Parser {
             .reader_type_latin_keys
             .get(name)
             .map_or(name, String::as_str);
-        matches!(latin, "tensor" | "vector" | "matrix" | "lista")
+        matches!(
+            radix_types::BuiltinTypeHead::from_canonical_name(latin),
+            Some(
+                radix_types::BuiltinTypeHead::TensorFamily(
+                    radix_types::TensorFamilyKind::Tensor
+                        | radix_types::TensorFamilyKind::Vector
+                        | radix_types::TensorFamilyKind::Matrix
+                ) | radix_types::BuiltinTypeHead::Collection(radix_types::CollectionKind::Lista)
+            )
+        )
     }
 
     /// Try a long-form constructor type after the caller has recognized its head.
@@ -3352,6 +3346,7 @@ impl Parser {
                     nullable: false,
                     mode: None,
                     kind: TypeExprKind::Infer,
+                    builtin_head: None,
                     span: hole_span,
                     form: TypeFormLevel::LONG,
                     iuncta_label: None,
@@ -3548,7 +3543,10 @@ impl Parser {
                         let elem = self.width_element_type_expr(&width, type_span);
                         (
                             TypeExprKind::Named(
-                                self.keyword_ident("complexus", type_span),
+                                self.keyword_ident(
+                                    radix_types::BuiltinTypeHead::Complex.canonical_name(),
+                                    type_span,
+                                ),
                                 vec![GenericArgExpr::Type(elem)],
                             ),
                             TypeFormLevel::SHORT,
@@ -3556,10 +3554,20 @@ impl Parser {
                     } else {
                         (TypeExprKind::Named(ident, Vec::new()), TypeFormLevel::LONG)
                     };
+                    let builtin_head = match &kind {
+                        TypeExprKind::Named(head, _) => {
+                            radix_types::BuiltinTypeHead::from_canonical_name(
+                                self.interner.resolve(head.name),
+                            )
+                            .map(radix_types::BuiltinTypeHead::to_syntax)
+                        }
+                        _ => None,
+                    };
                     let ty = TypeExpr {
                         nullable: false,
                         mode: None,
                         kind,
+                        builtin_head,
                         span: type_span,
                         form,
                         iuncta_label: None,
@@ -3616,6 +3624,7 @@ impl Parser {
                     nullable: false,
                     mode: None,
                     kind: TypeExprKind::Infer,
+                    builtin_head: None,
                     span: hole_span,
                     form: TypeFormLevel::LONG,
                     iuncta_label: None,
@@ -3649,6 +3658,7 @@ impl Parser {
                     nullable: false,
                     mode: None,
                     kind: TypeExprKind::Infer,
+                    builtin_head: None,
                     span: hole_span,
                     form: TypeFormLevel::LONG,
                     iuncta_label: None,
@@ -3700,7 +3710,8 @@ impl Parser {
             .reader_type_latin_keys
             .get(name)
             .map_or(name, String::as_str);
-        latin == "ratio"
+        radix_types::BuiltinTypeHead::from_canonical_name(latin)
+            == Some(radix_types::BuiltinTypeHead::Record)
     }
 
     /// Test a `ratio` constructor after its name, with `<` at the cursor.
@@ -3725,7 +3736,7 @@ impl Parser {
     /// ordinary identifiers. The head canonicalizes to its Latin identity so
     /// the constructed type matches the annotation path under any reader pack.
     fn parse_ratio_constructor(&mut self, name: Ident) -> Result<ExprKind, ParseError> {
-        let name = self.canonical_type_ident(name);
+        let (name, head_kind) = self.classify_unqualified_type_head(name);
         let head_span = name.span;
         self.expect_issue(&TokenKind::LtAscii, "ratio_type_arguments_start")?;
 
@@ -3761,10 +3772,15 @@ impl Parser {
             kind: ExprKind::Object(ObjectExpr { fields }),
             span: type_span.merge(self.previous_span()),
         };
+        let builtin_head = match &ty_kind {
+            TypeExprKind::Named(_, _) => head_kind.map(radix_types::BuiltinTypeHead::to_syntax),
+            _ => None,
+        };
         let ty = TypeExpr {
             nullable: false,
             mode: None,
             kind: ty_kind,
+            builtin_head,
             span: type_span,
             form: TypeFormLevel::LONG,
             iuncta_label: None,
@@ -3841,31 +3857,39 @@ impl Parser {
         }
         let object_start = self.current_span();
         self.advance();
-        let kind = if path.len() == 1 {
+        let (kind, builtin_head) = if path.len() == 1 {
             let head = path.remove(0);
-            // The ascription head canonicalizes through the reader pack, so
-            // the stated spelling must produce the same type identity (the
-            // keyed form is the ascription's source). Qualified paths keep
-            // their authored namespace spelling.
-            let head = if keyed_entries
+            // Keep the authored head identifier and classify any reader built-in
+            // head into `builtin_head` so semantic resolution can check user
+            // bindings first. Qualified paths keep their authored namespace spelling.
+            let (head, head_kind) = if keyed_entries
                 || self
                     .reader_type_latin_keys
                     .get(self.interner.resolve(head.name))
-                    .is_some_and(|key| key == "complexus")
-                || self.interner.resolve(head.name) == "complexus"
+                    .is_some_and(|key| {
+                        radix_types::BuiltinTypeHead::from_canonical_name(key)
+                            == Some(radix_types::BuiltinTypeHead::Complex)
+                    })
+                || radix_types::BuiltinTypeHead::from_canonical_name(
+                    self.interner.resolve(head.name),
+                ) == Some(radix_types::BuiltinTypeHead::Complex)
             {
-                self.canonical_type_ident(head)
+                self.classify_unqualified_type_head(head)
             } else {
-                head
+                (head, None)
             };
-            TypeExprKind::Named(head, type_params)
+            (
+                TypeExprKind::Named(head, type_params),
+                head_kind.map(radix_types::BuiltinTypeHead::to_syntax),
+            )
         } else {
-            TypeExprKind::Qualified(path, type_params)
+            (TypeExprKind::Qualified(path, type_params), None)
         };
         let ty = TypeExpr {
             nullable: false,
             mode: None,
             kind,
+            builtin_head,
             span: type_span,
             form: TypeFormLevel::LONG,
             iuncta_label: None,
@@ -3912,20 +3936,24 @@ impl Parser {
                 nullable: false,
                 mode: None,
                 kind: TypeExprKind::Named(
-                    self.keyword_ident("complexus", first.span),
+                    self.keyword_ident(
+                        radix_types::BuiltinTypeHead::Complex.canonical_name(),
+                        first.span,
+                    ),
                     vec![GenericArgExpr::Type(elem)],
                 ),
+                builtin_head: Some(radix_types::BuiltinTypeHead::Complex.to_syntax()),
                 span: first.span,
                 form: TypeFormLevel::SHORT,
                 iuncta_label: None,
             };
             return self.finish_complex_call_args(first.span, ty).map(Some);
         }
-        let is_complex_head = self
-            .reader_type_latin_keys
-            .get(&name)
-            .is_some_and(|key| key == "complexus")
-            || name == "complexus";
+        let is_complex_head = self.reader_type_latin_keys.get(&name).is_some_and(|key| {
+            radix_types::BuiltinTypeHead::from_canonical_name(key)
+                == Some(radix_types::BuiltinTypeHead::Complex)
+        }) || radix_types::BuiltinTypeHead::from_canonical_name(&name)
+            == Some(radix_types::BuiltinTypeHead::Complex);
         if !is_complex_head || !self.check(&TokenKind::LtAscii) {
             return Ok(None);
         }
@@ -3939,7 +3967,7 @@ impl Parser {
             return Ok(None);
         }
         let type_span = first.span.merge(self.previous_span());
-        let head = self.canonical_type_ident(Ident {
+        let (head, head_kind) = self.classify_unqualified_type_head(Ident {
             name: first.name,
             span: first.span,
         });
@@ -3947,6 +3975,9 @@ impl Parser {
             nullable: false,
             mode: None,
             kind: TypeExprKind::Named(head, type_params),
+            builtin_head: head_kind
+                .or(Some(radix_types::BuiltinTypeHead::Complex))
+                .map(radix_types::BuiltinTypeHead::to_syntax),
             span: type_span,
             form: TypeFormLevel::LONG,
             iuncta_label: None,
@@ -4001,7 +4032,10 @@ impl Parser {
         let TokenKind::Ident(sym) = self.peek().kind else {
             return false;
         };
-        self.interner.resolve(sym) == "nihil"
+        radix_types::BuiltinTypeHead::from_canonical_name(self.interner.resolve(sym))
+            == Some(radix_types::BuiltinTypeHead::Primitive(
+                radix_types::Primitive::Nihil,
+            ))
             && !self.nihil_value_bound
             && !matches!(
                 self.peek_at(1).kind,
@@ -5023,6 +5057,7 @@ impl Parser {
             nullable: false,
             mode: None,
             kind: TypeExprKind::Infer,
+            builtin_head: None,
             span: hole_span,
             form: if bare {
                 TypeFormLevel::BARE_LITERAL

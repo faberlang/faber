@@ -84,6 +84,7 @@ fn ty() -> TypeExpr {
         nullable: false,
         mode: None,
         kind: TypeExprKind::Infer,
+        builtin_head: None,
         span: Span::new(5, 10),
         form: TypeFormLevel::LONG,
         iuncta_label: None,

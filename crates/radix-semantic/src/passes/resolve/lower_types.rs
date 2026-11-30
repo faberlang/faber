@@ -499,9 +499,15 @@ fn lower_type_expr_with_context(
             let alternate = lower_type_expr(alternate, resolver, interner, types)?;
             types.promissum_failable(success, alternate)
         }
-        TypeExprKind::Named(name, params) => {
-            lower_named_type(name, params, resolver, interner, types)?
-        }
+        TypeExprKind::Named(name, params) => lower_named_type(
+            name,
+            ty.builtin_head
+                .map(radix_types::BuiltinTypeHead::from_syntax),
+            params,
+            resolver,
+            interner,
+            types,
+        )?,
         TypeExprKind::Qualified(path, params) => {
             lower_qualified_type(path, params, resolver, interner, types)?
         }

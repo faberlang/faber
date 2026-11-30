@@ -29,11 +29,13 @@ use crate::{SemanticError, SemanticErrorKind};
 use handroll::{FxHashMap, FxHashSet};
 use radix_lexer::{Interner, Span};
 use radix_syntax::{
-    Annotation, AnnotationKind, BracedAnnotationError, BracedView, Expr, ExprKind, FuncDecl,
-    GenericArgExpr, Ident, IncipitStmt, Literal, MemberExpr, OperandusAnnotation, OptioAnnotation,
-    Program, Stmt, StmtKind, TypeExpr, TypeExprKind, braced_cli_nomen, braced_cli_nomen_strict,
-    braced_imperium_nomen_strict, braced_operandus_view_strict, braced_optio_view_strict,
+    Annotation, AnnotationFamily, AnnotationKind, BracedAnnotationError, BracedView, Expr,
+    ExprKind, FuncDecl, GenericArgExpr, Ident, IncipitStmt, Literal, MemberExpr,
+    OperandusAnnotation, OptioAnnotation, Program, Stmt, StmtKind, TypeExpr, TypeExprKind,
+    braced_cli_nomen, braced_cli_nomen_strict, braced_imperium_nomen_strict,
+    braced_operandus_view_strict, braced_optio_view_strict,
 };
+use radix_types::{BuiltinTypeHead, Primitive};
 
 // Issue names are machine-readable facts consumed by the semantic catalog and locale templates.
 // Keep them separate from prose so diagnostic matching does not depend on the selected language.
@@ -595,8 +597,16 @@ impl CliBuilder<'_> {
             name: self.resolve(cli_name),
             entry_args,
             mode,
-            version: string_metadata(&entry_stmt.annotations, self.interner, "versio"),
-            description: string_metadata(&entry_stmt.annotations, self.interner, "descriptio"),
+            version: string_metadata(
+                &entry_stmt.annotations,
+                self.interner,
+                AnnotationFamily::Version,
+            ),
+            description: string_metadata(
+                &entry_stmt.annotations,
+                self.interner,
+                AnnotationFamily::Description,
+            ),
             global_options: globals.options,
             global_operands: globals.operands,
             options: single.options,
@@ -713,8 +723,16 @@ impl CliBuilder<'_> {
                 function_symbol: func.name.name,
                 args_binding: command_argument_binding(&func.modifiers)
                     .map(|ident| self.ident(ident)),
-                aliases: string_metadata_all(&stmt.annotations, self.interner, "alias"),
-                description: string_metadata(&stmt.annotations, self.interner, "descriptio"),
+                aliases: string_metadata_all(
+                    &stmt.annotations,
+                    self.interner,
+                    AnnotationFamily::Alias,
+                ),
+                description: string_metadata(
+                    &stmt.annotations,
+                    self.interner,
+                    AnnotationFamily::Description,
+                ),
                 options: surface.options,
                 operands: surface.operands,
                 span: stmt.span,
@@ -763,7 +781,7 @@ impl CliBuilder<'_> {
         for stmt in &program.statements {
             for annotation in &stmt.annotations {
                 if let AnnotationKind::Statement(annotation_stmt) = &annotation.kind
-                    && self.interner.resolve(annotation_stmt.name.name) == "imperia"
+                    && annotation_stmt.family == Some(AnnotationFamily::Commands)
                 {
                     self.error(annotation.span, ISSUE_NESTED_MODULE_MOUNT);
                 }
@@ -997,10 +1015,11 @@ impl CliBuilder<'_> {
         }
         match &ty.kind {
             TypeExprKind::Named(name, params) if params.is_empty() => {
-                self.named_cli_type(name.name, span)
+                self.named_cli_type(ty.builtin_head, name.name, span)
             }
-            TypeExprKind::Named(name, params)
-                if self.interner.resolve(name.name) == "lista" && params.len() == 1 =>
+            TypeExprKind::Named(_, params)
+                if ty.builtin_head == Some(radix_syntax::SyntaxBuiltinTypeHead::List)
+                    && params.len() == 1 =>
             {
                 // A bare named element (`lista<numerus>`) parses as
                 // `GenericArgExpr::Name`; both element shapes lower the same.
@@ -1010,6 +1029,7 @@ impl CliBuilder<'_> {
                         nullable: false,
                         mode: None,
                         kind: TypeExprKind::Named(element.clone(), Vec::new()),
+                        builtin_head: None,
                         span: element.span,
                         form: radix_syntax::TypeFormLevel::LONG,
                         iuncta_label: None,
@@ -1032,15 +1052,25 @@ impl CliBuilder<'_> {
 
     /// Match scalar spellings directly; aliases and arbitrary named types are not resolved at this
     /// boundary.
-    fn named_cli_type(&mut self, name: radix_lexer::Symbol, span: Span) -> CliType {
-        match self.interner.resolve(name) {
-            "textus" => CliType::Textus,
-            "numerus" => CliType::Numerus,
-            "fractus" => CliType::Fractus,
-            "bivalens" => CliType::Bivalens,
-            "ignotum" => CliType::Ignotum,
-            other => {
-                self.error_with(span, ISSUE_UNSUPPORTED_TYPE, [("type", other.to_owned())]);
+    fn named_cli_type(
+        &mut self,
+        builtin_head: Option<radix_syntax::SyntaxBuiltinTypeHead>,
+        name: radix_lexer::Symbol,
+        span: Span,
+    ) -> CliType {
+        match builtin_head.map(BuiltinTypeHead::from_syntax) {
+            Some(BuiltinTypeHead::Primitive(Primitive::Textus)) => CliType::Textus,
+            Some(BuiltinTypeHead::Primitive(Primitive::Numerus)) => CliType::Numerus,
+            Some(BuiltinTypeHead::Primitive(Primitive::Fractus)) => CliType::Fractus,
+            Some(BuiltinTypeHead::Primitive(Primitive::Bivalens)) => CliType::Bivalens,
+            Some(BuiltinTypeHead::Primitive(Primitive::Ignotum)) => CliType::Ignotum,
+            _ => {
+                let spelling = self.interner.resolve(name);
+                self.error_with(
+                    span,
+                    ISSUE_UNSUPPORTED_TYPE,
+                    [("type", spelling.to_owned())],
+                );
                 CliType::Textus
             }
         }
@@ -1052,17 +1082,22 @@ impl CliBuilder<'_> {
     fn list_cli_type(&mut self, element: &TypeExpr, span: Span) -> CliType {
         match &element.kind {
             TypeExprKind::Named(inner, inner_params) if inner_params.is_empty() => {
-                match self.interner.resolve(inner.name) {
-                    "textus" => CliType::ListaTextus,
-                    "numerus" => CliType::ListaNumerus,
+                let spelling = self.interner.resolve(inner.name);
+                match element.builtin_head.map(BuiltinTypeHead::from_syntax) {
+                    Some(BuiltinTypeHead::Primitive(Primitive::Textus)) => CliType::ListaTextus,
+                    Some(BuiltinTypeHead::Primitive(Primitive::Numerus)) => CliType::ListaNumerus,
                     // Keep raw-byte recognition on the element spelling so it shares list
                     // syntax while remaining a distinct CLI conversion family.
-                    "b8" => CliType::Octeti,
-                    other => {
+                    _ if radix_types::BitsWidth::from_marker(spelling)
+                        == Some(radix_types::BitsWidth::B8) =>
+                    {
+                        CliType::Octeti
+                    }
+                    _ => {
                         self.error_with(
                             span,
                             ISSUE_UNSUPPORTED_LIST_ELEMENT_TYPE,
-                            [("type", other.to_owned())],
+                            [("type", spelling.to_owned())],
                         );
                         CliType::ListaTextus
                     }
@@ -1513,8 +1548,8 @@ impl CliBuilder<'_> {
             error.span,
             "malformed_annotation",
             [
-                ("annotation", error.annotation.to_owned()),
-                ("field", error.field.to_owned()),
+                ("annotation", error.annotation_label()),
+                ("field", error.field_name().to_owned()),
                 ("expected", error.expected.to_owned()),
             ],
         );
@@ -1599,8 +1634,12 @@ fn incipit_body_is_empty(body: &radix_syntax::IfBody) -> bool {
 }
 
 /// Choose the first recognized single-string metadata value without validating duplicates.
-fn string_metadata(annotations: &[Annotation], interner: &Interner, name: &str) -> Option<String> {
-    string_metadata_all(annotations, interner, name)
+fn string_metadata(
+    annotations: &[Annotation],
+    interner: &Interner,
+    family: AnnotationFamily,
+) -> Option<String> {
+    string_metadata_all(annotations, interner, family)
         .into_iter()
         .next()
 }
@@ -1608,12 +1647,16 @@ fn string_metadata(annotations: &[Annotation], interner: &Interner, name: &str) 
 /// Collect only statement annotations with one string token; malformed or other forms are silently
 /// ignored. This is deliberately narrower than the strict CLI-family decoders: these optional
 /// display strings do not establish a declaration's owner or argument binding.
-fn string_metadata_all(annotations: &[Annotation], interner: &Interner, name: &str) -> Vec<String> {
+fn string_metadata_all(
+    annotations: &[Annotation],
+    interner: &Interner,
+    family: AnnotationFamily,
+) -> Vec<String> {
     annotations
         .iter()
         .filter_map(|annotation| match &annotation.kind {
             AnnotationKind::Statement(stmt)
-                if interner.resolve(stmt.name.name) == name && stmt.args.len() == 1 =>
+                if stmt.family == Some(family) && stmt.args.len() == 1 =>
             {
                 match &stmt.args[0].kind {
                     radix_lexer::TokenKind::String(sym) => Some(interner.resolve(*sym).to_owned()),

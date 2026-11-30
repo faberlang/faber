@@ -1511,6 +1511,40 @@ impl Parser {
         self.parse_ident()
     }
 
+    /// Classify an unqualified type head against the active reader pack while
+    /// preserving the authored identifier for built-in and user-declared types.
+    ///
+    /// Built-in type heads keep their authored reader spelling (for example
+    /// English `int`, `list`, `none`) and return `Some(BuiltinTypeHead)` so
+    /// semantic resolution can consult user/imported bindings under the authored
+    /// spelling before dispatching to the built-in. Non-`BuiltinTypeHead` reader
+    /// rows (such as fault families or tensor edge policies) continue to map to
+    /// their canonical identity. Sealed non-Latin surfaces still diagnose
+    /// unshadowed Latin type words while exempting declared/imported names.
+    fn classify_unqualified_type_head(
+        &mut self,
+        ident: Ident,
+    ) -> (Ident, Option<radix_types::BuiltinTypeHead>) {
+        let source = self.interner.resolve(ident.name);
+        if let Some(latin_key) = self.reader_type_latin_keys.get(source).cloned() {
+            if let Some(head) = radix_types::BuiltinTypeHead::from_canonical_name(&latin_key) {
+                return (ident, Some(head));
+            }
+            return (self.keyword_ident(&latin_key, ident.span), None);
+        }
+        let source_owned = source.to_owned();
+        self.reject_latin_type_word(&source_owned, ident.span);
+        if self.keyword_surface == KeywordSurfaceMode::PackAuthoritative
+            && !self.has_latin_fallback
+            && (self.declared_type_names.contains(&source_owned)
+                || self.imported_type_names.contains(&source_owned))
+        {
+            return (ident, None);
+        }
+        let head = radix_types::BuiltinTypeHead::from_canonical_name(&source_owned);
+        (ident, head)
+    }
+
     /// Canonicalize a reader type spelling while preserving its authored source span.
     ///
     /// Unmapped names are returned unchanged, but sealed surfaces can append a wrong-locale
@@ -1572,15 +1606,16 @@ impl Parser {
             return false;
         };
         let text = self.interner.resolve(sym);
+        let nihil = radix_types::BuiltinTypeHead::Primitive(radix_types::Primitive::Nihil);
         match self.reader_type_latin_keys.get(text) {
-            Some(latin) => latin == "nihil",
+            Some(latin) => radix_types::BuiltinTypeHead::from_canonical_name(latin) == Some(nihil),
             // The Latin word in a surface whose pack names the null type
             // otherwise still reads as the null type here, so a sealed file's
             // `casu nihil` reaches `reject_latin_type_word` instead of
             // binding the word as a pattern name; a declared or imported
             // `nihil` stays an ordinary name.
             None => {
-                text == "nihil"
+                radix_types::BuiltinTypeHead::from_canonical_name(text) == Some(nihil)
                     && !self.declared_type_names.contains(text)
                     && !self.imported_type_names.contains(text)
             }
@@ -1592,10 +1627,12 @@ impl Parser {
     /// Falls back to the canonical Latin `nihil` when the active surface
     /// declares no type rows (registry-direct Latin).
     fn null_type_surface(&self) -> String {
+        let key =
+            radix_types::BuiltinTypeHead::Primitive(radix_types::Primitive::Nihil).canonical_name();
         self.reader_type_surfaces
-            .get("nihil")
+            .get(key)
             .cloned()
-            .unwrap_or_else(|| "nihil".to_owned())
+            .unwrap_or_else(|| key.to_owned())
     }
 
     /// Active surface spelling of a typed canonical keyword identity.
@@ -2133,7 +2170,11 @@ impl Parser {
     /// Record a value binding or parameter name so a later bare `nihil` read
     /// resolves to it instead of the retired null spelling.
     fn note_value_binding(&mut self, ident: &Ident) {
-        if self.interner.resolve(ident.name) == "nihil" {
+        if radix_types::BuiltinTypeHead::from_canonical_name(self.interner.resolve(ident.name))
+            == Some(radix_types::BuiltinTypeHead::Primitive(
+                radix_types::Primitive::Nihil,
+            ))
+        {
             self.nihil_value_bound = true;
         }
     }

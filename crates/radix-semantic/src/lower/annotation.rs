@@ -34,12 +34,12 @@ use radix_hir::{
 };
 use radix_lexer::{Interner, Span, Symbol};
 use radix_syntax::{
-    Annotation, AnnotationField, AnnotationFieldValue, AnnotationKind, AnnotationStmt,
-    BracedAnnotation, CliAnnotation, ImperiumAnnotation, NucleumAnnotation, OperandusAnnotation,
-    OptioAnnotation, RadixTypusDomainAnnotation, TypeExpr, braced_cli_nomen, braced_imperium_nomen,
-    braced_nondum_view, braced_operandus_view, braced_optio_view, braced_radix_lane_view,
-    braced_radix_typus_view, braced_verte_view, nondum_from_stmt, radix_lane_from_stmt,
-    verte_from_stmt,
+    Annotation, AnnotationFamily, AnnotationField, AnnotationFieldKey, AnnotationFieldValue,
+    AnnotationKind, AnnotationStmt, BracedAnnotation, CliAnnotation, ImperiumAnnotation,
+    NucleumAnnotation, OperandusAnnotation, OptioAnnotation, RadixTypusDomainAnnotation, TypeExpr,
+    braced_cli_nomen, braced_imperium_nomen, braced_nondum_view, braced_operandus_view,
+    braced_optio_view, braced_radix_lane_view, braced_radix_typus_view, braced_verte_view,
+    nondum_from_stmt, radix_lane_from_stmt, verte_from_stmt,
 };
 
 /// The attachment target an `@ annotatio` marker field names, in any of its three spellings.
@@ -98,20 +98,22 @@ pub fn try_parse_nondum_annotation(
     annotation: &HirAnnotation,
     interner: &Interner,
 ) -> Option<HirAvailability> {
-    if interner.resolve(annotation.family) != "nondum" {
+    if AnnotationFamily::from_symbol(annotation.family, interner)
+        != Some(AnnotationFamily::Unimplemented)
+    {
         return None;
     }
 
     let mut target = None;
     let mut reason = None;
     for field in &annotation.fields {
-        match interner.resolve(field.name) {
-            "target" => {
+        match AnnotationFieldKey::from_symbol(field.name, interner) {
+            Some(AnnotationFieldKey::Target) => {
                 if let HirAnnotationValue::Symbol(symbol) = field.value {
                     target = Some(symbol);
                 }
             }
-            "ratio" => {
+            Some(AnnotationFieldKey::Reason) => {
                 if let HirAnnotationValue::String(symbol) = field.value {
                     reason = Some(symbol);
                 }
@@ -216,7 +218,7 @@ impl Lowerer<'_> {
                 self.lower_radix_typus_domain(domain, annotation.span)
             }
             AnnotationKind::RadixLane(lane) => {
-                let radix_sym = self.interner.intern("radix");
+                let radix_sym = self.intern_annotation_family(AnnotationFamily::Radix);
                 self.lower_radix_lane_fields(radix_sym, lane.lane, annotation.span)
             }
             AnnotationKind::Nucleum(nucleum) => {
@@ -224,14 +226,16 @@ impl Lowerer<'_> {
             }
             // Standalone `@ conversio` marker; the ordered pair is derived
             // and enrolled from the function signature by `lower_functio`.
-            AnnotationKind::Conversio => self.unit_annotation("conversio", annotation.span),
+            AnnotationKind::Conversio => {
+                self.unit_annotation(AnnotationFamily::Conversion, annotation.span)
+            }
             // `@ ad '<route>'` carries one route string; `HirAnnotation::ad_route`
             // reads it. Validation and route collection belong to `passes::ad_routes`.
             AnnotationKind::Ad(ad) => {
                 let mut lowered = HirAnnotation::with_fields(
-                    self.intern_field_name("ad"),
+                    self.intern_annotation_family(AnnotationFamily::Route),
                     vec![HirAnnotationField {
-                        name: self.intern_field_name("route"),
+                        name: self.intern_annotation_field(AnnotationFieldKey::Route),
                         value: HirAnnotationValue::String(ad.route),
                         span: ad.route_span,
                     }],
@@ -248,16 +252,30 @@ impl Lowerer<'_> {
             AnnotationKind::Operandus(operandus) => {
                 self.lower_operandus_annotation(operandus, annotation.span)
             }
-            AnnotationKind::Futura => self.unit_annotation("futura", annotation.span),
-            AnnotationKind::Cursor => self.unit_annotation("cursor", annotation.span),
-            AnnotationKind::Tag => self.unit_annotation("tag", annotation.span),
-            AnnotationKind::Solum => self.unit_annotation("solum", annotation.span),
-            AnnotationKind::Omitte => self.unit_annotation("omitte", annotation.span),
-            AnnotationKind::Metior => self.unit_annotation("metior", annotation.span),
-            AnnotationKind::Publica => self.unit_annotation("publica", annotation.span),
-            AnnotationKind::Protecta => self.unit_annotation("protecta", annotation.span),
-            AnnotationKind::Privata => self.unit_annotation("privata", annotation.span),
-            AnnotationKind::Interna => self.unit_annotation("interna", annotation.span),
+            AnnotationKind::Futura => {
+                self.unit_annotation(AnnotationFamily::Future, annotation.span)
+            }
+            AnnotationKind::Cursor => {
+                self.unit_annotation(AnnotationFamily::Stream, annotation.span)
+            }
+            AnnotationKind::Tag => self.unit_annotation(AnnotationFamily::Tag, annotation.span),
+            AnnotationKind::Solum => self.unit_annotation(AnnotationFamily::Only, annotation.span),
+            AnnotationKind::Omitte => self.unit_annotation(AnnotationFamily::Skip, annotation.span),
+            AnnotationKind::Metior => {
+                self.unit_annotation(AnnotationFamily::Measure, annotation.span)
+            }
+            AnnotationKind::Publica => {
+                self.unit_annotation(AnnotationFamily::Public, annotation.span)
+            }
+            AnnotationKind::Protecta => {
+                self.unit_annotation(AnnotationFamily::Protected, annotation.span)
+            }
+            AnnotationKind::Privata => {
+                self.unit_annotation(AnnotationFamily::Private, annotation.span)
+            }
+            AnnotationKind::Interna => {
+                self.unit_annotation(AnnotationFamily::Internal, annotation.span)
+            }
             AnnotationKind::Braced(braced) => self.lower_braced_annotation(braced, annotation.span),
         }
     }
@@ -269,11 +287,11 @@ impl Lowerer<'_> {
     /// authored identifier, string and type spellings all re-emit alike. The record exists for
     /// source re-emission: nothing reads it as a contract application.
     pub(super) fn lower_annotatio_marker(&mut self, annotation: &Annotation) -> HirAnnotation {
-        let family = self.intern_field_name("annotatio");
+        let family = self.intern_annotation_family(AnnotationFamily::Annotation);
         let mut fields = Vec::new();
         if let AnnotationKind::Braced(braced) = &annotation.kind {
             for field in &braced.fields {
-                if self.interner.resolve(field.name.name) != "target" {
+                if field.key != Some(AnnotationFieldKey::Target) {
                     continue;
                 }
                 let Some(target) = marker_target(&field.value, self.interner) else {
@@ -327,9 +345,9 @@ impl Lowerer<'_> {
     /// `contract` marker is special: only literal string fields survive, relying on earlier
     /// validation to have rejected other payloads. No fallback creates a resolved contract ID.
     fn lower_braced_annotation(&mut self, braced: &BracedAnnotation, span: Span) -> HirAnnotation {
-        let family_owned = self.interner.resolve(braced.name.name).to_owned();
+        let family = braced.family;
 
-        if family_owned == "contract" {
+        if family == Some(AnnotationFamily::Contract) {
             // The compiler-owned marker was validated before HIR lowering.
             // Keep its environment a constant metadata value, not an ordinary
             // executable expression in the annotation payload.
@@ -364,7 +382,7 @@ impl Lowerer<'_> {
             return HirAnnotation {
                 family: braced.name.name,
                 fields: vec![HirAnnotationField {
-                    name: self.intern_field_name("nomen"),
+                    name: self.intern_annotation_field(AnnotationFieldKey::Name),
                     value: HirAnnotationValue::String(nomen),
                     span,
                 }],
@@ -406,17 +424,19 @@ impl Lowerer<'_> {
         }
 
         if matches!(
-            family_owned.as_str(),
-            "futura"
-                | "cursor"
-                | "tag"
-                | "solum"
-                | "omitte"
-                | "metior"
-                | "publica"
-                | "protecta"
-                | "privata"
-                | "interna"
+            family,
+            Some(
+                AnnotationFamily::Future
+                    | AnnotationFamily::Stream
+                    | AnnotationFamily::Tag
+                    | AnnotationFamily::Only
+                    | AnnotationFamily::Skip
+                    | AnnotationFamily::Measure
+                    | AnnotationFamily::Public
+                    | AnnotationFamily::Protected
+                    | AnnotationFamily::Private
+                    | AnnotationFamily::Internal
+            )
         ) && braced.fields.is_empty()
         {
             // Authored empty braced record (`@ futura { }`) — keep the braces.
@@ -447,49 +467,49 @@ impl Lowerer<'_> {
         span: Span,
     ) -> HirAnnotation {
         let mut fields = vec![HirAnnotationField {
-            name: self.intern_field_name("binding"),
+            name: self.intern_annotation_field(AnnotationFieldKey::Binding),
             value: HirAnnotationValue::Symbol(view.binding.name),
             span: view.binding.span,
         }];
 
         if let Some(short) = view.short {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("brevis"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Short),
                 value: HirAnnotationValue::String(short),
                 span,
             });
         }
         if let Some(long) = view.long {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("longum"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Long),
                 value: HirAnnotationValue::String(long),
                 span,
             });
         }
         if let Some(ty) = view.ty {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("typus"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Type),
                 value: HirAnnotationValue::Type(self.lower_annotation_type(ty)),
                 span: ty.span,
             });
         }
         if let Some(description) = view.description {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("descriptio"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Description),
                 value: HirAnnotationValue::String(description),
                 span,
             });
         }
         if view.global {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("ubique"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Global),
                 value: HirAnnotationValue::Bool(true),
                 span,
             });
         }
         if let Some(default) = view.default {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("vel"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Default),
                 value: HirAnnotationValue::Expr(Box::new(self.lower_expr(default))),
                 span: default.span,
             });
@@ -510,38 +530,38 @@ impl Lowerer<'_> {
         let mut fields = Vec::new();
         if view.is_rest {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("ceteri"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Rest),
                 value: HirAnnotationValue::Bool(true),
                 span,
             });
         }
         fields.push(HirAnnotationField {
-            name: self.intern_field_name("typus"),
+            name: self.intern_annotation_field(AnnotationFieldKey::Type),
             value: HirAnnotationValue::Type(self.lower_annotation_type(view.ty)),
             span: view.ty.span,
         });
         fields.push(HirAnnotationField {
-            name: self.intern_field_name("binding"),
+            name: self.intern_annotation_field(AnnotationFieldKey::Binding),
             value: HirAnnotationValue::Symbol(view.binding.name),
             span: view.binding.span,
         });
         if let Some(description) = view.description {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("descriptio"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Description),
                 value: HirAnnotationValue::String(description),
                 span,
             });
         }
         if view.global {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("ubique"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Global),
                 value: HirAnnotationValue::Bool(true),
                 span,
             });
         }
         if let Some(default) = view.default {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("vel"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Default),
                 value: HirAnnotationValue::Expr(Box::new(self.lower_expr(default))),
                 span: default.span,
             });
@@ -570,9 +590,9 @@ impl Lowerer<'_> {
     }
 
     /// Build a fieldless bare marker; the braced path must remain distinct for re-emission.
-    fn unit_annotation(&mut self, family: &str, span: Span) -> HirAnnotation {
+    fn unit_annotation(&mut self, family: AnnotationFamily, span: Span) -> HirAnnotation {
         let mut annotation =
-            HirAnnotation::with_fields(self.intern_field_name(family), Vec::new(), span);
+            HirAnnotation::with_fields(self.intern_annotation_family(family), Vec::new(), span);
         // Bare marker (`@ futura`); braced empty records route through the
         // braced-annotation path with the authored flag set.
         annotation.brace_authored = false;
@@ -586,7 +606,6 @@ impl Lowerer<'_> {
     /// syntax views decide which token shapes match; this path adds no payload validation.
     fn lower_statement_annotation(&mut self, stmt: &AnnotationStmt, span: Span) -> HirAnnotation {
         let family = stmt.name.name;
-        let family_name = self.interner.resolve(family);
 
         if let Some(view) = nondum_from_stmt(stmt, self.interner) {
             return self.lower_nondum_fields(family, view.target, view.ratio, span);
@@ -607,8 +626,15 @@ impl Lowerer<'_> {
         }
 
         if matches!(
-            family_name,
-            "futura" | "cursor" | "nucleum" | "solum" | "omitte" | "metior"
+            AnnotationFamily::from_symbol(family, self.interner),
+            Some(
+                AnnotationFamily::Future
+                    | AnnotationFamily::Stream
+                    | AnnotationFamily::Kernel
+                    | AnnotationFamily::Only
+                    | AnnotationFamily::Skip
+                    | AnnotationFamily::Measure
+            )
         ) && stmt.args.is_empty()
         {
             let mut annotation = HirAnnotation::with_fields(family, Vec::new(), span);
@@ -640,14 +666,14 @@ impl Lowerer<'_> {
         let mut fields = Vec::new();
         if let Some(target) = target {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("target"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Target),
                 value: HirAnnotationValue::Symbol(target),
                 span,
             });
         }
         if let Some(ratio) = ratio {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("ratio"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Reason),
                 value: HirAnnotationValue::String(ratio),
                 span,
             });
@@ -666,7 +692,7 @@ impl Lowerer<'_> {
         HirAnnotation {
             family,
             fields: vec![HirAnnotationField {
-                name: self.intern_field_name("lane"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Lane),
                 value: HirAnnotationValue::String(lane),
                 span,
             }],
@@ -686,13 +712,13 @@ impl Lowerer<'_> {
         span: Span,
     ) -> HirAnnotation {
         let mut fields = vec![HirAnnotationField {
-            name: self.intern_field_name("param"),
+            name: self.intern_annotation_field(AnnotationFieldKey::Param),
             value: HirAnnotationValue::Symbol(view.param),
             span: view.param_span,
         }];
         for ty in view.allowed {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("allowed"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Allowed),
                 value: HirAnnotationValue::Type(self.lower_annotation_type(ty)),
                 span: ty.span,
             });
@@ -711,19 +737,19 @@ impl Lowerer<'_> {
         span: Span,
     ) -> HirAnnotation {
         let mut fields = vec![HirAnnotationField {
-            name: self.intern_field_name("target"),
+            name: self.intern_annotation_field(AnnotationFieldKey::Target),
             value: HirAnnotationValue::Symbol(target),
             span,
         }];
         if let Some(methodus) = methodus {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("methodus"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Method),
                 value: HirAnnotationValue::String(methodus),
                 span,
             });
         } else if let Some(forma_spelling) = forma_spelling {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("forma"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Template),
                 value: HirAnnotationValue::String(self.interner.intern(forma_spelling)),
                 span,
             });
@@ -737,13 +763,13 @@ impl Lowerer<'_> {
         nucleum: &NucleumAnnotation,
         span: Span,
     ) -> HirAnnotation {
-        let family = self.intern_field_name("nucleum");
+        let family = self.intern_annotation_family(AnnotationFamily::Kernel);
         let mut fields = Vec::new();
         // The tier is carried as its Latin keyword identity (`laxus`,
         // `intutus`); the default tier writes nothing.
         if let Some(identity) = nucleum.tier.identity() {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("tier"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Tier),
                 value: HirAnnotationValue::Symbol(self.intern_field_name(identity)),
                 span,
             });
@@ -759,9 +785,9 @@ impl Lowerer<'_> {
     /// Normalize CLI-name sugar into the same string `nomen` field as a braced CLI record.
     fn lower_cli_annotation(&mut self, cli: &CliAnnotation, span: Span) -> HirAnnotation {
         HirAnnotation {
-            family: self.intern_field_name("cli"),
+            family: self.intern_annotation_family(AnnotationFamily::Cli),
             fields: vec![HirAnnotationField {
-                name: self.intern_field_name("nomen"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Name),
                 value: HirAnnotationValue::String(cli.name),
                 span,
             }],
@@ -779,9 +805,9 @@ impl Lowerer<'_> {
         span: Span,
     ) -> HirAnnotation {
         HirAnnotation {
-            family: self.intern_field_name("imperium"),
+            family: self.intern_annotation_family(AnnotationFamily::Command),
             fields: vec![HirAnnotationField {
-                name: self.intern_field_name("nomen"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Name),
                 value: HirAnnotationValue::String(imperium.name),
                 span,
             }],
@@ -796,55 +822,59 @@ impl Lowerer<'_> {
     /// Types use authored capture and defaults remain HIR expressions, matching the braced path.
     fn lower_optio_annotation(&mut self, optio: &OptioAnnotation, span: Span) -> HirAnnotation {
         let mut fields = vec![HirAnnotationField {
-            name: self.intern_field_name("binding"),
+            name: self.intern_annotation_field(AnnotationFieldKey::Binding),
             value: HirAnnotationValue::Symbol(optio.binding.name),
             span: optio.binding.span,
         }];
 
         if let Some(short) = optio.short {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("brevis"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Short),
                 value: HirAnnotationValue::String(short),
                 span,
             });
         }
         if let Some(long) = optio.long {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("longum"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Long),
                 value: HirAnnotationValue::String(long),
                 span,
             });
         }
         if let Some(ty) = &optio.ty {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("typus"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Type),
                 value: HirAnnotationValue::Type(self.lower_annotation_type(ty)),
                 span: ty.span,
             });
         }
         if let Some(description) = optio.description {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("descriptio"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Description),
                 value: HirAnnotationValue::String(description),
                 span,
             });
         }
         if optio.global {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("ubique"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Global),
                 value: HirAnnotationValue::Bool(true),
                 span,
             });
         }
         if let Some(default) = &optio.default {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("vel"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Default),
                 value: HirAnnotationValue::Expr(Box::new(self.lower_expr(default))),
                 span: default.span,
             });
         }
 
-        HirAnnotation::with_fields(self.intern_field_name("optio"), fields, span)
+        HirAnnotation::with_fields(
+            self.intern_annotation_family(AnnotationFamily::Option),
+            fields,
+            span,
+        )
     }
 
     /// Normalize operand sugar without deciding CLI cardinality, binding, or default validity.
@@ -857,44 +887,48 @@ impl Lowerer<'_> {
         let mut fields = Vec::new();
         if operandus.is_rest {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("ceteri"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Rest),
                 value: HirAnnotationValue::Bool(true),
                 span,
             });
         }
         fields.push(HirAnnotationField {
-            name: self.intern_field_name("typus"),
+            name: self.intern_annotation_field(AnnotationFieldKey::Type),
             value: HirAnnotationValue::Type(self.lower_annotation_type(&operandus.ty)),
             span: operandus.ty.span,
         });
         fields.push(HirAnnotationField {
-            name: self.intern_field_name("binding"),
+            name: self.intern_annotation_field(AnnotationFieldKey::Binding),
             value: HirAnnotationValue::Symbol(operandus.binding.name),
             span: operandus.binding.span,
         });
         if let Some(description) = operandus.description {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("descriptio"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Description),
                 value: HirAnnotationValue::String(description),
                 span,
             });
         }
         if operandus.global {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("ubique"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Global),
                 value: HirAnnotationValue::Bool(true),
                 span,
             });
         }
         if let Some(default) = &operandus.default {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("vel"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Default),
                 value: HirAnnotationValue::Expr(Box::new(self.lower_expr(default))),
                 span: default.span,
             });
         }
 
-        HirAnnotation::with_fields(self.intern_field_name("operandus"), fields, span)
+        HirAnnotation::with_fields(
+            self.intern_annotation_family(AnnotationFamily::Operand),
+            fields,
+            span,
+        )
     }
 
     /// Lower type-domain sugar to the same repeated `allowed` fields as the braced form.
@@ -905,19 +939,23 @@ impl Lowerer<'_> {
         span: Span,
     ) -> HirAnnotation {
         let mut fields = vec![HirAnnotationField {
-            name: self.intern_field_name("param"),
+            name: self.intern_annotation_field(AnnotationFieldKey::Param),
             value: HirAnnotationValue::Symbol(domain.param.name),
             span: domain.param.span,
         }];
         for ty in &domain.allowed {
             fields.push(HirAnnotationField {
-                name: self.intern_field_name("allowed"),
+                name: self.intern_annotation_field(AnnotationFieldKey::Allowed),
                 value: HirAnnotationValue::Type(self.lower_annotation_type(ty)),
                 span: ty.span,
             });
         }
 
-        HirAnnotation::with_fields(self.intern_field_name("radix"), fields, span)
+        HirAnnotation::with_fields(
+            self.intern_annotation_family(AnnotationFamily::Radix),
+            fields,
+            span,
+        )
     }
 
     /// Merge `radix` closed domains into an already lowered callable generic row.
@@ -944,15 +982,16 @@ impl Lowerer<'_> {
         annotations: &[HirAnnotation],
     ) {
         for annotation in annotations {
-            if self.interner.resolve(annotation.family) != "radix" {
+            if AnnotationFamily::from_symbol(annotation.family, self.interner)
+                != Some(AnnotationFamily::Radix)
+            {
                 continue;
             }
 
-            let Some(param_field) = annotation
-                .fields
-                .iter()
-                .find(|field| self.interner.resolve(field.name) == "param")
-            else {
+            let Some(param_field) = annotation.fields.iter().find(|field| {
+                AnnotationFieldKey::from_symbol(field.name, self.interner)
+                    == Some(AnnotationFieldKey::Param)
+            }) else {
                 continue;
             };
             let HirAnnotationValue::Symbol(param_name) = param_field.value else {
@@ -991,7 +1030,9 @@ impl Lowerer<'_> {
                 }
             };
             for field in &annotation.fields {
-                if self.interner.resolve(field.name) != "allowed" {
+                if AnnotationFieldKey::from_symbol(field.name, self.interner)
+                    != Some(AnnotationFieldKey::Allowed)
+                {
                     continue;
                 }
                 let HirAnnotationValue::Type(ty) = field.value else {
@@ -1027,16 +1068,16 @@ impl Lowerer<'_> {
             .collect()
     }
 
-    /// Test family spelling only, without considering fields, raw arguments, or contract IDs.
+    /// Test family identity without considering fields, raw arguments, or contract IDs.
     /// The interner must own the supplied annotation symbols; an empty list returns false.
     pub(super) fn annotation_family_is(
         annotations: &[HirAnnotation],
         interner: &radix_lexer::Interner,
-        family: &str,
+        family: AnnotationFamily,
     ) -> bool {
-        annotations
-            .iter()
-            .any(|annotation| interner.resolve(annotation.family) == family)
+        annotations.iter().any(|annotation| {
+            AnnotationFamily::from_symbol(annotation.family, interner) == Some(family)
+        })
     }
 
     /// Return whether any normalized `nucleum` annotation selects the kernel bit.
@@ -1048,9 +1089,17 @@ impl Lowerer<'_> {
         annotations: &[HirAnnotation],
         interner: &radix_lexer::Interner,
     ) -> bool {
-        annotations
-            .iter()
-            .any(|annotation| interner.resolve(annotation.family) == "nucleum")
+        Self::annotation_family_is(annotations, interner, AnnotationFamily::Kernel)
+    }
+
+    /// Intern a typed compiler-owned annotation family name in the program's symbol arena.
+    fn intern_annotation_family(&mut self, family: AnnotationFamily) -> Symbol {
+        self.interner.intern(family.canonical_name())
+    }
+
+    /// Intern a typed compiler-owned annotation field key in the program's symbol arena.
+    fn intern_annotation_field(&mut self, field: AnnotationFieldKey) -> Symbol {
+        self.interner.intern(field.canonical_name())
     }
 
     /// Intern compiler-owned canonical field/family spelling in the program's symbol arena.

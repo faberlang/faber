@@ -603,7 +603,7 @@ fn radix_lane_statement(
     stmt: &radix_syntax::AnnotationStmt,
     interner: &Interner,
 ) -> StmtLaneParse {
-    if interner.resolve(stmt.name.name) != "radix" {
+    if stmt.family != Some(radix_syntax::AnnotationFamily::Radix) {
         return StmtLaneParse::Skip;
     }
     let Some(directive) = stmt.args.first() else {
@@ -798,7 +798,7 @@ fn radix_backward_statement(
     stmt: &radix_syntax::AnnotationStmt,
     interner: &Interner,
 ) -> Result<RadixBackward, SemanticError> {
-    if interner.resolve(stmt.name.name) != "radix" {
+    if stmt.family != Some(radix_syntax::AnnotationFamily::Radix) {
         return Err(radix_annotation_error(
             annotation_span,
             "unknown_annotation_family",
@@ -881,7 +881,7 @@ fn validate_radix_directives_for_annotations(
         let AnnotationKind::Statement(stmt) = &annotation.kind else {
             continue;
         };
-        if interner.resolve(stmt.name.name) != "radix" {
+        if stmt.family != Some(radix_syntax::AnnotationFamily::Radix) {
             continue;
         }
         let Some(directive) = stmt.args.first() else {

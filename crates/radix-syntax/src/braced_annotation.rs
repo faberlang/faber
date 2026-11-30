@@ -23,22 +23,25 @@
 //! and perform no I/O; consumers decide how to report [`BracedAnnotationError`].
 
 use crate::{
-    AnnotationField, AnnotationFieldValue, BracedAnnotation, Expr, ExprKind, Ident, Literal,
-    TypeExpr,
+    AnnotationFamily, AnnotationField, AnnotationFieldKey, AnnotationFieldValue, BracedAnnotation,
+    Expr, ExprKind, Ident, Literal, TypeExpr,
 };
 use radix_lexer::{Interner, Span};
 
-/// Compare an annotation's resolved family name with `family` exactly.
+/// Compare an annotation's resolved family name with a typed [`AnnotationFamily`].
 ///
 /// This checks neither fields nor schema validity. `interner` must own the
-/// annotation name; `family` is the comparison spelling, with no normalization
-/// or locale conversion performed here.
+/// annotation name; no locale conversion is performed here.
 ///
 /// # Panics
 /// Panics if the annotation name's symbol is out of range in `interner`.
 #[must_use]
-pub fn braced_family_is(braced: &BracedAnnotation, interner: &Interner, family: &str) -> bool {
-    interner.resolve(braced.name.name) == family
+pub fn braced_family_is(
+    braced: &BracedAnnotation,
+    _interner: &Interner,
+    family: AnnotationFamily,
+) -> bool {
+    braced.family == Some(family)
 }
 
 /// Outcome of extracting checked fields from one annotation family.
@@ -59,17 +62,31 @@ pub enum BracedView<T> {
 /// Structured context for a strict view failure, not a rendered diagnostic.
 ///
 /// Extractors report the first failure in their check order. Consumers such as
-/// semantic CLI checking use these labels as diagnostic arguments.
+/// semantic CLI checking use these identities as diagnostic arguments.
 #[derive(Debug, Clone, Copy)]
 pub struct BracedAnnotationError {
-    /// Display label of the checked family, including `@` (for example, `@ optio`).
-    pub annotation: &'static str,
-    /// Canonical spelling of the missing or invalid field.
-    pub field: &'static str,
+    /// Checked annotation family identity.
+    pub family: AnnotationFamily,
+    /// Missing or invalid field identity.
+    pub field: AnnotationFieldKey,
     /// Expected payload category, such as `identifier`, `type`, or `string literal`.
     pub expected: &'static str,
     /// Offending field's source range, or the family name's range if it is missing.
     pub span: Span,
+}
+
+impl BracedAnnotationError {
+    /// Display label of the checked family, including `@` (for example, `@ optio`).
+    #[must_use]
+    pub fn annotation_label(self) -> String {
+        self.family.at_label()
+    }
+
+    /// Canonical spelling of the missing or invalid field.
+    #[must_use]
+    pub const fn field_name(self) -> &'static str {
+        self.field.canonical_name()
+    }
 }
 
 /// Extract the string symbol in `@ cli`'s first `nomen` field.
@@ -85,10 +102,10 @@ pub fn braced_cli_nomen(
     braced: &BracedAnnotation,
     interner: &Interner,
 ) -> Option<radix_lexer::Symbol> {
-    if !braced_family_is(braced, interner, "cli") {
+    if !braced_family_is(braced, interner, AnnotationFamily::Cli) {
         return None;
     }
-    find_field(braced, "nomen", interner).and_then(string_from_field)
+    find_field(braced, AnnotationFieldKey::Name, interner).and_then(string_from_field)
 }
 
 /// Extract `@ cli`'s required string-literal `nomen`, preserving failure context.
@@ -105,7 +122,12 @@ pub fn braced_cli_nomen_strict(
     braced: &BracedAnnotation,
     interner: &Interner,
 ) -> BracedView<radix_lexer::Symbol> {
-    string_field_strict(braced, interner, "cli", "@ cli", "nomen")
+    string_field_strict(
+        braced,
+        interner,
+        AnnotationFamily::Cli,
+        AnnotationFieldKey::Name,
+    )
 }
 
 /// Extract the string symbol in `@ imperium`'s first `nomen` field.
@@ -121,10 +143,10 @@ pub fn braced_imperium_nomen(
     braced: &BracedAnnotation,
     interner: &Interner,
 ) -> Option<radix_lexer::Symbol> {
-    if !braced_family_is(braced, interner, "imperium") {
+    if !braced_family_is(braced, interner, AnnotationFamily::Command) {
         return None;
     }
-    find_field(braced, "nomen", interner).and_then(string_from_field)
+    find_field(braced, AnnotationFieldKey::Name, interner).and_then(string_from_field)
 }
 
 /// Extract `@ imperium`'s required string-literal `nomen`, preserving failure context.
@@ -141,7 +163,12 @@ pub fn braced_imperium_nomen_strict(
     braced: &BracedAnnotation,
     interner: &Interner,
 ) -> BracedView<radix_lexer::Symbol> {
-    string_field_strict(braced, interner, "imperium", "@ imperium", "nomen")
+    string_field_strict(
+        braced,
+        interner,
+        AnnotationFamily::Command,
+        AnnotationFieldKey::Name,
+    )
 }
 
 /// Selected `@ optio` fields borrowed from syntax for CLI checks and HIR lowering.
@@ -180,24 +207,26 @@ pub fn braced_optio_view<'a>(
     braced: &'a BracedAnnotation,
     interner: &Interner,
 ) -> Option<BracedOptioView<'a>> {
-    if !braced_family_is(braced, interner, "optio") {
+    if !braced_family_is(braced, interner, AnnotationFamily::Option) {
         return None;
     }
 
-    let binding_field = find_field(braced, "binding", interner)?;
+    let binding_field = find_field(braced, AnnotationFieldKey::Binding, interner)?;
     let binding = ident_from_field(binding_field)?;
 
     // Keep shape inspection permissive here; callers needing rejection context
     // must use the strict view rather than infer validity from these fallbacks.
     Some(BracedOptioView {
         binding,
-        ty: find_field(braced, "typus", interner).and_then(type_from_field),
-        short: find_field(braced, "brevis", interner).and_then(string_from_field),
-        long: find_field(braced, "longum", interner).and_then(string_from_field),
-        description: find_field(braced, "descriptio", interner).and_then(string_from_field),
-        global: find_field(braced, "ubique", interner)
+        ty: find_field(braced, AnnotationFieldKey::Type, interner).and_then(type_from_field),
+        short: find_field(braced, AnnotationFieldKey::Short, interner).and_then(string_from_field),
+        long: find_field(braced, AnnotationFieldKey::Long, interner).and_then(string_from_field),
+        description: find_field(braced, AnnotationFieldKey::Description, interner)
+            .and_then(string_from_field),
+        global: find_field(braced, AnnotationFieldKey::Global, interner)
             .is_some_and(|field| bool_from_field(field).unwrap_or(true)),
-        default: find_field(braced, "vel", interner).and_then(expr_from_field),
+        default: find_field(braced, AnnotationFieldKey::Default, interner)
+            .and_then(expr_from_field),
     })
 }
 
@@ -216,35 +245,48 @@ pub fn braced_optio_view_strict<'a>(
     braced: &'a BracedAnnotation,
     interner: &Interner,
 ) -> BracedView<BracedOptioView<'a>> {
-    if !braced_family_is(braced, interner, "optio") {
+    if !braced_family_is(braced, interner, AnnotationFamily::Option) {
         return BracedView::Absent;
     }
 
-    let binding_field = match required_field(braced, interner, "@ optio", "binding", "identifier") {
+    let family = AnnotationFamily::Option;
+    let binding_field = match required_field(
+        braced,
+        interner,
+        family,
+        AnnotationFieldKey::Binding,
+        "identifier",
+    ) {
         Ok(field) => field,
         Err(error) => return BracedView::Malformed(error),
     };
     let Some(binding) = ident_from_field(binding_field) else {
-        return malformed("@ optio", "binding", "identifier", binding_field.span);
+        return malformed(
+            family,
+            AnnotationFieldKey::Binding,
+            "identifier",
+            binding_field.span,
+        );
     };
 
-    let ty = match optional_type_field(braced, interner, "@ optio", "typus") {
+    let ty = match optional_type_field(braced, interner, family, AnnotationFieldKey::Type) {
         Ok(ty) => ty,
         Err(error) => return BracedView::Malformed(error),
     };
-    let short = match optional_string_field(braced, interner, "@ optio", "brevis") {
+    let short = match optional_string_field(braced, interner, family, AnnotationFieldKey::Short) {
         Ok(short) => short,
         Err(error) => return BracedView::Malformed(error),
     };
-    let long = match optional_string_field(braced, interner, "@ optio", "longum") {
+    let long = match optional_string_field(braced, interner, family, AnnotationFieldKey::Long) {
         Ok(long) => long,
         Err(error) => return BracedView::Malformed(error),
     };
-    let description = match optional_string_field(braced, interner, "@ optio", "descriptio") {
-        Ok(description) => description,
-        Err(error) => return BracedView::Malformed(error),
-    };
-    let global = match optional_bool_field(braced, interner, "@ optio", "ubique") {
+    let description =
+        match optional_string_field(braced, interner, family, AnnotationFieldKey::Description) {
+            Ok(description) => description,
+            Err(error) => return BracedView::Malformed(error),
+        };
+    let global = match optional_bool_field(braced, interner, family, AnnotationFieldKey::Global) {
         Ok(global) => global.unwrap_or(false),
         Err(error) => return BracedView::Malformed(error),
     };
@@ -258,7 +300,8 @@ pub fn braced_optio_view_strict<'a>(
         long,
         description,
         global,
-        default: find_field(braced, "vel", interner).and_then(expr_from_field),
+        default: find_field(braced, AnnotationFieldKey::Default, interner)
+            .and_then(expr_from_field),
     })
 }
 
@@ -295,23 +338,25 @@ pub fn braced_operandus_view<'a>(
     braced: &'a BracedAnnotation,
     interner: &Interner,
 ) -> Option<BracedOperandusView<'a>> {
-    if !braced_family_is(braced, interner, "operandus") {
+    if !braced_family_is(braced, interner, AnnotationFamily::Operand) {
         return None;
     }
 
-    let ty = find_field(braced, "typus", interner).and_then(type_from_field)?;
-    let binding_field = find_field(braced, "binding", interner)?;
+    let ty = find_field(braced, AnnotationFieldKey::Type, interner).and_then(type_from_field)?;
+    let binding_field = find_field(braced, AnnotationFieldKey::Binding, interner)?;
     let binding = ident_from_field(binding_field)?;
 
     Some(BracedOperandusView {
-        is_rest: find_field(braced, "ceteri", interner)
+        is_rest: find_field(braced, AnnotationFieldKey::Rest, interner)
             .is_some_and(|field| bool_from_field(field).unwrap_or(true)),
         ty,
         binding,
-        description: find_field(braced, "descriptio", interner).and_then(string_from_field),
-        global: find_field(braced, "ubique", interner)
+        description: find_field(braced, AnnotationFieldKey::Description, interner)
+            .and_then(string_from_field),
+        global: find_field(braced, AnnotationFieldKey::Global, interner)
             .is_some_and(|field| bool_from_field(field).unwrap_or(true)),
-        default: find_field(braced, "vel", interner).and_then(expr_from_field),
+        default: find_field(braced, AnnotationFieldKey::Default, interner)
+            .and_then(expr_from_field),
     })
 }
 
@@ -330,36 +375,49 @@ pub fn braced_operandus_view_strict<'a>(
     braced: &'a BracedAnnotation,
     interner: &Interner,
 ) -> BracedView<BracedOperandusView<'a>> {
-    if !braced_family_is(braced, interner, "operandus") {
+    if !braced_family_is(braced, interner, AnnotationFamily::Operand) {
         return BracedView::Absent;
     }
 
-    let ty_field = match required_field(braced, interner, "@ operandus", "typus", "type") {
+    let family = AnnotationFamily::Operand;
+    let ty_field = match required_field(braced, interner, family, AnnotationFieldKey::Type, "type")
+    {
         Ok(field) => field,
         Err(error) => return BracedView::Malformed(error),
     };
     let Some(ty) = type_from_field(ty_field) else {
-        return malformed("@ operandus", "typus", "type", ty_field.span);
+        return malformed(family, AnnotationFieldKey::Type, "type", ty_field.span);
     };
 
-    let binding_field =
-        match required_field(braced, interner, "@ operandus", "binding", "identifier") {
-            Ok(field) => field,
-            Err(error) => return BracedView::Malformed(error),
-        };
-    let Some(binding) = ident_from_field(binding_field) else {
-        return malformed("@ operandus", "binding", "identifier", binding_field.span);
-    };
-
-    let description = match optional_string_field(braced, interner, "@ operandus", "descriptio") {
-        Ok(description) => description,
+    let binding_field = match required_field(
+        braced,
+        interner,
+        family,
+        AnnotationFieldKey::Binding,
+        "identifier",
+    ) {
+        Ok(field) => field,
         Err(error) => return BracedView::Malformed(error),
     };
-    let is_rest = match optional_bool_field(braced, interner, "@ operandus", "ceteri") {
+    let Some(binding) = ident_from_field(binding_field) else {
+        return malformed(
+            family,
+            AnnotationFieldKey::Binding,
+            "identifier",
+            binding_field.span,
+        );
+    };
+
+    let description =
+        match optional_string_field(braced, interner, family, AnnotationFieldKey::Description) {
+            Ok(description) => description,
+            Err(error) => return BracedView::Malformed(error),
+        };
+    let is_rest = match optional_bool_field(braced, interner, family, AnnotationFieldKey::Rest) {
         Ok(rest) => rest.unwrap_or(false),
         Err(error) => return BracedView::Malformed(error),
     };
-    let global = match optional_bool_field(braced, interner, "@ operandus", "ubique") {
+    let global = match optional_bool_field(braced, interner, family, AnnotationFieldKey::Global) {
         Ok(global) => global.unwrap_or(false),
         Err(error) => return BracedView::Malformed(error),
     };
@@ -370,35 +428,33 @@ pub fn braced_operandus_view_strict<'a>(
         binding,
         description,
         global,
-        default: find_field(braced, "vel", interner).and_then(expr_from_field),
+        default: find_field(braced, AnnotationFieldKey::Default, interner)
+            .and_then(expr_from_field),
     })
 }
 
-/// Find the first field with the exact resolved spelling; later duplicates are ignored.
+/// Find the first field with the typed key; later duplicates are ignored.
 ///
 /// This is a shape view, not a schema validator: no unknown-field or uniqueness
 /// check is performed here.
 fn find_field<'a>(
     braced: &'a BracedAnnotation,
-    name: &str,
-    interner: &Interner,
+    key: AnnotationFieldKey,
+    _interner: &Interner,
 ) -> Option<&'a AnnotationField> {
-    braced
-        .fields
-        .iter()
-        .find(|field| interner.resolve(field.name.name) == name)
+    braced.fields.iter().find(|field| field.key == Some(key))
 }
 
 /// Require presence before checking shape, locating a missing field at the family name.
 fn required_field<'a>(
     braced: &'a BracedAnnotation,
     interner: &Interner,
-    annotation: &'static str,
-    field: &'static str,
+    family: AnnotationFamily,
+    field: AnnotationFieldKey,
     expected: &'static str,
 ) -> Result<&'a AnnotationField, BracedAnnotationError> {
     find_field(braced, field, interner).ok_or(BracedAnnotationError {
-        annotation,
+        family,
         field,
         expected,
         span: braced.name.span,
@@ -409,20 +465,19 @@ fn required_field<'a>(
 fn string_field_strict(
     braced: &BracedAnnotation,
     interner: &Interner,
-    family: &str,
-    annotation: &'static str,
-    field: &'static str,
+    family: AnnotationFamily,
+    field: AnnotationFieldKey,
 ) -> BracedView<radix_lexer::Symbol> {
     if !braced_family_is(braced, interner, family) {
         return BracedView::Absent;
     }
-    let field_value = match required_field(braced, interner, annotation, field, "string literal") {
+    let field_value = match required_field(braced, interner, family, field, "string literal") {
         Ok(field_value) => field_value,
         Err(error) => return BracedView::Malformed(error),
     };
     match string_from_field(field_value) {
         Some(value) => BracedView::Valid(value),
-        None => malformed(annotation, field, "string literal", field_value.span),
+        None => malformed(family, field, "string literal", field_value.span),
     }
 }
 
@@ -430,8 +485,8 @@ fn string_field_strict(
 fn optional_string_field(
     braced: &BracedAnnotation,
     interner: &Interner,
-    annotation: &'static str,
-    field: &'static str,
+    family: AnnotationFamily,
+    field: AnnotationFieldKey,
 ) -> Result<Option<radix_lexer::Symbol>, BracedAnnotationError> {
     let Some(field_value) = find_field(braced, field, interner) else {
         return Ok(None);
@@ -439,7 +494,7 @@ fn optional_string_field(
     string_from_field(field_value)
         .map(Some)
         .ok_or(BracedAnnotationError {
-            annotation,
+            family,
             field,
             expected: "string literal",
             span: field_value.span,
@@ -450,8 +505,8 @@ fn optional_string_field(
 fn optional_bool_field(
     braced: &BracedAnnotation,
     interner: &Interner,
-    annotation: &'static str,
-    field: &'static str,
+    family: AnnotationFamily,
+    field: AnnotationFieldKey,
 ) -> Result<Option<bool>, BracedAnnotationError> {
     let Some(field_value) = find_field(braced, field, interner) else {
         return Ok(None);
@@ -459,7 +514,7 @@ fn optional_bool_field(
     bool_from_field(field_value)
         .map(Some)
         .ok_or(BracedAnnotationError {
-            annotation,
+            family,
             field,
             expected: "boolean literal",
             span: field_value.span,
@@ -470,8 +525,8 @@ fn optional_bool_field(
 fn optional_type_field<'a>(
     braced: &'a BracedAnnotation,
     interner: &Interner,
-    annotation: &'static str,
-    field: &'static str,
+    family: AnnotationFamily,
+    field: AnnotationFieldKey,
 ) -> Result<Option<&'a TypeExpr>, BracedAnnotationError> {
     let Some(field_value) = find_field(braced, field, interner) else {
         return Ok(None);
@@ -479,7 +534,7 @@ fn optional_type_field<'a>(
     type_from_field(field_value)
         .map(Some)
         .ok_or(BracedAnnotationError {
-            annotation,
+            family,
             field,
             expected: "type",
             span: field_value.span,
@@ -488,13 +543,13 @@ fn optional_type_field<'a>(
 
 /// Package a shape failure without emitting a diagnostic or constructing a partial view.
 fn malformed<T>(
-    annotation: &'static str,
-    field: &'static str,
+    family: AnnotationFamily,
+    field: AnnotationFieldKey,
     expected: &'static str,
     span: Span,
 ) -> BracedView<T> {
     BracedView::Malformed(BracedAnnotationError {
-        annotation,
+        family,
         field,
         expected,
         span,

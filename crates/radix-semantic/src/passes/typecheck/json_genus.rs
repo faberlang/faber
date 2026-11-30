@@ -240,7 +240,10 @@ impl TypeChecker<'_> {
             return None;
         }
         let option = &annotation.fields[0];
-        if self.resolve_symbol_for_diag(option.name) != "nomen" {
+        if radix_syntax::AnnotationFieldKey::from_canonical_name(
+            &self.resolve_symbol_for_diag(option.name),
+        ) != Some(radix_syntax::AnnotationFieldKey::Name)
+        {
             self.error_issue(
                 SemanticErrorKind::AnnotationInvalid,
                 ISSUE_JSON_FIELD_ANNOTATION_OPTION,
@@ -282,10 +285,12 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Recognize the canonical family spelling, or return false without an interner.
+    /// Recognize the typed JSON annotation family, or return false without an interner.
     fn annotation_is_json(&self, annotation: &HirAnnotation) -> bool {
-        self.interner
-            .is_some_and(|interner| interner.resolve(annotation.family) == "json")
+        self.interner.is_some_and(|interner| {
+            radix_syntax::AnnotationFamily::from_symbol(annotation.family, interner)
+                == Some(radix_syntax::AnnotationFamily::Json)
+        })
     }
 
     /// Render a symbol for option checks and messages, using `sym#N` without an interner.

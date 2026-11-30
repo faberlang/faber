@@ -22,20 +22,21 @@
 use crate::{Primitive, Resolver, SymbolKind, Type, TypeId, TypeTable};
 use radix_hir::{DefId, HirEnum, HirField, HirId, HirItem, HirItemKind, HirStruct, HirVariant};
 use radix_lexer::{Interner, Span};
+use radix_types::BuiltinTypeHead;
 
 /// Canonical names of the five frame types.
 ///
 /// Reader locale packs may surface other spellings (`channel` for `sermo`
 /// under `en`); these constants are the resolver and HIR identities.
-const SCRINIUM_NAME: &str = "scrinium";
+const SCRINIUM_NAME: &str = BuiltinTypeHead::Frame.canonical_name();
 /// Canonical lifecycle enum name.
-const STATUS_NAME: &str = "status";
+const STATUS_NAME: &str = BuiltinTypeHead::Status.canonical_name();
 /// Canonical conversation carrier name.
-const SERMO_NAME: &str = "sermo";
+const SERMO_NAME: &str = BuiltinTypeHead::Channel.canonical_name();
 /// Canonical outbound directional-view name.
-const MEUS_NAME: &str = "meus";
+const MEUS_NAME: &str = BuiltinTypeHead::SendView.canonical_name();
 /// Canonical inbound directional-view name.
-const TUUS_NAME: &str = "tuus";
+const TUUS_NAME: &str = BuiltinTypeHead::ReceiveView.canonical_name();
 
 /// Compute an injected envelope field type using this analysis's table and resolver.
 ///
@@ -603,14 +604,15 @@ pub fn program_needs_frame_types(
                 let pack_view = self
                     .locale_pack
                     .and_then(|pack| pack.type_binding_kind(name));
-                if matches!(name, "meus" | "tuus")
-                    || matches!(
-                        pack_view,
-                        Some(crate::locale::TypeBindingKind::Frame(
-                            crate::locale::FrameTypeKind::Meus | crate::locale::FrameTypeKind::Tuus
-                        ))
-                    )
-                {
+                if matches!(
+                    BuiltinTypeHead::from_canonical_name(name),
+                    Some(BuiltinTypeHead::SendView | BuiltinTypeHead::ReceiveView)
+                ) || matches!(
+                    pack_view,
+                    Some(crate::locale::TypeBindingKind::Frame(
+                        crate::locale::FrameTypeKind::Meus | crate::locale::FrameTypeKind::Tuus
+                    ))
+                ) {
                     self.found = true;
                     return;
                 }
@@ -635,12 +637,17 @@ pub fn program_needs_frame_types(
                 self.locale_pack
                     .and_then(|pack| pack.type_binding_kind(name))
             });
-            if spelling.is_some_and(|name| {
-                matches!(
-                    name,
-                    "sermo" | "scrinium" | "meus" | "tuus" | "channel" | "frame" | "send" | "recv"
-                )
-            }) || matches!(pack_frame, Some(crate::locale::TypeBindingKind::Frame(_)))
+            let typed_frame = ty
+                .builtin_head
+                .map(BuiltinTypeHead::from_syntax)
+                .is_some_and(BuiltinTypeHead::is_frame_carrier_or_view);
+            if typed_frame
+                || spelling.is_some_and(|name| {
+                    BuiltinTypeHead::from_canonical_name(name)
+                        .is_some_and(BuiltinTypeHead::is_frame_carrier_or_view)
+                        || matches!(name, "channel" | "frame" | "send" | "recv")
+                })
+                || matches!(pack_frame, Some(crate::locale::TypeBindingKind::Frame(_)))
             {
                 self.found = true;
                 return;

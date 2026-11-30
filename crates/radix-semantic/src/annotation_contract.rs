@@ -30,14 +30,16 @@
 use crate::{Resolver, SemanticError, SemanticErrorKind, SymbolKind};
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
-use radix_lexer::{Interner, Span, Symbol};
+use radix_lexer::{Interner, KeywordId, Span, Symbol};
 use radix_syntax::{
-    Annotation, AnnotationField, AnnotationFieldValue, AnnotationKind, BracedAnnotation, ClassDecl,
-    ClassMemberKind, ExprKind, FieldDecl, Literal, Program, Stmt, StmtKind, TypeExpr, TypeExprKind,
+    Annotation, AnnotationFamily, AnnotationField, AnnotationFieldKey, AnnotationFieldValue,
+    AnnotationKind, BracedAnnotation, ClassDecl, ClassMemberKind, ExprKind, FieldDecl, Literal,
+    Program, Stmt, StmtKind, TypeExpr, TypeExprKind,
 };
+use radix_types::{BuiltinTypeHead, CollectionKind, Primitive};
 
 /// Compiler-owned seed that marks a genus as an annotation contract.
-const FAMILY_ANNOTATIO: &str = "annotatio";
+const FAMILY_ANNOTATIO: &str = AnnotationFamily::Annotation.canonical_name();
 
 // Structured `issue` args for SEM018 (InvalidAnnotation). Keep stable; catalog
 // templates key on these. Diagnostic tests assert the pair, never prose.
@@ -58,7 +60,6 @@ const ISSUE_COMMUNE_ON_NON_UNION: &str = "commune_on_non_union";
 const ISSUE_DUPLICATE_COMMUNE_FIELD: &str = "duplicate_commune_field";
 const ISSUE_VARIANT_REDECLARES_COMMUNE: &str = "union_variant_redeclares_shared_field";
 const ISSUE_CONVERSION_MISPLACED: &str = "union_conversio_misplaced";
-const FAMILY_COMMUNE: &str = "commune";
 
 /// Declaration-site categories accepted by user-defined annotation contracts.
 ///
@@ -78,7 +79,7 @@ impl AnnotationAttachmentTarget {
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Functio => "functio",
+            Self::Functio => KeywordId::Functio.canonical_key(),
             Self::Field => "field",
         }
     }
@@ -87,8 +88,10 @@ impl AnnotationAttachmentTarget {
     /// `None` denotes an unknown target; collection turns it into a diagnostic.
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
+        if KeywordId::from_canonical_key(name) == Some(KeywordId::Functio) {
+            return Some(Self::Functio);
+        }
         match name {
-            "functio" => Some(Self::Functio),
             "field" => Some(Self::Field),
             _ => None,
         }
@@ -119,10 +122,22 @@ impl ContractFieldType {
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Textus => "textus",
-            Self::Numerus => "numerus",
-            Self::Fractus => "fractus",
-            Self::Bivalens => "bivalens",
+            Self::Textus => Primitive::Textus.canonical_name(),
+            Self::Numerus => Primitive::Numerus.canonical_name(),
+            Self::Fractus => Primitive::Fractus.canonical_name(),
+            Self::Bivalens => Primitive::Bivalens.canonical_name(),
+        }
+    }
+
+    /// Map a parser-classified built-in type head to a legal contract field payload type.
+    #[must_use]
+    pub fn from_builtin_head(head: BuiltinTypeHead) -> Option<Self> {
+        match head {
+            BuiltinTypeHead::Primitive(Primitive::Textus) => Some(Self::Textus),
+            BuiltinTypeHead::Primitive(Primitive::Numerus) => Some(Self::Numerus),
+            BuiltinTypeHead::Primitive(Primitive::Fractus) => Some(Self::Fractus),
+            BuiltinTypeHead::Primitive(Primitive::Bivalens) => Some(Self::Bivalens),
+            _ => None,
         }
     }
 
@@ -130,13 +145,7 @@ impl ContractFieldType {
     /// contract field payload type.
     #[must_use]
     pub fn from_type_name(name: &str) -> Option<Self> {
-        match name {
-            "textus" => Some(Self::Textus),
-            "numerus" => Some(Self::Numerus),
-            "fractus" => Some(Self::Fractus),
-            "bivalens" => Some(Self::Bivalens),
-            _ => None,
-        }
+        Self::from_builtin_head(BuiltinTypeHead::from_canonical_name(name)?)
     }
 }
 
@@ -565,10 +574,10 @@ fn find_annotatio_marker(
 }
 
 /// Recognize the marker in generic bare/braced syntax before validating its payload.
-fn is_annotatio_family(annotation: &Annotation, interner: &Interner) -> bool {
+fn is_annotatio_family(annotation: &Annotation, _interner: &Interner) -> bool {
     match &annotation.kind {
-        AnnotationKind::Braced(braced) => interner.resolve(braced.name.name) == FAMILY_ANNOTATIO,
-        AnnotationKind::Statement(stmt) => interner.resolve(stmt.name.name) == FAMILY_ANNOTATIO,
+        AnnotationKind::Braced(braced) => braced.family == Some(AnnotationFamily::Annotation),
+        AnnotationKind::Statement(stmt) => stmt.family == Some(AnnotationFamily::Annotation),
         _ => false,
     }
 }
@@ -615,8 +624,8 @@ fn parse_braced_annotatio_target(
     let mut target = AnnotationAttachmentTarget::Functio;
     let mut saw_target = false;
     for field in &braced.fields {
-        let name = interner.resolve(field.name.name);
-        if name != "target" {
+        if field.key != Some(AnnotationFieldKey::Target) {
+            let name = interner.resolve(field.name.name);
             errors.push(
                 invalid_annotation(field.span, ISSUE_UNKNOWN_FIELD)
                     .with_arg("field", name)
@@ -626,7 +635,8 @@ fn parse_braced_annotatio_target(
         }
         if saw_target {
             errors.push(
-                invalid_annotation(field.span, ISSUE_DUPLICATE_FIELD).with_arg("field", "target"),
+                invalid_annotation(field.span, ISSUE_DUPLICATE_FIELD)
+                    .with_arg("field", AnnotationFieldKey::Target.canonical_name()),
             );
             continue;
         }
@@ -732,14 +742,16 @@ fn contract_field_from_decl(
 
 fn parse_contract_field_type(
     ty: &TypeExpr,
-    interner: &Interner,
+    _interner: &Interner,
 ) -> (Option<ContractFieldType>, bool) {
     // Inspect syntax rather than resolving arbitrary data types: a union may contain only one
     // scalar occurrence plus `nihil` members. Presence of any `nihil` marks it optional; repeated
     // `nihil` members are not counted. Generics and nested unions are outside this schema grammar.
     match &ty.kind {
-        TypeExprKind::Named(name, params) if params.is_empty() => (
-            ContractFieldType::from_type_name(interner.resolve(name.name)),
+        TypeExprKind::Named(_, params) if params.is_empty() => (
+            ty.builtin_head
+                .map(BuiltinTypeHead::from_syntax)
+                .and_then(ContractFieldType::from_builtin_head),
             false,
         ),
         TypeExprKind::Union(members) => {
@@ -747,11 +759,13 @@ fn parse_contract_field_type(
             let mut saw_nihil = false;
             for member in members {
                 match &member.kind {
-                    TypeExprKind::Named(name, params) if params.is_empty() => {
-                        let text = interner.resolve(name.name);
-                        if text == "nihil" {
+                    TypeExprKind::Named(_, params) if params.is_empty() => {
+                        let head = member.builtin_head.map(BuiltinTypeHead::from_syntax);
+                        if head == Some(BuiltinTypeHead::Primitive(Primitive::Nihil)) {
                             saw_nihil = true;
-                        } else if let Some(parsed) = ContractFieldType::from_type_name(text) {
+                        } else if let Some(parsed) =
+                            head.and_then(ContractFieldType::from_builtin_head)
+                        {
                             if core.is_some() {
                                 return (None, false);
                             }
@@ -770,11 +784,11 @@ fn parse_contract_field_type(
 }
 
 /// Recognize only the argument-free statement form, not the union's shared-field syntax.
-fn annotation_is_commune(annotation: &Annotation, interner: &Interner) -> bool {
+fn annotation_is_commune(annotation: &Annotation, _interner: &Interner) -> bool {
     matches!(
         &annotation.kind,
         AnnotationKind::Statement(stmt)
-            if stmt.args.is_empty() && interner.resolve(stmt.name.name) == FAMILY_COMMUNE
+            if stmt.args.is_empty() && stmt.family == Some(AnnotationFamily::Shared)
     )
 }
 
@@ -788,7 +802,7 @@ fn reject_commune_on_list(
         if annotation_is_commune(annotation, interner) {
             errors.push(
                 invalid_annotation(annotation.span, ISSUE_COMMUNE_ON_NON_UNION)
-                    .with_arg("annotation", "@ commune"),
+                    .with_arg("annotation", AnnotationFamily::Shared.at_label()),
             );
         }
     }
@@ -836,7 +850,7 @@ fn reject_conversion_on_list(
         if annotation_is_conversion(annotation) && !function_site {
             errors.push(
                 invalid_annotation(annotation.span, ISSUE_CONVERSION_MISPLACED)
-                    .with_arg("annotation", "@ conversio"),
+                    .with_arg("annotation", AnnotationFamily::Conversion.at_label()),
             );
         }
     }
@@ -915,7 +929,12 @@ fn reject_misplaced_annotatio(stmt: &Stmt, interner: &Interner, errors: &mut Vec
     );
 
     if let StmtKind::Func(func) = &stmt.kind {
-        reject_annotatio_on_list(&func.annotations, "functio", interner, errors);
+        reject_annotatio_on_list(
+            &func.annotations,
+            KeywordId::Functio.canonical_key(),
+            interner,
+            errors,
+        );
     }
 }
 
@@ -953,14 +972,14 @@ fn stmt_placement_name(kind: &StmtKind) -> &'static str {
     // Canonical placement names used as diagnostic args. They are fixed
     // Latin-English labels, not localized prose: tests match them.
     match kind {
-        StmtKind::Func(_) => "functio",
+        StmtKind::Func(_) => KeywordId::Functio.canonical_key(),
         StmtKind::Var(_) => "variable",
-        StmtKind::Interface(_) => "implendum",
-        StmtKind::TypeAlias(_) => "typus",
-        StmtKind::Enum(_) => "ordo",
-        StmtKind::Union(_) => "discretio",
-        StmtKind::Import(_) => "importa",
-        StmtKind::Class(_) => "genus",
+        StmtKind::Interface(_) => KeywordId::Implendum.canonical_key(),
+        StmtKind::TypeAlias(_) => KeywordId::Typus.canonical_key(),
+        StmtKind::Enum(_) => KeywordId::Ordo.canonical_key(),
+        StmtKind::Union(_) => KeywordId::Discretio.canonical_key(),
+        StmtKind::Import(_) => KeywordId::Importa.canonical_key(),
+        StmtKind::Class(_) => KeywordId::Genus.canonical_key(),
         _ => "declaration",
     }
 }
@@ -1186,48 +1205,19 @@ fn is_compiler_owned_family(name: &str) -> bool {
     // modules (CLI, kernel, visibility, shader stages, …) own their checks.
     // The price is drift: a new compiler family must be added here or its
     // applications fail closed as unknown contracts — the safe direction.
-    matches!(
-        name,
-        FAMILY_ANNOTATIO
-            | "cli"
-            | "imperium"
-            | "optio"
-            | "operandus"
-            | "futura"
-            | "cursor"
-            | "tag"
-            | "solum"
-            | "omitte"
-            | "metior"
-            | "publica"
-            | "protecta"
-            | "privata"
-            | "interna"
-            | "radix"
-            | "nondum"
-            | "verte"
-            | "nucleum"
-            | FAMILY_COMMUNE
-            // CLI/JSON metadata families consumed by lowering.
-            | "alias"
-            | "descriptio"
-            | "imperia"
-            | "json"
-            | "versio"
-            // Shader contracts remain user-defined annotation contracts.
-            | "shader_contract"
-            | "pure"
-            // Declaration and formatting metadata families.
-            | "nomen"
-            | "tabulae"
-            | "latitudo"
-            | "indentum"
-            | "ordinatio"
-            | "separaGroups"
-            | "bracchiae"
-            | "methodiSeparatio"
-            | "meta"
-    )
+    AnnotationFamily::from_canonical_name(name).is_some()
+        || BuiltinTypeHead::from_canonical_name(name)
+            == Some(BuiltinTypeHead::Collection(CollectionKind::Tabulae))
+        || matches!(
+            name,
+            // Formatting metadata families (non-keyword directives).
+            "latitudo"
+                | "indentum"
+                | "ordinatio"
+                | "separaGroups"
+                | "bracchiae"
+                | "methodiSeparatio"
+        )
 }
 
 fn validate_payload(
@@ -1351,9 +1341,9 @@ fn payload_value(
             ExprKind::Ident(ident) if schema.ty == ContractFieldType::Bivalens => {
                 // Bare `verum`/`falsum` identifiers denote booleans even
                 // though they are identifiers, not literal tokens.
-                match interner.resolve(ident.name) {
-                    "verum" => Ok(ContractPayloadValue::Bool(true)),
-                    "falsum" => Ok(ContractPayloadValue::Bool(false)),
+                match KeywordId::from_canonical_key(interner.resolve(ident.name)) {
+                    Some(KeywordId::Verum) => Ok(ContractPayloadValue::Bool(true)),
+                    Some(KeywordId::Falsum) => Ok(ContractPayloadValue::Bool(false)),
                     _ => Err(ISSUE_INVALID_PAYLOAD),
                 }
             }

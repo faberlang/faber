@@ -351,16 +351,20 @@ impl<'a> LintContext<'a> {
                 // as in `is_public_entry`; an export is a use this per-module lint cannot observe.
                 HirItemKind::Function(_)
                     if item.annotations.iter().any(|annotation| {
-                        self.interner.resolve(annotation.family) == "publica"
+                        radix_syntax::AnnotationFamily::from_symbol(
+                            annotation.family,
+                            self.interner,
+                        ) == Some(radix_syntax::AnnotationFamily::Public)
                     }) => {}
                 // An `@ nondum` function is declared to be unavailable; the
                 // semantic pass refuses every use, so "unused" is the point.
                 HirItemKind::Function(_)
-                    if item
-                        .annotations
-                        .iter()
-                        .any(|annotation| self.interner.resolve(annotation.family) == "nondum") => {
-                }
+                    if item.annotations.iter().any(|annotation| {
+                        radix_syntax::AnnotationFamily::from_symbol(
+                            annotation.family,
+                            self.interner,
+                        ) == Some(radix_syntax::AnnotationFamily::Unimplemented)
+                    }) => {}
                 // A function carrying an imported annotation contract bound to a
                 // graphics stage (`vertex` / `fragment`) is an entry point, not
                 // unused local dead code.

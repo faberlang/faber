@@ -103,10 +103,10 @@ fn list_element_labels(
     ty: &radix_syntax::TypeExpr,
     interner: &radix_lexer::Interner,
 ) -> Option<Vec<Option<radix_lexer::Symbol>>> {
-    let radix_syntax::TypeExprKind::Named(name, params) = &ty.kind else {
+    let radix_syntax::TypeExprKind::Named(_, params) = &ty.kind else {
         return None;
     };
-    if interner.resolve(name.name) != "lista" || params.len() != 1 {
+    if ty.builtin_head != Some(radix_syntax::SyntaxBuiltinTypeHead::List) || params.len() != 1 {
         return None;
     }
     let radix_syntax::GenericArgExpr::Type(element) = &params[0] else {

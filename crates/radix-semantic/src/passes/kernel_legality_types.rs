@@ -14,7 +14,7 @@
 //! Requirement inference and the later device-safe MIR gate remain independent boundaries.
 
 use super::kernel_legality::ModuleFacts;
-use crate::{Primitive, Type, TypeId, TypeTable};
+use crate::{CollectionKind, Primitive, Type, TypeId, TypeTable};
 use handroll::FxHashSet;
 use radix_hir::DefId;
 use radix_types::FloatPolicy;
@@ -95,16 +95,20 @@ impl Walk<'_> {
             Type::Primitive(primitive) => primitive_family(*primitive),
             // Unbounded containers grow through the host allocator, so the
             // whole value is host-only whatever its element type is.
-            Type::Array(_) => Some("lista"),
-            Type::Queue(_) => Some("queue"),
-            Type::Stack(_) => Some("stack"),
-            Type::Map(..) => Some("tabula"),
-            Type::Ledger(..) => Some("tabulae"),
-            Type::Set(_) => Some("copia"),
-            Type::Promissum(_) | Type::PromissumFailable(..) => Some("promissum"),
-            Type::Cursor(_) | Type::AsyncCursor(..) => Some("cursor"),
+            Type::Array(_) => Some(CollectionKind::Lista.canonical_name()),
+            Type::Queue(_) => Some(CollectionKind::Queue.canonical_name()),
+            Type::Stack(_) => Some(CollectionKind::Stack.canonical_name()),
+            Type::Map(..) => Some(CollectionKind::Tabula.canonical_name()),
+            Type::Ledger(..) => Some(CollectionKind::Tabulae.canonical_name()),
+            Type::Set(_) => Some(CollectionKind::Copia.canonical_name()),
+            Type::Promissum(_) | Type::PromissumFailable(..) => {
+                Some(CollectionKind::Promissum.canonical_name())
+            }
+            Type::Cursor(_) | Type::AsyncCursor(..) => {
+                Some(CollectionKind::Cursor.canonical_name())
+            }
             Type::Atomic(_) => Some(FAMILY_ATOMIC),
-            Type::SizedInstans(_) => Some("instans"),
+            Type::SizedInstans(_) => Some(Primitive::Instans.canonical_name()),
             Type::Interface(_) => Some("pactum"),
             // A size range with no upper end cannot be unrolled; a finite one
             // is as legal here as a bounded list (the device gate owns carriers).
@@ -200,16 +204,16 @@ impl Walk<'_> {
 /// floats, booleans, and the unit-like `nihil`/`vacuum`/`numquam`.
 fn primitive_family(primitive: Primitive) -> Option<&'static str> {
     match primitive {
-        Primitive::Ascii => Some("ascii"),
-        Primitive::Textus => Some("textus"),
-        Primitive::Octeti => Some("lista<b8>"),
-        Primitive::Regex => Some("regex"),
-        Primitive::Match => Some("match"),
-        Primitive::Json => Some("json"),
-        Primitive::Valor => Some("valor"),
-        Primitive::Ignotum => Some("ignotum"),
-        Primitive::Instans => Some("instans"),
-        Primitive::Littera => Some("littera"),
+        Primitive::Ascii
+        | Primitive::Textus
+        | Primitive::Octeti
+        | Primitive::Regex
+        | Primitive::Match
+        | Primitive::Json
+        | Primitive::Valor
+        | Primitive::Ignotum
+        | Primitive::Instans
+        | Primitive::Littera => Some(primitive.canonical_name()),
         Primitive::Numerus => Some(FAMILY_INT),
         Primitive::Fractus
         | Primitive::Bivalens

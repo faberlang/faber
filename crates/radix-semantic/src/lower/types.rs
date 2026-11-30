@@ -39,8 +39,8 @@ use radix_syntax::{
     TypeExprKind,
 };
 use radix_types::{
-    AppliedArg, BuiltinTensorEdgePolicy, compose_index_affine_constant, divide_index_exact,
-    evaluate_index_dimension,
+    AppliedArg, BuiltinTensorEdgePolicy, BuiltinTypeHead, IntPolicy, TensorFamilyKind,
+    compose_index_affine_constant, divide_index_exact, evaluate_index_dimension,
 };
 
 /// Recovery message for an unsupported primary expression inside a spelled size lift.
@@ -64,6 +64,7 @@ fn generic_type_expr(arg: &GenericArgExpr) -> Option<TypeExpr> {
             nullable: false,
             mode: None,
             kind: TypeExprKind::Named(name.clone(), Vec::new()),
+            builtin_head: None,
             span: name.span,
             form: radix_syntax::TypeFormLevel::LONG,
             iuncta_label: None,
@@ -243,7 +244,11 @@ impl Lowerer<'_> {
                 let alternate = self.lower_nested_type(alternate);
                 self.types.promissum_failable(success, alternate)
             }
-            TypeExprKind::Named(name, params) => self.lower_named_type(name, params),
+            TypeExprKind::Named(name, params) => self.lower_named_type(
+                name,
+                ty.builtin_head.map(BuiltinTypeHead::from_syntax),
+                params,
+            ),
             TypeExprKind::Qualified(path, params) => self.lower_qualified_type(path, params),
             TypeExprKind::Func(func) => self.lower_function_type(func),
             TypeExprKind::Union(members) => {
@@ -659,7 +664,7 @@ impl Lowerer<'_> {
     fn lower_generic_type_arg(&mut self, arg: &GenericArgExpr) -> TypeId {
         match arg {
             GenericArgExpr::Type(ty) => self.lower_nested_type(ty),
-            GenericArgExpr::Name(name) => self.lower_named_type(name, &[]),
+            GenericArgExpr::Name(name) => self.lower_named_type(name, None, &[]),
             GenericArgExpr::Size(_) => {
                 self.error("generic_size_argument_in_type_position");
                 self.types.intern(Type::Error)
@@ -1030,22 +1035,32 @@ impl Lowerer<'_> {
     /// identity and available kind metadata, rather than synthesizing a nominal definition here.
     /// A bare selective import returns that type directly; unlike the qualified import path, this
     /// branch does not independently require explicit generic arguments.
-    fn lower_named_type(&mut self, name: &Ident, params: &[GenericArgExpr]) -> TypeId {
+    fn lower_named_type(
+        &mut self,
+        name: &Ident,
+        head: Option<BuiltinTypeHead>,
+        params: &[GenericArgExpr],
+    ) -> TypeId {
         self.current_span = name.span;
+
+        if self.is_lexical_type_param(name.name) {
+            return self.types.intern(Type::Param(name.name));
+        }
 
         let name_text = self.interner.resolve(name.name).to_owned();
         let name_str = name_text.as_str();
 
-        if let Some(ty) = self.lower_primitive_named_type(name_str, params) {
-            return ty;
-        }
+        // Consult user-declared, type-parameter, and selectively imported
+        // bindings under the authored identifier before dispatching to any
+        // built-in head or locale-pack alias.
+        if !self.resolver.has_user_type_binding(name.name) {
+            if let Some(ty) = self.lower_primitive_named_type(head, name_str, params) {
+                return ty;
+            }
 
-        if let Some(ty) = self.lower_frame_named_type(name, name_str, params) {
-            return ty;
-        }
-
-        if self.is_lexical_type_param(name.name) {
-            return self.types.intern(Type::Param(name.name));
+            if let Some(ty) = self.lower_frame_named_type(name, head, params) {
+                return ty;
+            }
         }
 
         // Applied NATURAL (`linear_from_raw<2, 2, 2>`) is interned as Param so
@@ -1055,7 +1070,15 @@ impl Lowerer<'_> {
             return self.types.intern(Type::Param(name.name));
         }
 
-        let Some(def_id) = self.resolver.lookup_type(name.name) else {
+        let def_id = if let Some(def_id) = self.resolver.lookup_type(name.name) {
+            Some(def_id)
+        } else if !self.resolver.has_user_type_binding(name.name) {
+            head.and_then(|head| self.builtin_nominal_def_id(head))
+        } else {
+            None
+        };
+
+        let Some(def_id) = def_id else {
             // Selective and qualified imports must share the imported TypeId, rather than
             // manufacturing a new local nominal identity from the authored spelling.
             if let Some(type_id) = self.resolver.lookup_selective_import_type(name.name) {
@@ -1164,6 +1187,26 @@ impl Lowerer<'_> {
         self.types.intern(Type::Applied(base, args))
     }
 
+    /// Resolve compiler-registered nominal built-ins (`sermo`, `status`, `meus`,
+    /// `tuus`, `forma`, `trapped`, `erratum`) by typed head when the authored
+    /// identifier is not shadowed by a user declaration or selective import.
+    fn builtin_nominal_def_id(&self, head: BuiltinTypeHead) -> Option<crate::DefId> {
+        match head {
+            BuiltinTypeHead::Channel => self.resolver.builtin_sermo_def_id(),
+            BuiltinTypeHead::Status => self.resolver.builtin_status_def_id(),
+            BuiltinTypeHead::SendView => self.resolver.builtin_meus_def_id(),
+            BuiltinTypeHead::ReceiveView => self.resolver.builtin_tuus_def_id(),
+            BuiltinTypeHead::Template => self.resolver.builtin_forma_def_id(),
+            BuiltinTypeHead::Trapped => self.resolver.builtin_trapped_def_id(),
+            BuiltinTypeHead::Error => self
+                .interner
+                .lookup(BuiltinTypeHead::Error.canonical_name())
+                .and_then(|sym| self.resolver.lookup_type(sym))
+                .filter(|def_id| def_id.is_builtin()),
+            _ => None,
+        }
+    }
+
     /// Lower the builtin primitive, word-policy, width, and SQL-row names.
     ///
     /// Returns `None` when `name_str` is not one of these builtins, so the caller can continue
@@ -1172,6 +1215,7 @@ impl Lowerer<'_> {
     /// user declaration of the same name.
     fn lower_primitive_named_type(
         &mut self,
+        head: Option<BuiltinTypeHead>,
         name_str: &str,
         params: &[GenericArgExpr],
     ) -> Option<TypeId> {
@@ -1187,28 +1231,26 @@ impl Lowerer<'_> {
             return Some(self.lower_tensor_edge_policy_type(policy, params));
         }
 
-        if let Some(prim) = Primitive::from_name(name_str) {
-            return Some(self.lower_primitive_type(prim, params));
-        }
-
-        if name_str == "modulus" {
-            return Some(self.lower_modular_word_type(params));
-        }
-
-        if name_str == "saturatus" {
-            return Some(self.lower_saturating_word_type(params));
-        }
-
-        if name_str == "exactus" {
-            return Some(self.lower_trapping_word_type(params));
-        }
-
-        if name_str == "verba" {
-            return Some(self.lower_words_type(params));
-        }
-
-        if name_str == "paginae" {
-            return Some(self.lower_pages_type(params));
+        match head {
+            Some(BuiltinTypeHead::Primitive(prim)) => {
+                return Some(self.lower_primitive_type(prim, params));
+            }
+            Some(BuiltinTypeHead::IntPolicy(IntPolicy::Wrapping)) => {
+                return Some(self.lower_modular_word_type(params));
+            }
+            Some(BuiltinTypeHead::IntPolicy(IntPolicy::Saturating)) => {
+                return Some(self.lower_saturating_word_type(params));
+            }
+            Some(BuiltinTypeHead::IntPolicy(IntPolicy::Trapping)) => {
+                return Some(self.lower_trapping_word_type(params));
+            }
+            Some(BuiltinTypeHead::Words) => {
+                return Some(self.lower_words_type(params));
+            }
+            Some(BuiltinTypeHead::Pages) => {
+                return Some(self.lower_pages_type(params));
+            }
+            _ => {}
         }
 
         if let Some(word_count) = crate::numeric_width::parse_words_sugar_count(name_str) {
@@ -1296,7 +1338,7 @@ impl Lowerer<'_> {
         }
 
         // The dynamic SQL-row carrier is a text-keyed map with value cells.
-        if name_str == "series" {
+        if head == Some(BuiltinTypeHead::Series) {
             if !params.is_empty() {
                 self.error("series_params");
                 return Some(self.types.intern(Type::Error));
@@ -1306,7 +1348,7 @@ impl Lowerer<'_> {
             return Some(self.types.map(text, value));
         }
 
-        if name_str == "intervallum" {
+        if head == Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Intervallum)) {
             if params.len() != 1 && params.len() != 2 {
                 self.error("intervallum_arity");
                 return Some(self.types.intern(Type::Error));
@@ -1342,110 +1384,97 @@ impl Lowerer<'_> {
     fn lower_frame_named_type(
         &mut self,
         name: &Ident,
-        name_str: &str,
+        head: Option<BuiltinTypeHead>,
         params: &[GenericArgExpr],
     ) -> Option<TypeId> {
-        if name_str == "sermo" && !params.is_empty() {
-            // Bare `sermo` resolves through the ordinary builtin symbol; only an explicit
-            // opener/reply pair needs the typed conversation carrier here.
-            let Some(def_id) = crate::builtins::frame_types::sermo_def_id(self.resolver) else {
-                self.error("sermo_missing_builtin");
-                return Some(self.types.intern(Type::Error));
-            };
-            let [opener, reply] = params else {
-                self.error("sermo_arity");
-                return Some(self.types.intern(Type::Error));
-            };
-            let opener = self.lower_generic_type_arg(opener);
-            let reply = self.lower_generic_type_arg(reply);
-            // Record the builtin identity beside both authored child forms. Finalization
-            // erases the typed conversation carrier, but re-emission still needs its spelled
-            // opener/reply arguments rather than just the bare semantic frame.
-            if let Some(frame) = self.form_frames.last_mut() {
-                frame.named = Some((def_id, vec![name.name]));
-            }
-            return Some(crate::builtins::frame_types::sermo_typed_type_id(
-                self.types, def_id, opener, reply,
-            ));
-        }
-
-        if name_str == "scrinium" {
-            let Some(def_id) = crate::builtins::frame_types::scrinium_def_id(self.resolver) else {
-                self.error("scrinium_missing_builtin");
-                return Some(self.types.intern(Type::Error));
-            };
-            let payload_ty = match params {
-                [] => self.types.primitive(Primitive::Valor),
-                [payload] => self.lower_generic_type_arg(payload),
-                _ => {
-                    self.error("scrinium_arity");
+        match head? {
+            BuiltinTypeHead::Channel if !params.is_empty() => {
+                // Bare `sermo` resolves through the ordinary builtin symbol; only an explicit
+                // opener/reply pair needs the typed conversation carrier here.
+                let Some(def_id) = crate::builtins::frame_types::sermo_def_id(self.resolver) else {
+                    self.error("sermo_missing_builtin");
                     return Some(self.types.intern(Type::Error));
+                };
+                let [opener, reply] = params else {
+                    self.error("sermo_arity");
+                    return Some(self.types.intern(Type::Error));
+                };
+                let opener = self.lower_generic_type_arg(opener);
+                let reply = self.lower_generic_type_arg(reply);
+                // Record the builtin identity beside both authored child forms. Finalization
+                // erases the typed conversation carrier, but re-emission still needs its spelled
+                // opener/reply arguments rather than just the bare semantic frame.
+                if let Some(frame) = self.form_frames.last_mut() {
+                    frame.named = Some((def_id, vec![name.name]));
                 }
-            };
-            // Authored-form capture: the frame word names the builtin
-            // definition. Its witness stays `scrinium<T>` (unlike the erased
-            // conversation type), so the payload child keeps its form.
-            if let Some(frame) = self.form_frames.last_mut() {
-                frame.named = Some((def_id, vec![name.name]));
+                Some(crate::builtins::frame_types::sermo_typed_type_id(
+                    self.types, def_id, opener, reply,
+                ))
             }
-            return Some(crate::builtins::frame_types::scrinium_payload_type_id(
-                self.types, def_id, payload_ty,
-            ));
-        }
-
-        if name_str == "atomic" {
-            if params.len() == 1 {
-                self.error("atomic_compiler_owned_syntax");
-            } else {
-                self.error("atomic_arity");
+            BuiltinTypeHead::Frame => {
+                let Some(def_id) = crate::builtins::frame_types::scrinium_def_id(self.resolver)
+                else {
+                    self.error("scrinium_missing_builtin");
+                    return Some(self.types.intern(Type::Error));
+                };
+                let payload_ty = match params {
+                    [] => self.types.primitive(Primitive::Valor),
+                    [payload] => self.lower_generic_type_arg(payload),
+                    _ => {
+                        self.error("scrinium_arity");
+                        return Some(self.types.intern(Type::Error));
+                    }
+                };
+                // Authored-form capture: the frame word names the builtin
+                // definition. Its witness stays `scrinium<T>` (unlike the erased
+                // conversation type), so the payload child keeps its form.
+                if let Some(frame) = self.form_frames.last_mut() {
+                    frame.named = Some((def_id, vec![name.name]));
+                }
+                Some(crate::builtins::frame_types::scrinium_payload_type_id(
+                    self.types, def_id, payload_ty,
+                ))
             }
-            return Some(self.types.intern(Type::Error));
-        }
-
-        if name_str == "tensor" {
-            if params.is_empty() {
-                self.error("tensor_incomplete");
-            } else {
-                self.error("tensor_missing_figura");
+            BuiltinTypeHead::TensorFamily(TensorFamilyKind::Atomic) => {
+                if params.len() == 1 {
+                    self.error("atomic_compiler_owned_syntax");
+                } else {
+                    self.error("atomic_arity");
+                }
+                Some(self.types.intern(Type::Error))
             }
-            return Some(self.types.intern(Type::Error));
-        }
-
-        if name_str == "sparsa" {
-            if params.is_empty() {
-                self.error("sparsa_incomplete");
-            } else {
-                self.error("sparsa_missing_figura");
+            BuiltinTypeHead::TensorFamily(TensorFamilyKind::Tensor) => {
+                if params.is_empty() {
+                    self.error("tensor_incomplete");
+                } else {
+                    self.error("tensor_missing_figura");
+                }
+                Some(self.types.intern(Type::Error))
             }
-            return Some(self.types.intern(Type::Error));
-        }
-
-        if name_str == "matrix" {
-            if params.is_empty() {
-                self.error("matrix_incomplete");
-            } else {
-                self.error("matrix_missing_figura");
+            BuiltinTypeHead::TensorFamily(TensorFamilyKind::Sparsa) => {
+                if params.is_empty() {
+                    self.error("sparsa_incomplete");
+                } else {
+                    self.error("sparsa_missing_figura");
+                }
+                Some(self.types.intern(Type::Error))
             }
-            return Some(self.types.intern(Type::Error));
+            BuiltinTypeHead::TensorFamily(TensorFamilyKind::Matrix) => {
+                if params.is_empty() {
+                    self.error("matrix_incomplete");
+                } else {
+                    self.error("matrix_missing_figura");
+                }
+                Some(self.types.intern(Type::Error))
+            }
+            BuiltinTypeHead::Tuple => Some(self.lower_iuncta_type(params)),
+            BuiltinTypeHead::Record => Some(self.lower_ratio_type(params)),
+            BuiltinTypeHead::Complex => Some(self.lower_complex_type(params)),
+            BuiltinTypeHead::Collection(collection) => {
+                Some(self.lower_collection_type(collection, params))
+            }
+            _ => None,
         }
-
-        if name_str == "iuncta" {
-            return Some(self.lower_iuncta_type(params));
-        }
-
-        if name_str == "ratio" {
-            return Some(self.lower_ratio_type(params));
-        }
-
-        if name_str == "complexus" {
-            return Some(self.lower_complex_type(params));
-        }
-
-        if let Some(collection) = CollectionKind::from_name(name_str) {
-            return Some(self.lower_collection_type(collection, params));
-        }
-
-        None
     }
 
     /// Lower `iuncta<...>` into a monomorphic tuple, including the empty tuple.

@@ -9,7 +9,7 @@ use crate::numeric_width::WidthLowerIssue;
 use crate::{CollectionKind, IndexExpr, Primitive, Resolver, SymbolKind, Type, TypeId, TypeTable};
 use radix_lexer::Interner;
 use radix_syntax::{FiguraExpr, GenericArgExpr, TypeExpr, TypeExprKind};
-use radix_types::AppliedArg;
+use radix_types::{AppliedArg, BuiltinTypeHead, TensorFamilyKind};
 
 use super::lower_types::{TypeLowerError, lower_type_expr, type_lower_error_from_message};
 use super::type_expr::named_type_is_ascii_format_hint;
@@ -136,6 +136,7 @@ fn generic_type_expr(arg: &GenericArgExpr) -> Option<TypeExpr> {
             nullable: false,
             mode: None,
             kind: TypeExprKind::Named(name.clone(), Vec::new()),
+            builtin_head: None,
             span: name.span,
             form: radix_syntax::TypeFormLevel::LONG,
             iuncta_label: None,
@@ -162,7 +163,7 @@ fn lower_generic_type_arg(
 ) -> Result<TypeId, TypeLowerError> {
     match arg {
         GenericArgExpr::Type(ty) => lower_type_expr(ty, resolver, interner, types),
-        GenericArgExpr::Name(name) => lower_named_type(name, &[], resolver, interner, types),
+        GenericArgExpr::Name(name) => lower_named_type(name, None, &[], resolver, interner, types),
         GenericArgExpr::Size(_) => Err(TypeLowerError::Issue(
             "generic_size_argument_in_type_position",
         )),
@@ -729,13 +730,16 @@ fn lower_ratio_type(
 }
 
 /// Return the incomplete/missing-shape issue for an unparsed tensor-family head.
-fn incomplete_tensor_family_issue(name_str: &str, empty_params: bool) -> Option<&'static str> {
-    let (incomplete, missing_shape) = match name_str {
-        "atomic" => (ISSUE_ATOMIC_INCOMPLETE, ISSUE_ATOMIC_ARITY),
-        "tensor" => (ISSUE_TENSOR_INCOMPLETE, ISSUE_TENSOR_MISSING_FIGURA),
-        "sparsa" => (ISSUE_SPARSA_INCOMPLETE, ISSUE_SPARSA_MISSING_FIGURA),
-        "matrix" => (ISSUE_MATRIX_INCOMPLETE, ISSUE_MATRIX_MISSING_FIGURA),
-        _ => return None,
+fn incomplete_tensor_family_issue(
+    family: TensorFamilyKind,
+    empty_params: bool,
+) -> Option<&'static str> {
+    let (incomplete, missing_shape) = match family {
+        TensorFamilyKind::Atomic => (ISSUE_ATOMIC_INCOMPLETE, ISSUE_ATOMIC_ARITY),
+        TensorFamilyKind::Tensor => (ISSUE_TENSOR_INCOMPLETE, ISSUE_TENSOR_MISSING_FIGURA),
+        TensorFamilyKind::Sparsa => (ISSUE_SPARSA_INCOMPLETE, ISSUE_SPARSA_MISSING_FIGURA),
+        TensorFamilyKind::Matrix => (ISSUE_MATRIX_INCOMPLETE, ISSUE_MATRIX_MISSING_FIGURA),
+        TensorFamilyKind::Vector | TensorFamilyKind::Intervallum => return None,
     };
     Some(if empty_params {
         incomplete
@@ -747,19 +751,20 @@ fn incomplete_tensor_family_issue(name_str: &str, empty_params: bool) -> Option<
 /// Lower structural, frame, complex, or incomplete tensor-family builtin heads after the
 /// type-only generic-argument check.
 fn lower_post_guard_builtin_type(
-    name_str: &str,
+    head: Option<BuiltinTypeHead>,
     params: &[GenericArgExpr],
     resolver: &Resolver,
     interner: &Interner,
     types: &mut TypeTable,
 ) -> Option<Result<TypeId, TypeLowerError>> {
-    if let Some(issue) = incomplete_tensor_family_issue(name_str, params.is_empty()) {
-        return Some(Err(TypeLowerError::Issue(issue)));
-    }
-    match name_str {
+    match head? {
+        BuiltinTypeHead::TensorFamily(family) => {
+            incomplete_tensor_family_issue(family, params.is_empty())
+                .map(|issue| Err(TypeLowerError::Issue(issue)))
+        }
         // A dynamic SQL row is structural: column names map to `valor` rather
         // than introducing a separate nominal declaration.
-        "series" => {
+        BuiltinTypeHead::Series => {
             if !params.is_empty() {
                 return Some(Err(TypeLowerError::Issue(ISSUE_SERIES_PARAMS)));
             }
@@ -767,30 +772,48 @@ fn lower_post_guard_builtin_type(
             let value = types.primitive(Primitive::Valor);
             Some(Ok(types.map(text, value)))
         }
-        "sermo" if !params.is_empty() => Some(lower_sermo_type(params, resolver, interner, types)),
-        "scrinium" => Some(lower_scrinium_type(params, resolver, interner, types)),
-        "complexus" => Some(lower_complexus_type(params, resolver, interner, types)),
-        "iuncta" => Some(lower_iuncta_type(params, resolver, interner, types)),
-        "ratio" => Some(lower_ratio_type(params, resolver, interner, types)),
+        BuiltinTypeHead::Channel if !params.is_empty() => {
+            Some(lower_sermo_type(params, resolver, interner, types))
+        }
+        BuiltinTypeHead::Channel => resolver
+            .builtin_sermo_def_id()
+            .map(|def_id| lower_def_id_type(def_id, params, resolver, interner, types)),
+        BuiltinTypeHead::Status => resolver
+            .builtin_status_def_id()
+            .map(|def_id| lower_def_id_type(def_id, params, resolver, interner, types)),
+        BuiltinTypeHead::SendView => resolver
+            .builtin_meus_def_id()
+            .map(|def_id| lower_def_id_type(def_id, params, resolver, interner, types)),
+        BuiltinTypeHead::ReceiveView => resolver
+            .builtin_tuus_def_id()
+            .map(|def_id| lower_def_id_type(def_id, params, resolver, interner, types)),
+        BuiltinTypeHead::Template => resolver
+            .builtin_forma_def_id()
+            .map(|def_id| lower_def_id_type(def_id, params, resolver, interner, types)),
+        BuiltinTypeHead::Trapped => resolver
+            .builtin_trapped_def_id()
+            .map(|def_id| lower_def_id_type(def_id, params, resolver, interner, types)),
+        BuiltinTypeHead::Error => interner
+            .lookup(BuiltinTypeHead::Error.canonical_name())
+            .and_then(|sym| resolver.lookup_type(sym))
+            .filter(|def_id| def_id.is_builtin())
+            .map(|def_id| lower_def_id_type(def_id, params, resolver, interner, types)),
+        BuiltinTypeHead::Frame => Some(lower_scrinium_type(params, resolver, interner, types)),
+        BuiltinTypeHead::Complex => Some(lower_complexus_type(params, resolver, interner, types)),
+        BuiltinTypeHead::Tuple => Some(lower_iuncta_type(params, resolver, interner, types)),
+        BuiltinTypeHead::Record => Some(lower_ratio_type(params, resolver, interner, types)),
         _ => None,
     }
 }
 
-/// Lower a user-declared or selectively imported nominal type head and its arguments.
-fn lower_declared_named_type(
-    name: &radix_syntax::Ident,
+/// Lower a resolved `DefId` (user-declared or compiler-registered nominal) with any generic arguments.
+fn lower_def_id_type(
+    def_id: crate::DefId,
     params: &[GenericArgExpr],
     resolver: &Resolver,
     interner: &Interner,
     types: &mut TypeTable,
 ) -> Result<TypeId, TypeLowerError> {
-    let Some(def_id) = resolver.lookup_type(name.name) else {
-        if let Some(type_id) = resolver.lookup_selective_import_type(name.name) {
-            return lower_selective_import_type(type_id, params, resolver, interner, types);
-        }
-        return Err(TypeLowerError::Issue(ISSUE_UNKNOWN_TYPE_NAME));
-    };
-
     let Some(symbol) = resolver.get_symbol(def_id) else {
         return Err(TypeLowerError::Issue(ISSUE_MISSING_TYPE_SYMBOL_INFO));
     };
@@ -825,6 +848,24 @@ fn lower_declared_named_type(
         .map(|param| lower_applied_arg(param, resolver, interner, types))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(types.intern(Type::Applied(base, args)))
+}
+
+/// Lower a user-declared or selectively imported nominal type head and its arguments.
+fn lower_declared_named_type(
+    name: &radix_syntax::Ident,
+    params: &[GenericArgExpr],
+    resolver: &Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+) -> Result<TypeId, TypeLowerError> {
+    let Some(def_id) = resolver.lookup_type(name.name) else {
+        if let Some(type_id) = resolver.lookup_selective_import_type(name.name) {
+            return lower_selective_import_type(type_id, params, resolver, interner, types);
+        }
+        return Err(TypeLowerError::Issue(ISSUE_UNKNOWN_TYPE_NAME));
+    };
+
+    lower_def_id_type(def_id, params, resolver, interner, types)
 }
 
 /// Return an imported type ID unchanged, or intern its written application arguments.
@@ -864,47 +905,44 @@ fn lower_selective_import_type(
 /// for nominal heads; bare names that denote index parameters can still reach tagging.
 pub(super) fn lower_named_type(
     name: &radix_syntax::Ident,
+    head: Option<BuiltinTypeHead>,
     params: &[GenericArgExpr],
     resolver: &Resolver,
     interner: &Interner,
     types: &mut TypeTable,
 ) -> Result<TypeId, TypeLowerError> {
+    // Consult user-declared, type-parameter, and selectively imported bindings
+    // under the authored identifier before dispatching to any built-in head.
+    if resolver.has_user_type_binding(name.name) {
+        return lower_declared_named_type(name, params, resolver, interner, types);
+    }
+
     let name_str = interner.resolve(name.name);
 
-    let policy = match name_str {
-        "saturatus" => Some(radix_types::IntPolicy::Saturating),
-        "exactus" => Some(radix_types::IntPolicy::Trapping),
-        "modulus" => Some(radix_types::IntPolicy::Wrapping),
-        _ => None,
-    };
-    if let Some(policy) = policy {
-        return lower_policy_int_type(policy, params, resolver, interner, types);
-    }
-
-    if let Some(prim) = Primitive::from_name(name_str) {
-        return lower_primitive_named_type(prim, params, resolver, interner, types);
-    }
-
-    if let Some(collection) = CollectionKind::from_name(name_str) {
-        return lower_collection_named_type(collection, params, resolver, interner, types);
-    }
-
-    // `intervallum<T, S>` takes a type bound and an optional compile-time
-    // natural step. Its second argument is not a type position, so this arm
-    // sits ahead of the type-only generic-argument guard below; the step shape
-    // is validated when the type is lowered.
-    if name_str == "intervallum" {
-        return lower_intervallum_named_type(params, resolver, interner, types);
-    }
-
-    if name_str == "verba" || name_str == "paginae" {
-        return lower_words_or_pages_named_type(
-            name_str == "verba",
-            params,
-            resolver,
-            interner,
-            types,
-        );
+    match head {
+        Some(BuiltinTypeHead::IntPolicy(policy)) => {
+            return lower_policy_int_type(policy, params, resolver, interner, types);
+        }
+        Some(BuiltinTypeHead::Primitive(prim)) => {
+            return lower_primitive_named_type(prim, params, resolver, interner, types);
+        }
+        Some(BuiltinTypeHead::Collection(collection)) => {
+            return lower_collection_named_type(collection, params, resolver, interner, types);
+        }
+        // `intervallum<T, S>` takes a type bound and an optional compile-time
+        // natural step. Its second argument is not a type position, so this arm
+        // sits ahead of the type-only generic-argument guard below; the step shape
+        // is validated when the type is lowered.
+        Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Intervallum)) => {
+            return lower_intervallum_named_type(params, resolver, interner, types);
+        }
+        Some(BuiltinTypeHead::Words) => {
+            return lower_words_or_pages_named_type(true, params, resolver, interner, types);
+        }
+        Some(BuiltinTypeHead::Pages) => {
+            return lower_words_or_pages_named_type(false, params, resolver, interner, types);
+        }
+        _ => {}
     }
 
     if let Some(result) = lower_words_or_pages_sugar_type(name_str, params, types) {
@@ -931,8 +969,7 @@ pub(super) fn lower_named_type(
         };
     }
 
-    if let Some(result) = lower_post_guard_builtin_type(name_str, params, resolver, interner, types)
-    {
+    if let Some(result) = lower_post_guard_builtin_type(head, params, resolver, interner, types) {
         return result;
     }
 

@@ -1735,10 +1735,22 @@ fn param_int_accepts_width_and_bare_heads() {
         assert!(
             matches!(&f.params[1].ty.kind, TypeExprKind::ParamInt { signed: false, width } if matches!(**width, FiguraExpr::Var(_)))
         );
-        for (param, expected) in f.params[2..].iter().zip(["signatus", "insignatus"]) {
+        let expected_heads = if english {
+            [
+                ("signed", radix_syntax::SyntaxBuiltinTypeHead::Signed),
+                ("unsigned", radix_syntax::SyntaxBuiltinTypeHead::Unsigned),
+            ]
+        } else {
+            [
+                ("signatus", radix_syntax::SyntaxBuiltinTypeHead::Signed),
+                ("insignatus", radix_syntax::SyntaxBuiltinTypeHead::Unsigned),
+            ]
+        };
+        for (param, (expected_name, expected_head)) in f.params[2..].iter().zip(expected_heads) {
             assert!(
-                matches!(&param.ty.kind, TypeExprKind::Named(name, args) if result.interner.resolve(name.name) == expected && args.is_empty())
+                matches!(&param.ty.kind, TypeExprKind::Named(name, args) if result.interner.resolve(name.name) == expected_name && args.is_empty())
             );
+            assert_eq!(param.ty.builtin_head, Some(expected_head));
         }
     }
 }
@@ -1768,4 +1780,56 @@ fn param_int_wrong_arity_has_issue_and_count() {
             );
         }
     }
+}
+
+#[test]
+fn builtin_type_heads_cross_parser_wall_with_typed_identity() {
+    use radix_syntax::SyntaxBuiltinTypeHead;
+
+    let int_ty = binding_annotation("sit numerus x ← 1");
+    assert_eq!(int_ty.builtin_head, Some(SyntaxBuiltinTypeHead::Integer));
+
+    let list_ty = binding_annotation("sit lista<textus> xs ← vacua");
+    assert_eq!(list_ty.builtin_head, Some(SyntaxBuiltinTypeHead::List));
+    assert_eq!(
+        first_type_arg(&list_ty).builtin_head,
+        Some(SyntaxBuiltinTypeHead::Text)
+    );
+
+    let user_ty = binding_annotation("sit UserRecord r ← x");
+    assert_eq!(user_ty.builtin_head, None);
+    assert!(matches!(&user_ty.kind, TypeExprKind::Named(_, args) if args.is_empty()));
+}
+
+#[test]
+fn braced_and_statement_annotations_carry_typed_family_and_field_keys() {
+    use radix_syntax::{AnnotationFamily, AnnotationFieldKey, AnnotationKind};
+
+    let result = parse_ok_la(
+        "@ optio { typus = textus, brevis = \"v\" }\n\
+         @ custom { foo = 1 }\n\
+         @ commune\n\
+         functio f() {}\n",
+    );
+    let program = result.program.as_ref().expect("program");
+    let annotations = &program.statements[0].annotations;
+    assert_eq!(annotations.len(), 3);
+
+    let AnnotationKind::Braced(optio) = &annotations[0].kind else {
+        panic!("expected braced optio, got {:?}", annotations[0].kind);
+    };
+    assert_eq!(optio.family, Some(AnnotationFamily::Option));
+    assert_eq!(optio.fields[0].key, Some(AnnotationFieldKey::Type));
+    assert_eq!(optio.fields[1].key, Some(AnnotationFieldKey::Short));
+
+    let AnnotationKind::Braced(custom) = &annotations[1].kind else {
+        panic!("expected braced custom, got {:?}", annotations[1].kind);
+    };
+    assert_eq!(custom.family, None);
+    assert_eq!(custom.fields[0].key, None);
+
+    let AnnotationKind::Statement(commune) = &annotations[2].kind else {
+        panic!("expected statement commune, got {:?}", annotations[2].kind);
+    };
+    assert_eq!(commune.family, Some(AnnotationFamily::Shared));
 }

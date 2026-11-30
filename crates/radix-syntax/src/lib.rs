@@ -22,12 +22,19 @@
 //! diagnostics themselves. Callers own diagnostic policy; symbol-based helpers
 //! require the matching interner and may panic on out-of-range symbols.
 
+mod annotation_keys;
 mod annotation_promotion;
 mod ast;
 mod braced_annotation;
 mod span;
 mod trivia;
+mod type_heads;
 mod visit;
+
+/// Typed compiler-owned annotation family and field-key identities from `annotation_keys.rs`.
+pub use annotation_keys::{AnnotationFamily, AnnotationFieldKey};
+/// Typed compiler-owned built-in type-head identities from `type_heads.rs`.
+pub use type_heads::SyntaxBuiltinTypeHead;
 
 /// Structured annotation views and promoted statement-form extraction from
 /// `annotation_promotion.rs`.

@@ -319,6 +319,8 @@ fn generic_marker_expr(
     args: Vec<GenericArgExpr>,
     interner: &mut Interner,
 ) -> TypeExpr {
+    let builtin_head = crate::BuiltinTypeHead::from_canonical_name(spelling)
+        .map(crate::BuiltinTypeHead::to_syntax);
     TypeExpr {
         nullable: false,
         mode: None,
@@ -329,6 +331,7 @@ fn generic_marker_expr(
             },
             args,
         ),
+        builtin_head,
         span: Span { start: 0, end: 0 },
         form: TypeFormLevel::LONG,
         iuncta_label: None,

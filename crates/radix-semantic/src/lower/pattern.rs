@@ -24,13 +24,14 @@
 //! representation mapping is owned by `literal.rs`, not this policy layer.
 
 use super::Lowerer;
-use crate::{IndexExpr, Type};
+use crate::{IndexExpr, TensorFamilyKind, Type};
 use radix_hir::{HirLiteral, HirPattern, HirPatternFamily};
 use radix_lexer::Span;
 use radix_syntax::{
     AstMutability, Literal, PathPattern, Pattern, PatternBind, TypeExpr, TypeExprKind,
     TypeFormLevel,
 };
+use radix_types::BuiltinTypeHead;
 
 /// Lower one parser pattern and make its introduced names visible to the arm body.
 ///
@@ -211,12 +212,14 @@ fn lower_type_pattern(
     bind: Option<&PatternBind>,
 ) -> HirPattern {
     lowerer.current_span = ty_expr.span;
-    if let TypeExprKind::Named(ident, params) = &ty_expr.kind
+    if let TypeExprKind::Named(_, params) = &ty_expr.kind
         && params.is_empty()
     {
-        let family = match lowerer.interner.resolve(ident.name) {
-            "ratio" => Some(HirPatternFamily::Record),
-            "tensor" => Some(HirPatternFamily::Tensor),
+        let family = match ty_expr.builtin_head.map(BuiltinTypeHead::from_syntax) {
+            Some(BuiltinTypeHead::Record) => Some(HirPatternFamily::Record),
+            Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Tensor)) => {
+                Some(HirPatternFamily::Tensor)
+            }
             _ => None,
         };
         if let Some(family) = family {
@@ -416,6 +419,7 @@ fn lower_ident_pattern(
             nullable: false,
             mode: None,
             kind: TypeExprKind::Named(ident.clone(), Vec::new()),
+            builtin_head: None,
             span: ident.span,
             form: TypeFormLevel::LONG,
             iuncta_label: None,
@@ -522,6 +526,7 @@ fn lower_path_pattern(lowerer: &mut Lowerer, path: &PathPattern) -> HirPattern {
                             nullable: false,
                             mode: None,
                             kind: TypeExprKind::Qualified(path.segments.clone(), Vec::new()),
+                            builtin_head: None,
                             span: path.span,
                             form: TypeFormLevel::LONG,
                             iuncta_label: None,

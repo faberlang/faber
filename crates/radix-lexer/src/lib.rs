@@ -140,6 +140,24 @@ pub const MATH_PREFIX_KEYS: [&str; 16] = [
 /// this is the built-in word list; a new prefix-claimed word needs a ruling.
 pub const OUTPUT_STATEMENT_KEYS: [&str; 4] = ["nota", "vide", "mone", "scribe"];
 
+/// Canonical Latin field key for the `@ nondum` explanation slot.
+///
+/// Not a keyword row in [`KEYWORD_SPECS`](crate::keyword_specs), so the Latin Zone
+/// crate owns this spelling for syntax-level annotation key resolution.
+pub const ANNOTATION_FIELD_RATIO: &str = "ratio";
+
+/// Canonical Latin field key for the `@ verte` template slot.
+///
+/// Not a keyword row in [`KEYWORD_SPECS`](crate::keyword_specs), so the Latin Zone
+/// crate owns this spelling for syntax-level annotation key resolution.
+pub const ANNOTATION_FIELD_FORMA: &str = "forma";
+
+/// Canonical Latin field key for the `@ verte` rename-method slot.
+///
+/// Not a keyword row in [`KEYWORD_SPECS`](crate::keyword_specs), so the Latin Zone
+/// crate owns this spelling for syntax-level annotation key resolution.
+pub const ANNOTATION_FIELD_METHODUS: &str = "methodus";
+
 /// Reader-pack lookup interface, independent of pack loading and semantic types.
 ///
 /// `LocalePack` in `radix-semantic` implements this boundary. The scanner sends

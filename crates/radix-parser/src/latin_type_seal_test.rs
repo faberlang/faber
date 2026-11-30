@@ -426,3 +426,49 @@ fn en_file_rejects_latin_type_pattern_and_la_file_accepts_it() {
     assert_sealed("fn f(int v) { match v { case numerus { } } }", "numerus");
     assert_latin_accepts("functio f(numerus v) { discerne v { casu numerus { } } }");
 }
+
+#[test]
+fn en_builtin_types_preserve_authored_identifiers_alongside_typed_head() {
+    use radix_syntax::{GenericArgExpr, StmtKind, SyntaxBuiltinTypeHead, TypeExprKind};
+
+    let result = parse_en("fn f(int a, list<int> xs, int ∪ none v) { }");
+    assert!(result.success(), "{:?}", result.errors);
+    let StmtKind::Func(func) = &result.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected func");
+    };
+
+    let TypeExprKind::Named(int_name, _) = &func.params[0].ty.kind else {
+        panic!("expected named int");
+    };
+    assert_eq!(result.interner.resolve(int_name.name), "int");
+    assert_eq!(
+        func.params[0].ty.builtin_head,
+        Some(SyntaxBuiltinTypeHead::Integer)
+    );
+
+    let TypeExprKind::Named(list_name, list_args) = &func.params[1].ty.kind else {
+        panic!("expected named list");
+    };
+    assert_eq!(result.interner.resolve(list_name.name), "list");
+    assert_eq!(
+        func.params[1].ty.builtin_head,
+        Some(SyntaxBuiltinTypeHead::List)
+    );
+    let GenericArgExpr::Type(elem_ty) = &list_args[0] else {
+        panic!("expected list element type");
+    };
+    let TypeExprKind::Named(elem_name, _) = &elem_ty.kind else {
+        panic!("expected named int");
+    };
+    assert_eq!(result.interner.resolve(elem_name.name), "int");
+    assert_eq!(elem_ty.builtin_head, Some(SyntaxBuiltinTypeHead::Integer));
+
+    let TypeExprKind::Union(members) = &func.params[2].ty.kind else {
+        panic!("expected union");
+    };
+    let TypeExprKind::Named(none_name, _) = &members[1].kind else {
+        panic!("expected named none");
+    };
+    assert_eq!(result.interner.resolve(none_name.name), "none");
+    assert_eq!(members[1].builtin_head, Some(SyntaxBuiltinTypeHead::Null));
+}

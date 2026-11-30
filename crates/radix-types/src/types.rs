@@ -3267,11 +3267,22 @@ impl IntPolicy {
 
     /// Canonical Latin identity of the policy word (`exactus`, `modulus`, `saturatus`).
     #[must_use]
-    pub fn latin(self) -> &'static str {
+    pub const fn latin(self) -> &'static str {
         match self {
             Self::Trapping => "exactus",
             Self::Wrapping => "modulus",
             Self::Saturating => "saturatus",
+        }
+    }
+
+    /// Resolve a canonical Latin integer-policy spelling to its [`IntPolicy`].
+    #[must_use]
+    pub fn from_latin(name: &str) -> Option<Self> {
+        match name {
+            "exactus" => Some(Self::Trapping),
+            "modulus" => Some(Self::Wrapping),
+            "saturatus" => Some(Self::Saturating),
+            _ => None,
         }
     }
 }
@@ -3396,6 +3407,30 @@ impl Primitive {
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         lookup_primitive_type_spec(name).map(|spec| spec.primitive)
+    }
+
+    /// Canonical Latin type spelling for this primitive, or its internal family
+    /// display label for non-source carriers (`Octeti` → `"lista<b8>"`, `Match` → `"match"`).
+    #[must_use]
+    pub const fn canonical_name(self) -> &'static str {
+        match self {
+            Self::Ascii => "ascii",
+            Self::Textus => "textus",
+            Self::Numerus => "numerus",
+            Self::Fractus => "fractus",
+            Self::Bivalens => "bivalens",
+            Self::Nihil => "nihil",
+            Self::Vacuum => "vacuum",
+            Self::Numquam => "numquam",
+            Self::Ignotum => "ignotum",
+            Self::Octeti => "lista<b8>",
+            Self::Regex => "regex",
+            Self::Match => "match",
+            Self::Json => "json",
+            Self::Valor => "valor",
+            Self::Instans => "instans",
+            Self::Littera => "littera",
+        }
     }
 }
 
@@ -3537,6 +3572,21 @@ impl CollectionKind {
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         lookup_collection_type_spec(name).map(|spec| spec.kind)
+    }
+
+    /// Canonical Latin type spelling for this collection family.
+    #[must_use]
+    pub const fn canonical_name(self) -> &'static str {
+        match self {
+            Self::Lista => "lista",
+            Self::Tabula => "tabula",
+            Self::Tabulae => "tabulae",
+            Self::Copia => "copia",
+            Self::Promissum => "promissum",
+            Self::Cursor => "cursor",
+            Self::Queue => "queue",
+            Self::Stack => "stack",
+        }
     }
 
     /// Fixed generic arity: one element type, or key and value for the two
@@ -3756,6 +3806,291 @@ pub fn lookup_tensor_family_type_spec(text: &str) -> Option<&'static TensorFamil
     TENSOR_FAMILY_TYPE_SPECS
         .iter()
         .find(|spec| spec.text == text)
+}
+
+impl TensorFamilyKind {
+    /// Resolve a tensor-family spelling through the static Latin surface.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        lookup_tensor_family_type_spec(name).map(|spec| spec.kind)
+    }
+
+    /// Canonical Latin type spelling for this tensor-family head.
+    #[must_use]
+    pub const fn canonical_name(self) -> &'static str {
+        match self {
+            Self::Tensor => "tensor",
+            Self::Vector => "vector",
+            Self::Matrix => "matrix",
+            Self::Sparsa => "sparsa",
+            Self::Atomic => "atomic",
+            Self::Intervallum => "intervallum",
+        }
+    }
+}
+
+/// Typed identity for every canonical compiler-owned type head.
+///
+/// Maps canonical Latin type-head spellings into a single pure-English enum so
+/// parser, resolution, lowering, CLI, contract, and legality passes match on
+/// typed variants rather than raw Latin string literals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BuiltinTypeHead {
+    /// Core primitive (`ascii`, `textus`, `numerus`, `fractus`, `bivalens`, `nihil`, …).
+    Primitive(Primitive),
+    /// Built-in collection (`lista`, `tabula`, `tabulae`, `copia`, `promissum`, `cursor`, `queue`, `stack`).
+    Collection(CollectionKind),
+    /// Shaped tensor/vector/matrix/sparse/atomic/interval head.
+    TensorFamily(TensorFamilyKind),
+    /// Integer overflow policy wrapper (`exactus`, `modulus`, `saturatus`).
+    IntPolicy(IntPolicy),
+    /// Storage-word array (`verba`).
+    Words,
+    /// Storage-page array (`paginae`).
+    Pages,
+    /// Binary complex scalar (`complexus`).
+    Complex,
+    /// Monomorphic tuple (`iuncta`).
+    Tuple,
+    /// Labeled structural record (`ratio`).
+    Record,
+    /// Dynamic SQL row carrier (`series`).
+    Series,
+    /// Built-in error type (`erratum`).
+    Error,
+    /// Built-in trapped fault carrier (`trapped`).
+    Trapped,
+    /// Built-in string-template carrier (`forma`).
+    Template,
+    /// Parameterized signed integer head (`signatus`).
+    Signed,
+    /// Parameterized unsigned integer head (`insignatus`).
+    Unsigned,
+    /// Frame envelope carrier (`scrinium`).
+    Frame,
+    /// Frame lifecycle enum (`status`).
+    Status,
+    /// Frame conversation channel (`sermo`).
+    Channel,
+    /// Outbound directional half-stream view (`meus`).
+    SendView,
+    /// Inbound directional half-stream view (`tuus`).
+    ReceiveView,
+}
+
+impl BuiltinTypeHead {
+    /// Resolve a canonical Latin type-head spelling to its typed identity.
+    #[must_use]
+    pub fn from_canonical_name(name: &str) -> Option<Self> {
+        if let Some(prim) = Primitive::from_name(name) {
+            return Some(Self::Primitive(prim));
+        }
+        if let Some(collection) = CollectionKind::from_name(name) {
+            return Some(Self::Collection(collection));
+        }
+        if let Some(family) = TensorFamilyKind::from_name(name) {
+            return Some(Self::TensorFamily(family));
+        }
+        if let Some(policy) = IntPolicy::from_latin(name) {
+            return Some(Self::IntPolicy(policy));
+        }
+        match name {
+            "verba" => Some(Self::Words),
+            "paginae" => Some(Self::Pages),
+            "complexus" => Some(Self::Complex),
+            "iuncta" => Some(Self::Tuple),
+            "ratio" => Some(Self::Record),
+            "series" => Some(Self::Series),
+            "erratum" => Some(Self::Error),
+            "trapped" => Some(Self::Trapped),
+            "forma" => Some(Self::Template),
+            "signatus" => Some(Self::Signed),
+            "insignatus" => Some(Self::Unsigned),
+            "scrinium" => Some(Self::Frame),
+            "status" => Some(Self::Status),
+            "sermo" => Some(Self::Channel),
+            "meus" => Some(Self::SendView),
+            "tuus" => Some(Self::ReceiveView),
+            _ => None,
+        }
+    }
+
+    /// Canonical Latin type-head spelling for this identity.
+    #[must_use]
+    pub const fn canonical_name(self) -> &'static str {
+        match self {
+            Self::Primitive(prim) => prim.canonical_name(),
+            Self::Collection(collection) => collection.canonical_name(),
+            Self::TensorFamily(family) => family.canonical_name(),
+            Self::IntPolicy(policy) => policy.latin(),
+            Self::Words => "verba",
+            Self::Pages => "paginae",
+            Self::Complex => "complexus",
+            Self::Tuple => "iuncta",
+            Self::Record => "ratio",
+            Self::Series => "series",
+            Self::Error => "erratum",
+            Self::Trapped => "trapped",
+            Self::Template => "forma",
+            Self::Signed => "signatus",
+            Self::Unsigned => "insignatus",
+            Self::Frame => "scrinium",
+            Self::Status => "status",
+            Self::Channel => "sermo",
+            Self::SendView => "meus",
+            Self::ReceiveView => "tuus",
+        }
+    }
+
+    /// Whether this head carries a type-surface capacity argument (`lista`, `queue`,
+    /// `stack`, `textus`, `ascii`).
+    #[must_use]
+    pub const fn is_bounded_capacity_head(self) -> bool {
+        matches!(
+            self,
+            Self::Collection(CollectionKind::Lista | CollectionKind::Queue | CollectionKind::Stack)
+                | Self::Primitive(Primitive::Textus | Primitive::Ascii)
+        )
+    }
+
+    /// Whether this head is admitted as a compiler-owned type head in resolution's
+    /// name-availability allowlist without requiring a lexical declaration.
+    #[must_use]
+    pub const fn is_resolvable_builtin_head(self) -> bool {
+        !matches!(
+            self,
+            Self::Signed
+                | Self::Unsigned
+                | Self::SendView
+                | Self::ReceiveView
+                | Self::TensorFamily(TensorFamilyKind::Vector | TensorFamilyKind::Atomic)
+        )
+    }
+
+    /// Whether this head names a compiler-owned frame/conversation carrier or directional view.
+    #[must_use]
+    pub const fn is_frame_carrier_or_view(self) -> bool {
+        matches!(
+            self,
+            Self::Frame | Self::Channel | Self::SendView | Self::ReceiveView
+        )
+    }
+
+    /// Project this semantic built-in type head onto the AST-level
+    /// [`radix_syntax::SyntaxBuiltinTypeHead`] carried across the parser wall.
+    #[must_use]
+    pub const fn to_syntax(self) -> radix_syntax::SyntaxBuiltinTypeHead {
+        use radix_syntax::SyntaxBuiltinTypeHead as Syntax;
+        match self {
+            Self::Primitive(Primitive::Ascii) => Syntax::Ascii,
+            Self::Primitive(Primitive::Textus) => Syntax::Text,
+            Self::Primitive(Primitive::Numerus) => Syntax::Integer,
+            Self::Primitive(Primitive::Fractus) => Syntax::Float,
+            Self::Primitive(Primitive::Bivalens) => Syntax::Boolean,
+            Self::Primitive(Primitive::Nihil) => Syntax::Null,
+            Self::Primitive(Primitive::Vacuum) => Syntax::Void,
+            Self::Primitive(Primitive::Numquam) => Syntax::Never,
+            Self::Primitive(Primitive::Ignotum) => Syntax::Unknown,
+            Self::Primitive(Primitive::Octeti) => Syntax::Bytes,
+            Self::Primitive(Primitive::Regex) => Syntax::Regex,
+            Self::Primitive(Primitive::Match) => Syntax::RegexMatch,
+            Self::Primitive(Primitive::Json) => Syntax::Json,
+            Self::Primitive(Primitive::Valor) => Syntax::DynamicValue,
+            Self::Primitive(Primitive::Instans) => Syntax::Instant,
+            Self::Primitive(Primitive::Littera) => Syntax::Char,
+            Self::Collection(CollectionKind::Lista) => Syntax::List,
+            Self::Collection(CollectionKind::Tabula) => Syntax::Map,
+            Self::Collection(CollectionKind::Tabulae) => Syntax::Ledger,
+            Self::Collection(CollectionKind::Copia) => Syntax::Set,
+            Self::Collection(CollectionKind::Promissum) => Syntax::Promise,
+            Self::Collection(CollectionKind::Cursor) => Syntax::Stream,
+            Self::Collection(CollectionKind::Queue) => Syntax::Queue,
+            Self::Collection(CollectionKind::Stack) => Syntax::Stack,
+            Self::TensorFamily(TensorFamilyKind::Tensor) => Syntax::Tensor,
+            Self::TensorFamily(TensorFamilyKind::Vector) => Syntax::Vector,
+            Self::TensorFamily(TensorFamilyKind::Matrix) => Syntax::Matrix,
+            Self::TensorFamily(TensorFamilyKind::Sparsa) => Syntax::Sparse,
+            Self::TensorFamily(TensorFamilyKind::Atomic) => Syntax::Atomic,
+            Self::TensorFamily(TensorFamilyKind::Intervallum) => Syntax::Interval,
+            Self::IntPolicy(IntPolicy::Trapping) => Syntax::Trapping,
+            Self::IntPolicy(IntPolicy::Wrapping) => Syntax::Wrapping,
+            Self::IntPolicy(IntPolicy::Saturating) => Syntax::Saturating,
+            Self::Words => Syntax::Words,
+            Self::Pages => Syntax::Pages,
+            Self::Complex => Syntax::Complex,
+            Self::Tuple => Syntax::Tuple,
+            Self::Record => Syntax::Record,
+            Self::Series => Syntax::Series,
+            Self::Error => Syntax::Error,
+            Self::Trapped => Syntax::Trapped,
+            Self::Template => Syntax::Template,
+            Self::Signed => Syntax::Signed,
+            Self::Unsigned => Syntax::Unsigned,
+            Self::Frame => Syntax::Frame,
+            Self::Status => Syntax::Status,
+            Self::Channel => Syntax::Channel,
+            Self::SendView => Syntax::SendView,
+            Self::ReceiveView => Syntax::ReceiveView,
+        }
+    }
+
+    /// Recover the semantic [`BuiltinTypeHead`] from the typed AST head carried
+    /// across the parser wall.
+    #[must_use]
+    pub const fn from_syntax(head: radix_syntax::SyntaxBuiltinTypeHead) -> Self {
+        use radix_syntax::SyntaxBuiltinTypeHead as Syntax;
+        match head {
+            Syntax::Ascii => Self::Primitive(Primitive::Ascii),
+            Syntax::Text => Self::Primitive(Primitive::Textus),
+            Syntax::Integer => Self::Primitive(Primitive::Numerus),
+            Syntax::Float => Self::Primitive(Primitive::Fractus),
+            Syntax::Boolean => Self::Primitive(Primitive::Bivalens),
+            Syntax::Null => Self::Primitive(Primitive::Nihil),
+            Syntax::Void => Self::Primitive(Primitive::Vacuum),
+            Syntax::Never => Self::Primitive(Primitive::Numquam),
+            Syntax::Unknown => Self::Primitive(Primitive::Ignotum),
+            Syntax::Bytes => Self::Primitive(Primitive::Octeti),
+            Syntax::Regex => Self::Primitive(Primitive::Regex),
+            Syntax::RegexMatch => Self::Primitive(Primitive::Match),
+            Syntax::Json => Self::Primitive(Primitive::Json),
+            Syntax::DynamicValue => Self::Primitive(Primitive::Valor),
+            Syntax::Instant => Self::Primitive(Primitive::Instans),
+            Syntax::Char => Self::Primitive(Primitive::Littera),
+            Syntax::List => Self::Collection(CollectionKind::Lista),
+            Syntax::Map => Self::Collection(CollectionKind::Tabula),
+            Syntax::Ledger => Self::Collection(CollectionKind::Tabulae),
+            Syntax::Set => Self::Collection(CollectionKind::Copia),
+            Syntax::Promise => Self::Collection(CollectionKind::Promissum),
+            Syntax::Stream => Self::Collection(CollectionKind::Cursor),
+            Syntax::Queue => Self::Collection(CollectionKind::Queue),
+            Syntax::Stack => Self::Collection(CollectionKind::Stack),
+            Syntax::Tensor => Self::TensorFamily(TensorFamilyKind::Tensor),
+            Syntax::Vector => Self::TensorFamily(TensorFamilyKind::Vector),
+            Syntax::Matrix => Self::TensorFamily(TensorFamilyKind::Matrix),
+            Syntax::Sparse => Self::TensorFamily(TensorFamilyKind::Sparsa),
+            Syntax::Atomic => Self::TensorFamily(TensorFamilyKind::Atomic),
+            Syntax::Interval => Self::TensorFamily(TensorFamilyKind::Intervallum),
+            Syntax::Trapping => Self::IntPolicy(IntPolicy::Trapping),
+            Syntax::Wrapping => Self::IntPolicy(IntPolicy::Wrapping),
+            Syntax::Saturating => Self::IntPolicy(IntPolicy::Saturating),
+            Syntax::Words => Self::Words,
+            Syntax::Pages => Self::Pages,
+            Syntax::Complex => Self::Complex,
+            Syntax::Tuple => Self::Tuple,
+            Syntax::Record => Self::Record,
+            Syntax::Series => Self::Series,
+            Syntax::Error => Self::Error,
+            Syntax::Trapped => Self::Trapped,
+            Syntax::Template => Self::Template,
+            Syntax::Signed => Self::Signed,
+            Syntax::Unsigned => Self::Unsigned,
+            Syntax::Frame => Self::Frame,
+            Syntax::Status => Self::Status,
+            Syntax::Channel => Self::Channel,
+            Syntax::SendView => Self::SendView,
+            Syntax::ReceiveView => Self::ReceiveView,
+        }
+    }
 }
 
 /// Whether `ty` is a numeric carrier shape: bare or sized `numerus`/`fractus`

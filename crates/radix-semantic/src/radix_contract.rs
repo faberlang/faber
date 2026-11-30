@@ -129,7 +129,7 @@ fn role_from_stmt(
     span: Span,
     interner: &Interner,
 ) -> Option<Result<RadixContractRole, SemanticError>> {
-    if interner.resolve(stmt.name.name) != "radix" {
+    if stmt.family != Some(radix_syntax::AnnotationFamily::Radix) {
         return None;
     }
     let directive = stmt.args.first()?;
@@ -178,7 +178,9 @@ pub fn role_from_hir(
     interner: &Interner,
 ) -> Option<RadixContractRole> {
     annotations.iter().find_map(|annotation| {
-        if interner.resolve(annotation.family) != "radix" {
+        if radix_syntax::AnnotationFamily::from_symbol(annotation.family, interner)
+            != Some(radix_syntax::AnnotationFamily::Radix)
+        {
             return None;
         }
         // Lowering keeps the directive and payload as raw tokens. Requiring their exact shape

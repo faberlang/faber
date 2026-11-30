@@ -3367,6 +3367,7 @@ fn interface_type_from_generic_arg(
                 nullable: false,
                 mode: None,
                 kind: TypeExprKind::Named(name.clone(), Vec::new()),
+                builtin_head: None,
                 span: name.span,
                 form: radix_syntax::TypeFormLevel::LONG,
                 iuncta_label: None,
@@ -3434,23 +3435,35 @@ fn interface_type_from_type_expr(
     match &ty.kind {
         TypeExprKind::Named(name, params) => {
             let base = interner.resolve(name.name);
+            let head = if type_params.contains(base) || nominal_kinds.contains_key(base) {
+                None
+            } else {
+                ty.builtin_head
+                    .map(radix_types::BuiltinTypeHead::from_syntax)
+            };
             if params.is_empty() {
                 // Callable type parameters must be Param, not guessed nominals.
                 if type_params.contains(base) {
                     return Some(InterfaceTypeSnapshot::Param(base.to_owned()));
                 }
+                if let Some(radix_types::BuiltinTypeHead::Primitive(prim)) = head
+                    && matches!(
+                        prim,
+                        Primitive::Ascii
+                            | Primitive::Textus
+                            | Primitive::Numerus
+                            | Primitive::Fractus
+                            | Primitive::Bivalens
+                            | Primitive::Nihil
+                            | Primitive::Vacuum
+                            | Primitive::Json
+                            | Primitive::Valor
+                            | Primitive::Instans
+                    )
+                {
+                    return Some(InterfaceTypeSnapshot::Primitive(prim));
+                }
                 return match base {
-                    "ascii" => Some(InterfaceTypeSnapshot::Primitive(Primitive::Ascii)),
-                    "textus" => Some(InterfaceTypeSnapshot::Primitive(Primitive::Textus)),
-                    "numerus" => Some(InterfaceTypeSnapshot::Primitive(Primitive::Numerus)),
-                    "fractus" => Some(InterfaceTypeSnapshot::Primitive(Primitive::Fractus)),
-                    "bivalens" => Some(InterfaceTypeSnapshot::Primitive(Primitive::Bivalens)),
-                    "nihil" => Some(InterfaceTypeSnapshot::Primitive(Primitive::Nihil)),
-                    "vacuum" => Some(InterfaceTypeSnapshot::Primitive(Primitive::Vacuum)),
-                    // Formal language type (faber::Json); not a guessed genus shell.
-                    "json" => Some(InterfaceTypeSnapshot::Primitive(Primitive::Json)),
-                    "valor" => Some(InterfaceTypeSnapshot::Primitive(Primitive::Valor)),
-                    "instans" => Some(InterfaceTypeSnapshot::Primitive(Primitive::Instans)),
                     // Raw-bits markers `bN` are locale-neutral like `u8`, so
                     // `lista<b8>` (the byte list) snapshots its element as
                     // Bits, never a guessed genus.
@@ -3475,16 +3488,23 @@ fn interface_type_from_type_expr(
                     name => Some(nominal_snapshot(name, nominal_kinds, ctx.module_identity.as_ref())),
                 };
             }
-            if params.len() == 1 && base == "lista" {
+            if params.len() == 1
+                && head == Some(radix_types::BuiltinTypeHead::Collection(radix_types::CollectionKind::Lista))
+            {
                 let elem = interface_type_from_generic_arg(&params[0], interner, type_params, nominal_kinds, ctx)?;
                 return Some(InterfaceTypeSnapshot::Array(Box::new(elem)));
             }
-            if params.len() == 2 && (base == "tabula" || base == "dictum") {
+            if params.len() == 2
+                && (head == Some(radix_types::BuiltinTypeHead::Collection(radix_types::CollectionKind::Tabula))
+                    || base == "dictum")
+            {
                 let key = interface_type_from_generic_arg(&params[0], interner, type_params, nominal_kinds, ctx)?;
                 let val = interface_type_from_generic_arg(&params[1], interner, type_params, nominal_kinds, ctx)?;
                 return Some(InterfaceTypeSnapshot::Map(Box::new(key), Box::new(val)));
             }
-            if params.len() == 1 && base == "copia" {
+            if params.len() == 1
+                && head == Some(radix_types::BuiltinTypeHead::Collection(radix_types::CollectionKind::Copia))
+            {
                 let elem = interface_type_from_generic_arg(&params[0], interner, type_params, nominal_kinds, ctx)?;
                 return Some(InterfaceTypeSnapshot::Set(Box::new(elem)));
             }
@@ -3493,9 +3513,9 @@ fn interface_type_from_type_expr(
                 // `float<f32>` (bare width markers are handled above).
                 if let Some(width_ident) = generic_arg_bare_name(&params[0]) {
                     let width_name = interner.resolve(width_ident.name);
-                    let family = match base {
-                        "numerus" | "int" => Some(Primitive::Numerus),
-                        "fractus" | "float" => Some(Primitive::Fractus),
+                    let family = match head {
+                        Some(radix_types::BuiltinTypeHead::Primitive(Primitive::Numerus)) => Some(Primitive::Numerus),
+                        Some(radix_types::BuiltinTypeHead::Primitive(Primitive::Fractus)) => Some(Primitive::Fractus),
                         _ => None,
                     };
                     if let Some(prim) = family
@@ -3506,7 +3526,7 @@ fn interface_type_from_type_expr(
                 }
             }
             if params.len() == 1
-                && base == "instans"
+                && head == Some(radix_types::BuiltinTypeHead::Primitive(Primitive::Instans))
                 && let Some(marker_ident) = generic_arg_bare_name(&params[0])
                 && let Ok(precision) = InstansPrecision::from_marker(interner.resolve(marker_ident.name))
             {
@@ -3515,7 +3535,7 @@ fn interface_type_from_type_expr(
             // Tuple type `iuncta<A, B, …>`. Callables returning tuples (and
             // signatures containing them) otherwise fail the whole export, so
             // the convert-path snapshot must carry the element list.
-            if base == "iuncta" && params.len() >= 2 {
+            if head == Some(radix_types::BuiltinTypeHead::Tuple) && params.len() >= 2 {
                 let elements = params
                     .iter()
                     .map(|element| interface_type_from_generic_arg(element, interner, type_params, nominal_kinds, ctx))

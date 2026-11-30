@@ -157,8 +157,16 @@ impl Lowerer<'_> {
         annotations: &[HirAnnotation],
         span: Span,
     ) -> CallablePosture {
-        let annotation_async = Self::annotation_family_is(annotations, self.interner, "futura");
-        let annotation_generator = Self::annotation_family_is(annotations, self.interner, "cursor");
+        let annotation_async = Self::annotation_family_is(
+            annotations,
+            self.interner,
+            radix_syntax::AnnotationFamily::Future,
+        );
+        let annotation_generator = Self::annotation_family_is(
+            annotations,
+            self.interner,
+            radix_syntax::AnnotationFamily::Stream,
+        );
         let annotated = match (annotation_async, annotation_generator) {
             (false, false) => None,
             (true, false) => Some(CallablePosture::AsyncFinite),
@@ -813,7 +821,8 @@ impl Lowerer<'_> {
         );
         let mut annotations = Vec::new();
         for annotation in &stmt.annotations {
-            if self.annotation_ast_family_is(annotation, "annotatio") {
+            if self.annotation_ast_family_is(annotation, radix_syntax::AnnotationFamily::Annotation)
+            {
                 annotations.push(self.lower_annotatio_marker(annotation));
             } else {
                 annotations.push(self.lower_annotation(annotation));
@@ -1596,16 +1605,14 @@ impl Lowerer<'_> {
     fn annotation_ast_family_is(
         &self,
         annotation: &radix_syntax::Annotation,
-        family: &str,
+        family: radix_syntax::AnnotationFamily,
     ) -> bool {
         match &annotation.kind {
-            radix_syntax::AnnotationKind::Statement(stmt) => {
-                self.interner.resolve(stmt.name.name) == family
+            radix_syntax::AnnotationKind::Statement(stmt) => stmt.family == Some(family),
+            radix_syntax::AnnotationKind::Braced(braced) => braced.family == Some(family),
+            radix_syntax::AnnotationKind::Nucleum(_) => {
+                family == radix_syntax::AnnotationFamily::Kernel
             }
-            radix_syntax::AnnotationKind::Braced(braced) => {
-                self.interner.resolve(braced.name.name) == family
-            }
-            radix_syntax::AnnotationKind::Nucleum(_) => family == "nucleum",
             _ => false,
         }
     }

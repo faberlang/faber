@@ -102,22 +102,34 @@ fn compile_ok(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_ok_la(source)
 }
 
-fn named_type(name: radix_syntax::Ident) -> TypeExpr {
+fn named_type(name: radix_syntax::Ident, interner: &Interner) -> TypeExpr {
+    let builtin_head =
+        radix_types::BuiltinTypeHead::from_canonical_name(interner.resolve(name.name))
+            .map(radix_types::BuiltinTypeHead::to_syntax);
     TypeExpr {
         nullable: false,
         mode: None,
         kind: TypeExprKind::Named(name, Vec::new()),
+        builtin_head,
         span: Span::default(),
         form: radix_syntax::TypeFormLevel::LONG,
         iuncta_label: None,
     }
 }
 
-fn named_type_with_params(name: radix_syntax::Ident, params: Vec<TypeExpr>) -> TypeExpr {
+fn named_type_with_params(
+    name: radix_syntax::Ident,
+    params: Vec<TypeExpr>,
+    interner: &Interner,
+) -> TypeExpr {
+    let builtin_head =
+        radix_types::BuiltinTypeHead::from_canonical_name(interner.resolve(name.name))
+            .map(radix_types::BuiltinTypeHead::to_syntax);
     TypeExpr {
         nullable: false,
         mode: None,
         kind: TypeExprKind::Named(name, params.into_iter().map(GenericArgExpr::Type).collect()),
+        builtin_head,
         span: Span::default(),
         form: radix_syntax::TypeFormLevel::LONG,
         iuncta_label: None,
@@ -551,8 +563,9 @@ fn numeric_primitive_with_param_reports_primitive_params() {
     for primitive in ["numerus", "fractus"] {
         let mut interner = Interner::new();
         let head = ident(&mut interner, primitive);
-        let width = named_type(ident(&mut interner, "i32"));
-        let alias_ty = named_type_with_params(head, vec![width]);
+        let width_ident = ident(&mut interner, "i32");
+        let width = named_type(width_ident, &interner);
+        let alias_ty = named_type_with_params(head, vec![width], &interner);
         let program = program(vec![stmt(StmtKind::TypeAlias(
             radix_syntax::TypeAliasDecl {
                 name: ident(&mut interner, "W"),
@@ -584,8 +597,10 @@ fn numeric_primitive_with_param_reports_primitive_params() {
 fn reports_incomplete_tensor_type_with_structured_event() {
     let mut interner = Interner::new();
     let tensor = ident(&mut interner, "tensor");
-    let number = named_type(ident(&mut interner, "numerus"));
-    let program = func_with_param_type(&mut interner, named_type_with_params(tensor, vec![number]));
+    let number_ident = ident(&mut interner, "numerus");
+    let number = named_type(number_ident, &interner);
+    let tensor_ty = named_type_with_params(tensor, vec![number], &interner);
+    let program = func_with_param_type(&mut interner, tensor_ty);
 
     let mut resolver = Resolver::new();
     let mut types = TypeTable::new();
@@ -3281,5 +3296,29 @@ fn alias_imported_generic_module_static_size() {
     assert_eq!(
         fixture.result.types.get_index(*second),
         &radix_types::IndexExpr::Literal(2)
+    );
+}
+
+#[test]
+fn user_declared_type_shadows_english_builtin_head_by_authored_name() {
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap(),
+    );
+    let mut fixture = crate::test_support::analyze_source_with_config(
+        "class frame {\n    let int code\n}\n\nfn read_code(frame f) → int {\n    return f.code\n}\n",
+        config,
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    let frame_sym = fixture.interner.intern("frame");
+    let def_id = fixture
+        .result
+        .resolver
+        .lookup_type(frame_sym)
+        .expect("user class frame");
+    assert!(
+        !def_id.is_builtin(),
+        "user class `frame` must take precedence over built-in `frame` (`scrinium`) head"
     );
 }

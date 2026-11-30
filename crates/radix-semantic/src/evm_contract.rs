@@ -33,10 +33,14 @@ use radix_syntax::{
 /// # Panics
 /// Panics if a family symbol is out of bounds in `interner`.
 #[must_use]
-pub fn is_contract_annotation(annotation: &Annotation, interner: &Interner) -> bool {
+pub fn is_contract_annotation(annotation: &Annotation, _interner: &Interner) -> bool {
     match &annotation.kind {
-        AnnotationKind::Braced(value) => interner.resolve(value.name.name) == "contract",
-        AnnotationKind::Statement(value) => interner.resolve(value.name.name) == "contract",
+        AnnotationKind::Braced(value) => {
+            value.family == Some(radix_syntax::AnnotationFamily::Contract)
+        }
+        AnnotationKind::Statement(value) => {
+            value.family == Some(radix_syntax::AnnotationFamily::Contract)
+        }
         _ => false,
     }
 }
@@ -170,7 +174,9 @@ pub fn selected<'a>(hir: &'a HirModule, interner: &Interner) -> Option<&'a HirIt
         item.annotations.iter().any(|annotation| {
             // A user-schema application can share a family spelling without denoting this
             // compiler-owned environment; its resolved contract identity distinguishes it.
-            interner.resolve(annotation.family) == "contract" && annotation.contract_id.is_none()
+            radix_syntax::AnnotationFamily::from_symbol(annotation.family, interner)
+                == Some(radix_syntax::AnnotationFamily::Contract)
+                && annotation.contract_id.is_none()
         })
     })
 }
@@ -255,11 +261,10 @@ pub fn validate_hir(hir: &HirModule, types: &TypeTable, interner: &Interner) -> 
         }) {
             refuse(method.span, "return_shape");
         }
-        if method
-            .annotations
-            .iter()
-            .any(|annotation| interner.resolve(annotation.family) == "publica")
-        {
+        if method.annotations.iter().any(|annotation| {
+            radix_syntax::AnnotationFamily::from_symbol(annotation.family, interner)
+                == Some(radix_syntax::AnnotationFamily::Public)
+        }) {
             entries += 1;
         }
     }

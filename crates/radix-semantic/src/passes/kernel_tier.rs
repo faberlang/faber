@@ -41,15 +41,18 @@ pub fn deny_tiers(hir: &mut HirModule, interner: &Interner) {
     }
 }
 
-/// Filter by canonical family and field names, not by locale-specific tier values.
+/// Filter by typed family and field identities, not by locale-specific tier values.
 fn strip_tier(annotations: &mut [HirAnnotation], interner: &Interner) {
     for annotation in annotations {
-        if interner.resolve(annotation.family) == "nucleum" {
+        if radix_syntax::AnnotationFamily::from_symbol(annotation.family, interner)
+            == Some(radix_syntax::AnnotationFamily::Kernel)
+        {
             // Removing the field uses the HIR reader's default without having to
             // manufacture or intern a replacement tier identity.
-            annotation
-                .fields
-                .retain(|field| interner.resolve(field.name) != "tier");
+            annotation.fields.retain(|field| {
+                radix_syntax::AnnotationFieldKey::from_symbol(field.name, interner)
+                    != Some(radix_syntax::AnnotationFieldKey::Tier)
+            });
         }
     }
 }

@@ -410,6 +410,7 @@ fn collects_function_definitions() {
             nullable: false,
             mode: None,
             kind: TypeExprKind::Named(ident(&mut interner, "vacuum"), Vec::new()),
+            builtin_head: Some(radix_syntax::SyntaxBuiltinTypeHead::Void),
             span: Span::default(),
             form: radix_syntax::TypeFormLevel::LONG,
             iuncta_label: None,

@@ -188,8 +188,13 @@ fn en_record_declaration_and_constructor_parse() {
     };
     let resolved = result.interner.resolve(head.name);
     assert_eq!(
-        resolved, "ratio",
-        "constructor head must canonicalize to the latin identity"
+        resolved, "record",
+        "constructor head must retain its authored reader spelling"
+    );
+    assert_eq!(
+        verte.ty.builtin_head,
+        Some(radix_syntax::SyntaxBuiltinTypeHead::Record),
+        "constructor head must carry the typed built-in record identity"
     );
     assert_eq!(args.len(), 1, "one labeled type argument");
 }

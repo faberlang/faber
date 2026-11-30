@@ -34,6 +34,7 @@ use radix_syntax::{
     FiguraExpr, FuncTypeExpr, GenericArgExpr, Ident, LiftExtent, RangeArgExpr, RangeBoundExpr,
     RangeKind, TypeExpr, TypeExprKind, TypeFormLevel, TypeMode,
 };
+use radix_types::{BuiltinTypeHead, CollectionKind, IntPolicy, Primitive, TensorFamilyKind};
 use std::collections::HashSet;
 
 /// Heads whose arguments are capacities spelled in the type surface itself.
@@ -42,8 +43,8 @@ use std::collections::HashSet;
 /// type, so their applied arguments keep the explicit `Type` shape. Generic heads
 /// (`Box<T>`, user genera) use the kinded split instead: their parameter kinds
 /// are only known from declaration metadata.
-fn is_bounded_capacity_head(name: &str) -> bool {
-    matches!(name, "lista" | "queue" | "stack" | "textus" | "ascii")
+fn is_bounded_capacity_head(head: Option<BuiltinTypeHead>) -> bool {
+    head.is_some_and(BuiltinTypeHead::is_bounded_capacity_head)
 }
 
 // TYPE PARSING
@@ -138,6 +139,7 @@ impl Parser {
             nullable: false,
             mode: None,
             kind: TypeExprKind::Named(name, Vec::new()),
+            builtin_head: None,
             span,
             form: TypeFormLevel::LONG,
             iuncta_label: None,
@@ -220,6 +222,7 @@ impl Parser {
                 nullable: false,
                 mode,
                 kind: TypeExprKind::Func(func),
+                builtin_head: None,
                 span,
                 form: TypeFormLevel::LONG,
                 iuncta_label: None,
@@ -229,41 +232,47 @@ impl Parser {
 
         // Standalone `∪` is a union hole. A second cup is a parse error; the
         // hole consumes the whole type expression.
-        let (kind, mut form) = self.parse_type_atom_kind()?;
+        let (kind, mut form, head_kind) = self.parse_type_atom_kind()?;
 
-        // `exactus<W>` (en `trapping<W>`) is the policy word spelled out; keep
-        // that authored spelling apart from the bare marker for the formatter.
-        if matches!(&kind, TypeExprKind::Named(head, args)
-            if !args.is_empty() && self.interner.resolve(head.name) == "exactus")
-        {
-            form = TypeFormLevel::POLICY;
-        }
-        // These policy spellings share the bare `inf` width meaning downstream,
-        // but form metadata must retain which policy word the author wrote.
-        if let TypeExprKind::Named(head, args) = &kind
-            && args
+        // Carry the parser-classified built-in head alongside the authored
+        // identifier so downstream semantic resolution can consult user/imported
+        // bindings first without re-matching canonical Latin strings.
+        let mut builtin_head = None;
+        if let TypeExprKind::Named(_, args) = &kind {
+            builtin_head = head_kind.map(BuiltinTypeHead::to_syntax);
+            // `exactus<W>` (en `trapping<W>`) is the policy word spelled out; keep
+            // that authored spelling apart from the bare marker for the formatter.
+            if !args.is_empty()
+                && head_kind == Some(BuiltinTypeHead::IntPolicy(IntPolicy::Trapping))
+            {
+                form = TypeFormLevel::POLICY;
+            }
+            // These policy spellings share the bare `inf` width meaning downstream,
+            // but form metadata must retain which policy word the author wrote.
+            if args
                 .first()
                 .is_some_and(|arg| self.generic_arg_is_inf_marker(arg))
-        {
-            match self.interner.resolve(head.name) {
-                "modulus" => form = TypeFormLevel::WRAPPING_INF,
-                "saturatus" => form = TypeFormLevel::SATURATING_INF,
-                _ => {}
+            {
+                match head_kind {
+                    Some(BuiltinTypeHead::IntPolicy(IntPolicy::Wrapping)) => {
+                        form = TypeFormLevel::WRAPPING_INF;
+                    }
+                    Some(BuiltinTypeHead::IntPolicy(IntPolicy::Saturating)) => {
+                        form = TypeFormLevel::SATURATING_INF;
+                    }
+                    _ => {}
+                }
             }
-        }
-        if let TypeExprKind::Named(head, args) = &kind
-            && matches!(
-                self.interner.resolve(head.name),
-                "exactus" | "modulus" | "saturatus"
-            )
-            && args
-                .iter()
-                .any(|arg| matches!(arg, GenericArgExpr::Range(_)))
-            && args
-                .first()
-                .is_some_and(|arg| self.generic_arg_is_int_marker(arg))
-        {
-            form = TypeFormLevel::RANGED_INT_WIDTH;
+            if matches!(head_kind, Some(BuiltinTypeHead::IntPolicy(_)))
+                && args
+                    .iter()
+                    .any(|arg| matches!(arg, GenericArgExpr::Range(_)))
+                && args
+                    .first()
+                    .is_some_and(|arg| self.generic_arg_is_int_marker(arg))
+            {
+                form = TypeFormLevel::RANGED_INT_WIDTH;
+            }
         }
 
         let span = start.merge(self.previous_span());
@@ -271,6 +280,7 @@ impl Parser {
             nullable: false,
             mode,
             kind,
+            builtin_head,
             span,
             form,
             iuncta_label: None,
@@ -284,8 +294,11 @@ impl Parser {
     /// SHORT; other spellings start as LONG before policy adjustments in the caller.
     /// Child levels come from each branch's own parse (width children are bare widths).
     /// The head word's authored spelling is kept for the retired-wrapper diagnostic.
-    fn parse_type_atom_kind(&mut self) -> Result<(TypeExprKind, TypeFormLevel), ParseError> {
+    fn parse_type_atom_kind(
+        &mut self,
+    ) -> Result<(TypeExprKind, TypeFormLevel, Option<BuiltinTypeHead>), ParseError> {
         let mut form = TypeFormLevel::LONG;
+        let mut head_out = None;
         let kind = if matches!(self.peek().kind, TokenKind::Underscore(_)) {
             self.advance();
             TypeExprKind::Infer
@@ -300,9 +313,10 @@ impl Parser {
             }
             TypeExprKind::UnionHole
         } else {
-            let (name, path, name_str, authored_word) = self.parse_type_head()?;
+            let (name, path, name_str, authored_word, head_kind) = self.parse_type_head()?;
             if let Some(width) = radix_types::numeric_width::lista_sugar_width_marker(&name_str) {
                 form = TypeFormLevel::SHORT;
+                head_out = Some(BuiltinTypeHead::Collection(CollectionKind::Lista));
                 self.parse_list_width_sugar(&name, width)?
             } else if let Some(width) =
                 radix_types::numeric_width::tensor_sugar_width_marker(&name_str)
@@ -328,23 +342,39 @@ impl Parser {
                 radix_types::numeric_width::complex_sugar_width_marker(&name_str)
             {
                 form = TypeFormLevel::SHORT;
+                head_out = Some(BuiltinTypeHead::Complex);
                 self.parse_complex_width_sugar(&name, width)?
             } else if path.len() == 1
-                && matches!(name_str.as_str(), "signatus" | "insignatus")
+                && matches!(
+                    head_kind,
+                    Some(BuiltinTypeHead::Signed | BuiltinTypeHead::Unsigned)
+                )
                 && self.check(&TokenKind::LBracket)
             {
-                self.parse_param_int(name.span, name_str == "signatus")?
-            } else if path.len() == 1 && name_str == "fractus" && self.check(&TokenKind::LBracket) {
+                let signed = head_kind == Some(BuiltinTypeHead::Signed);
+                self.parse_param_int(name.span, signed)?
+            } else if path.len() == 1
+                && head_kind == Some(BuiltinTypeHead::Primitive(Primitive::Fractus))
+                && self.check(&TokenKind::LBracket)
+            {
                 self.parse_param_float(name.span)?
             } else if path.len() == 1
-                && matches!(name_str.as_str(), "numerus" | "fractus")
+                && matches!(
+                    head_kind,
+                    Some(BuiltinTypeHead::Primitive(
+                        Primitive::Numerus | Primitive::Fractus
+                    ))
+                )
                 && self.check(&TokenKind::LtAscii)
             {
-                let (kind, level) = self.parse_retired_numeric_wrapper(name, &authored_word)?;
+                let (kind, level, recovered_head) =
+                    self.parse_retired_numeric_wrapper(name, &authored_word, head_kind)?;
                 form = level;
+                head_out = recovered_head;
                 kind
             } else if self.eat(&TokenKind::LtAscii) {
-                self.parse_angle_type_args(name, path, &name_str)?
+                head_out = head_kind;
+                self.parse_angle_type_args(name, path, &name_str, head_kind)?
             } else if path.len() == 1 {
                 if radix_types::numeric_width::is_standalone_width_name(&name_str)
                     || radix_types::numeric_width::parse_words_sugar_count(&name_str).is_some()
@@ -352,25 +382,28 @@ impl Parser {
                 {
                     form = TypeFormLevel::SHORT;
                 }
+                head_out = head_kind;
                 TypeExprKind::Named(name, Vec::new())
             } else {
                 TypeExprKind::Qualified(path, Vec::new())
             }
         };
-        Ok((kind, form))
+        Ok((kind, form, head_out))
     }
 
     /// Parse a type head word and its dotted path.
     ///
     /// Returns the final segment as an `Ident`, a nonempty full path, the final segment's
-    /// interned spelling, and the initially parsed word's authored spelling. The last
-    /// string is populated on the ordinary-identifier branch and otherwise stays empty;
-    /// it is used for unqualified retired-wrapper diagnostics, not path reconstruction.
-    /// Only an unqualified ordinary head is locale-canonicalized. A qualified namespace
-    /// prefix must retain its binding spelling even when it resembles a built-in type.
-    fn parse_type_head(&mut self) -> Result<(Ident, Vec<Ident>, String, String), ParseError> {
+    /// interned spelling, the initially parsed word's authored spelling, and any classified
+    /// built-in type head for an unqualified head. Only an unqualified ordinary head is
+    /// classified against the reader pack; built-in heads retain their authored identifier.
+    /// A qualified namespace prefix retains its binding spelling even when it resembles a
+    /// built-in type.
+    fn parse_type_head(
+        &mut self,
+    ) -> Result<(Ident, Vec<Ident>, String, String, Option<BuiltinTypeHead>), ParseError> {
         let mut authored_word = String::new();
-        let name = if self.check_keyword_ident(TokenKind::Nulla) {
+        let (name, mut head_kind) = if self.check_keyword_ident(TokenKind::Nulla) {
             // The null type is an ordinary type word. `Nihil` keyword identity
             // instead denotes the null value, so accepting it here would erase
             // the distinction and hide the targeted type-position diagnostic.
@@ -389,7 +422,10 @@ impl Parser {
             if source == radix_lexer::KeywordId::Modulus.canonical_key() {
                 self.reject_latin_type_word(radix_lexer::KeywordId::Modulus.canonical_key(), span);
             }
-            self.keyword_ident_id(radix_lexer::KeywordId::Modulus, span)
+            (
+                self.keyword_ident(&source, span),
+                Some(BuiltinTypeHead::IntPolicy(IntPolicy::Wrapping)),
+            )
         } else if self.check_keyword_ident(TokenKind::Iuncta) {
             let span = self.peek().span;
             let source = self.current_ident_source();
@@ -397,7 +433,10 @@ impl Parser {
             if source == radix_lexer::KeywordId::Iuncta.canonical_key() {
                 self.reject_latin_type_word(radix_lexer::KeywordId::Iuncta.canonical_key(), span);
             }
-            self.keyword_ident_id(radix_lexer::KeywordId::Iuncta, span)
+            (
+                self.keyword_ident(&source, span),
+                Some(BuiltinTypeHead::Tuple),
+            )
         } else {
             // A token that cannot start a type name is a type-name error, not a
             // missing identifier: a construct retired from type position
@@ -409,19 +448,20 @@ impl Parser {
             self.interner
                 .resolve(ident.name)
                 .clone_into(&mut authored_word);
-            // Canonicalize a type spelling to its latin identity only for
-            // a single-part type. A qualified prefix is an import binding
-            // (namespace) and must keep its authored spelling — a binding
-            // may coincide with a localized type spelling (e.g. `object`).
+            // Classify a type spelling only for a single-part type. A qualified
+            // prefix is an import binding (namespace) and must keep its authored
+            // spelling — a binding may coincide with a localized type spelling
+            // (e.g. `object`).
             if self.check(&TokenKind::Dot) {
-                ident
+                (ident, None)
             } else {
-                self.canonical_type_ident(ident)
+                self.classify_unqualified_type_head(ident)
             }
         };
 
         let mut path = vec![name];
         while self.eat(&TokenKind::Dot) {
+            head_kind = None;
             path.push(self.parse_ident()?);
         }
 
@@ -433,7 +473,7 @@ impl Parser {
             span: last.span,
         };
         let name_str = self.interner.resolve(name.name).to_owned();
-        Ok((name, path, name_str, authored_word))
+        Ok((name, path, name_str, authored_word, head_kind))
     }
 
     /// Finish an application after its head and opening `<` have been consumed.
@@ -448,75 +488,100 @@ impl Parser {
         name: Ident,
         path: Vec<Ident>,
         name_str: &str,
+        head_kind: Option<BuiltinTypeHead>,
     ) -> Result<TypeExprKind, ParseError> {
-        if name_str == "atomic" {
-            let elem = Box::new(self.parse_type()?);
-            if self.eat(&TokenKind::Comma) {
-                return Err(
-                    ParseError::structured(ParseErrorKind::Expected, self.current_span())
-                        .with_arg("issue", "atomic_single_element"),
-                );
-            }
-            self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
-            Ok(TypeExprKind::Atomic(elem))
-        } else if name_str == "promissum" {
-            let success = Box::new(self.parse_type()?);
-            if self.eat(&TokenKind::ExitArrow) {
-                let alternate = Box::new(self.parse_type()?);
-                self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
-                Ok(TypeExprKind::PromissumFailable(success, alternate))
-            } else {
+        let head = if path.len() == 1 {
+            head_kind
+        } else {
+            BuiltinTypeHead::from_canonical_name(name_str)
+        };
+        match head {
+            Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Atomic)) => {
+                let elem = Box::new(self.parse_type()?);
                 if self.eat(&TokenKind::Comma) {
                     return Err(ParseError::structured(
-                        ParseErrorKind::TypeInvalid,
+                        ParseErrorKind::Expected,
                         self.current_span(),
                     )
-                    .with_arg("issue", "promissum_alternate_uses_exit_arrow"));
+                    .with_arg("issue", "atomic_single_element"));
                 }
                 self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
-                Ok(TypeExprKind::Named(
-                    name,
-                    vec![GenericArgExpr::Type(*success)],
-                ))
+                Ok(TypeExprKind::Atomic(elem))
             }
-        } else if name_str == "tensor"
-            || name_str == "sparsa"
-            || name_str == "vector"
-            || name_str == "matrix"
-        {
-            let elem = Box::new(self.parse_type()?);
-            let issue = if name_str == "tensor" {
-                "tensor_figura_after_element"
-            } else if name_str == "sparsa" {
-                "sparsa_figura_after_element"
-            } else if name_str == "matrix" {
-                "matrix_figura_after_element"
-            } else {
-                "vector_width_after_element"
-            };
-            if !self.eat(&TokenKind::Comma) {
-                return Err(
-                    ParseError::structured(ParseErrorKind::Expected, self.current_span())
-                        .with_arg("issue", issue),
-                );
+            Some(BuiltinTypeHead::Collection(CollectionKind::Promissum)) => {
+                let success = Box::new(self.parse_type()?);
+                if self.eat(&TokenKind::ExitArrow) {
+                    let alternate = Box::new(self.parse_type()?);
+                    self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
+                    Ok(TypeExprKind::PromissumFailable(success, alternate))
+                } else {
+                    if self.eat(&TokenKind::Comma) {
+                        return Err(ParseError::structured(
+                            ParseErrorKind::TypeInvalid,
+                            self.current_span(),
+                        )
+                        .with_arg("issue", "promissum_alternate_uses_exit_arrow"));
+                    }
+                    self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
+                    Ok(TypeExprKind::Named(
+                        name,
+                        vec![GenericArgExpr::Type(*success)],
+                    ))
+                }
             }
-            let shape = if name_str == "tensor" {
-                self.parse_tensor_shape()?
-            } else {
-                self.parse_figura()?
-            };
-            self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
-            if name_str == "tensor" {
+            Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Tensor)) => {
+                let elem = Box::new(self.parse_type()?);
+                if !self.eat(&TokenKind::Comma) {
+                    return Err(ParseError::structured(
+                        ParseErrorKind::Expected,
+                        self.current_span(),
+                    )
+                    .with_arg("issue", "tensor_figura_after_element"));
+                }
+                let shape = self.parse_tensor_shape()?;
+                self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
                 Ok(TypeExprKind::Tensor(elem, shape))
-            } else if name_str == "sparsa" {
+            }
+            Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Sparsa)) => {
+                let elem = Box::new(self.parse_type()?);
+                if !self.eat(&TokenKind::Comma) {
+                    return Err(ParseError::structured(
+                        ParseErrorKind::Expected,
+                        self.current_span(),
+                    )
+                    .with_arg("issue", "sparsa_figura_after_element"));
+                }
+                let shape = self.parse_figura()?;
+                self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
                 Ok(TypeExprKind::Sparsa(elem, shape))
-            } else if name_str == "matrix" {
+            }
+            Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Matrix)) => {
+                let elem = Box::new(self.parse_type()?);
+                if !self.eat(&TokenKind::Comma) {
+                    return Err(ParseError::structured(
+                        ParseErrorKind::Expected,
+                        self.current_span(),
+                    )
+                    .with_arg("issue", "matrix_figura_after_element"));
+                }
+                let shape = self.parse_figura()?;
+                self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
                 Ok(TypeExprKind::Matrix(elem, shape))
-            } else {
+            }
+            Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Vector)) => {
+                let elem = Box::new(self.parse_type()?);
+                if !self.eat(&TokenKind::Comma) {
+                    return Err(ParseError::structured(
+                        ParseErrorKind::Expected,
+                        self.current_span(),
+                    )
+                    .with_arg("issue", "vector_width_after_element"));
+                }
+                let shape = self.parse_figura()?;
+                self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
                 Ok(TypeExprKind::Vector(elem, shape))
             }
-        } else {
-            self.parse_named_type_params(name, path, name_str)
+            _ => self.parse_named_type_params(name, path, head),
         }
     }
 
@@ -531,12 +596,13 @@ impl Parser {
         &mut self,
         name: Ident,
         path: Vec<Ident>,
-        name_str: &str,
+        head: Option<BuiltinTypeHead>,
     ) -> Result<TypeExprKind, ParseError> {
         // `record<*>` (la `ratio<*>`) is the whole-field-list hole. The `*`
         // is legal only as the sole argument, so anything other than `>`
         // after it is a targeted error rather than a generic one.
-        if path.len() == 1 && name_str == "ratio" && self.check(&TokenKind::Star) {
+        if path.len() == 1 && head == Some(BuiltinTypeHead::Record) && self.check(&TokenKind::Star)
+        {
             self.advance();
             if !self.check(&TokenKind::GtAscii) {
                 return Err(
@@ -550,42 +616,43 @@ impl Parser {
         let mut params = Vec::new();
         let mut labels = HashSet::new();
         loop {
-            let param =
-                if path.len() == 1 && name_str == "lista" && self.looks_like_sized_range_arg() {
-                    // A count range after the `size` marker: `list<T, magnitudo 1…8>`.
-                    self.advance();
-                    let mut range = self.parse_range_arg()?;
-                    range.sized = true;
-                    GenericArgExpr::Range(range)
-                } else if path.len() == 1
-                    && name_str != "iuncta"
-                    && name_str != "ratio"
-                    && self.looks_like_range_arg()
-                {
-                    // A range is its own argument slot (`saturating<u32, 0‥W>`):
-                    // it never reads as a type or a size, so it is unambiguous
-                    // beside both. Which heads take one is decided at lowering.
-                    GenericArgExpr::Range(self.parse_range_arg()?)
-                } else if name_str == "iuncta" {
-                    GenericArgExpr::Type(self.parse_iuncta_type_argument(&mut labels)?)
-                } else if path.len() == 1 && name_str == "ratio" {
-                    GenericArgExpr::Type(self.parse_ratio_type_argument(&mut labels)?)
-                } else if path.len() == 1 && is_bounded_capacity_head(name_str) {
-                    // list/queue/stack/text/ascii spell their capacity in
-                    // the type surface itself, so their arguments keep
-                    // the explicit `Type` shape (NATURAL interns as a
-                    // named type) rather than the kinded split.
-                    self.parse_explicit_type_argument()?
-                } else {
-                    self.parse_type_argument()?
-                };
+            let param = if path.len() == 1
+                && head == Some(BuiltinTypeHead::Collection(CollectionKind::Lista))
+                && self.looks_like_sized_range_arg()
+            {
+                // A count range after the `size` marker: `list<T, magnitudo 1…8>`.
+                self.advance();
+                let mut range = self.parse_range_arg()?;
+                range.sized = true;
+                GenericArgExpr::Range(range)
+            } else if path.len() == 1
+                && !matches!(head, Some(BuiltinTypeHead::Tuple | BuiltinTypeHead::Record))
+                && self.looks_like_range_arg()
+            {
+                // A range is its own argument slot (`saturating<u32, 0‥W>`):
+                // it never reads as a type or a size, so it is unambiguous
+                // beside both. Which heads take one is decided at lowering.
+                GenericArgExpr::Range(self.parse_range_arg()?)
+            } else if head == Some(BuiltinTypeHead::Tuple) {
+                GenericArgExpr::Type(self.parse_iuncta_type_argument(&mut labels)?)
+            } else if path.len() == 1 && head == Some(BuiltinTypeHead::Record) {
+                GenericArgExpr::Type(self.parse_ratio_type_argument(&mut labels)?)
+            } else if path.len() == 1 && is_bounded_capacity_head(head) {
+                // list/queue/stack/text/ascii spell their capacity in
+                // the type surface itself, so their arguments keep
+                // the explicit `Type` shape (NATURAL interns as a
+                // named type) rather than the kinded split.
+                self.parse_explicit_type_argument()?
+            } else {
+                self.parse_type_argument()?
+            };
             params.push(param);
             if !self.consume_item_separator(&TokenKind::GtAscii, "type_parameters")? {
                 break;
             }
         }
         self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
-        if name_str == "iuncta" && params.len() > 16 {
+        if head == Some(BuiltinTypeHead::Tuple) && params.len() > 16 {
             return Err(
                 ParseError::structured(ParseErrorKind::TypeInvalid, name.span)
                     .with_arg("issue", "iuncta_arity_exceeded")
@@ -632,6 +699,7 @@ impl Parser {
             nullable: false,
             mode: None,
             kind: TypeExprKind::Intersection(members),
+            builtin_head: None,
             span,
             form: TypeFormLevel::LONG,
             iuncta_label: None,
@@ -656,15 +724,22 @@ impl Parser {
 
     /// Whether an argument names `numerus` (or `int`) with no nested arguments.
     fn generic_arg_is_int_marker(&self, arg: &GenericArgExpr) -> bool {
-        let ident = match arg {
-            GenericArgExpr::Name(ident) => ident,
+        match arg {
             GenericArgExpr::Type(TypeExpr {
-                kind: TypeExprKind::Named(ident, nested),
+                kind: TypeExprKind::Named(_, nested),
+                builtin_head,
                 ..
-            }) if nested.is_empty() => ident,
-            _ => return false,
-        };
-        matches!(self.interner.resolve(ident.name), "numerus" | "int")
+            }) if nested.is_empty() => {
+                *builtin_head == Some(radix_syntax::SyntaxBuiltinTypeHead::Integer)
+            }
+            GenericArgExpr::Name(ident) => {
+                let text = self.interner.resolve(ident.name);
+                BuiltinTypeHead::from_canonical_name(text)
+                    == Some(BuiltinTypeHead::Primitive(Primitive::Numerus))
+                    || text == "int"
+            }
+            _ => false,
+        }
     }
 
     /// Consume a trailing union chain after a core type.
@@ -704,6 +779,7 @@ impl Parser {
             nullable: false,
             mode: None, // modes belong on members or parenthesized forms (future)
             kind: TypeExprKind::Union(members),
+            builtin_head: None,
             span,
             form: TypeFormLevel::LONG,
             iuncta_label: None,
@@ -813,13 +889,14 @@ impl Parser {
         name: &Ident,
         width: &str,
     ) -> Result<TypeExprKind, ParseError> {
-        self.reject_type_sugar_angle_bracket("lista")?;
+        let lista = BuiltinTypeHead::Collection(CollectionKind::Lista);
+        self.reject_type_sugar_angle_bracket(lista)?;
         if self.check(&TokenKind::LBracket) {
             return Err(self.invalid_type_error("lista_sugar_bracket_form"));
         }
         let elem = self.width_element_type_expr(width, name.span);
         Ok(TypeExprKind::Named(
-            self.keyword_ident("lista", name.span),
+            self.keyword_ident(lista.canonical_name(), name.span),
             vec![GenericArgExpr::Type(elem)],
         ))
     }
@@ -830,13 +907,13 @@ impl Parser {
         name: &Ident,
         width: &str,
     ) -> Result<TypeExprKind, ParseError> {
-        self.reject_type_sugar_angle_bracket("complexus")?;
+        self.reject_type_sugar_angle_bracket(BuiltinTypeHead::Complex)?;
         if self.check(&TokenKind::LBracket) {
             return Err(self.invalid_type_error("complex_sugar_bracket_form"));
         }
         let elem = self.width_element_type_expr(width, name.span);
         Ok(TypeExprKind::Named(
-            self.keyword_ident("complexus", name.span),
+            self.keyword_ident(BuiltinTypeHead::Complex.canonical_name(), name.span),
             vec![GenericArgExpr::Type(elem)],
         ))
     }
@@ -850,7 +927,9 @@ impl Parser {
         name: &Ident,
         width: &str,
     ) -> Result<TypeExprKind, ParseError> {
-        self.reject_type_sugar_angle_bracket("tensor")?;
+        self.reject_type_sugar_angle_bracket(BuiltinTypeHead::TensorFamily(
+            TensorFamilyKind::Tensor,
+        ))?;
         let elem = self.width_element_type_expr(width, name.span);
         let shape = if self.check(&TokenKind::LBracket) {
             self.parse_tensor_shape()?
@@ -868,7 +947,9 @@ impl Parser {
         name: &Ident,
         width: &str,
     ) -> Result<TypeExprKind, ParseError> {
-        self.reject_type_sugar_angle_bracket("vector")?;
+        self.reject_type_sugar_angle_bracket(BuiltinTypeHead::TensorFamily(
+            TensorFamilyKind::Vector,
+        ))?;
         let elem = self.width_element_type_expr(width, name.span);
         let shape = if self.check(&TokenKind::LBracket) {
             self.parse_shape()?
@@ -887,7 +968,9 @@ impl Parser {
         name: &Ident,
         width: &str,
     ) -> Result<TypeExprKind, ParseError> {
-        self.reject_type_sugar_angle_bracket("matrix")?;
+        self.reject_type_sugar_angle_bracket(BuiltinTypeHead::TensorFamily(
+            TensorFamilyKind::Matrix,
+        ))?;
         if !self.check(&TokenKind::LBracket) {
             return Err(self.invalid_type_error("matrix_sugar_missing_shape"));
         }
@@ -904,7 +987,9 @@ impl Parser {
         name: &Ident,
         width: &str,
     ) -> Result<TypeExprKind, ParseError> {
-        self.reject_type_sugar_angle_bracket("sparsa")?;
+        self.reject_type_sugar_angle_bracket(BuiltinTypeHead::TensorFamily(
+            TensorFamilyKind::Sparsa,
+        ))?;
         let elem = self.width_element_type_expr(width, name.span);
         let shape = if self.check(&TokenKind::LBracket) {
             self.parse_shape()?
@@ -931,7 +1016,8 @@ impl Parser {
         &mut self,
         name: Ident,
         authored_word: &str,
-    ) -> Result<(TypeExprKind, TypeFormLevel), ParseError> {
+        head_kind: Option<BuiltinTypeHead>,
+    ) -> Result<(TypeExprKind, TypeFormLevel, Option<BuiltinTypeHead>), ParseError> {
         self.expect_issue(&TokenKind::LtAscii, "numeric_wrapper_start")?;
         let mut args = Vec::new();
         loop {
@@ -974,8 +1060,13 @@ impl Parser {
             Some(marker) => (
                 TypeExprKind::Named(self.keyword_ident(&marker, name.span), Vec::new()),
                 TypeFormLevel::SHORT,
+                None,
             ),
-            None => (TypeExprKind::Named(name, Vec::new()), TypeFormLevel::LONG),
+            None => (
+                TypeExprKind::Named(name, Vec::new()),
+                TypeFormLevel::LONG,
+                head_kind,
+            ),
         })
     }
 
@@ -1002,16 +1093,23 @@ impl Parser {
     ///
     /// List and vector sugar have distinct issue names; other families attach `sugar` to the
     /// shared issue. No following `<` returns success without changing parser state.
-    fn reject_type_sugar_angle_bracket(&mut self, sugar: &'static str) -> Result<(), ParseError> {
+    fn reject_type_sugar_angle_bracket(
+        &mut self,
+        sugar: BuiltinTypeHead,
+    ) -> Result<(), ParseError> {
         if self.check(&TokenKind::LtAscii) {
             let issue = match sugar {
-                "lista" => "lista_sugar_angle_bracket_form",
-                "vector" => "vector_sugar_angle_bracket_form",
+                BuiltinTypeHead::Collection(CollectionKind::Lista) => {
+                    "lista_sugar_angle_bracket_form"
+                }
+                BuiltinTypeHead::TensorFamily(TensorFamilyKind::Vector) => {
+                    "vector_sugar_angle_bracket_form"
+                }
                 _ => "type_sugar_angle_bracket_form",
             };
             let mut err = self.invalid_type_error(issue);
             if issue == "type_sugar_angle_bracket_form" {
-                err = err.with_arg("sugar", sugar);
+                err = err.with_arg("sugar", sugar.canonical_name());
             }
             return Err(err);
         }
@@ -1033,6 +1131,7 @@ impl Parser {
             nullable: false,
             mode: None,
             kind: TypeExprKind::Named(self.keyword_ident(width, span), Vec::new()),
+            builtin_head: None,
             span,
             // The element of any width sugar is authored as a bare width.
             form: TypeFormLevel::SHORT,
@@ -1366,6 +1465,7 @@ impl Parser {
                 nullable: false,
                 mode: None,
                 kind: TypeExprKind::Named(self.keyword_ident(&value.to_string(), span), Vec::new()),
+                builtin_head: None,
                 span,
                 form: TypeFormLevel::LONG,
                 iuncta_label: None,
@@ -1639,6 +1739,7 @@ fn flatten_members(member: TypeExpr, members: &mut Vec<TypeExpr>, is_union: bool
         nullable,
         mode,
         kind,
+        builtin_head,
         span,
         form,
         iuncta_label,
@@ -1651,6 +1752,7 @@ fn flatten_members(member: TypeExpr, members: &mut Vec<TypeExpr>, is_union: bool
                 nullable,
                 mode,
                 kind,
+                builtin_head,
                 span,
                 form,
                 iuncta_label,

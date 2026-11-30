@@ -53,9 +53,10 @@ impl<'a> AnalysisContext<'a, '_> {
 
 /// Whether a kernel declaration carries the `publica` launch marker.
 pub(super) fn is_public_kernel(annotations: &[HirAnnotation], interner: &Interner) -> bool {
-    annotations
-        .iter()
-        .any(|annotation| interner.resolve(annotation.family) == "publica")
+    annotations.iter().any(|annotation| {
+        radix_syntax::AnnotationFamily::from_symbol(annotation.family, interner)
+            == Some(radix_syntax::AnnotationFamily::Public)
+    })
 }
 
 /// The folded integer value of an imported `module.CONST` member, when the

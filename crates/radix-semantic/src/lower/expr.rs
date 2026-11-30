@@ -3176,9 +3176,8 @@ fn lower_conversion_target_type(
             params.extend(target_params.iter().filter_map(conversion_hint_symbol));
             lowerer.lower_type(ty)
         }
-        radix_syntax::TypeExprKind::Named(ident, target_params)
-            if let Some(prim) = Primitive::from_name(lowerer.interner.resolve(ident.name))
-                && prim == Primitive::Instans =>
+        radix_syntax::TypeExprKind::Named(_, target_params)
+            if ty.builtin_head == Some(radix_syntax::SyntaxBuiltinTypeHead::Instant) =>
         {
             let Some(type_params) = generic_type_exprs(target_params) else {
                 lowerer.error("generic_size_argument_in_type_position");
@@ -3194,10 +3193,14 @@ fn lower_conversion_target_type(
             emit_first_target_lowering_message(lowerer, &messages);
             apply_type_target_wrappers(lowerer, ty, ty_id)
         }
-        radix_syntax::TypeExprKind::Named(ident, target_params)
+        radix_syntax::TypeExprKind::Named(_, target_params)
             if matches!(
-                Primitive::from_name(lowerer.interner.resolve(ident.name)),
-                Some(Primitive::Ascii | Primitive::Octeti | Primitive::Textus)
+                ty.builtin_head,
+                Some(
+                    radix_syntax::SyntaxBuiltinTypeHead::Ascii
+                        | radix_syntax::SyntaxBuiltinTypeHead::Bytes
+                        | radix_syntax::SyntaxBuiltinTypeHead::Text
+                )
             ) && !target_params.is_empty() =>
         {
             // Bounded text/byte targets retain a real capacity rather than
@@ -3207,8 +3210,9 @@ fn lower_conversion_target_type(
         }
         radix_syntax::TypeExprKind::Named(ident, target_params)
             if matches!(
-                Primitive::from_name(lowerer.interner.resolve(ident.name)),
-                Some(
+                ty.builtin_head
+                    .map(radix_types::BuiltinTypeHead::from_syntax),
+                Some(radix_types::BuiltinTypeHead::Primitive(
                     Primitive::Ascii
                         | Primitive::Bivalens
                         | Primitive::Ignotum
@@ -3219,7 +3223,7 @@ fn lower_conversion_target_type(
                         | Primitive::Textus
                         | Primitive::Vacuum
                         | Primitive::Valor
-                )
+                ))
             ) =>
         {
             params.extend(target_params.iter().filter_map(conversion_hint_symbol));
@@ -3233,6 +3237,7 @@ fn lower_conversion_target_type(
                     },
                     Vec::new(),
                 ),
+                builtin_head: ty.builtin_head,
                 span: ty.span,
                 form: radix_syntax::TypeFormLevel::LONG,
                 iuncta_label: None,
@@ -3287,6 +3292,7 @@ fn generic_type_expr(arg: &GenericArgExpr) -> Option<TypeExpr> {
             nullable: false,
             mode: None,
             kind: TypeExprKind::Named(name.clone(), Vec::new()),
+            builtin_head: None,
             span: name.span,
             form: radix_syntax::TypeFormLevel::LONG,
             iuncta_label: None,

@@ -2901,6 +2901,12 @@ pub struct TypeExpr {
 
     /// Parsed shape; it does not certify semantic validity.
     pub kind: TypeExprKind,
+    /// Typed compiler-owned built-in type head classified at parse time for
+    /// [`TypeExprKind::Named`] heads, or `None` for user-defined and non-named types.
+    ///
+    /// Semantic resolution still consults the retained identifier for lexical
+    /// shadowing and user-defined declarations before falling back to this head.
+    pub builtin_head: Option<crate::SyntaxBuiltinTypeHead>,
     /// Source byte span covering this construct.
     pub span: Span,
 
@@ -3137,6 +3143,10 @@ pub struct AnnotationStmt {
     /// to keyword identities while extension names retain their parsed spelling.
     pub name: Ident,
 
+    /// Typed compiler-owned annotation family classified at parse time, or
+    /// `None` for unknown or user-defined annotation contracts.
+    pub family: Option<crate::AnnotationFamily>,
+
     /// Token payload preserved for the eventual consumer; empty for a bare marker.
     /// Symbols inside tokens use the same interner as the enclosing AST.
     pub args: Vec<Token>,
@@ -3345,6 +3355,9 @@ pub struct BracedAnnotation {
     /// Parsed family identity (`optio`, `futura`, `cli`, …); registered reader
     /// spellings are canonicalized by the parser.
     pub name: Ident,
+    /// Typed compiler-owned annotation family classified at parse time, or
+    /// `None` for unknown or user-defined annotation contracts.
+    pub family: Option<crate::AnnotationFamily>,
     /// Field entries in source order; empty for a marker-like empty record.
     /// Names and duplicates are retained for family-specific validation/projection.
     pub fields: Vec<AnnotationField>,
@@ -3356,6 +3369,9 @@ pub struct AnnotationField {
     /// Parsed field key, canonicalized for declared reader keywords; its
     /// interpretation depends on the annotation family.
     pub name: Ident,
+    /// Typed compiler-owned field key classified at parse time, or `None` for
+    /// unknown or user-defined annotation fields.
+    pub key: Option<crate::AnnotationFieldKey>,
     /// Expression- or type-position payload selected by parsing.
     pub value: AnnotationFieldValue,
     /// Source byte span covering this construct.

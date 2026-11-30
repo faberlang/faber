@@ -35,11 +35,11 @@ use radix_syntax::{GenericArgExpr, TypeExpr, TypeExprKind};
 /// # Panics
 /// Panics if the directly named annotation's name symbol is out of range for `interner`.
 #[must_use]
-pub fn from_type_expr(ty: &TypeExpr, interner: &Interner) -> Option<Vec<Option<Symbol>>> {
-    let TypeExprKind::Named(name, params) = &ty.kind else {
+pub fn from_type_expr(ty: &TypeExpr, _interner: &Interner) -> Option<Vec<Option<Symbol>>> {
+    let TypeExprKind::Named(_, params) = &ty.kind else {
         return None;
     };
-    if interner.resolve(name.name) != "iuncta" {
+    if ty.builtin_head != Some(radix_syntax::SyntaxBuiltinTypeHead::Tuple) {
         return None;
     }
     Some(

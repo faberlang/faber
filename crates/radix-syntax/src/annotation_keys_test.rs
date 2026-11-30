@@ -1,0 +1,40 @@
+//! Round-trip tests for typed annotation family and field-key identities.
+
+use super::{AnnotationFamily, AnnotationFieldKey};
+use std::collections::HashSet;
+
+#[test]
+fn annotation_family_round_trips_every_variant_uniquely() {
+    let mut seen = HashSet::new();
+    for &family in AnnotationFamily::ALL {
+        let key = family.canonical_name();
+        assert!(seen.insert(key), "duplicate AnnotationFamily key: {key}");
+        assert_eq!(AnnotationFamily::from_canonical_name(key), Some(family));
+        assert_eq!(family.at_label(), format!("@ {key}"));
+        if let Some(keyword_id) = family.keyword_id() {
+            assert_eq!(keyword_id.canonical_key(), key);
+            assert_eq!(AnnotationFamily::from_keyword_id(keyword_id), Some(family));
+        }
+    }
+    assert_eq!(
+        AnnotationFamily::from_canonical_name("unknown_user_contract"),
+        None
+    );
+}
+
+#[test]
+fn annotation_field_key_round_trips_every_variant_uniquely() {
+    let mut seen = HashSet::new();
+    for &field in AnnotationFieldKey::ALL {
+        let key = field.canonical_name();
+        assert!(seen.insert(key), "duplicate AnnotationFieldKey key: {key}");
+        assert_eq!(AnnotationFieldKey::from_canonical_name(key), Some(field));
+        if let Some(keyword_id) = field.keyword_id() {
+            assert_eq!(keyword_id.canonical_key(), key);
+        }
+    }
+    assert_eq!(
+        AnnotationFieldKey::from_canonical_name("unknown_field"),
+        None
+    );
+}

@@ -1943,6 +1943,16 @@ impl Resolver {
         self.builtins.inbound_view_def_id()
     }
 
+    /// Whether `name` resolves to a user-declared, type-parameter, or selectively
+    /// imported type binding rather than a compiler-injected builtin or locale-pack
+    /// type alias.
+    #[must_use]
+    pub fn has_user_type_binding(&self, name: LexSymbol) -> bool {
+        self.lookup_type(name)
+            .is_some_and(|def_id| !def_id.is_builtin())
+            || self.lookup_selective_import_type(name).is_some()
+    }
+
     /// Map a portable builtin frame nominal to this resolver's definition id.
     ///
     /// Returns `None` when the frame types are not registered in this

@@ -627,9 +627,10 @@ fn record_callable(
     if function.is_kernel {
         // `@ publica` on any of the item's annotations makes the kernel
         // launchable from host code.
-        let public = annotations
-            .iter()
-            .any(|annotation| interner.resolve(annotation.family) == "publica");
+        let public = annotations.iter().any(|annotation| {
+            radix_syntax::AnnotationFamily::from_symbol(annotation.family, interner)
+                == Some(radix_syntax::AnnotationFamily::Public)
+        });
         facts.kernels.insert(def_id, KernelFact { public });
     } else {
         facts.host_functions.insert(def_id);

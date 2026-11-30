@@ -25,7 +25,8 @@
 use crate::{SemanticError, SemanticErrorKind, WarningKind};
 use radix_lexer::{Interner, Span};
 use radix_syntax::{
-    Annotation, AnnotationKind, ClassMemberKind, MemberVisibility, Program, Stmt, StmtKind,
+    Annotation, AnnotationFamily, AnnotationKind, ClassMemberKind, MemberVisibility, Program, Stmt,
+    StmtKind,
 };
 
 /// Stable issue argument for the redundant-public-member warning, independent of rendering.
@@ -54,10 +55,10 @@ fn is_protecta(annotation: &Annotation, interner: &Interner) -> bool {
 
 /// Recognize canonical family names; unknown or noncanonical strings have no tier.
 fn tier_for_name(name: &str) -> Option<VisibilityTier> {
-    match name {
-        "publica" => Some(VisibilityTier::Publica),
-        "interna" => Some(VisibilityTier::Interna),
-        "privata" => Some(VisibilityTier::Privata),
+    match AnnotationFamily::from_canonical_name(name)? {
+        AnnotationFamily::Public => Some(VisibilityTier::Publica),
+        AnnotationFamily::Internal => Some(VisibilityTier::Interna),
+        AnnotationFamily::Private => Some(VisibilityTier::Privata),
         _ => None,
     }
 }
@@ -78,11 +79,11 @@ fn visibility_tier(annotation: &Annotation, interner: &Interner) -> Option<Visib
 }
 
 /// Keep diagnostic arguments canonical rather than dependent on the reader locale.
-fn tier_spelling(tier: VisibilityTier) -> &'static str {
+fn tier_spelling(tier: VisibilityTier) -> String {
     match tier {
-        VisibilityTier::Publica => "@ publica",
-        VisibilityTier::Interna => "@ interna",
-        VisibilityTier::Privata => "@ privata",
+        VisibilityTier::Publica => AnnotationFamily::Public.at_label(),
+        VisibilityTier::Interna => AnnotationFamily::Internal.at_label(),
+        VisibilityTier::Privata => AnnotationFamily::Private.at_label(),
     }
 }
 
@@ -136,9 +137,15 @@ fn push_protecta_diagnostics(
             errors.push(
                 SemanticError::structured(SemanticErrorKind::AnnotationInvalid, annotation.span)
                     .with_arg("issue", "protecta_reserved")
-                    .with_arg("annotation", "@ protecta")
-                    .with_arg("publica", "@ publica")
-                    .with_arg("privata", "@ privata"),
+                    .with_arg("annotation", AnnotationFamily::Protected.at_label())
+                    .with_arg(
+                        AnnotationFamily::Public.canonical_name(),
+                        AnnotationFamily::Public.at_label(),
+                    )
+                    .with_arg(
+                        AnnotationFamily::Private.canonical_name(),
+                        AnnotationFamily::Private.at_label(),
+                    ),
             );
         }
     }
@@ -254,9 +261,9 @@ pub fn hir_member_visibility(
 
 /// Canonical annotation spelling of a member visibility, for diagnostic arguments.
 ///
-/// Returns a static string including `@ `; this does not render a localized message.
+/// Returns a canonical label including `@ `; this does not render a localized message.
 #[must_use]
-pub fn member_visibility_spelling(visibility: MemberVisibility) -> &'static str {
+pub fn member_visibility_spelling(visibility: MemberVisibility) -> String {
     match visibility {
         MemberVisibility::Publica => tier_spelling(VisibilityTier::Publica),
         MemberVisibility::Interna => tier_spelling(VisibilityTier::Interna),

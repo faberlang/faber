@@ -18,9 +18,10 @@ use std::collections::HashSet;
 use crate::{Primitive, Resolver, SymbolKind, Type, TypeId, TypeTable};
 use radix_hir::{DefId, HirField, HirId, HirItem, HirItemKind, HirStruct};
 use radix_lexer::{Interner, Span, Symbol};
+use radix_types::BuiltinTypeHead;
 
 // Canonical names stored in semantic metadata, independent of reader aliases.
-const FORMA_NAME: &str = "forma";
+const FORMA_NAME: &str = BuiltinTypeHead::Template.canonical_name();
 const TEMPLATE_FIELD: &str = "template";
 const PARAMS_FIELD: &str = "params";
 

@@ -2547,7 +2547,8 @@ impl Parser {
             &annotation.kind,
             AnnotationKind::Statement(statement)
                 if statement.args.is_empty()
-                    && self.interner.resolve(statement.name.name) == "commune"
+                    && AnnotationFamily::from_symbol(statement.name.name, &self.interner)
+                        == Some(AnnotationFamily::Shared)
         )
     }
 
@@ -3500,13 +3501,13 @@ impl Parser {
     fn bare_annotation_context(&self, kind: &AnnotationKind) -> String {
         let name = match kind {
             AnnotationKind::Statement(stmt) => self.interner.resolve(stmt.name.name),
-            AnnotationKind::Nucleum(_) => "nucleum",
-            AnnotationKind::Publica => "publica",
-            AnnotationKind::Protecta => "protecta",
-            AnnotationKind::Privata => "privata",
-            AnnotationKind::Interna => "interna",
-            AnnotationKind::Conversio => "conversio",
-            AnnotationKind::Ad(_) => "ad",
+            AnnotationKind::Nucleum(_) => AnnotationFamily::Kernel.canonical_name(),
+            AnnotationKind::Publica => AnnotationFamily::Public.canonical_name(),
+            AnnotationKind::Protecta => AnnotationFamily::Protected.canonical_name(),
+            AnnotationKind::Privata => AnnotationFamily::Private.canonical_name(),
+            AnnotationKind::Interna => AnnotationFamily::Internal.canonical_name(),
+            AnnotationKind::Conversio => AnnotationFamily::Conversion.canonical_name(),
+            AnnotationKind::Ad(_) => AnnotationFamily::Route.canonical_name(),
             _ => "annotation",
         };
         format!("@ {name}")
@@ -3671,10 +3672,13 @@ impl Parser {
             return self.parse_ad_annotation();
         }
 
-        if self.interner.resolve(name.name) == "commune" {
+        if AnnotationFamily::from_symbol(name.name, &self.interner)
+            == Some(AnnotationFamily::Shared)
+        {
             self.expect_annotation_end("unexpected token after @ commune")?;
             return Ok(AnnotationKind::Statement(AnnotationStmt {
                 name,
+                family: Some(AnnotationFamily::Shared),
                 args: Vec::new(),
             }));
         }
@@ -3719,7 +3723,12 @@ impl Parser {
             args.push(self.advance().clone());
         }
 
-        Ok(AnnotationKind::Statement(AnnotationStmt { name, args }))
+        let family = AnnotationFamily::from_symbol(name.name, &self.interner);
+        Ok(AnnotationKind::Statement(AnnotationStmt {
+            name,
+            family,
+            args,
+        }))
     }
 
     /// Parse the payload of `@ ad '<route>'` after the annotation name.
@@ -3757,19 +3766,21 @@ impl Parser {
     /// `annotatio.target` has a dedicated representation. Empty records are valid syntax here;
     /// separators and delimiters still use the common strict item-list rules.
     fn parse_braced_annotation(&mut self, name: Ident) -> Result<AnnotationKind, ParseError> {
-        let family = self.interner.resolve(name.name).to_owned();
+        let family = AnnotationFamily::from_symbol(name.name, &self.interner);
         self.expect_issue(&TokenKind::LBrace, "annotation_fields_start")?;
 
         let mut fields = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
             let field_start = self.current_span();
             let field_name = self.parse_annotation_field_name()?;
-            let field_name_str = self.interner.resolve(field_name.name).to_owned();
+            let field_key = AnnotationFieldKey::from_symbol(field_name.name, &self.interner);
             self.expect_issue(&TokenKind::Eq, "annotation_field_value_separator")?;
 
-            let value = if family == "annotatio" && field_name_str == "target" {
+            let value = if family == Some(AnnotationFamily::Annotation)
+                && field_key == Some(AnnotationFieldKey::Target)
+            {
                 self.parse_annotatio_target_value()?
-            } else if Self::braced_annotation_field_uses_type(&family, &field_name_str) {
+            } else if Self::braced_annotation_field_uses_type(family, field_key) {
                 AnnotationFieldValue::Type(self.parse_type()?)
             } else {
                 AnnotationFieldValue::Expr(Box::new(self.parse_expression()?))
@@ -3778,6 +3789,7 @@ impl Parser {
             let span = field_start.merge(self.previous_span());
             fields.push(AnnotationField {
                 name: field_name,
+                key: field_key,
                 value,
                 span,
             });
@@ -3788,15 +3800,28 @@ impl Parser {
         }
 
         self.expect_issue(&TokenKind::RBrace, "annotation_fields_end")?;
-        Ok(AnnotationKind::Braced(BracedAnnotation { name, fields }))
+        Ok(AnnotationKind::Braced(BracedAnnotation {
+            name,
+            family,
+            fields,
+        }))
     }
 
     /// Whether a normalized family/key pair must enter the type grammar instead of expressions.
     /// This table is syntactic routing only, not a complete annotation schema or validity check.
-    fn braced_annotation_field_uses_type(family: &str, field_name: &str) -> bool {
+    fn braced_annotation_field_uses_type(
+        family: Option<AnnotationFamily>,
+        field_key: Option<AnnotationFieldKey>,
+    ) -> bool {
         matches!(
-            (family, field_name),
-            ("optio" | "operandus", "typus") | ("radix", "allowed")
+            (family, field_key),
+            (
+                Some(AnnotationFamily::Option | AnnotationFamily::Operand),
+                Some(AnnotationFieldKey::Type),
+            ) | (
+                Some(AnnotationFamily::Radix),
+                Some(AnnotationFieldKey::Allowed),
+            )
         )
     }
 
@@ -3811,7 +3836,7 @@ impl Parser {
             let span = self.peek().span;
             self.advance();
             let name = self.keyword_ident_id(radix_lexer::KeywordId::Functio, span);
-            return Ok(Self::named_type_annotation_value(name));
+            return Ok(self.named_type_annotation_value(name));
         }
         if matches!(
             self.peek().kind,
@@ -3826,19 +3851,23 @@ impl Parser {
             TokenKind::Ident(_) | TokenKind::Underscore(_)
         ) {
             let name = self.parse_ident()?;
-            return Ok(Self::named_type_annotation_value(name));
+            return Ok(self.named_type_annotation_value(name));
         }
         Err(self.invalid_annotation_error("annotatio_unknown_target"))
     }
 
     /// Wrap a bare annotation value as a nonnullable named type with no mode or arguments.
     /// The original name span is also the entire type span; no type resolution is implied.
-    fn named_type_annotation_value(name: Ident) -> AnnotationFieldValue {
+    fn named_type_annotation_value(&self, name: Ident) -> AnnotationFieldValue {
         let span = name.span;
+        let builtin_head =
+            radix_types::BuiltinTypeHead::from_canonical_name(self.interner.resolve(name.name))
+                .map(radix_types::BuiltinTypeHead::to_syntax);
         AnnotationFieldValue::Type(TypeExpr {
             nullable: false,
             mode: None,
             kind: TypeExprKind::Named(name, Vec::new()),
+            builtin_head,
             span,
             form: TypeFormLevel::LONG,
             iuncta_label: None,
@@ -3891,7 +3920,7 @@ impl Parser {
             } else {
                 return Err(self
                     .invalid_annotation_error("invalid_modifier")
-                    .with_arg("annotation", "optio"));
+                    .with_arg("annotation", AnnotationFamily::Option.canonical_name()));
             }
         }
 
@@ -4344,11 +4373,11 @@ impl Parser {
     fn is_annotation_bivalens_type(&self, ty: &TypeExpr) -> bool {
         matches!(
             &ty.kind,
-            TypeExprKind::Named(name, params)
+            TypeExprKind::Named(_, params)
                 if params.is_empty()
                     && !ty.nullable
                     && ty.mode.is_none()
-                    && self.interner.resolve(name.name) == "bivalens"
+                    && ty.builtin_head == Some(SyntaxBuiltinTypeHead::Boolean)
         )
     }
 
@@ -4772,9 +4801,9 @@ impl Parser {
     /// Canonical sort key carried in wrong-class diagnostics, independent of reader locale.
     fn generic_default_sort(kind: GenericParamKind) -> &'static str {
         match kind {
-            GenericParamKind::Typus => "typus",
-            GenericParamKind::Magnitudo => "magnitudo",
-            GenericParamKind::Via => "via",
+            GenericParamKind::Typus => radix_lexer::KeywordId::Typus.canonical_key(),
+            GenericParamKind::Magnitudo => radix_lexer::KeywordId::Magnitudo.canonical_key(),
+            GenericParamKind::Via => radix_lexer::KeywordId::Via.canonical_key(),
         }
     }
 
@@ -4850,7 +4879,12 @@ impl Parser {
         let spelling = self.interner.resolve(symbol);
         self.reader_type_latin_keys
             .get(spelling)
-            .is_some_and(|key| key == "fractus")
+            .is_some_and(|key| {
+                radix_types::BuiltinTypeHead::from_canonical_name(key)
+                    == Some(radix_types::BuiltinTypeHead::Primitive(
+                        radix_types::Primitive::Fractus,
+                    ))
+            })
             .then_some(NumericParamKind::Float)
     }
 

@@ -7,6 +7,7 @@
 use crate::{CollectionKind, Primitive, Resolver, SemanticError, SemanticErrorKind, SymbolKind};
 use radix_lexer::Interner;
 use radix_syntax::{FiguraExpr, GenericArgExpr, TypeExpr, TypeExprKind};
+use radix_types::{BuiltinTypeHead, TensorFamilyKind};
 
 use super::named_types::resolve_static_size_for_type;
 use super::{
@@ -66,10 +67,12 @@ pub(super) fn resolve_type_expr(
         // Until integer lowering exists, parse the width but reject the type.
         TypeExprKind::ParamInt { signed, width } => {
             resolve_figura_expr(resolver, interner, width, errors);
-            errors.push(unknown_type_name_error(
-                if *signed { "signatus" } else { "insignatus" },
-                ty.span,
-            ));
+            let head = if *signed {
+                BuiltinTypeHead::Signed
+            } else {
+                BuiltinTypeHead::Unsigned
+            };
+            errors.push(unknown_type_name_error(head.canonical_name(), ty.span));
         }
         TypeExprKind::ParamFloat { sign, exp, mant } => {
             if let Some(sign) = sign {
@@ -84,7 +87,14 @@ pub(super) fn resolve_type_expr(
             resolve_type_expr(resolver, interner, alternate, errors);
         }
         TypeExprKind::Named(name, params) => {
-            resolve_named_type_expr(resolver, interner, name, params, errors);
+            resolve_named_type_expr(
+                resolver,
+                interner,
+                name,
+                ty.builtin_head.map(BuiltinTypeHead::from_syntax),
+                params,
+                errors,
+            );
         }
         TypeExprKind::Qualified(path, params) => {
             resolve_qualified_type_path(resolver, interner, path, errors);
@@ -144,49 +154,59 @@ fn resolve_named_type_expr(
     resolver: &mut Resolver,
     interner: &Interner,
     name: &radix_syntax::Ident,
+    builtin_head: Option<BuiltinTypeHead>,
     params: &[GenericArgExpr],
     errors: &mut Vec<SemanticError>,
 ) {
-    resolve_type_ident(resolver, interner, name, errors);
-    let name_str = interner.resolve(name.name);
-    if let Some(prim) = Primitive::from_name(name_str)
-        && resolve_primitive_type_params(resolver, interner, prim, name, params, errors)
-    {
-        return;
-    }
-    if name_str == "verba" || name_str == "paginae" {
-        resolve_words_or_pages_type_params(resolver, interner, name, params, errors);
-        return;
-    }
-    if name_str == "complexus" {
-        resolve_generic_args(resolver, interner, params, errors);
-        return;
-    }
-    if name_str == "intervallum" {
-        // The first argument is the bound type; the optional second is
-        // the compile-time step, which the type-lowering sites validate
-        // by shape. A bare name there is not an unknown type — it is
-        // `intervallum_step_must_be_constant`.
-        if let Some(bound) = params.first() {
-            resolve_generic_arg(resolver, interner, bound, errors);
+    let builtin_head = if resolver.has_user_type_binding(name.name) {
+        None
+    } else {
+        builtin_head
+    };
+    resolve_type_ident_with_head(resolver, interner, name, builtin_head, errors);
+    match builtin_head {
+        Some(BuiltinTypeHead::Primitive(prim))
+            if resolve_primitive_type_params(resolver, interner, prim, name, params, errors) =>
+        {
+            return;
         }
-        return;
-    }
-    if let Some(collection) = CollectionKind::from_name(name_str) {
-        resolve_collection_type_params(resolver, interner, collection, params, errors);
-        return;
-    }
-    // Tensor-family heads report incomplete/shape errors after their
-    // arguments resolve, so unknown element types are reported too.
-    if let Some((incomplete, missing_shape)) = tensor_family_head_issues(name_str) {
-        resolve_generic_args(resolver, interner, params, errors);
-        let issue = if params.is_empty() {
-            incomplete
-        } else {
-            missing_shape
-        };
-        errors.push(type_mismatch_error(issue, name.span));
-        return;
+        Some(BuiltinTypeHead::Words | BuiltinTypeHead::Pages) => {
+            resolve_words_or_pages_type_params(resolver, interner, name, params, errors);
+            return;
+        }
+        Some(BuiltinTypeHead::Complex) => {
+            resolve_generic_args(resolver, interner, params, errors);
+            return;
+        }
+        Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Intervallum)) => {
+            // The first argument is the bound type; the optional second is
+            // the compile-time step, which the type-lowering sites validate
+            // by shape. A bare name there is not an unknown type — it is
+            // `intervallum_step_must_be_constant`.
+            if let Some(bound) = params.first() {
+                resolve_generic_arg(resolver, interner, bound, errors);
+            }
+            return;
+        }
+        Some(BuiltinTypeHead::Collection(collection)) => {
+            resolve_collection_type_params(resolver, interner, collection, params, errors);
+            return;
+        }
+        // Tensor-family heads report incomplete/shape errors after their
+        // arguments resolve, so unknown element types are reported too.
+        Some(BuiltinTypeHead::TensorFamily(family)) => {
+            if let Some((incomplete, missing_shape)) = tensor_family_head_issues(family) {
+                resolve_generic_args(resolver, interner, params, errors);
+                let issue = if params.is_empty() {
+                    incomplete
+                } else {
+                    missing_shape
+                };
+                errors.push(type_mismatch_error(issue, name.span));
+                return;
+            }
+        }
+        _ => {}
     }
     resolve_generic_args(resolver, interner, params, errors);
 }
@@ -315,15 +335,15 @@ fn resolve_collection_type_params(
     }
 }
 
-/// Map a bare tensor-family head name to its `(incomplete, missing_shape)` issue pair.
-fn tensor_family_head_issues(name_str: &str) -> Option<(&'static str, &'static str)> {
-    match name_str {
-        "tensor" => Some((ISSUE_TENSOR_INCOMPLETE, ISSUE_TENSOR_MISSING_FIGURA)),
-        "sparsa" => Some((ISSUE_SPARSA_INCOMPLETE, ISSUE_SPARSA_MISSING_FIGURA)),
-        "atomic" => Some((ISSUE_ATOMIC_INCOMPLETE, ISSUE_ATOMIC_ARITY)),
-        "vector" => Some((ISSUE_VECTOR_INCOMPLETE, ISSUE_VECTOR_MISSING_WIDTH)),
-        "matrix" => Some((ISSUE_MATRIX_INCOMPLETE, ISSUE_MATRIX_MISSING_FIGURA)),
-        _ => None,
+/// Map a bare tensor-family head to its `(incomplete, missing_shape)` issue pair.
+fn tensor_family_head_issues(family: TensorFamilyKind) -> Option<(&'static str, &'static str)> {
+    match family {
+        TensorFamilyKind::Tensor => Some((ISSUE_TENSOR_INCOMPLETE, ISSUE_TENSOR_MISSING_FIGURA)),
+        TensorFamilyKind::Sparsa => Some((ISSUE_SPARSA_INCOMPLETE, ISSUE_SPARSA_MISSING_FIGURA)),
+        TensorFamilyKind::Atomic => Some((ISSUE_ATOMIC_INCOMPLETE, ISSUE_ATOMIC_ARITY)),
+        TensorFamilyKind::Vector => Some((ISSUE_VECTOR_INCOMPLETE, ISSUE_VECTOR_MISSING_WIDTH)),
+        TensorFamilyKind::Matrix => Some((ISSUE_MATRIX_INCOMPLETE, ISSUE_MATRIX_MISSING_FIGURA)),
+        TensorFamilyKind::Intervallum => None,
     }
 }
 
@@ -735,11 +755,15 @@ pub(super) fn resolve_conversion_target_type(
     ty: &TypeExpr,
     errors: &mut Vec<SemanticError>,
 ) {
+    let builtin_head = match &ty.kind {
+        TypeExprKind::Named(name, _) if resolver.has_user_type_binding(name.name) => None,
+        _ => ty.builtin_head.map(BuiltinTypeHead::from_syntax),
+    };
     match &ty.kind {
         TypeExprKind::Named(name, params)
-            if let Some(prim) = Primitive::from_name(interner.resolve(name.name)) =>
+            if let Some(BuiltinTypeHead::Primitive(prim)) = builtin_head =>
         {
-            resolve_type_ident(resolver, interner, name, errors);
+            resolve_type_ident_with_head(resolver, interner, name, builtin_head, errors);
             // Keep the ordinary walk for numeric heads; their arguments must
             // not bypass declaration-type checks. Other parameterized primitive
             // heads stop at this boundary, leaving their arguments to lowering.
@@ -764,9 +788,24 @@ pub(super) fn resolve_type_ident(
     ident: &radix_syntax::Ident,
     errors: &mut Vec<SemanticError>,
 ) {
-    let name = interner.resolve(ident.name);
+    let builtin_head = BuiltinTypeHead::from_canonical_name(interner.resolve(ident.name));
+    resolve_type_ident_with_head(resolver, interner, ident, builtin_head, errors);
+}
 
-    if is_builtin_type(name) {
+/// Resolve a nominal type head using the parser-classified built-in head when available.
+fn resolve_type_ident_with_head(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    ident: &radix_syntax::Ident,
+    builtin_head: Option<BuiltinTypeHead>,
+    errors: &mut Vec<SemanticError>,
+) {
+    if builtin_head.is_some_and(BuiltinTypeHead::is_resolvable_builtin_head) {
+        return;
+    }
+
+    let name = interner.resolve(ident.name);
+    if is_builtin_sugar_type(name) {
         return;
     }
 
@@ -883,60 +922,22 @@ fn resolve_qualified_type_path(
     ));
 }
 
+/// Recognize numeric/storage width sugar heads that need no collected lexical declaration.
+fn is_builtin_sugar_type(name: &str) -> bool {
+    crate::numeric_width::is_numeric_width_type_sugar(name)
+        || crate::numeric_width::complex_sugar_width_marker(name).is_some()
+        || crate::numeric_width::parse_words_sugar_count(name).is_some()
+        || crate::numeric_width::parse_pages_sugar_count(name).is_some()
+        || crate::numeric_width::parse_out_of_range_int_width(name).is_some()
+}
+
 /// Recognize compiler-owned type heads that need no collected lexical declaration.
 ///
 /// This is a name-availability allowlist, not proof that a bare head is complete or
 /// that an applied form is legal. Width sugar delegates to the shared numeric
 /// catalog; application validation still belongs to the type-lowering helpers.
 pub(super) fn is_builtin_type(name: &str) -> bool {
-    matches!(
-        name,
-        "ascii"
-            | "erratum"
-            | "trapped"
-            | "forma"
-            | "scrinium"
-            | "status"
-            | "sermo"
-            | "textus"
-            | "numerus"
-            | "modulus"
-            | "saturatus"
-            | "exactus"
-            | "fractus"
-            | "bivalens"
-            | "nihil"
-            | "vacuum"
-            | "numquam"
-            | "ignotum"
-            | "littera"
-            | "regex"
-            | "objectum"
-            | "quidlibet"
-            | "lista"
-            | "tabula"
-            | "tabulae"
-            | "copia"
-            | "promissum"
-            | "cursor"
-            | "queue"
-            | "stack"
-            | "tensor"
-            | "matrix"
-            | "intervallum"
-            | "iuncta"
-            | "ratio"
-            | "sparsa"
-            | "series"
-            | "json"
-            | "valor"
-            | "instans"
-            | "verba"
-            | "paginae"
-            | "complexus"
-    ) || crate::numeric_width::is_numeric_width_type_sugar(name)
-        || crate::numeric_width::complex_sugar_width_marker(name).is_some()
-        || crate::numeric_width::parse_words_sugar_count(name).is_some()
-        || crate::numeric_width::parse_pages_sugar_count(name).is_some()
-        || crate::numeric_width::parse_out_of_range_int_width(name).is_some()
+    BuiltinTypeHead::from_canonical_name(name)
+        .is_some_and(BuiltinTypeHead::is_resolvable_builtin_head)
+        || is_builtin_sugar_type(name)
 }
