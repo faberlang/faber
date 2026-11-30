@@ -1168,18 +1168,35 @@ fn bounded_value_reference_exemplars_have_expected_semantics() {
             .split("\n+++ ")
             .next()
             .expect("source");
-        let result = if latin {
-            crate::test_support::analyze_source_la(source)
-        } else {
-            analyze(source)
-        };
-        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
-        match expected {
-            None => assert!(errors.is_empty(), "{errors:?}"),
-            Some(expected) => {
-                assert_eq!(errors.len(), 1, "{errors:?}");
-                assert_eq!(issue(errors[0]), Some(expected));
-                assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+        for borrow_analysis in [false, true] {
+            let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+            config.borrow_analysis = borrow_analysis;
+            let result = if latin {
+                crate::test_support::analyze_source_with_config_la(source, config)
+            } else {
+                config.locale_pack = Some(
+                    crate::locale::LocalePack::from_toml_path(
+                        crate::locale::workspace_locale_pack_path("en"),
+                    )
+                    .expect("load English locale pack"),
+                );
+                analyze_source_with_config(source, config)
+            };
+            let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+            match expected {
+                None => assert!(
+                    errors.is_empty(),
+                    "borrow_analysis={borrow_analysis}: {errors:?}"
+                ),
+                Some(expected) => {
+                    assert_eq!(
+                        errors.len(),
+                        1,
+                        "borrow_analysis={borrow_analysis}: {errors:?}"
+                    );
+                    assert_eq!(issue(errors[0]), Some(expected));
+                    assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+                }
             }
         }
     }
