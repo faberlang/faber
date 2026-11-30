@@ -606,26 +606,7 @@ impl FunctionBuilder<'_> {
         callee: Option<DefId>,
         span: Span,
     ) -> Option<&radix_types::ResolvedGenericCall> {
-        let matching_callee =
-            |row: &radix_types::ResolvedGenericCall| callee.is_none() || row.callee == callee || row.callee.is_none();
-        let mut fallback = None;
-        for row in self.types.resolved_generic_calls.iter().rev() {
-            if !matching_callee(row) {
-                continue;
-            }
-            if row.call_span == span {
-                return Some(row);
-            }
-            // The checker records the callee path's span, not the whole call expression. A row
-            // whose start is the call's start and whose end lies inside it belongs to this call.
-            if row.call_span.start == span.start && row.call_span.end <= span.end {
-                return Some(row);
-            }
-            if span.start <= row.call_span.start && row.call_span.end <= span.end {
-                fallback = Some(row);
-            }
-        }
-        fallback
+        radix_types::find_resolved_generic_call(&self.types.resolved_generic_calls, callee, span)
     }
 
     /// Join a deferred recovery tail to its conversion; eager or absent recoveries require no

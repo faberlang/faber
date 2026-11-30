@@ -150,10 +150,10 @@ pub use types::{
     PolicyDomain, Primitive, PrimitiveTypeSpec, ResolvedGenericBinding, ResolvedGenericCall,
     SemanticGenericParamDefault, SemanticMutability, SemanticParamMode, TensorFamilyKind,
     TensorFamilyTypeSpec, Type, TypeId, TypeParamConstraint, TypeTable, TypeTableSnapshot,
-    collection_type_specs, is_atomic_element_type, is_intervallum_bound_type,
-    lookup_collection_type_spec, lookup_primitive_type_spec, lookup_tensor_family_type_spec,
-    primitive_type_specs, ranged_float_display, ranged_float_range_display,
-    tensor_family_type_specs, validate_complex_component,
+    collection_type_specs, find_resolved_generic_call, is_atomic_element_type,
+    is_intervallum_bound_type, lookup_collection_type_spec, lookup_primitive_type_spec,
+    lookup_tensor_family_type_spec, primitive_type_specs, ranged_float_display,
+    ranged_float_range_display, tensor_family_type_specs, validate_complex_component,
 };
 
 #[cfg(test)]
@@ -182,3 +182,7 @@ mod record_projection_tests;
 
 #[cfg(test)]
 mod shaped_compare_test;
+
+#[cfg(test)]
+#[path = "resolved_generic_call_test.rs"]
+mod resolved_generic_call_test;

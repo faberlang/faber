@@ -4290,6 +4290,32 @@ pub struct ResolvedGenericCall {
     pub bindings: Vec<ResolvedGenericBinding>,
 }
 
+/// Find the generic binding row associated with a call span and optional callee.
+///
+/// Rows are searched newest first. A row beginning at the call start wins over
+/// nested rows; otherwise the earliest recorded contained row is the fallback.
+pub fn find_resolved_generic_call(
+    rows: &[ResolvedGenericCall],
+    callee: Option<DefId>,
+    span: radix_lexer::Span,
+) -> Option<&ResolvedGenericCall> {
+    let mut fallback = None;
+    for row in rows.iter().rev() {
+        if callee.is_some() && row.callee.is_some() && row.callee != callee {
+            continue;
+        }
+        if row.call_span == span
+            || (row.call_span.start == span.start && row.call_span.end <= span.end)
+        {
+            return Some(row);
+        }
+        if span.start <= row.call_span.start && row.call_span.end <= span.end {
+            fallback = Some(row);
+        }
+    }
+    fallback
+}
+
 /// Type and passing policy for one function parameter.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ParamType {
