@@ -233,6 +233,7 @@ impl Lowerer<'_> {
             TypeExprKind::Vector(elem, figura) => self.lower_vector_type(elem, figura),
             TypeExprKind::Matrix(elem, figura) => self.lower_matrix_type(elem, figura),
             TypeExprKind::Sparsa(elem, figura) => self.lower_sparsa_type(elem, figura),
+            TypeExprKind::ParamInt { .. } => self.types.intern(Type::Error),
             TypeExprKind::ParamFloat { sign, exp, mant } => {
                 self.lower_param_float_type(sign.as_deref(), exp, mant)
             }
@@ -1557,7 +1558,9 @@ impl Lowerer<'_> {
             // Other rows have no direct constructor in this locale dispatcher and continue
             // through canonical-name lookup. In particular, bare series keeps its dynamic
             // row-map special case and frame names use registered builtin definitions.
-            crate::locale::TypeBindingKind::TensorFamily(_)
+            crate::locale::TypeBindingKind::ParamSigned
+            | crate::locale::TypeBindingKind::ParamUnsigned
+            | crate::locale::TypeBindingKind::TensorFamily(_)
             | crate::locale::TypeBindingKind::Relational(_)
             | crate::locale::TypeBindingKind::Erratum
             | crate::locale::TypeBindingKind::Trapped

@@ -1416,6 +1416,11 @@ remain unknown type names. `inf` takes no prefix: `linf`, `tinf`, `sinf`, `vinf`
 `minf` are not sugar and stay ordinary identifiers (`sinf` and `linf` are
 common names, and a tensor, sparsa, vector or matrix element may not be `inf`).
 
+Parameterized integers are written `signatus[W]` / `insignatus[W]` (en
+`signed[W]` / `unsigned[W]`). Their static size width is in `2..=64` for
+signed and `1..=64` for unsigned. Width checking and integer lowering are not
+yet implemented; these forms currently parse but are rejected semantically.
+
 `modulus<W>`, `saturatus<W>` and `exactus<W>` have no sugar; write
 `modulus<u32>` / `saturatus<i16>` / `exactus<u8>` in full (the bare marker `u8`
 already is the trapping `u8`).

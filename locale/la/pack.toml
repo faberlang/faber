@@ -212,6 +212,8 @@ full = "full"
 causal = "causal"
 
 [types]
+signatus = "signatus"
+insignatus = "insignatus"
 # Built-in fault unions resolve through the implicit prelude; the family
 # names use their canonical source spelling on the Latin surface.
 ConversioFault = "ConversioFault"
@@ -1362,6 +1364,10 @@ help = "remove the extra `∪` or write the member"
 [diagnostics.PARSE040.issues.param_float_arity]
 message = "{fractus} parametricus 2 aut 3 parametros intra uncos requirit (`[E, M]` aut `[S, E, M]`), {count} accepti"
 help = "scribe `{fractus}[E, M]` pro forma signata (e.g. `{fractus}[4, 3]`) aut `{fractus}[S, E, M]` cum `S` in `0..=1` (e.g. `{fractus}[0, 8, 0]`)"
+
+[diagnostics.PARSE040.issues.param_int_arity]
+message = "{signatus} parametricus unam latitudinem intra uncos requirit, {count} acceptae"
+help = "scribe `{signatus}[W]` cum una latitudine"
 
 [diagnostics.PARSE041]
 message = "invalid type annotation"

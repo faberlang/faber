@@ -489,6 +489,7 @@ fn lower_type_expr_with_context(
         TypeExprKind::Sparsa(elem, figura) => {
             lower_sparsa_type_expr(elem, figura, resolver, interner, types)?
         }
+        TypeExprKind::ParamInt { .. } => types.intern(Type::Error),
         TypeExprKind::ParamFloat { sign, exp, mant } => {
             lower_param_float_type_expr(sign.as_deref(), exp, mant, ty.span, resolver, types)?
         }

@@ -743,3 +743,20 @@ fn shaped_conversion_carrier_walks_operand_type_and_optional_recovery() {
     super::walk_shaped_conversio_expr(&mut probe, &conversion);
     assert_eq!((probe.expr_visits, probe.type_visits), (1, 1));
 }
+
+#[test]
+fn param_int_walker_visits_width_names_for_both_signednesses() {
+    for signed in [true, false] {
+        let mut ty = infer_type();
+        ty.kind = TypeExprKind::ParamInt {
+            signed,
+            width: Box::new(crate::FiguraExpr::Add(
+                Box::new(crate::FiguraExpr::Var(test_ident(42))),
+                1,
+            )),
+        };
+        let mut visitor = IdentLog::new();
+        walk_type_expr(&mut visitor, &ty);
+        assert_eq!(visitor.idents, [42]);
+    }
+}

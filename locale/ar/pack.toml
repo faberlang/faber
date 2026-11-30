@@ -205,6 +205,8 @@ scan_inclusive = "inclusive"
 scan_exclusive = "exclusive"
 
 [types]
+signatus = "بإشارة"
+insignatus = "بلا_إشارة"
 # Built-in fault unions resolve through the implicit prelude; the family
 # words use the shared source spelling in every reader pack.
 ConversioFault = "ConversioFault"
@@ -1023,6 +1025,10 @@ help = "اكتب عضو الاتحاد قبل الدمج بـ `∩`"
 [diagnostics.PARSE040.issues.unexpected_cup_after_union_hole]
 message = "لا يمكن أن يتبع `∪` فجوة `∪` في نوع"
 help = "أزل `∪` الزائد أو اكتب العضو"
+
+[diagnostics.PARSE040.issues.param_int_arity]
+message = "يتطلب {signatus} عرضاً واحداً بين قوسين، وُجد {count}"
+help = "اكتب `{signatus}[W]` بعرض واحد"
 
 [diagnostics.PARSE041]
 message = "تعليمة نوع غير صالحة"

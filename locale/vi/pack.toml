@@ -205,6 +205,8 @@ scan_inclusive = "inclusive"
 scan_exclusive = "exclusive"
 
 [types]
+signatus = "có_dấu"
+insignatus = "không_dấu"
 # Built-in fault unions resolve through the implicit prelude; the family
 # words use the shared source spelling in every reader pack.
 ConversioFault = "ConversioFault"
@@ -1059,6 +1061,10 @@ help = "viết thành viên hợp nhất trước khi kết hợp với `∩`"
 [diagnostics.PARSE040.issues.unexpected_cup_after_union_hole]
 message = "`∪` không thể theo sau một lỗ `∪` trong một kiểu"
 help = "xóa `∪` thừa hoặc viết thành viên"
+
+[diagnostics.PARSE040.issues.param_int_arity]
+message = "{signatus} cần một độ rộng trong ngoặc, nhận {count}"
+help = "viết `{signatus}[W]` với một độ rộng"
 
 [diagnostics.PARSE041]
 message = "chú thích kiểu không hợp lệ"

@@ -1424,7 +1424,9 @@ owned_type      := ('de' | 'varia' | 'own' | 'copy')? base_type
 # There is no grouping parenthesis in type position: `(` opens a function type
 # only, so `(A ∪ B)` is a parse error. A union member that needs its own access
 # marker is written on the member (`de A ∪ B`).
-base_type       := hole_type | function_type | param_float_type | width_type_sugar | ratio_type | failable_promissum_type | qualified_type type_arguments?
+base_type       := hole_type | function_type | param_int_type | param_float_type | width_type_sugar | ratio_type | failable_promissum_type | qualified_type type_arguments?
+# Parameterized signed and unsigned integers; width bounds are checked during lowering.
+param_int_type := ('signatus' | 'insignatus') '[' figura ']'
 # Parameterized binary float: `fractus[E, M]` (shorthand for `fractus[1, E, M]`) or
 # `fractus[S, E, M]` (en `float[E, M]` / `float[S, E, M]`). Bounds: `S ∈ {0, 1}`,
 # `E ∈ 1..=11` (`E ≥ 2` when `M ≥ 1`), `M ∈ 0..=52`, `S + E + M ≤ 64`. Canonical

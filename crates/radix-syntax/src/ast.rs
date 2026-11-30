@@ -3011,6 +3011,13 @@ pub enum TypeExprKind {
     /// Inline intersection: `T ∩ U`. Binds tighter than `∪`; nested
     /// intersection members are flattened at parse time like unions.
     Intersection(Vec<TypeExpr>),
+    /// Parameterized integer with a signedness and a written width.
+    ParamInt {
+        /// Whether the integer is signed.
+        signed: bool,
+        /// Written width expression.
+        width: Box<FiguraExpr>,
+    },
     /// Parameterized binary float: `float[E, M]` (`sign: None`) or `float[S, E, M]`.
     ParamFloat {
         /// Optional sign bit count (`0` or `1` or symbolic `size` extent); `None` means `1`.

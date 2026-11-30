@@ -88,3 +88,92 @@ fn type_issue_rows_are_complete_and_renderable_in_all_reference_packs() {
     assert_eq!(checked, 72);
     println!("type issue rows rendered: {checked} (9 issues x 8 packs)");
 }
+
+#[test]
+fn param_int_locale_surfaces_and_arity_diagnostics() {
+    for (locale, signed, unsigned) in [
+        ("en", "signed", "unsigned"),
+        ("la", "signatus", "insignatus"),
+        ("ar", "بإشارة", "بلا_إشارة"),
+        ("hi", "चिह्नित", "अचिह्नित"),
+        ("vi", "có_dấu", "không_dấu"),
+        ("th-TH", "มีเครื่องหมาย", "ไม่มีเครื่องหมาย"),
+        ("zh-Hans", "有符号", "无符号"),
+        ("zh-Hant", "有號", "無號"),
+    ] {
+        let pack = load_pack(locale);
+        for (head, expected_signed) in [(signed, true), (unsigned, false)] {
+            let source = format!("functio f({head}[8] value) {{}}");
+            // Latin function spelling is used only for Latin; use each pack's keyword.
+            let function = &pack.keywords["functio"].canonical;
+            let source = source.replacen("functio", function, 1);
+            let parsed = parse(lex_with_locale_pack(&source, &pack));
+            assert!(parsed.success(), "{locale}: {:?}", parsed.errors);
+            let radix_syntax::StmtKind::Func(f) =
+                &parsed.program.as_ref().expect("program").statements[0].kind
+            else {
+                panic!("function")
+            };
+            assert!(
+                matches!(&f.params[0].ty.kind, radix_syntax::TypeExprKind::ParamInt { signed, .. } if *signed == expected_signed),
+                "{locale}: {:?}",
+                f.params[0].ty.kind
+            );
+            let source = format!("{function} f({head}[1, 2] value) {{}}");
+            let parsed = parse(lex_with_locale_pack(&source, &pack));
+            let error = parsed
+                .errors
+                .iter()
+                .find(|e| {
+                    e.kind == ParseErrorKind::TypeInvalid
+                        && e.args
+                            .iter()
+                            .any(|a| a.name == "issue" && a.value == "param_int_arity")
+                })
+                .expect("arity error");
+            assert!(
+                error
+                    .args
+                    .iter()
+                    .any(|a| a.name == "count" && a.value == "2")
+            );
+            let diagnostic = Diagnostic::error("PARSE040")
+                .with_code("PARSE040")
+                .with_args(error.args.clone())
+                .with_span(error.span);
+            pack.render_diagnostic_text(&diagnostic)
+                .expect("render")
+                .expect("template");
+        }
+    }
+}
+
+#[test]
+fn param_int_fails_closed_in_analysis_until_lowering_exists() {
+    for source in [
+        "fn f(signed[8] x) {}",
+        "fn f(unsigned[8] x) {}",
+        "fn f(unsigned x) {}",
+        "main { let signed[8] x ← 1 }",
+        "type Alias = signed[8]",
+    ] {
+        let pack = load_pack("en");
+        let mut parsed = parse(lex_with_locale_pack(source, &pack));
+        assert!(parsed.success(), "parse: {:?}", parsed.errors);
+        let mut config = radix_semantic::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(pack);
+        let analyzed = radix_semantic::analyze(
+            parsed.program.as_ref().expect("program"),
+            &config,
+            &mut parsed.interner,
+        );
+        assert!(
+            analyzed.diagnostics.iter().any(|d| d.is_error()
+                && d.args
+                    .iter()
+                    .any(|a| a.name == "issue" && a.value == "unknown_type")),
+            "{source}: {:?}",
+            analyzed.diagnostics
+        );
+    }
+}

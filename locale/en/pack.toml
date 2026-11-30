@@ -224,6 +224,8 @@ full = "full"
 causal = "causal"
 
 [types]
+signatus = "signed"
+insignatus = "unsigned"
 # Built-in fault unions resolve through the implicit prelude; the la
 # registry names keep their spellings, two families re-spell for readers.
 ConversioFault = "ConversionFault"
@@ -1708,6 +1710,10 @@ help = "use bare `∪` by itself as a type hole, or write a member after a binar
 [diagnostics.PARSE040.issues.param_float_arity]
 message = "parameterized {fractus} expects 2 or 3 bracketed parameters (`[E, M]` or `[S, E, M]`), got {count}"
 help = "write `{fractus}[E, M]` for a signed format (e.g. `{fractus}[4, 3]`) or `{fractus}[S, E, M]` with sign bit count `0` or `1` (e.g. `{fractus}[0, 8, 0]`)"
+
+[diagnostics.PARSE040.issues.param_int_arity]
+message = "parameterized {signatus} expects one bracketed width, got {count}"
+help = "write `{signatus}[W]` with one width"
 
 [diagnostics.PARSE041]
 message = "invalid type annotation"

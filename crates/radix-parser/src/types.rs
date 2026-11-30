@@ -329,6 +329,11 @@ impl Parser {
             {
                 form = TypeFormLevel::SHORT;
                 self.parse_complex_width_sugar(&name, width)?
+            } else if path.len() == 1
+                && matches!(name_str.as_str(), "signatus" | "insignatus")
+                && self.check(&TokenKind::LBracket)
+            {
+                self.parse_param_int(name.span, name_str == "signatus")?
             } else if path.len() == 1 && name_str == "fractus" && self.check(&TokenKind::LBracket) {
                 self.parse_param_float(name.span)?
             } else if path.len() == 1
@@ -746,6 +751,28 @@ impl Parser {
             ret,
             err,
         })
+    }
+
+    /// Parse a single integer width; validation of its value belongs to lowering.
+    fn parse_param_int(
+        &mut self,
+        head_span: Span,
+        signed: bool,
+    ) -> Result<TypeExprKind, ParseError> {
+        let dims = self.parse_shape_dimensions()?;
+        let span = head_span.merge(self.previous_span());
+        let count = dims.len();
+        if count == 1
+            && let Some(width) = dims.into_iter().next()
+        {
+            return Ok(TypeExprKind::ParamInt {
+                signed,
+                width: Box::new(width),
+            });
+        }
+        Err(ParseError::structured(ParseErrorKind::TypeInvalid, span)
+            .with_arg("issue", "param_int_arity")
+            .with_arg("count", count.to_string()))
     }
 
     /// Parse a parameterized binary float suffix `[E, M]` or `[S, E, M]` after `float`/`fractus`.

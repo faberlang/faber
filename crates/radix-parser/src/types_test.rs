@@ -1663,3 +1663,109 @@ fn type_form_levels_stay_independent_under_nesting() {
     assert_eq!(child.form, TypeFormLevel::SHORT);
     assert_eq!(first_type_arg(&child).form, TypeFormLevel::SHORT);
 }
+
+struct ParamIntPack {
+    english: bool,
+}
+impl radix_lexer::KeywordPack for ParamIntPack {
+    fn pack_id(&self) -> &'static str {
+        if self.english { "en" } else { "la" }
+    }
+    fn keyword_token_kind(&self, _: &str) -> Option<radix_lexer::TokenKind> {
+        None
+    }
+    fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+        if self.english && text == "fn" {
+            Some("functio")
+        } else {
+            None
+        }
+    }
+    fn type_latin_key(&self, text: &str) -> Option<&str> {
+        match (self.english, text) {
+            (true, "signed") | (false, "signatus") => Some("signatus"),
+            (true, "unsigned") | (false, "insignatus") => Some("insignatus"),
+            _ => None,
+        }
+    }
+    fn type_surfaces(&self) -> Vec<(String, String)> {
+        [
+            ("signatus", if self.english { "signed" } else { "signatus" }),
+            (
+                "insignatus",
+                if self.english {
+                    "unsigned"
+                } else {
+                    "insignatus"
+                },
+            ),
+        ]
+        .into_iter()
+        .map(|(a, b)| (a.into(), b.into()))
+        .collect()
+    }
+    fn keyword_suggestion(&self, _: &str) -> Option<String> {
+        None
+    }
+}
+
+#[test]
+fn param_int_accepts_width_and_bare_heads() {
+    for (english, source) in [
+        (
+            false,
+            "functio f(signatus[8] a, insignatus[N] b, signatus c, insignatus d) {}",
+        ),
+        (
+            true,
+            "fn f(signed[8] a, unsigned[N] b, signed c, unsigned d) {} ",
+        ),
+    ] {
+        let result = crate::parse(radix_lexer::lex_with_locale_pack(
+            source,
+            &ParamIntPack { english },
+        ));
+        assert!(result.success(), "{:?}", result.errors);
+        let StmtKind::Func(f) = &result.program.as_ref().unwrap().statements[0].kind else {
+            panic!()
+        };
+        assert!(
+            matches!(&f.params[0].ty.kind, TypeExprKind::ParamInt { signed: true, width } if matches!(**width, FiguraExpr::Literal(8)))
+        );
+        assert!(
+            matches!(&f.params[1].ty.kind, TypeExprKind::ParamInt { signed: false, width } if matches!(**width, FiguraExpr::Var(_)))
+        );
+        for (param, expected) in f.params[2..].iter().zip(["signatus", "insignatus"]) {
+            assert!(
+                matches!(&param.ty.kind, TypeExprKind::Named(name, args) if result.interner.resolve(name.name) == expected && args.is_empty())
+            );
+        }
+    }
+}
+
+#[test]
+fn param_int_wrong_arity_has_issue_and_count() {
+    for (suffix, count) in [("[]", "0"), ("[1, 2]", "2"), ("[1, 2, 3, 4, 5]", "5")] {
+        for head in ["signatus", "insignatus"] {
+            let result = parse_program_la(&format!("functio f({head}{suffix} x) {{}}"));
+            let error = result
+                .errors
+                .iter()
+                .find(|e| {
+                    e.kind == ParseErrorKind::TypeInvalid
+                        && e.args
+                            .iter()
+                            .any(|a| a.name == "issue" && a.value == "param_int_arity")
+                })
+                .expect("arity diagnostic");
+            assert!(
+                error
+                    .args
+                    .iter()
+                    .any(|a| a.name == "count" && a.value == count),
+                "{:?}",
+                error.args
+            );
+        }
+    }
+}

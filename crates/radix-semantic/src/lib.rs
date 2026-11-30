@@ -1517,12 +1517,15 @@ fn register_locale_pack_type_spellings(
             }
             continue;
         }
+        // Integer syntax identities do not register bare types until lowering exists.
         // Frame and edge-policy names resolve in type position through the
         // parser/lowerer. They stay ordinary value identifiers: a user
         // `fn send` or `fn wrap` must not collide with a type alias.
         if matches!(
             binding.kind,
-            TypeBindingKind::Frame(_)
+            TypeBindingKind::ParamSigned
+                | TypeBindingKind::ParamUnsigned
+                | TypeBindingKind::Frame(_)
                 | TypeBindingKind::TensorEdgePolicy(_)
                 | TypeBindingKind::Erratum
                 | TypeBindingKind::Trapped
@@ -1543,7 +1546,9 @@ fn register_locale_pack_type_spellings(
                 // name-only aliases and let dedicated type syntax supply their
                 // arguments. Special frame/error/edge-policy rows were skipped
                 // above and do not reach this match.
-                TypeBindingKind::Collection(_)
+                TypeBindingKind::ParamSigned
+                | TypeBindingKind::ParamUnsigned
+                | TypeBindingKind::Collection(_)
                 | TypeBindingKind::TensorFamily(_)
                 | TypeBindingKind::ModularWord
                 | TypeBindingKind::SaturatingWord

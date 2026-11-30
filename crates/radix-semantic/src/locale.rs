@@ -1106,6 +1106,8 @@ fn latin_type_surface(kind: TypeBindingKind) -> &'static str {
             .iter()
             .find(|spec| spec.canonical && spec.kind == family)
             .map_or("ignotum", |spec| spec.text),
+        TypeBindingKind::ParamSigned => "signatus",
+        TypeBindingKind::ParamUnsigned => "insignatus",
         TypeBindingKind::ModularWord => "modulus",
         TypeBindingKind::SaturatingWord => "saturatus",
         TypeBindingKind::TrappingWord => "exactus",
@@ -1319,6 +1321,10 @@ pub enum TypeBindingKind {
     Collection(CollectionKind),
     /// Tensor/container family from the tensor type registry.
     TensorFamily(TensorFamilyKind),
+    /// Signed integer syntax identity.
+    ParamSigned,
+    /// Unsigned integer syntax identity.
+    ParamUnsigned,
     /// Wrapping integer family `modulus<W>`; the width argument is supplied elsewhere.
     ModularWord,
     /// Clamping integer family `saturatus<W>` (English `saturating<W>`).
@@ -1916,6 +1922,8 @@ fn insert_latin_extra_types(types: &mut BTreeMap<String, TypeBinding>) {
             "census",
             TypeBindingKind::Relational(RelationalTypeKind::Census),
         ),
+        ("signatus", TypeBindingKind::ParamSigned),
+        ("insignatus", TypeBindingKind::ParamUnsigned),
         ("ratio", TypeBindingKind::Ratio),
         ("verba", TypeBindingKind::Words),
         ("paginae", TypeBindingKind::Pages),
@@ -3457,6 +3465,8 @@ fn type_binding_kind_for_key(key: &str) -> Option<TypeBindingKind> {
     // These compiler-owned families have no primitive/collection registry
     // row, but still need stable keys for pack loading and validation.
     match key {
+        "signatus" => return Some(TypeBindingKind::ParamSigned),
+        "insignatus" => return Some(TypeBindingKind::ParamUnsigned),
         "filtrum" => return Some(TypeBindingKind::Relational(RelationalTypeKind::Filtrum)),
         "series" => return Some(TypeBindingKind::Relational(RelationalTypeKind::Series)),
         "census" => return Some(TypeBindingKind::Relational(RelationalTypeKind::Census)),

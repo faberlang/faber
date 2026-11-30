@@ -205,6 +205,8 @@ scan_inclusive = "inclusive"
 scan_exclusive = "exclusive"
 
 [types]
+signatus = "有符号"
+insignatus = "无符号"
 # Built-in fault unions resolve through the implicit prelude; the family
 # words use the shared source spelling in every reader pack.
 ConversioFault = "ConversioFault"
@@ -1067,6 +1069,10 @@ help = "先写出联合成员，再与 `∩` 结合"
 [diagnostics.PARSE040.issues.unexpected_cup_after_union_hole]
 message = "在类型中 `∪` 不能跟在 `∪` 空洞之后"
 help = "删除多余的 `∪` 或写出成员"
+
+[diagnostics.PARSE040.issues.param_int_arity]
+message = "{signatus} 需要一个方括号内的宽度，得到 {count} 个"
+help = "使用一个宽度写作 `{signatus}[W]`"
 
 [diagnostics.PARSE041]
 message = "无效类型标注"

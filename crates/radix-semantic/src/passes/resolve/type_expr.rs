@@ -63,6 +63,14 @@ pub(super) fn resolve_type_expr(
             resolve_type_expr(resolver, interner, elem, errors);
             resolve_figura_expr(resolver, interner, figura, errors);
         }
+        // Until integer lowering exists, parse the width but reject the type.
+        TypeExprKind::ParamInt { signed, width } => {
+            resolve_figura_expr(resolver, interner, width, errors);
+            errors.push(unknown_type_name_error(
+                if *signed { "signatus" } else { "insignatus" },
+                ty.span,
+            ));
+        }
         TypeExprKind::ParamFloat { sign, exp, mant } => {
             if let Some(sign) = sign {
                 resolve_figura_expr(resolver, interner, sign, errors);

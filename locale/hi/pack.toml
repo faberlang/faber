@@ -205,6 +205,8 @@ scan_inclusive = "inclusive"
 scan_exclusive = "exclusive"
 
 [types]
+signatus = "चिह्नित"
+insignatus = "अचिह्नित"
 # Built-in fault unions resolve through the implicit prelude; the family
 # words use the shared source spelling in every reader pack.
 ConversioFault = "ConversioFault"
@@ -1023,6 +1025,10 @@ help = "`∩` से संयोजन से पहले संघ सदस�
 [diagnostics.PARSE040.issues.unexpected_cup_after_union_hole]
 message = "किसी प्रकार में `∪` किसी `∪` छिद्र के बाद नहीं आ सकता"
 help = "अतिरिक्त `∪` हटाएँ या सदस्य लिखें"
+
+[diagnostics.PARSE040.issues.param_int_arity]
+message = "{signatus} के लिए कोष्ठकों में एक चौड़ाई चाहिए, मिले {count}"
+help = "एक चौड़ाई के साथ `{signatus}[W]` लिखें"
 
 [diagnostics.PARSE041]
 message = "अमान्य प्रकार annotation"

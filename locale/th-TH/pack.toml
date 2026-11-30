@@ -205,6 +205,8 @@ scan_inclusive = "inclusive"
 scan_exclusive = "exclusive"
 
 [types]
+signatus = "มีเครื่องหมาย"
+insignatus = "ไม่มีเครื่องหมาย"
 # Built-in fault unions resolve through the implicit prelude; the family
 # words use the shared source spelling in every reader pack.
 ConversioFault = "ConversioFault"
@@ -1023,6 +1025,10 @@ help = "เขียนสมาชิกของ union ก่อนรวม�
 [diagnostics.PARSE040.issues.unexpected_cup_after_union_hole]
 message = "`∪` ไม่สามารถตามหลังช่อง `∪` ในประเภทได้"
 help = "ลบ `∪` ที่เกินออกหรือเขียนสมาชิก"
+
+[diagnostics.PARSE040.issues.param_int_arity]
+message = "{signatus} ต้องการความกว้างหนึ่งค่าในวงเล็บ พบ {count}"
+help = "เขียน `{signatus}[W]` โดยระบุความกว้างหนึ่งค่า"
 
 [diagnostics.PARSE041]
 message = "คำอธิบายชนิดไม่ถูกต้อง"
