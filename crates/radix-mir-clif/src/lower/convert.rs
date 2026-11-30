@@ -31,6 +31,7 @@
 use std::fmt::Write as _;
 
 use radix_mir::{MirPlace, MirTypeCheckOp};
+use radix_runtime_contract::trap::ConversionTrap;
 use radix_types::FloatPolicy;
 
 use super::{
@@ -4347,7 +4348,11 @@ impl FunctionLower<'_, '_> {
                 stored,
                 Some((
                     failed,
-                    Failure::conversion("OutOfRange", "textus", "numerus"),
+                    Failure::conversion(
+                        "OutOfRange",
+                        primitive_site_name(Primitive::Textus)?,
+                        primitive_site_name(Primitive::Numerus)?,
+                    ),
                 )),
             )
         })
@@ -4907,7 +4912,11 @@ impl FunctionLower<'_, '_> {
             converted,
             Some((
                 failed,
-                Failure::conversion("OutOfRange", "fractus", "numerus"),
+                Failure::conversion(
+                    "OutOfRange",
+                    primitive_site_name(Primitive::Fractus)?,
+                    primitive_site_name(Primitive::Numerus)?,
+                ),
             )),
         ))
     }
@@ -5053,12 +5062,8 @@ impl FunctionLower<'_, '_> {
                 Failure::Static(text) => self.text_literal(text.as_bytes())?,
                 Failure::Owned(text) => self.text_literal(text.as_bytes())?,
                 Failure::Fault { variant, from, to } => {
-                    let text = if variant == "OutOfRange" {
-                        trap_text::conversion_out_of_range(from, to)
-                    } else {
-                        trap_text::conversion_failed(from, to)
-                    };
-                    self.text_literal(text.as_bytes())?
+                    let trap = conversion_fault(variant, from, to)?;
+                    self.text_literal(trap.text().as_bytes())?
                 }
                 Failure::Message(text) => text,
                 Failure::Call(symbol) => self
@@ -5125,9 +5130,10 @@ impl FunctionLower<'_, '_> {
         let arena = self.abi.arena();
         match failure {
             Failure::Fault { variant, from, to } => {
+                let trap = conversion_fault(variant, from, to)?;
                 let from = self.text_literal(from.as_bytes())?;
                 let to = self.text_literal(to.as_bytes())?;
-                let flag = if variant == "OutOfRange" { 1 } else { 0 };
+                let flag = i64::from(matches!(trap, ConversionTrap::OutOfRange { .. }));
                 let flag = self.builder.ins().iconst(types::I8, flag);
                 let reference = self.runtime_ref(&abi::TRAP_CONVERSION_FAULT)?;
                 self.builder.ins().call(reference, &[arena, from, to, flag]);
@@ -5146,6 +5152,22 @@ impl FunctionLower<'_, '_> {
         self.builder.ins().trap(TrapCode::unwrap_user(1));
         Ok(())
     }
+}
+
+/// Obtain the canonical site label from the primitive identity registry.
+fn primitive_site_name(primitive: Primitive) -> Lowered<&'static str> {
+    radix_types::primitive_type_specs()
+        .iter()
+        .find(|spec| spec.primitive == primitive && spec.canonical)
+        .map(|spec| spec.text)
+        .ok_or_else(|| Decline::new("primitive has no canonical site name"))
+}
+
+/// Resolve a site fault through the runtime contract rather than treating an unknown
+/// variant as `Failed`. Future fault-channel construction must use the same identity.
+fn conversion_fault(variant: &str, from: &str, to: &str) -> Lowered<ConversionTrap> {
+    ConversionTrap::from_fault_identity("ConversioFault", variant, from, to)
+        .ok_or_else(|| Decline::new("unknown conversion fault identity"))
 }
 
 /// Rounding choices translated to CLIF instructions or the decimal runtime's mode codes.

@@ -2897,6 +2897,36 @@ fn complex_tensor_bytes_are_refused_by_planners() {
 }
 
 #[test]
+fn primitive_site_names_use_canonical_rows_and_reject_internal_types() {
+    assert_eq!(
+        super::primitive_site_name(Primitive::Textus).unwrap(),
+        "textus"
+    );
+    assert_eq!(
+        super::primitive_site_name(Primitive::Numerus).unwrap(),
+        "numerus"
+    );
+    assert_eq!(
+        super::primitive_site_name(Primitive::Fractus).unwrap(),
+        "fractus"
+    );
+    assert!(super::primitive_site_name(Primitive::Octeti).is_err());
+}
+
+#[test]
+fn conversion_fault_identity_resolves_both_variants_and_rejects_unknown() {
+    use radix_runtime_contract::trap::ConversionTrap;
+
+    let failed = super::conversion_fault("Failed", "textus", "numerus").unwrap();
+    assert_eq!(failed, ConversionTrap::failed("textus", "numerus"));
+    assert_eq!(failed.fault_identity(), ("ConversioFault", "Failed"));
+    let range = super::conversion_fault("OutOfRange", "fractus", "numerus").unwrap();
+    assert_eq!(range, ConversionTrap::out_of_range("fractus", "numerus"));
+    assert_eq!(range.fault_identity(), ("ConversioFault", "OutOfRange"));
+    assert!(super::conversion_fault("Other", "textus", "numerus").is_err());
+}
+
+#[test]
 fn numeric_list_elements_check_bounds_and_reject_unsupported_sources() {
     let mut f = Fixture::new();
     let int = f.primitive(Primitive::Numerus);
