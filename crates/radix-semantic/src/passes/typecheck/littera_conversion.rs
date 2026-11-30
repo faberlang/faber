@@ -20,16 +20,48 @@
 //! no I/O or runtime execution.
 
 use super::{HirExpression, NumericWidth, Primitive, Symbol, Type, TypeChecker, TypeId};
+use radix_types::TypeTable;
 
 /// Diagnostic issue for a `Code` hint attached to an unsupported source/target pair.
 pub(super) const ISSUE_CODE_HINT_PAIR_MISMATCH: &str = "code_hint_pair_mismatch";
 
 /// Whether a selected conversion row requires a recovery or alternate-exit channel.
-enum LitteraRow {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LitteraRow {
     /// The conversion needs no failure-channel check, even without recovery.
     Infallible,
     /// Without inline recovery, conversion failure must use the active text channel.
     Failable,
+}
+
+/// Select the concrete code-point row, including its failure-channel behavior.
+///
+/// Both types must already be resolved in `types`. An unsupported pair is a
+/// terminal code-hint mismatch, not an ordinary text-conversion fallback.
+pub(crate) fn code_point_conversion_row(
+    types: &TypeTable,
+    source: TypeId,
+    target: TypeId,
+) -> Option<LitteraRow> {
+    let source = types.get(source);
+    let target = types.get(target);
+    if matches!(source, Type::Primitive(Primitive::Littera))
+        && matches!(
+            target,
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32)
+        )
+    {
+        return Some(LitteraRow::Infallible);
+    }
+    let integer_source = match source {
+        Type::Primitive(Primitive::Numerus) => true,
+        Type::SizedNumeric(Primitive::Numerus, width) => !width.is_decimal(),
+        _ => false,
+    };
+    if integer_source && matches!(target, Type::Primitive(Primitive::Littera)) {
+        return Some(LitteraRow::Failable);
+    }
+    None
 }
 
 impl TypeChecker<'_> {
@@ -59,7 +91,7 @@ impl TypeChecker<'_> {
         // Once recognized, Code selects code-point semantics. Falling back to
         // digit/text conversion on a bad pair would silently discard the hint.
         let row = if self.conversion_has_code_hint(params) {
-            let Some(row) = self.littera_code_row(source, target_resolved) else {
+            let Some(row) = code_point_conversion_row(self.types, source, target_resolved) else {
                 self.invalid_conversion(ISSUE_CODE_HINT_PAIR_MISMATCH, span);
                 return Some(self.error_type);
             };
@@ -97,26 +129,6 @@ impl TypeChecker<'_> {
         if self.is_littera(target)
             && matches!(self.types.get(source), Type::Primitive(Primitive::Textus))
         {
-            return Some(LitteraRow::Failable);
-        }
-        None
-    }
-
-    /// Classify code-point pairs; extraction requires exactly the `u32` target.
-    ///
-    /// Runtime scalar validity is not proven here, so integer construction stays
-    /// failable even when the source is a constant that could fit. `None` is a
-    /// terminal hint/pair mismatch for this gate, unlike text-row fallthrough.
-    fn littera_code_row(&self, source: TypeId, target: TypeId) -> Option<LitteraRow> {
-        if self.is_littera(source)
-            && matches!(
-                self.types.get(target),
-                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U32)
-            )
-        {
-            return Some(LitteraRow::Infallible);
-        }
-        if self.is_integer_number(source) && self.is_littera(target) {
             return Some(LitteraRow::Failable);
         }
         None

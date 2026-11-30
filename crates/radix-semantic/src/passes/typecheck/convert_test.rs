@@ -1453,3 +1453,37 @@ fn conversio_ascii_format_policy_radix_selects_first_recognized_word() {
     assert_eq!(ascii_format_policy_radix(["be", "unknown"]), None);
     assert_eq!(ascii_format_policy_radix([]), None);
 }
+
+#[test]
+fn conversio_code_point_pair_and_failure_channel() {
+    test_support::assert_accepts_la("functio f(littera c) → u32 { redde c ↦ u32 via code }");
+    test_support::assert_rejects_with_issue_la(
+        "functio f(littera c) → i64 { redde c ↦ i64 via code }",
+        "code_hint_pair_mismatch",
+    );
+    test_support::assert_rejects_with_issue_la(
+        "functio f(numerus n) → littera ⇥ numerus { redde n ↦ littera via code }",
+        "conversio_failure_channel_textus_required",
+    );
+    test_support::assert_accepts_la(
+        "functio f(numerus n) → littera { redde n ↦ littera via code ⊥ '?' }",
+    );
+    test_support::assert_rejects_with_issue_la(
+        "functio f(textus s) → littera { redde s ↦ littera via code ⊥ '?' }",
+        "code_hint_pair_mismatch",
+    );
+    test_support::assert_accepts_la(
+        "functio f(numerus n) → littera ⇥ textus { redde n ↦ littera via code }",
+    );
+    test_support::assert_rejects_with_issue_la(
+        "functio f(numerus n) ⇥ numerus { varia littera c ← '?'\n c ↤ n via code }",
+        "conversio_failure_channel_textus_required",
+    );
+    test_support::assert_accepts_la(
+        "functio f(numerus n) { varia littera c ← '?'\n c ↤ n via code ⊥ '?' }",
+    );
+    test_support::assert_rejects_with_issue_la(
+        "functio f(littera c) { varia i64 n ← 0\n n ↤ c via code }",
+        "code_hint_pair_mismatch",
+    );
+}
