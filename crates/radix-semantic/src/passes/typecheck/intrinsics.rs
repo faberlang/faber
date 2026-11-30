@@ -1003,19 +1003,111 @@ pub(super) fn check_intrinsic_method_call(
                 Some(resolved)
             }
         }
-        _ => Some(check_registered_intrinsic(
-            checker,
-            entry,
-            ctx,
-            bounded_appende,
-            is_rounding_glyph,
-            receiver,
-            receiver_ty,
-            explicit_type_args,
-            args,
-            span,
-        )),
+        _ => Some(
+            check_plain_scalar_extremum_join(
+                checker,
+                entry,
+                &ctx,
+                payload_ty,
+                receiver,
+                receiver_ty,
+                explicit_type_args,
+                args,
+                span,
+            )
+            .unwrap_or_else(|| {
+                check_registered_intrinsic(
+                    checker,
+                    entry,
+                    ctx,
+                    bounded_appende,
+                    is_rounding_glyph,
+                    receiver,
+                    receiver_ty,
+                    explicit_type_args,
+                    args,
+                    span,
+                )
+            }),
+        ),
     }
+}
+
+/// Check a plain scalar `maximus`/`minimus` call at arithmetic's width join.
+///
+/// Both operands of an extremum are read, so a wider argument must widen the
+/// call instead of being narrowed to the receiver's cell: a checked narrowing
+/// would trap on a value the cell cannot hold. The argument is checked against
+/// one value slot, so its own width survives (a written literal keeps the
+/// receiver's width, matching literal shaping in arithmetic), and the result is
+/// the same plain-width join arithmetic uses. `None` means a receiver or row
+/// this rule does not own, leaving the ordinary intrinsic check in charge.
+// WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+#[allow(clippy::too_many_arguments)]
+fn check_plain_scalar_extremum_join(
+    checker: &mut TypeChecker<'_>,
+    entry: &MethodIntrinsic,
+    ctx: &IntrinsicTypeContext,
+    payload_ty: TypeId,
+    receiver: &HirExpression,
+    receiver_ty: TypeId,
+    explicit_type_args: &[TypeId],
+    args: &mut [HirCallArg],
+    span: radix_lexer::Span,
+) -> Option<TypeId> {
+    if !matches!(entry.receiver, IntrinsicReceiver::Numeric)
+        || !matches!(entry.faber_name, "maximus" | "minimus")
+        || !matches!(entry.return_kind, IntrinsicReturnKind::SameAsReceiver)
+        || args.len() != 1
+        || !matches!(
+            checker.types.get(payload_ty),
+            Type::Primitive(Primitive::Numerus | Primitive::Fractus)
+                | Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, _)
+        )
+    {
+        return None;
+    }
+    let operand = checker.fresh_infer();
+    if super::ops::is_numeric_literal(&args[0].expr) {
+        checker.unify_assign_issue(
+            operand,
+            payload_ty,
+            args[0].span,
+            ISSUE_ARGUMENT_TYPE_MISMATCH,
+        );
+    }
+    let promoted = IntrinsicTypeContext {
+        receiver_ty: Some(operand),
+        ..*ctx
+    };
+    check_registered_intrinsic(
+        checker,
+        entry,
+        promoted,
+        false,
+        false,
+        receiver,
+        receiver_ty,
+        explicit_type_args,
+        args,
+        span,
+    );
+    let argument_ty = checker.resolve_inferred_type(operand);
+    if argument_ty == checker.error_type {
+        return Some(checker.error_type);
+    }
+    if checker.numeric_shape(payload_ty).is_none() || checker.numeric_shape(argument_ty).is_none() {
+        // The value slot admitted a non-numeric argument; keep the ordinary
+        // argument-slot diagnostic instead of inventing a numeric join.
+        checker.unify_assign_issue(
+            argument_ty,
+            payload_ty,
+            args[0].span,
+            ISSUE_ARGUMENT_TYPE_MISMATCH,
+        );
+        return Some(checker.error_type);
+    }
+    Some(checker.numeric_arithmetic_bin(payload_ty, argument_ty, span))
 }
 
 /// Check `lista<b8>.sectio<magnitudo N>(off)` / `list<b8>.slice<size N>(off)`.

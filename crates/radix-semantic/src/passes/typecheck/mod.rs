@@ -267,6 +267,9 @@ mod member_privacy;
 /// Scalar numeric method normalization and canonical method names for presentation consumers.
 mod numeric_twin;
 mod pages;
+#[cfg(test)]
+#[path = "scalar_extrema_join_test.rs"]
+mod scalar_extrema_join_test;
 /// Source-family admission and key/result typing for sort expressions.
 mod sort_expr;
 #[cfg(test)]

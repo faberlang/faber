@@ -654,7 +654,7 @@ impl FunctionBuilder<'_> {
         }
         let expr_ty = self.expr_ty(expr)?;
         if matches!(op, MirCollectionOp::Minimum | MirCollectionOp::Maximum) {
-            lowered_receiver = self.lift_extremum_receiver_to_call_width(lowered_receiver, receiver, expr_ty);
+            lowered_receiver = self.lift_extremum_operand_to_call_width(lowered_receiver, receiver, expr_ty);
         }
         // A saturating cell reads as an exact integer: these four numeric methods run in the
         // carrier the checker selected, and the destination store applies saturation.
@@ -757,6 +757,7 @@ impl FunctionBuilder<'_> {
             let mut lowered_arg = self.lower_collection_call_arg(op, index, &arg.expr)?;
             if matches!(op, MirCollectionOp::Minimum | MirCollectionOp::Maximum) {
                 lowered_arg = self.adapt_lane_coordinate_operand(lowered_arg, &arg.expr);
+                lowered_arg = self.lift_extremum_operand_to_call_width(lowered_arg, &arg.expr, expr_ty);
             }
             if saturating_receiver {
                 lowered_arg = self.settle_saturating_word_operand(lowered_arg, &arg.expr, expr_ty, expr.span);
@@ -1643,3 +1644,7 @@ mod scriptum_optional_test;
 #[cfg(test)]
 #[path = "lane_coordinate_test.rs"]
 mod lane_coordinate_test;
+
+#[cfg(test)]
+#[path = "extremum_width_test.rs"]
+mod extremum_width_test;
