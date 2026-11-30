@@ -2677,6 +2677,15 @@ impl Resolver {
                 })
                 .collect();
 
+        let import_field = |field: radix_hir_fhir::StructFieldSnapshot| ImportedFileStructField {
+            name: field.name,
+            ty: field.ty,
+            optional: field.optional,
+            required: field.required,
+            modifier: field.modifier,
+            visibility: field.visibility,
+            init: field.init,
+        };
         let mut imported_enums = Vec::new();
         let file_interfaces: FxHashMap<LexSymbol, ImportedFileInterface> = snapshot
             .file_interfaces
@@ -2731,31 +2740,13 @@ impl Resolver {
                                         fields: variant
                                             .fields
                                             .into_iter()
-                                            .map(|field| ImportedFileStructField {
-                                                name: field.name,
-                                                ty: field.ty,
-                                                optional: field.optional,
-                                                required: field.required,
-                                                modifier: field.modifier,
-                                                visibility: field.visibility,
-                                                init: field.init,
-                                            })
+                                            .map(import_field)
                                             .collect(),
                                         payload_unresolved: variant.payload_unresolved,
                                     })
                                     .collect();
-                                let shared_fields: Vec<ImportedFileStructField> = shared_fields
-                                    .into_iter()
-                                    .map(|field| ImportedFileStructField {
-                                        name: field.name,
-                                        ty: field.ty,
-                                        optional: field.optional,
-                                        required: field.required,
-                                        modifier: field.modifier,
-                                        visibility: field.visibility,
-                                        init: field.init,
-                                    })
-                                    .collect();
+                                let shared_fields: Vec<ImportedFileStructField> =
+                                    shared_fields.into_iter().map(import_field).collect();
                                 imported_enums.push((def_id, ty, variants, shared_fields));
                                 ImportedFileExport::Type(ImportedFileType {
                                     ty,
@@ -2773,18 +2764,8 @@ impl Resolver {
                                 is_json,
                                 implements,
                             } => {
-                                let imported_fields: Vec<ImportedFileStructField> = fields
-                                    .into_iter()
-                                    .map(|field| ImportedFileStructField {
-                                        name: field.name,
-                                        ty: field.ty,
-                                        optional: field.optional,
-                                        required: field.required,
-                                        modifier: field.modifier,
-                                        visibility: field.visibility,
-                                        init: field.init,
-                                    })
-                                    .collect();
+                                let imported_fields: Vec<ImportedFileStructField> =
+                                    fields.into_iter().map(import_field).collect();
                                 let imported_methods = methods
                                     .into_iter()
                                     .map(|method| ImportedFileInterfaceMethod {
