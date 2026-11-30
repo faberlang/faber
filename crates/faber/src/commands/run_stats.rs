@@ -829,6 +829,10 @@ pub(crate) struct DeviceCpuEntryCoverage {
     pub(crate) complete_launches: u64,
     /// Launches that faulted, including recoverable stops or refused writes.
     pub(crate) faulted_launches: u64,
+    /// Sum of overlapping worker evaluation windows, not exclusive CPU time.
+    /// Do not subtract this from `runtime.cpu_partitions.work.evaluation_ns`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) evaluation_ns: Option<u64>,
 }
 
 /// One CPU launch's coverage: the scheduled per-partition workgroup ranges
@@ -1446,6 +1450,7 @@ impl DeviceMetadata {
                                 completed_workgroups: entry.completed_workgroups,
                                 complete_launches: entry.complete_launches,
                                 faulted_launches: entry.faulted_launches,
+                                evaluation_ns: entry.evaluation_ns,
                             })
                             .collect(),
                         launches: coverage

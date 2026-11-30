@@ -1142,6 +1142,7 @@ fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
             completed_workgroups: 100,
             complete_launches: 1,
             faulted_launches: 0,
+            evaluation_ns: Some(42),
         }],
         launches: vec![CpuLaunchCoverage {
             launch: 3,
@@ -1205,6 +1206,7 @@ fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
                 completed_workgroups: entry.completed_workgroups,
                 complete_launches: entry.complete_launches,
                 faulted_launches: entry.faulted_launches,
+                evaluation_ns: entry.evaluation_ns,
             })
             .collect(),
         launches: stats
@@ -1871,4 +1873,31 @@ fn the_old_path_rows_round_trip() {
     assert_eq!(back, kir);
     let before: run_stats::DeviceKirMetadata = serde_json::from_str(r#"{"launches":[]}"#).unwrap();
     assert!(before.old_path.is_empty() && before.stage_launches == 0);
+}
+
+#[test]
+fn run_stats_cpu_entry_evaluation_roundtrip_optional() {
+    let mut entry = run_stats::DeviceCpuEntryCoverage {
+        entry: "wave_speed".into(),
+        launches: 1,
+        logged_launches: 1,
+        scheduled_workgroups: 4,
+        completed_workgroups: 4,
+        complete_launches: 1,
+        faulted_launches: 0,
+        evaluation_ns: Some(42),
+    };
+    let value = serde_json::to_value(&entry).unwrap();
+    assert_eq!(value["evaluation_ns"], 42);
+    assert_eq!(
+        serde_json::from_value::<run_stats::DeviceCpuEntryCoverage>(value).unwrap(),
+        entry
+    );
+    entry.evaluation_ns = None;
+    let value = serde_json::to_value(&entry).unwrap();
+    assert!(value.get("evaluation_ns").is_none());
+    assert_eq!(
+        serde_json::from_value::<run_stats::DeviceCpuEntryCoverage>(value).unwrap(),
+        entry
+    );
 }
