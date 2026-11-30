@@ -66,6 +66,12 @@ fn retired_fragment_behavior_fixtures_report_retirement() {
             "../../../corpus/behavior/nucleum-annotation/rejects-kernel-plus-kernel-fragment/main.fab"
         ),
         include_str!(
+            "../../../corpus/behavior/nucleum-head/rejects-relaxed-tier-before-fragment/main.fab"
+        ),
+        include_str!(
+            "../../../corpus/behavior/nucleum-head/rejects-unsafe-tier-before-fragment/main.fab"
+        ),
+        include_str!(
             "../../../corpus/behavior/nucleum-head/kernel-head-fragment-mode-retired/main.fab"
         ),
         include_str!(
