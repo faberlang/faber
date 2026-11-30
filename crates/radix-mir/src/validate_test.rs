@@ -180,3 +180,64 @@ mod validate_shape_test;
 #[cfg(test)]
 #[path = "validate_device_test.rs"]
 mod validate_device_test;
+
+mod message_union_tests {
+    use super::*;
+    use crate::MirInterner;
+    use radix_lexer::Interner;
+    use radix_types::TypeTable;
+
+    #[test]
+    fn message_union_checks_each_ordinary_field() {
+        let mut interner = Interner::new();
+        let field = interner.intern("nuntius");
+        let other = interner.intern("other");
+        let mut types = TypeTable::new();
+        let text = types.primitive(Primitive::Textus);
+        let number = types.primitive(Primitive::Numerus);
+        let good = types.intern(Type::Record([(field, text)].into_iter().collect()));
+        let bad = types.intern(Type::Record([(field, number)].into_iter().collect()));
+        let missing = types.intern(Type::Record([(other, text)].into_iter().collect()));
+        let good_union = types.intern(Type::Union(vec![text, good]));
+        let bad_union = types.intern(Type::Union(vec![text, bad]));
+        let missing_union = types.intern(Type::Union(vec![text, missing]));
+        let program = MirProgram::new();
+        let mut context = MirValidationContext::new(&types);
+        context.interner = MirInterner::Borrowed(&interner);
+        let mut validator = Validator {
+            program: &program,
+            context: &context,
+            errors: Vec::new(),
+            existing_type_index: std::cell::OnceCell::new(),
+        };
+        let span = Span::default();
+        assert_eq!(
+            validator.project_field(MirType::semantic(good_union), field, span),
+            Some(MirType::semantic(text))
+        );
+        assert!(validator.errors.is_empty());
+        assert!(
+            validator
+                .project_field(MirType::semantic(bad_union), field, span)
+                .is_none()
+        );
+        assert!(validator.errors.iter().any(
+            |error| error.issue == "mir_validation_message_projection_union_field_is_not_text"
+        ));
+        validator.errors.clear();
+        assert!(
+            validator
+                .project_field(MirType::semantic(missing_union), field, span)
+                .is_none()
+        );
+        assert!(validator.errors.iter().any(|error| error.issue
+            == "mir_validation_record_field_projection_references_unknown_field"));
+        validator.errors.clear();
+        assert!(
+            validator
+                .project_field(MirType::semantic(good_union), other, span)
+                .is_none()
+        );
+        assert!(!validator.errors.is_empty());
+    }
+}

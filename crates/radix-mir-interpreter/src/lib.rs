@@ -3117,6 +3117,44 @@ fn database_fault_args(error: &RunnerError) -> Option<Vec<(String, String)>> {
     Some(facts)
 }
 
+/// The bare sentence a built-in fault carrier renders through `.nuntius`.
+///
+/// `None` means the value is not a built-in fault variant, so the ordinary
+/// enum-field read applies. A window carrier carries no bounds, so its
+/// sentence is the detail-free constant.
+fn fault_carrier_text(
+    context: &MirValidationContext<'_>,
+    interner: &Interner,
+    value: &Value,
+) -> Option<String> {
+    let Value::EnumVariant(variant, cell) = value else {
+        return None;
+    };
+    // Definition identity, not the display spelling, decides whether this is
+    // a built-in variant: a user enum may reuse a family name and keep its
+    // own `nuntius` payload.
+    if !variant.is_builtin() {
+        return None;
+    }
+    let (family, name) = context.display_names.get(variant)?.split_once('.')?;
+    if !radix_runtime_contract::fault_codes::is_builtin_family(family) {
+        return None;
+    }
+    let (mut from, mut to) = ("", "");
+    let fields = cell.borrow();
+    for (symbol, value) in fields.iter() {
+        let Value::Str(text) = value else {
+            continue;
+        };
+        match interner.resolve(*symbol) {
+            "from" => from = text.as_str(),
+            "to" => to = text.as_str(),
+            _ => {}
+        }
+    }
+    radix_runtime_contract::trap::Trap::carrier_text(family, name, from, to)
+}
+
 /// Construct a built-in fault only when the channel metadata describes the exact payload.
 fn builtin_fault_value(
     context: &MirValidationContext<'_>,
@@ -3149,7 +3187,8 @@ fn builtin_fault_value(
     let expected_name = format!("{family}.{variant}");
     let variants = context.enum_variants.get(&channel)?;
     let mut matching = variants.iter().copied().filter(|id| {
-        context.display_names.get(id) == Some(&expected_name)
+        id.is_builtin()
+            && context.display_names.get(id) == Some(&expected_name)
             && context.variant_parents.get(id) == Some(&channel)
     });
     let id = matching.next()?;

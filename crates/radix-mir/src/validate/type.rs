@@ -160,6 +160,24 @@ impl Validator<'_, '_> {
                 Some(MirType::semantic(value))
             }
             Type::Enum(def_id) => self.project_enum_commune_field(def_id, field, span),
+            Type::Union(members)
+                if self.context.interner.as_interner().is_some_and(|interner| {
+                    interner.resolve(field) == crate::HANDLER_MESSAGE_FIELD
+                }) =>
+            {
+                if members.is_empty() {
+                    self.error(span, "message projection has no union members");
+                    return None;
+                }
+                for member in members {
+                    let ty = self.project_field(MirType::semantic(member), field, span)?;
+                    if !matches!(self.type_kind(ty), Type::Primitive(Primitive::Textus)) {
+                        self.error(span, "message projection union field is not text");
+                        return None;
+                    }
+                }
+                Some(self.primitive(Primitive::Textus))
+            }
             _ => {
                 self.error(span, "field projection base is not a struct or record");
                 None
@@ -271,8 +289,9 @@ impl Validator<'_, '_> {
         }
     }
 
-    /// Recognize the handler message field on text or unknown error carriers.
-    /// Without an interner, this spelling-based compatibility case is disabled.
+    /// Recognize the handler message field on text or unknown error carriers,
+    /// or on a built-in fault family union (single or mixed). Without an
+    /// interner, this spelling-based compatibility case is disabled.
     /// With one, `field` must be a symbol from that same interner.
     pub(crate) fn is_handler_error_nuntius_projection(
         &self,
@@ -285,10 +304,59 @@ impl Validator<'_, '_> {
         if interner.resolve(field) != crate::HANDLER_MESSAGE_FIELD {
             return false;
         }
-        matches!(
-            self.type_kind(base_ty),
-            Type::Primitive(Primitive::Textus | Primitive::Ignotum)
-        )
+        self.is_message_carrier(base_ty)
+    }
+
+    /// Whether every runtime constituent of `ty` exposes a text message.
+    ///
+    /// The union arm mirrors the checker's constituent-based rule, so a mixed
+    /// union such as `IndexFault ∪ textus` remains a valid `.nuntius`
+    /// receiver. Nested unions recurse because the checker flattens their
+    /// constituents before probing the field.
+    fn is_message_carrier(&self, ty: MirType) -> bool {
+        match self.type_kind(ty) {
+            Type::Primitive(Primitive::Textus | Primitive::Ignotum) => true,
+            Type::Enum(def_id) => self.is_builtin_fault_family(*def_id),
+            Type::Union(members) => {
+                !members.is_empty()
+                    && members
+                        .iter()
+                        .all(|member| self.is_message_carrier(MirType::semantic(*member)))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `def_id` is one of the five implicit-prelude fault unions.
+    ///
+    /// The MIR context records variant display names (`Family.Variant`) but no
+    /// enum-level name, so membership is read from the family prefix every
+    /// listed variant carries. Missing metadata or a mixed-family enum is not
+    /// a fault carrier.
+    fn is_builtin_fault_family(&self, def_id: DefId) -> bool {
+        let Some(variants) = self.context.enum_variants.get(&def_id) else {
+            return false;
+        };
+        let mut family = None;
+        for variant in variants {
+            let Some((name, _)) = self
+                .context
+                .display_names
+                .get(variant)
+                .and_then(|display| display.split_once('.'))
+            else {
+                return false;
+            };
+            if !radix_runtime_contract::fault_codes::is_builtin_family(name) {
+                return false;
+            }
+            match family {
+                Some(family) if family != name => return false,
+                Some(_) => {}
+                None => family = Some(name),
+            }
+        }
+        family.is_some()
     }
 
     /// Check a variant's enum parent and resolve/instantiate its payload field.

@@ -75,6 +75,24 @@ pub const FAULT_CODES: &[FaultCode] = &[
 /// so an old number can never start naming a different fault.
 pub const RETIRED_CODES: &[&str] = &[];
 
+/// The five built-in fault families declared in `runtime/faults.fab`.
+///
+/// `IoFault` is registered in [`FAULT_CODES`] but is a Norma declaration, not
+/// one of the implicit-prelude families, so it is deliberately absent here.
+pub const BUILTIN_FAMILIES: &[&str] = &[
+    "ConversioFault",
+    "IndexFault",
+    "MapFault",
+    "RangeFault",
+    "ArithmeticaFault",
+];
+
+/// Whether `family` names one of the five built-in fault unions.
+#[must_use]
+pub fn is_builtin_family(family: &str) -> bool {
+    BUILTIN_FAMILIES.contains(&family)
+}
+
 /// The code registered for an exact `(family, variant)` pair, `None` otherwise.
 ///
 /// The lookup is by exact pair: a variant name alone, or a family spelled

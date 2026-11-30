@@ -359,6 +359,31 @@ fn detail_free_window_texts_keep_the_site_identity_only() {
 }
 
 #[test]
+fn carrier_text_is_the_bare_sentence_with_the_detail_free_windows() {
+    assert_eq!(
+        Trap::carrier_text("ConversioFault", "Failed", "textus", "numerus").as_deref(),
+        Some("text to integer conversion failed")
+    );
+    assert_eq!(
+        Trap::carrier_text("ConversioFault", "OutOfRange", "textus", "numerus").as_deref(),
+        Some("text to integer conversion out of range")
+    );
+    assert_eq!(
+        Trap::carrier_text("IndexFault", "ListWindowOutOfBounds", "", "").as_deref(),
+        Some(super::text::LIST_WINDOW_OUT_OF_BOUNDS)
+    );
+    assert_eq!(
+        Trap::carrier_text("IndexFault", "TextWindowOutOfBounds", "", "").as_deref(),
+        Some(super::text::TEXT_WINDOW_OUT_OF_BOUNDS)
+    );
+    assert_eq!(
+        Trap::carrier_text("IndexFault", "NegativeIndex", "", "").as_deref(),
+        Some(super::text::NEGATIVE_INDEX)
+    );
+    assert_eq!(Trap::carrier_text("IoFault", "NotFound", "", ""), None);
+}
+
+#[test]
 fn from_fault_parts_rebuilds_the_five_families_and_rejects_the_rest() {
     use super::ConversionTrap;
     for (family, variant, from, to, expected) in [

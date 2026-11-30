@@ -183,14 +183,39 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     .cloned()
                     .ok_or_else(|| RunnerError::internal(span, "tuple field out of bounds"))
             }
-            Value::EnumVariant(_, cell) => cell.borrow().get(&field).cloned().ok_or_else(|| {
-                RunnerError::internal(span, format!("missing enum field sym#{}", field.0))
-            }),
+            Value::Str(text) => {
+                if self.interner.resolve(field) == radix_mir::HANDLER_MESSAGE_FIELD {
+                    return Ok(Value::Str(text));
+                }
+                Err(RunnerError::internal(
+                    span,
+                    "field projection on non-aggregate",
+                ))
+            }
+            Value::EnumVariant(id, cell) => {
+                if self.interner.resolve(field) == radix_mir::HANDLER_MESSAGE_FIELD
+                    && let Some(sentence) =
+                        self.fault_carrier_text(&Value::EnumVariant(id, cell.clone()))
+                {
+                    return Ok(Value::Str(sentence.into()));
+                }
+                cell.borrow().get(&field).cloned().ok_or_else(|| {
+                    RunnerError::internal(span, format!("missing enum field sym#{}", field.0))
+                })
+            }
             _ => Err(RunnerError::internal(
                 span,
                 "field projection on non-aggregate",
             )),
         }
+    }
+
+    /// The bare sentence a built-in fault carrier renders through `.nuntius`.
+    ///
+    /// `None` means the value is not a built-in fault variant, so the ordinary
+    /// enum-field read applies.
+    fn fault_carrier_text(&self, value: &Value) -> Option<String> {
+        crate::fault_carrier_text(self.context, self.interner, value)
     }
 
     /// Clone a requested variant field, retaining sharing. Absent declared-optional fields yield

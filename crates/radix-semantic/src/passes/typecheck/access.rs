@@ -683,15 +683,19 @@ impl TypeChecker<'_> {
         Some(self.project_ref_view(object_ty, field_ty))
     }
 
-    /// The `.nuntius` built-in field read: `textus` and `ignotum` receivers
-    /// expose the message text as a field. Shared by the ordinary and union
-    /// field rules. Without an interner the special name cannot be recognized,
-    /// so this probe returns `None` just as for a nonmatching receiver/name.
+    /// The `.nuntius` built-in field read: `textus`, `ignotum`, and the
+    /// built-in fault family unions expose the message text as a field. Shared
+    /// by the ordinary and union field rules. Without an interner the special
+    /// name cannot be recognized, so this probe returns `None` just as for a
+    /// nonmatching receiver/name.
     fn nuntius_field_type(&self, receiver_ty: TypeId, name: Symbol) -> Option<TypeId> {
-        if !matches!(
-            self.types.get(self.resolve_inferred_type(receiver_ty)),
-            Type::Primitive(Primitive::Textus | Primitive::Ignotum)
-        ) {
+        let resolved = self.resolve_inferred_type(receiver_ty);
+        let message_carrier = match self.types.get(resolved) {
+            Type::Primitive(Primitive::Textus | Primitive::Ignotum) => true,
+            Type::Enum(def) => self.is_builtin_fault_family(*def),
+            _ => false,
+        };
+        if !message_carrier {
             return None;
         }
         if self
@@ -701,6 +705,23 @@ impl TypeChecker<'_> {
             return None;
         }
         Some(self.types.primitive(Primitive::Textus))
+    }
+
+    /// Whether `def` is one of the implicit-prelude built-in fault unions.
+    ///
+    /// Registration marks these definitions as builtin; the name check keeps a
+    /// user declaration that reuses a family spelling (registration skipped it)
+    /// out. Without an interner the family spelling cannot be read.
+    fn is_builtin_fault_family(&self, def: DefId) -> bool {
+        if !def.is_builtin() {
+            return false;
+        }
+        let Some(interner) = self.interner else {
+            return false;
+        };
+        self.resolver.get_symbol(def).is_some_and(|symbol| {
+            radix_runtime_contract::fault_codes::is_builtin_family(interner.resolve(symbol.name))
+        })
     }
 
     /// Named diagnostic for a field access on a type that has no such field.
@@ -857,7 +878,9 @@ impl TypeChecker<'_> {
             return Some(self.applied_field_type(member, struct_def, field.ty));
         }
         if let Some(enum_def) = self.enum_def_from_type(member) {
-            return self.resolver.commune_field(enum_def, name).map(|f| f.ty);
+            if let Some(field) = self.resolver.commune_field(enum_def, name) {
+                return Some(field.ty);
+            }
         }
         if let Some(field_ty) = self.nuntius_field_type(member, name) {
             return Some(field_ty);

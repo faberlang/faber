@@ -25,3 +25,12 @@ fn unknown_field_on_integer_is_named() {
         ],
     );
 }
+
+#[test]
+fn message_field_on_builtin_fault_families_and_mixed_unions_is_text() {
+    test_support::assert_accepts_la(
+        "functio f(ConversioFault culpa) → textus {\n    redde culpa.nuntius\n}\n\n\
+         functio g(IndexFault ∪ MapFault culpa) → textus {\n    redde culpa.nuntius\n}\n\n\
+         functio h(IndexFault ∪ textus culpa) → textus {\n    redde culpa.nuntius\n}\n",
+    );
+}

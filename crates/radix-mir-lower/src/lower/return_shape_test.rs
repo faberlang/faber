@@ -382,3 +382,120 @@ fn nullable_fallthrough_and_sealed_returns_lower_without_errors() {
         }
     }
 }
+
+/// Lower one analyzed source and run its explicit entry on the interpreter.
+fn run_lowered_entry(source: &str) -> Vec<String> {
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("la")).expect("load Latin locale pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
+    let program = parsed.program.as_ref().expect("parsed source");
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
+    assert!(analysis.success(), "semantic analysis failed: {:?}", analysis.diagnostics);
+    let hir = analysis.hir.as_ref().expect("analyzed HIR");
+    let libraries = LibraryRegistry::default();
+    let function_facts = FunctionFactTable::default();
+    let resolved_uses = ResolvedUseIndex::default();
+    let qualified_identities = QualifiedIdentityTable::default();
+    let provenance = FunctionProvenanceTable::default();
+    let display_tokens = DisplayTokens::latin();
+    let view = AnalyzedModuleApplicationView {
+        stamp: AnalysisStamp::from_persisted(1),
+        hir,
+        types: &analysis.types,
+        shape_obligations: &analysis.shape_obligations,
+        kernel_requirements: &analysis.kernel_requirements,
+        kernel_eligibility: &analysis.kernel_eligibility,
+        tensor_edge_policies: &analysis.tensor_edge_policies,
+        resolver: &analysis.resolver,
+        annotation_contracts: &analysis.annotation_contracts,
+        libraries: &libraries,
+        function_facts: &function_facts,
+        resolved_uses: &resolved_uses,
+        qualified_identities: &qualified_identities,
+        package_import_identities: None,
+        provenance: &provenance,
+        radix_lanes: &analysis.radix_lanes,
+        gpu_builtins: &analysis.gpu_builtins,
+        cli_program: None,
+        display_tokens: &display_tokens,
+        interner: &parsed.interner,
+    };
+    let lowered = lower_analyzed_unit(view, MirLoweringOptions::default())
+        .unwrap_or_else(|errors| panic!("fault nuntius MIR failed: {errors:?}"));
+    let mut host = radix_mir_interpreter::BufferHost::default();
+    radix_mir_interpreter::run_entry(&lowered.validated, &mut host)
+        .unwrap_or_else(|errors| panic!("fault nuntius run failed: {errors:?}"));
+    host.stdout_lines
+}
+
+fn faber_section(case: &str) -> &str {
+    let body = case
+        .split_once("+++ faber\n")
+        .map(|(_, body)| body)
+        .expect("behavior case has a Faber source section");
+    body.split_once("\n+++ ").map_or(body, |(body, _)| body)
+}
+
+#[test]
+fn fault_carrier_message_lowers_and_runs_on_the_interpreter() {
+    let source = include_str!("../../../../corpus/behavior/fault-nuntius/nuntius-on-fault-carriers/main.fab");
+    assert_eq!(
+        run_lowered_entry(faber_section(source)),
+        [
+            "list window out of bounds",
+            "text window out of bounds",
+            "text to integer conversion failed",
+            "expected non-negative integer index",
+            "plain text",
+            "expected non-negative integer index",
+        ]
+    );
+}
+
+#[test]
+fn fault_message_mixed_with_ordinary_fields() {
+    let source = r#"
+genus Epistula {
+    varia textus nuntius
+}
+
+discretio Responsum {
+    @ commune
+    textus nuntius
+    Prima,
+    Altera
+}
+
+functio structa(IndexFault ∪ Epistula res) → textus {
+    redde res.nuntius
+}
+
+functio enumera(IndexFault ∪ Responsum res) → textus {
+    redde res.nuntius
+}
+
+incipit {
+    varia IndexFault culpa ← finge IndexFault.NegativeIndex
+    varia Responsum prima ← finge Responsum.Prima { nuntius = "enum message" }
+    varia Responsum altera ← finge Responsum.Altera { nuntius = "other message" }
+    nota structa(culpa)
+    nota structa(Epistula { nuntius = "struct message" })
+    nota enumera(culpa)
+    nota enumera(prima)
+    nota enumera(altera)
+}
+
+"#;
+    assert_eq!(
+        run_lowered_entry(source),
+        [
+            "expected non-negative integer index",
+            "struct message",
+            "expected non-negative integer index",
+            "enum message",
+            "other message",
+        ]
+    );
+}

@@ -853,6 +853,25 @@ impl Trap {
         }
     }
 
+    /// The bare sentence a caught built-in fault carrier renders through
+    /// `.nuntius`: the trap text for the carrier's declared identity, with no
+    /// code prefix and no runtime detail. A window carrier has no bounds, so
+    /// it uses the detail-free [`text::LIST_WINDOW_OUT_OF_BOUNDS`] or
+    /// [`text::TEXT_WINDOW_OUT_OF_BOUNDS`] sentence. `None` for an identity
+    /// no built-in family names.
+    #[must_use]
+    pub fn carrier_text(family: &str, variant: &str, from: &str, to: &str) -> Option<String> {
+        match (family, variant) {
+            ("IndexFault", "ListWindowOutOfBounds") => {
+                Some(text::LIST_WINDOW_OUT_OF_BOUNDS.to_owned())
+            }
+            ("IndexFault", "TextWindowOutOfBounds") => {
+                Some(text::TEXT_WINDOW_OUT_OF_BOUNDS.to_owned())
+            }
+            _ => Self::from_fault_parts(family, variant, from, to).map(|failure| failure.text()),
+        }
+    }
+
     /// The fault identity of the failure: the `(family, variant)` pair as
     /// declared in `runtime/faults.fab` (the family unions of
     /// `docs/design/built-in-error-codes.md`). `None` for the failures no
