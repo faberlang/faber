@@ -2899,6 +2899,273 @@ fn non_native_out_of_range_stores_reach_the_store_trap() {
     }
 }
 
+/// A float constant converting into a non-native integer cell through the
+/// plain (store-free) explicit conversion, the entry result being the cell.
+fn non_native_float_conversion_program(types: &TypeTable, cell: MirType, value: f64) -> MirProgram {
+    let float_ty = MirType::semantic(types.primitive(Primitive::Fractus));
+    let conversion = MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(0))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: float_ty.clone(),
+                    target_ty: cell.clone(),
+                    params: Vec::new(),
+                    recovery: None,
+                    recovery_block: None,
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![MirOperand::Constant(MirConstant::Float(value))],
+                return_ty: cell.clone(),
+            },
+        },
+        span: Span::default(),
+    };
+    MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: vec![integer_local(0, cell.clone())],
+            temps: vec![MirTemp {
+                id: MirTempId(0),
+                ty: float_ty,
+                span: Span::default(),
+            }],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![conversion],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(0),
+                    )))),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: cell,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    }
+}
+
+/// Lower and run one non-native float-conversion image. The image's cold trap
+/// path calls the conversion-fault runtime symbol, so the symbol list carries
+/// a probe for it even on runs that never take the branch.
+fn run_non_native_float_conversion_image(
+    types: &TypeTable,
+    interner: &Interner,
+    structs: &crate::StructMeta,
+    program: &MirProgram,
+) -> [i64; 2] {
+    let symbols = [
+        (
+            crate::abi::SET_DISPLAY_TOKENS.name,
+            probe_tokens as *const u8,
+        ),
+        (
+            crate::abi::CALL_ENTER.name,
+            call_boundary_value as *const u8,
+        ),
+        (
+            crate::abi::CALL_LEAVE.name,
+            call_boundary_value as *const u8,
+        ),
+        (crate::abi::TRAP.name, trap_value as *const u8),
+        (
+            crate::abi::TRAP_CONVERSION_FAULT.name,
+            trap_conversion_probe as *const u8,
+        ),
+    ];
+    let input = ProgramInput {
+        structs,
+        program,
+        types,
+        interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let jit =
+        lower_program_jit_value(&input, &symbols).expect("a non-native float conversion emits");
+    let mut probe = EmptyEntryProbe::default();
+    let mut cell = [0_i64; 2];
+    // SAFETY: the token callback uses the hidden arena only as this live probe, and `cell` has
+    // room for the two words the shim stores.
+    let status = unsafe { (jit.value_entry())((&raw mut probe).cast(), cell.as_mut_ptr()) };
+    assert_eq!(status, 0);
+    cell
+}
+
+/// A float truncating into a non-native integer keeps the interpreter's
+/// contract: finite values whose truncation toward zero lies in the exact
+/// K-bit range store the truncated value (`fractus ↦ numerus` rounds toward
+/// zero), across signed and unsigned widths and both sides of zero.
+#[test]
+fn non_native_float_conversions_truncate_into_the_exact_width() {
+    let structs = crate::StructMeta::default();
+    for (width, value, expected) in [
+        (NumericWidth::SignedBits(7), 12.9, 12),
+        (NumericWidth::SignedBits(7), -12.9, -12),
+        (NumericWidth::SignedBits(7), -64.0, -64),
+        (NumericWidth::SignedBits(7), 63.9, 63),
+        (NumericWidth::SignedBits(9), -64.5, -64),
+        (NumericWidth::UnsignedBits(9), 511.9, 511),
+        (NumericWidth::UnsignedBits(9), 0.5, 0),
+        (NumericWidth::UnsignedBits(9), -0.5, 0),
+        (
+            NumericWidth::UnsignedBits(33),
+            8_589_934_591.0,
+            8_589_934_591,
+        ),
+    ] {
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let cell = MirType::semantic(types.sized_numeric(Primitive::Numerus, width));
+        let program = non_native_float_conversion_program(&types, cell, value);
+        let [tag, bits] =
+            run_non_native_float_conversion_image(&types, &interner, &structs, &program);
+        assert_eq!(tag, crate::abi::TAG_INT, "{width:?} conversion tag");
+        assert_eq!(
+            bits, expected,
+            "{width:?} trunc({value}) exact-width conversion"
+        );
+    }
+}
+
+/// Status the conversion-fault probe exits the child with: the trap runtime
+/// contract never returns, and neither libtest nor a panic produces it.
+const TRAP_CONVERSION_EXIT: i32 = 87;
+
+/// Record one conversion-fault call and honor its never-returns contract:
+/// write `trap_conversion out_of_range=<flag>` and exit the child before the
+/// emitted backstop trap ends the process with a signal. The flag is the
+/// failure class the interpreter also reports for a float truncation outside
+/// the exact width range (out of range, not a generic failure).
+unsafe extern "C" fn trap_conversion_probe(
+    _arena: *mut std::ffi::c_void,
+    _from: *const u8,
+    _to: *const u8,
+    out_of_range: i8,
+) {
+    use std::io::Write;
+    let mut stdout = std::io::stdout().lock();
+    let _ = writeln!(stdout, "trap_conversion out_of_range={out_of_range}");
+    let _ = stdout.flush();
+    std::process::exit(TRAP_CONVERSION_EXIT);
+}
+
+/// Float conversions that the exact K-bit range refuses reach the conversion
+/// fault at runtime, with the out-of-range failure class: a finite value one
+/// truncation step past each edge, and nonfinite payloads (NaN, ±∞), which
+/// the interpreter also refuses (`float_truncation_fits_width`). Each case
+/// lowers and runs in a spawned child of this test binary because the trap
+/// contract never returns.
+#[test]
+fn non_native_float_conversions_out_of_range_reach_the_conversion_fault() {
+    const CHILD_CASE: &str = "FABER_CLIF_FLOAT_TRAP_CASE";
+    let cases: [(NumericWidth, f64); 5] = [
+        (NumericWidth::SignedBits(7), -64.5 - 1.0),
+        (NumericWidth::SignedBits(7), 64.0),
+        (NumericWidth::UnsignedBits(9), 512.5),
+        (NumericWidth::UnsignedBits(9), f64::NAN),
+        (NumericWidth::UnsignedBits(9), f64::INFINITY),
+    ];
+    if let Ok(child) = std::env::var(CHILD_CASE) {
+        // Child: run the selected case; the trap probe exits the process from
+        // inside the runtime call.
+        let (width, value) = cases[child.parse::<usize>().expect("a child case index")];
+        let mut types = TypeTable::new();
+        let interner = Interner::new();
+        let cell = MirType::semantic(types.sized_numeric(Primitive::Numerus, width));
+        let program = non_native_float_conversion_program(&types, cell, value);
+        let structs = crate::StructMeta::default();
+        let [tag, _] = run_non_native_float_conversion_image(&types, &interner, &structs, &program);
+        panic!("the out-of-range conversion must reach the trap, not return tag {tag}");
+    }
+    let name = format!(
+        "{}::non_native_float_conversions_out_of_range_reach_the_conversion_fault",
+        module_path!()
+            .split_once("::")
+            .map_or(module_path!(), |(_, path)| path)
+    );
+    for (index, (width, value)) in cases.iter().enumerate() {
+        let child = Command::new(std::env::current_exe().expect("the test binary path"))
+            .arg("--exact")
+            .arg(&name)
+            .arg("--nocapture")
+            .env(CHILD_CASE, index.to_string())
+            .output()
+            .expect("spawn the conversion-trap child");
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert_eq!(
+            child.status.code(),
+            Some(TRAP_CONVERSION_EXIT),
+            "case {index} ({width:?}, {value}) must end inside the conversion trap, stdout: {stdout}"
+        );
+        let expected = "trap_conversion out_of_range=1";
+        assert!(
+            stdout.lines().any(|line| line == expected),
+            "case {index} recorded {stdout:?}"
+        );
+    }
+}
+
+/// A saturating store at a non-native width clamps into the exact K-bit range,
+/// matching the interpreter's saturating-word carrier: out-of-range values
+/// clamp to the nearest edge, in-range values (including the edges themselves)
+/// store unchanged.
+#[test]
+fn non_native_saturating_stores_clamp_to_the_exact_width() {
+    let structs = crate::StructMeta::default();
+    for (width, value, expected) in [
+        (NumericWidth::SignedBits(7), 64, 63),
+        (NumericWidth::SignedBits(7), -65, -64),
+        (NumericWidth::SignedBits(9), 256, 255),
+        (NumericWidth::SignedBits(9), -257, -256),
+        (NumericWidth::SignedBits(9), -1, -1),
+        (NumericWidth::SignedBits(2), 1, 1),
+        (NumericWidth::SignedBits(2), -2, -2),
+        (NumericWidth::UnsignedBits(1), 1, 1),
+        (NumericWidth::UnsignedBits(9), 512, 511),
+        (NumericWidth::UnsignedBits(9), -1, 0),
+        (NumericWidth::UnsignedBits(33), 1 << 33, (1_i64 << 33) - 1),
+        (NumericWidth::SignedBits(40), 1_i64 << 39, (1_i64 << 39) - 1),
+        (
+            NumericWidth::SignedBits(40),
+            -(1_i64 << 39) - 1,
+            -(1_i64 << 39),
+        ),
+    ] {
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let slot = interner.intern("cell");
+        let cell = MirType::semantic(types.intern(radix_types::Type::SaturatingWord(width)));
+        let number = MirType::semantic(types.primitive(Primitive::Numerus));
+        let program = non_native_store_program(
+            cell,
+            number,
+            value,
+            slot,
+            radix_hir::HirStoreKind::Declaration,
+        );
+        let [tag, bits] = run_non_native_store_image(&types, &interner, &structs, &program);
+        assert_eq!(
+            (tag, bits),
+            (crate::abi::TAG_INT, expected),
+            "{width:?} saturating store of {value}"
+        );
+    }
+}
+
 #[test]
 fn returned_u64_shift_crosses_failable_call_as_exact_value() {
     let mut types = TypeTable::new();
