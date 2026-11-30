@@ -2098,10 +2098,7 @@ impl Emitter<'_> {
         let prelude = self.sequence(&mut operands)?;
         let [l, r] = operands;
         // The lift helper takes the tensor first and the scalar second in both orders.
-        let (first, second) = if matches!(l.value, Value::Tensor(_))
-            && !matches!(r.value, Value::Tensor(_))
-            || matches!(l.value, Value::Tensor(_)) && matches!(r.value, Value::Tensor(_))
-        {
+        let (first, second) = if matches!(l.value, Value::Tensor(_)) {
             (l.text, r.text)
         } else {
             (r.text, l.text)
@@ -2909,7 +2906,7 @@ fn tensor_conversion_can_fail(source: TensorElem, target: TensorElem) -> bool {
 
 /// The per-cell store rule of a tensor element conversion, as C text over the source
 /// cell. This is the `tensor_element` rule applied cell by cell: a checked store into a
-/// sized or modular width, the wrapping store into a modular width, the plain width cast
+/// sized width, the wrapping store into a modular width, the plain width cast
 /// into raw bits, and the C cast between float widths and from any integer cell into a
 /// float. A floating source has no store rule without a rounding hint, so `None` names
 /// that pair's refusal at the caller.
