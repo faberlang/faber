@@ -27,6 +27,7 @@ impl KeywordPack for LoopHeadEnPack {
             "ref" => Some("de"),
             "exclusive" => Some("ante"),
             "if" => Some("si"),
+            "via" => Some("via"),
             _ => None,
         }
     }
@@ -799,6 +800,35 @@ fn parses_named_binder_conversion_tails_in_every_head_form() {
             "first binder of {source} must carry a tail"
         );
     }
+}
+
+#[test]
+fn english_head_conversion_tails_stop_before_block() {
+    for source in [
+        "for exclusive 16 let j ↦ f32 { }",
+        "for from xs let j ↦ u32 via hex { }",
+        "for from xs let j ↦ i32 ⊥ d { }",
+        "for from xs with ys let x ↦ f32 with y { }",
+        "for exclusive 16 let mut j ↦ f32 { }",
+    ] {
+        let result = parse_ok_en(source);
+        let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+            panic!("expected itera for {source}");
+        };
+        assert!(stmt.conversions[0][0].is_some(), "{source}");
+        assert!(matches!(stmt.body, IfBody::Block(_)), "{source}");
+    }
+}
+
+#[test]
+fn parenthesized_head_default_can_be_an_empty_constructor() {
+    let result = parse_ok_la("itera ex xs sit j ↦ i32 ⊥ (D {}) { tacet }");
+    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected itera");
+    };
+    let tail = stmt.conversions[0][0].as_ref().expect("conversion tail");
+    assert!(tail.recovery.is_some());
+    assert!(matches!(stmt.body, IfBody::Block(_)));
 }
 
 #[test]

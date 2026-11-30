@@ -474,7 +474,13 @@ impl Parser {
                             BindingPattern::Ident(_) => {
                                 let arrow_span = self.current_span();
                                 self.advance();
-                                Some(self.parse_conversion_tail(arrow_span)?)
+                                // The recovery is parsed without opening an expression
+                                // context; reserve empty braces for this loop's body.
+                                let previous_sort_bar = self.sort_body_barred_at;
+                                self.sort_body_barred_at = Some(self.expression_contexts);
+                                let tail = self.parse_conversion_tail(arrow_span);
+                                self.sort_body_barred_at = previous_sort_bar;
+                                Some(tail?)
                             }
                             _ => {
                                 return Err(ParseError::structured(
