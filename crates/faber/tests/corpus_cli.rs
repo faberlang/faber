@@ -2314,3 +2314,36 @@ fn corpus_c_runs_entryless_check_only_case_cleanly() {
     assert_eq!(row["status"], "pass", "{row}");
     assert_eq!(row["exit"], 0, "{row}");
 }
+
+/// The reference suite's own host-helper-effect case is declaration-only with
+/// `check_only = true` and no entry, so the C lane must replace the emitter's no-entry trap
+/// `main`, build the artifact through the harness default C recipe, and judge the case by its
+/// lowering instead of the trap's exit 70.
+#[cfg(feature = "hir-c")]
+#[test]
+fn corpus_c_runs_reference_host_helper_effect_case() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repository root");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .arg("corpus")
+        .arg(root.join("corpus/reference"))
+        .args(["--target", "c"])
+        .args(["--case", "kernel/host-helper-effect.fab"])
+        .output()
+        .expect("run the reference suite on the C target");
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let rows = records(&output.stdout);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[1]["cases"], 1, "{}", rows[1]);
+    let row = &rows[0];
+    assert_eq!(row["case"], "kernel/host-helper-effect.fab", "{row}");
+    assert_eq!(row["status"], "pass", "{row}");
+    assert_eq!(row["exit"], 0, "{row}");
+}
