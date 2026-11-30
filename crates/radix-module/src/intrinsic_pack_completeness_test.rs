@@ -12,7 +12,7 @@
 
 use super::LocalePack;
 use crate::intrinsics::{INTRINSICS, IntrinsicReceiver};
-use radix_intrinsics::{SERMO_VIEW_METHODS, SermoViewKind};
+use radix_intrinsics::{SERMO_VIEW_METHODS, STAGED_INDEXED_ROWS, SermoViewKind};
 use std::collections::BTreeSet;
 
 /// Load a pack's **owned** rows from the raw file (no `inherits` merge).
@@ -524,4 +524,25 @@ fn channel_view_method_rows_are_owned_and_resolve_in_every_pack() {
             .collect();
         assert_eq!(tuus.len(), 4, "{locale}: tuus view surfaces collide: {tuus:?}");
     }
+}
+
+#[test]
+fn staged_indexed_locale_surfaces_are_recognized_without_method_admission() {
+    let path = crate::locale::workspace_locale_pack_path("en");
+    let source = std::fs::read_to_string(path)
+        .unwrap()
+        .replace("gather = \"gather\"", "gather = \"gather\"\nscatter = \"scatter\"");
+    let en = LocalePack::from_toml_str(&source).unwrap();
+    assert!(super::validate_locale_pack(&en).is_empty());
+    let collision = LocalePack::from_toml_str(&source.replace("scatter = \"scatter\"", "scatter = \"gather\""));
+    assert!(matches!(collision, Err(super::LocalePackLoadError::Validation(issues))
+        if issues.iter().any(|issue| matches!(issue,
+            super::LocalePackIssue::DuplicateIntrinsicSurface { receiver: IntrinsicReceiver::Tensor, surface }
+                if surface == "gather"))));
+    for row in STAGED_INDEXED_ROWS {
+        assert_eq!(en.intrinsic_surface(row.faber_name), row.faber_name);
+        assert_eq!(en.intrinsic_canonical(row.receiver, row.faber_name), Some(row.faber_name));
+        assert!(radix_intrinsics::lookup_method(row.receiver, row.faber_name, row.arg_count).is_none());
+    }
+    assert_eq!(en.intrinsic_canonical(IntrinsicReceiver::List, "scatter"), None);
 }

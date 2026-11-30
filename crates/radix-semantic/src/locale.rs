@@ -41,7 +41,9 @@ use crate::{
     primitive_type_specs, tensor_family_type_specs,
 };
 use radix_diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase};
-use radix_intrinsics::{INTRINSICS, IntrinsicReceiver, SERMO_VIEW_METHODS, SermoViewKind};
+use radix_intrinsics::{
+    INTRINSICS, IntrinsicReceiver, SERMO_VIEW_METHODS, STAGED_INDEXED_ROWS, SermoViewKind,
+};
 use radix_lexer::{
     KeywordGroupSpec, KeywordSpec, TokenKind, keyword_group_specs, keyword_specs,
     keyword_spelling_for_token, keyword_token_kind, lookup_keyword_spec,
@@ -979,7 +981,7 @@ fn build_type_binding_by_spelling(
 /// Build the canonical intrinsic name → localized surface cache.
 ///
 /// Keys borrow the static intrinsic registry (`&'static str` from
-/// `INTRINSICS`), mirroring `build_keyword_surfaces`. Pack rows whose
+/// `INTRINSICS` and the staged indexed rows), mirroring `build_keyword_surfaces`. Pack rows whose
 /// canonical key the registry does not own are skipped here and reported as
 /// [`LocalePackIssue::UnknownIntrinsic`] at validation. Repeated registry rows
 /// for one canonical name (same family, different arity, e.g. `laminatio`)
@@ -988,7 +990,7 @@ fn build_intrinsic_surfaces(
     intrinsics: &BTreeMap<String, IntrinsicBinding>,
 ) -> HashMap<&'static str, String> {
     let mut surfaces = HashMap::new();
-    for entry in INTRINSICS {
+    for entry in INTRINSICS.iter().chain(STAGED_INDEXED_ROWS) {
         if let Some(binding) = intrinsics.get(entry.faber_name) {
             surfaces.insert(entry.faber_name, binding.canonical.clone());
         }
@@ -1013,7 +1015,7 @@ fn build_intrinsic_canonical_by_surface(
     intrinsics: &BTreeMap<String, IntrinsicBinding>,
 ) -> HashMap<IntrinsicReceiver, HashMap<String, String>> {
     let mut by_family: HashMap<IntrinsicReceiver, HashMap<String, String>> = HashMap::new();
-    for entry in INTRINSICS {
+    for entry in INTRINSICS.iter().chain(STAGED_INDEXED_ROWS) {
         let Some(binding) = intrinsics.get(entry.faber_name) else {
             continue;
         };
@@ -2638,7 +2640,7 @@ fn validate_intrinsics(pack: &LocalePack, issues: &mut Vec<LocalePackIssue>) {
         HashMap::new();
     for (key, binding) in &pack.intrinsics {
         let mut registered = false;
-        for entry in INTRINSICS {
+        for entry in INTRINSICS.iter().chain(STAGED_INDEXED_ROWS) {
             if entry.faber_name != key {
                 continue;
             }

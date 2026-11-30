@@ -837,6 +837,10 @@ pub const INDEXED_SCATTER_ROW: MethodIntrinsic = MethodIntrinsic {
     )
 };
 
+/// Rows reserved for indexed tensor calls but not yet in ordinary method lookup.
+/// Locale validation may recognize their names without admitting the calls.
+pub static STAGED_INDEXED_ROWS: &[MethodIntrinsic] = &[INDEXED_GATHER_ROW, INDEXED_SCATTER_ROW];
+
 const ATTENTION_UNCACHED: MethodIntrinsic = MethodIntrinsic {
     receiver: IntrinsicReceiver::Tensor,
     faber_name: "attention",
