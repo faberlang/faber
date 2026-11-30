@@ -170,6 +170,8 @@ pub(crate) struct LoopWitnesses {
     pub(crate) axis_sugar: FxHashMap<HirId, HirAxisSugar>,
     /// Scan expression IDs mapped to the exact body local carrying a head conversion.
     pub(crate) scan_binder_conversions: FxHashMap<HirId, DefId>,
+    /// Ordered reduction prelude witnesses, including duplicates for validation.
+    pub(crate) reduction_preludes: FxHashMap<HirId, Vec<Vec<HirId>>>,
     /// Range `Itera` expression IDs mapped to their synthesized leading `apud` coordinate local.
     pub(crate) range_coordinates: FxHashMap<HirId, HirRangeCoordinate>,
 }
@@ -294,7 +296,15 @@ impl PresentationIndex {
             }
         }
 
+        let mut reduction_preludes: FxHashMap<HirId, Vec<Vec<HirId>>> = FxHashMap::default();
+        for witness in &presentation.reduction_preludes {
+            reduction_preludes
+                .entry(witness.reduction)
+                .or_default()
+                .push(witness.locals.clone());
+        }
         let loops = LoopWitnesses {
+            reduction_preludes,
             axis_sugar: presentation
                 .loops
                 .axis_sugar

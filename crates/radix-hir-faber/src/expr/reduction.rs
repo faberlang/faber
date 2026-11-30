@@ -35,6 +35,7 @@ struct BinderBodyClause<'a> {
     binder: Symbol,
     extra_binders: &'a [(DefId, Symbol)],
     filter: Option<&'a HirExpression>,
+    conversion: Option<&'a HirExpression>,
     body: &'a HirBlock,
     mutable: bool,
     allow_compact_therefore: bool,
@@ -116,12 +117,22 @@ impl crate::FaberCodegen<'_> {
             body,
             identity,
             mutable,
+            prelude,
+            raw_binding,
             ..
         } = &expr.kind
         else {
             return;
         };
 
+        let conversion = self.find_reduction_binder_conversion(
+            expr.id,
+            prelude,
+            *binding,
+            *raw_binding,
+            *mutable,
+            body.is_some(),
+        );
         self.write_reduction_head(*op, body.is_some() || filter.is_some(), env.surface, writer);
         writer.write(" ");
         self.write_reduction_source(source, true, env, writer);
@@ -147,6 +158,7 @@ impl crate::FaberCodegen<'_> {
                     binder,
                     extra_binders: &extra_binders,
                     filter: filter.as_deref(),
+                    conversion,
                     body,
                     mutable: *mutable,
                     allow_compact_therefore: identity.is_none(),
@@ -170,6 +182,77 @@ impl crate::FaberCodegen<'_> {
             writer.write(" ");
             self.write_expr_env(identity, env, writer);
         }
+    }
+
+    /// Recover only a witnessed conversion that can be represented by a head tail.
+    fn find_reduction_binder_conversion<'a>(
+        &self,
+        id: HirId,
+        prelude: &'a [radix_hir::HirStatement],
+        binding: Option<(DefId, Symbol)>,
+        raw: Option<(DefId, Symbol)>,
+        mutable: bool,
+        has_body: bool,
+    ) -> Option<&'a HirExpression> {
+        let witnesses = self.presentation.loops.reduction_preludes.get(&id);
+        if prelude.is_empty() && witnesses.is_none() && raw.is_none() {
+            return None;
+        }
+        let issue = if prelude.is_empty() && witnesses.is_some() {
+            "reduction_prelude_witness_orphan"
+        } else if !prelude.is_empty() && witnesses.is_none() {
+            "reduction_prelude_witness_missing"
+        } else {
+            "reduction_prelude_witness_mismatch"
+        };
+        let valid = || {
+            let [ids] = witnesses?.as_slice() else {
+                return None;
+            };
+            // Multiple prelude locals cannot be represented by a single authored tail.
+            let [statement] = prelude else { return None };
+            if ids.as_slice() != [statement.id] {
+                return None;
+            }
+            let HirStatementKind::Local(local) = &statement.kind else {
+                return None;
+            };
+            let (binder, name) = binding?;
+            let (raw_id, _) = raw?;
+            if local.def_id != binder
+                || local.name != name
+                || binder == raw_id
+                || local.mutable != mutable
+                || !has_body
+                || local.is_await
+                || local.runtime_provided
+                || local.await_store.is_some()
+                || !matches!(local.size, radix_hir::HirLocalSize::None)
+            {
+                return None;
+            }
+            let init = local.init.as_ref()?;
+            let HirExpressionKind::Conversio {
+                source,
+                implicit: None,
+                ..
+            } = &init.kind
+            else {
+                return None;
+            };
+            if !matches!(source.kind, HirExpressionKind::Path(id) if id == raw_id) {
+                return None;
+            }
+            Some(init)
+        };
+        if let Some(init) = valid() {
+            return Some(init);
+        }
+        self.record_type_emission_error(CodegenError {
+            message: "reduction prelude cannot be re-emitted faithfully".into(),
+            args: vec![DiagnosticArg::new("issue", issue)],
+        });
+        None
     }
 
     /// Emit the reduction head glyph (`∑`/`∏`/`∀`/`∃`) or `reducta via <op>`.
@@ -391,6 +474,7 @@ impl crate::FaberCodegen<'_> {
                     binder,
                     extra_binders: &[],
                     filter: None,
+                    conversion: None,
                     body,
                     mutable: *mutable,
                     allow_compact_therefore: false,
@@ -412,6 +496,10 @@ impl crate::FaberCodegen<'_> {
         writer.write(loop_binder_keyword(clause.mutable, env.surface));
         writer.write(" ");
         writer.write(&self.symbol_to_string(clause.binder));
+        if let Some(conversion) = clause.conversion {
+            writer.write(" ↦ ");
+            self.write_scan_conversion_tail(conversion, env, writer);
+        }
         for &(_, extra) in clause.extra_binders {
             writer.write(" ");
             writer.write(env.surface.keyword(TokenKind::Et));

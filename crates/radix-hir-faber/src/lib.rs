@@ -131,3 +131,6 @@ mod public_import_binding_test;
 
 #[cfg(test)]
 mod policy_param_roundtrip_test;
+
+#[cfg(test)]
+mod reduction_prelude_emit_test;
