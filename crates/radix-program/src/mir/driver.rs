@@ -140,22 +140,26 @@ pub fn with_interpreted_lowered_package_mir<R>(
     seams: &MirSeams,
     run: impl for<'a> FnOnce(&LoweredMirUnit<'a>) -> R,
 ) -> Result<R, Vec<Diagnostic>> {
-    with_interpreted_lowered_package_mir_with_timing(config, input, seams, |lowered, _| {
+    with_interpreted_lowered_package_mir_with_timing(config, input, &[], seams, |lowered, _| {
         run(lowered)
     })
 }
 
 /// [`with_interpreted_lowered_package_mir`] that lends package-analysis and MIR-preparation times.
+///
+/// `argumenta` are planned as concrete CLI values, so a required `@ operand` binds from them
+/// exactly as it does on an interpreted run. An empty vector leaves required operands unbound.
 pub fn with_interpreted_lowered_package_mir_with_timing<R>(
     config: &Config,
     input: &Path,
+    argumenta: &[String],
     seams: &MirSeams,
     run: impl for<'a> FnOnce(&LoweredMirUnit<'a>, super::MirPreparationTiming) -> R,
 ) -> Result<R, Vec<Diagnostic>> {
     with_prepared_package_mir_with_cli_mode_and_consumer(
         config,
         input,
-        &[],
+        argumenta,
         CliPlanningMode::Parsed,
         PackageMirConsumer::Interpreted,
         seams,
@@ -166,7 +170,9 @@ pub fn with_interpreted_lowered_package_mir_with_timing<R>(
 /// [`with_interpreted_lowered_package_mir`] that also lends the entry's native `--help` text.
 ///
 /// The text is the single-command root help a native process entry carries; see
-/// `PreparedPackageMir::native_help`. It is `None` for any other entry.
+/// `PreparedPackageMir::native_help`. It is `None` for any other entry. `argumenta` select the
+/// concrete CLI values planned for a run, as in
+/// [`with_interpreted_lowered_package_mir_with_timing`].
 ///
 /// # Errors
 /// As [`with_interpreted_lowered_package_mir`].
@@ -176,13 +182,14 @@ pub fn with_interpreted_lowered_package_mir_with_timing<R>(
 pub fn with_interpreted_lowered_package_mir_and_native_help<R>(
     config: &Config,
     input: &Path,
+    argumenta: &[String],
     seams: &MirSeams,
     run: impl for<'a> FnOnce(&LoweredMirUnit<'a>, Option<&str>) -> R,
 ) -> Result<R, Vec<Diagnostic>> {
     with_prepared_package_mir_with_cli_mode_and_consumer(
         config,
         input,
-        &[],
+        argumenta,
         CliPlanningMode::Parsed,
         PackageMirConsumer::Interpreted,
         seams,

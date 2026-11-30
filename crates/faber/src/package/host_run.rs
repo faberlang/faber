@@ -284,7 +284,7 @@ pub fn run_swift(
     let result = if !routing.no_package
         && super::cmd::use_package_compiler(target, &input, routing.package)
     {
-        super::cmd::package_compile_result(&config, &input, target)
+        super::cmd::package_compile_result(&config, &input, target, &[])
     } else if routing.no_package {
         let source = match std::fs::read_to_string(&input) {
             Ok(source) => source,

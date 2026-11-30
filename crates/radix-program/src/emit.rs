@@ -787,6 +787,19 @@ fn clif_leaf_gate(lowered: &crate::mir::LoweredMirUnit<'_>, input: &Path) -> Opt
 /// effective-target policy and library-body linking, not interpreter execution.
 /// Local and external library definitions are merged with their arenas and
 /// lowering metadata before the backend sees the `ValidatedMir` token.
+/// Required CLI operands are refused, as for other build routes. Run routes can
+/// supply values via [`compile_package_clif_with_arguments`].
+#[cfg(feature = "mir-clif")]
+#[must_use]
+pub fn compile_package_clif(
+    config: &Config,
+    input: &Path,
+    mir_seams: &crate::mir::MirSeams,
+) -> CompileResult {
+    compile_package_clif_with_arguments(config, input, mir_seams, &[])
+}
+
+/// Compile a package for CLIF with concrete run arguments.
 ///
 /// [`radix_module::ClifEngine`] selects object bytes for later linking or an
 /// in-memory JIT program using the configured runtime symbols. Both routes run
@@ -802,9 +815,9 @@ fn clif_leaf_gate(lowered: &crate::mir::LoweredMirUnit<'_>, input: &Path) -> Opt
 /// # Errors
 ///
 /// Returns no output and preparation, CLI-planning, contract, linking, lowering,
-/// validation, leaf-capability, or native-emission diagnostics on failure. CLI
-/// preparation receives no runtime arguments, so required operands can reject
-/// emission before codegen.
+/// validation, leaf-capability, or native-emission diagnostics on failure. `argumenta`
+/// supply the concrete CLI values a run plans; an empty vector rejects a required
+/// operand before codegen, which is the build/emission contract.
 ///
 /// # Panics
 ///
@@ -813,14 +826,16 @@ fn clif_leaf_gate(lowered: &crate::mir::LoweredMirUnit<'_>, input: &Path) -> Opt
 /// compilation refusals, not panics in callbacks or the native backend.
 #[cfg(feature = "mir-clif")]
 #[must_use]
-pub fn compile_package_clif(
+pub fn compile_package_clif_with_arguments(
     config: &Config,
     input: &Path,
     mir_seams: &crate::mir::MirSeams,
+    argumenta: &[String],
 ) -> CompileResult {
     let emitted = crate::mir::with_interpreted_lowered_package_mir_and_native_help(
         config,
         input,
+        argumenta,
         mir_seams,
         |lowered, native_help| {
             if let Some(diagnostic) = clif_leaf_gate(lowered, input) {
@@ -883,10 +898,12 @@ pub fn compile_package_clif_with_timing(
     config: &Config,
     input: &Path,
     mir_seams: &crate::mir::MirSeams,
+    argumenta: &[String],
 ) -> Result<(radix_module::Output, crate::mir::MirPreparationTiming, u64), Vec<Diagnostic>> {
     let emitted = crate::mir::with_interpreted_lowered_package_mir_with_timing(
         config,
         input,
+        argumenta,
         mir_seams,
         |lowered, timing| {
             if let Some(diagnostic) = clif_leaf_gate(lowered, input) {

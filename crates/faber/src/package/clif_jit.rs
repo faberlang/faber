@@ -73,6 +73,7 @@ fn compile_jit(
     kernel: crate::package::KernelPolicy,
     routing: crate::package::HostRunRouting,
     import_base_override: Option<(PathBuf, PathBuf)>,
+    program_args: &[String],
 ) -> JitCompile {
     let target = Target::MirClif;
     let is_package = !routing.no_package
@@ -101,7 +102,7 @@ fn compile_jit(
         )));
     config.import_base_override = import_base_override;
     let result: CompileResult = if is_package {
-        package_compile_result(&config, &input_path, target)
+        package_compile_result(&config, &input_path, target, program_args)
     } else {
         radix::module::Compiler::new(config).compile(&input_path)
     };
@@ -282,6 +283,7 @@ pub fn cmd_run_clif_jit(
         kernel,
         routing,
         None,
+        program_args,
     );
     if routing.no_package {
         match &mut compiled {
@@ -376,6 +378,7 @@ fn run_clif_jit_with_stats(
             &config,
             input,
             &crate::package::mir::faber_mir_seams(),
+            program_args,
         ) {
             Ok(result) => result,
             Err(diagnostics) => {
@@ -668,6 +671,7 @@ fn run_default_engine_with_staged(
         kernel,
         routing,
         kernels.and_then(|k| k.config.import_base_override.clone()),
+        program_args,
     );
     if let Some(display) = remap_display {
         match &mut compiled {

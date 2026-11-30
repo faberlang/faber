@@ -1067,6 +1067,10 @@ mod imported_conversation_recv_test;
 #[path = "../package_test.rs"]
 mod tests;
 
+#[cfg(all(feature = "mir-clif", test))]
+#[path = "../package_clif_cli_test.rs"]
+mod package_clif_cli_test;
+
 #[cfg(all(test, feature = "hir-go"))]
 mod go_struct_error_test;
 

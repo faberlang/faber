@@ -742,7 +742,7 @@ pub fn cmd_build(
         crate::library::configure_embedded_library_home_if_unset();
     }
     let result = if is_package {
-        package_compile_result(&config, &input_path, target)
+        package_compile_result(&config, &input_path, target, &[])
     } else {
         let compiler = radix::module::Compiler::new(config.clone());
         match stdin_source.as_deref() {
@@ -2376,19 +2376,22 @@ pub fn cmd_emit_package(
 /// Wasm emits the merged module's WAT text here, while the linked `.wasm` binary is the separate
 /// build command's artifact. Unsupported package shapes and compile failures return no output with
 /// diagnostics rather than falling back to the module compiler. The caller owns feature gating and
-/// failure presentation.
+/// failure presentation. `argumenta` are the run's CLI values for the `clif` arm; the target-driven
+/// arms and build callers pass an empty vector.
 #[cfg_attr(not(feature = "mir-clif"), allow(unused_variables))]
 pub(super) fn package_compile_result(
     config: &radix::module::Config,
     input_path: &Path,
     target: Target,
+    argumenta: &[String],
 ) -> CompileResult {
     #[cfg(feature = "mir-clif")]
     if target == Target::MirClif {
-        return radix::program::emit::compile_package_clif(
+        return radix::program::emit::compile_package_clif_with_arguments(
             config,
             input_path,
             &super::mir::faber_mir_seams(),
+            argumenta,
         );
     }
     #[cfg(feature = "mir-sexp")]
@@ -2443,7 +2446,7 @@ pub fn compile_clif_package_input(input: &Path) -> CompileResult {
             };
         }
     };
-    package_compile_result(&config, &path, Target::MirClif)
+    package_compile_result(&config, &path, Target::MirClif, &[])
 }
 
 /// Emit Metal Shading Language source from a package entry and its linked imports.
@@ -2737,7 +2740,10 @@ pub fn compile_package_input(
     let config = kernel.apply(config.with_warn_policy(warn_policy.clone()), Some(&path));
     // The package emitter owns target routing, including the `clif` object and
     // `sexp` merged-program lanes that have no plan-driven package assembly.
-    (package_compile_result(&config, &path, target), locale_pack)
+    (
+        package_compile_result(&config, &path, target, &[]),
+        locale_pack,
+    )
 }
 
 /// Limit permissive checking to undefined names/members and absent imports.

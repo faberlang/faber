@@ -135,6 +135,7 @@ fn interpreted_lowered_route_exposes_analysis_and_mir_timings() {
     let timing = with_interpreted_lowered_package_mir_with_timing(
         &Config::default(),
         &entry,
+        &[],
         &crate::test_support::test_mir_seams(),
         |_lowered, timing| timing,
     )
