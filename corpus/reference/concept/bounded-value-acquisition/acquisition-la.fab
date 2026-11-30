@@ -17,6 +17,11 @@ functio local_return() → lista<numerus, magnitudo 4> {
     redde local
 }
 
+functio copy_return(lista<numerus, magnitudo 4> source) → lista<numerus, magnitudo 4> {
+    sit lista<numerus, magnitudo 4> result ← exemplum source
+    redde result
+}
+
 incipit {
     sit lista<numerus, magnitudo 4> a ← [1]
     sit lista<numerus, magnitudo 4> b ← exemplum a
@@ -26,9 +31,11 @@ incipit {
     sit (lista<numerus, magnitudo 4>) → numerus read ← (lista<numerus, magnitudo 4> values) → numerus ∴ values[0]
     nota b[0] + read(c)
     nota local_return()[0]
+    nota copy_return(b)[0]
 }
 
 +++ text stdout
 1
 2
 3
+1

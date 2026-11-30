@@ -17,6 +17,11 @@ fn local_return() → list<int, size 4> {
     return local
 }
 
+fn copy_return(list<int, size 4> source) → list<int, size 4> {
+    let list<int, size 4> result ← copy source
+    return result
+}
+
 main {
     let list<int, size 4> a ← [1]
     let list<int, size 4> b ← copy a
@@ -26,9 +31,11 @@ main {
     let (list<int, size 4>) → int read ← (list<int, size 4> values) → int ∴ values[0]
     print b[0] + read(c)
     print local_return()[0]
+    print copy_return(b)[0]
 }
 
 +++ text stdout
 1
 2
 3
+1
