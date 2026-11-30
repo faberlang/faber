@@ -397,8 +397,8 @@ impl FunctionBuilder<'_> {
     /// Structs/records require entries; maps also accept literal JSON objects;
     /// arrays/vectors/sets require array syntax; enums require a direct path to
     /// a known variant call. Applied struct targets retain their arguments.
-    /// Dispatch inspects the target's outer type directly, without peeling an
-    /// alias. The caller must supply the constructor shape this dispatcher accepts.
+    /// Dispatch peels target aliases before selecting the constructor shape.
+    /// Existing values of the same collection type also permit identity ascription.
     ///
     /// Object construction lowers entry values instead of evaluating `source`
     /// as a separate expression. Enum construction similarly uses the resolved
@@ -423,6 +423,10 @@ impl FunctionBuilder<'_> {
         entries: Option<&Vec<HirObjectField>>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        let mut target = target;
+        while let Type::Alias(_, inner) = self.types.get(target) {
+            target = *inner;
+        }
         // An explicitly parameterised constructor (`Cista<int> { … }`) carries
         // the applied type as the cast target: construct the struct at that
         // applied type, as the inferred form does.
@@ -444,6 +448,23 @@ impl FunctionBuilder<'_> {
         {
             return self.lower_matrix_from_nested_lista(elements, rows, columns, MirType::semantic(target), expr);
         }
+        // Existing collection values are identity ascriptions, not literals to
+        // reconstruct. Keep literal handling below for contextual element types.
+        if entries.is_none()
+            && matches!(
+                self.types.get(target),
+                Type::Array(_) | Type::Vector(_, _) | Type::Set(_) | Type::Map(_, _) | Type::Ledger(_, _)
+            )
+            && !matches!(
+                &source.kind,
+                HirExpressionKind::Array(_)
+                    | HirExpressionKind::Literal(HirLiteral::JsonValor(radix_syntax::JsonValue::Object(_)))
+            )
+            && source.ty.is_some_and(|ty| self.types.equals(ty, target))
+        {
+            let operand = self.lower_expr_value(source)?;
+            return Some(self.assign_temp(MirValueKind::Operand(operand), MirType::semantic(target), expr.span));
+        }
         match self.types.get(target) {
             Type::Struct(def_id) => {
                 let def_id = *def_id;
@@ -456,6 +477,16 @@ impl FunctionBuilder<'_> {
             }
             Type::Record(field_tys) => {
                 let field_tys = field_tys.clone();
+                if entries.is_none()
+                    && source.ty.is_some_and(|mut ty| {
+                        while let Type::Alias(_, inner) = self.types.get(ty) {
+                            ty = *inner;
+                        }
+                        ty == target
+                    })
+                {
+                    return self.lower_expr_value(source);
+                }
                 let Some(entries) = entries else {
                     self.errors.push(MirError::unsupported(
                         expr.span,

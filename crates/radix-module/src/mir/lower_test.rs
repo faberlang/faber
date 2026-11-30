@@ -6794,3 +6794,68 @@ fn char_classification_ascii_literal_receiver_is_rejected() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn alias_class_head_construction_lowers_struct() {
+    let source = r#"
+class C<T> { let T value }
+type SV = C<int>
+fn build() → int {
+    let SV sv ← SV { value = 7 }
+    return sv.value
+}
+"#;
+    let session = Session::new(Config::default().with_target(Target::HirTypeScript));
+    let unit = crate::driver::analyze_source(&session, "test.fab", source, AnalyzeRequest::default())
+        .expect("analysis succeeds");
+    let dump = dump_analyzed_unit(unit.application_view()).expect("MIR lowering succeeds");
+    assert!(dump.contains("construct struct def#"), "{dump}");
+    assert!(!dump.contains("verte cast before aggregate MIR lowering"));
+}
+
+#[test]
+fn alias_record_identity_ascription_lowers() {
+    let source = r#"
+type R = record<value: int>
+fn read() → int {
+    let record<value: int> original ← record<value: int> { value = 7 }
+    let R copy ← original ∷ R
+    return copy.value
+}
+"#;
+    let session = Session::new(Config::default().with_target(Target::HirTypeScript));
+    let unit = crate::driver::analyze_source(&session, "test.fab", source, AnalyzeRequest::default())
+        .expect("analysis succeeds");
+    let dump = dump_analyzed_unit(unit.application_view()).expect("MIR lowering succeeds");
+    assert!(dump.contains("construct record"), "{dump}");
+}
+
+#[test]
+fn alias_collection_identity_ascription_lowers() {
+    let source = r#"
+type Numbers = list<int>
+type NumbersAgain = Numbers
+type Vec2 = vector<f32, size 2>
+type Unique = set<int>
+type Scores = map<string, int>
+fn read() {
+    let list<int> xs ← [7, 8]
+    let NumbersAgain ys ← xs ∷ NumbersAgain
+    print ys
+    let vector<f32, size 2> v ← [1.0, 2.0] ↦ vector<f32, size 2>
+    let Vec2 w ← v ∷ Vec2
+    print w[1]
+    let set<int> s ← [3, 4, 3]
+    let Unique t ← s ∷ Unique
+    print t.length(), t.has(4)
+    let map<string, int> m ← { "a": 10 }
+    let Scores n ← m ∷ Scores
+    print n.length(), n["a"]
+}
+"#;
+    let session = Session::new(Config::default().with_target(Target::MirClif));
+    let unit = crate::driver::analyze_source(&session, "test.fab", source, AnalyzeRequest::default())
+        .expect("analysis succeeds");
+    let dump = dump_analyzed_unit(unit.application_view()).expect("MIR lowering succeeds");
+    assert!(dump.contains("construct array"), "{dump}");
+}

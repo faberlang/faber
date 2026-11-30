@@ -314,3 +314,184 @@ fn record_copy_with_changes_projects_unchanged_collection_fields_from_the_source
         });
     assert!(!copied, "record copy must not duplicate an unchanged collection field");
 }
+
+#[test]
+fn alias_named_record_construction_lowers_through_alias_chain() {
+    let mut types = TypeTable::new();
+    let int_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let field = Symbol(1);
+    let record = types.record([(field, int_ty)]);
+    let alias = types.intern(Type::Alias(DefId(1), record));
+    let alias_chain = types.intern(Type::Alias(DefId(2), alias));
+    let span = Span::default();
+    let value =
+        HirExpression { id: HirId(1), kind: HirExpressionKind::Literal(HirLiteral::Int(9)), ty: Some(int_ty), span };
+    let entries = vec![HirObjectField { key: HirObjectKey::Ident(field), value: Some(value.clone()) }];
+    let expr = HirExpression {
+        id: HirId(2),
+        kind: HirExpressionKind::Verte {
+            source: Box::new(value.clone()),
+            target: alias_chain,
+            entries: Some(entries.clone()),
+        },
+        ty: Some(record),
+        span,
+    };
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(span);
+    builder.switch_to(entry);
+    builder
+        .lower_verte(&value, alias_chain, Some(&entries), &expr)
+        .expect("alias record lowers");
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+    assert!(builder.blocks.iter().flat_map(|block| &block.statements).any(|statement| matches!(&statement.kind, MirStatementKind::Construct { aggregate, .. } if aggregate.kind == MirAggregateKind::Record)));
+}
+
+#[test]
+fn alias_named_record_without_entries_is_refused() {
+    let mut types = TypeTable::new();
+    let int_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let record = types.record([(Symbol(1), int_ty)]);
+    let alias = types.intern(Type::Alias(DefId(1), record));
+    let span = Span::default();
+    let source =
+        HirExpression { id: HirId(1), kind: HirExpressionKind::Literal(HirLiteral::Int(1)), ty: Some(int_ty), span };
+    let expr = HirExpression {
+        id: HirId(2),
+        kind: HirExpressionKind::Verte { source: Box::new(source.clone()), target: alias, entries: None },
+        ty: Some(record),
+        span,
+    };
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(span);
+    builder.switch_to(entry);
+    assert!(builder.lower_verte(&source, alias, None, &expr).is_none());
+    assert!(builder.errors.iter().any(|error| {
+        error
+            .issue
+            .contains("record_construction_without_object_entries")
+    }));
+}
+
+#[test]
+fn alias_named_record_identity_ascription_lowers() {
+    let mut types = TypeTable::new();
+    let int_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let record = types.record([(Symbol(1), int_ty)]);
+    let alias = types.intern(Type::Alias(DefId(1), record));
+    let chain = types.intern(Type::Alias(DefId(2), alias));
+    let span = Span::default();
+    let def = DefId(17);
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(span);
+    builder.switch_to(entry);
+    let local = builder.add_test_binding(def, MirType::semantic(record), false);
+    for source_ty in [record, alias, chain] {
+        let source = HirExpression { id: HirId(1), kind: HirExpressionKind::Path(def), ty: Some(source_ty), span };
+        let expr = HirExpression {
+            id: HirId(2),
+            kind: HirExpressionKind::Verte { source: Box::new(source.clone()), target: chain, entries: None },
+            ty: Some(chain),
+            span,
+        };
+        let result = builder
+            .lower_verte(&source, chain, None, &expr)
+            .expect("record identity lowers");
+        assert!(matches!(result, MirOperand::Place(place) if place.base == MirPlaceBase::Local(local)));
+    }
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+}
+
+#[test]
+fn alias_named_collection_identity_ascription_and_incompatible_refusal() {
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let width = types.intern_index(IndexExpr::Literal(2));
+    let array = types.array(int);
+    let vector = types.intern(Type::Vector(int, width));
+    let set = types.set(int);
+    let map = types.map(text, int);
+    let ledger = types.ledger(text, int);
+    let wrong_array = types.array(text);
+    let wrong_vector = types.intern(Type::Vector(text, width));
+    let wrong_set = types.set(text);
+    let wrong_map = types.map(text, text);
+    let wrong_ledger = types.ledger(text, text);
+    let span = Span::default();
+    for (i, (target, wrong, issue)) in [
+        (array, wrong_array, "array_construction_from_non_array_source"),
+        (vector, wrong_vector, "vector_construction_from_non_array_source"),
+        (set, wrong_set, "set_construction_from_non_array_source"),
+        (map, wrong_map, "map_construction_without_object_entries"),
+        (ledger, wrong_ledger, "map_construction_without_object_entries"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let alias = types.intern(Type::Alias(DefId(100 + i as u32), target));
+        let chain = types.intern(Type::Alias(DefId(110 + i as u32), alias));
+        let def = DefId(17);
+        let mut builder = FunctionBuilder::new(&types);
+        let entry = builder.fresh_block(span);
+        builder.switch_to(entry);
+        let local = builder.add_test_binding(def, MirType::semantic(target), false);
+        for source_ty in [target, alias, chain] {
+            let source = HirExpression { id: HirId(1), kind: HirExpressionKind::Path(def), ty: Some(source_ty), span };
+            let expr = HirExpression {
+                id: HirId(2),
+                kind: HirExpressionKind::Verte { source: Box::new(source.clone()), target: chain, entries: None },
+                ty: Some(chain),
+                span,
+            };
+            let result = builder
+                .lower_verte(&source, chain, None, &expr)
+                .expect("identity lowers");
+            let MirOperand::Temp(temp) = result else {
+                panic!("identity must materialize at the target type");
+            };
+            assert!(builder.blocks.iter().flat_map(|block| &block.statements).any(|statement| {
+                matches!(&statement.kind, MirStatementKind::Assign { place, value }
+                    if place.base == MirPlaceBase::Temp(temp)
+                        && value.ty == MirType::semantic(target)
+                        && matches!(&value.kind, MirValueKind::Operand(MirOperand::Place(source_place)) if source_place.base == MirPlaceBase::Local(local)))
+            }));
+        }
+        assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+        let source = HirExpression { id: HirId(3), kind: HirExpressionKind::Path(def), ty: Some(wrong), span };
+        let expr = HirExpression {
+            id: HirId(4),
+            kind: HirExpressionKind::Verte { source: Box::new(source.clone()), target: chain, entries: None },
+            ty: Some(chain),
+            span,
+        };
+        assert!(
+            builder.lower_verte(&source, chain, None, &expr).is_none(),
+            "incompatible target {i}"
+        );
+        assert!(
+            builder
+                .errors
+                .iter()
+                .any(|error| error.issue.contains(issue)),
+            "incompatible target {i}: {:?}",
+            builder.errors
+        );
+        if target == array {
+            builder.errors.clear();
+            let source = HirExpression { id: HirId(5), kind: HirExpressionKind::Path(def), ty: Some(target), span };
+            let entries = vec![];
+            assert!(
+                builder
+                    .lower_verte(&source, chain, Some(&entries), &expr)
+                    .is_none()
+            );
+            assert!(
+                builder
+                    .errors
+                    .iter()
+                    .any(|error| error.issue.contains(issue))
+            );
+        }
+    }
+}
