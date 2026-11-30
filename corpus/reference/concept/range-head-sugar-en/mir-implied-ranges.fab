@@ -51,10 +51,10 @@ main {
     print reduce via min inclusive negative()
     print reduce via first exclusive negative()
     print reduce via all inclusive negative() let i {
-        return i > 0
+        return i ≻ 0
     }
     print reduce via any exclusive negative() let i {
-        return i == 0
+        return i ≡ 0
     }
     print reduce via sum from 3 … 1 let i {
         return i
