@@ -333,6 +333,12 @@ workgroups one launch gives at the shapes that matter and time with launches
 serialized the way Faber runs them; a benchmark that lets independent
 launches overlap favors large tiles that lose under Faber's dispatch.
 
+For a one-row product with weights stored out-major `[N, K]`, write
+`y ⇇ x ⋅ w.transpose()` (or bind the transposed view first). The spanned
+CUDA image folds the view into the product and partitions weight rows without
+a transpose temporary; CPU and spanned Metal keep a separate transpose recipe.
+This is a plan-dependent optimization, not a guarantee for every shape or target.
+
 ### Launch cost and read-back cost
 
 From the launch-cost receipts (2026-11-08, M5 Max, Metal): a dependent launch
@@ -382,6 +388,12 @@ than guessing.
 - Kernel coordinates, lane binders, size reads, reduction coordinates and
   scans are `i32`; unsized `int` in a kernel is `SEM008 nucleum_int_not_allowed`.
   Host `at [...]` coordinate binders are `trapping<int, 0 ‥ E>`.
+- Kernel legality admits unranged `trapping<f16|bf16|f32|f64>` cells, subject
+  to target support; stores check finiteness. KIR can omit extremum NaN checks
+  when both operands are proven finite, including trapping-cell reads and
+  finite literals, while preserving signed-zero ordering. Do not assume an
+  arbitrary intermediate remains finite. `saturating<float>` and ranged
+  float cells remain refused in kernels.
 - Integer counters that live in lanes are `wrapping` (or `i32`/`i64` where the
   range fits); long f32 sums use compensated accumulation; an f32 counter is
   exact to 2^24. A trapping store the range rule cannot prove is checked at
