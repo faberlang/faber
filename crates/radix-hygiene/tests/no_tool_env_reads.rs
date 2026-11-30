@@ -20,11 +20,21 @@ use radix_hygiene::{ScanConfig, collect_production_files, scan_tool_env_reads};
 use std::path::{Path, PathBuf};
 
 fn workspace() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    std::env::current_dir()
+        .expect("read the test working directory")
         .parent()
         .and_then(Path::parent)
         .expect("radix-hygiene lives under crates/")
         .to_path_buf()
+}
+
+#[test]
+fn workspace_resolves_from_the_running_checkout() {
+    let root = workspace();
+    let cwd = std::env::current_dir().unwrap();
+    assert_eq!(root, cwd.parent().unwrap().parent().unwrap());
+    assert!(root.join("Cargo.toml").is_file());
+    assert!(root.join("crates/radix-hygiene/Cargo.toml").is_file());
 }
 
 /// The `src` directory of every workspace member.

@@ -94,6 +94,24 @@ fn scoped_policy_reports_invalid_members_without_the_unsupported_refusal() {
 }
 
 #[test]
+fn named_policy_domain_rejects_default_outside_enum() {
+    let fixture = crate::test_support::analyze_source_la(
+        "ordo Strategy { prima, secunda }\nfunctio tag<via V ∈ Strategy = alia>(numerus x) → numerus { redde x }\nincipit { }",
+    );
+    assert!(
+        fixture.result.diagnostics.iter().any(|diag| {
+            diag.kind == crate::SemanticErrorKind::OperandTypesInvalid
+                && diag
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == "policy_arg_outside_domain")
+        }),
+        "expected SEM011:policy_arg_outside_domain, got {:?}",
+        fixture.result.diagnostics
+    );
+}
+
+#[test]
 fn rejects_a_named_domain_that_is_not_an_enum() {
     let missing = crate::test_support::analyze_source_la(
         "functio tag<via V ∈ Strategy>(numerus x) → numerus { redde x }\nincipit { }",
