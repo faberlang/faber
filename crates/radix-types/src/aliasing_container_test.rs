@@ -175,13 +175,19 @@ fn bounded_explicit_values_are_not_aliasing_containers() {
         types.bounded_queue(int, n),
         types.bounded_stack(int, n),
     ];
-    for ty in bounded_family {
+    for (i, ty) in bounded_family.into_iter().enumerate() {
+        let alias = types.intern(crate::Type::Alias(crate::DefId(i as u32), ty));
         let marked = types.access_marker(crate::AccessMarker::Ref, ty);
         let optional = types.option(ty);
+        let optional_alias = types.option(alias);
+        assert!(!types.is_aliasing_container(alias));
+        assert!(!types.binds_by_sharing(alias));
         assert!(!types.is_aliasing_container(ty));
         assert!(!types.is_aliasing_container_through_option(optional));
         assert!(!types.binds_by_sharing(ty));
         assert!(!types.binds_by_sharing_through_option(optional));
+        assert!(!types.is_aliasing_container_through_option(optional_alias));
+        assert!(!types.binds_by_sharing_through_option(optional_alias));
         assert!(!types.binds_by_sharing(marked));
     }
     let shareable = [
@@ -190,10 +196,18 @@ fn bounded_explicit_values_are_not_aliasing_containers() {
         types.queue(int),
         types.stack(int),
         types.pages(n),
+        types.map(int, int),
+        types.set(int),
     ];
-    for ty in shareable {
+    for (i, ty) in shareable.into_iter().enumerate() {
+        let alias = types.intern(crate::Type::Alias(crate::DefId(100 + i as u32), ty));
+        let optional = types.option(alias);
         assert!(types.is_aliasing_container(ty));
         assert!(types.binds_by_sharing(ty));
+        assert!(types.is_aliasing_container(alias));
+        assert!(types.binds_by_sharing(alias));
+        assert!(types.is_aliasing_container_through_option(optional));
+        assert!(types.binds_by_sharing_through_option(optional));
     }
     let map = types.map(int, int);
     let set = types.set(int);
