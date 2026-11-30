@@ -3117,6 +3117,69 @@ fn database_fault_args(error: &RunnerError) -> Option<Vec<(String, String)>> {
     Some(facts)
 }
 
+/// Construct a built-in fault only when the channel metadata describes the exact payload.
+fn builtin_fault_value(
+    context: &MirValidationContext<'_>,
+    interner: &Interner,
+    channel: DefId,
+    error: &RunnerError,
+) -> Option<Value> {
+    let family = error.arg("fault_family")?;
+    let variant = error.arg("fault_variant")?;
+    let from = error.arg("fault_from");
+    let to = error.arg("fault_to");
+    if (family == "ConversioFault") != (from.is_some() && to.is_some())
+        || (family != "ConversioFault" && (from.is_some() || to.is_some()))
+    {
+        return None;
+    }
+    let is_window = family == "IndexFault"
+        && matches!(variant, "ListWindowOutOfBounds" | "TextWindowOutOfBounds");
+    if !is_window
+        && radix_runtime_contract::trap::Trap::from_fault_parts(
+            family,
+            variant,
+            from.unwrap_or_default(),
+            to.unwrap_or_default(),
+        )
+        .is_none()
+    {
+        return None;
+    }
+    let expected_name = format!("{family}.{variant}");
+    let variants = context.enum_variants.get(&channel)?;
+    let mut matching = variants.iter().copied().filter(|id| {
+        context.display_names.get(id) == Some(&expected_name)
+            && context.variant_parents.get(id) == Some(&channel)
+    });
+    let id = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    let schema = context.variant_fields.get(&id)?;
+    let supplied: Vec<(&str, &str)> = [("from", from), ("to", to)]
+        .into_iter()
+        .filter_map(|(name, value)| value.map(|v| (name, v)))
+        .collect();
+    if schema.len() != supplied.len() {
+        return None;
+    }
+    let mut fields = FxHashMap::default();
+    for (symbol, ty) in schema {
+        if !matches!(
+            context.types.get(ty.semantic_id()),
+            Type::Primitive(Primitive::Textus)
+        ) {
+            return None;
+        }
+        let (_, value) = supplied
+            .iter()
+            .find(|(name, _)| *name == interner.resolve(*symbol))?;
+        fields.insert(*symbol, Value::Str((*value).to_owned().into()));
+    }
+    Some(Value::EnumVariant(id, Rc::new(RefCell::new(fields))))
+}
+
 /// Shape the alternate-exit payload for a runtime failure.
 ///
 /// Only an ignotum or value channel receives structured leaf/database records; a text channel
@@ -3466,3 +3529,7 @@ mod value_test;
 #[cfg(test)]
 #[path = "stats_test.rs"]
 mod stats_test;
+
+#[cfg(test)]
+#[path = "fault_carrier_test.rs"]
+mod fault_carrier_test;

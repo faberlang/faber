@@ -61,21 +61,26 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         };
         // A leaf failure carries `fault_kind`: its payload is the two-entry
         // fault record, which also crosses into the dynamic `valor` carrier.
-        // Every other failure keeps the text payload and its text/ignotum
-        // alternate exit.
+        // Built-in traps can instead carry a validated enum variant. Other
+        // failures keep their text/ignotum alternate exit.
         let fault = fault_record_args(&error);
         let database_fault = database_fault_args(&error);
-        let accepts_payload = if fault.is_some() || database_fault.is_some() {
-            matches!(
-                self.types.get(error_ty.semantic_id()),
-                Type::Primitive(Primitive::Textus | Primitive::Ignotum | Primitive::Valor)
-            )
-        } else {
-            matches!(
-                self.types.get(error_ty.semantic_id()),
-                Type::Primitive(Primitive::Textus | Primitive::Ignotum)
-            )
-        };
+        let builtin_fault =
+            error.arg("fault_family").is_some() && error.arg("fault_variant").is_some();
+        let accepts_payload =
+            if builtin_fault && matches!(self.types.get(error_ty.semantic_id()), Type::Enum(_)) {
+                true
+            } else if fault.is_some() || database_fault.is_some() {
+                matches!(
+                    self.types.get(error_ty.semantic_id()),
+                    Type::Primitive(Primitive::Textus | Primitive::Ignotum | Primitive::Valor)
+                )
+            } else {
+                matches!(
+                    self.types.get(error_ty.semantic_id()),
+                    Type::Primitive(Primitive::Textus | Primitive::Ignotum)
+                )
+            };
         if !accepts_payload {
             return Err(RunnerError::internal(
                 error.span,
@@ -83,21 +88,22 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             ));
         }
 
-        // The channel decides the payload shape: only an ignotum/value
-        // alternate exit carries the fault record map; a text channel
-        // carries the failure text, like every other failure.
+        // The channel decides the payload shape: an enum carries a built-in
+        // fault, ignotum/value carries structured records, and text carries prose.
         let primitive = match self.types.get(error_ty.semantic_id()) {
             Type::Primitive(primitive) => *primitive,
             _ => Primitive::Textus,
         };
 
+        let value = if let Type::Enum(def) = self.types.get(error_ty.semantic_id()) {
+            super::builtin_fault_value(self.context, self.interner, *def, &error).ok_or_else(
+                || RunnerError::internal(error.span, "invalid built-in fault carrier schema"),
+            )?
+        } else {
+            failure_channel_value(primitive, fault, database_fault, error.message)
+        };
         self.return_value = None;
-        self.return_error = Some(failure_channel_value(
-            primitive,
-            fault,
-            database_fault,
-            error.message,
-        ));
+        self.return_error = Some(value);
         self.pop_frame();
         Ok(StatementOutcome::FrameReturned)
     }
