@@ -1541,6 +1541,13 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 {
                     return Ok(super::octeti_into_bits_list(value));
                 }
+                if matches!(value, Value::ComplexList(_)) {
+                    return Err(RunnerError::internal_with_issue(
+                        span,
+                        "packed complex list dynamic extraction is not implemented",
+                        "runner_complex_list_dynamic_extraction_unsupported",
+                    ));
+                }
                 let Value::Array(items) = value else {
                     return Err(RunnerError::conversion(
                         span,
@@ -1611,6 +1618,13 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 )),
             },
             Type::Tensor(element, _) => {
+                if matches!(value, Value::ComplexList(_)) {
+                    return Err(RunnerError::internal_with_issue(
+                        span,
+                        "packed complex list dynamic extraction is not implemented",
+                        "runner_complex_list_dynamic_extraction_unsupported",
+                    ));
+                }
                 let Value::Array(items) = value else {
                     return Err(RunnerError::conversion(
                         span,

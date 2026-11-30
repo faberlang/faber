@@ -833,3 +833,49 @@ fn complex_list_collection_operations_refuse_by_name() {
         vec![Value::Complex(1.0, 2.0), Value::Complex(3.0, 4.0)]
     );
 }
+
+#[test]
+fn complex_list_dynamic_extraction_refuses_by_name() {
+    let mut types = TypeTable::new();
+    let component = types.sized_numeric(Primitive::Fractus, radix_types::NumericWidth::F32);
+    let element = types.complex(component);
+    let list = types.array(element);
+    let extent = types.intern_index(IndexExpr::Literal(0));
+    let tensor = types.tensor_with_shape(element, extent);
+    let context = MirValidationContext::new(&types);
+    let program = MirProgram::new();
+    let interner = Interner::new();
+    let mut host = crate::host::BufferHost::default();
+    let mut runner = crate::Runner::new(&program, &context, &types, &interner, &mut host);
+    for target in [list, tensor] {
+        let cell = crate::dense::ComplexListCell::from_values(
+            radix_types::FloatFormat::F32,
+            vec![Value::Complex(1.0, 2.0)],
+        )
+        .unwrap();
+        let error = runner
+            .extract_dynamic_value_for_type(
+                Value::ComplexList(Rc::new(RefCell::new(cell))),
+                target,
+                &[],
+                Span::default(),
+                crate::conversio::MissingFieldPolicy::Valor,
+            )
+            .unwrap_err();
+        assert_eq!(error.code, "runner_internal");
+        assert_eq!(
+            error.issue,
+            "runner_complex_list_dynamic_extraction_unsupported"
+        );
+    }
+    let result = runner
+        .extract_dynamic_value_for_type(
+            Value::Array(Rc::new(RefCell::new(vec![]))),
+            list,
+            &[],
+            Span::default(),
+            crate::conversio::MissingFieldPolicy::Valor,
+        )
+        .unwrap();
+    assert!(matches!(result, Value::Array(cell) if cell.borrow().is_empty()));
+}
