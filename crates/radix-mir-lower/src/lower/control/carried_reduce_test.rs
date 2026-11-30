@@ -495,3 +495,42 @@ fn carried_reduce_device_fold_builder_handles_lockstep() {
         "the update must read the second source binder"
     );
 }
+
+/// Malformed nests must fail before allocating a carried-state slot, even on the
+/// device CFG construction path.
+#[test]
+fn carried_reduce_device_fold_builder_rejects_missing_nest() {
+    let types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let carried = HirExpression {
+        id: HirId(950),
+        kind: HirExpressionKind::CarriedReduce {
+            init: Box::new(int_lit(951, 7, numerus)),
+            carry: (DefId(950), Symbol(950)),
+            state_ty: Some(numerus),
+            levels: 1,
+            nest: Box::new(int_lit(952, 0, numerus)),
+        },
+        ty: Some(numerus),
+        span: Span::default(),
+    };
+    let mut builder = FunctionBuilder::new(&types);
+    builder.device.role = Some(MirDeviceRole::Kernel);
+    builder.context.kernel_lowering = KernelLowering::Device;
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+
+    assert!(builder.lower_carried_reduce_fold(&carried).is_none());
+    assert_eq!(builder.errors.len(), 1);
+    assert_eq!(
+        builder.errors[0].issue,
+        MirError::validation(Span::default(), "carried reduction nest has no innermost loop").issue
+    );
+    assert!(builder.storage.locals.is_empty(), "no state slot may be allocated");
+    assert!(
+        builder
+            .blocks
+            .iter()
+            .all(|block| block.statements.is_empty())
+    );
+}
