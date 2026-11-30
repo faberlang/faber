@@ -27,8 +27,9 @@ use crate::{AccessMarker, Type, TypeTable};
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_stmt};
 use radix_hir::{
-    DefId, HirArrayElement, HirBlock, HirCasuArm, HirExpression, HirExpressionKind, HirFunction,
-    HirId, HirItemKind, HirLocal, HirModule, HirStatement, HirStatementKind,
+    DefId, HirArrayElement, HirBlock, HirCallArg, HirCasuArm, HirCustodi, HirExpression,
+    HirExpressionKind, HirFunction, HirId, HirItemKind, HirLocal, HirModule, HirStatement,
+    HirStatementKind,
 };
 use radix_lexer::Span;
 
@@ -283,7 +284,7 @@ fn classify_initializer(expr: &HirExpression) -> AccessFact {
 }
 
 /// Flow state of one tracked binding inside the dead-source walk.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Liveness {
     /// Declared and not yet transferred or scope-ended.
     Live,
@@ -296,8 +297,24 @@ enum Liveness {
     MaybeDead,
 }
 
+impl Liveness {
+    /// Conservative join across control-flow alternatives.
+    ///
+    /// Dead on both arms stays dead, live on both stays live, and any
+    /// disagreement becomes `MaybeDead`, which withholds death facts.
+    const fn join(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Dead, Self::Dead) => Self::Dead,
+            (Self::Live, Self::Live) => Self::Live,
+            (Self::Live, Self::Dead | Self::MaybeDead)
+            | (Self::Dead, Self::Live | Self::MaybeDead)
+            | (Self::MaybeDead, Self::Live | Self::Dead | Self::MaybeDead) => Self::MaybeDead,
+        }
+    }
+}
+
 /// Declaration facts remembered about one binding.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct BindingSite {
     /// Span reported as `source_span` on recorded facts.
     span: Span,
@@ -310,15 +327,410 @@ struct BindingSite {
     fresh: bool,
 }
 
+/// Origin of a tracked binding in [`DeadSourceFlow`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BindingOrigin {
+    /// Binding declared in the analyzed body (parameter or local).
+    Declared(BindingSite),
+    /// External binding revived by an `own` assignment without an in-body
+    /// declaration; retains no local [`BindingSite`] metadata.
+    RevivedExternal,
+}
+
+/// Combined liveness and declaration origin for one tracked binding.
+///
+/// Storing both together keeps liveness and binding metadata in one table so
+/// they cannot drift out of sync across declarations, joins, and removals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TrackedBinding {
+    liveness: Liveness,
+    origin: BindingOrigin,
+}
+
+impl TrackedBinding {
+    const fn declared(span: Span, exclusive: bool, fresh: bool) -> Self {
+        Self {
+            liveness: Liveness::Live,
+            origin: BindingOrigin::Declared(BindingSite {
+                span,
+                exclusive,
+                fresh,
+            }),
+        }
+    }
+
+    const fn revived_external() -> Self {
+        Self {
+            liveness: Liveness::Live,
+            origin: BindingOrigin::RevivedExternal,
+        }
+    }
+
+    const fn binding_site(self) -> Option<BindingSite> {
+        match self.origin {
+            BindingOrigin::Declared(site) => Some(site),
+            BindingOrigin::RevivedExternal => None,
+        }
+    }
+
+    const fn is_declared_exclusive(self) -> bool {
+        match self.origin {
+            BindingOrigin::Declared(site) => site.exclusive,
+            BindingOrigin::RevivedExternal => false,
+        }
+    }
+
+    const fn is_declared_fresh(self) -> bool {
+        match self.origin {
+            BindingOrigin::Declared(site) => site.fresh,
+            BindingOrigin::RevivedExternal => false,
+        }
+    }
+}
+
 /// A death candidate whose proof is not yet complete: the source is fresh but
 /// not marked exclusive, so the fact only holds if no later use appears.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PendingDeadSource {
     fact: DeadSourceFact,
     valid: bool,
 }
 
-/// Per-body structural flow state; the shared output table and signature index survive resets.
+/// Mutable path-flow state forked at branches and closures and joined on exit.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct FlowSnapshot {
+    /// Tracked bindings and their current liveness on this path.
+    bindings: FxHashMap<DefId, TrackedBinding>,
+    /// Bindings referenced by a path on this path; unioned across alternatives
+    /// because a use on any path invalidates pending freshness candidates.
+    used: FxHashSet<DefId>,
+}
+
+/// Join recorded branch-arm snapshots onto the pre-branch baseline.
+///
+/// Bindings declared inside an arm are discarded; every baseline binding keeps
+/// its pre-branch [`BindingOrigin`] and joins its [`Liveness`] across arms
+/// (falling back to its baseline liveness if absent from an arm). `used` unions
+/// the baseline with every arm's observed uses. An empty arm list returns the
+/// baseline unchanged.
+fn join_branch_outcomes(mut baseline: FlowSnapshot, arms: &[FlowSnapshot]) -> FlowSnapshot {
+    let Some((first, rest)) = arms.split_first() else {
+        return baseline;
+    };
+    for (&def_id, entry) in &mut baseline.bindings {
+        let before = entry.liveness;
+        let mut joined = first
+            .bindings
+            .get(&def_id)
+            .map_or(before, |arm| arm.liveness);
+        for arm in rest {
+            let next = arm
+                .bindings
+                .get(&def_id)
+                .map_or(before, |arm_entry| arm_entry.liveness);
+            joined = joined.join(next);
+        }
+        entry.liveness = joined;
+    }
+    for arm in arms {
+        baseline.used.extend(arm.used.iter().copied());
+    }
+    baseline
+}
+
+/// Active conditional, loop, match, guard, or closure frame on [`DeadSourceFlow`].
+///
+/// The stack depth is the branch depth: death facts are emitted only when the
+/// stack is empty, making depth-counter drift unrepresentable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ControlFrame {
+    /// Guard clause body (`custodi`): suppresses fact emission while preserving
+    /// liveness and use mutations made in the clause body.
+    Guard,
+    /// Closure body: suppresses fact emission, restores pre-closure bindings and
+    /// liveness on exit, and unions captured path uses into the enclosing snapshot.
+    Closure { baseline: FlowSnapshot },
+    /// Multi-arm unknown branch, loop, handler, or match: suppresses fact emission,
+    /// runs each arm from `baseline`, and joins arm outcomes on exit.
+    Branch {
+        baseline: FlowSnapshot,
+        arm_outcomes: Vec<FlowSnapshot>,
+    },
+}
+
+/// Illegal transition rejected without mutating [`DeadSourceFlow`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FlowFault {
+    /// Attempted to pop a lexical scope when no scope is open.
+    EmptyScopeStack,
+    /// Attempted to advance or exit a control frame that does not match the stack top.
+    MismatchedControlFrame,
+}
+
+/// Result of attempting to transfer a source binding into an `own` destination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TransferOutcome {
+    /// Binding is not currently live and transferable; caller should walk it as a normal use.
+    NotTransferable,
+    /// Binding was live and transferable, but an earlier path use may have retained an alias.
+    SuppressedByPriorUse,
+    /// Binding transitioned to `Dead`; carries an immediate fact when exclusive at top level
+    /// (freshness-only transfers queue a pending candidate; nested frames suppress facts).
+    Transferred(Option<DeadSourceFact>),
+}
+
+/// Pure per-body flow state machine for dead-source analysis.
+///
+/// Holds no HIR, type-table, or I/O references so bounded BFS model checks in
+/// `access_facts_proof_test.rs` can exhaustively verify its transitions.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct DeadSourceFlow {
+    /// Current path snapshot (tracked bindings + observed path uses).
+    snapshot: FlowSnapshot,
+    /// Fresh-but-unmarked candidates awaiting end-of-walk validation.
+    pending_dead_sources: Vec<PendingDeadSource>,
+    /// Stack of lexically nested block scopes; a scope-end fact fires on pop.
+    scopes: Vec<Vec<DefId>>,
+    /// Stack of active conditional, loop, match, guard, and closure frames.
+    control_frames: Vec<ControlFrame>,
+}
+
+impl DeadSourceFlow {
+    fn is_top_level(&self) -> bool {
+        self.control_frames.is_empty()
+    }
+
+    /// Start a binding lifetime and attach locals, but not function parameters, to a block scope.
+    fn declare(&mut self, def_id: DefId, span: Span, exclusive: bool, fresh: bool) {
+        self.snapshot
+            .bindings
+            .insert(def_id, TrackedBinding::declared(span, exclusive, fresh));
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.push(def_id);
+        }
+    }
+
+    fn remove_binding(&mut self, def_id: DefId) {
+        self.snapshot.bindings.remove(&def_id);
+    }
+
+    /// Revive a target binding after an `own` assignment, recording an external
+    /// root if the binding was not declared in the current body.
+    fn revive_target(&mut self, def_id: DefId) {
+        self.snapshot
+            .bindings
+            .entry(def_id)
+            .and_modify(|entry| entry.liveness = Liveness::Live)
+            .or_insert_with(TrackedBinding::revived_external);
+    }
+
+    fn is_declared_exclusive(&self, def_id: DefId) -> bool {
+        self.snapshot
+            .bindings
+            .get(&def_id)
+            .is_some_and(|entry| entry.is_declared_exclusive())
+    }
+
+    /// Record a path reference and invalidate any pending freshness candidates for it.
+    fn mark_path_used(&mut self, def_id: DefId) {
+        // Any reference to the source — even one in the other arm of a branch
+        // or inside a closure — retires every pending (freshness-only) candidate for it.
+        self.snapshot.used.insert(def_id);
+        for pending in &mut self.pending_dead_sources {
+            if pending.fact.source == def_id {
+                pending.valid = false;
+            }
+        }
+    }
+
+    /// Attempt to transfer `source` into an `own` (non-`copy`) destination.
+    fn transfer(
+        &mut self,
+        source: DefId,
+        expr_exclusive: bool,
+        fallback_span: Span,
+        site: HirId,
+        site_span: Span,
+    ) -> TransferOutcome {
+        let Some(entry) = self.snapshot.bindings.get(&source).copied() else {
+            return TransferOutcome::NotTransferable;
+        };
+        if entry.liveness != Liveness::Live {
+            return TransferOutcome::NotTransferable;
+        }
+        let exclusive = entry.is_declared_exclusive() || expr_exclusive;
+        let fresh = entry.is_declared_fresh();
+        if !(exclusive || fresh) {
+            return TransferOutcome::NotTransferable;
+        }
+        // A prior path use may have retained an alias. Stay conservative and
+        // do not turn a later own transfer into a storage-death fact.
+        if self.snapshot.used.contains(&source) {
+            return TransferOutcome::SuppressedByPriorUse;
+        }
+        if let Some(tracked) = self.snapshot.bindings.get_mut(&source) {
+            tracked.liveness = Liveness::Dead;
+        }
+        if !self.is_top_level() {
+            return TransferOutcome::Transferred(None);
+        }
+        let fact = DeadSourceFact {
+            source,
+            source_span: entry.binding_site().map_or(fallback_span, |site| site.span),
+            site: Some(site),
+            site_span,
+            reason: DeadSourceReason::OwnTransfer,
+        };
+        if exclusive {
+            TransferOutcome::Transferred(Some(fact))
+        } else {
+            // A fresh-but-unmarked source earns a death fact only when nothing
+            // references it afterwards: hold the candidate until the whole
+            // function or entry block has been walked, so a later path use can
+            // still invalidate it instead of leaving a falsely optimistic
+            // fact behind.
+            self.pending_dead_sources
+                .push(PendingDeadSource { fact, valid: true });
+            TransferOutcome::Transferred(None)
+        }
+    }
+
+    fn enter_scope(&mut self) {
+        self.scopes.push(Vec::new());
+    }
+
+    /// Pop the innermost lexical scope and emit scope-end death facts for
+    /// unused, still-live, transferable bindings when at top level with an end anchor.
+    fn exit_scope(&mut self, end_span: Option<Span>) -> Result<Vec<DeadSourceFact>, FlowFault> {
+        let Some(scope) = self.scopes.pop() else {
+            return Err(FlowFault::EmptyScopeStack);
+        };
+        let mut facts = Vec::new();
+        // A scope-end death is only provable outside conditional contexts:
+        // the table carries no branch predicate with which a consumer could qualify the event.
+        // Also require an authored block-end anchor rather than inventing a source location.
+        let Some(end_span) = end_span else {
+            return Ok(facts);
+        };
+        if !self.is_top_level() {
+            return Ok(facts);
+        }
+        // Only bindings that could transfer (exclusive or fresh), were never
+        // referenced, and are still live on this path die at the block end.
+        for source in scope {
+            let Some(entry) = self.snapshot.bindings.get(&source).copied() else {
+                continue;
+            };
+            let Some(binding) = entry.binding_site() else {
+                continue;
+            };
+            if !(binding.exclusive || binding.fresh)
+                || self.snapshot.used.contains(&source)
+                || entry.liveness != Liveness::Live
+            {
+                continue;
+            }
+            facts.push(DeadSourceFact {
+                source,
+                source_span: binding.span,
+                site: None,
+                site_span: end_span,
+                reason: DeadSourceReason::ScopeEnd,
+            });
+            if let Some(tracked) = self.snapshot.bindings.get_mut(&source) {
+                tracked.liveness = Liveness::Dead;
+            }
+        }
+        Ok(facts)
+    }
+
+    fn enter_guard(&mut self) {
+        self.control_frames.push(ControlFrame::Guard);
+    }
+
+    fn exit_guard(&mut self) -> Result<(), FlowFault> {
+        if !matches!(self.control_frames.last(), Some(ControlFrame::Guard)) {
+            return Err(FlowFault::MismatchedControlFrame);
+        }
+        self.control_frames.pop();
+        Ok(())
+    }
+
+    fn enter_closure(&mut self) {
+        self.control_frames.push(ControlFrame::Closure {
+            baseline: self.snapshot.clone(),
+        });
+    }
+
+    fn exit_closure(&mut self) -> Result<(), FlowFault> {
+        if !matches!(
+            self.control_frames.last(),
+            Some(ControlFrame::Closure { .. })
+        ) {
+            return Err(FlowFault::MismatchedControlFrame);
+        }
+        if let Some(ControlFrame::Closure { mut baseline }) = self.control_frames.pop() {
+            // Captured paths are uses even though closure execution is deferred;
+            // keep scope-end facts conservative while discarding closure-local transfers.
+            baseline.used.extend(self.snapshot.used.iter().copied());
+            self.snapshot = baseline;
+        }
+        Ok(())
+    }
+
+    fn enter_branch(&mut self) {
+        self.control_frames.push(ControlFrame::Branch {
+            baseline: self.snapshot.clone(),
+            arm_outcomes: Vec::new(),
+        });
+    }
+
+    /// Snapshot the current arm outcome and reset `self.snapshot` to the branch baseline.
+    fn finish_branch_arm(&mut self) -> Result<(), FlowFault> {
+        let Some(ControlFrame::Branch {
+            baseline,
+            arm_outcomes,
+        }) = self.control_frames.last_mut()
+        else {
+            return Err(FlowFault::MismatchedControlFrame);
+        };
+        arm_outcomes.push(self.snapshot.clone());
+        self.snapshot.clone_from(baseline);
+        Ok(())
+    }
+
+    /// Exit the active branch frame and join all recorded arm outcomes onto its baseline.
+    fn exit_branch(&mut self) -> Result<(), FlowFault> {
+        if !matches!(
+            self.control_frames.last(),
+            Some(ControlFrame::Branch { .. })
+        ) {
+            return Err(FlowFault::MismatchedControlFrame);
+        }
+        if let Some(ControlFrame::Branch {
+            baseline,
+            arm_outcomes,
+        }) = self.control_frames.pop()
+        {
+            self.snapshot = join_branch_outcomes(baseline, &arm_outcomes);
+        }
+        Ok(())
+    }
+
+    /// Drain pending freshness-only candidates, returning only those never invalidated by a use.
+    fn finalize_pending(&mut self) -> Vec<DeadSourceFact> {
+        // Runs once per function or entry block after the whole body walk;
+        // candidates invalidated by any later use were flagged in
+        // `mark_path_used` and are dropped here.
+        std::mem::take(&mut self.pending_dead_sources)
+            .into_iter()
+            .filter(|pending| pending.valid)
+            .map(|pending| pending.fact)
+            .collect()
+    }
+}
+
+/// Structural HIR driver over [`DeadSourceFlow`]; module-wide signatures and output rows survive body resets.
 ///
 /// This walk recognizes direct path transfers, not arbitrary equivalent expressions or
 /// interprocedural aliases. Suppression at uncertain control flow avoids exporting local kills
@@ -328,25 +740,11 @@ struct DeadSourceAnalyzer<'a> {
     types: &'a TypeTable,
     /// Destination for completed facts.
     facts: &'a mut AccessFactTable,
-    /// Current liveness per binding; the join lattice is above.
-    states: FxHashMap<DefId, Liveness>,
-    /// Declaration facts per binding, for span/exclusive/fresh queries.
-    bindings: FxHashMap<DefId, BindingSite>,
-    /// Every binding referenced by a path anywhere in the current function or
-    /// entry block. Uses from both arms of a branch are unioned in, because a
-    /// use on either path still invalidates a pending candidate.
-    used: FxHashSet<DefId>,
-    /// Fresh-but-unmarked candidates awaiting end-of-walk validation.
-    pending_dead_sources: Vec<PendingDeadSource>,
-    /// Stack of lexically nested block scopes; a scope-end fact fires for the
-    /// innermost pop.
-    scopes: Vec<Vec<DefId>>,
     /// Parameter signatures of HIR-declared functions, consulted only when a callee has no
     /// type ID. A present but non-function type does not fall back to this index.
     function_params: FxHashMap<DefId, Vec<radix_types::ParamType>>,
-    /// Depth of conditional/iterative contexts. Facts are recorded only at
-    /// depth zero; deeper contexts still update liveness for the join.
-    branch_depth: usize,
+    /// Per-body pure flow state machine, replaced wholesale on every body reset.
+    flow: DeadSourceFlow,
 }
 
 impl<'a> DeadSourceAnalyzer<'a> {
@@ -354,13 +752,8 @@ impl<'a> DeadSourceAnalyzer<'a> {
         Self {
             types,
             facts,
-            states: FxHashMap::default(),
-            bindings: FxHashMap::default(),
-            used: FxHashSet::default(),
-            pending_dead_sources: Vec::new(),
-            scopes: Vec::new(),
             function_params: FxHashMap::default(),
-            branch_depth: 0,
+            flow: DeadSourceFlow::default(),
         }
     }
 
@@ -380,7 +773,12 @@ impl<'a> DeadSourceAnalyzer<'a> {
                             .insert(method.def_id, function_params(&method.func));
                     }
                 }
-                _ => {}
+                HirItemKind::Enum(_)
+                | HirItemKind::Interface(_)
+                | HirItemKind::TypeAlias(_)
+                | HirItemKind::Schema(_)
+                | HirItemKind::Constant(_)
+                | HirItemKind::Import(_) => {}
             }
         }
         for item in &hir.items {
@@ -391,7 +789,12 @@ impl<'a> DeadSourceAnalyzer<'a> {
                         self.analyze_function(&method.func);
                     }
                 }
-                _ => {}
+                HirItemKind::Enum(_)
+                | HirItemKind::Interface(_)
+                | HirItemKind::TypeAlias(_)
+                | HirItemKind::Schema(_)
+                | HirItemKind::Constant(_)
+                | HirItemKind::Import(_) => {}
             }
         }
         if let Some(entry) = &hir.entry {
@@ -407,7 +810,7 @@ impl<'a> DeadSourceAnalyzer<'a> {
         self.reset_flow();
         let mut params = Vec::with_capacity(function.params.len());
         for param in &function.params {
-            self.declare(
+            self.flow.declare(
                 param.def_id,
                 param.span,
                 self.types.is_exclusive_value(param.ty),
@@ -422,152 +825,53 @@ impl<'a> DeadSourceAnalyzer<'a> {
         // Parameters are function-scope roots. Their body block owns the
         // lexical locals, so no synthetic scope-end fact is needed here.
         for param in params {
-            self.states.remove(&param);
-            self.bindings.remove(&param);
+            self.flow.remove_binding(param);
         }
     }
 
     /// Isolate function/entry liveness without discarding module-wide signatures or output rows.
     fn reset_flow(&mut self) {
-        self.states.clear();
-        self.bindings.clear();
-        self.used.clear();
-        self.pending_dead_sources.clear();
-        self.scopes.clear();
-        self.branch_depth = 0;
-    }
-
-    /// Start a binding lifetime and attach locals, but not function parameters, to a block scope.
-    fn declare(&mut self, def_id: DefId, span: Span, exclusive: bool, fresh: bool) {
-        self.states.insert(def_id, Liveness::Live);
-        self.bindings.insert(
-            def_id,
-            BindingSite {
-                span,
-                exclusive,
-                fresh,
-            },
-        );
-        if let Some(scope) = self.scopes.last_mut() {
-            scope.push(def_id);
-        }
+        self.flow = DeadSourceFlow::default();
     }
 
     /// Accept only a whole-binding path; projections and computed values have no tracked root here.
     fn source_path(expr: &HirExpression) -> Option<DefId> {
-        match expr.kind {
-            HirExpressionKind::Path(def_id) => Some(def_id),
-            _ => None,
-        }
-    }
-
-    /// Whether `expr` is a path to a currently-live binding that a transfer
-    /// may kill: either its binding or type marks it exclusive, or its
-    /// initializer built fresh storage. Returns the source plus whether the
-    /// exclusivity proof (not just freshness) held — that distinction decides
-    /// whether a death fact is recorded immediately or held as pending.
-    fn source_is_live_transferable(&self, expr: &HirExpression) -> Option<(DefId, bool)> {
-        let source = Self::source_path(expr)?;
-        let binding = self.bindings.get(&source);
-        let exclusive = binding.is_some_and(|binding| binding.exclusive)
-            || expr.ty.is_some_and(|ty| self.types.is_exclusive_value(ty));
-        let fresh = binding.is_some_and(|binding| binding.fresh);
-        let live = matches!(self.states.get(&source), Some(Liveness::Live));
-        (live && (exclusive || fresh)).then_some((source, exclusive))
-    }
-
-    /// Prefer the tracked declaration anchor, retaining a source-expression fallback for callers.
-    fn source_span(&self, source: DefId, fallback: Span) -> Span {
-        self.bindings
-            .get(&source)
-            .map_or(fallback, |binding| binding.span)
-    }
-
-    fn record_transfer(&mut self, source_expr: &HirExpression, site: &HirExpression) {
-        let Some((source, exclusive)) = self.source_is_live_transferable(source_expr) else {
-            return;
+        let HirExpressionKind::Path(def_id) = expr.kind else {
+            return None;
         };
-        // A prior path use may have retained an alias. Stay conservative and
-        // do not turn a later own transfer into a storage-death fact.
-        if self.used.contains(&source) {
-            return;
-        }
-        self.states.insert(source, Liveness::Dead);
-        if self.branch_depth != 0 {
-            return;
-        }
-        let fact = DeadSourceFact {
-            source,
-            source_span: self.source_span(source, source_expr.span),
-            site: Some(site.id),
-            site_span: site.span,
-            reason: DeadSourceReason::OwnTransfer,
+        Some(def_id)
+    }
+
+    /// Attempt to record a transfer when `source_expr` names a currently-live transferable binding.
+    ///
+    /// Returns `true` if `source_expr` was handled as a transferable path (whether recorded,
+    /// queued as pending, suppressed inside a branch, or suppressed by prior use) and `false`
+    /// when the caller should walk `source_expr` as an ordinary expression.
+    fn try_record_transfer(&mut self, source_expr: &HirExpression, site: &HirExpression) -> bool {
+        let Some(source) = Self::source_path(source_expr) else {
+            return false;
         };
-        if exclusive {
-            self.facts.record_dead_source(fact);
-        } else {
-            // A fresh-but-unmarked source earns a death fact only when nothing
-            // references it afterwards: hold the candidate until the whole
-            // function or entry block has been walked, so a later path use can
-            // still invalidate it instead of leaving a falsely optimistic
-            // fact behind.
-            self.pending_dead_sources
-                .push(PendingDeadSource { fact, valid: true });
+        let expr_exclusive = source_expr
+            .ty
+            .is_some_and(|ty| self.types.is_exclusive_value(ty));
+        match self
+            .flow
+            .transfer(source, expr_exclusive, source_expr.span, site.id, site.span)
+        {
+            TransferOutcome::NotTransferable => false,
+            TransferOutcome::SuppressedByPriorUse => true,
+            TransferOutcome::Transferred(fact) => {
+                if let Some(fact) = fact {
+                    self.facts.record_dead_source(fact);
+                }
+                true
+            }
         }
     }
 
     fn finalize_pending_dead_sources(&mut self) {
-        // Runs once per function or entry block after the whole body walk;
-        // candidates invalidated by any later use were flagged in
-        // `mark_path_used` and are dropped here.
-        for pending in std::mem::take(&mut self.pending_dead_sources) {
-            if pending.valid {
-                self.facts.record_dead_source(pending.fact);
-            }
-        }
-    }
-
-    fn record_scope_end(&mut self, block: &HirBlock, scope: &[DefId]) {
-        // A scope-end death is only provable outside conditional contexts:
-        // the table carries no branch predicate with which a consumer could qualify the event.
-        // Also require an authored block-end anchor rather than inventing a source location.
-        let Some(end) = &block.end else {
-            return;
-        };
-        if self.branch_depth != 0 {
-            return;
-        }
-        // Only bindings that could transfer (exclusive or fresh), were never
-        // referenced, and are still live on this path die at the block end.
-        for &source in scope {
-            let Some(binding) = self.bindings.get(&source).copied() else {
-                continue;
-            };
-            if !(binding.exclusive || binding.fresh)
-                || self.used.contains(&source)
-                || !matches!(self.states.get(&source), Some(Liveness::Live))
-            {
-                continue;
-            }
-            self.facts.record_dead_source(DeadSourceFact {
-                source,
-                source_span: binding.span,
-                site: None,
-                site_span: end.span,
-                reason: DeadSourceReason::ScopeEnd,
-            });
-            self.states.insert(source, Liveness::Dead);
-        }
-    }
-
-    fn mark_path_used(&mut self, def_id: DefId) {
-        // Any reference to the source — even one in the other arm of a branch
-        // — retires every pending (freshness-only) candidate for it.
-        self.used.insert(def_id);
-        for pending in &mut self.pending_dead_sources {
-            if pending.fact.source == def_id {
-                pending.valid = false;
-            }
+        for fact in self.flow.finalize_pending() {
+            self.facts.record_dead_source(fact);
         }
     }
 
@@ -576,19 +880,18 @@ impl<'a> DeadSourceAnalyzer<'a> {
     /// falling back to the declaration. `None` leaves arguments to the ordinary use walk.
     fn call_params(&self, callee: &HirExpression) -> Option<Vec<radix_types::ParamType>> {
         if let Some(ty) = callee.ty {
-            return match self.types.get(ty) {
-                Type::Func(sig) => Some(sig.params.clone()),
-                Type::Alias(_, resolved) => match self.types.get(*resolved) {
-                    Type::Func(sig) => Some(sig.params.clone()),
-                    _ => None,
-                },
-                _ => None,
+            let resolved_ty = if let Type::Alias(_, resolved) = self.types.get(ty) {
+                *resolved
+            } else {
+                ty
             };
+            let Type::Func(sig) = self.types.get(resolved_ty) else {
+                return None;
+            };
+            return Some(sig.params.clone());
         }
-        match callee.kind {
-            HirExpressionKind::Path(def_id) => self.function_params.get(&def_id).cloned(),
-            _ => None,
-        }
+        let def_id = Self::source_path(callee)?;
+        self.function_params.get(&def_id).cloned()
     }
 
     /// Whether a destination type is a `copy` acquisition. Duplicating a
@@ -602,67 +905,56 @@ impl<'a> DeadSourceAnalyzer<'a> {
         ty.is_some_and(|id| self.types.is_own_view(id))
     }
 
-    /// Merge two branch outcomes against the pre-branch baseline. Bindings
-    /// missing from an arm fall back to their baseline state. Dead on both
-    /// arms stays dead, live on both stays live, and any disagreement becomes
-    /// `MaybeDead`, which no fact recording treats as dead.
-    fn join_states(
-        baseline: &FxHashMap<DefId, Liveness>,
-        left: &FxHashMap<DefId, Liveness>,
-        right: &FxHashMap<DefId, Liveness>,
-    ) -> FxHashMap<DefId, Liveness> {
-        let mut joined = baseline.clone();
-        for (&def_id, &before) in baseline {
-            let left = left.get(&def_id).copied().unwrap_or(before);
-            let right = right.get(&def_id).copied().unwrap_or(before);
-            let state = match (left, right) {
-                (Liveness::Dead, Liveness::Dead) => Liveness::Dead,
-                (Liveness::Live, Liveness::Live) => Liveness::Live,
-                _ => Liveness::MaybeDead,
-            };
-            joined.insert(def_id, state);
-        }
-        joined
+    /// Whether a destination type accepts an `own` transfer (declared `own` and not `copy`).
+    fn is_own_transfer_destination(&self, ty: Option<radix_types::TypeId>) -> bool {
+        self.destination_is_own(ty) && !self.destination_is_copy(ty)
     }
 
-    /// Run both arms of an unknown conditional (or a loop body against an
-    /// empty else) over copies of the pre-branch state, then join them.
-    /// Bindings revert to the baseline — an arm may declare locals that must
-    /// not leak — while `used` unions both arms' uses, since a reference on
-    /// either path still invalidates pending candidates. Fact recording stays
-    /// suppressed via `branch_depth` for the duration.
+    fn with_guard_body(&mut self, body: impl FnOnce(&mut Self)) {
+        self.flow.enter_guard();
+        body(self);
+        let exited = self.flow.exit_guard();
+        debug_assert_eq!(exited, Ok(()));
+    }
+
+    fn with_closure_body(&mut self, body: impl FnOnce(&mut Self)) {
+        self.flow.enter_closure();
+        body(self);
+        let exited = self.flow.exit_closure();
+        debug_assert_eq!(exited, Ok(()));
+    }
+
+    /// Run both arms of an unknown conditional over copies of the pre-branch
+    /// state, then join them.
     fn with_unknown_branch(
         &mut self,
         then_body: impl FnOnce(&mut Self),
         else_body: impl FnOnce(&mut Self),
     ) {
-        let baseline_states = self.states.clone();
-        let baseline_bindings = self.bindings.clone();
-        let baseline_used = self.used.clone();
-        self.branch_depth += 1;
+        self.flow.enter_branch();
         then_body(self);
-        let then_states = self.states.clone();
-        let then_used = self.used.clone();
-        self.states.clone_from(&baseline_states);
-        self.bindings = baseline_bindings.clone();
-        self.used = baseline_used.clone();
+        let first = self.flow.finish_branch_arm();
+        debug_assert_eq!(first, Ok(()));
         else_body(self);
-        let else_states = self.states.clone();
-        let else_used = self.used.clone();
-        self.branch_depth -= 1;
-        self.states = Self::join_states(&baseline_states, &then_states, &else_states);
-        self.bindings = baseline_bindings;
-        self.used = baseline_used;
-        self.used.extend(then_used);
-        self.used.extend(else_used);
+        let second = self.flow.finish_branch_arm();
+        debug_assert_eq!(second, Ok(()));
+        let exited = self.flow.exit_branch();
+        debug_assert_eq!(exited, Ok(()));
+    }
+
+    /// Model a loop body conservatively as an unknown branch against an empty
+    /// alternative (`join(S, body(S))`), withholding unconditional death facts
+    /// from repeated or zero-trip bodies.
+    fn with_loop_body(&mut self, body: impl FnOnce(&mut Self)) {
+        self.with_unknown_branch(body, |_| {});
     }
 
     /// The value of a literal boolean condition, when the front end folded it.
     fn known_bool(expr: &HirExpression) -> Option<bool> {
-        match expr.kind {
-            HirExpressionKind::Literal(radix_hir::HirLiteral::Bool(value)) => Some(value),
-            _ => None,
-        }
+        let HirExpressionKind::Literal(radix_hir::HirLiteral::Bool(value)) = expr.kind else {
+            return None;
+        };
+        Some(value)
     }
 
     /// Prune literal boolean alternatives; otherwise suppress events while joining both arms.
@@ -699,6 +991,93 @@ impl<'a> DeadSourceAnalyzer<'a> {
             ),
         }
     }
+
+    fn visit_local_stmt(&mut self, statement_span: Span, local: &HirLocal) {
+        let binding_span = local.init.as_ref().map_or(statement_span, |init| init.span);
+        self.flow.declare(
+            local.def_id,
+            binding_span,
+            local.ty.is_some_and(|ty| self.types.is_exclusive_value(ty)),
+            local.init.is_some() && self.facts.binding(local.def_id) == AccessFact::Fresh,
+        );
+        let Some(init) = &local.init else {
+            return;
+        };
+        // An `own` (non-`copy`) destination bound to a live transferable path
+        // is a transfer that kills the source; every other initializer is an
+        // ordinary expression walk. `copy` duplicates the source, so it never kills.
+        if self.is_own_transfer_destination(local.ty) && self.try_record_transfer(init, init) {
+            return;
+        }
+        self.visit_expr(init);
+    }
+
+    fn visit_custodi_stmt(&mut self, custodi: &HirCustodi) {
+        // Guard clauses run conditionally, so their bodies suppress fact
+        // recording while retaining flow updates.
+        for clause in &custodi.clauses {
+            self.visit_expr(&clause.cond);
+            self.with_guard_body(|this| this.visit_block(&clause.body));
+        }
+    }
+
+    fn visit_call_expr(&mut self, callee: &HirExpression, args: &[HirCallArg]) {
+        self.visit_expr(callee);
+        let params = self.call_params(callee);
+        // The callee's signature decides per argument: one flowing into an `own`
+        // (non-`copy`) parameter is a transfer that kills its source, while its
+        // siblings are ordinary uses.
+        for (index, arg) in args.iter().enumerate() {
+            let own_dest = params
+                .as_ref()
+                .and_then(|params| params.get(index))
+                .is_some_and(|param| self.is_own_transfer_destination(Some(param.ty)));
+            if own_dest && self.try_record_transfer(&arg.expr, &arg.expr) {
+                continue;
+            }
+            self.visit_expr(&arg.expr);
+        }
+    }
+
+    fn visit_assign_expr(&mut self, target: &HirExpression, value: &HirExpression) {
+        let target_root = Self::source_path(target);
+        let own_target = self.destination_is_own(target.ty)
+            || target_root.is_some_and(|def_id| self.flow.is_declared_exclusive(def_id));
+        if !own_target || self.destination_is_copy(target.ty) {
+            self.visit_expr(target);
+            self.visit_expr(value);
+            return;
+        }
+        // Assigning to an own place transfers the source when the value is a
+        // transferable path, and revives the target binding: it now holds a new
+        // value whose own lifetime starts here, so a later scope end can still
+        // record its death even if an earlier transfer had killed it.
+        if !self.try_record_transfer(value, value) {
+            self.visit_expr(value);
+        }
+        if let Some(target_root) = target_root {
+            self.flow.revive_target(target_root);
+        }
+    }
+
+    /// Match analysis: every arm is walked from a copy of the pre-match
+    /// state (bindings declared in one arm must not leak into another), each
+    /// as a suppressed branch, and the per-binding outcomes join like a
+    /// conditional — dead on all arms stays dead, otherwise live or
+    /// maybe-dead. A match with no arms keeps the baseline state.
+    fn visit_discerne(&mut self, scrutinees: &[HirExpression], arms: &[HirCasuArm]) {
+        for scrutinee in scrutinees {
+            self.visit_expr(scrutinee);
+        }
+        self.flow.enter_branch();
+        for arm in arms {
+            self.visit_expr(&arm.body);
+            let finished = self.flow.finish_branch_arm();
+            debug_assert_eq!(finished, Ok(()));
+        }
+        let exited = self.flow.exit_branch();
+        debug_assert_eq!(exited, Ok(()));
+    }
 }
 
 /// Translate one HIR function's parameter list into the semantic signature
@@ -732,113 +1111,49 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
         // Each block owns one lexical scope; popping it is the scope-end
         // event when a structural `end` anchor exists. The walk is lexical: it does not stop
         // visiting later statements after a return or other control-flow transfer.
-        self.scopes.push(Vec::new());
+        self.flow.enter_scope();
         for statement in &block.statements {
             self.visit_stmt(statement);
         }
         if let Some(expr) = &block.expr {
             self.visit_expr(expr);
         }
-        let scope = self.scopes.pop().expect("block scope was pushed");
-        self.record_scope_end(block, &scope);
+        let end_span = block.end.as_ref().map(|end| end.span);
+        let exited = self.flow.exit_scope(end_span);
+        debug_assert!(exited.is_ok(), "block scope was pushed before visit_block");
+        if let Ok(scope_facts) = exited {
+            for fact in scope_facts {
+                self.facts.record_dead_source(fact);
+            }
+        }
     }
 
     fn visit_stmt(&mut self, statement: &HirStatement) {
         match &statement.kind {
-            HirStatementKind::Local(local) => {
-                let binding_span = local.init.as_ref().map_or(statement.span, |init| init.span);
-                self.declare(
-                    local.def_id,
-                    binding_span,
-                    local.ty.is_some_and(|ty| self.types.is_exclusive_value(ty)),
-                    local.init.is_some() && self.facts.binding(local.def_id) == AccessFact::Fresh,
-                );
-                if let Some(init) = &local.init {
-                    // An `own` (non-`copy`) destination bound to a live
-                    // transferable path is a transfer that kills the source;
-                    // every other initializer is an ordinary expression walk.
-                    // `copy` duplicates the source, so it never kills.
-                    if self.destination_is_own(local.ty) && !self.destination_is_copy(local.ty) {
-                        if self.source_is_live_transferable(init).is_some() {
-                            self.record_transfer(init, init);
-                        } else {
-                            self.visit_expr(init);
-                        }
-                    } else {
-                        self.visit_expr(init);
-                    }
-                }
-            }
+            HirStatementKind::Local(local) => self.visit_local_stmt(statement.span, local),
             HirStatementKind::Redde(value) => {
                 if let Some(value) = value {
                     self.visit_expr(value);
                 }
             }
-            HirStatementKind::Custodi(custodi) => {
-                // Guard clauses run conditionally, so their bodies get the
-                // unknown-branch treatment: state updates apply, facts do not.
-                for clause in &custodi.clauses {
-                    self.visit_expr(&clause.cond);
-                    self.branch_depth += 1;
-                    self.visit_block(&clause.body);
-                    self.branch_depth -= 1;
-                }
-            }
-            _ => walk_stmt(self, statement),
+            HirStatementKind::Custodi(custodi) => self.visit_custodi_stmt(custodi),
+            HirStatementKind::Expr(_)
+            | HirStatementKind::ReddeFilum(_)
+            | HirStatementKind::ReduceNext(_)
+            | HirStatementKind::ReduceStop
+            | HirStatementKind::Siste
+            | HirStatementKind::Rumpe
+            | HirStatementKind::Perge
+            | HirStatementKind::Tacet
+            | HirStatementKind::IncDec(_) => walk_stmt(self, statement),
         }
     }
 
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
-            HirExpressionKind::Path(def_id) => self.mark_path_used(*def_id),
-            HirExpressionKind::Call(callee, _, args, _) => {
-                self.visit_expr(callee);
-                let params = self.call_params(callee);
-                // The callee's signature decides per argument: one flowing
-                // into an `own` (non-`copy`) parameter is a transfer that
-                // kills its source, while its siblings are ordinary uses.
-                for (index, arg) in args.iter().enumerate() {
-                    let own_dest = params
-                        .as_ref()
-                        .and_then(|params| params.get(index))
-                        .is_some_and(|param| {
-                            self.destination_is_own(Some(param.ty))
-                                && !self.destination_is_copy(Some(param.ty))
-                        });
-                    if own_dest && self.source_is_live_transferable(&arg.expr).is_some() {
-                        self.record_transfer(&arg.expr, &arg.expr);
-                    } else {
-                        self.visit_expr(&arg.expr);
-                    }
-                }
-            }
-            HirExpressionKind::Assign(target, value) => {
-                let target_root = Self::source_path(target);
-                let own_target = self.destination_is_own(target.ty)
-                    || target_root.is_some_and(|def_id| {
-                        self.bindings
-                            .get(&def_id)
-                            .is_some_and(|binding| binding.exclusive)
-                    });
-                if own_target && !self.destination_is_copy(target.ty) {
-                    // Assigning to an own place transfers the source when the
-                    // value is a transferable path, and revives the target
-                    // binding: it now holds a new value whose own lifetime
-                    // starts here, so a later scope end can still record its
-                    // death even if an earlier transfer had killed it.
-                    if self.source_is_live_transferable(value).is_some() {
-                        self.record_transfer(value, value);
-                    } else {
-                        self.visit_expr(value);
-                    }
-                    if let Some(target_root) = target_root {
-                        self.states.insert(target_root, Liveness::Live);
-                    }
-                } else {
-                    self.visit_expr(target);
-                    self.visit_expr(value);
-                }
-            }
+            HirExpressionKind::Path(def_id) => self.flow.mark_path_used(*def_id),
+            HirExpressionKind::Call(callee, _, args, _) => self.visit_call_expr(callee, args),
+            HirExpressionKind::Assign(target, value) => self.visit_assign_expr(target, value),
             HirExpressionKind::Si {
                 cond,
                 then_block,
@@ -848,22 +1163,18 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
             HirExpressionKind::Discerne {
                 scrutinees, arms, ..
             } => self.visit_discerne(scrutinees, arms),
-            HirExpressionKind::Block(block) | HirExpressionKind::Loop(block) => {
+            HirExpressionKind::Block(block) => self.visit_block(block),
+            HirExpressionKind::Loop(block) => {
                 // Model loops against an empty alternative to withhold unconditional events
                 // from a possibly repeated body. This is a conservative structural join, not
-                // an assertion that every loop can execute zero times. Plain blocks retain
-                // the surrounding recording context.
-                if matches!(expr.kind, HirExpressionKind::Loop(_)) {
-                    self.with_unknown_branch(|this| this.visit_block(block), |_| {});
-                } else {
-                    self.visit_block(block);
-                }
+                // an assertion that every loop can execute zero times.
+                self.with_loop_body(|this| this.visit_block(block));
             }
             HirExpressionKind::Dum(cond, block) => {
                 // `dum` has the same shape as a loop: condition first, body
                 // possibly never taken.
                 self.visit_expr(cond);
-                self.with_unknown_branch(|this| this.visit_block(block), |_| {});
+                self.with_loop_body(|this| this.visit_block(block));
             }
             HirExpressionKind::Itera {
                 iter, body: block, ..
@@ -871,7 +1182,7 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
                 // The iterated collection is a definite use; the body may not
                 // run, so it joins as an unknown branch.
                 self.visit_expr(iter);
-                self.with_unknown_branch(|this| this.visit_block(block), |_| {});
+                self.with_loop_body(|this| this.visit_block(block));
             }
             HirExpressionKind::Handled { body, catch } => {
                 // Either the protected body or the handler runs to completion;
@@ -882,76 +1193,13 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
                 );
             }
             HirExpressionKind::Clausura(_, _, _, body) => {
-                // A closure body may run zero or many times and in another
-                // context: its state effects (transfers, scope ends inside
-                // the body) are discarded, because a capture is not a
-                // transfer here — but the paths it references remain uses.
-                let baseline_states = self.states.clone();
-                let baseline_bindings = self.bindings.clone();
-                let baseline_used = self.used.clone();
-                self.branch_depth += 1;
-                self.visit_expr(body);
-                self.branch_depth -= 1;
-                let closure_used = self.used.clone();
-                self.states = baseline_states;
-                self.bindings = baseline_bindings;
-                // Captured paths are uses even though closure execution is
-                // deferred; keep scope-end facts conservative.
-                self.used = baseline_used;
-                self.used.extend(closure_used);
+                self.with_closure_body(|this| this.visit_expr(body));
             }
             _ => walk_expr(self, expr),
         }
     }
 }
 
-impl DeadSourceAnalyzer<'_> {
-    /// Match analysis: every arm is walked from a copy of the pre-match
-    /// state (bindings declared in one arm must not leak into another), each
-    /// as a suppressed branch, and the per-binding outcomes join like a
-    /// conditional — dead on all arms stays dead, otherwise live or
-    /// maybe-dead. A match with no arms keeps the baseline state.
-    fn visit_discerne(&mut self, scrutinees: &[HirExpression], arms: &[HirCasuArm]) {
-        for scrutinee in scrutinees {
-            self.visit_expr(scrutinee);
-        }
-        let baseline = self.states.clone();
-        let bindings = self.bindings.clone();
-        let used = self.used.clone();
-        let mut branch_states = Vec::new();
-        let mut branch_used = Vec::new();
-        for arm in arms {
-            self.states = baseline.clone();
-            self.bindings = bindings.clone();
-            self.used = used.clone();
-            self.branch_depth += 1;
-            self.visit_expr(&arm.body);
-            self.branch_depth -= 1;
-            branch_states.push(self.states.clone());
-            branch_used.push(self.used.clone());
-        }
-        if let Some(first) = branch_states.first() {
-            let mut joined = baseline.clone();
-            for (&def_id, &before) in &baseline {
-                let mut state = first.get(&def_id).copied().unwrap_or(before);
-                for states in branch_states.iter().skip(1) {
-                    let next = states.get(&def_id).copied().unwrap_or(before);
-                    state = match (state, next) {
-                        (Liveness::Dead, Liveness::Dead) => Liveness::Dead,
-                        (Liveness::Live, Liveness::Live) => Liveness::Live,
-                        _ => Liveness::MaybeDead,
-                    };
-                }
-                joined.insert(def_id, state);
-            }
-            self.states = joined;
-        } else {
-            self.states = baseline;
-        }
-        self.bindings = bindings;
-        self.used = used;
-        for branch in branch_used {
-            self.used.extend(branch);
-        }
-    }
-}
+#[cfg(test)]
+#[path = "access_facts_proof_test.rs"]
+mod access_facts_proof_test;

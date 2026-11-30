@@ -4,7 +4,7 @@ use super::{
     AccessFact, AccessFactTable, DeadSourceReason, analyze_access_facts,
     analyze_access_facts_with_types,
 };
-use crate::test_support::analyze_ok_la;
+use crate::test_support::{analyze_ok_la, analyze_source_la};
 use crate::{AnalyzedApplication, AnalyzedApplicationParts, PassConfig};
 use radix_hir::{
     HirBlock, HirExpression, HirExpressionKind, HirId, HirLocal, HirModule, HirStatement,
@@ -339,4 +339,126 @@ fn missing_sites_default_to_unknown_without_hir_rewalk() {
 
     assert_eq!(facts.expression(HirId(99)), AccessFact::Unknown);
     assert_eq!(facts.binding(radix_hir::DefId(99)), AccessFact::Unknown);
+}
+
+#[test]
+fn later_use_in_unknown_branch_invalidates_pending_fresh_transfer() {
+    let fixture = analyze_source_la(
+        r"
+functio incertum() → bivalens {
+    redde verum
+}
+incipit {
+    sit lista<numerus> source ← [1, 2, 3]
+    sit lista<numerus> destination ← own source
+    si incertum() {
+        nota source.longitudo()
+    }
+}
+",
+    );
+    let hir = fixture.result.hir.expect("analysis should produce HIR");
+    let source = hir
+        .entry
+        .as_ref()
+        .expect("entry")
+        .statements
+        .iter()
+        .find_map(|statement| match &statement.kind {
+            HirStatementKind::Local(local) => Some(local.clone()),
+            _ => None,
+        })
+        .expect("source local");
+    let facts = analyze_access_facts_with_types(&hir, &fixture.result.types);
+
+    assert!(
+        facts
+            .dead_sources_of(source.def_id)
+            .all(|fact| fact.reason != DeadSourceReason::OwnTransfer)
+    );
+}
+
+#[test]
+fn closure_capture_suppresses_scope_end_fact() {
+    let (hir, types, locals) = typed_local_rows(
+        r"
+incipit {
+    sit lista<numerus> source ← own [1, 2, 3]
+    sit (numerus) → numerus reader ← clausura numerus x → numerus {
+        redde source.longitudo() + x
+    }
+    nota reader(1)
+}
+",
+    );
+    let source = &locals[0];
+    let facts = analyze_access_facts_with_types(&hir, &types);
+
+    assert!(facts.dead_sources_of(source.def_id).next().is_none());
+}
+
+#[test]
+fn custodi_clause_suppresses_transfer_fact() {
+    let (hir, types, locals) = typed_local_rows(
+        r"
+functio incertum() → bivalens {
+    redde verum
+}
+incipit {
+    sit lista<numerus> source ← own [1, 2, 3]
+    custodi {
+        si incertum() {
+            sit lista<numerus> moved ← own source
+        }
+    }
+}
+",
+    );
+    let source = &locals[0];
+    let facts = analyze_access_facts_with_types(&hir, &types);
+
+    assert!(facts.dead_sources_of(source.def_id).next().is_none());
+}
+
+#[test]
+fn own_assignment_revives_transferred_binding_for_scope_end() {
+    let (hir, types, locals) = typed_local_rows(
+        r"
+incipit {
+    varia lista<numerus> source ← own [1, 2, 3]
+    sit lista<numerus> first ← own source
+    source ← [4, 5, 6]
+}
+",
+    );
+    let source = &locals[0];
+    let facts = analyze_access_facts_with_types(&hir, &types);
+
+    let reasons: Vec<DeadSourceReason> = facts
+        .dead_sources_of(source.def_id)
+        .map(|fact| fact.reason)
+        .collect();
+    assert!(reasons.contains(&DeadSourceReason::OwnTransfer));
+    assert!(reasons.contains(&DeadSourceReason::ScopeEnd));
+}
+
+#[test]
+fn loop_transfer_withholds_unconditional_and_scope_end_deaths() {
+    let (hir, types, locals) = typed_local_rows(
+        r"
+functio incertum() → bivalens {
+    redde falsum
+}
+incipit {
+    sit lista<numerus> source ← own [1, 2, 3]
+    dum incertum() {
+        sit lista<numerus> moved ← own source
+    }
+}
+",
+    );
+    let source = &locals[0];
+    let facts = analyze_access_facts_with_types(&hir, &types);
+
+    assert!(facts.dead_sources_of(source.def_id).next().is_none());
 }
