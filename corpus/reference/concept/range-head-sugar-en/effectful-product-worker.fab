@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "Nested effectful product bounds run before a counted worker."
+syntax = "for exclusive <end>, inclusive <end> let <i>, <j> { … }"
+related = ["itera", "exclusive", "inclusive"]
+
++++ faber
+fn low() → int {
+    print "low"
+    return 2
+}
+
+fn high() → int {
+    print "high"
+    return 2
+}
+
+main {
+    for exclusive low() + 0, inclusive high() + 0 let i, j {
+        print i, j
+        break
+    }
+}
+
++++ text stdout
+low
+high
+0 0
