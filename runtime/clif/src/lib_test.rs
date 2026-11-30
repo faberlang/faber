@@ -2691,6 +2691,82 @@ fn record_trap_line_uses_family_codes_and_detail_free_windows() {
     );
 }
 
+/// The code-prefixed display of caught conversion, window and arithmetic faults,
+/// and null for records that are not registered built-in fault variants.
+#[test]
+fn fault_record_text_renders_coded_display_or_null() {
+    let arena = crate::test_arena_ptr();
+    let text = |value: &str| text_new(arena, value.as_bytes());
+    let record = |name: &str| unsafe { __faber_clif_v1_record_new(arena, text(name), 1) };
+
+    let failed = record("ConversioFault.Failed");
+    unsafe {
+        __faber_clif_v1_record_set(
+            arena,
+            failed,
+            0,
+            text("from"),
+            TAG_TEXT,
+            text("textus") as i64,
+        );
+        __faber_clif_v1_record_set(
+            arena,
+            failed,
+            1,
+            text("to"),
+            TAG_TEXT,
+            text("numerus") as i64,
+        );
+    }
+    assert_eq!(
+        unsafe { text_string(__faber_clif_v1_fault_record_text(arena, failed)) },
+        "[ERR016] text to integer conversion failed"
+    );
+
+    let range = record("ConversioFault.OutOfRange");
+    unsafe {
+        __faber_clif_v1_record_set(
+            arena,
+            range,
+            0,
+            text("from"),
+            TAG_TEXT,
+            text("fractus") as i64,
+        );
+        __faber_clif_v1_record_set(
+            arena,
+            range,
+            1,
+            text("to"),
+            TAG_TEXT,
+            text("numerus") as i64,
+        );
+    }
+    assert_eq!(
+        unsafe { text_string(__faber_clif_v1_fault_record_text(arena, range)) },
+        "[ERR017] float to integer conversion out of range"
+    );
+
+    let window = record("IndexFault.TextWindowOutOfBounds");
+    assert_eq!(
+        unsafe { text_string(__faber_clif_v1_fault_record_text(arena, window)) },
+        "[ERR022] text window out of bounds"
+    );
+
+    let arithmetic = record("ArithmeticaFault.Overflow");
+    assert_eq!(
+        unsafe { text_string(__faber_clif_v1_fault_record_text(arena, arithmetic)) },
+        "[ERR033] integer overflow"
+    );
+
+    let io = record("IoFault.NotFound");
+    assert!(unsafe { __faber_clif_v1_fault_record_text(arena, io) }.is_null());
+    let plain = unsafe { __faber_clif_v1_record_new(arena, text("ConversioFault.Failed"), 0) };
+    assert!(unsafe { __faber_clif_v1_fault_record_text(arena, plain) }.is_null());
+    let unknown = record("ConversioFault.Unknown");
+    assert!(unsafe { __faber_clif_v1_fault_record_text(arena, unknown) }.is_null());
+}
+
 #[test]
 fn conversion_fault_text_uses_variant_and_site_names() {
     let arena = crate::test_arena_ptr();

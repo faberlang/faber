@@ -684,6 +684,36 @@ fn record_trap_line(record: &Record) -> String {
     trap_line(&record_reason(record))
 }
 
+/// The code-prefixed display a caught built-in fault carrier renders as text:
+/// `[ERRnnn] <sentence>`, the bare carrier sentence with the registered code.
+/// `IoFault` and every name outside the five families or the registry render
+/// nothing (`None`), so a display caller keeps its ordinary record display.
+fn record_fault_display(record: &Record) -> Option<String> {
+    let name = text_str(unsafe { text_bytes(record.name) });
+    let (family, variant) = record.variant.then(|| name.split_once('.')).flatten()?;
+    let code = radix_runtime_contract::fault_codes::fault_code(family, variant)?;
+    let from = record_text_field(record, "from").unwrap_or_default();
+    let to = record_text_field(record, "to").unwrap_or_default();
+    let sentence = Trap::carrier_text(family, variant, &from, &to)?;
+    Some(format!("[{code}] {sentence}"))
+}
+
+/// Render a built-in fault carrier's code-prefixed display text.
+/// Returns null for a record no built-in fault family names, so a display
+/// route that reaches here by mistake can fall back rather than abort.
+///
+/// # Safety
+///
+/// `record` is a live runtime record, and `arena` is a live arena.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_fault_record_text(
+    arena: *const Arena,
+    record: *const Record,
+) -> *const u8 {
+    let record = unsafe { &*record };
+    record_fault_display(record).map_or(std::ptr::null(), |text| text_new(arena, text.as_bytes()))
+}
+
 /// Trap with a record value, the runner's coded `error[ERRnnn]: <display>`.
 ///
 /// A registered fault variant keeps its stable code so the trap exits with that fault's
