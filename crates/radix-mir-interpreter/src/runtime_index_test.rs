@@ -894,6 +894,58 @@ fn complex_list_dynamic_extraction_refuses_by_name() {
         error.issue,
         "runner_complex_list_dynamic_extraction_unsupported"
     );
+    // Bounded and ranged wrappers must not turn the same refusal into recovery.
+    for ranged in [false, true] {
+        let packed = Value::ComplexList(Rc::new(RefCell::new(
+            crate::dense::ComplexListCell::from_values(
+                radix_types::FloatFormat::F32,
+                vec![Value::Complex(1.0, 2.0)],
+            )
+            .unwrap(),
+        )));
+        let input = Value::Array(Rc::new(RefCell::new(vec![packed])));
+        let result = if ranged {
+            runner.convert_to_ranged_array(
+                input,
+                dynamic_list,
+                list,
+                0,
+                Some(1),
+                Some(&recovery),
+                &[],
+                Span::default(),
+            )
+        } else {
+            runner.convert_to_bounded_array(
+                input,
+                dynamic_list,
+                list,
+                extent,
+                Some(&recovery),
+                &[],
+                Span::default(),
+            )
+        };
+        let error = result.unwrap_err();
+        assert_eq!(error.code, "runner_internal");
+        assert_eq!(
+            error.issue,
+            "runner_complex_list_dynamic_extraction_unsupported"
+        );
+    }
+    let boxed = Value::Array(Rc::new(RefCell::new(vec![Value::Int(1)])));
+    let error = runner
+        .convert_to_bounded_array(
+            boxed,
+            dynamic_list,
+            dynamic,
+            extent,
+            None,
+            &[],
+            Span::default(),
+        )
+        .unwrap_err();
+    assert_ne!(error.code, "runner_internal");
     // Ordinary invalid dynamic values retain the conversion-failure boundary.
     let error = runner
         .convert_to_array(

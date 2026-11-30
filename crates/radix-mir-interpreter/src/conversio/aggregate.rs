@@ -441,11 +441,18 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             ));
         };
         let capacity = usize::try_from(*capacity).unwrap_or(usize::MAX);
-        let Ok(converted) =
-            self.convert_to_array_inner(value, source_ty, element, struct_defaults, span)
-        else {
-            return self.recover_or_fail(recovery, span, trap_text::LIST_TO_BOUNDED_FAILED);
-        };
+        let converted =
+            match self.convert_to_array_inner(value, source_ty, element, struct_defaults, span) {
+                Ok(converted) => converted,
+                Err(error)
+                    if error.issue == "runner_complex_list_dynamic_extraction_unsupported" =>
+                {
+                    return Err(error);
+                }
+                Err(_) => {
+                    return self.recover_or_fail(recovery, span, trap_text::LIST_TO_BOUNDED_FAILED);
+                }
+            };
         let fits = matches!(&converted, Value::Array(cell) if cell.borrow().len() <= capacity);
         if fits {
             Ok(converted)
@@ -484,15 +491,22 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             ));
         }
 
-        let Ok(converted) =
-            self.convert_to_array_inner(value, source_ty, element, struct_defaults, span)
-        else {
-            return self.recover_or_fail(
-                recovery,
-                span,
-                trap_text::conversion_failed("lista", "ranged lista"),
-            );
-        };
+        let converted =
+            match self.convert_to_array_inner(value, source_ty, element, struct_defaults, span) {
+                Ok(converted) => converted,
+                Err(error)
+                    if error.issue == "runner_complex_list_dynamic_extraction_unsupported" =>
+                {
+                    return Err(error);
+                }
+                Err(_) => {
+                    return self.recover_or_fail(
+                        recovery,
+                        span,
+                        trap_text::conversion_failed("lista", "ranged lista"),
+                    );
+                }
+            };
         let fits = matches!(&converted, Value::Array(cell) if {
             let length = cell.borrow().len() as u64;
             length >= min && max.is_none_or(|max| length <= max)
