@@ -1231,3 +1231,17 @@ fn matrix_conversion_firewall_symbolic_shape_and_family_crossing() {
         "functio convert(tensor<f32, [2, 2]> a) → matrix<f32, [2, 2]> { redde a ↦ matrix<f32, [2, 2]> }",
     );
 }
+
+#[test]
+fn matrix_conversion_firewall_affine_axis_mismatch() {
+    for source in [
+        "functio convert<magnitudo R>(matrix<i32, [R, 2]> a) → matrix<f32, [R + 1, 2]> { redde a ↦ matrix<f32, [R + 1, 2]> }",
+        "functio assign<magnitudo R>(matrix<i32, [2, R + 1]> a, matrix<f32, [2, R]> b) { varia matrix<f32, [2, R]> x ← b\n x ↤ a }",
+    ] {
+        test_support::assert_rejects_with_issue_la(source, "matrix_conversion_shape_mismatch");
+    }
+    test_support::assert_rejects_with_issue_la(
+        "functio convert<magnitudo R>(matrix<i32, [R + 1, 2]> a) → matrix<f32, [R + 1, 2]> { redde a ↦ matrix<f32, [R + 1, 2]> }",
+        "matrix_conversion_requires_shaped_arrow",
+    );
+}

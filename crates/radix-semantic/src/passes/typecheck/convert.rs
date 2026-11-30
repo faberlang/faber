@@ -1003,10 +1003,22 @@ impl TypeChecker<'_> {
             ) {
                 (IndexExpr::Tuple(a), IndexExpr::Tuple(b)) if a.len() == 2 && b.len() == 2 => {
                     a.iter().zip(b).any(|(a, b)| {
-                        matches!(
-                            (self.types.get_index(*a), self.types.get_index(*b)),
-                            (IndexExpr::Literal(a), IndexExpr::Literal(b)) if a != b
-                        )
+                        let values = (
+                            radix_types::evaluate_index_dimension(*a, self.types),
+                            radix_types::evaluate_index_dimension(*b, self.types),
+                        );
+                        if let (Ok(Some(a)), Ok(Some(b))) = values {
+                            return a != b;
+                        }
+                        let (a_base, a_offset) = match self.types.get_index(*a) {
+                            IndexExpr::Affine { base, offset } => (*base, *offset),
+                            _ => (*a, 0),
+                        };
+                        let (b_base, b_offset) = match self.types.get_index(*b) {
+                            IndexExpr::Affine { base, offset } => (*base, *offset),
+                            _ => (*b, 0),
+                        };
+                        a_offset != b_offset && self.types.index_equals(a_base, b_base)
                     })
                 }
                 _ => false,
