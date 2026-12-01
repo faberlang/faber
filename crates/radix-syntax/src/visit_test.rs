@@ -817,3 +817,92 @@ fn visitor_walks_assignment_recovery_and_object_sources() {
     ids.visit_expr(&assignment);
     assert_eq!(ids.0, [1, 2, 3]);
 }
+
+#[test]
+fn visitor_visits_nested_suite_hooks_and_tests() {
+    fn block(id: u32) -> BlockStmt {
+        let mut block = test_block();
+        block.statements.push(Stmt {
+            id,
+            kind: StmtKind::Expr(crate::ExprStmt {
+                expr: Box::new(lit_expr(id)),
+            }),
+            span: Span::new(0, 1),
+            annotations: vec![],
+            leading_trivia: vec![],
+            trailing_comment: None,
+        });
+        block
+    }
+    fn suite(id: u32, nested: Vec<DescribeDecl>) -> DescribeDecl {
+        DescribeDecl {
+            name: Symbol(1),
+            modifiers: vec![],
+            body: DescribeBody {
+                setup: vec![TestHookBlock {
+                    kind: TestHookKind::Setup,
+                    all: false,
+                    body: block(id),
+                    span: Span::new(0, 1),
+                }],
+                tests: vec![crate::TestCase {
+                    modifiers: vec![],
+                    name: Symbol(2),
+                    body: block(id + 1),
+                    span: Span::new(0, 1),
+                }],
+                nested,
+            },
+            span: Span::new(0, 1),
+        }
+    }
+    let stmt = Stmt {
+        id: 0,
+        kind: StmtKind::Describe(suite(1, vec![suite(3, vec![suite(5, vec![])])])),
+        span: Span::new(0, 1),
+        annotations: vec![],
+        leading_trivia: vec![],
+        trailing_comment: None,
+    };
+    struct ExprIds(Vec<u32>);
+    impl Visitor for ExprIds {
+        fn visit_expr(&mut self, expr: &Expr) {
+            self.0.push(expr.id);
+            walk_expr(self, expr);
+        }
+    }
+    let mut visitor = ExprIds(Vec::new());
+    walk_stmt(&mut visitor, &stmt);
+    assert_eq!(visitor.0, [1, 2, 3, 4, 5, 6]);
+}
+
+#[test]
+fn visitor_nested_suite_depth_is_reported() {
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            let mut body = DescribeBody {
+                setup: vec![],
+                tests: vec![],
+                nested: vec![],
+            };
+            for _ in 0..=MAX_VISIT_DEPTH {
+                body = DescribeBody {
+                    setup: vec![],
+                    tests: vec![],
+                    nested: vec![DescribeDecl {
+                        name: Symbol(1),
+                        modifiers: vec![],
+                        body,
+                        span: Span::new(0, 1),
+                    }],
+                };
+            }
+            let mut probe = DepthProbe::new();
+            super::walk_describe_body(&mut probe, &body);
+            assert_eq!(probe.exceeded_at, Some(MAX_VISIT_DEPTH + 1));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

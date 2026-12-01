@@ -34,13 +34,14 @@ use std::cell::Cell;
 use super::ast::{
     ArrayElement, ArrayExpr, AscribeExpr, AssignExpr, BinaryExpr, BindingPattern, BlockStmt,
     CallDefaultExpr, CallExpr, CarriedReduceExpr, CatchClause, ClassMemberKind, ClosureBody,
-    ClosureExpr, ConversionExpr, ConversionTail, ConversionTarget, CopyIntoExpr, DoStmt,
-    ElseClause, Expr, ExprKind, FormatCallExpr, FuncDecl, GenericArgExpr, GenericParamDefault,
-    GradientExpr, Ident, IfBody, ImportKind, IndexExpr, LiftExtent, MemberExpr, NonNullExpr,
-    NonNullKind, ObjectExpr, ObjectKey, OptionalChainExpr, OptionalChainKind, Pattern, PatternBind,
-    Program, RangeBoundExpr, RangeExpr, ReduceExpr, RouteExpr, ScanExpr, ShapeExpr,
-    ShapedConversionExpr, SortExpr, Stmt, StmtKind, TernaryExpr, TupleExpr, TypeCheckExpr,
-    TypeExpr, TypeExprKind, TypeParam, TypeParamDomain, UnaryExpr, VariantExpr,
+    ClosureExpr, ConversionExpr, ConversionTail, ConversionTarget, CopyIntoExpr, DescribeBody,
+    DoStmt, ElseClause, Expr, ExprKind, FormatCallExpr, FuncDecl, GenericArgExpr,
+    GenericParamDefault, GradientExpr, Ident, IfBody, ImportKind, IndexExpr, LiftExtent,
+    MemberExpr, NonNullExpr, NonNullKind, ObjectExpr, ObjectKey, OptionalChainExpr,
+    OptionalChainKind, Pattern, PatternBind, Program, RangeBoundExpr, RangeExpr, ReduceExpr,
+    RouteExpr, ScanExpr, ShapeExpr, ShapedConversionExpr, SortExpr, Stmt, StmtKind, TernaryExpr,
+    TupleExpr, TypeCheckExpr, TypeExpr, TypeExprKind, TypeParam, TypeParamDomain, UnaryExpr,
+    VariantExpr,
 };
 
 /// Largest zero-based guarded entry depth accepted by the walkers.
@@ -213,10 +214,9 @@ pub fn walk_program<V: Visitor>(visitor: &mut V, program: &Program) {
 /// Annotations, trivia, and declaration modifiers are omitted. Enum and union
 /// declarations expose only their names. Class, interface, and type-alias generic
 /// parameters and class implemented contracts are skipped. Interface parameters
-/// expose types and names, not aliases or defaults. Test suites cover setup,
-/// direct tests, and one level of nested tests, not nested setup blocks or
-/// arbitrarily deep suites. Consumers needing omitted fields must inspect them
-/// directly rather than infer their absence.
+/// expose types and names, not aliases or defaults. Test suites include nested
+/// setup and test bodies subject to the depth limit. Consumers needing omitted
+/// fields must inspect them directly rather than infer their absence.
 ///
 /// Returns `()` even on a depth refusal; that entry reports through
 /// [`Visitor::on_depth_exceeded`] and skips its body, without cancelling siblings.
@@ -385,19 +385,7 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
                 }
             }
         },
-        StmtKind::Describe(decl) => {
-            for setup in &decl.body.setup {
-                visitor.visit_block(&setup.body);
-            }
-            for test in &decl.body.tests {
-                visitor.visit_block(&test.body);
-            }
-            for nested in &decl.body.nested {
-                for test in &nested.body.tests {
-                    visitor.visit_block(&test.body);
-                }
-            }
-        }
+        StmtKind::Describe(decl) => walk_describe_body(visitor, &decl.body),
         StmtKind::Switch(stmt) => {
             visitor.visit_expr(&stmt.expr);
             for case in &stmt.cases {
@@ -465,6 +453,22 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
         }
         StmtKind::ReturnAwait(stmt) => visitor.visit_expr(&stmt.future),
         StmtKind::AwaitDiscard(stmt) => visitor.visit_expr(&stmt.future),
+    }
+}
+
+/// Visit suite hooks, tests, and nested suites, reporting depth exhaustion.
+fn walk_describe_body<V: Visitor>(visitor: &mut V, body: &DescribeBody) {
+    let Some(_frame) = DepthFrame::enter(visitor) else {
+        return;
+    };
+    for hook in &body.setup {
+        visitor.visit_block(&hook.body);
+    }
+    for test in &body.tests {
+        visitor.visit_block(&test.body);
+    }
+    for nested in &body.nested {
+        walk_describe_body(visitor, &nested.body);
     }
 }
 
