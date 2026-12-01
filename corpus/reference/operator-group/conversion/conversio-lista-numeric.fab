@@ -40,6 +40,9 @@ main {
     print signed_wide
     let list<u64> unsigned_wide ← wide ↦ list<u64>
     print unsigned_wide
+    let list<f64> upper ← [9223372036854775808.0]
+    let list<u64, size 1> unsigned_upper ← upper ↦ list<u64, size 1>
+    print unsigned_upper
     let list<f64> overflow ← [18446744073709551616.0]
     let list<u64> unsigned_fallback ← overflow ↦ list<u64> ⊥ [7]
     print unsigned_fallback
@@ -61,5 +64,6 @@ main {
 [9]
 [9007199254740992]
 [9007199254740992]
+[9223372036854775808]
 [7]
 [8]

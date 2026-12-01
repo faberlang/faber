@@ -713,11 +713,6 @@ pub unsafe extern "C" fn __faber_clif_v1_list_convert_integer(
     if !(1..=64).contains(&width) || !(0..=1).contains(&signed) {
         return std::ptr::null_mut();
     }
-    // The JIT's plain integer carrier is signed; unsigned 64-bit targets
-    // require a different cell tag and are deliberately not supported here.
-    if signed == 0 && width == 64 {
-        return std::ptr::null_mut();
-    }
     let (min, max) = if signed == 1 {
         (-(1_i128 << (width - 1)), (1_i128 << (width - 1)) - 1)
     } else {
@@ -735,8 +730,8 @@ pub unsafe extern "C" fn __faber_clif_v1_list_convert_integer(
                 }
                 value.trunc() as i128
             }
-            TAG_INF => match unsafe { crate::inf::as_i64(bits as *const u8) } {
-                Some(value) => i128::from(value),
+            TAG_INF => match unsafe { crate::inf::magnus(bits as *const u8) }.to_i128() {
+                Some(value) => value,
                 None => return std::ptr::null_mut(),
             },
             _ => return std::ptr::null_mut(),
@@ -744,10 +739,17 @@ pub unsafe extern "C" fn __faber_clif_v1_list_convert_integer(
         if !(min..=max).contains(&value) {
             return std::ptr::null_mut();
         }
-        let Ok(value) = i64::try_from(value) else {
-            return std::ptr::null_mut();
-        };
-        out.push((TAG_INT, value));
+        if signed == 0 && width == 64 {
+            let Ok(value) = u64::try_from(value) else {
+                return std::ptr::null_mut();
+            };
+            out.push((TAG_U64, value.cast_signed()));
+        } else {
+            let Ok(value) = i64::try_from(value) else {
+                return std::ptr::null_mut();
+            };
+            out.push((TAG_INT, value));
+        }
     }
     list_new_from(arena, &out)
 }

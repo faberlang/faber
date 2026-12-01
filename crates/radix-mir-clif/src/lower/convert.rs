@@ -1231,11 +1231,7 @@ pub(crate) fn sequence_conversion(
                 return None;
             }
             let (width, signed, float) = match num_of(table, *to)? {
-                Num::Int(kind)
-                    if kind.policy == IntPolicy::Trap
-                        && !kind.ranged
-                        && kind.width != NumericWidth::U64 =>
-                {
+                Num::Int(kind) if kind.policy == IntPolicy::Trap && !kind.ranged => {
                     (int_bits(kind.width), signed_width(kind.width), false)
                 }
                 Num::Inf

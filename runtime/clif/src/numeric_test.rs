@@ -82,13 +82,44 @@ fn checked_integer_list_conversion_rejects_out_of_range_and_non_integer_cells() 
     assert!(unsafe { __faber_clif_v1_list_convert_integer(arena, overflow, 8, 1) }.is_null());
     let wide = list_new_from(arena, &[(TAG_U64, -1)]);
     assert!(unsafe { __faber_clif_v1_list_convert_integer(arena, wide, 64, 1) }.is_null());
-    assert!(unsafe { __faber_clif_v1_list_convert_integer(arena, wide, 64, 0) }.is_null());
+    let result = unsafe { __faber_clif_v1_list_convert_integer(arena, wide, 64, 0) };
+    assert!(!result.is_null());
+    assert_eq!(
+        unsafe { list_ref(result) }.items.as_slice(),
+        &[(TAG_U64, -1)]
+    );
     let other = list_new_from(arena, &[(TAG_BITS, 0)]);
     assert!(unsafe { __faber_clif_v1_list_convert_integer(arena, other, 8, 1) }.is_null());
     let empty = list_new_from(arena, &[]);
     let result = unsafe { __faber_clif_v1_list_convert_integer(arena, empty, 8, 1) };
     assert!(unsafe { list_ref(result) }.items.is_empty());
     assert!(unsafe { __faber_clif_v1_list_convert_integer(arena, empty, 0, 1) }.is_null());
+}
+
+#[test]
+fn checked_unsigned_64_list_conversion_checks_edges() {
+    let arena = crate::test_arena_ptr();
+    let cell = |value: f64| (TAG_FLOAT, value.to_bits().cast_signed());
+    let input = list_new_from(arena, &[cell(-0.9), cell(9223372036854775808.0)]);
+    let result = unsafe { __faber_clif_v1_list_convert_integer(arena, input, 64, 0) };
+    assert!(!result.is_null());
+    assert_eq!(
+        unsafe { list_ref(result) }.items.as_slice(),
+        &[(TAG_U64, 0), (TAG_U64, i64::MIN)]
+    );
+    let big = crate::inf::__faber_clif_v1_inf_wide(arena, -1, 0);
+    let input = list_new_from(arena, &[(TAG_INF, big as i64)]);
+    let result = unsafe { __faber_clif_v1_list_convert_integer(arena, input, 64, 0) };
+    assert!(!result.is_null());
+    assert_eq!(
+        unsafe { list_ref(result) }.items.as_slice(),
+        &[(TAG_U64, -1)]
+    );
+    assert!(unsafe { __faber_clif_v1_list_convert_integer(arena, input, 64, 1) }.is_null());
+    for value in [-1.0, 18446744073709551616.0, f64::NAN, f64::INFINITY] {
+        let input = list_new_from(arena, &[cell(value)]);
+        assert!(unsafe { __faber_clif_v1_list_convert_integer(arena, input, 64, 0) }.is_null());
+    }
 }
 
 #[test]

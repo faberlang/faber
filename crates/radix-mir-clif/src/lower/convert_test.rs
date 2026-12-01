@@ -516,7 +516,7 @@ fn integer_lists_widen_by_copy_only_when_every_value_fits() {
     assert_eq!(plan(&f, list_unsigned_word, list_int), copy);
     assert_eq!(plan(&f, list_signed_word, list_int), copy);
     assert_eq!(plan(&f, list_unsigned_byte, list_signed_word), copy);
-    // Narrowing and sign changes use checked element conversions; policy words and u64 targets remain declined.
+    // Narrowing and sign changes use checked element conversions; policy words remain declined.
     assert_eq!(
         plan(&f, list_int, list_unsigned_byte),
         Some(Seq::Elements {
@@ -536,7 +536,15 @@ fn integer_lists_widen_by_copy_only_when_every_value_fits() {
         })
     );
     assert_eq!(plan(&f, list_unsigned_byte, list_wrapping_byte), None);
-    assert_eq!(plan(&f, list_unsigned_word, list_unsigned_64), None);
+    assert_eq!(
+        plan(&f, list_unsigned_word, list_unsigned_64),
+        Some(Seq::Elements {
+            width: 64,
+            signed: false,
+            float: false,
+            capacity: None
+        })
+    );
     assert_eq!(
         plan(&f, list_unsigned_64, list_int),
         Some(Seq::Elements {
@@ -2978,6 +2986,17 @@ fn numeric_list_elements_check_bounds_and_reject_unsupported_sources() {
     let list_int = f.types.array(int);
     let list_inf = f.types.array(inf);
     let list_float = f.types.array(f32_);
+    let u64_ = f.sized(Primitive::Int, NumericWidth::U64);
+    let list_u64 = f.types.array(u64_);
+    assert_eq!(
+        sequence_conversion(&f.types, list_float, list_u64),
+        Some(Seq::Elements {
+            width: 64,
+            signed: false,
+            float: false,
+            capacity: None
+        })
+    );
     let capacity = f.types.intern_index(radix_types::IndexExpr::Literal(2));
     let bounded = f.types.bounded_array(i8_, capacity);
     let bounded_int = f.types.bounded_array(int, capacity);
