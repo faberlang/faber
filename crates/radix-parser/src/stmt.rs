@@ -1290,6 +1290,7 @@ impl Parser {
 
     // I/O AND DEBUGGING
 
+    /// FABER-2-SUNSET: remove this deprecated output-form recognizer in Faber 2.
     /// Parse `scribe` / `vide` / `mone` / `nota`.
     ///
     /// Grammar (canonical spellings):

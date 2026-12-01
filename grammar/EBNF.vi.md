@@ -1401,8 +1401,12 @@ require a comma between adjacent items and forbid one after the last.
 
 **Output words** are not reserved. A same-named value binding warns at its
 declaration and refuses the statement form (`print x`); an ordinary call
-(`print(x)`) resolves to the binding. Use a console namespace import and
-`console.print(...)` to reach console output while `print` is shadowed.
+(`print(x)`) resolves to the binding. FABER-2-SUNSET: `print`, `write`, `warn`,
+`debug`, and `read line` are deprecated compatibility forms. Use an explicit
+`import from "norma:console"` and `console.out ⇇ "§\n"(value)` or
+`console.err ⇇ "§\n"(value)` for output, and `console.read_line()` for line
+input. Omit `\n` for output without a newline. Bare `read` retains its
+whole-input behavior.
 
 **Declaration blocks** — self-annotating declarations (statements, `kiểu`
 members, `giao_ước` methods, `hợp_nhất` payload fields) — contain no commas.

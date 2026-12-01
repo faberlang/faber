@@ -3151,6 +3151,21 @@ fn parses_mone_diagnostic() {
 }
 
 #[test]
+fn read_line_and_whole_input_remain_distinct() {
+    for (source, is_line) in [("lineam", true), ("lege", false)] {
+        let result = parse_ok_la(source);
+        let program = result.program.as_ref().expect("program");
+        let StmtKind::Expr(stmt) = &program.statements[0].kind else {
+            panic!("expected expression statement for {source}");
+        };
+        let ExprKind::Read(read) = &stmt.expr.kind else {
+            panic!("expected read expression for {source}");
+        };
+        assert_eq!(read.is_line, is_line, "{source}");
+    }
+}
+
+#[test]
 fn parses_scribe_diagnostic() {
     let result = parse_ok_la("scribe \"e\"");
     let program = result

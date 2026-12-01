@@ -5253,6 +5253,7 @@ impl Parser {
         })
     }
 
+    /// FABER-2-SUNSET: the line-input form is deprecated; bare `lege` remains.
     /// Parse bare `lege`/`lineam` input syntax without performing input.
     ///
     /// Records the original keyword symbol and whether the line form was used.
