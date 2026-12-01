@@ -517,7 +517,7 @@ fn policy_words_stay_ordinary_identifiers_and_methods_under_en_and_vi() {
 
 fn check(f64 x) → int {
     let int code ← 1
-    let int floored ← x.floor() ⊥ 0
+    let int floored ← x.floor()
     let int rounded ← x ↦ int via floor ⊥ 0
     let i32 parsed ← "ff" ↦ i32 via hex ⊥ 0
     return code + hex() + floored + rounded + (parsed ↦ int)
@@ -543,7 +543,7 @@ hàm làm_tròn_xuống() → số {
 hàm kiem_tra(f64 x) → số {
     đặt số code ← 1
     đặt số mã ← 4
-    đặt số f ← x.floor() ⊥ 0
+    đặt số f ← x.floor()
     đặt số r ← x ↦ số thông_qua làm_tròn_xuống ⊥ 0
     đặt i32 p ← "ff" ↦ i32 thông_qua thập_lục_phân ⊥ 0
     trả code + mã + hex() + thập_lục_phân() + làm_tròn_xuống() + f + r + (p ↦ số)

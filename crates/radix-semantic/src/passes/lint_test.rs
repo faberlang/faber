@@ -1591,7 +1591,12 @@ fn assert_builtin_word_warning(result: &crate::test_support::AnalyzedFixture, wo
             crate::semantic_spec(diagnostic.kind).code == "WARN021"
                 && diagnostic.issue() == Some("builtin_word_shadowed")
         })
-        .expect("builtin_word_shadowed warning");
+        .unwrap_or_else(|| {
+            panic!(
+                "builtin_word_shadowed warning missing for {word:?}; diagnostics={:?}",
+                result.diagnostics
+            )
+        });
     assert!(
         warning
             .args
@@ -1609,7 +1614,7 @@ fn math_builtin_word_shadowing_warns_for_each_binding_declaration_kind() {
         "functio f(fractus cos) → fractus { redde cos }",
         "fixum fractus cos = 1.0\nfunctio f() → fractus { redde cos }",
         "functio cos(fractus value) → fractus { redde value }",
-        "importa ex \"norma:math\" fixum dic ut cos\nincipit { nota cos(1.0) }",
+        "importa ex \"norma:math\" fixum dic ut cos\nincipit { nota cos }",
     ] {
         let result = crate::test_support::analyze_source_la(source);
         assert_builtin_word_warning(&result, "cos");
@@ -1623,7 +1628,7 @@ fn en_math_builtin_word_shadowing_warns_for_each_binding_declaration_kind() {
         "fn f(f64 cos) → f64 { return cos }",
         "const f64 cos = 1.0\nfn f() → f64 { return cos }",
         "fn cos(f64 value) → f64 { return value }",
-        "import from \"norma:math\" let { cos }\nmain { print cos(1.0) }",
+        "import from \"norma:math\" let { cos }\nmain { print cos }",
     ] {
         let result = crate::test_support::analyze_source_with_config(source, en_config());
         assert_builtin_word_warning(&result, "cos");

@@ -2193,12 +2193,16 @@ impl Parser {
         // Slot 1 of `ascii` is the capacity; `littera` has no other argument,
         // so its slot 0 is the hint. The numeric heads never carry arguments
         // here: the wrapped numeric spelling is rejected in type position.
-        let first_hint_slot =
-            match radix_types::Primitive::from_name(self.interner.resolve(head.name))? {
+        let first_hint_slot = match ty.builtin_head {
+            Some(radix_syntax::SyntaxBuiltinTypeHead::Ascii) => 1,
+            Some(radix_syntax::SyntaxBuiltinTypeHead::Char) => 0,
+            Some(_) => return None,
+            None => match radix_types::Primitive::from_name(self.interner.resolve(head.name))? {
                 radix_types::Primitive::Ascii => 1,
                 radix_types::Primitive::Char => 0,
                 _ => return None,
-            };
+            },
+        };
         args.iter().skip(first_hint_slot).find_map(|arg| {
             let ident = match arg {
                 GenericArgExpr::Name(ident) => ident,

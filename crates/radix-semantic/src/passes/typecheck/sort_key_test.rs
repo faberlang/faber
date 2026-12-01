@@ -65,7 +65,7 @@ fn ordering_numeric_key_is_retired_by_name() {
 #[test]
 fn ordering_key_retirement_is_the_only_diagnostic() {
     let result = compile(&with_persona(
-        "    sit lista<Persona> o ← ps.ordinata(Persona p ∴ p.aetas)\n    nota o.longitudo()",
+        "    sit lista<Persona> o ← ps.ordinata(Persona p ∴ p.aetas)\n    sit numerus ? ← o.longitudo()",
     ));
     assert_eq!(
         result.diagnostics.len(),
