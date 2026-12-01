@@ -652,6 +652,51 @@ impl FunctionBuilder<'_> {
         Some(self.binary_temp(MirBinOp::Mul, raised, half, result_ty, expr.span))
     }
 
+    /// Compose linear interpolation `a + (b - a) * t` from existing arithmetic, evaluating
+    /// each operand once. A scalar `t` broadcasts through the tensor multiply.
+    pub(super) fn lower_lerp(
+        &mut self,
+        receiver: &HirExpression,
+        peer: &HirExpression,
+        weight: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let result_ty = self.expr_ty(expr)?;
+        let payload = self
+            .types
+            .get(self.method_receiver_payload_id(receiver.ty?));
+        let entry = radix_intrinsics::lookup_method_for_type(payload, "lerp", 2)?;
+        let a = self.lower_expr_value(receiver)?;
+        let b = self.lower_expr_value(peer)?;
+        let t = self.lower_expr_value(weight)?;
+        if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Tensor) {
+            let difference = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::TensorSub),
+                vec![b, a.clone()],
+                result_ty,
+                expr.span,
+            );
+            let scaled = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::TensorMul),
+                vec![difference, t],
+                result_ty,
+                expr.span,
+            );
+            return Some(self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::TensorAdd),
+                vec![a, scaled],
+                result_ty,
+                expr.span,
+            ));
+        }
+        if !matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Float) {
+            return None;
+        }
+        let difference = self.binary_temp(MirBinOp::Sub, b, a.clone(), result_ty, expr.span);
+        let scaled = self.binary_temp(MirBinOp::Mul, difference, t, result_ty, expr.span);
+        Some(self.binary_temp(MirBinOp::Add, a, scaled, result_ty, expr.span))
+    }
+
     /// Replace an addressable plain list with its sorted result for zero-argument `ordina`.
     ///
     /// Access markers are peeled for dispatch. Other receivers/methods/arities return `None`; the

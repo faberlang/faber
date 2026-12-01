@@ -1702,9 +1702,10 @@ fn tensor_numeric_element_allowed(
 
 /// Enforce float elements for catalog operations marked float-only.
 ///
-/// Covers tensor math rows and the lane-lifted vector and matrix math rows. Other
-/// rows pass unchanged. A missing or non-float element emits the dedicated
-/// tensor math issue and returns `false`, without introducing a conversion.
+/// Covers tensor math rows, the lane-lifted vector and matrix math rows, and
+/// the codegen-only tensor `lerp` composition. Other rows pass unchanged. A
+/// missing or non-float element emits the dedicated tensor math issue and
+/// returns `false`, without introducing a conversion.
 fn tensor_float_element_allowed(
     checker: &mut TypeChecker<'_>,
     entry: &MethodIntrinsic,
@@ -1733,7 +1734,9 @@ fn tensor_float_element_allowed(
     ) && matches!(
         entry.mir_kind,
         IntrinsicMirKind::Collection(radix_types::MirCollectionOp::Ldexp)
-    ));
+    )) || (matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Tensor)
+        && entry.mir_kind == IntrinsicMirKind::CodegenOnly
+        && entry.faber_name == "lerp");
     if !float_only {
         return true;
     }

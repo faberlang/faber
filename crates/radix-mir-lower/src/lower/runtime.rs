@@ -630,6 +630,20 @@ impl FunctionBuilder<'_> {
                 return self.lower_tensor_silu(receiver, expr);
             }
         }
+        if method_name == "lerp"
+            && args.len() == 2
+            && let Some(receiver_ty) = receiver.ty
+        {
+            let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
+            if let Some(entry) = radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
+                && matches!(
+                    entry.receiver,
+                    radix_intrinsics::IntrinsicReceiver::Float | radix_intrinsics::IntrinsicReceiver::Tensor
+                )
+            {
+                return self.lower_lerp(receiver, &args[0].expr, &args[1].expr, expr);
+            }
+        }
 
         if let Some(receiver_ty) = receiver.ty {
             let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));

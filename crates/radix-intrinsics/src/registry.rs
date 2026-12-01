@@ -1499,6 +1499,15 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // The logistic activation composes existing scalar ops, like SiLU on tensors: its
     // special MIR expansion is why CodegenOnly is not a support verdict.
     intrinsic!(Float, "sigmoid", 0, &[], SameAsReceiver, CodegenOnly),
+    // Linear interpolation composes `a + (b - a) * t` in MIR lowering, like SiLU.
+    intrinsic!(
+        Float,
+        "lerp",
+        2,
+        &[IntrinsicParamKind::Inner, IntrinsicParamKind::Inner],
+        SameAsReceiver,
+        CodegenOnly
+    ),
     // sparsa
     intrinsic!(Sparse, "accipe", 1, &[IntrinsicParamKind::IntArray], Inner, collection SparseGet),
     intrinsic!(Sparse, "densata", 0, &[], DenseFromSparse, collection SparseDensify),
@@ -1721,6 +1730,16 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Tensor, "silu", 0, &[], SameAsReceiver, CodegenOnly),
     // Logistic activation lifts elementwise from the same composition as the scalar row.
     intrinsic!(Tensor, "sigmoid", 0, &[], SameAsReceiver, CodegenOnly),
+    // Linear interpolation composes `a + (b - a) * t` elementwise; a scalar `t`
+    // broadcasts through the existing tensor multiply.
+    intrinsic!(
+        Tensor,
+        "lerp",
+        2,
+        &[IntrinsicParamKind::ReceiverSelf, IntrinsicParamKind::Inner],
+        SameAsReceiver,
+        CodegenOnly
+    ),
     // Only cataloged built-in functions are lifted elementwise, not arbitrary user functions.
     // MirMathFunction owns their identities and float-only classification: absolute value
     // also permits integer elements, while the transcendental functions require floats.

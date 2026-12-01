@@ -66,6 +66,23 @@ fn float_only_functions_reject_integer_elements() {
 }
 
 #[test]
+fn lerp_rejects_integer_elements() {
+    // `lerp` is a codegen composition rather than a `MirMathFunction`, so its
+    // float-only element gate is separate from the lifted math rows.
+    rejects_with_issue(
+        "functio lifted(tensor<i32, [3]> a, tensor<i32, [3]> b) → tensor<i32, [3]> {\n    redde a.lerp(b, 0.5)\n}",
+        ISSUE_FLOAT_ELEMENT,
+    );
+}
+
+#[test]
+fn lerp_accepts_float_elements() {
+    accepts(
+        "functio lifted(tensor<f64, [3]> a, tensor<f64, [3]> b) → tensor<f64, [3]> {\n    redde a.lerp(b, 0.5)\n}",
+    );
+}
+
+#[test]
 fn absolute_takes_integer_elements_and_range_types_them() {
     // Scalar `absolutum` of an `i8` is a `u8` (the range rule); the tensor
     // lift is "the scalar operation per element", so the element follows.
