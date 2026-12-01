@@ -1712,3 +1712,20 @@ fn matrix_conversion_firewall_typed_declarations() {
         }
     }
 }
+
+#[test]
+fn shaped_conversion_scalar_legality_baseline() {
+    // Shaped element checking must use the scalar conversion rules, not the
+    // narrower tensor bridge lattice (which does not admit i32 → f32).
+    for source in [
+        "functio convert(i32 x) → f32 { redde x ↦ f32 }",
+        "functio convert(f32 x) → i32 { redde x ↦ i32 via trunc ⊥ 0 }",
+        "functio convert(i32 x) → i32 { redde x ↦ i32 }",
+    ] {
+        test_support::assert_accepts_la(source);
+    }
+    test_support::assert_rejects_with_issue_la(
+        "functio convert(f32 x) → i32 { redde x ↦ i32 via trunc }",
+        "failable_conversio_requires_handler",
+    );
+}
