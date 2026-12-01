@@ -689,3 +689,50 @@ fn size_param_inference_help_matches_locale_packs() {
         assert_eq!(row["help"].as_str(), Some(expected));
     }
 }
+
+#[test]
+fn tensor_type_directed_symbolic_reshape_diagnostic_rows() {
+    assert_eq!(
+        super::semantic_spec(SemanticErrorKind::OperandTypesInvalid).code,
+        "SEM011"
+    );
+    for (issue, expected) in [
+        (
+            "tensor_formata_unproven_symbolic_reshape",
+            "use matching counts or a dominating size-parameter product equality assertion",
+        ),
+        (
+            "tensor_formata_hole_requires_expected_type",
+            "supply a tensor type argument or an expected tensor type",
+        ),
+    ] {
+        let args = [DiagnosticArg::new("issue", issue)];
+        assert_eq!(
+            super::semantic_help(SemanticErrorKind::OperandTypesInvalid, &args).as_deref(),
+            Some(expected)
+        );
+        for lang in ["ar", "en", "hi", "la", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("../../locale/{lang}/pack.toml"));
+            let text = fs::read_to_string(path).expect("read locale pack");
+            let pack: toml::Table = text.parse().expect("locale pack parses");
+            let row = &pack["diagnostics"]["SEM011"]["issues"][issue];
+            assert!(
+                row["message"]
+                    .as_str()
+                    .is_some_and(|message| !message.is_empty()),
+                "{lang}: {issue}"
+            );
+            assert!(
+                row["help"].as_str().is_some_and(|help| !help.is_empty()),
+                "{lang}: {issue}"
+            );
+            if issue == "tensor_formata_hole_requires_expected_type" {
+                assert!(
+                    row["message"].as_str().unwrap().contains("{formata}"),
+                    "{lang}: {issue}"
+                );
+            }
+        }
+    }
+}

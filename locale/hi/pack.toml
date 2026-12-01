@@ -2924,6 +2924,14 @@ help = "complete tensor type argument दें"
 message = "{formata} के लिए complete tensor type argument आवश्यक है; grid.{formata}<CompleteTensorType>() का उपयोग करें"
 help = "complete tensor type argument दें"
 
+[diagnostics.SEM011.issues.tensor_formata_unproven_symbolic_reshape]
+message = "symbolic tensor reshape requires a proof that the element counts are equal"
+help = "use matching counts or a dominating size-parameter product equality assertion"
+
+[diagnostics.SEM011.issues.tensor_formata_hole_requires_expected_type]
+message = "{formata}<_> requires an expected tensor type"
+help = "supply a tensor type argument or an expected tensor type"
+
 [diagnostics.SEM011.issues.tensor_formata_forbids_value_args]
 message = "{formata} value arguments स्वीकार नहीं करती; runtime reshape के लिए grid.{reshape}(shape) का उपयोग करें"
 help = "runtime reshape के लिए grid.{reshape}(shape) का उपयोग करें"

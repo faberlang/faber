@@ -3962,6 +3962,14 @@ help = "provide a complete tensor type argument"
 message = "formata requires a complete tensor type argument; use grid.formata<CompleteTensorType>()"
 help = "provide a complete tensor type argument"
 
+[diagnostics.SEM011.issues.tensor_formata_unproven_symbolic_reshape]
+message = "symbolic tensor reshape requires a proof that the element counts are equal"
+help = "use matching counts or a dominating size-parameter product equality assertion"
+
+[diagnostics.SEM011.issues.tensor_formata_hole_requires_expected_type]
+message = "{formata}<_> requires an expected tensor type"
+help = "supply a tensor type argument or an expected tensor type"
+
 [diagnostics.SEM011.issues.tensor_formata_forbids_value_args]
 message = "formata does not accept value arguments; use grid.reshape(shape) for runtime reshape"
 help = "use grid.reshape(shape) for runtime reshape"

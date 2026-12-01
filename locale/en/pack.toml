@@ -4425,6 +4425,14 @@ help = "pass a complete type, such as `tensor.creata<tf32[2]>(fill)`"
 message = "{formata} requires a complete tensor type argument; use grid.{formata}<CompleteTensorType>()"
 help = "pass a complete type, such as `grid.{formata}<tf32[2, 3]>()` for a six-element tensor"
 
+[diagnostics.SEM011.issues.tensor_formata_unproven_symbolic_reshape]
+message = "symbolic tensor reshape requires a proof that the element counts are equal"
+help = "use matching counts or a dominating size-parameter product equality assertion"
+
+[diagnostics.SEM011.issues.tensor_formata_hole_requires_expected_type]
+message = "{formata}<_> requires an expected tensor type"
+help = "supply a tensor type argument or an expected tensor type"
+
 [diagnostics.SEM011.issues.tensor_formata_forbids_value_args]
 message = "{formata} does not accept value arguments; use grid.{reshape}(shape) for a run-time reshape"
 help = "use `grid.{reshape}(shape)` for a run-time reshape"
