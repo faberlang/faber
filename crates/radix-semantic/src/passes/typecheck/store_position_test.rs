@@ -81,6 +81,54 @@ fn assert_issue(source: &str, issue: &str) {
 }
 
 #[test]
+fn word_ring_reduces_dynamic_wide_arithmetic_in_the_destination_word() {
+    let source = "incipit {\nvaria u32 a ← 300\nvaria u32 b ← 300\nsit modulus<u8> r ← (a * b) + a\nnota r\n}\n";
+    let result = test_support::analyze_ok_la(source);
+    let mut collector = Collector::default();
+    walk_program(&mut collector, result.hir.as_ref().expect("hir"));
+    assert_eq!(
+        collector
+            .stores
+            .iter()
+            .filter(|store| matches!(
+                result.types.get(store.target),
+                Type::ModularWord(NumericWidth::U8)
+            ))
+            .count(),
+        3,
+        "each wide input is reduced before its ring operation"
+    );
+    for op in [HirBinOp::Mul, HirBinOp::Add] {
+        let ty = collector
+            .binary_ops
+            .iter()
+            .find_map(|(found, ty)| (*found == op).then_some(*ty).flatten())
+            .expect("arithmetic has a type");
+        assert!(matches!(
+            result.types.get(ty),
+            Type::ModularWord(NumericWidth::U8)
+        ));
+    }
+}
+
+#[test]
+fn word_ring_keeps_dynamic_shift_counts_exact() {
+    let source = "incipit {\nvaria modulus<u8> a ← 200\nvaria modulus<u8> b ← 100\nvaria modulus<u8> value ← 1\nsit modulus<u8> r ← value ⇐ (a + b)\nnota r\n}\n";
+    let result = test_support::analyze_ok_la(source);
+    let mut collector = Collector::default();
+    walk_program(&mut collector, result.hir.as_ref().expect("hir"));
+    let ty = collector
+        .binary_ops
+        .iter()
+        .find_map(|(op, ty)| (*op == HirBinOp::Add).then_some(*ty).flatten())
+        .expect("shift count has a type");
+    assert!(matches!(
+        result.types.get(ty),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U16)
+    ));
+}
+
+#[test]
 fn word_ring_remainder_keeps_its_value_operand_exact() {
     let source = "incipit {\nsit modulus<u8> a ← 200\nsit modulus<u8> b ← 100\nsit modulus<u8> r ← (a + b) % 7\nnota r\n}\n";
     let result = test_support::analyze_ok_la(source);

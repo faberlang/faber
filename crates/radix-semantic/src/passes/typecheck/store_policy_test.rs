@@ -247,6 +247,9 @@ fn word_source_destination_corpus_programs_typecheck() {
             "../../../../../corpus/behavior/store-policy/mixed-policy-comparison/main.fab"
         ),
         include_str!(
+            "../../../../../corpus/behavior/store-policy/plain-wide-wrapping-multiply/main.fab"
+        ),
+        include_str!(
             "../../../../../corpus/behavior/store-policy/wrapping-constant-expressions/main.fab"
         ),
         include_str!("../../../../../corpus/behavior/store-policy/mixed-policy-bitwise/main.fab"),

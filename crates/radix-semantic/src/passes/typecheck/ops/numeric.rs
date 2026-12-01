@@ -177,8 +177,8 @@ impl TypeChecker<'_> {
     pub(super) fn scalar_arithmetic(
         &mut self,
         op: HirBinOp,
-        lhs: &HirExpression,
-        rhs: &HirExpression,
+        lhs: &mut HirExpression,
+        rhs: &mut HirExpression,
         lhs_ty: TypeId,
         rhs_ty: TypeId,
         expected: Option<TypeId>,
@@ -191,6 +191,18 @@ impl TypeChecker<'_> {
         }
         if let Some(result) = self.dimension_peer_type(lhs, rhs, lhs_ty, rhs_ty) {
             return result;
+        }
+        if matches!(op, HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul)
+            && let Some(word) = self.dynamic_arithmetic_word(lhs, rhs, lhs_ty, rhs_ty)
+        {
+            let site = super::super::store::StoreSite::new(radix_hir::HirStoreKind::Declaration);
+            if !self.types.equals(self.resolve_inferred_type(lhs_ty), word) {
+                self.wrap_implicit_store(lhs, lhs_ty, word, site);
+            }
+            if !self.types.equals(self.resolve_inferred_type(rhs_ty), word) {
+                self.wrap_implicit_store(rhs, rhs_ty, word, site);
+            }
+            return word;
         }
         if let Some(result) =
             self.arithmetic_range_type(op, lhs, rhs, lhs_ty, rhs_ty, expected, lhs.span)

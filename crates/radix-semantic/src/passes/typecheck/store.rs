@@ -812,8 +812,8 @@ impl TypeChecker<'_> {
     /// Modular reduction commutes with addition, subtraction, multiplication, left shift
     /// at a fixed count, bitwise operators, negation, and complement, so those trees may
     /// retain word arithmetic.
-    /// Division, remainder, and a right shift's value can observe bits lost by early reduction
-    /// and are not traversed as ring values. Shift-count subtrees are still traversed.
+    /// Division, remainder, right shift, and shift counts can observe bits lost by early
+    /// reduction and are not traversed as ring values.
     /// Marks use HIR IDs; call before expression rewrites change those identities. Only an
     /// unranged modular destination gets marks; all other targets leave the table unchanged.
     pub(super) fn mark_word_ring(&mut self, expr: &HirExpression, slot_ty: TypeId) {
@@ -829,9 +829,9 @@ impl TypeChecker<'_> {
 
     /// Recursion of `mark_word_ring`: record `expr`'s first operand and
     /// foldable constant expressions against `word` while walking only the operators whose
-    /// per-step reduction is unobservable. `Shl` walks both operands; `Shr` leaves its left
-    /// (value) operand exact and walks only its right (count) subtree. Division and remainder
-    /// stop traversal entirely, so their value intermediates are not marked by this walk.
+    /// per-step reduction is unobservable. `Shl` walks only its value operand;
+    /// shift counts and right shifts remain exact. Division and remainder stop
+    /// traversal entirely, so their value intermediates are not marked by this walk.
     fn mark_word_ring_node(&mut self, expr: &HirExpression, word: TypeId) {
         use radix_hir::{HirBinOp, HirUnOp};
         // A compound constant must be discoverable by constant_joins_word_ring,
@@ -846,13 +846,15 @@ impl TypeChecker<'_> {
                 | HirBinOp::Mul
                 | HirBinOp::BitAnd
                 | HirBinOp::BitOr
-                | HirBinOp::BitXor
-                | HirBinOp::Shl => {
+                | HirBinOp::BitXor => {
                     self.store_state.word_ring.insert(lhs.id, word);
                     self.mark_word_ring_node(lhs, word);
                     self.mark_word_ring_node(rhs, word);
                 }
-                HirBinOp::Shr => self.mark_word_ring_node(rhs, word),
+                HirBinOp::Shl => {
+                    self.store_state.word_ring.insert(lhs.id, word);
+                    self.mark_word_ring_node(lhs, word);
+                }
                 _ => {}
             },
             HirExpressionKind::Unary(HirUnOp::Neg | HirUnOp::BitNot, operand) => {
@@ -887,6 +889,31 @@ impl TypeChecker<'_> {
             && self
                 .store_int_slot(word)
                 .is_some_and(|(_, slot)| safe_intermediates(expr, slot))
+    }
+
+    /// Select the destination ring for host arithmetic over two nonconstant,
+    /// concrete integer values. Constants retain the separate fit rules and
+    /// device expressions retain their kernel-specific admission checks.
+    pub(super) fn dynamic_arithmetic_word(
+        &self,
+        lhs: &HirExpression,
+        rhs: &HirExpression,
+        lhs_ty: TypeId,
+        rhs_ty: TypeId,
+    ) -> Option<TypeId> {
+        if self.body.posture.is_device_function()
+            || super::integer_range::is_const_int(lhs)
+            || super::integer_range::is_const_int(rhs)
+            || super::integer_range::const_int_value_resolved(lhs, &self.const_int_values).is_some()
+            || super::integer_range::const_int_value_resolved(rhs, &self.const_int_values).is_some()
+        {
+            return None;
+        }
+        for ty in [lhs_ty, rhs_ty] {
+            let shape = self.integer_shape(self.resolve_inferred_type(ty))?;
+            shape.width?;
+        }
+        self.store_state.word_ring.get(&lhs.id).copied()
     }
 
     /// Whether the operator whose first operand is `first` is a ring operator
