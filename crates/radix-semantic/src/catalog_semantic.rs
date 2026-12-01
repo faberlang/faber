@@ -133,6 +133,7 @@ pub(crate) const WARNING_KINDS: &[WarningKind] = &[
     WarningKind::ImportBindingRetired,
     WarningKind::BatchHostSync,
     WarningKind::NucleumUntypedIntLiteral,
+    WarningKind::IoFormDeprecated,
 ];
 
 /// Performance warnings whose noise is confined to device-intent code.
@@ -1992,6 +1993,10 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
             help: Some(
                 "move the read after the block, or remove it; `do batch` already defers the launch, so reading inside synchronizes early",
             ),
+        },
+        WarningKind::IoFormDeprecated => DiagnosticSpec {
+            code: "WARN041",
+            help: Some("use `console.out`, `console.err`, or `console.read_line()` instead"),
         },
         WarningKind::NucleumUntypedIntLiteral => DiagnosticSpec {
             code: "WARN040",

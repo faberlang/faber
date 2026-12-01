@@ -262,6 +262,7 @@ fn warning_codes_are_stable() {
         (WarningKind::BatchHostSync, "WARN038"),
         (WarningKind::NarrowingAnnotationGuard, "WARN039"),
         (WarningKind::NucleumUntypedIntLiteral, "WARN040"),
+        (WarningKind::IoFormDeprecated, "WARN041"),
     ];
     for (kind, expected_code) in &cases {
         let spec = semantic_spec(SemanticErrorKind::Warning(*kind));

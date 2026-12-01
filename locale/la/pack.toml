@@ -7089,3 +7089,11 @@ help = "utere operatore scan vel parametro via includente"
 [diagnostics.SEM010.issues.sort_unknown_direction]
 message = "directio ordinationis ignota"
 help = "utere directione ordinationis vel parametro via includente"
+
+[diagnostics.WARN041]
+message = "haec forma introitus vel exitus obsoleta est"
+help = "adhibe `console.out`, `console.err`, aut `console.read_line()` pro hac forma"
+
+[diagnostics.WARN041.issues.io_form_deprecated]
+message = "haec forma introitus vel exitus obsoleta est"
+help = "adhibe `console.out`, `console.err`, aut `console.read_line()` pro hac forma"

@@ -7661,3 +7661,11 @@ help = "use a scan operator or an enclosing via policy parameter"
 [diagnostics.SEM010.issues.sort_unknown_direction]
 message = "unknown sort direction"
 help = "use a sort direction or an enclosing via policy parameter"
+
+[diagnostics.WARN041]
+message = "this I/O form is deprecated"
+help = "use `console.out`, `console.err`, or `console.read_line()` instead"
+
+[diagnostics.WARN041.issues.io_form_deprecated]
+message = "this I/O form is deprecated"
+help = "use `console.out`, `console.err`, or `console.read_line()` instead"

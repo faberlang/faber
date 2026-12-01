@@ -5425,3 +5425,11 @@ help = "`i32` (या कोई अन्य स्पष्ट पूर्ण�
 [diagnostics.WARN040.issues.nucleum_untyped_int_literal]
 message = "कर्नेल में इसे स्पष्ट रूप से टाइप करें"
 help = "`i32` (या कोई अन्य स्पष्ट पूर्णांक चौड़ाई) लिखें"
+
+[diagnostics.WARN041]
+message = "यह इनपुट या आउटपुट रूप अप्रचलित है"
+help = "इसके बजाय `console.out`, `console.err` या `console.read_line()` का उपयोग करें"
+
+[diagnostics.WARN041.issues.io_form_deprecated]
+message = "यह इनपुट या आउटपुट रूप अप्रचलित है"
+help = "इसके बजाय `console.out`, `console.err` या `console.read_line()` का उपयोग करें"

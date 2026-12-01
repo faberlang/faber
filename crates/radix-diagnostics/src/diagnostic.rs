@@ -367,6 +367,8 @@ pub enum WarningKind {
     BatchHostSync,
     /// An untyped integer literal with no typed slot in a kernel defaults to `i32`.
     NucleumUntypedIntLiteral,
+    /// A deprecated I/O form should be replaced by a console operation.
+    IoFormDeprecated,
 }
 
 /// Semantic diagnostic categories used by passes and command policy.

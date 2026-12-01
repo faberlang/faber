@@ -5407,3 +5407,11 @@ help = "請寫 `i32`（或其他明確整數位寬）"
 [diagnostics.WARN040.issues.nucleum_untyped_int_literal]
 message = "請在核心中明確標註此型別"
 help = "請寫 `i32`（或其他明確整數位寬）"
+
+[diagnostics.WARN041]
+message = "此輸入或輸出形式已棄用"
+help = "請改用 `console.out`、`console.err` 或 `console.read_line()`"
+
+[diagnostics.WARN041.issues.io_form_deprecated]
+message = "此輸入或輸出形式已棄用"
+help = "請改用 `console.out`、`console.err` 或 `console.read_line()`"

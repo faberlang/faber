@@ -51,6 +51,7 @@ const REQUESTED_DIAGNOSTIC_CODES: &[&str] = &[
     "WARN038",
     "WARN039",
     "WARN040",
+    "WARN041",
 ];
 
 fn owned_installed_pack(locale: &str) -> LocalePack {

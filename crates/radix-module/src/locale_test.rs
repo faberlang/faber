@@ -65,6 +65,23 @@ fn assert_issue_template(pack: &LocalePack, code: &str, issue: &str) {
     );
 }
 
+#[test]
+fn installed_packs_render_io_deprecation_replacements() {
+    for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+        let pack = owned_pack(locale);
+        assert_issue_template(&pack, "WARN041", "io_form_deprecated");
+        let diagnostic = diagnostic_with_code("WARN041", vec![diagnostic_arg("issue", "io_form_deprecated")]);
+        let rendered = pack.render_diagnostic_text(&diagnostic).unwrap().unwrap();
+        for replacement in ["console.out", "console.err", "console.read_line()"] {
+            assert!(
+                rendered.help.as_deref().unwrap().contains(replacement),
+                "{locale}: {rendered:?}"
+            );
+        }
+        assert!(!rendered.message.contains("locale pack missing row"), "{locale}: {rendered:?}");
+    }
+}
+
 fn pack_key_set<'a>(keys: impl Iterator<Item = &'a String>) -> BTreeSet<String> {
     keys.cloned().collect()
 }
