@@ -1686,7 +1686,7 @@ impl Lowerer<'_> {
             span: binding_span,
         };
 
-        let (coordinate_bindings, body) = enter_itera_scope(
+        let (coordinate_bindings, body, conversion) = enter_itera_scope(
             self,
             iter_stmt,
             clause,
@@ -1715,6 +1715,7 @@ impl Lowerer<'_> {
             span: self.current_span,
         };
 
+        self.record_itera_conversions(expr.id, conversion.into_iter());
         self.with_optional_catch(iter_stmt.catch, expr)
     }
 
@@ -1894,6 +1895,7 @@ impl Lowerer<'_> {
                 | radix_syntax::BindingPattern::Wildcard(_)
                 | radix_syntax::BindingPattern::NameHole(_) => Vec::new(),
             };
+            let conversion = tail_local.as_ref().map(|local| (binding, local.id));
             let mut body = next_body(self);
             let mut head_locals = pattern_locals;
             head_locals.extend(tail_local);
@@ -1904,8 +1906,10 @@ impl Lowerer<'_> {
                 radix_syntax::ForMode::Ref => radix_hir::HirForMode::Ref,
                 radix_syntax::ForMode::Range => radix_hir::HirForMode::Range,
             };
+            let id = self.next_hir_id();
+            self.record_itera_conversions(id, conversion.into_iter());
             return HirExpression {
-                id: self.next_hir_id(),
+                id,
                 kind: HirExpressionKind::For {
                     mode,
                     coordinates: coordinate_bindings,
@@ -1959,7 +1963,7 @@ impl Lowerer<'_> {
                     self.bind_local(name, def_id);
                 }
             }
-            let locals = self.bind_itera_series(
+            let (locals, conversions) = self.bind_itera_series(
                 bindings,
                 &lowered_bindings,
                 iter_stmt
@@ -1972,8 +1976,10 @@ impl Lowerer<'_> {
             let mut body = next_body(self);
             body.statements.splice(0..0, locals);
             self.pop_scope();
+            let id = self.next_hir_id();
+            self.record_itera_conversions(id, conversions);
             return HirExpression {
-                id: self.next_hir_id(),
+                id,
                 kind: HirExpressionKind::ForRange {
                     ranges,
                     bindings: lowered_bindings,
@@ -2017,7 +2023,7 @@ impl Lowerer<'_> {
                 self.bind_local(name, def_id);
             }
         }
-        let locals = self.bind_itera_series(
+        let (locals, conversions) = self.bind_itera_series(
             bindings,
             &lowered_bindings,
             iter_stmt
@@ -2030,8 +2036,10 @@ impl Lowerer<'_> {
         let mut body = next_body(self);
         body.statements.splice(0..0, locals);
         self.pop_scope();
+        let id = self.next_hir_id();
+        self.record_itera_conversions(id, conversions);
         HirExpression {
-            id: self.next_hir_id(),
+            id,
             kind: HirExpressionKind::ForLockstep {
                 sources,
                 coordinates: coordinate_bindings,
@@ -2099,7 +2107,7 @@ impl Lowerer<'_> {
                 (def_id, ident.name)
             })
             .collect();
-        let locals = self.bind_itera_series(
+        let (locals, conversions) = self.bind_itera_series(
             &iter_stmt.bindings[0],
             &bindings,
             iter_stmt
@@ -2125,6 +2133,7 @@ impl Lowerer<'_> {
             span: self.current_span,
         };
 
+        self.record_itera_conversions(expr.id, conversions);
         self.with_optional_catch(iter_stmt.catch, expr)
     }
 
@@ -2147,24 +2156,44 @@ impl Lowerer<'_> {
         names
     }
 
+    fn record_itera_conversions(
+        &mut self,
+        expr: radix_hir::HirId,
+        conversions: impl IntoIterator<Item = (radix_hir::DefId, radix_hir::HirId)>,
+    ) {
+        self.presentation
+            .loops
+            .converted_binders
+            .extend(conversions.into_iter().map(|(binder, local_stmt)| {
+                radix_hir::HirConvertedBinder {
+                    expr,
+                    binder,
+                    local_stmt,
+                }
+            }));
+    }
+
     fn bind_itera_series(
         &mut self,
         authored: &[radix_syntax::BindingPattern],
         bindings: &[(radix_hir::DefId, radix_lexer::Symbol)],
         conversions: &[Option<radix_syntax::ConversionTail>],
         mutable: bool,
-    ) -> Vec<HirStatement> {
+    ) -> (Vec<HirStatement>, Vec<(radix_hir::DefId, radix_hir::HirId)>) {
         let mut locals = Vec::new();
+        let mut witnesses = Vec::new();
         for (index, (pattern, &(def, name))) in authored.iter().zip(bindings).enumerate() {
             if let radix_syntax::BindingPattern::Ident(ident) = pattern {
                 if let Some(tail) = conversions.get(index).and_then(Option::as_ref) {
-                    locals.push(self.lower_itera_conversio_tail(ident, def, tail, mutable).0);
+                    let local = self.lower_itera_conversio_tail(ident, def, tail, mutable).0;
+                    witnesses.push((def, local.id));
+                    locals.push(local);
                 } else {
                     self.bind_local(name, def);
                 }
             }
         }
-        locals
+        (locals, witnesses)
     }
 
     /// Allocate, but do not scope-bind, an ordered name-only binder series.
@@ -2258,7 +2287,7 @@ impl Lowerer<'_> {
             .collect();
 
         self.push_scope();
-        let locals = self.bind_itera_series(
+        let (locals, conversions) = self.bind_itera_series(
             source_bindings,
             &bindings,
             iter_stmt
@@ -2283,6 +2312,7 @@ impl Lowerer<'_> {
             span: self.current_span,
         };
 
+        self.record_itera_conversions(expr.id, conversions);
         self.with_optional_catch(iter_stmt.catch, expr)
     }
 
@@ -3339,7 +3369,11 @@ impl Lowerer<'_> {
 /// belong to this lowerer's run. The block contains any destructuring
 /// projections before the authored body statements; all temporary lowering
 /// scopes have been popped before it is returned.
-type IteraScopeResult = (Vec<(radix_hir::DefId, radix_lexer::Symbol)>, HirBlock);
+type IteraScopeResult = (
+    Vec<(radix_hir::DefId, radix_lexer::Symbol)>,
+    HirBlock,
+    Option<(radix_hir::DefId, radix_hir::HirId)>,
+);
 
 /// The lowered element binding [`enter_itera_scope` installs]: its pattern,
 /// chosen (possibly hidden) name, definition, synthetic identifier syntax
@@ -3428,12 +3462,13 @@ fn enter_itera_scope(
         }
         _ => None,
     };
+    let conversion = tail_local.as_ref().map(|local| (binding, local.id));
     let mut body = lowerer.lower_itera_body_with_filters(iter_stmt);
     let mut head_locals = pattern_locals;
     head_locals.extend(tail_local);
     body.statements.splice(0..0, head_locals);
     lowerer.pop_scope();
-    (coordinate_bindings, body)
+    (coordinate_bindings, body, conversion)
 }
 
 /// Classify places whose syntax may be reused without hoisting a computation.

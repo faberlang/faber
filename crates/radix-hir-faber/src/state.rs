@@ -166,6 +166,8 @@ impl ExprSurfaceWitnesses {
 /// Loop, scan, and axis-reduction presentation witnesses indexed by [`HirId`].
 #[derive(Debug, Default)]
 pub(crate) struct LoopWitnesses {
+    /// Converted loop-head binders, keyed by loop and hidden binder.
+    pub(crate) converted_binders: FxHashMap<(HirId, DefId), HirId>,
     /// Expanded axis-reduction calls (`t.sum(axis n)`, `t.mean(axis n)`, ...).
     pub(crate) axis_sugar: FxHashMap<HirId, HirAxisSugar>,
     /// Scan expression IDs mapped to the exact body local carrying a head conversion.
@@ -304,6 +306,12 @@ impl PresentationIndex {
                 .push(witness.locals.clone());
         }
         let loops = LoopWitnesses {
+            converted_binders: presentation
+                .loops
+                .converted_binders
+                .iter()
+                .map(|record| ((record.expr, record.binder), record.local_stmt))
+                .collect(),
             reduction_preludes,
             axis_sugar: presentation
                 .loops

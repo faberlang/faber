@@ -7,7 +7,7 @@ use radix_parser::parse;
 use radix_semantic::PassConfig;
 use radix_types::Primitive;
 
-struct LaSurface;
+pub(super) struct LaSurface;
 
 impl KeywordSurface for LaSurface {
     fn keyword(&self, kind: TokenKind) -> &'static str {
@@ -18,6 +18,11 @@ impl KeywordSurface for LaSurface {
             TokenKind::Ex => "ex",
             TokenKind::Apud => "apud",
             TokenKind::Sit => "sit",
+            TokenKind::Itera => "itera",
+            TokenKind::Incipit => "incipit",
+            TokenKind::Nota => "nota",
+            TokenKind::Tacet => "tacet",
+            TokenKind::De => "de",
             kind => panic!("unexpected keyword {kind:?}"),
         }
     }

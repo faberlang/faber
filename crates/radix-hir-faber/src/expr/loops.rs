@@ -7,13 +7,14 @@
 use super::EmitEnv;
 use crate::surface::KeywordSurface;
 use handroll::FxHashMap;
-use radix_codegen_shared::CodeWriter;
+use radix_codegen_shared::{CodeWriter, CodegenError};
+use radix_diagnostics::DiagnosticArg;
 use radix_hir::visit::{
     HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut, walk_stmt, walk_stmt_mut,
 };
 use radix_hir::{
-    DefId, HirBlock, HirExpression, HirExpressionKind, HirFieldStep, HirForMode, HirRangeKind,
-    HirStatement, HirStatementKind,
+    DefId, HirBlock, HirExpression, HirExpressionKind, HirFieldStep, HirForMode, HirLocal,
+    HirRangeKind, HirStatement, HirStatementKind,
 };
 use radix_lexer::{Span, Symbol, TokenKind};
 use radix_types::TypeId;
@@ -65,6 +66,120 @@ pub(super) fn implied_range_parts(
 }
 
 impl crate::FaberCodegen<'_> {
+    /// Recover only a witnessed head conversion, rejecting missing or stale witnesses.
+    fn itera_conversion<'a>(
+        &self,
+        expr: &HirExpression,
+        binder: DefId,
+        name: Symbol,
+        body: &'a HirBlock,
+    ) -> Option<(&'a HirLocal, &'a HirExpression, usize)> {
+        let witness = self
+            .presentation
+            .loops
+            .converted_binders
+            .get(&(expr.id, binder));
+        let matches_binder = |stmt: &'a HirStatement| {
+            let HirStatementKind::Local(local) = &stmt.kind else {
+                return None;
+            };
+            let init = local.init.as_ref()?;
+            let HirExpressionKind::Conversion {
+                source,
+                implicit: None,
+                ..
+            } = &init.kind
+            else {
+                return None;
+            };
+            matches!(source.kind, HirExpressionKind::Path(id) if id == binder)
+                .then_some((local, init))
+        };
+        if let Some(stmt_id) = witness {
+            if let Some((index, stmt)) = body
+                .statements
+                .iter()
+                .enumerate()
+                .find(|(_, stmt)| stmt.id == *stmt_id)
+            {
+                if let Some((local, init)) = matches_binder(stmt) {
+                    return Some((local, init, index));
+                }
+            }
+        } else if !self.is_synthetic_itera_binder(name)
+            || !body
+                .statements
+                .iter()
+                .any(|stmt| matches_binder(stmt).is_some())
+        {
+            return None;
+        }
+        self.record_type_emission_error(CodegenError {
+            message: "loop binder conversion cannot be re-emitted faithfully".into(),
+            args: vec![DiagnosticArg::new(
+                "issue",
+                "itera_conversion_witness_missing",
+            )],
+        });
+        None
+    }
+
+    fn write_itera_binder<S: KeywordSurface>(
+        &self,
+        expr: &HirExpression,
+        binder: DefId,
+        name: Symbol,
+        body: &HirBlock,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) -> Option<usize> {
+        if let Some((local, init, index)) = self.itera_conversion(expr, binder, name, body) {
+            writer.write(&self.symbol_to_string(local.name));
+            writer.write(" ↦ ");
+            if let HirExpressionKind::Conversion {
+                target,
+                params,
+                recovery,
+                ..
+            } = &init.kind
+            {
+                self.write_conversion_target_tail(
+                    init.id,
+                    target,
+                    params,
+                    recovery.as_deref(),
+                    env,
+                    writer,
+                );
+            }
+            Some(index)
+        } else {
+            self.write_binder_symbol(name, writer);
+            None
+        }
+    }
+
+    fn itera_series_skip(
+        &self,
+        expr: &HirExpression,
+        bindings: &[(DefId, Symbol)],
+        body: &HirBlock,
+    ) -> usize {
+        let mut start = 0;
+        for (binder, name) in bindings {
+            if let Some((_, _, index)) = self.itera_conversion(expr, *binder, *name, body) {
+                if index != start {
+                    self.record_type_emission_error(CodegenError::impossible(
+                        "misplaced loop binder conversion",
+                        vec![],
+                    ));
+                }
+                start += 1;
+            }
+        }
+        start
+    }
+
     /// Emit `fac [modifier] { ... } dum cond` or `itera ∞ { ... }`.
     pub(super) fn write_loop_expr<S: KeywordSurface>(
         &self,
@@ -183,8 +298,14 @@ impl crate::FaberCodegen<'_> {
             if index > 0 {
                 writer.write(", ");
             }
-            if let HirExpressionKind::For { binding_name, .. } = &nested.kind {
-                writer.write(&self.symbol_to_string(*binding_name));
+            if let HirExpressionKind::For {
+                binding,
+                binding_name,
+                body,
+                ..
+            } = &nested.kind
+            {
+                self.write_itera_binder(nested, *binding, *binding_name, body, env, writer);
             }
         }
         writer.writeln(" {");
@@ -193,8 +314,34 @@ impl crate::FaberCodegen<'_> {
                 .last()
                 .is_some_and(|last| self.range_coord_for(last).is_some()),
         );
-        let pattern = self.destructure_run(&final_body.statements[range_skip..]);
-        let start = range_skip + pattern.map_or(0, |(binding, _)| binding.stmt_ids.len());
+        let Some(last) = chain.last() else { return };
+        let conversion_skip = if let HirExpressionKind::For {
+            binding,
+            binding_name,
+            body,
+            ..
+        } = &last.kind
+        {
+            if let Some((_, _, index)) = self.itera_conversion(last, *binding, *binding_name, body)
+            {
+                if index != range_skip {
+                    self.record_type_emission_error(CodegenError::impossible(
+                        "misplaced loop binder conversion",
+                        vec![],
+                    ));
+                    0
+                } else {
+                    1
+                }
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        let prefix = range_skip + conversion_skip;
+        let pattern = self.destructure_run(&final_body.statements[prefix..]);
+        let start = prefix + pattern.map_or(0, |(binding, _)| binding.stmt_ids.len());
         writer.indented(|writer| {
             self.write_block_from(final_body, start, env.names, env.surface, writer);
             self.write_block_end_trivia(final_body, writer);
@@ -213,6 +360,7 @@ impl crate::FaberCodegen<'_> {
             mode,
             coordinates,
             filum: thread_clause,
+            binding,
             binding_name,
             iter,
             body: block,
@@ -238,17 +386,35 @@ impl crate::FaberCodegen<'_> {
         // A destructuring binder lowers to a synthetic element local
         // plus a leading run of pattern locals; re-sugar that run.
         let pattern = self.destructure_run(&block.statements[range_skip..]);
-        let start = range_skip + pattern.map_or(0, |(binding, _)| binding.stmt_ids.len());
+        let mut start = range_skip + pattern.map_or(0, |(binding, _)| binding.stmt_ids.len());
+        let has_conversion = self
+            .presentation
+            .loops
+            .converted_binders
+            .contains_key(&(expr.id, *binding));
         if let Some((binding, _)) = pattern {
             writer.write(" ");
             write_loop_binder_marker(writer, *mutable, env.surface);
             writer.write(" ");
             self.write_destructure_pattern(&binding.pattern, env.surface, writer);
-        } else if !self.is_synthetic_itera_binder(*binding_name) {
+        } else if has_conversion || !self.is_synthetic_itera_binder(*binding_name) {
             writer.write(" ");
             write_loop_binder_marker(writer, *mutable, env.surface);
             writer.write(" ");
-            writer.write(&self.symbol_to_string(*binding_name));
+            if let Some(index) =
+                self.write_itera_binder(expr, *binding, *binding_name, block, env, writer)
+            {
+                if index == start {
+                    start += 1;
+                } else {
+                    self.record_type_emission_error(CodegenError::impossible(
+                        "misplaced loop binder conversion",
+                        vec![],
+                    ));
+                }
+            }
+        } else {
+            self.itera_conversion(expr, *binding, *binding_name, block);
         }
         writer.writeln(" {");
         writer.indented(|writer| {
@@ -311,10 +477,13 @@ impl crate::FaberCodegen<'_> {
             writer.write(&self.symbol_to_string(*coordinate_name));
             writer.write("]");
         }
-        if bindings
-            .iter()
-            .any(|(_, name)| !self.is_synthetic_itera_binder(*name))
-        {
+        if bindings.iter().any(|(binder, name)| {
+            self.presentation
+                .loops
+                .converted_binders
+                .contains_key(&(expr.id, *binder))
+                || !self.is_synthetic_itera_binder(*name)
+        }) {
             writer.write(" ");
             write_loop_binder_marker(writer, *mutable, env.surface);
             writer.write(" ");
@@ -322,11 +491,17 @@ impl crate::FaberCodegen<'_> {
                 " {} ",
                 env.surface.contextual_keyword(radix_lexer::KeywordId::Cum)
             );
-            self.write_separated_binders(bindings, &sep, writer);
+            for (index, (binder, name)) in bindings.iter().enumerate() {
+                if index > 0 {
+                    writer.write(&sep);
+                }
+                self.write_itera_binder(expr, *binder, *name, body, env, writer);
+            }
         }
+        let start = self.itera_series_skip(expr, bindings, body);
         writer.writeln(" {");
         writer.indented(|writer| {
-            self.write_block(body, env.names, env.surface, writer);
+            self.write_block_from(body, start, env.names, env.surface, writer);
             self.write_block_end_trivia(body, writer);
         });
         writer.write("}");
@@ -407,18 +582,27 @@ impl crate::FaberCodegen<'_> {
             writer.write(" ");
             self.write_expr_env(range, env, writer);
         }
-        if bindings
-            .iter()
-            .any(|(_, name)| !self.is_synthetic_itera_binder(*name))
-        {
+        if bindings.iter().any(|(binder, name)| {
+            self.presentation
+                .loops
+                .converted_binders
+                .contains_key(&(expr.id, *binder))
+                || !self.is_synthetic_itera_binder(*name)
+        }) {
             writer.write(" ");
             write_loop_binder_marker(writer, *mutable, env.surface);
             writer.write(" ");
-            self.write_separated_binders(bindings, ", ", writer);
+            for (index, (binder, name)) in bindings.iter().enumerate() {
+                if index > 0 {
+                    writer.write(", ");
+                }
+                self.write_itera_binder(expr, *binder, *name, body, env, writer);
+            }
         }
+        let start = self.itera_series_skip(expr, bindings, body);
         writer.writeln(" {");
         writer.indented(|writer| {
-            self.write_block(body, env.names, env.surface, writer);
+            self.write_block_from(body, start, env.names, env.surface, writer);
             self.write_block_end_trivia(body, writer);
         });
         writer.write("}");
@@ -566,13 +750,20 @@ impl crate::FaberCodegen<'_> {
         let HirExpressionKind::For {
             filum: Some(lane),
             mutable,
+            binding,
             binding_name,
             ..
         } = &expression.kind
         else {
             return None;
         };
-        if self.is_synthetic_itera_binder(*binding_name) {
+        if self.is_synthetic_itera_binder(*binding_name)
+            && !self
+                .presentation
+                .loops
+                .converted_binders
+                .contains_key(&(expression.id, *binding))
+        {
             return None;
         }
         let lane = lane.domain;
@@ -583,6 +774,7 @@ impl crate::FaberCodegen<'_> {
         while let HirExpressionKind::For {
             filum: Some(current_lane),
             mutable: current_mutable,
+            binding,
             binding_name,
             body,
             ..
@@ -590,7 +782,12 @@ impl crate::FaberCodegen<'_> {
         {
             if current_lane.domain != lane
                 || *current_mutable != mutable
-                || self.is_synthetic_itera_binder(*binding_name)
+                || (self.is_synthetic_itera_binder(*binding_name)
+                    && !self
+                        .presentation
+                        .loops
+                        .converted_binders
+                        .contains_key(&(current.id, *binding)))
             {
                 break;
             }
@@ -618,7 +815,22 @@ impl crate::FaberCodegen<'_> {
         if body.expr.is_some() || body.breakable.is_some() {
             return None;
         }
-        let skip = usize::from(self.range_coord_for(current).is_some());
+        let mut skip = usize::from(self.range_coord_for(current).is_some());
+        if let HirExpressionKind::For {
+            binding,
+            binding_name,
+            ..
+        } = &current.kind
+        {
+            if let Some((_, _, index)) =
+                self.itera_conversion(current, *binding, *binding_name, body)
+            {
+                if index != skip {
+                    return None;
+                }
+                skip += 1;
+            }
+        }
         let [statement] = body.statements.get(skip..)? else {
             return None;
         };
@@ -628,6 +840,7 @@ impl crate::FaberCodegen<'_> {
         let HirExpressionKind::For {
             filum: Some(nested_lane),
             mutable: nested_mutable,
+            binding: nested_def,
             binding_name: nested_binding,
             ..
         } = &nested.kind
@@ -636,7 +849,12 @@ impl crate::FaberCodegen<'_> {
         };
         if nested_lane.domain != lane
             || *nested_mutable != mutable
-            || self.is_synthetic_itera_binder(*nested_binding)
+            || (self.is_synthetic_itera_binder(*nested_binding)
+                && !self
+                    .presentation
+                    .loops
+                    .converted_binders
+                    .contains_key(&(nested.id, *nested_def)))
         {
             return None;
         }

@@ -101,6 +101,7 @@ fn exclusive_range_head_tail_lowers_hidden_binder_and_leading_local() {
         source_def, *binding,
         "conversion must read the hidden binder"
     );
+    assert_witness(&unit, itera, *binding, first.id);
 }
 
 /// The head conversion is the ordinary `↦`: float to integer still requires
@@ -136,6 +137,25 @@ fn head_tail_float_to_integer_requires_rounding_like_the_body_form() {
     assert_eq!(head_diag.args, body_diag.args);
 }
 
+fn assert_witness(
+    unit: &AnalyzedFixture,
+    expr: &HirExpression,
+    binder: radix_hir::DefId,
+    stmt: radix_hir::HirId,
+) {
+    assert!(
+        unit.presentation
+            .loops
+            .converted_binders
+            .iter()
+            .any(|record| record.expr == expr.id
+                && record.binder == binder
+                && record.local_stmt == stmt),
+        "missing witness for {:?}",
+        expr.id
+    );
+}
+
 fn assert_series_locals(unit: &AnalyzedFixture, expr: &HirExpression) {
     let (bindings, body) = match &expr.kind {
         HirExpressionKind::ForRange { bindings, body, .. }
@@ -154,6 +174,7 @@ fn assert_series_locals(unit: &AnalyzedFixture, expr: &HirExpression) {
             panic!("conversion")
         };
         assert!(matches!(source.kind, HirExpressionKind::Path(id) if id == bindings[i].0));
+        assert_witness(unit, expr, bindings[i].0, body.statements[i].id);
     }
 }
 
@@ -237,6 +258,13 @@ fn nested_ordinary_tails_precede_their_own_clause_bodies() {
     };
     assert!(matches!(source.kind, HirExpressionKind::Path(id) if id == *inner_binding));
     assert_ne!(outer_binding, inner_binding);
+    assert_witness(
+        &unit,
+        entry_itera(&unit),
+        *outer_binding,
+        body.statements[0].id,
+    );
+    assert_witness(&unit, inner, *inner_binding, inner_body.statements[0].id);
 }
 
 #[test]

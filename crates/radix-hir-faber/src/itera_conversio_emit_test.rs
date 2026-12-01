@@ -1,0 +1,187 @@
+//! Loop-head conversion emission through parsing and semantic analysis.
+
+use crate::{FaberCodegen, scan_binder_conversion_emit_test::LaSurface};
+use radix_lexer::lex;
+use radix_parser::parse;
+use radix_semantic::PassConfig;
+
+fn emit(source: &str) -> String {
+    let mut parsed = parse(lex(source));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let mut interner = parsed.interner;
+    let analysis = radix_semantic::analyze(
+        &parsed.program.take().unwrap(),
+        &PassConfig::base(),
+        &mut interner,
+    );
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    FaberCodegen::new(&analysis.types, &interner)
+        .generate(
+            analysis.hir.as_ref().unwrap(),
+            &analysis.presentation,
+            &LaSurface,
+        )
+        .unwrap()
+        .code
+}
+
+#[test]
+fn itera_conversion_heads_reemit_and_reparse() {
+    for (source, head) in [
+        (
+            "incipit { itera ante 2 sit j ↦ numerus ⊥ (1 + 2) { } }",
+            "sit j ↦ numerus ⊥ (1 + 2)",
+        ),
+        (
+            "incipit { itera ante 2 sit j ↦ fractus { nota j } }",
+            "sit j ↦ fractus",
+        ),
+        (
+            "incipit { itera ante 2 apud [c] sit j ↦ fractus { nota c, j } }",
+            "sit j ↦ fractus",
+        ),
+        (
+            "incipit { itera ante 2 varia j ↦ littera via code ⊥ '?' { nota j } }",
+            "varia j ↦ littera via code ⊥ '?'",
+        ),
+        (
+            "incipit { itera ex [1, 2] cum [3, 4] sit a ↦ numerus cum b ↦ numerus ⊥ a { nota a, b } }",
+            "sit a ↦ numerus cum b ↦ numerus ⊥ a",
+        ),
+        (
+            "incipit { itera ex [1, 2] cum [3, 4] sit a cum b ↦ fractus { nota a, b } }",
+            "sit a cum b ↦ fractus",
+        ),
+        (
+            "incipit { itera ante 2, ante 3 sit i ↦ fractus, j ↦ fractus { nota i, j } }",
+            "sit j ↦ fractus",
+        ),
+        (
+            "incipit { itera ante 2, ante 3 filum lane sit i ↦ fractus, j ↦ fractus { tacet } }",
+            "sit i ↦ fractus, j ↦ fractus",
+        ),
+        (
+            "incipit { itera ex [1, 2] cum [3, 4] sit a ↦ fractus cum b ↦ fractus { nota a, b } }",
+            "sit a ↦ fractus cum b ↦ fractus",
+        ),
+    ] {
+        let emitted = emit(source);
+        assert!(emitted.contains(head), "{emitted}");
+        assert!(!emitted.contains("__itera_element_"), "{emitted}");
+        let mut parsed = parse(lex(&emitted));
+        assert!(parsed.success(), "{:?}\n{emitted}", parsed.errors);
+        let program = parsed.program.take().unwrap();
+        let analyzed = radix_semantic::analyze(&program, &PassConfig::base(), &mut parsed.interner);
+        assert!(analyzed.success(), "{:?}\n{emitted}", analyzed.diagnostics);
+    }
+}
+
+#[test]
+fn itera_missing_witness_refuses_emission() {
+    let mut parsed = parse(lex("incipit { itera ante 2 sit j ↦ fractus { nota j } }"));
+    let program = parsed.program.take().unwrap();
+    let mut interner = parsed.interner;
+    let mut analysis = radix_semantic::analyze(&program, &PassConfig::base(), &mut interner);
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    assert_eq!(analysis.presentation.loops.converted_binders.len(), 1);
+    analysis.presentation.loops.converted_binders.clear();
+    let error = FaberCodegen::new(&analysis.types, &interner)
+        .generate(
+            analysis.hir.as_ref().unwrap(),
+            &analysis.presentation,
+            &LaSurface,
+        )
+        .expect_err("missing witness must refuse emission");
+    assert_eq!(
+        error
+            .args
+            .iter()
+            .find(|arg| arg.name == "issue")
+            .unwrap()
+            .value,
+        "itera_conversion_witness_missing"
+    );
+}
+
+#[test]
+fn range_product_partial_hir_conversion_heads() {
+    let mut parsed = parse(lex(
+        "incipit { itera ab 0‥2 sit a ↦ fractus cum b ↦ fractus { nota a, b } }",
+    ));
+    let program = parsed.program.take().unwrap();
+    let mut interner = parsed.interner;
+    let analysis = radix_semantic::analyze(&program, &PassConfig::base(), &mut interner);
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("itera_range_source_binder_arity_mismatch"))
+    );
+    let emitted = FaberCodegen::new(&analysis.types, &interner)
+        .generate(
+            analysis.hir.as_ref().unwrap(),
+            &analysis.presentation,
+            &LaSurface,
+        )
+        .unwrap()
+        .code;
+    assert!(
+        emitted.contains("sit a ↦ fractus, b ↦ fractus"),
+        "{emitted}"
+    );
+    assert!(!emitted.contains("__itera_element_"), "{emitted}");
+}
+
+#[test]
+fn ordinary_body_conversion_stays_in_body() {
+    let emitted = emit("incipit { itera ante 2 sit j { sit _ value ← j ↦ fractus nota value } }");
+    assert!(emitted.contains("sit j {"), "{emitted}");
+    assert!(emitted.contains("j ↦ fractus"), "{emitted}");
+}
+
+#[test]
+fn english_mutable_lockstep_roundtrips() {
+    use crate::surface::{KeywordSurface, TypeBindingKind};
+    use radix_lexer::{TokenKind, lex_with_locale_pack};
+    struct En<'a>(radix_semantic::locale::KeywordSurface<'a>);
+    impl KeywordSurface for En<'_> {
+        fn keyword(&self, kind: TokenKind) -> &str {
+            self.0.keyword(kind)
+        }
+        fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &str {
+            self.0.contextual_keyword(id)
+        }
+        fn type_surface(&self, kind: TypeBindingKind) -> &str {
+            self.0.type_surface(kind)
+        }
+    }
+    let pack = radix_semantic::locale::LocalePack::from_toml_path(
+        radix_semantic::locale::workspace_locale_pack_path("en"),
+    )
+    .unwrap();
+    let source = "main { for from [1, 2] with [3, 4] let mut a ↦ f32 with b { print a, b } }";
+    let mut parsed = parse(lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let program = parsed.program.take().unwrap();
+    let mut config = PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(&program, &config, &mut parsed.interner);
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let pack = config.locale_pack.as_ref().unwrap();
+    let surface = En(radix_semantic::locale::KeywordSurface::locale(pack));
+    let emitted = FaberCodegen::new(&analysis.types, &parsed.interner)
+        .generate(
+            analysis.hir.as_ref().unwrap(),
+            &analysis.presentation,
+            &surface,
+        )
+        .unwrap()
+        .code;
+    assert!(emitted.contains("let mut a ↦ f32 with b"), "{emitted}");
+    assert!(!emitted.contains("__itera_element_"), "{emitted}");
+    let mut reparsed = parse(lex_with_locale_pack(&emitted, pack));
+    assert!(reparsed.success(), "{:?}\n{emitted}", reparsed.errors);
+    let program = reparsed.program.take().unwrap();
+    let result = radix_semantic::analyze(&program, &config, &mut reparsed.interner);
+    assert!(result.success(), "{:?}\n{emitted}", result.diagnostics);
+}

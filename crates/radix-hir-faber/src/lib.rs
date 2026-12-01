@@ -114,6 +114,8 @@ mod variant_emit_test;
 mod wrap_test;
 
 #[cfg(test)]
+mod itera_conversio_emit_test;
+#[cfg(test)]
 mod scan_binder_conversion_emit_test;
 
 /// Generation context, owned source result, and presentation-free fallback from [`module`].
