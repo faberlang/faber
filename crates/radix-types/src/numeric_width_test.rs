@@ -1924,3 +1924,31 @@ fn width_constant_endpoints_and_refusals() {
     }
     assert_eq!(constant(W::I8, "NAN"), None);
 }
+
+#[test]
+fn constant_marker_recognizes_only_ruled_widths() {
+    use super::NumericWidth as W;
+
+    for bits in 2..=64 {
+        let width = W::constant_marker(&format!("i{bits}")).unwrap();
+        assert_eq!(width, W::signed_int(bits).unwrap());
+    }
+    for bits in 1..=64 {
+        let width = W::constant_marker(&format!("u{bits}")).unwrap();
+        assert_eq!(width, W::unsigned_int(bits).unwrap());
+    }
+    for (marker, width) in [
+        ("f16", W::F16),
+        ("bf16", W::BF16),
+        ("f32", W::F32),
+        ("f64", W::F64),
+    ] {
+        assert_eq!(W::constant_marker(marker), Some(width));
+    }
+    for marker in [
+        "i1", "i0", "i65", "u0", "u65", "i07", "u01", "f8", "tf32", "b8", "d64", "inf", "int",
+        "float", "I", "",
+    ] {
+        assert_eq!(W::constant_marker(marker), None, "{marker}");
+    }
+}

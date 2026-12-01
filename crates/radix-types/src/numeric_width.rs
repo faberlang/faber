@@ -638,6 +638,34 @@ impl NumericWidth {
         })
     }
 
+    /// Recognize an exact primitive width marker that exposes numeric constants.
+    ///
+    /// This excludes decimal, unbounded, raw-bits and parameterized float widths.
+    /// Locale-dependent bare primitive names are resolved separately.
+    #[must_use]
+    pub fn constant_marker(marker: &str) -> Option<Self> {
+        let width = Self::from_marker(marker, Primitive::Int)
+            .or_else(|_| Self::from_marker(marker, Primitive::Float))
+            .ok()?;
+        match width {
+            Self::I8
+            | Self::I16
+            | Self::I32
+            | Self::I64
+            | Self::U8
+            | Self::U16
+            | Self::U32
+            | Self::U64
+            | Self::SignedBits(_)
+            | Self::UnsignedBits(_)
+            | Self::F16
+            | Self::BF16
+            | Self::F32
+            | Self::F64 => Some(width),
+            Self::D64 | Self::Inf | Self::FloatBits(_) => None,
+        }
+    }
+
     /// Parse a width marker spelling for the given primitive family.
     ///
     /// # Errors
