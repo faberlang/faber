@@ -173,10 +173,76 @@ struct LibmRefs {
 struct GroupedRefs {
     new: cranelift_codegen::ir::FuncRef,
     free: cranelift_codegen::ir::FuncRef,
-    add_f64: cranelift_codegen::ir::FuncRef,
-    add_i64: cranelift_codegen::ir::FuncRef,
+    slots: Option<cranelift_codegen::ir::FuncRef>,
+    add_f64: Option<cranelift_codegen::ir::FuncRef>,
+    add_i64: Option<cranelift_codegen::ir::FuncRef>,
     result_f64: cranelift_codegen::ir::FuncRef,
     result_i64: cranelift_codegen::ir::FuncRef,
+}
+
+/// Raw bucket buffers fetched once from [`super::grouped::faber_grouped_slots`] before an inline
+/// grouped fold loop.
+#[derive(Clone, Copy)]
+struct GroupedInlineSlots {
+    values_ptr: Value,
+    seen_ptr: Value,
+    len: Value,
+}
+
+/// Which optional grouped-reduction helpers a chunk function actually calls.
+#[derive(Default, Clone, Copy)]
+struct GroupedNeeds {
+    slots: bool,
+    add_f64: bool,
+    add_i64: bool,
+}
+
+/// Whether a grouped reduction op folds inline through [`super::grouped::faber_grouped_slots`]
+/// instead of calling `faber_grouped_add_*` per term. Exact float sums keep the helper call.
+const fn grouped_uses_inline_fold(op: radix_mir::MirReduceOp, float: bool) -> bool {
+    matches!(
+        (op, float),
+        (
+            radix_mir::MirReduceOp::Sum | radix_mir::MirReduceOp::Count,
+            false
+        ) | (radix_mir::MirReduceOp::Max | radix_mir::MirReduceOp::Min, _)
+    )
+}
+
+/// Collects which optional grouped-reduction helpers a chunk function needs to import.
+struct GroupedNeedsCollector<'a> {
+    types: &'a TypeTable,
+    needs: GroupedNeeds,
+}
+
+impl radix_mir::visit::MirVisitor for GroupedNeedsCollector<'_> {
+    fn visit_runtime_call(&mut self, call: &MirRuntimeCall) {
+        match &call.intrinsic {
+            MirIntrinsic::Scan(_) | MirIntrinsic::Collection(MirCollectionOp::Sum) => {
+                self.needs.add_f64 = true;
+            }
+            MirIntrinsic::ThreadReduce(op) => {
+                let float = carrier_of(self.types, op.term_ty).is_ok_and(Carrier::is_float);
+                if op.form == radix_mir::MirFilumForm::Declared {
+                    if float {
+                        self.needs.add_f64 = true;
+                    } else {
+                        self.needs.add_i64 = true;
+                    }
+                } else if op.group.is_some() {
+                    if grouped_uses_inline_fold(op.op, float) {
+                        self.needs.slots = true;
+                    } else if float {
+                        self.needs.add_f64 = true;
+                    } else {
+                        self.needs.add_i64 = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+        radix_mir::visit::walk_runtime_call(self, call);
+    }
 }
 
 /// Declare the grouped-reduction bucket helpers in the module and bring them into `func`.
@@ -184,6 +250,7 @@ fn declare_grouped(
     module: &mut JITModule,
     func: &mut cranelift_codegen::ir::Function,
     pointer: types::Type,
+    needs: GroupedNeeds,
 ) -> Result<GroupedRefs, String> {
     let signature = |params: &[types::Type], returns: &[types::Type]| {
         let mut signature = module.make_signature();
@@ -193,6 +260,7 @@ fn declare_grouped(
     };
     let new = signature(&[types::I32, types::I32, types::I64], &[pointer]);
     let free = signature(&[pointer], &[]);
+    let slots = signature(&[pointer, pointer, pointer, pointer], &[types::I32]);
     let add_f64 = signature(&[pointer, types::I64, types::F64], &[types::I32]);
     let add_integer = signature(&[pointer, types::I64, types::I64], &[types::I32]);
     let result = signature(&[pointer, types::I64, pointer], &[types::I32]);
@@ -205,8 +273,18 @@ fn declare_grouped(
     Ok(GroupedRefs {
         new: import("faber_grouped_new", &new)?,
         free: import("faber_grouped_free", &free)?,
-        add_f64: import("faber_grouped_add_f64", &add_f64)?,
-        add_i64: import("faber_grouped_add_i64", &add_integer)?,
+        slots: needs
+            .slots
+            .then(|| import("faber_grouped_slots", &slots))
+            .transpose()?,
+        add_f64: needs
+            .add_f64
+            .then(|| import("faber_grouped_add_f64", &add_f64))
+            .transpose()?,
+        add_i64: needs
+            .add_i64
+            .then(|| import("faber_grouped_add_i64", &add_integer))
+            .transpose()?,
         result_f64: import("faber_grouped_result_f64", &result)?,
         result_i64: import("faber_grouped_result_i64", &result)?,
     })
@@ -270,8 +348,16 @@ fn usize_from_u32_saturating(value: u32) -> usize {
     usize::try_from(value).unwrap_or(usize::MAX)
 }
 
-/// Compile one kernel; see `mod.rs` for the request contract.
-pub(super) fn compile(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, String> {
+/// Lowered chunk module and entry function prior to JIT definition/finalization.
+struct BuiltChunk {
+    module: JITModule,
+    entry_id: cranelift_module::FuncId,
+    ctx: cranelift_codegen::Context,
+    gather_sites: Vec<GatherSite>,
+}
+
+/// Lower one kernel into an unfinalized JIT module + Cranelift function context.
+fn build_module(request: &LaneKernelRequest<'_>) -> Result<BuiltChunk, String> {
     let program = request.validated.program();
     let function = program
         .functions
@@ -360,7 +446,12 @@ pub(super) fn compile(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, 
         );
     }
     let libm = declare_libm(&mut module, &mut ctx.func)?;
-    let grouped = declare_grouped(&mut module, &mut ctx.func, pointer)?;
+    let mut grouped_needs = GroupedNeedsCollector {
+        types: request.types,
+        needs: GroupedNeeds::default(),
+    };
+    grouped_needs.visit_function(function);
+    let grouped = declare_grouped(&mut module, &mut ctx.func, pointer, grouped_needs.needs)?;
     let mut fb_ctx = FunctionBuilderContext::new();
     let gather_sites;
     {
@@ -384,6 +475,22 @@ pub(super) fn compile(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, 
         let config = module.isa().frontend_config();
         lowerer.builder.finalize(config);
     }
+    Ok(BuiltChunk {
+        module,
+        entry_id,
+        ctx,
+        gather_sites,
+    })
+}
+
+/// Compile one kernel; see `mod.rs` for the request contract.
+pub(super) fn compile(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, String> {
+    let BuiltChunk {
+        mut module,
+        entry_id,
+        mut ctx,
+        gather_sites,
+    } = build_module(request)?;
     module
         .define_function(entry_id, &mut ctx)
         .map_err(define_error)?;
@@ -396,6 +503,53 @@ pub(super) fn compile(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, 
     let entry: abi::ChunkEntry = unsafe { std::mem::transmute::<*const u8, abi::ChunkEntry>(code) };
     // SAFETY: `entry` comes directly from `module.get_finalized_function(entry_id)` above.
     Ok(unsafe { LaneKernelJit::from_finalized(module, entry, gather_sites) })
+}
+
+#[cfg(test)]
+pub(super) struct ChunkInspection {
+    pub(super) imports: Vec<String>,
+    pub(super) calls: Vec<String>,
+    pub(super) ir: String,
+}
+
+#[cfg(test)]
+pub(super) fn inspect_chunk(request: &LaneKernelRequest<'_>) -> Result<ChunkInspection, String> {
+    use cranelift_codegen::ir::{ExternalName, InstructionData};
+    use cranelift_module::FuncId;
+
+    let BuiltChunk {
+        mut module,
+        entry_id,
+        mut ctx,
+        ..
+    } = build_module(request)?;
+    let ir = ctx.func.display().to_string();
+    let imports: Vec<String> = module
+        .declarations()
+        .get_functions()
+        .filter(|(_, decl)| decl.linkage == Linkage::Import)
+        .filter_map(|(_, decl)| decl.name.clone())
+        .collect();
+    let mut calls = Vec::new();
+    for block in ctx.func.layout.blocks() {
+        for inst in ctx.func.layout.block_insts(block) {
+            if let InstructionData::Call { func_ref, .. } = ctx.func.dfg.insts[inst]
+                && let ExternalName::User(name_ref) = ctx.func.dfg.ext_funcs[func_ref].name
+            {
+                let user_name = &ctx.func.params.user_named_funcs()[name_ref];
+                let id = FuncId::from_u32(user_name.index);
+                if let Some(name) = module.declarations().get_function_decl(id).name.clone()
+                    && !calls.contains(&name)
+                {
+                    calls.push(name);
+                }
+            }
+        }
+    }
+    module
+        .define_function(entry_id, &mut ctx)
+        .map_err(define_error)?;
+    Ok(ChunkInspection { imports, calls, ir })
 }
 
 /// Compile one internal scalar helper (a grid-reduce term function).
@@ -3580,6 +3734,12 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let null = self.builder.ins().iconst(self.pointer, 0);
         let missing = self.builder.ins().icmp(IntCC::Equal, state, null);
         self.branch_if(missing, self.fatal_arithmetic);
+        let inline_slots = if grouped_uses_inline_fold(op.op, float) {
+            let slots_fn = grouped.slots.ok_or("kernel grouped slots helper")?;
+            Some(self.load_grouped_inline_slots(slots_fn, state)?)
+        } else {
+            None
+        };
 
         // The walk: one term into one bucket per element.
         let index_variable = self.builder.declare_var(types::I64);
@@ -3652,17 +3812,21 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             let scaled = self.builder.ins().imul(bucket, dimension);
             bucket = self.builder.ins().iadd(scaled, key);
         }
-        let state = self.builder.use_var(self.grouped_state);
-        let add = if float {
-            grouped.add_f64
+        if let Some(slots) = inline_slots {
+            self.emit_grouped_inline_fold(op.op, float, slots, bucket, value)?;
         } else {
-            grouped.add_i64
-        };
-        let call = self.builder.ins().call(add, &[state, bucket, value]);
-        let status = self.builder.inst_results(call)[0];
-        let zero32 = self.builder.ins().iconst(types::I32, 0);
-        let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero32);
-        self.branch_if(failed, self.fatal_arithmetic);
+            let state = self.builder.use_var(self.grouped_state);
+            let add = if float {
+                grouped.add_f64.ok_or("kernel grouped float add helper")?
+            } else {
+                grouped.add_i64.ok_or("kernel grouped int add helper")?
+            };
+            let call = self.builder.ins().call(add, &[state, bucket, value]);
+            let status = self.builder.inst_results(call)[0];
+            let zero32 = self.builder.ins().iconst(types::I32, 0);
+            let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero32);
+            self.branch_if(failed, self.fatal_arithmetic);
+        }
         let index = self.builder.use_var(index_variable);
         let one = self.builder.ins().iconst(types::I64, 1);
         let next = self.builder.ins().iadd(index, one);
@@ -3755,6 +3919,140 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.builder.ins().call(grouped.free, &[state]);
         let null = self.builder.ins().iconst(self.pointer, 0);
         self.builder.def_var(self.grouped_state, null);
+        Ok(())
+    }
+
+    /// Fetch raw bucket buffers once before an inline grouped fold loop; any nonzero status
+    /// branches to `fatal_arithmetic` (which releases the live grouped state).
+    fn load_grouped_inline_slots(
+        &mut self,
+        slots_fn: cranelift_codegen::ir::FuncRef,
+        state: Value,
+    ) -> Result<GroupedInlineSlots, String> {
+        let word = self.pointer.bytes();
+        let align = u8::try_from(word.trailing_zeros()).map_err(|_| "pointer alignment")?;
+        let stack_slot =
+            self.builder
+                .create_sized_stack_slot(cranelift_codegen::ir::StackSlotData::new(
+                    cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
+                    word * 3,
+                    align,
+                ));
+        let word_i32 = i32::try_from(word).map_err(|_| "pointer width")?;
+        let out_values = self.builder.ins().stack_addr(self.pointer, stack_slot, 0);
+        let out_seen = self
+            .builder
+            .ins()
+            .stack_addr(self.pointer, stack_slot, word_i32);
+        let out_len = self
+            .builder
+            .ins()
+            .stack_addr(self.pointer, stack_slot, word_i32 * 2);
+        let call = self
+            .builder
+            .ins()
+            .call(slots_fn, &[state, out_values, out_seen, out_len]);
+        let status = self.builder.inst_results(call)[0];
+        let zero32 = self.builder.ins().iconst(types::I32, 0);
+        let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero32);
+        self.branch_if(failed, self.fatal_arithmetic);
+        let flags = MemFlagsData::new();
+        let values_ptr = self.builder.ins().load(self.pointer, flags, out_values, 0);
+        let seen_ptr = self.builder.ins().load(self.pointer, flags, out_seen, 0);
+        let raw_len = self.builder.ins().load(self.pointer, flags, out_len, 0);
+        let len = if self.pointer == types::I64 {
+            raw_len
+        } else {
+            self.builder.ins().uextend(types::I64, raw_len)
+        };
+        Ok(GroupedInlineSlots {
+            values_ptr,
+            seen_ptr,
+            len,
+        })
+    }
+
+    /// Fold one term inline into a grouped bucket buffer exposed by `faber_grouped_slots`.
+    ///
+    /// Matches `grouped.rs` exactly: unsigned `bucket < len` bounds check, overflow-checked
+    /// `IntSum`/`Count`, and `seen`-gated `IntExtremum`/`FloatExtremum` (keeping the earlier
+    /// value on ties, with a number beating NaN).
+    fn emit_grouped_inline_fold(
+        &mut self,
+        op: radix_mir::MirReduceOp,
+        float: bool,
+        slots: GroupedInlineSlots,
+        bucket: Value,
+        value: Value,
+    ) -> Result<(), String> {
+        use radix_mir::MirReduceOp;
+        let out_of_range =
+            self.builder
+                .ins()
+                .icmp(IntCC::UnsignedGreaterThanOrEqual, bucket, slots.len);
+        self.branch_if(out_of_range, self.fatal_arithmetic);
+
+        let bucket_offset = if self.pointer == types::I64 {
+            bucket
+        } else {
+            self.builder.ins().ireduce(self.pointer, bucket)
+        };
+        let value_offset = self.builder.ins().ishl_imm_u(bucket_offset, 3);
+        let value_addr = self.builder.ins().iadd(slots.values_ptr, value_offset);
+        let flags = MemFlagsData::new();
+
+        match (op, float) {
+            (MirReduceOp::Sum, false) => {
+                let current = self.builder.ins().load(types::I64, flags, value_addr, 0);
+                let (sum, overflow) = self.builder.ins().sadd_overflow(current, value);
+                let zero8 = self.builder.ins().iconst(types::I8, 0);
+                let failed = self.builder.ins().icmp(IntCC::NotEqual, overflow, zero8);
+                self.branch_if(failed, self.fatal_arithmetic);
+                self.builder.ins().store(flags, sum, value_addr, 0);
+            }
+            (MirReduceOp::Count, false) => {
+                let zero64 = self.builder.ins().iconst(types::I64, 0);
+                let nonzero = self.builder.ins().icmp(IntCC::NotEqual, value, zero64);
+                let increment = self.builder.ins().uextend(types::I64, nonzero);
+                let current = self.builder.ins().load(types::I64, flags, value_addr, 0);
+                let (sum, overflow) = self.builder.ins().sadd_overflow(current, increment);
+                let zero8 = self.builder.ins().iconst(types::I8, 0);
+                let failed = self.builder.ins().icmp(IntCC::NotEqual, overflow, zero8);
+                self.branch_if(failed, self.fatal_arithmetic);
+                self.builder.ins().store(flags, sum, value_addr, 0);
+            }
+            (MirReduceOp::Max | MirReduceOp::Min, false) => {
+                let take_greater = op == MirReduceOp::Max;
+                let seen_addr = self.builder.ins().iadd(slots.seen_ptr, bucket_offset);
+                let seen_byte = self.builder.ins().load(types::I8, flags, seen_addr, 0);
+                let zero8 = self.builder.ins().iconst(types::I8, 0);
+                let already_seen = self.builder.ins().icmp(IntCC::NotEqual, seen_byte, zero8);
+                let current = self.builder.ins().load(types::I64, flags, value_addr, 0);
+                let combined = if take_greater {
+                    self.builder.ins().smax(current, value)
+                } else {
+                    self.builder.ins().smin(current, value)
+                };
+                let next = self.builder.ins().select(already_seen, combined, value);
+                self.builder.ins().store(flags, next, value_addr, 0);
+                let one8 = self.builder.ins().iconst(types::I8, 1);
+                self.builder.ins().store(flags, one8, seen_addr, 0);
+            }
+            (MirReduceOp::Max | MirReduceOp::Min, true) => {
+                let take_greater = op == MirReduceOp::Max;
+                let seen_addr = self.builder.ins().iadd(slots.seen_ptr, bucket_offset);
+                let seen_byte = self.builder.ins().load(types::I8, flags, seen_addr, 0);
+                let zero8 = self.builder.ins().iconst(types::I8, 0);
+                let already_seen = self.builder.ins().icmp(IntCC::NotEqual, seen_byte, zero8);
+                let current = self.builder.ins().load(types::F64, flags, value_addr, 0);
+                let combined = self.extremum_float(current, value, take_greater);
+                let next = self.builder.ins().select(already_seen, combined, value);
+                self.builder.ins().store(flags, next, value_addr, 0);
+                let one8 = self.builder.ins().iconst(types::I8, 1);
+                self.builder.ins().store(flags, one8, seen_addr, 0);
+            }
+            _ => return Err("kernel grouped inline fold operator".to_owned()),
+        }
         Ok(())
     }
 

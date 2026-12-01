@@ -79,9 +79,9 @@ impl KernelLowerer<'_, '_> {
         let state = self.builder.use_var(self.grouped_state);
         let bucket = self.builder.ins().iconst(types::I64, 0);
         let add = if float {
-            grouped.add_f64
+            grouped.add_f64.ok_or("kernel declared float sum helper")?
         } else {
-            grouped.add_i64
+            grouped.add_i64.ok_or("kernel declared int sum helper")?
         };
         let call = self.builder.ins().call(add, &[state, bucket, value]);
         let status = self.builder.inst_results(call)[0];
@@ -173,10 +173,8 @@ impl KernelLowerer<'_, '_> {
         let value = self.widen_to_f64(value, carrier)?;
         let bucket = self.builder.ins().iconst(types::I64, 0);
         let state = self.builder.use_var(self.grouped_state);
-        let call = self
-            .builder
-            .ins()
-            .call(grouped.add_f64, &[state, bucket, value]);
+        let add_f64 = grouped.add_f64.ok_or("kernel tensor sum helper")?;
+        let call = self.builder.ins().call(add_f64, &[state, bucket, value]);
         let status = self.builder.inst_results(call)[0];
         let failed = self.builder.ins().icmp_imm_u(IntCC::NotEqual, status, 0);
         self.branch_if(failed, self.fatal_arithmetic);

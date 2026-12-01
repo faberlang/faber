@@ -5,8 +5,9 @@
 //! of its terms rounded once (`radix_mir::ExactF64Sum`); an integer `sum` adds with overflow
 //! checks; `count` adds one per true term; `max`/`min` seed a bucket with its first term and keep
 //! the earlier value on ties, a number beating NaN. Exact float sums need arbitrary-precision bins,
-//! so the compiled body keeps its buckets here and calls these `extern "C"` entries; everything
-//! else about the fold (keys, terms, bounds, the result stores) stays in the compiled body.
+//! so the compiled body keeps its buckets here and calls `faber_grouped_add_f64` for float sums;
+//! `IntSum`, `Count`, `IntExtremum`, and `FloatExtremum` fetch their raw bucket buffers once via
+//! [`faber_grouped_slots`] and fold inline in Cranelift IR.
 //!
 //! The body allocates one state per reduction with [`faber_grouped_new`] and releases it with
 //! [`faber_grouped_free`] on every exit, including the fault exits. Status words: `0` ok, `1`
@@ -92,6 +93,67 @@ pub(super) unsafe extern "C" fn faber_grouped_free(state: *mut GroupedState) {
         // SAFETY: the caller passes a live pointer from `faber_grouped_new` exactly once.
         drop(unsafe { Box::from_raw(state) });
     }
+}
+
+/// Expose the raw bucket buffers for inline folding (`IntSum`, `Count`, `IntExtremum`, and
+/// `FloatExtremum`). Writes the values buffer pointer (`*mut i64` or `*mut f64` cast to
+/// `*mut u8`) to `out_values`, the `seen` byte-flag pointer to `out_seen` (null for `IntSum` and
+/// `Count`), and the bucket count to `out_len`. Returns `INVALID` for `FloatSum`,
+/// `SparseFloatSum`, or any null pointer.
+///
+/// # Safety
+///
+/// `state` is null or a live, exclusively used pointer from [`faber_grouped_new`]; `out_values`,
+/// `out_seen`, and `out_len` are null or aligned, writable pointers. The returned buffer pointers
+/// remain valid until [`faber_grouped_free`], and no other `faber_grouped_*` entry may alias
+/// `state` while the caller mutates those buffers.
+pub(super) unsafe extern "C" fn faber_grouped_slots(
+    state: *mut GroupedState,
+    out_values: *mut *mut u8,
+    out_seen: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    if state.is_null() || out_values.is_null() || out_seen.is_null() || out_len.is_null() {
+        return INVALID;
+    }
+    // SAFETY: `state` is non-null, live, and exclusively accessed during this call; the
+    // temporary `&mut GroupedState` ends before returning, leaving only raw buffer pointers
+    // with `SharedReadWrite` provenance to the backing `Vec` allocations.
+    let (values_ptr, seen_ptr, len) = match unsafe { &mut *state } {
+        GroupedState::IntSum(values) | GroupedState::Count(values) => (
+            values.as_mut_ptr().cast::<u8>(),
+            std::ptr::null_mut(),
+            values.len(),
+        ),
+        GroupedState::IntExtremum { values, seen, .. } => {
+            if values.len() != seen.len() {
+                return INVALID;
+            }
+            (
+                values.as_mut_ptr().cast::<u8>(),
+                seen.as_mut_ptr().cast::<u8>(),
+                values.len(),
+            )
+        }
+        GroupedState::FloatExtremum { values, seen, .. } => {
+            if values.len() != seen.len() {
+                return INVALID;
+            }
+            (
+                values.as_mut_ptr().cast::<u8>(),
+                seen.as_mut_ptr().cast::<u8>(),
+                values.len(),
+            )
+        }
+        GroupedState::FloatSum(_) | GroupedState::SparseFloatSum { .. } => return INVALID,
+    };
+    // SAFETY: `out_values`, `out_seen`, and `out_len` are checked non-null and writable.
+    unsafe {
+        out_values.write(values_ptr);
+        out_seen.write(seen_ptr);
+        out_len.write(len);
+    }
+    OK
 }
 
 /// Fold a float term into `bucket`.
@@ -289,6 +351,7 @@ pub(super) fn grouped_symbols() -> Vec<(&'static str, *const u8)> {
     vec![
         ("faber_grouped_new", faber_grouped_new as *const u8),
         ("faber_grouped_free", faber_grouped_free as *const u8),
+        ("faber_grouped_slots", faber_grouped_slots as *const u8),
         ("faber_grouped_add_f64", faber_grouped_add_f64 as *const u8),
         ("faber_grouped_add_i64", faber_grouped_add_i64 as *const u8),
         (

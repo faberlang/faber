@@ -142,10 +142,8 @@ impl KernelLowerer<'_, '_> {
         if op.total == radix_mir::MirScanTotal::Exclusive {
             self.store_scan_prefix(grouped, state, bucket, &target, linear)?;
         }
-        let call = self
-            .builder
-            .ins()
-            .call(grouped.add_f64, &[state, bucket, value]);
+        let add_f64 = grouped.add_f64.ok_or("kernel scan sum helper")?;
+        let call = self.builder.ins().call(add_f64, &[state, bucket, value]);
         let status = self.builder.inst_results(call)[0];
         let failed = self.builder.ins().icmp_imm_u(IntCC::NotEqual, status, 0);
         self.branch_if(failed, self.fatal_arithmetic);
