@@ -1596,3 +1596,73 @@ functio k(f32 x) → f32 {
         "no fragment call may survive composition"
     );
 }
+
+#[test]
+fn kernel_composes_nested_ordinary_helpers() {
+    let source = r"
+functio inner(f32 x) → f32 { redde x + 1.0 }
+functio outer(f32 x) → f32 { redde inner(x) }
+@ nucleum
+functio k(f32 x) → f32 { redde outer(x) }
+";
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_device_mode(crate::driver::DeviceMode::Eligible),
+    );
+    let analysis =
+        driver::analyze_source(&session, "device.fab", source, AnalyzeRequest::default()).expect("analyze source");
+    let roles = device_roles_from_hir(&analysis.hir);
+    let lowered = crate::mir::lower_analyzed_unit(
+        analysis.application_view(),
+        MirLoweringOptions {
+            kernel_lowering: crate::mir::KernelLowering::Device,
+            infer_kernel_helpers: true,
+            ..Default::default()
+        },
+    )
+    .expect("nested device-legal helpers must lower");
+    let functions = &lowered.validated.program().functions;
+    for name in ["inner", "outer"] {
+        let helper = functions
+            .iter()
+            .find(|f| f.source.is_some() && f.name.is_some_and(|n| lowered.interner.resolve(n) == name))
+            .unwrap_or_else(|| panic!("missing host helper {name}"));
+        assert!(
+            lowered.device_function_metadata.values().any(|m| {
+                m.identity.parent == helper.id
+                    && m.origin == MirFunctionOrigin::InferredKernelHelper
+                    && m.role == crate::mir::MirDeviceRole::Fragment
+            }),
+            "missing synthetic fragment for {name}"
+        );
+    }
+    let entry = functions
+        .iter()
+        .find(|f| f.name.is_some_and(|n| lowered.interner.resolve(n) == "k") && f.shader_stage.is_some())
+        .expect("kernel");
+    assert!(
+        entry
+            .blocks
+            .iter()
+            .flat_map(|b| &b.statements)
+            .any(|s| matches!(
+                &s.kind,
+                MirStatementKind::Assign {
+                    value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Add, .. }, .. },
+                    ..
+                }
+            )),
+        "inner helper's addition must be composed into the kernel"
+    );
+    assert!(
+        crate::mir::fragment_composition::surviving_fragment_calls_with_metadata(
+            functions,
+            &[],
+            &roles,
+            &lowered.device_function_metadata,
+        )
+        .is_empty(),
+        "no synthetic helper call may survive composition"
+    );
+}
