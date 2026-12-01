@@ -545,7 +545,7 @@ reducta_head ::= 'rút_gọn' 'thông_qua' reducta_op | '∑' | '∏' | '∀' | 
 # [267] reducta_expr
 reducta_expr ::= reducta_head ('từ' reducta_source | implied_range_tight) ('cùng' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [268] reducta_op
-reducta_op ::= 'tổng' | 'tích' | 'lớn_nhất' | 'nhỏ_nhất' | 'argmax' | 'argmin' | 'tất_cả' | 'bất_kỳ' | 'đếm' | 'đầu_tiên'
+reducta_op ::= 'tổng' | 'tích' | 'lớn_nhất' | 'nhỏ_nhất' | 'argmax' | 'argmin' | 'tất_cả' | 'bất_kỳ' | 'đếm' | 'đầu_tiên' | IDENTIFIER
 # [269] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
 # [270] implied_range_tight
@@ -561,7 +561,7 @@ carried_reducta_expr ::= 'rút_gọn' (itera_clause (',' itera_clause)* | 'ra' e
 # [275] scan_expr
 scan_expr ::= 'scan' 'thông_qua' scan_op ('total' ('inclusive' | 'exclusive'))? 'từ' expression apud_clause scan_group? scan_order_clause? filum_clause 'đặt' IDENTIFIER conversio_tail? block_stmt
 # [276] scan_op
-scan_op ::= 'tổng' | 'tích' | 'lớn_nhất' | 'nhỏ_nhất' | 'argmax' | 'argmin' | 'đầu_tiên' | 'tất_cả' | 'bất_kỳ' | 'đếm'
+scan_op ::= 'tổng' | 'tích' | 'lớn_nhất' | 'nhỏ_nhất' | 'argmax' | 'argmin' | 'đầu_tiên' | 'tất_cả' | 'bất_kỳ' | 'đếm' | IDENTIFIER
 # [277] scan_group
 scan_group ::= 'theo' expression
 # [278] scan_order_clause
@@ -569,7 +569,7 @@ scan_order_clause ::= 'order' ('tăng_dần' | 'giảm_dần')
 # [279] sort_expr
 sort_expr ::= 'sắp_xếp' 'thông_qua' sort_direction ('từ' | 'ra') expression sort_body?
 # [280] sort_direction
-sort_direction ::= 'tăng_dần' | 'giảm_dần'
+sort_direction ::= 'tăng_dần' | 'giảm_dần' | IDENTIFIER
 # [281] sort_body
 sort_body ::= ('đặt' | 'biến') IDENTIFIER block_stmt
 # [282] filum_clause

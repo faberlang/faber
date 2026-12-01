@@ -70,13 +70,17 @@ impl crate::FaberCodegen<'_> {
         }
     }
 
-    /// Localize a conversion policy hint key when recognized, else keep its interned text.
+    /// Localize a conversion policy hint key when recognized, unwrap marked
+    /// policy parameters to their authored word, else keep the interned text.
     pub(super) fn conversion_hint_spelling(
         &self,
         hint: Symbol,
         surface: &impl KeywordSurface,
     ) -> String {
         let hint_text = self.symbol_to_string(hint);
+        if let Some(operand) = radix_types::parse_explicit_policy(&hint_text) {
+            return operand.to_owned();
+        }
         radix_syntax::ConversionPolicy::from_key(&hint_text).map_or(hint_text, |policy| {
             surface.contextual_keyword(policy.keyword_id()).to_owned()
         })

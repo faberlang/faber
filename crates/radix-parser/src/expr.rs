@@ -2476,7 +2476,10 @@ impl Parser {
     /// coordinate binders, group key, `thread` name, and binder/body are retained for
     /// semantic checking; this does not evaluate the reduction or validate source shape.
     /// A barred loop-source context must not consume the loop's binder as a body.
-    /// Missing introducers and unknown operators return named parse errors.
+    /// Built-in operator words resolve to `ReductionOperator::Word`, unclaimed
+    /// identifiers parse as `ReductionOperator::Param` for semantic policy-scope
+    /// validation, and missing introducers, glyphs, or claimed non-operator
+    /// keywords return named parse errors.
     fn parse_reduce_expr(&mut self) -> Result<Expr, ParseError> {
         let start = self.current_span();
         self.advance();
@@ -2485,17 +2488,25 @@ impl Parser {
         }
         let op = match self.peek().kind {
             TokenKind::Ident(sym) => match self.keyword_claim_id(sym) {
-                Some(radix_lexer::KeywordId::Summa) => ReduceOp::Sum,
-                Some(radix_lexer::KeywordId::Factum) => ReduceOp::Product,
-                Some(radix_lexer::KeywordId::Maxima) => ReduceOp::Max,
-                Some(radix_lexer::KeywordId::Minima) => ReduceOp::Min,
-                Some(radix_lexer::KeywordId::Argmaxima) => ReduceOp::ArgMax,
-                Some(radix_lexer::KeywordId::Argminima) => ReduceOp::ArgMin,
-                Some(radix_lexer::KeywordId::Omnia) => ReduceOp::All,
-                Some(radix_lexer::KeywordId::Quilibet) => ReduceOp::Any,
-                Some(radix_lexer::KeywordId::Numeratio) => ReduceOp::Count,
-                Some(radix_lexer::KeywordId::Prima) => ReduceOp::First,
-                _ => return Err(self.reduce_operator_error("reducta_unknown_operator")),
+                Some(radix_lexer::KeywordId::Summa) => ReductionOperator::Word(ReduceOp::Sum),
+                Some(radix_lexer::KeywordId::Factum) => ReductionOperator::Word(ReduceOp::Product),
+                Some(radix_lexer::KeywordId::Maxima) => ReductionOperator::Word(ReduceOp::Max),
+                Some(radix_lexer::KeywordId::Minima) => ReductionOperator::Word(ReduceOp::Min),
+                Some(radix_lexer::KeywordId::Argmaxima) => {
+                    ReductionOperator::Word(ReduceOp::ArgMax)
+                }
+                Some(radix_lexer::KeywordId::Argminima) => {
+                    ReductionOperator::Word(ReduceOp::ArgMin)
+                }
+                Some(radix_lexer::KeywordId::Omnia) => ReductionOperator::Word(ReduceOp::All),
+                Some(radix_lexer::KeywordId::Quilibet) => ReductionOperator::Word(ReduceOp::Any),
+                Some(radix_lexer::KeywordId::Numeratio) => ReductionOperator::Word(ReduceOp::Count),
+                Some(radix_lexer::KeywordId::Prima) => ReductionOperator::Word(ReduceOp::First),
+                None => ReductionOperator::Param(Ident {
+                    name: sym,
+                    span: self.current_span(),
+                }),
+                Some(_) => return Err(self.reduce_operator_error("reducta_unknown_operator")),
             },
             _ => return Err(self.reduce_operator_error("reducta_unknown_operator")),
         };
@@ -2505,7 +2516,11 @@ impl Parser {
 
     /// Parse the reduction clauses after the operator (`reducta via Op` or a
     /// glyph head `Σ` / `Π` / `∀` / `∃`).
-    fn parse_reduce_after_op(&mut self, start: Span, op: ReduceOp) -> Result<Expr, ParseError> {
+    fn parse_reduce_after_op(
+        &mut self,
+        start: Span,
+        op: ReductionOperator,
+    ) -> Result<Expr, ParseError> {
         // Captured before the source parses (see `parse_sort_expr`): a loop
         // head's `fixum name {` binder is not this expression's body.
         let body_barred = self.sort_body_barred_at == Some(self.expression_contexts);
@@ -2667,7 +2682,7 @@ impl Parser {
         Ok(Expr {
             id: self.next_id(),
             kind: ExprKind::Reduce(Box::new(ReduceExpr {
-                op: ReductionOperator::Word(op),
+                op,
                 source: Box::new(source),
                 lockstep,
                 apud,
@@ -2700,17 +2715,25 @@ impl Parser {
         self.expect_keyword_ident(TokenKind::Via)?;
         let op = match self.peek().kind {
             TokenKind::Ident(sym) => match self.keyword_claim_id(sym) {
-                Some(radix_lexer::KeywordId::Summa) => ReduceOp::Sum,
-                Some(radix_lexer::KeywordId::Factum) => ReduceOp::Product,
-                Some(radix_lexer::KeywordId::Maxima) => ReduceOp::Max,
-                Some(radix_lexer::KeywordId::Minima) => ReduceOp::Min,
-                Some(radix_lexer::KeywordId::Argmaxima) => ReduceOp::ArgMax,
-                Some(radix_lexer::KeywordId::Argminima) => ReduceOp::ArgMin,
-                Some(radix_lexer::KeywordId::Prima) => ReduceOp::First,
-                Some(radix_lexer::KeywordId::Omnia) => ReduceOp::All,
-                Some(radix_lexer::KeywordId::Quilibet) => ReduceOp::Any,
-                Some(radix_lexer::KeywordId::Numeratio) => ReduceOp::Count,
-                _ => return Err(self.scan_operator_error()),
+                Some(radix_lexer::KeywordId::Summa) => ReductionOperator::Word(ReduceOp::Sum),
+                Some(radix_lexer::KeywordId::Factum) => ReductionOperator::Word(ReduceOp::Product),
+                Some(radix_lexer::KeywordId::Maxima) => ReductionOperator::Word(ReduceOp::Max),
+                Some(radix_lexer::KeywordId::Minima) => ReductionOperator::Word(ReduceOp::Min),
+                Some(radix_lexer::KeywordId::Argmaxima) => {
+                    ReductionOperator::Word(ReduceOp::ArgMax)
+                }
+                Some(radix_lexer::KeywordId::Argminima) => {
+                    ReductionOperator::Word(ReduceOp::ArgMin)
+                }
+                Some(radix_lexer::KeywordId::Prima) => ReductionOperator::Word(ReduceOp::First),
+                Some(radix_lexer::KeywordId::Omnia) => ReductionOperator::Word(ReduceOp::All),
+                Some(radix_lexer::KeywordId::Quilibet) => ReductionOperator::Word(ReduceOp::Any),
+                Some(radix_lexer::KeywordId::Numeratio) => ReductionOperator::Word(ReduceOp::Count),
+                None => ReductionOperator::Param(Ident {
+                    name: sym,
+                    span: self.current_span(),
+                }),
+                Some(_) => return Err(self.scan_operator_error()),
             },
             _ => return Err(self.scan_operator_error()),
         };
@@ -2790,7 +2813,7 @@ impl Parser {
         Ok(Expr {
             id: self.next_id(),
             kind: ExprKind::Scan(Box::new(ScanExpr {
-                op: ReductionOperator::Word(op),
+                op,
                 total,
                 source,
                 apud,
@@ -2887,9 +2910,17 @@ impl Parser {
         }
         let direction = match self.peek().kind {
             TokenKind::Ident(sym) => match self.keyword_claim_id(sym) {
-                Some(radix_lexer::KeywordId::Ascendens) => SortDirection::Ascending,
-                Some(radix_lexer::KeywordId::Descendens) => SortDirection::Descending,
-                _ => return Err(self.sort_error("sort_unknown_direction", "directions")),
+                Some(radix_lexer::KeywordId::Ascendens) => {
+                    SortOrder::Word(SortDirection::Ascending)
+                }
+                Some(radix_lexer::KeywordId::Descendens) => {
+                    SortOrder::Word(SortDirection::Descending)
+                }
+                None => SortOrder::Param(Ident {
+                    name: sym,
+                    span: self.current_span(),
+                }),
+                Some(_) => return Err(self.sort_error("sort_unknown_direction", "directions")),
             },
             _ => return Err(self.sort_error("sort_unknown_direction", "directions")),
         };
@@ -2918,7 +2949,7 @@ impl Parser {
         Ok(Expr {
             id: self.next_id(),
             kind: ExprKind::Sort(Box::new(SortExpr {
-                direction: SortOrder::Word(direction),
+                direction,
                 source_mode,
                 source: Box::new(source),
                 mutability,
@@ -3200,7 +3231,7 @@ impl Parser {
         } {
             let start = self.current_span();
             self.advance();
-            return self.parse_reduce_after_op(start, op);
+            return self.parse_reduce_after_op(start, ReductionOperator::Word(op));
         }
         if self.is_keyword_key(radix_lexer::KeywordId::Reducta)
             && matches!(

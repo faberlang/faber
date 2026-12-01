@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+term = "reducta-via-policy-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_op", "generic_params", "policy_param"]
+canonical = false
+summary = "A reduction via clause accepts an enclosing via policy parameter."
+syntax = "fn fold<via V>(tf32[4] xs) → f32 { return reduce via V from xs }"
+related = ["reducta", "policy-param"]
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+fn fold<via V>(tf32[4] xs) → f32 {
+    return reduce via V from xs
+}

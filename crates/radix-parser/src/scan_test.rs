@@ -197,6 +197,26 @@ fn scan_via_rejects_claimed_non_operator_keyword() {
 }
 
 #[test]
+fn scan_via_parses_unclaimed_word_as_param() {
+    let source = "functio t<via V>(tensor<numerus, [4]> xs) → tensor<numerus, [4]> { redde scan via V ex xs apud [i] filum lane sit value { redde value } }";
+    let result = parse_ok_la(source);
+    let program = result.program.expect("program");
+    let StmtKind::Func(function) = &program.statements[0].kind else {
+        panic!("expected function");
+    };
+    let StmtKind::Return(statement) = &function.body.as_ref().unwrap().statements[0].kind else {
+        panic!("expected return");
+    };
+    let ExprKind::Scan(scan) = &statement.value.as_ref().expect("return value").kind else {
+        panic!("expected Scan node");
+    };
+    assert!(matches!(
+        &scan.op,
+        radix_syntax::ReductionOperator::Param(ident) if result.interner.resolve(ident.name) == "V"
+    ));
+}
+
+#[test]
 fn scan_via_rejects_operator_glyph() {
     let source = "functio t(tensor<numerus, [4]> xs) → tensor<numerus, [4]> { redde scan via ∑ ex xs apud [i] filum lane sit value { redde value } }";
     let result = parse_program_la(source);

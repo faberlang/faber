@@ -545,7 +545,7 @@ reducta_head ::= 'ลดรูป' 'ผ่านทาง' reducta_op | '∑' | 
 # [267] reducta_expr
 reducta_expr ::= reducta_head ('ออก' reducta_source | implied_range_tight) ('พร้อม' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [268] reducta_op
-reducta_op ::= 'ผลรวม' | 'ผลคูณ' | 'สูงสุด' | 'ต่ำสุด' | 'ดัชนีค่าสูงสุด' | 'ดัชนีค่าต่ําสุด' | 'ทั้งหมด' | 'ใดก็ได้' | 'นับ' | 'ตัวแรก'
+reducta_op ::= 'ผลรวม' | 'ผลคูณ' | 'สูงสุด' | 'ต่ำสุด' | 'ดัชนีค่าสูงสุด' | 'ดัชนีค่าต่ําสุด' | 'ทั้งหมด' | 'ใดก็ได้' | 'นับ' | 'ตัวแรก' | IDENTIFIER
 # [269] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
 # [270] implied_range_tight
@@ -561,7 +561,7 @@ carried_reducta_expr ::= 'ลดรูป' (itera_clause (',' itera_clause)* | '
 # [275] scan_expr
 scan_expr ::= 'scan' 'ผ่านทาง' scan_op ('total' ('inclusive' | 'exclusive'))? 'ออก' expression apud_clause scan_group? scan_order_clause? filum_clause 'กำหนด' IDENTIFIER conversio_tail? block_stmt
 # [276] scan_op
-scan_op ::= 'ผลรวม' | 'ผลคูณ' | 'สูงสุด' | 'ต่ำสุด' | 'ดัชนีค่าสูงสุด' | 'ดัชนีค่าต่ําสุด' | 'ตัวแรก' | 'ทั้งหมด' | 'ใดก็ได้' | 'นับ'
+scan_op ::= 'ผลรวม' | 'ผลคูณ' | 'สูงสุด' | 'ต่ำสุด' | 'ดัชนีค่าสูงสุด' | 'ดัชนีค่าต่ําสุด' | 'ตัวแรก' | 'ทั้งหมด' | 'ใดก็ได้' | 'นับ' | IDENTIFIER
 # [277] scan_group
 scan_group ::= 'ตาม' expression
 # [278] scan_order_clause
@@ -569,7 +569,7 @@ scan_order_clause ::= 'order' ('น้อยไปมาก' | 'มากไป�
 # [279] sort_expr
 sort_expr ::= 'เรียง' 'ผ่านทาง' sort_direction ('ออก' | 'จาก') expression sort_body?
 # [280] sort_direction
-sort_direction ::= 'น้อยไปมาก' | 'มากไปน้อย'
+sort_direction ::= 'น้อยไปมาก' | 'มากไปน้อย' | IDENTIFIER
 # [281] sort_body
 sort_body ::= ('กำหนด' | 'แปร') IDENTIFIER block_stmt
 # [282] filum_clause

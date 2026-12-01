@@ -2622,12 +2622,16 @@ impl Lowerer<'_> {
     }
 
     /// Name an unclaimed conversion hint consistently for both operators.
+    ///
+    /// An enclosing `<via V>` policy parameter is admitted and lowered as a
+    /// marked policy symbol for specialization to bind and validate; any other
+    /// unclaimed word is refused here.
     fn unclaimed_via_hint_issue(
         &self,
         via: &radix_syntax::PolicyClause,
         authored: &str,
     ) -> Option<&'static str> {
-        if via.policy.is_some() {
+        if via.policy.is_some() || call_arg_names_caller_policy_param(self, via.word.name) {
             None
         } else if authored == "Bits" {
             Some("conversio_via_bits_retired")
@@ -2638,7 +2642,7 @@ impl Lowerer<'_> {
 
     /// Apply a `via`-hint verdict: a rejected hint reports against its own
     /// span and contributes nothing; an accepted hint interns its canonical
-    /// policy key into `params`.
+    /// policy key (or a marked explicit policy parameter) into `params`.
     fn apply_via_hint_verdict(
         &mut self,
         issue: Option<&'static str>,
@@ -2658,6 +2662,9 @@ impl Lowerer<'_> {
             None => {
                 if let Some(policy) = via.policy {
                     params.push(self.interner.intern(policy.keyword_key()));
+                } else if call_arg_names_caller_policy_param(self, via.word.name) {
+                    let marked = radix_types::spell_explicit_policy(&authored);
+                    params.push(self.interner.intern(&marked));
                 }
             }
         }
@@ -3101,19 +3108,68 @@ fn call_arg_unmarked_policy_span(
     }
 }
 
+/// Localized comma-separated choice list for an operator or direction slot.
+fn localized_policy_slot_choices(
+    locale_pack: Option<&crate::locale::LocalePack>,
+    keys: &[radix_lexer::KeywordId],
+) -> String {
+    keys.iter()
+        .map(|&key| {
+            let canonical = key.canonical_key();
+            locale_pack.map_or(canonical, |pack| pack.contextual_keyword_surface(canonical))
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Validate a symbolic operator before retaining its authored name in HIR.
 fn validate_policy_slot(
     lowerer: &mut Lowerer<'_>,
     ident: &radix_syntax::Ident,
     issue: &'static str,
 ) {
+    use radix_lexer::KeywordId;
     if !call_arg_names_caller_policy_param(lowerer, ident.name) {
         let word = lowerer.interner.resolve(ident.name).to_owned();
+        let (list_arg, keys): (&'static str, &[KeywordId]) = match issue {
+            "sort_unknown_direction" => {
+                ("directions", &[KeywordId::Ascendens, KeywordId::Descendens])
+            }
+            "scan_unknown_operator" => (
+                "operators",
+                &[
+                    KeywordId::Summa,
+                    KeywordId::Factum,
+                    KeywordId::Maxima,
+                    KeywordId::Minima,
+                    KeywordId::Omnia,
+                    KeywordId::Quilibet,
+                    KeywordId::Numeratio,
+                ],
+            ),
+            _ => (
+                "operators",
+                &[
+                    KeywordId::Summa,
+                    KeywordId::Factum,
+                    KeywordId::Maxima,
+                    KeywordId::Minima,
+                    KeywordId::Argmaxima,
+                    KeywordId::Argminima,
+                    KeywordId::Omnia,
+                    KeywordId::Quilibet,
+                    KeywordId::Numeratio,
+                    KeywordId::Prima,
+                ],
+            ),
+        };
+        let choices = localized_policy_slot_choices(lowerer.locale_pack, keys);
         lowerer.push_error(
             SemanticErrorKind::TypeMismatch,
             vec![
                 DiagnosticArg::new("issue", issue),
                 DiagnosticArg::new("word", word),
+                DiagnosticArg::new(list_arg, choices),
             ],
             ident.span,
         );

@@ -1521,6 +1521,7 @@ impl TypeChecker<'_> {
 
         if !rounded
             && !params.is_empty()
+            && !self.conversion_has_symbolic_policy(params)
             && !self.conversion_fallback_hint_allowed(source_ty, target_resolved, params)
         {
             let hint = self
@@ -1958,8 +1959,10 @@ impl TypeChecker<'_> {
             ) => {
                 // `inf ↦ octeti via be|le` is the one integer row with a
                 // total byte form (minimal two's complement).
-                (!(self.is_inf_type(source_ty) && self.conversion_has_endian_hint(params)))
-                    .then_some(ISSUE_NUMERIC_TO_BYTES_UNSPECIFIED)
+                (!(self.is_inf_type(source_ty)
+                    && (self.conversion_has_endian_hint(params)
+                        || self.conversion_has_symbolic_policy(params))))
+                .then_some(ISSUE_NUMERIC_TO_BYTES_UNSPECIFIED)
             }
             (PrimitiveConversionFamily::Bytes, PrimitiveConversionFamily::Number) => {
                 self.bytes_to_number_issue(source, source_ty, target_resolved, params)
@@ -1995,7 +1998,7 @@ impl TypeChecker<'_> {
         params: &[Symbol],
     ) -> Option<&'static str> {
         endian_scalar_read_issue(
-            self.conversion_has_endian_hint(params),
+            self.conversion_has_endian_hint(params) || self.conversion_has_symbolic_policy(params),
             self.is_inf_type(target_resolved),
             endian_read_width_bytes(self.types.get(target_resolved)),
             self.static_bytes_window_len(source),
@@ -2016,7 +2019,7 @@ impl TypeChecker<'_> {
         params: &[Symbol],
     ) -> Option<&'static str> {
         endian_scalar_read_issue(
-            self.conversion_has_endian_hint(params),
+            self.conversion_has_endian_hint(params) || self.conversion_has_symbolic_policy(params),
             false,
             endian_read_width_bytes(self.types.get(target_resolved)),
             self.static_bytes_window_len(source),
@@ -2070,6 +2073,15 @@ impl TypeChecker<'_> {
             .any(|param| matches!(interner.resolve(*param), "be" | "le"))
     }
 
+    /// Whether any `via` parameter carries an unresolved explicit policy parameter.
+    pub(super) fn conversion_has_symbolic_policy(&self, params: &[Symbol]) -> bool {
+        self.interner.is_some_and(|interner| {
+            params
+                .iter()
+                .any(|param| radix_types::parse_explicit_policy(interner.resolve(*param)).is_some())
+        })
+    }
+
     /// Require explicit rounding for classified real-to-integer conversions.
     ///
     /// A float/decimal fact paired with an integer-family target (`numerus`,
@@ -2101,11 +2113,7 @@ impl TypeChecker<'_> {
         });
         // A marked policy is not a concrete rounding word. Its compatibility is
         // deferred to specialization, but it can satisfy the presence requirement.
-        let symbolic_policy = self.interner.is_some_and(|interner| {
-            params
-                .iter()
-                .any(|param| radix_types::parse_explicit_policy(interner.resolve(*param)).is_some())
-        });
+        let symbolic_policy = self.conversion_has_symbolic_policy(params);
         let source = self.peel_alias_chain(self.resolve_inferred_type(source_ty));
         let from_real = self.is_float(source)
             || matches!(

@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+term = "sort-via-policy-en"
+kind = "concept"
+category = "sort"
+grammar = ["sort_expr", "sort_direction", "generic_params", "policy_param"]
+canonical = false
+summary = "A sort via clause accepts an enclosing via policy parameter."
+syntax = "fn ordered<via V>(list<int> xs) → list<int> { return sort via V from xs }"
+related = ["sort", "policy-param"]
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+@ public
+fn ordered<via V>(list<int> xs) → list<int> {
+    return sort via V from xs
+}

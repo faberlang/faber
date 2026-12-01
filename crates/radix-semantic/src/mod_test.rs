@@ -727,7 +727,6 @@ fn filum_group_mode_is_preserved_in_lowered_recovery_hir() {
 fn symbolic_operator_ast_slots_lower_only_enclosing_policy_names() {
     use radix_hir::visit::{HirVisitor, walk_expr};
     use radix_hir::{HirExpression, HirExpressionKind, HirReductionOp, HirSortDirection};
-    use radix_syntax::{ExprKind, Ident, ReductionOperator, SortOrder, StmtKind};
 
     #[derive(Default)]
     struct Slots(Vec<radix_lexer::Symbol>);
@@ -751,13 +750,22 @@ fn symbolic_operator_ast_slots_lower_only_enclosing_policy_names() {
             walk_expr(self, expr);
         }
     }
-    for (body, issue) in [
-        ("reducta via summa ex xs", "reducta_unknown_operator"),
+    for (template, issue, list_arg) in [
         (
-            "scan via summa ex xs apud [i] filum lane sit x { redde x }",
-            "scan_unknown_operator",
+            "reducta via {WORD} ex xs",
+            "reducta_unknown_operator",
+            "operators",
         ),
-        ("ordinata via ascendens ex xs", "sort_unknown_direction"),
+        (
+            "scan via {WORD} ex xs apud [i] filum lane sit x { redde x }",
+            "scan_unknown_operator",
+            "operators",
+        ),
+        (
+            "ordinata via {WORD} ex xs",
+            "sort_unknown_direction",
+            "directions",
+        ),
     ] {
         for (name, accepted) in [
             ("V", true),
@@ -766,38 +774,20 @@ fn symbolic_operator_ast_slots_lower_only_enclosing_policy_names() {
             ("W", false),
             ("missing", false),
         ] {
+            let body = template.replace("{WORD}", name);
             let source = format!(
                 "functio f<T, via V>(tensor<numerus, [4]> xs) {{ redde {body} }} functio other<via W>() {{ }}"
             );
             let mut parsed = radix_parser::parse(crate::test_support::lex_latin(&source));
             assert!(parsed.errors.is_empty(), "{source}: {:?}", parsed.errors);
             let symbol = parsed.interner.intern(name);
-            let program = parsed.program.as_mut().unwrap();
-            let StmtKind::Func(function) = &mut program.statements[0].kind else {
-                panic!("function")
-            };
-            let StmtKind::Return(ret) = &mut function.body.as_mut().unwrap().statements[0].kind
-            else {
-                panic!("return")
-            };
-            let expr = ret.value.as_mut().unwrap();
-            let word = if body.starts_with("ordinata") {
-                "ascendens"
-            } else {
-                "summa"
-            };
-            let start = source.find(word).unwrap() as u32;
+            let program = parsed.program.as_ref().unwrap();
+            let marker = format!("via {name}");
+            let start = (source.find(&marker).unwrap() + "via ".len()) as u32;
             let span = radix_lexer::Span {
                 start,
-                end: start + word.len() as u32,
+                end: start + name.len() as u32,
             };
-            let ident = Ident { name: symbol, span };
-            match &mut expr.kind {
-                ExprKind::Reduce(reduction) => reduction.op = ReductionOperator::Param(ident),
-                ExprKind::Scan(scan) => scan.op = ReductionOperator::Param(ident),
-                ExprKind::Sort(sort) => sort.direction = SortOrder::Param(ident),
-                _ => panic!("slot"),
-            }
             let mut resolver = crate::scope::Resolver::new();
             let mut types = crate::TypeTable::new();
             let mut lowerer = crate::lower::Lowerer::new_with_contracts(
@@ -828,6 +818,12 @@ fn symbolic_operator_ast_slots_lower_only_enclosing_policy_names() {
                         .args
                         .iter()
                         .any(|arg| arg.name == "word" && arg.value == name)
+                );
+                assert!(
+                    error
+                        .args
+                        .iter()
+                        .any(|arg| arg.name == list_arg && !arg.value.is_empty())
                 );
             }
         }
@@ -889,4 +885,44 @@ fn interface_size_rows_are_preserved_by_lowering() {
         names
     );
     assert!(interface.sizes.iter().all(|size| size.span == span));
+}
+
+#[test]
+fn conversion_via_slots_admit_only_enclosing_policy_params() {
+    use radix_hir::visit::{HirVisitor, walk_expr};
+    use radix_hir::{HirExpression, HirExpressionKind};
+
+    #[derive(Default)]
+    struct Params(Vec<Vec<radix_lexer::Symbol>>);
+    impl HirVisitor for Params {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            match &expr.kind {
+                HirExpressionKind::Conversion { params, .. }
+                | HirExpressionKind::ConversionAssign { params, .. } => {
+                    self.0.push(params.clone());
+                }
+                _ => {}
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    let ok_source = concat!(
+        "@ publica\nfunctio value_form<via V>(f64 x) → i32 { redde x ↦ i32 via V ⊥ 0 }\n",
+        "@ publica\nfunctio assign_form<via V>(f64 x) → i32 { varia i32 dst ← 0\n dst ↤ x via V ⊥ 0\n redde dst }\n",
+    );
+    let fixture = crate::test_support::analyze_source_la(ok_source);
+    assert!(
+        fixture.result.diagnostics.is_empty(),
+        "expected clean analysis for enclosing policy conversion via clauses: {:?}",
+        fixture.result.diagnostics
+    );
+    let mut collected = Params::default();
+    collected.visit_program(fixture.result.hir.as_ref().expect("hir"));
+    let expected = radix_types::spell_explicit_policy("V");
+    assert_eq!(collected.0.len(), 2);
+    for params in &collected.0 {
+        assert_eq!(params.len(), 1);
+        assert_eq!(fixture.interner.resolve(params[0]), expected);
+    }
 }

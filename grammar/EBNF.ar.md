@@ -545,7 +545,7 @@ reducta_head ::= 'اختزل' 'عبر' reducta_op | '∑' | '∏' | '∀' | '∃
 # [267] reducta_expr
 reducta_expr ::= reducta_head ('من' reducta_source | implied_range_tight) ('مع' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [268] reducta_op
-reducta_op ::= 'المجموع' | 'حاصل_الضرب' | 'الأقصى' | 'الأدنى' | 'فهرس_الأكبر' | 'فهرس_الأصغر' | 'الكل' | 'أي' | 'العدّ' | 'الأول'
+reducta_op ::= 'المجموع' | 'حاصل_الضرب' | 'الأقصى' | 'الأدنى' | 'فهرس_الأكبر' | 'فهرس_الأصغر' | 'الكل' | 'أي' | 'العدّ' | 'الأول' | IDENTIFIER
 # [269] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
 # [270] implied_range_tight
@@ -561,7 +561,7 @@ carried_reducta_expr ::= 'اختزل' (itera_clause (',' itera_clause)* | 'عن'
 # [275] scan_expr
 scan_expr ::= 'scan' 'عبر' scan_op ('total' ('inclusive' | 'exclusive'))? 'من' expression apud_clause scan_group? scan_order_clause? filum_clause 'ليكن' IDENTIFIER conversio_tail? block_stmt
 # [276] scan_op
-scan_op ::= 'المجموع' | 'حاصل_الضرب' | 'الأقصى' | 'الأدنى' | 'فهرس_الأكبر' | 'فهرس_الأصغر' | 'الأول' | 'الكل' | 'أي' | 'العدّ'
+scan_op ::= 'المجموع' | 'حاصل_الضرب' | 'الأقصى' | 'الأدنى' | 'فهرس_الأكبر' | 'فهرس_الأصغر' | 'الأول' | 'الكل' | 'أي' | 'العدّ' | IDENTIFIER
 # [277] scan_group
 scan_group ::= 'حسب' expression
 # [278] scan_order_clause
@@ -569,7 +569,7 @@ scan_order_clause ::= 'order' ('تصاعدي' | 'تنازلي')
 # [279] sort_expr
 sort_expr ::= 'رتب' 'عبر' sort_direction ('من' | 'عن') expression sort_body?
 # [280] sort_direction
-sort_direction ::= 'تصاعدي' | 'تنازلي'
+sort_direction ::= 'تصاعدي' | 'تنازلي' | IDENTIFIER
 # [281] sort_body
 sort_body ::= ('ليكن' | 'متغير') IDENTIFIER block_stmt
 # [282] filum_clause

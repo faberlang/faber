@@ -545,7 +545,7 @@ reducta_head ::= 'समेटो' 'द्वारा' reducta_op | '∑' | '�
 # [267] reducta_expr
 reducta_expr ::= reducta_head ('सेवन' reducta_source | implied_range_tight) ('साथ' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [268] reducta_op
-reducta_op ::= 'योग' | 'गुणनफल' | 'अधिकतम' | 'न्यूनतम' | 'argmax' | 'argmin' | 'सभी' | 'कोई' | 'गिनती' | 'पहला'
+reducta_op ::= 'योग' | 'गुणनफल' | 'अधिकतम' | 'न्यूनतम' | 'argmax' | 'argmin' | 'सभी' | 'कोई' | 'गिनती' | 'पहला' | IDENTIFIER
 # [269] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
 # [270] implied_range_tight
@@ -561,7 +561,7 @@ carried_reducta_expr ::= 'समेटो' (itera_clause (',' itera_clause)* | '
 # [275] scan_expr
 scan_expr ::= 'scan' 'द्वारा' scan_op ('total' ('inclusive' | 'exclusive'))? 'सेवन' expression apud_clause scan_group? scan_order_clause? filum_clause 'बैठा' IDENTIFIER conversio_tail? block_stmt
 # [276] scan_op
-scan_op ::= 'योग' | 'गुणनफल' | 'अधिकतम' | 'न्यूनतम' | 'argmax' | 'argmin' | 'पहला' | 'सभी' | 'कोई' | 'गिनती'
+scan_op ::= 'योग' | 'गुणनफल' | 'अधिकतम' | 'न्यूनतम' | 'argmax' | 'argmin' | 'पहला' | 'सभी' | 'कोई' | 'गिनती' | IDENTIFIER
 # [277] scan_group
 scan_group ::= 'अनुसार' expression
 # [278] scan_order_clause
@@ -569,7 +569,7 @@ scan_order_clause ::= 'order' ('आरोही' | 'अवरोही')
 # [279] sort_expr
 sort_expr ::= 'क्रमबद्ध_करो' 'द्वारा' sort_direction ('सेवन' | 'से') expression sort_body?
 # [280] sort_direction
-sort_direction ::= 'आरोही' | 'अवरोही'
+sort_direction ::= 'आरोही' | 'अवरोही' | IDENTIFIER
 # [281] sort_body
 sort_body ::= ('बैठा' | 'चर') IDENTIFIER block_stmt
 # [282] filum_clause

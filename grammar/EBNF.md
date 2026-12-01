@@ -545,7 +545,7 @@ reducta_head ::= 'reducta' 'via' reducta_op | '∑' | '∏' | '∀' | '∃'
 # [267] reducta_expr
 reducta_expr ::= reducta_head ('ex' reducta_source | implied_range_tight) ('cum' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [268] reducta_op
-reducta_op ::= 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'omnia' | 'quilibet' | 'numeratio' | 'prima'
+reducta_op ::= 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'omnia' | 'quilibet' | 'numeratio' | 'prima' | IDENTIFIER
 # [269] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
 # [270] implied_range_tight
@@ -561,7 +561,7 @@ carried_reducta_expr ::= 'reducta' (itera_clause (',' itera_clause)* | 'de' expr
 # [275] scan_expr
 scan_expr ::= 'scan' 'via' scan_op ('scan_total' ('scan_inclusive' | 'scan_exclusive'))? 'ex' expression apud_clause scan_group? scan_order_clause? filum_clause 'sit' IDENTIFIER conversio_tail? block_stmt
 # [276] scan_op
-scan_op ::= 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'prima' | 'omnia' | 'quilibet' | 'numeratio'
+scan_op ::= 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'prima' | 'omnia' | 'quilibet' | 'numeratio' | IDENTIFIER
 # [277] scan_group
 scan_group ::= 'pro' expression
 # [278] scan_order_clause
@@ -569,7 +569,7 @@ scan_order_clause ::= 'scan_order' ('ascendens' | 'descendens')
 # [279] sort_expr
 sort_expr ::= 'ordinata' 'via' sort_direction ('ex' | 'de') expression sort_body?
 # [280] sort_direction
-sort_direction ::= 'ascendens' | 'descendens'
+sort_direction ::= 'ascendens' | 'descendens' | IDENTIFIER
 # [281] sort_body
 sort_body ::= ('sit' | 'varia') IDENTIFIER block_stmt
 # [282] filum_clause

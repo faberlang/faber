@@ -545,7 +545,7 @@ reducta_head ::= 'reducir' 'vía' reducta_op | '∑' | '∏' | '∀' | '∃'
 # [267] reducta_expr
 reducta_expr ::= reducta_head ('desde' reducta_source | implied_range_tight) ('con' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [268] reducta_op
-reducta_op ::= 'suma' | 'producto' | 'máximo' | 'mínimo' | 'argmáx' | 'argmín' | 'todos' | 'alguno' | 'conteo' | 'primero'
+reducta_op ::= 'suma' | 'producto' | 'máximo' | 'mínimo' | 'argmáx' | 'argmín' | 'todos' | 'alguno' | 'conteo' | 'primero' | IDENTIFIER
 # [269] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
 # [270] implied_range_tight
@@ -561,7 +561,7 @@ carried_reducta_expr ::= 'reducir' (itera_clause (',' itera_clause)* | 'ref' exp
 # [275] scan_expr
 scan_expr ::= 'escanear' 'vía' scan_op ('total' ('incluyente' | 'excluyente'))? 'desde' expression apud_clause scan_group? scan_order_clause? filum_clause 'sea' IDENTIFIER conversio_tail? block_stmt
 # [276] scan_op
-scan_op ::= 'suma' | 'producto' | 'máximo' | 'mínimo' | 'argmáx' | 'argmín' | 'primero' | 'todos' | 'alguno' | 'conteo'
+scan_op ::= 'suma' | 'producto' | 'máximo' | 'mínimo' | 'argmáx' | 'argmín' | 'primero' | 'todos' | 'alguno' | 'conteo' | IDENTIFIER
 # [277] scan_group
 scan_group ::= 'por' expression
 # [278] scan_order_clause
@@ -569,7 +569,7 @@ scan_order_clause ::= 'orden' ('ascendente' | 'descendente')
 # [279] sort_expr
 sort_expr ::= 'ordenar' 'vía' sort_direction ('desde' | 'ref') expression sort_body?
 # [280] sort_direction
-sort_direction ::= 'ascendente' | 'descendente'
+sort_direction ::= 'ascendente' | 'descendente' | IDENTIFIER
 # [281] sort_body
 sort_body ::= ('sea' | 'mutable') IDENTIFIER block_stmt
 # [282] filum_clause

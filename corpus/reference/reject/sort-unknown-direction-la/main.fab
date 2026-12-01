@@ -1,0 +1,15 @@
++++ toml
+term = "sort-unknown-direction-la"
+kind = "reject"
+category = "sort"
+grammar = ["sort_expr", "sort_direction"]
+locale = "la"
+diagnostics = ["SEM010:sort_unknown_direction"]
+
+[case.expect]
+check_only = true
+
++++ faber
+functio ordered(lista<numerus> xs) → lista<numerus> {
+    redde ordinata via incognitum ex xs
+}

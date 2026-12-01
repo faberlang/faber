@@ -97,9 +97,9 @@ fn reduction_surface_round_trips_in_latin_english_and_simplified_chinese() {
         assert!(first.contains(surface), "{locale}: {first}");
         assert_eq!(emit(&first), first, "{locale} reduction output is not idempotent");
 
-        for (invalid, issue) in [
-            (invalid_source, "reducta_unknown_operator"),
-            (missing_via_source, "reducta_requires_via"),
+        for (invalid, expected_code, issue, expected_word) in [
+            (invalid_source, "SEM010", "reducta_unknown_operator", Some("unknown")),
+            (missing_via_source, "PARSE001", "reducta_requires_via", None),
         ] {
             let diagnostics = match analyze_source(&session, "reducta-invalid.fab", invalid, AnalyzeRequest::default())
             {
@@ -109,8 +109,8 @@ fn reduction_surface_round_trips_in_latin_english_and_simplified_chinese() {
             let diagnostic = diagnostics
                 .iter()
                 .find(|diagnostic| diagnostic.issue() == Some(issue))
-                .unwrap_or_else(|| panic!("{locale}: missing {issue} parse diagnostic: {diagnostics:?}"));
-            assert_eq!(diagnostic.code, Some("PARSE001"), "{locale}: {issue}");
+                .unwrap_or_else(|| panic!("{locale}: missing {issue} diagnostic: {diagnostics:?}"));
+            assert_eq!(diagnostic.code, Some(expected_code), "{locale}: {issue}");
             assert_eq!(
                 diagnostic
                     .args
@@ -120,8 +120,81 @@ fn reduction_surface_round_trips_in_latin_english_and_simplified_chinese() {
                 Some(operators),
                 "{locale} {issue} operator list"
             );
+            if let Some(word) = expected_word {
+                assert_eq!(
+                    diagnostic
+                        .args
+                        .iter()
+                        .find(|arg| arg.name == "word")
+                        .map(|arg| arg.value.as_str()),
+                    Some(word),
+                    "{locale} {issue} authored word"
+                );
+            }
         }
     }
+}
+
+#[test]
+fn parameterized_via_slots_round_trip_verbatim() {
+    let source = concat!(
+        "+++\nlocale = \"en\"\n+++\n",
+        "@ public\n",
+        "fn fold<via V>(tf32[4] xs) → f32 {\n",
+        "    return reduce via V from xs\n",
+        "}\n\n",
+        "@ public\n",
+        "kernel prefix<via V>(tf32[4] xs) → tf32[4] {\n",
+        "    return scan via V from xs at [i] thread lane let value {\n",
+        "        return value\n",
+        "    }\n",
+        "}\n\n",
+        "@ public\n",
+        "fn forward_prefix<via W>(tf32[4] xs) → tf32[4] {\n",
+        "    return prefix<via W>(xs)\n",
+        "}\n\n",
+        "@ public\n",
+        "fn ordered<via V>(list<int> xs) → list<int> {\n",
+        "    return sort via V from xs\n",
+        "}\n\n",
+        "@ public\n",
+        "fn cast_value<via V>(f64 x) → i32 {\n",
+        "    return x ↦ i32 via V ⊥ 0\n",
+        "}\n\n",
+        "@ public\n",
+        "fn cast_assign<via V>(f64 x) → i32 {\n",
+        "    mut i32 out ← 0\n",
+        "    out ↤ x via V ⊥ 0\n",
+        "    return out\n",
+        "}\n",
+    );
+    let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("en pack loads");
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_resolved_locale_pack(pack.clone()),
+    );
+    let emit = |input: &str| {
+        let result = reemit_faber(&session, &pack, "via-policy.fab", input);
+        assert!(
+            result.success(),
+            "compile failed: {:?}",
+            result
+                .diagnostics
+                .iter()
+                .map(|diagnostic| (diagnostic.code, diagnostic.issue(), diagnostic.args.clone()))
+                .collect::<Vec<_>>()
+        );
+        result.output.expect("re-emitted program").code
+    };
+    let first = emit(source);
+    assert!(first.contains("reduce via V from xs"), "{first}");
+    assert!(first.contains("scan via V from xs"), "{first}");
+    assert!(first.contains("sort via V from xs"), "{first}");
+    assert!(first.contains("x ↦ i32 via V ⊥ 0"), "{first}");
+    assert!(first.contains("out ↤ x via V ⊥ 0"), "{first}");
+    assert_eq!(emit(&first), first, "parameterized via output is not idempotent");
 }
 
 #[test]

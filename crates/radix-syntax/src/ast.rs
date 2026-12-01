@@ -1839,7 +1839,8 @@ pub enum ScanTotal {
 
 /// A built-in reduction operator or an authored policy parameter in a `via` slot.
 ///
-/// Parsing must resolve the word before policy parameters can be admitted.
+/// Built-in operator words resolve to `Word`; unclaimed identifiers parse as
+/// `Param` for semantic policy-scope validation.
 #[derive(Debug, Clone)]
 pub enum ReductionOperator {
     /// A locale-defined built-in operator.

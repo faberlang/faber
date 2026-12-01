@@ -89,41 +89,48 @@ fn expression_statement(result: &ParseResult) -> &radix_syntax::Expr {
 }
 
 #[test]
-fn reduction_head_requires_via_and_known_operator() {
-    assert_parse_error_issue_la(
-        "functio t(tensor<numerus, [4]> xs) → numerus { reducta ex xs }",
-        "reducta_requires_via",
+fn reduction_head_requires_via_and_parses_unknown_word_as_param() {
+    let missing_via = "functio t(tensor<numerus, [4]> xs) → numerus { reducta ex xs }";
+    assert_parse_error_issue_la(missing_via, "reducta_requires_via");
+    assert_parse_error_matches_la(
+        missing_via,
+        ParseExpectation::Arg {
+            name: "operators",
+            value: "summa, factum, maxima, minima, argmaxima, argminima, omnia, quilibet, numeratio, prima",
+        },
     );
-    assert_parse_error_issue_la(
+
+    let result = parse_ok_la(
         "functio t(tensor<numerus, [4]> xs) → numerus { reducta via incognitum ex xs }",
-        "reducta_unknown_operator",
     );
-    for (source, issue) in [
-        (
-            "functio t(tensor<numerus, [4]> xs) → numerus { reducta ex xs }",
-            "reducta_requires_via",
-        ),
-        (
-            "functio t(tensor<numerus, [4]> xs) → numerus { reducta via incognitum ex xs }",
-            "reducta_unknown_operator",
-        ),
-    ] {
-        assert_parse_error_matches_la(source, ParseExpectation::Issue(issue));
-        assert_parse_error_matches_la(
-            source,
-            ParseExpectation::Arg {
-                name: "operators",
-                value: "summa, factum, maxima, minima, argmaxima, argminima, omnia, quilibet, numeratio, prima",
-            },
-        );
-    }
+    let program = result.program.expect("program");
+    let StmtKind::Func(function) = &program.statements[0].kind else {
+        panic!("expected function");
+    };
+    let StmtKind::Expr(statement) = &function.body.as_ref().expect("body").statements[0].kind
+    else {
+        panic!("expected expression statement");
+    };
+    let ExprKind::Reduce(reduction) = &statement.expr.kind else {
+        panic!("expected Reduction node");
+    };
+    assert!(matches!(
+        &reduction.op,
+        radix_syntax::ReductionOperator::Param(ident)
+            if result.interner.resolve(ident.name) == "incognitum"
+    ));
 }
 
 #[test]
 fn reduction_via_rejects_claimed_non_operator_keyword() {
-    assert_parse_error_issue_la(
-        "functio t(tensor<numerus, [4]> xs) → numerus { reducta via ex ex xs }",
-        "reducta_unknown_operator",
+    let source = "functio t(tensor<numerus, [4]> xs) → numerus { reducta via ex ex xs }";
+    assert_parse_error_issue_la(source, "reducta_unknown_operator");
+    assert_parse_error_matches_la(
+        source,
+        ParseExpectation::Arg {
+            name: "operators",
+            value: "summa, factum, maxima, minima, argmaxima, argminima, omnia, quilibet, numeratio, prima",
+        },
     );
 }
 

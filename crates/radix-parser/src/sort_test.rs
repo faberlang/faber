@@ -59,15 +59,11 @@ fn sort_body_binds_the_element_and_returns_the_key() {
 }
 
 #[test]
-fn sort_head_requires_via_direction_and_source_word() {
+fn sort_head_requires_via_source_and_parses_unknown_word_as_param() {
     for (source, issue) in [
         (
             "functio t(lista<numerus> xs) → lista<numerus> { ordinata ex xs }",
             "sort_requires_via",
-        ),
-        (
-            "functio t(lista<numerus> xs) → lista<numerus> { ordinata via incognitum ex xs }",
-            "sort_unknown_direction",
         ),
         (
             "functio t(lista<numerus> xs) → lista<numerus> { ordinata via ascendens xs }",
@@ -76,20 +72,27 @@ fn sort_head_requires_via_direction_and_source_word() {
     ] {
         assert_parse_error_issue_la(source, issue);
     }
-    assert_parse_error_matches_la(
+
+    let (program, interner) = first_sort(
         "functio t(lista<numerus> xs) → lista<numerus> { ordinata via incognitum ex xs }",
-        ParseExpectation::Arg {
-            name: "directions",
-            value: "ascendens, descendens",
-        },
     );
+    let sort = sort_of(&program);
+    assert!(matches!(
+        &sort.direction,
+        radix_syntax::SortOrder::Param(ident) if interner.resolve(ident.name) == "incognitum"
+    ));
 }
 
 #[test]
 fn sort_via_rejects_claimed_non_direction_keyword() {
-    assert_parse_error_issue_la(
-        "functio t(lista<numerus> xs) → lista<numerus> { ordinata via ex ex xs }",
-        "sort_unknown_direction",
+    let source = "functio t(lista<numerus> xs) → lista<numerus> { ordinata via ex ex xs }";
+    assert_parse_error_issue_la(source, "sort_unknown_direction");
+    assert_parse_error_matches_la(
+        source,
+        ParseExpectation::Arg {
+            name: "directions",
+            value: "ascendens, descendens",
+        },
     );
 }
 

@@ -545,7 +545,7 @@ reducta_head ::= '归约' '经由' reducta_op | '∑' | '∏' | '∀' | '∃'
 # [267] reducta_expr
 reducta_expr ::= reducta_head ('取自' reducta_source | implied_range_tight) ('与' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [268] reducta_op
-reducta_op ::= '求和' | '求积' | '最大' | '最小' | '最大值索引' | '最小值索引' | '全部' | '任一' | '计数' | '第一个'
+reducta_op ::= '求和' | '求积' | '最大' | '最小' | '最大值索引' | '最小值索引' | '全部' | '任一' | '计数' | '第一个' | IDENTIFIER
 # [269] reducta_source
 reducta_source ::= vel_rhs | implied_range_tight
 # [270] implied_range_tight
@@ -561,7 +561,7 @@ carried_reducta_expr ::= '归约' (itera_clause (',' itera_clause)* | '借自' e
 # [275] scan_expr
 scan_expr ::= 'scan' '经由' scan_op ('total' ('inclusive' | 'exclusive'))? '取自' expression apud_clause scan_group? scan_order_clause? filum_clause '设' IDENTIFIER conversio_tail? block_stmt
 # [276] scan_op
-scan_op ::= '求和' | '求积' | '最大' | '最小' | '最大值索引' | '最小值索引' | '第一个' | '全部' | '任一' | '计数'
+scan_op ::= '求和' | '求积' | '最大' | '最小' | '最大值索引' | '最小值索引' | '第一个' | '全部' | '任一' | '计数' | IDENTIFIER
 # [277] scan_group
 scan_group ::= '按' expression
 # [278] scan_order_clause
@@ -569,7 +569,7 @@ scan_order_clause ::= 'order' ('升序' | '降序')
 # [279] sort_expr
 sort_expr ::= '排序' '经由' sort_direction ('取自' | '借自') expression sort_body?
 # [280] sort_direction
-sort_direction ::= '升序' | '降序'
+sort_direction ::= '升序' | '降序' | IDENTIFIER
 # [281] sort_body
 sort_body ::= ('设' | '变量') IDENTIFIER block_stmt
 # [282] filum_clause
