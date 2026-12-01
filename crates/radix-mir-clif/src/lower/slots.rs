@@ -719,15 +719,20 @@ impl FunctionLower<'_, '_> {
         })
     }
 
-    /// Narrow float tags preserve runtime display/ordering width.
+    /// Narrow float tags preserve runtime display/ordering width. Bare integer tags are
+    /// classified here even while `rep_of` refuses their incomplete lowering paths.
     pub(super) fn cell_tag(table: &TypeTable, rep: Rep, ty: MirType) -> Lowered<i64> {
         if rep == Rep::Int
-            && matches!(
+            && (matches!(
                 resolve(table, ty.semantic_id()),
                 Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
                     | Type::ModularWord(NumericWidth::U64)
                     | Type::SaturatingWord(NumericWidth::U64)
-            )
+            ) || matches!(
+                resolve(table, ty.semantic_id()),
+                Type::Primitive(primitive)
+                    if super::bare_integer(*primitive).is_some_and(|(_, width)| width == NumericWidth::U64)
+            ))
         {
             return Ok(abi::TAG_U64);
         }

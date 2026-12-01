@@ -42,6 +42,30 @@ fn bare_int_classifier_preserves_width_and_refuses_non_integers() {
     }
 }
 
+#[test]
+fn bare_int_cell_tags_preserve_unsigned_display_and_signed_neighbors() {
+    let mut types = TypeTable::new();
+    let signed64 = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+    let unsigned64 = types.sized_numeric(Primitive::Int, NumericWidth::U64);
+    for (id, expected) in [
+        (types.primitive(Primitive::Signed), abi::TAG_INT),
+        (types.primitive(Primitive::Unsigned), abi::TAG_U64),
+        (types.primitive(Primitive::Int), abi::TAG_INT),
+        (signed64, abi::TAG_INT),
+        (unsigned64, abi::TAG_U64),
+    ] {
+        assert_eq!(
+            crate::lower::FunctionLower::cell_tag(
+                &types,
+                crate::lower::Rep::Int,
+                MirType::semantic(id)
+            )
+            .unwrap(),
+            expected
+        );
+    }
+}
+
 struct Fixture {
     types: TypeTable,
 }
