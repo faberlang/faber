@@ -33,19 +33,16 @@ class Persona {
     mut int aetas
 }
 
-fn nomina(list<Persona> ps) → string {
-    mut string out ← ""
-
-    for from ps let p {
-        if out ≡ "" {
-            out ← p.nomen
-        }
-        else {
-            out ← out + " " + p.nomen
-        }
+fn append_name(string out, Persona p) → string {
+    if out ≡ "" {
+        return p.nomen
     }
 
-    return out
+    return out + " " + p.nomen
+}
+
+fn nomina(list<Persona> ps) → string {
+    return ps.reduce((string out, Persona p) ∴ append_name(out, p), "")
 }
 
 main {
