@@ -641,3 +641,43 @@ fn check_shifted_rank_two_kir(case: &str, expected: &[[f32; 6]]) {
         assert_eq!(outputs, expected, "chunks: {chunks:?}");
     }
 }
+
+#[test]
+fn static_empty_shift_corpus_lowers() {
+    let fixture = include_str!("../../../../corpus/behavior/tensor-shift/static-empty-whole-tensor/main.fab");
+    let source = fixture
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("+++ text stdout\n")
+        .unwrap()
+        .0;
+    lower(source, KernelLowering::Device).unwrap_or_else(|errors| panic!("{errors:?}"));
+}
+
+#[test]
+fn private_shift_kernel_host_call_is_refused() {
+    let fixture = include_str!("../../../../corpus/behavior/tensor-shift/static-empty-whole-tensor/main.fab");
+    let source = fixture
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("+++ text stdout\n")
+        .unwrap()
+        .0;
+    let private = source.replacen("@ public\nkernel empty_first", "kernel empty_first", 1);
+    let errors = analyze_prepared_program_name(
+        &Session::new(Config::default().with_target(Target::HirTypeScript)),
+        "private-shift.fab",
+        &english(&private),
+    )
+    .err()
+    .expect("private kernel host call must be refused");
+    assert!(errors.iter().any(|error| {
+        error.code.as_deref() == Some("SEM008")
+            && error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "nucleum_private_host_call")
+    }));
+}
