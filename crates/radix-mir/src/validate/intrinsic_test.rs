@@ -52,6 +52,98 @@ fn declared_filum_reduction_accepts_exact_integer_scalar_results() {
 }
 
 #[test]
+fn grid_arg_reduction_admits_its_rank_matched_coordinate_tuple() {
+    let mut types = TypeTable::new();
+    let f32_id = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
+    let i32_id = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I32);
+    let none = types.primitive(Primitive::None);
+    let tuple = types.intern(Type::Tuple(vec![i32_id, i32_id]));
+    let optional = types.intern(Type::Union(vec![tuple, none]));
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent, extent]));
+    let tensor = MirType::semantic(types.tensor_with_shape(f32_id, shape));
+    let mir = grid_arg_program(
+        &types,
+        tensor,
+        MirType::semantic(i32_id),
+        MirType::semantic(tuple),
+        MirType::semantic(optional),
+    );
+
+    assert!(
+        issues(&mir, &types).is_empty(),
+        "a rank-two arg extremum's optional coordinate tuple is its result"
+    );
+}
+
+#[test]
+fn grid_arg_reduction_refuses_coordinate_tuples_by_name() {
+    let mut types = TypeTable::new();
+    let f32_id = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
+    let i32_id = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I32);
+    let none = types.primitive(Primitive::None);
+    let binary = types.intern(Type::Tuple(vec![i32_id, i32_id]));
+    let optional_binary = types.intern(Type::Union(vec![binary, none]));
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent, extent]));
+    let tensor = MirType::semantic(types.tensor_with_shape(f32_id, shape));
+    let element = MirType::semantic(i32_id);
+
+    let wrong = types.intern(Type::Tuple(vec![i32_id, i32_id, i32_id]));
+    let wrong_optional = types.intern(Type::Union(vec![wrong, none]));
+    let wrong_arity = grid_arg_program(
+        &types,
+        tensor,
+        element,
+        MirType::semantic(wrong),
+        MirType::semantic(wrong_optional),
+    );
+    assert_eq!(
+        issues(&wrong_arity, &types),
+        ["mir_validation_arg_reduction_coordinate_tuple_arity_differs_from_its_source_rank"]
+    );
+
+    let mixed = types.intern(Type::Tuple(vec![i32_id, f32_id]));
+    let mixed_optional = types.intern(Type::Union(vec![mixed, none]));
+    let mixed_elements = grid_arg_program(
+        &types,
+        tensor,
+        element,
+        MirType::semantic(mixed),
+        MirType::semantic(mixed_optional),
+    );
+    assert_eq!(
+        issues(&mixed_elements, &types),
+        ["mir_validation_arg_reduction_coordinate_tuple_must_repeat_one_sized_integer_type"]
+    );
+
+    let plain = grid_arg_program(
+        &types,
+        tensor,
+        element,
+        MirType::semantic(binary),
+        MirType::semantic(binary),
+    );
+    assert_eq!(
+        issues(&plain, &types),
+        ["mir_validation_an_arg_reduction_coordinate_tuple_result_must_be_optional"]
+    );
+
+    let aliased = types.intern(Type::Alias(DefId(7), optional_binary));
+    let admitted = grid_arg_program(
+        &types,
+        tensor,
+        element,
+        MirType::semantic(binary),
+        MirType::semantic(aliased),
+    );
+    assert!(
+        issues(&admitted, &types).is_empty(),
+        "an alias of the optional coordinate tuple keeps the declared optional result"
+    );
+}
+
+#[test]
 fn tensor_fill_row_broadcast_destinationless_row_and_scalar_calls_validate() {
     let mut types = TypeTable::new();
     let element = types.primitive(Primitive::Float);
@@ -144,6 +236,63 @@ fn tensor_fill_row_broadcast_destinationless_unrelated_result_still_requires_des
         issues(&mir, &types),
         ["mir_validation_non_vacuum_result_has_no_destination"]
     );
+}
+
+/// A rank-two grid arg extremum whose declared return and call payload are supplied separately:
+/// grid lowering carries the payload while the function declaration records whether it is optional.
+fn grid_arg_program(
+    types: &TypeTable,
+    source: MirType,
+    element: MirType,
+    payload: MirType,
+    function_return: MirType,
+) -> MirProgram {
+    let op = crate::MirFilumReduceOp {
+        op: crate::MirReduceOp::ArgMax,
+        form: crate::MirFilumForm::Grid,
+        filum_binder: None,
+        term_binder: MirLocalId(2),
+        term_binder_name: None,
+        coordinates: vec![
+            crate::MirFilumCoordinate {
+                local: MirLocalId(3),
+                name: None,
+            },
+            crate::MirFilumCoordinate {
+                local: MirLocalId(4),
+                name: None,
+            },
+        ],
+        lane_width: 32,
+        term_body: Vec::new(),
+        term_captures: None,
+        term_result: MirLocalId(2),
+        term_ty: element,
+        group: None,
+    };
+    let mut mir = program(
+        types,
+        vec![
+            local(0, source),
+            local(1, payload),
+            local(2, element),
+            local(3, element),
+            local(4, element),
+        ],
+        vec![runtime(
+            MirIntrinsic::ThreadReduce(op),
+            vec![
+                place(0),
+                MirOperand::Constant(MirConstant::Int(4)),
+                MirOperand::Constant(MirConstant::Int(4)),
+            ],
+            payload,
+            Some(1),
+        )],
+    );
+    mir.functions[0].return_ty = function_return;
+    mir.functions[0].blocks[0].terminator.kind = MirTerminatorKind::Return(Some(place(1)));
+    mir
 }
 
 fn place(id: u32) -> MirOperand {

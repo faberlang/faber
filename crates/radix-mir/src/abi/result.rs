@@ -256,7 +256,7 @@ fn peel_alias(mut ty: TypeId, types: &TypeTable) -> Option<TypeId> {
 
 /// The coordinate tuple of a rank-r arg reduction: exactly `r` copies of one sized integer
 /// the kernel ABI admits, as `(element, arity)`. `None` for any other tuple.
-fn coordinate_tuple(
+pub(crate) fn coordinate_tuple(
     payload: MirType,
     source_rank: usize,
     admitted_scalar: &impl Fn(MirType) -> bool,

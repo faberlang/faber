@@ -39,6 +39,7 @@ pub mod recipe_shape;
 mod reflection;
 mod resource;
 mod result;
+pub(crate) use result::coordinate_tuple;
 mod signature;
 #[cfg(test)]
 #[path = "mod_test.rs"]

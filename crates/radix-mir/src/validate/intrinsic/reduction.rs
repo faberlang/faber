@@ -57,7 +57,7 @@ impl Validator<'_, '_> {
         for arg in &call.args {
             self.validate_operand(scope, arg, span);
         }
-        self.validate_filum_return_type(op, call.return_ty, span);
+        self.validate_filum_return_type(op, call.return_ty, scope.function.return_ty, span);
         if op.lane_width == 0 || !op.lane_width.is_power_of_two() {
             self.error(span, "filum lane width must be a positive power of two");
         }
@@ -273,8 +273,21 @@ impl Validator<'_, '_> {
         &mut self,
         op: &MirFilumReduceOp,
         return_ty: MirType,
+        function_return_ty: MirType,
         span: Span,
     ) {
+        if op.form == MirFilumForm::Grid
+            && op.group.is_none()
+            && matches!(op.op, MirReduceOp::ArgMax | MirReduceOp::ArgMin)
+            && self.validate_filum_arg_coordinate_return(
+                op.coordinates.len(),
+                return_ty,
+                function_return_ty,
+                span,
+            )
+        {
+            return;
+        }
         let scalar_result = match self.type_kind(return_ty) {
             Type::Primitive(Primitive::Float | Primitive::Int)
             | Type::SizedNumeric(Primitive::Float | Primitive::Int, _) => true,
@@ -291,6 +304,71 @@ impl Validator<'_, '_> {
                 span,
                 "filum reduce runtime call does not return a numeric scalar",
             );
+        }
+    }
+
+    /// Validate a grid arg extremum's coordinate tuple result against its source rank.
+    ///
+    /// Grid lowering carries the result payload, so the call's return type is the tuple while
+    /// the containing function's declared return says whether the tuple is optional. Returns
+    /// true when the return is a tuple (admitted or diagnosed) and false when it is not, so the
+    /// scalar rule still decides every non-tuple result.
+    fn validate_filum_arg_coordinate_return(
+        &mut self,
+        rank: usize,
+        return_ty: MirType,
+        function_return_ty: MirType,
+        span: Span,
+    ) -> bool {
+        let payload = self.nullable_inner_ty(return_ty).unwrap_or(return_ty);
+        let Some(arity) = self.aliased_tuple_arity(payload) else {
+            return false;
+        };
+        if self.nullable_inner_ty(function_return_ty).is_none() {
+            self.error(
+                span,
+                "an arg reduction coordinate tuple result must be optional",
+            );
+            return true;
+        }
+        let admitted_scalar = |ty: MirType| {
+            matches!(
+                self.context.layouts.layout_for_type(ty).map(|layout| layout.kind),
+                Ok(crate::MirLayoutKind::Scalar(scalar))
+                    if crate::tensor_type::is_kernel_element_layout(scalar)
+            )
+        };
+        if crate::abi::coordinate_tuple(payload, rank, &admitted_scalar, self.context).is_some() {
+            return true;
+        }
+        if arity != rank {
+            self.error(
+                span,
+                "arg reduction coordinate tuple arity differs from its source rank",
+            );
+        } else {
+            self.error(
+                span,
+                "arg reduction coordinate tuple must repeat one sized integer type",
+            );
+        }
+        true
+    }
+
+    /// The element count of an aliased tuple type, or `None` for any other type.
+    fn aliased_tuple_arity(&self, ty: MirType) -> Option<usize> {
+        let types = self.context.types.as_table();
+        let mut ty = ty.semantic_id();
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            if !seen.insert(ty) {
+                return None;
+            }
+            match types.get(ty) {
+                Type::Alias(_, inner) => ty = *inner,
+                Type::Tuple(elements) => return Some(elements.len()),
+                _ => return None,
+            }
         }
     }
 
