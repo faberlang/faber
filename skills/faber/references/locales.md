@@ -7,16 +7,17 @@ a second parser grammar or runtime language.
 
 ## Shipped Packs
 
-Eight reader packs ship under `locale/<id>/pack.toml` and are embedded in
-the `faber` binary: `en` (product default), `la`, `zh-Hans`, `zh-Hant`, `hi`,
-`ar`, `th-TH`, `vi`. Every one is a full source-reader pack (keywords, types,
+The reader packs registered in `locale/registry.toml` ship under
+`locale/<id>/pack.toml` and are embedded in the `faber` binary: `en` (product
+default), `la`, `zh-Hans`, `zh-Hant`, `hi`, `ar`, `th-TH`, `vi`, `es`,
+`pt-BR`, `de`, `fr`, and `ru`. Every one is a full source-reader pack (keywords, types,
 `[llm]`, diagnostic templates); none is diagnostics-only. Each file is read in
 exactly one locale: the packs are sealed, so a Latin keyword inside an `en` or
 `zh-Hans` file is rejected, and no shipped pack declares inheritance or a non-empty fallback list (the Latin pack explicitly sets `fallback = []`).
 
 Differences that matter when writing source:
 
-- `en` and the six translated packs map every intrinsic row (`[intrinsics]`).
+- `en` and the translated packs map intrinsic rows (`[intrinsics]`).
   `la` has no `[intrinsics]` table: Latin uses the canonical registry names.
 - Diagnostic prose is complete in `en` and `la` only. The translated packs
   carry fewer diagnostic tables and issue rows; a missing row renders the
@@ -327,8 +328,7 @@ continet = "contains"
 
 Semantic lookup applies these mappings within receiver families. The same
 surface can have meaning only after the receiver type is known. The `en` and
-all six translated packs own a row for every registered intrinsic (a
-completeness test iterates the registry); `la` has no table and uses the
+all translated packs have intrinsic tables; `la` has no table and uses the
 canonical names.
 
 ### `[[library_members]]`
