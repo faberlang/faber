@@ -897,8 +897,8 @@ impl TypeChecker<'_> {
                         self.invalid_operand_types(ISSUE_ARRAY_SPREAD_REQUIRES_LIST, expr.span);
                         self.error_type
                     };
-                // A named spread acquires its elements, even when the outer list
-                // itself is unbounded. Check before promotion to the expected type.
+                // The enclosing list's marker does not mark its spread operands.
+                // Check the acquired element before promotion to the expected type.
                 self.reject_explicit_named_store(expr, spread_element, None);
                 // Promote an assignable copied element to the expected element type before
                 // joining. This is a type-level fit test, not insertion of per-element

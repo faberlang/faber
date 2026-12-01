@@ -1220,6 +1220,20 @@ fn bounded_value_reference_exemplars_have_expected_semantics() {
         ),
         (
             include_str!(
+                "../../../../corpus/reference/reject/bounded-value-spread/projected-spread-en.fab"
+            ),
+            false,
+            Some("explicit_value_needs_marker"),
+        ),
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/bounded-value-spread/projected-spread-la.fab"
+            ),
+            true,
+            Some("explicit_value_needs_marker"),
+        ),
+        (
+            include_str!(
                 "../../../../corpus/reference/reject/bounded-value-field-return/field-return-en.fab"
             ),
             false,
@@ -1528,6 +1542,78 @@ fn bounded_indexed_copy_behavior_fixture_is_well_typed() {
 fn bounded_spread_behavior_fixture_is_well_typed() {
     let case = include_str!(
         "../../../../corpus/behavior/bounded-acquisition/fresh-bounded-element-spreads/main.fab"
+    );
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split("\n+++ ")
+        .next()
+        .unwrap();
+    let result = analyze(source);
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn bounded_named_spread_of_inferred_element_requires_marker() {
+    // The spread operand's element type is inferred from its literal, not
+    // declared: the bounded element is still an explicit value acquired from
+    // a named place, so the spread is refused exactly like the declared form.
+    for output in ["let list<list<int, size 1>> out", "let _ out"] {
+        let source = format!(
+            "main {{\n    let _ xs ← [[1]]\n    {output} ← [spread xs]\n    print out[0][0]\n}}\n"
+        );
+        let result = analyze(&source);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 1, "{output}: {:?}", result.diagnostics);
+        assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
+        assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+    }
+}
+
+#[test]
+fn bounded_outer_marked_spread_requires_operand_marker() {
+    for marker in ["copy", "own"] {
+        for output in ["let list<list<int, size 4>> out", "let _ out"] {
+            let source = format!(
+                "main {{\n    let list<list<int, size 4>> xs ← [[1]]\n    {output} ← {marker} [spread xs]\n    print out[0][0]\n    print xs[0][0]\n}}\n"
+            );
+            for borrow_analysis in [false, true] {
+                let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+                config.borrow_analysis = borrow_analysis;
+                config.locale_pack = Some(
+                    crate::locale::LocalePack::from_toml_path(
+                        crate::locale::workspace_locale_pack_path("en"),
+                    )
+                    .unwrap(),
+                );
+                let result = analyze_source_with_config(&source, config);
+                let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+                assert_eq!(
+                    errors.len(),
+                    1,
+                    "{marker}, {output}, borrow_analysis={borrow_analysis}: {:?}",
+                    result.diagnostics
+                );
+                assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
+                assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+            }
+        }
+    }
+    let result = crate::test_support::analyze_source_la(
+        "incipit {\n    sit lista<lista<numerus, magnitudo 4>> xs ← [[1]]\n    sit lista<lista<numerus, magnitudo 4>> exitus ← exemplum [sparge xs]\n    nota exitus[0][0]\n}\n",
+    );
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
+    assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+}
+
+#[test]
+fn bounded_marked_spread_behavior_fixture_is_well_typed() {
+    let case = include_str!(
+        "../../../../corpus/behavior/bounded-acquisition/marked-spread-accept/main.fab"
     );
     let source = case
         .split_once("+++ faber\n")
