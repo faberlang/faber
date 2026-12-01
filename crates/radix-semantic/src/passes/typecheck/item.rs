@@ -75,23 +75,11 @@ impl TypeChecker<'_> {
                     .iter()
                     .map(|param| (param.name, param.kind))
                     .collect(),
-                policy_domains: func
-                    .type_params
+                genus_param_kinds: genus_type_params
                     .iter()
-                    .filter_map(|param| {
-                        let members = match param.domain.as_ref()? {
-                            radix_hir::HirTypeParamDomain::Named { members, .. }
-                            | radix_hir::HirTypeParamDomain::Members(members) => members,
-                        };
-                        Some((
-                            param.name,
-                            radix_types::PolicyDomain {
-                                members: members.clone(),
-                            },
-                        ))
-                    })
+                    .map(|param| (param.name, param.kind))
                     .collect(),
-                genus_params: genus_type_params.iter().map(|param| param.name).collect(),
+                policy_domains: collect_policy_domains(genus_type_params, &func.type_params),
                 numeric_params,
             },
             size_params: SizeParamContext::from_type_params(&func.type_params),
@@ -395,4 +383,46 @@ fn numeric_type_param_families(
         .iter()
         .filter_map(|param| Some((param.name, param.constraint.numeric_family()?)))
         .collect()
+}
+
+/// Active policy domains visible in a function body, combining enclosing genus
+/// parameters with function-local parameters (which shadow enclosing names).
+fn collect_policy_domains(
+    genus_type_params: &[radix_hir::HirTypeParam],
+    func_type_params: &[radix_hir::HirTypeParam],
+) -> FxHashMap<Symbol, radix_types::PolicyDomain> {
+    let mut domains = FxHashMap::default();
+    for param in genus_type_params {
+        if let Some(domain) = param.domain.as_ref() {
+            let members = match domain {
+                radix_hir::HirTypeParamDomain::Named { members, .. }
+                | radix_hir::HirTypeParamDomain::Members(members) => members,
+            };
+            domains.insert(
+                param.name,
+                radix_types::PolicyDomain {
+                    members: members.clone(),
+                },
+            );
+        }
+    }
+    for param in func_type_params {
+        if let Some(domain) = param.domain.as_ref() {
+            let members = match domain {
+                radix_hir::HirTypeParamDomain::Named { members, .. }
+                | radix_hir::HirTypeParamDomain::Members(members) => members,
+            };
+            domains.insert(
+                param.name,
+                radix_types::PolicyDomain {
+                    members: members.clone(),
+                },
+            );
+        } else {
+            // A method parameter shadowing a genus parameter must not inherit the
+            // enclosing genus's policy domain.
+            domains.remove(&param.name);
+        }
+    }
+    domains
 }

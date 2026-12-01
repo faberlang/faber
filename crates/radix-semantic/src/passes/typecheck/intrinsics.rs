@@ -552,9 +552,9 @@ fn tensor_policy_invalid_issue(method: &str) -> &'static str {
 /// Validate explicit `<via Word>` arguments on the tensor policy rows.
 ///
 /// `rope` accepts the layout words `interleaved` and `half`; `softmax` accepts
-/// `full` and `causal`. A forwarded enclosing `<via V>` parameter is admitted
-/// for generic forwarding. `rope` also fixes the written order as `<size …,
-/// via …>`, so a policy argument before a size argument reports
+/// `full` and `causal`. A forwarded enclosing `<via V>` parameter must have a
+/// domain contained in the row's words. `rope` also fixes the written order as
+/// `<size …, via …>`, so a policy argument before a size argument reports
 /// `rope_generic_order`. Returns whether the call was rejected.
 fn reject_tensor_policy_args(
     checker: &mut TypeChecker<'_>,
@@ -596,20 +596,28 @@ fn reject_tensor_policy_args(
         }
         // The parameter maps key the unmarked operand, while `symbol` spells
         // the `via ` transport marker around it.
-        let is_forwarded = interner.lookup(word).is_some_and(|operand| {
-            checker
-                .fn_scope
-                .generics
-                .kinds
-                .get(&operand)
-                .is_some_and(|kind| *kind == radix_syntax::GenericParamKind::Policy)
-                || checker
-                    .resolver
-                    .lookup(operand)
-                    .and_then(|def_id| checker.resolver.get_symbol(def_id))
-                    .is_some_and(|symbol| symbol.kind == crate::SymbolKind::PolicyParam)
-        });
+        let is_forwarded = interner
+            .lookup(word)
+            .is_some_and(|operand| checker.is_policy_param_symbol(operand));
         if is_forwarded {
+            let subset = interner
+                .lookup(word)
+                .and_then(|operand| checker.fn_scope.generics.policy_domains.get(&operand))
+                .is_some_and(|domain| {
+                    domain
+                        .members
+                        .iter()
+                        .all(|member| entry.admits_via_word(interner.resolve(*member)))
+                });
+            if !subset {
+                checker.invalid_operand_types_with_args(
+                    "policy_domain_not_subset",
+                    span,
+                    &[("policy", word.to_owned())],
+                );
+                checker.typecheck_call_arg_exprs(args);
+                return true;
+            }
             continue;
         }
         if !entry.admits_via_word(word) {

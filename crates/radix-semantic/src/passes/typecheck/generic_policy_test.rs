@@ -502,11 +502,11 @@ implendum Porta {
 #[test]
 fn forwards_enclosing_policy_param_to_a_tensor_policy_row() {
     let fixture = crate::test_support::analyze_source_la(
-        r"functio rotate<magnitudo D, via Layout>(tensor<f32, [D]> x, tensor<f32, [1, D, 3]> table) → tensor<f32, [D]> {
+        r"functio rotate<magnitudo D, via Layout ∈ [interleaved, half]>(tensor<f32, [D]> x, tensor<f32, [1, D, 3]> table) → tensor<f32, [D]> {
     redde x.rope<magnitudo D, via Layout>(0, table)
 }
 
-functio mask<via Mask>(tensor<f32, [4, 4]> x) → tensor<f32, [4, 4]> {
+functio mask<via Mask ∈ [full, causal]>(tensor<f32, [4, 4]> x) → tensor<f32, [4, 4]> {
     redde x.softmax<via Mask>()
 }
 
@@ -519,6 +519,70 @@ incipit {
 }",
     );
     accepts(&fixture);
+}
+
+#[test]
+fn tensor_policy_forwarding_requires_subset_at_definition() {
+    for (domain, method) in [
+        ("", "softmax"),
+        (" ∈ [full, half]", "softmax"),
+        ("", "rope"),
+        (" ∈ [half, causal]", "rope"),
+    ] {
+        let call = if method == "rope" {
+            "x.rope<magnitudo 4, via P>(0, table)"
+        } else {
+            "x.softmax<via P>()"
+        };
+        let source = format!(
+            "functio f<via P{domain}>(tensor<f32, [4]> x, tensor<f32, [1, 4, 3]> table) → tensor<f32, [4]> {{ redde {call} }}\nincipit {{ }}"
+        );
+        let fixture = crate::test_support::analyze_source_la(&source);
+        rejects_with_issue(&fixture, "policy_domain_not_subset");
+    }
+}
+
+#[test]
+fn genus_policy_forwarding_checks_enclosing_domain_and_shadowing() {
+    let accepts_bounded = crate::test_support::analyze_source_la(
+        r"functio inner<via W ∈ [full, causal]>(numerus x) → numerus {
+    redde x
+}
+
+genus Attn<via Mask ∈ [full, causal]> {
+    functio run(tensor<f32, [4, 4]> x) → tensor<f32, [4, 4]> {
+        sit numerus y ← inner<via Mask>(1)
+        redde x.softmax<via Mask>()
+    }
+}
+
+incipit { }",
+    );
+    accepts(&accepts_bounded);
+
+    for source in [
+        r"genus Attn<via Mask ∈ [full, half]> {
+    functio run(tensor<f32, [4, 4]> x) → tensor<f32, [4, 4]> {
+        redde x.softmax<via Mask>()
+    }
+}
+incipit { }",
+        r"genus Attn<via Mask> {
+    functio run(tensor<f32, [4, 4]> x) → tensor<f32, [4, 4]> {
+        redde x.softmax<via Mask>()
+    }
+}
+incipit { }",
+        r"genus Attn<via Mask ∈ [full, causal]> {
+    functio run<via Mask>(tensor<f32, [4, 4]> x) → tensor<f32, [4, 4]> {
+        redde x.softmax<via Mask>()
+    }
+}
+incipit { }",
+    ] {
+        let fixture = crate::test_support::analyze_source_la(source);
+        rejects_with_issue(&fixture, "policy_domain_not_subset");
+    }
 }
 
 #[test]

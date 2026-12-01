@@ -640,7 +640,8 @@ impl TypeChecker<'_> {
         sig: &FuncSig,
         param_vars: &mut FxHashMap<Symbol, TypeId>,
     ) {
-        if self.fn_scope.generics.kinds.is_empty() && self.fn_scope.generics.genus_params.is_empty()
+        if self.fn_scope.generics.kinds.is_empty()
+            && self.fn_scope.generics.genus_param_kinds.is_empty()
         {
             return;
         }
@@ -657,7 +658,7 @@ impl TypeChecker<'_> {
         for sym in symbols {
             if own.contains(&sym)
                 || !(self.fn_scope.generics.kinds.contains_key(&sym)
-                    || self.fn_scope.generics.genus_params.contains(&sym))
+                    || self.fn_scope.generics.genus_param_kinds.contains_key(&sym))
             {
                 continue;
             }
@@ -902,7 +903,7 @@ impl TypeChecker<'_> {
             let name = name.to_owned();
             if let Some(sym) = self.interner.and_then(|interner| interner.lookup(&name)) {
                 if matches!(
-                    self.fn_scope.generics.kinds.get(&sym),
+                    self.fn_scope.generics.enclosing_kind(sym),
                     Some(
                         radix_syntax::GenericParamKind::Type | radix_syntax::GenericParamKind::Size
                     )
@@ -2148,9 +2149,9 @@ impl TypeChecker<'_> {
     }
 
     /// Whether `sym` names a caller-owned compile-time policy parameter (`via V`).
-    fn is_policy_param_symbol(&self, sym: Symbol) -> bool {
-        if let Some(kind) = self.fn_scope.generics.kinds.get(&sym) {
-            return *kind == radix_syntax::GenericParamKind::Policy;
+    pub(super) fn is_policy_param_symbol(&self, sym: Symbol) -> bool {
+        if let Some(kind) = self.fn_scope.generics.enclosing_kind(sym) {
+            return kind == radix_syntax::GenericParamKind::Policy;
         }
         self.resolver
             .lookup(sym)

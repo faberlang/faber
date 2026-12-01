@@ -930,9 +930,21 @@ impl SizeParamContext {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct GenericParamContext {
     pub(crate) kinds: FxHashMap<Symbol, GenericParamKind>,
+    pub(crate) genus_param_kinds: FxHashMap<Symbol, GenericParamKind>,
     pub(crate) policy_domains: FxHashMap<Symbol, radix_types::PolicyDomain>,
-    pub(crate) genus_params: FxHashSet<Symbol>,
     pub(crate) numeric_params: FxHashMap<Symbol, NumericParamKind>,
+}
+
+impl GenericParamContext {
+    /// Resolve the generic parameter kind of `sym` across the active function and its
+    /// enclosing genus, with function-local parameters shadowing enclosing ones.
+    #[must_use]
+    pub(crate) fn enclosing_kind(&self, sym: Symbol) -> Option<GenericParamKind> {
+        self.kinds
+            .get(&sym)
+            .or_else(|| self.genus_param_kinds.get(&sym))
+            .copied()
+    }
 }
 
 /// Active `implet` bounds of generic parameters on the current function body.
