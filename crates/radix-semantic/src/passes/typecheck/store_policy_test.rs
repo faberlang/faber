@@ -221,3 +221,24 @@ fn plain_source_bare_and_arithmetic_stores_into_policy_destinations_typecheck() 
         "incipit {\nvaria u16 source ← 300\nsit modulus<u8> wrapped ← source\nsit modulus<u8> wrapped_sum ← source + 0\nsit saturatus<u8> clamped ← source\nsit saturatus<u8> clamped_sum ← source + 0\nsit saturatus<u16, 0 ‥ 100> ranged ← source\nsit saturatus<u16, 0 ‥ 100> ranged_sum ← source + 0\nsit u16 checked ← source\nsit u16 checked_sum ← source + 0\nsit inf unbounded ← source\nsit inf unbounded_sum ← source + 0\n}\n",
     );
 }
+
+#[test]
+fn word_source_destination_corpus_programs_typecheck() {
+    for fixture in [
+        include_str!(
+            "../../../../../corpus/behavior/store-policy/wrapping-source-destinations/main.fab"
+        ),
+        include_str!(
+            "../../../../../corpus/behavior/store-policy/saturating-source-destinations/main.fab"
+        ),
+    ] {
+        let source = fixture
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split_once("+++ text stdout\n")
+            .unwrap()
+            .0;
+        let _ = test_support::analyze_ok_la(source);
+    }
+}
