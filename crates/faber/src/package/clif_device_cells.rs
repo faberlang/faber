@@ -1560,26 +1560,23 @@ pub(super) unsafe extern "C" fn tensor_copy_into(
 ) {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
+    let (destination, source) = with_bridge(arena, |state| {
+        (
+            lookup_tensor(arena, state, destination),
+            lookup_tensor(arena, state, source),
+        )
+    });
+    if Rc::ptr_eq(&destination, &source) {
+        return;
+    }
+    let source = source.borrow().clone();
+    let values =
+        super::views::view_logical_values(arena, &source, "tensor copy into source layout");
+    let destination = destination.borrow().clone();
+    if destination.shape != source.shape {
+        trap(arena, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH);
+    }
     with_bridge(arena, |state| {
-        let destination = lookup_tensor(arena, state, destination);
-        let source = lookup_tensor(arena, state, source);
-        if Rc::ptr_eq(&destination, &source) {
-            return;
-        }
-        let (source_shape, values) = {
-            let source = source.borrow();
-            let Some(values) = source.logical_values() else {
-                match source.take_residency_error() {
-                    Some(error) => fail_run(arena, state, &error),
-                    None => trap(arena, "tensor copy into source layout"),
-                }
-            };
-            (source.shape.clone(), values)
-        };
-        let destination = destination.borrow().clone();
-        if destination.shape != source_shape {
-            trap(arena, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH);
-        }
         for (index, value) in values.into_iter().enumerate() {
             if destination.set_value_at(index, value).is_none() {
                 match destination.take_residency_error() {
@@ -1601,64 +1598,57 @@ pub(super) unsafe extern "C" fn tensor_sum(arena: *const Arena, handle: i64, kin
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
     let kind = tensor_kind_from_code(arena, kind).unwrap_or(DenseKind::F64);
-    with_bridge(arena, |state| {
-        let tensor = lookup_tensor(arena, state, handle);
-        let borrow = tensor.borrow();
-        // Dense row-major float backings sum their plain binary64 series directly; every
-        // other layout, and every declined read, keeps the boxed path unchanged.
-        if matches!(kind, DenseKind::F32 | DenseKind::F64) {
-            if let Some(count) = borrow.logical_len() {
-                if let Some(values) = borrow.float_prefix(count) {
-                    let total =
-                        exact_f64_sum(&values).unwrap_or_else(|error| trap(arena, &error.message));
-                    return i64::from_ne_bytes(total.to_bits().to_ne_bytes());
-                }
+    let tensor = with_bridge(arena, |state| lookup_tensor(arena, state, handle));
+    let borrow = tensor.borrow().clone();
+    // Dense row-major float backings sum their plain binary64 series directly.
+    if matches!(kind, DenseKind::F32 | DenseKind::F64) {
+        if let Some(count) = borrow.logical_len() {
+            if let Some(values) = borrow.float_prefix(count) {
+                let total =
+                    exact_f64_sum(&values).unwrap_or_else(|error| trap(arena, &error.message));
+                return i64::from_ne_bytes(total.to_bits().to_ne_bytes());
             }
         }
-        let Some(values) = borrow.logical_values() else {
-            match borrow.take_residency_error() {
-                Some(error) => fail_run(arena, state, &error),
-                None => trap(arena, "tensor logical layout is invalid"),
-            }
-        };
-        match kind {
-            DenseKind::F32 | DenseKind::F64 => {
-                let total = radix_mir_values::exact_float_sum(values)
-                    .unwrap_or_else(|error| trap(arena, &error.message));
-                i64::from_ne_bytes(total.to_bits().to_ne_bytes())
-            }
-            DenseKind::I32 | DenseKind::I64 | DenseKind::U8 | DenseKind::U32 => {
-                let mut total = 0_i128;
-                for value in values {
-                    let Value::Int(value) = value else {
-                        trap(arena, "tensor sum element type mismatch");
-                    };
-                    total = total.checked_add(i128::from(value)).unwrap_or_else(|| {
-                        trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW)
-                    });
-                }
-                i64::try_from(total).unwrap_or_else(|_| {
-                    trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW)
-                })
-            }
-            DenseKind::U64 => {
-                let mut total = 0_u128;
-                for value in values {
-                    let Value::UInt(value) = value else {
-                        trap(arena, "tensor sum element type mismatch");
-                    };
-                    total = total.checked_add(u128::from(value)).unwrap_or_else(|| {
-                        trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW)
-                    });
-                }
-                let total = u64::try_from(total).unwrap_or_else(|_| {
+    }
+    let values =
+        super::views::view_logical_values(arena, &borrow, "tensor logical layout is invalid");
+    match kind {
+        DenseKind::F32 | DenseKind::F64 => {
+            let total = radix_mir_values::exact_float_sum(values)
+                .unwrap_or_else(|error| trap(arena, &error.message));
+            i64::from_ne_bytes(total.to_bits().to_ne_bytes())
+        }
+        DenseKind::I32 | DenseKind::I64 | DenseKind::U8 | DenseKind::U32 => {
+            let mut total = 0_i128;
+            for value in values {
+                let Value::Int(value) = value else {
+                    trap(arena, "tensor sum element type mismatch");
+                };
+                total = total.checked_add(i128::from(value)).unwrap_or_else(|| {
                     trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW)
                 });
-                i64::from_ne_bytes(total.to_ne_bytes())
             }
-            DenseKind::Bool => trap(arena, "tensor sum requires numeric elements"),
+            i64::try_from(total).unwrap_or_else(|_| {
+                trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW)
+            })
         }
-    })
+        DenseKind::U64 => {
+            let mut total = 0_u128;
+            for value in values {
+                let Value::UInt(value) = value else {
+                    trap(arena, "tensor sum element type mismatch");
+                };
+                total = total.checked_add(u128::from(value)).unwrap_or_else(|| {
+                    trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW)
+                });
+            }
+            let total = u64::try_from(total).unwrap_or_else(|_| {
+                trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW)
+            });
+            i64::from_ne_bytes(total.to_ne_bytes())
+        }
+        DenseKind::Bool => trap(arena, "tensor sum requires numeric elements"),
+    }
 }
 
 /// Read the runtime rank without allocating a shape list.
@@ -1683,23 +1673,17 @@ pub(super) unsafe extern "C" fn tensor_rank(arena: *const Arena, handle: i64) ->
 pub(super) unsafe extern "C" fn sparse_nonzero_count(arena: *const Arena, handle: i64) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
-    with_bridge(arena, |state| {
-        let tensor = lookup_tensor(arena, state, handle);
-        let borrow = tensor.borrow();
-        let Some(values) = borrow.logical_values() else {
-            match borrow.take_residency_error() {
-                Some(error) => fail_run(arena, state, &error),
-                None => trap(arena, "tensor logical layout is invalid"),
+    let tensor = with_bridge(arena, |state| lookup_tensor(arena, state, handle));
+    let snapshot = tensor.borrow().clone();
+    let values =
+        super::views::view_logical_values(arena, &snapshot, "tensor logical layout is invalid");
+    values.iter().fold(0_i64, |count, value| {
+        count
+            + match value {
+                Value::Int(value) => i64::from(*value != 0),
+                Value::Float(value) => i64::from(*value != 0.0),
+                _ => trap(arena, "sparse nonzero-count element is not numeric"),
             }
-        };
-        values.iter().fold(0_i64, |count, value| {
-            count
-                + match value {
-                    Value::Int(value) => i64::from(*value != 0),
-                    Value::Float(value) => i64::from(*value != 0.0),
-                    _ => trap(arena, "sparse nonzero-count element is not numeric"),
-                }
-        })
     })
 }
 
@@ -1716,33 +1700,26 @@ pub(super) unsafe extern "C" fn tensor_extremum(
 ) -> *const faber_rt_clif::Present {
     // SAFETY: the run's arena is live for the duration of the call.
     let arena = unsafe { &*arena };
-    with_bridge(arena, |state| {
-        let tensor = lookup_tensor(arena, state, handle);
-        let tensor = tensor.borrow();
-        let values =
-            tensor
-                .logical_values()
-                .unwrap_or_else(|| match tensor.take_residency_error() {
-                    Some(error) => fail_run(arena, state, &error),
-                    None => trap(arena, "tensor logical layout is invalid"),
-                });
-        let mut values = values.iter();
-        let Some(first) = values.next() else {
-            return identity;
+    let tensor = with_bridge(arena, |state| lookup_tensor(arena, state, handle));
+    let snapshot = tensor.borrow().clone();
+    let values =
+        super::views::view_logical_values(arena, &snapshot, "tensor logical layout is invalid");
+    let mut values = values.iter();
+    let Some(first) = values.next() else {
+        return identity;
+    };
+    let mut result = value_as_float(arena, first);
+    for value in values {
+        let value = value_as_float(arena, value);
+        result = if maximum != 0 {
+            result.max(value)
+        } else {
+            result.min(value)
         };
-        let mut result = value_as_float(arena, first);
-        for value in values {
-            let value = value_as_float(arena, value);
-            result = if maximum != 0 {
-                result.max(value)
-            } else {
-                result.min(value)
-            };
-        }
-        faber_rt_clif::__faber_clif_v1_opt_some(
-            arena,
-            i32::try_from(abi::TAG_FLOAT).unwrap_or_else(|_| trap(arena, "invalid float cell tag")),
-            i64::from_ne_bytes(result.to_bits().to_ne_bytes()),
-        )
-    })
+    }
+    faber_rt_clif::__faber_clif_v1_opt_some(
+        arena,
+        i32::try_from(abi::TAG_FLOAT).unwrap_or_else(|_| trap(arena, "invalid float cell tag")),
+        i64::from_ne_bytes(result.to_bits().to_ne_bytes()),
+    )
 }

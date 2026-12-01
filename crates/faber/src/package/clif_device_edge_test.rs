@@ -547,6 +547,37 @@ fn custom_edge_views_resolve_their_callbacks_through_the_bridge() {
         assert_eq!(unsafe { tensor_whole_eq(arena, resolved, resolved) }, 1);
         assert_eq!(unsafe { tensor_whole_eq(arena, resolved, remap_only) }, 0);
 
+        // Both reductions and copy must release bridge state before the callback reenters.
+        // SAFETY: the view handle and the destination remain live during this run.
+        let sum = unsafe { super::cells::tensor_sum(arena, resolved, device::DENSE_KIND_F64) };
+        assert_eq!(f64::from_bits(sum as u64), 4.0);
+        // SAFETY: the custom view is live and no identity is needed for its nonempty shape.
+        assert_eq!(
+            unsafe { super::cells::sparse_nonzero_count(arena, resolved) },
+            3
+        );
+        let maximum =
+            unsafe { super::cells::tensor_extremum(arena, resolved, 1, std::ptr::null()) };
+        assert_eq!(
+            f64::from_bits(faber_rt_clif::__faber_clif_v1_opt_bits(arena, maximum) as u64),
+            3.0
+        );
+        let destination = Rc::new(RefCell::new(
+            TensorValue::try_contiguous_typed(
+                radix_mir_values::dense::DenseStorage::Values(vec![Value::Float(0.0); 3]),
+                vec![3],
+            )
+            .expect("typed destination"),
+        ));
+        let dest = with_bridge(arena, |state| tensor_handle(state, &destination));
+        unsafe { super::cells::tensor_copy_into(arena, dest, resolved) };
+        assert_eq!(read(dest, 0), Some(Value::Float(2.0)));
+        assert_eq!(read(dest, 1), Some(Value::Float(3.0)));
+        assert_eq!(read(dest, 2), Some(Value::Float(-1.0)));
+        // Self-copy remains a no-op.
+        unsafe { super::cells::tensor_copy_into(arena, dest, dest) };
+        assert_eq!(read(dest, 2), Some(Value::Float(-1.0)));
+
         // A remap that leaves its axis is a policy-mapping failure, not an optional hole: the
         // bridge's read keeps the runner's identity for it.
         let shift_list = faber_rt_clif::__faber_clif_v1_list_new(arena);

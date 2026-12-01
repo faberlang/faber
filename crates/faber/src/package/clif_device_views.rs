@@ -17,7 +17,11 @@ pub(super) fn duplicate_tensor_value(
 }
 
 // Resolve outside the bridge borrow: custom policies can call back into the bridge.
-fn view_logical_values(arena: &Arena, tensor: &TensorValue, layout_error: &str) -> Vec<Value> {
+pub(super) fn view_logical_values(
+    arena: &Arena,
+    tensor: &TensorValue,
+    layout_error: &str,
+) -> Vec<Value> {
     match tensor.logical_values_checked() {
         Ok(Some(values)) => values,
         Ok(None) => with_bridge(arena, |state| match tensor.take_residency_error() {
