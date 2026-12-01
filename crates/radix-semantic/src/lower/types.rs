@@ -1628,7 +1628,7 @@ impl Lowerer<'_> {
             // `est` target; any other type position fails the canonical-name
             // lookup below rather than inventing a type.
             | crate::locale::TypeBindingKind::Frame(_)
-            | crate::locale::TypeBindingKind::ValueClass => None,
+            | crate::locale::TypeBindingKind::ValueClass(_) => None,
         }
     }
 

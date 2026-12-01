@@ -841,7 +841,7 @@ pub(super) struct SelectiveImportIndex {
 /// Reader-locale pack word surfaces and builtin keyword spelling tables.
 #[derive(Clone, Default)]
 pub(super) struct LocaleWordTables {
-    pub(super) value_class_surfaces: FxHashSet<LexSymbol>,
+    pub(super) value_class_surfaces: FxHashMap<LexSymbol, crate::locale::FloatClass>,
     pub(super) pack_type_aliases: FxHashMap<DefId, LexSymbol>,
     pub(super) width_markers: FxHashMap<DefId, radix_types::numeric_width::NumericWidth>,
     pub(super) scribe_family_surfaces: FxHashSet<String>,

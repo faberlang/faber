@@ -13,7 +13,9 @@ fn analyze_en(source: &str) -> test_support::AnalyzedFixture {
             .expect("load English locale pack");
     assert_eq!(
         pack.type_binding_kind("finite"),
-        Some(crate::locale::TypeBindingKind::ValueClass),
+        Some(crate::locale::TypeBindingKind::ValueClass(
+            crate::locale::FloatClass::Finite
+        )),
         "the en pack must spell the finite value class"
     );
     let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
@@ -36,6 +38,10 @@ main { }
     assert!(
         result.resolver.is_value_class_surface(name),
         "finite must be recorded as a value class"
+    );
+    assert_eq!(
+        result.resolver.value_class_surface(name),
+        Some(crate::locale::FloatClass::Finite)
     );
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
 }
@@ -109,4 +115,53 @@ incipit { tacet }
         }
     }
     assert!(saw_comparison, "finite must lower to a `<` comparison");
+}
+
+#[test]
+fn value_class_registry_keeps_class_identities_distinct() {
+    use crate::locale::{FloatClass, TypeBindingKind, latin_type_surface};
+
+    let mut result = analyze_en("main { }");
+    let finite = result.interner.lookup("finite").expect("finite interned");
+    let infinite = result.interner.intern("test-infinite-class");
+    let nan = result.interner.intern("test-nan-class");
+    let other = result.interner.intern("test-ordinary-name");
+    result
+        .resolver
+        .record_value_class_surface(infinite, FloatClass::Infinite);
+    result
+        .resolver
+        .record_value_class_surface(nan, FloatClass::Nan);
+    assert_eq!(
+        result.resolver.value_class_surface(finite),
+        Some(FloatClass::Finite)
+    );
+    assert_eq!(
+        result.resolver.value_class_surface(infinite),
+        Some(FloatClass::Infinite)
+    );
+    assert_eq!(
+        result.resolver.value_class_surface(nan),
+        Some(FloatClass::Nan)
+    );
+    assert_eq!(result.resolver.value_class_surface(other), None);
+    let surfaces: std::collections::HashMap<_, _> = [
+        (TypeBindingKind::ValueClass(FloatClass::Finite), "finite"),
+        (
+            TypeBindingKind::ValueClass(FloatClass::Infinite),
+            "infinite",
+        ),
+        (TypeBindingKind::ValueClass(FloatClass::Nan), "nan"),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(surfaces.len(), 3);
+    assert_eq!(
+        latin_type_surface(TypeBindingKind::ValueClass(FloatClass::Infinite)),
+        "infinitus"
+    );
+    assert_eq!(
+        latin_type_surface(TypeBindingKind::ValueClass(FloatClass::Nan)),
+        "nan"
+    );
 }

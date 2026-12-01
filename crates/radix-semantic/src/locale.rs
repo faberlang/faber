@@ -1133,7 +1133,11 @@ pub(crate) fn latin_type_surface(kind: TypeBindingKind) -> &'static str {
         TypeBindingKind::Trapped => "trapped",
         TypeBindingKind::FaultFamily(kind) => kind.latin(),
         TypeBindingKind::Frame(kind) => kind.latin(),
-        TypeBindingKind::ValueClass => "finitus",
+        TypeBindingKind::ValueClass(class) => match class {
+            FloatClass::Finite => "finitus",
+            FloatClass::Infinite => "infinitus",
+            FloatClass::Nan => "nan",
+        },
     }
 }
 
@@ -1364,7 +1368,18 @@ pub enum TypeBindingKind {
     Frame(FrameTypeKind),
     /// Float value class tested by `is` (en `finite`, la `finitus`). The row
     /// names the class, never a type: it is legal only as an `est` target.
-    ValueClass,
+    ValueClass(FloatClass),
+}
+
+/// Distinct IEEE float value classes used by locale type bindings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FloatClass {
+    /// A finite number.
+    Finite,
+    /// Positive or negative infinity.
+    Infinite,
+    /// An IEEE NaN.
+    Nan,
 }
 
 /// The four conversation-family type identities behind
@@ -1934,7 +1949,7 @@ fn insert_latin_extra_types(types: &mut BTreeMap<String, TypeBinding>) {
         ("scrinium", TypeBindingKind::Frame(FrameTypeKind::Scrinium)),
         ("meus", TypeBindingKind::Frame(FrameTypeKind::Meus)),
         ("tuus", TypeBindingKind::Frame(FrameTypeKind::Tuus)),
-        ("finitus", TypeBindingKind::ValueClass),
+        ("finitus", TypeBindingKind::ValueClass(FloatClass::Finite)),
     ] {
         types.insert(
             key.to_owned(),
@@ -3036,7 +3051,7 @@ struct LibraryMemberToml {
 /// `from_image` rejects mismatches without migration; `from_postcard` must first
 /// deserialize the bytes before it can check either revision, so an incompatible
 /// layout can instead produce a decode error.
-pub const LOCALE_PACK_IMAGE_VERSION: u32 = 1;
+pub const LOCALE_PACK_IMAGE_VERSION: u32 = 2;
 
 /// Owned, serializable rows of a reader pack, without any derived lookup caches.
 ///
@@ -3506,7 +3521,7 @@ fn type_binding_kind_for_key(key: &str) -> Option<TypeBindingKind> {
         "scrinium" => return Some(TypeBindingKind::Frame(FrameTypeKind::Scrinium)),
         "meus" => return Some(TypeBindingKind::Frame(FrameTypeKind::Meus)),
         "tuus" => return Some(TypeBindingKind::Frame(FrameTypeKind::Tuus)),
-        "finitus" => return Some(TypeBindingKind::ValueClass),
+        "finitus" => return Some(TypeBindingKind::ValueClass(FloatClass::Finite)),
         _ => {}
     }
     primitive_type_specs()
