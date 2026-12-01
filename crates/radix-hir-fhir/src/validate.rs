@@ -267,6 +267,12 @@ fn collect_item_defs(items: &[radix_hir::HirItem], registry: &mut FxHashSet<radi
                 for tp in &iface.type_params {
                     registry.insert(tp.def_id);
                 }
+                for size in &iface.sizes {
+                    registry.insert(size.def_id);
+                    for ann in &size.annotations {
+                        collect_annotation_defs(ann, registry);
+                    }
+                }
                 // A required signature is a definition site on the wire: its
                 // def_id is the identity member trivia and a type-parameter
                 // bound call target. Struct methods register above; without
@@ -1473,6 +1479,11 @@ fn collect_hir_registry_for_hir<'a>(
                 }
             }
             radix_hir::HirItemKind::Interface(iface) => {
+                for size in &iface.sizes {
+                    for ann in &size.annotations {
+                        collect_annotation(ann, &mut registry);
+                    }
+                }
                 for method in &iface.methods {
                     for param in &method.params {
                         if let Some(ref init) = param.default {
@@ -2313,7 +2324,11 @@ pub(crate) fn validate_referential_integrity(
             validate_type_param(tp, checks)?;
         }
         for size in &item.sizes {
+            checks.check_def(size.def_id)?;
             checks.check_symbol(size.name)?;
+            for annotation in &size.annotations {
+                validate_annotation(annotation, checks)?;
+            }
         }
         for method in &item.methods {
             for a in &method.availability {

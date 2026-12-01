@@ -38,11 +38,11 @@ use crate::{CommuneField, Primitive, Type, TypeId};
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::{
     DefId, HirAnnotation, HirBlock, HirConst, HirEnum, HirExpression, HirExpressionKind, HirField,
-    HirFunction, HirImport, HirImportItem, HirInterface, HirInterfaceMethod, HirItem, HirItemKind,
-    HirLocal, HirMethod, HirOwnerRef, HirParam, HirParamMode, HirReceiver, HirSchema,
-    HirSchemaColumn, HirStatement, HirStatementKind, HirStruct, HirTriviaOwnerKind, HirTypeAlias,
-    HirTypeParam, HirTypeParamConstraint, HirTypeParamDomain, HirTypeSlot, HirVariant,
-    HirVariantField,
+    HirFunction, HirImport, HirImportItem, HirInterface, HirInterfaceMethod, HirInterfaceSize,
+    HirItem, HirItemKind, HirLocal, HirMethod, HirOwnerRef, HirParam, HirParamMode, HirReceiver,
+    HirSchema, HirSchemaColumn, HirStatement, HirStatementKind, HirStruct, HirTriviaOwnerKind,
+    HirTypeAlias, HirTypeParam, HirTypeParamConstraint, HirTypeParamDomain, HirTypeSlot,
+    HirVariant, HirVariantField,
     visit::{HirVisitor, walk_expr, walk_stmt},
 };
 use radix_lexer::{Span, Symbol};
@@ -1294,10 +1294,11 @@ impl Lowerer<'_> {
     /// Lower an interface's ordered method signatures under its generic parameter scope.
     ///
     /// Methods receive fresh IDs even without bodies, allowing member trivia to refer to them.
-    /// Empty generic/method rows are retained. This constructs the contract shape only;
-    /// implementation conformance is checked later against analyzed types. Item annotations
-    /// remain on the interface, while method annotations are projected into availability and
-    /// callable posture rather than retained as full records.
+    /// Empty generic/method rows are retained. Associated size declarations lower in source
+    /// order as bodyless name rows; nothing resolves or substitutes them yet. This constructs
+    /// the contract shape only; implementation conformance is checked later against analyzed
+    /// types. Item annotations remain on the interface, while method annotations are projected
+    /// into availability and callable posture rather than retained as full records.
     ///
     /// # Errors
     ///
@@ -1339,12 +1340,35 @@ impl Lowerer<'_> {
             })
             .collect();
 
+        let sizes = decl
+            .sizes
+            .iter()
+            .map(|size| {
+                let def_id = self.next_def_id();
+                let annotations = self.lower_item_annotations(def_id, &size.annotations);
+                let trivia = Self::hir_trivia(&size.leading_trivia);
+                if !trivia.is_empty() {
+                    self.register_attachment(
+                        HirTriviaOwnerKind::Member,
+                        Some(HirOwnerRef::Def(def_id)),
+                        trivia,
+                    );
+                }
+                HirInterfaceSize {
+                    def_id,
+                    annotations,
+                    name: size.name.name,
+                    span: size.span,
+                }
+            })
+            .collect();
+
         self.pop_type_params();
 
         let interface = HirInterface {
             name: decl.name.name,
             type_params,
-            sizes: Vec::new(),
+            sizes,
             methods,
         };
 

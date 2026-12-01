@@ -3,6 +3,7 @@ use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
     DefId, HirExpression, HirExpressionKind, HirFunction, HirId, HirInterface, HirInterfaceMethod,
+    HirInterfaceSize,
 };
 use radix_lexer::{Interner, Span, TokenKind};
 use radix_types::{FuncSig, Primitive, TypeTable};
@@ -15,6 +16,8 @@ impl KeywordSurface for Surface {
             TokenKind::Liber => "free",
             TokenKind::Purus => "pure",
             TokenKind::Immutata => "readonly",
+            TokenKind::Fixum => "fixum",
+            TokenKind::Magnitudo => "magnitudo",
             _ => panic!("unexpected keyword: {kind:?}"),
         }
     }
@@ -114,6 +117,47 @@ fn function_declarations_and_interface_methods_emit_both_purity_modifiers() {
             .finish()
             .contains("functio apply() free pure → int"),
         "interface methods retain their localized callable modifiers"
+    );
+}
+
+#[test]
+fn interface_emits_associated_size_rows_bodyless() {
+    let types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let mut interner = Interner::new();
+    let contract_name = interner.intern("Mensuratum");
+    let size_name = interner.intern("N");
+    let method_name = interner.intern("lege");
+    let method = HirInterfaceMethod {
+        def_id: DefId(1),
+        availability: Vec::new(),
+        name: method_name,
+        params: Vec::new(),
+        ret_ty: Some(int),
+        err_ty: None,
+        posture: radix_syntax::CallablePosture::SyncFinite,
+        is_free: false,
+        is_pure: false,
+        is_readonly: false,
+        span: Span::new(0, 0),
+    };
+    let interface = HirInterface {
+        sizes: vec![HirInterfaceSize {
+            def_id: DefId(42),
+            annotations: Vec::new(),
+            name: size_name,
+            span: Span::new(0, 0),
+        }],
+        name: contract_name,
+        type_params: Vec::new(),
+        methods: vec![method],
+    };
+    let codegen = crate::FaberCodegen::new(&types, &interner);
+    let mut writer = CodeWriter::new();
+    codegen.generate_interface(&interface, &FxHashMap::default(), &Surface, &mut writer);
+    assert_eq!(
+        writer.finish(),
+        "implendum Mensuratum {\n    fixum magnitudo N\n    functio lege() → int\n}\n"
     );
 }
 

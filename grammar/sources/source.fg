@@ -1346,7 +1346,8 @@ ad_annotation          := '@' 'responsum' ASCII_STRING NEWLINE
 # it only so `nondum_functio_decl` can require it.
 nondum_annotation      := '@' 'nondum' NON_NEWLINE_TOKEN* NEWLINE | '@' 'nondum' '{' annotation_field_list? '}'
 
-implendum_decl   := 'implendum' IDENTIFIER generic_params? '{' implendum_method_decl* '}'
+implendum_decl   := 'implendum' IDENTIFIER generic_params? '{' (implendum_size_decl | implendum_method_decl)* '}'
+implendum_size_decl := annotation* 'fixum' 'magnitudo' IDENTIFIER
 implendum_method_decl := annotation* 'functio' IDENTIFIER '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause?
 
 typus_decl := 'typus' IDENTIFIER generic_params? '=' type_annotation

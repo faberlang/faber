@@ -1022,6 +1022,8 @@ impl super::FaberCodegen<'_> {
     ) {
         // Interface methods are declarations only. Bodies belong to concrete
         // functions and methods, so the backend emits signatures and effects.
+        // Associated size rows print first, bodyless like the contract's method
+        // rows; the parser groups them the same way, so roundtrip is stable.
         writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Implendum));
         writer.write(" ");
         writer.write(&self.symbol_to_string(i.name));
@@ -1030,6 +1032,22 @@ impl super::FaberCodegen<'_> {
 
         writer.writeln(" {");
         writer.indented(|writer| {
+            for size in &i.sizes {
+                self.write_member_trivia(size.def_id, !size.annotations.is_empty(), writer);
+                self.write_hir_annotations(
+                    &size.annotations,
+                    names,
+                    surface,
+                    Some(size.def_id),
+                    writer,
+                );
+                writer.write(surface.keyword(TokenKind::Fixum));
+                writer.write(" ");
+                writer.write(surface.keyword(TokenKind::Magnitudo));
+                writer.write(" ");
+                writer.write(&self.symbol_to_string(size.name));
+                writer.newline();
+            }
             for method in &i.methods {
                 self.write_member_trivia(method.def_id, !method.availability.is_empty(), writer);
                 for availability in &method.availability {

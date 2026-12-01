@@ -118,6 +118,13 @@ fn comment_before_implendum_close_is_invalid() {
 }
 
 #[test]
+fn comment_after_interface_size_before_close_is_invalid() {
+    let source = "implendum Forma {\n  fixum magnitudo N\n  # before close\n}\n";
+    let result = parse_source(source);
+    assert_invalid_comment_placement(&result, " before close");
+}
+
+#[test]
 fn comment_inside_expression_is_invalid() {
     let source = "sit numerus x ← 1 +\n# mid\n2\n";
     let result = parse_source(source);

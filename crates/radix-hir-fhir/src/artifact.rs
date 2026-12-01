@@ -923,9 +923,9 @@ pub struct FunctionProvenanceTableWire {
 /// English names for the syntax enums embedded in HIR declarations and imports,
 /// including numeric JSON literal variants, authored readonly callable qualifiers,
 /// the authored thread mode alongside each loop domain, interface associated size
-/// rows (`HirInterface::sizes`), and the shader-contract roles carried by file
+/// rows (`HirInterface::sizes`) with row identities and annotations, and the shader-contract roles carried by file
 /// interfaces and selective import bindings.
-pub const SCHEMA_VERSION: u32 = 113;
+pub const SCHEMA_VERSION: u32 = 114;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

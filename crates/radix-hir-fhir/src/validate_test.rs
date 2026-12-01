@@ -2806,6 +2806,8 @@ fn interface_size_rows_round_trip_and_reject_dangling_symbols() {
             name: Symbol(0),
             type_params: Vec::new(),
             sizes: vec![HirInterfaceSize {
+                def_id: DefId(42),
+                annotations: Vec::new(),
                 name: Symbol(1),
                 span: Span::default(),
             }],

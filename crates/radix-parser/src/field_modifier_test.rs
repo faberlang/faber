@@ -12,6 +12,7 @@
 use crate::ParseErrorKind;
 use crate::test_support::{
     ParseExpectation, assert_parse_error_matches_la, has_arg, parse_ok_la, parse_program_la,
+    symbol_name,
 };
 use radix_syntax::{ClassMemberKind, FieldModifier, StmtKind};
 
@@ -122,7 +123,8 @@ fn interface_assoc_size_initializer_is_refused() {
         panic!("expected interface");
     };
     assert_eq!(interface.methods.len(), 1);
-    assert!(interface.sizes.is_empty());
+    // The refused row is still recorded so recovery keeps the declaration.
+    assert_eq!(interface.sizes.len(), 1);
     assert_parse_error_matches_la(
         source,
         ParseExpectation::Kind(ParseErrorKind::DeclarationInvalid),
@@ -140,6 +142,39 @@ fn interface_assoc_size_initializer_is_refused() {
             .errors
             .is_empty()
     );
+}
+
+#[test]
+fn interface_assoc_size_rows_parse_bodyless() {
+    let source = "implendum Forma { fixum magnitudo N fixum magnitudo M functio lege() → numerus }";
+    let parsed = parse_program_la(source);
+    assert!(parsed.errors.is_empty());
+    let StmtKind::Interface(interface) = &parsed.program.as_ref().unwrap().statements[0].kind
+    else {
+        panic!("expected interface");
+    };
+    assert_eq!(interface.methods.len(), 1);
+    let names: Vec<&str> = interface
+        .sizes
+        .iter()
+        .map(|size| symbol_name(&parsed, size.name.name))
+        .collect();
+    assert_eq!(names, vec!["N", "M"]);
+}
+
+#[test]
+fn interface_assoc_size_row_keeps_source_order_and_span() {
+    // Rows keep source order and their own spans; an initializer is refused
+    // while the row still parses, so a recovered row is not a silent loss.
+    let source = "implendum Forma {\n    fixum magnitudo N\n    functio lege() → numerus\n}";
+    let parsed = parse_program_la(source);
+    let StmtKind::Interface(interface) = &parsed.program.as_ref().unwrap().statements[0].kind
+    else {
+        panic!("expected interface");
+    };
+    assert_eq!(interface.sizes.len(), 1);
+    assert_eq!(symbol_name(&parsed, interface.sizes[0].name.name), "N");
+    assert!(interface.sizes[0].span.start < interface.methods[0].span.start);
 }
 
 #[test]
@@ -219,5 +254,6 @@ fn interface_assoc_size_arrow_initializer_is_refused() {
         panic!("expected interface");
     };
     assert_eq!(interface.methods.len(), 1);
-    assert!(interface.sizes.is_empty());
+    // The refused row is still recorded so recovery keeps the declaration.
+    assert_eq!(interface.sizes.len(), 1);
 }

@@ -2035,16 +2035,23 @@ impl Parser {
     /// Grammar sketch:
     ///
     /// ```text
-    /// interface-decl := implendum ident [type-params] { method-sig* }
+    /// interface-decl := implendum ident [type-params] { interface-member* }
+    /// interface-member := assoc-size-sig | method-sig
+    /// assoc-size-sig := annotation* fixum magnitudo ident
     /// method-sig := annotation* functio ident ( params ) modifiers [posture] [arrow type]
     /// ```
     ///
     /// Interface methods deliberately reuse function parameter and modifier
     /// parsing, but they stop before bodies so the `AST` carries a contract rather
-    /// than an implementation placeholder. Empty bodies yield no methods; omitted normal/alternate
-    /// return annotations remain `None`. Each method owns its leading trivia and annotations.
-    /// No local recovery or closing-brace trivia carrier is provided by this loop, and it parses
-    /// no method-level generic parameter list.
+    /// than an implementation placeholder. An associated size row is bodyless
+    /// like a method row; an initializer is refused with its own diagnostic while
+    /// the row is still recorded, so recovery keeps the declaration. The two row
+    /// kinds are stored in separate source-ordered vectors, so interleaving
+    /// between them is not preserved. Empty bodies yield no rows; omitted
+    /// normal/alternate return annotations remain `None`. Each row owns its
+    /// leading trivia and annotations. No local recovery or closing-brace trivia
+    /// carrier is provided by this loop, and it parses no method-level generic
+    /// parameter list.
     fn parse_interface_decl(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Implendum)?;
 
@@ -2054,6 +2061,7 @@ impl Parser {
         self.expect_issue(&TokenKind::LBrace, "interface_body_start")?;
 
         let mut methods = Vec::new();
+        let mut sizes = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
             let leading_trivia = self.parse_leading_trivia();
             let annotations = self.parse_annotations()?;
@@ -2064,18 +2072,31 @@ impl Parser {
             if self.check_keyword_ident(TokenKind::Fixum)
                 && self.keyword_ident_at(1) == Some(TokenKind::Magnitudo)
                 && matches!(self.peek_at(2).kind, TokenKind::Ident(_))
-                && matches!(self.peek_at(3).kind, TokenKind::Eq | TokenKind::Assign)
             {
                 self.advance(); // const
                 self.advance(); // size
-                self.advance(); // name
-                let initializer_span = self.current_span();
-                self.advance(); // initializer operator
-                self.errors.push(
-                    ParseError::structured(ParseErrorKind::DeclarationInvalid, initializer_span)
+                let name = self.parse_decl_name()?;
+                if matches!(self.peek().kind, TokenKind::Eq | TokenKind::Assign) {
+                    // A contract row is bodyless: an initializer is refused
+                    // while the row itself is kept for recovery.
+                    let initializer_span = self.current_span();
+                    self.advance(); // initializer operator
+                    self.errors.push(
+                        ParseError::structured(
+                            ParseErrorKind::DeclarationInvalid,
+                            initializer_span,
+                        )
                         .with_arg("issue", "interface_assoc_size_initializer"),
-                );
-                self.parse_expression()?;
+                    );
+                    self.parse_expression()?;
+                }
+                let span = start.merge(self.previous_span());
+                sizes.push(InterfaceSize {
+                    leading_trivia,
+                    annotations,
+                    name,
+                    span,
+                });
                 continue;
             }
             self.expect_keyword_ident(TokenKind::Functio)?;
@@ -2119,7 +2140,7 @@ impl Parser {
             name,
             type_params,
             methods,
-            sizes: Vec::new(),
+            sizes,
         }))
     }
 

@@ -725,3 +725,46 @@ fn multi_subject_alternatives_roundtrip_through_hir() {
     let reparsed = radix_parser::parse(radix_lexer::lex(&output));
     assert!(reparsed.success(), "{:?}\n{output}", reparsed.errors);
 }
+
+#[test]
+fn interface_size_trivia_and_annotations_roundtrip() {
+    struct Latin;
+    impl KeywordSurface for Latin {
+        fn keyword(&self, kind: TokenKind) -> &str {
+            match kind {
+                TokenKind::Fixum => "fixum",
+                TokenKind::Magnitudo => "magnitudo",
+                _ => "kw",
+            }
+        }
+        fn type_surface(&self, _: TypeBindingKind) -> &str {
+            "type"
+        }
+    }
+    let source = "implendum Forma {\n    # first size\n    @ Meta\n    fixum magnitudo N\n    # second size\n    fixum magnitudo M\n}\n";
+    let mut parsed = radix_parser::parse(radix_lexer::lex(source));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let program = parsed.program.take().unwrap();
+    let mut interner = parsed.interner;
+    let analysis =
+        radix_semantic::analyze(&program, &radix_semantic::PassConfig::base(), &mut interner);
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let output = FaberCodegen::new(&analysis.types, &interner)
+        .generate(
+            analysis.hir.as_ref().unwrap(),
+            &analysis.presentation,
+            &Latin,
+        )
+        .unwrap()
+        .code;
+    assert!(
+        output.contains("# first size\n    @ Meta\n    fixum magnitudo N"),
+        "{output}"
+    );
+    assert!(
+        output.contains("# second size\n    fixum magnitudo M"),
+        "{output}"
+    );
+    let reparsed = radix_parser::parse(radix_lexer::lex(&output));
+    assert!(reparsed.success(), "{:?}\n{output}", reparsed.errors);
+}

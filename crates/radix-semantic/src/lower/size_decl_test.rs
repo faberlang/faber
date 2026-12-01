@@ -4,6 +4,46 @@ use crate::test_support::analyze_source_with_config;
 use radix_target::Target;
 
 #[test]
+fn interface_assoc_size_rows_lower_into_hir() {
+    // Bodyless contract rows survive HIR lowering (HirInterface::sizes) in
+    // source order; resolution and conformance arrive with the projection
+    // work, so this pins only the kept surface.
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    let result = analyze_source_with_config(
+        "interface Forma {\n    const size N\n    fn lege() → int\n}\n\nfn main() {\n    print 0\n}\n",
+        config,
+    );
+    assert!(
+        result.is_ok(),
+        "an interface with bodyless associated size rows must analyze: {:?}",
+        result.diagnostics
+    );
+    let hir = result.result.hir.as_ref().expect("hir");
+    let interface = hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            radix_hir::HirItemKind::Interface(interface)
+                if result.interner.resolve(interface.name) == "Forma" =>
+            {
+                Some(interface)
+            }
+            _ => None,
+        })
+        .expect("interface item");
+    let names: Vec<&str> = interface
+        .sizes
+        .iter()
+        .map(|size| result.interner.resolve(size.name))
+        .collect();
+    assert_eq!(names, vec!["N"]);
+}
+
+#[test]
 fn let_size_witness_is_an_annotation_literal_and_generic_call_extent() {
     let mut config = PassConfig::for_target(Target::HirRust);
     config.locale_pack = Some(

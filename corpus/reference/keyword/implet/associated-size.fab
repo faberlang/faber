@@ -1,0 +1,30 @@
++++ toml
+term = "implet"
+kind = "keyword"
+locale = "la"
+grammar = ["implendum_size_decl"]
+
++++ faber
+# Bodyless associated size declarations can appear alongside contract methods.
+implendum Mensuratum {
+    fixum magnitudo N
+    functio lege() → numerus
+}
+
+genus Arca implet Mensuratum {
+    varia numerus pondus
+
+    functio lege() → numerus { redde ego.pondus }
+}
+
+functio idem<M implet Mensuratum>(M v) → M {
+    redde v
+}
+
+incipit {
+    sit _ a ← idem(Arca { pondus = 42 })
+    nota a.lege()
+}
+
++++ text stdout
+42

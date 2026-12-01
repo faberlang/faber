@@ -1036,6 +1036,12 @@ pub struct HirInterface {
 /// Associated size declaration required by an interface.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HirInterfaceSize {
+    /// Identity for presentation attachments.
+    pub def_id: DefId,
+
+    /// Authored annotations on the size row.
+    pub annotations: Vec<HirAnnotation>,
+
     /// Declared size name as interned from source.
     pub name: Symbol,
 

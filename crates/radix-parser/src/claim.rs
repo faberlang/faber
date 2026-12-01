@@ -216,6 +216,9 @@ fn claim_stmt(stmt: &Stmt, claimed: &mut HashSet<u32>) {
         StmtKind::Func(func) => claim_func_decl(func, claimed),
         StmtKind::Class(class) => claim_class_members(class, claimed),
         StmtKind::Interface(interface) => {
+            for size in &interface.sizes {
+                claim_trivia(&size.leading_trivia, claimed);
+            }
             for method in &interface.methods {
                 claim_trivia(&method.leading_trivia, claimed);
             }
