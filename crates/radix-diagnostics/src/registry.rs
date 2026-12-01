@@ -1934,6 +1934,7 @@ define_diagnostic_registry! {
     (KernelLaneCollision, "E1785", Error),
     (KernelLaneConflicting, "E1786", Error),
     (KernelLaneInvalidIdentifier, "E1787", Error),
+    (ConversionViaPolicyParamInferredSink, "E1788", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

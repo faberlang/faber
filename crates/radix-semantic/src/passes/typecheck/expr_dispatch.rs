@@ -487,6 +487,7 @@ impl TypeChecker<'_> {
                 recovery,
                 params,
             } => self.check_conversion_assign(
+                expr.id,
                 target,
                 source,
                 recovery.as_deref_mut(),
@@ -582,12 +583,14 @@ impl TypeChecker<'_> {
                 params,
                 recovery,
                 ..
-            } => self.check_conversion(
+            } => self.check_conversion_with_id(
+                expr.id,
                 source,
                 target,
                 params,
                 recovery.as_deref_mut(),
                 route,
+                false,
                 expr.span,
             ),
             HirExpressionKind::Tuple(items, type_args) => {

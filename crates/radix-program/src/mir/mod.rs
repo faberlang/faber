@@ -959,6 +959,10 @@ mod imported_optional_default_tests;
 mod generic_size_forwarding_tests;
 
 #[cfg(test)]
+#[path = "conversion_policy_link_test.rs"]
+mod conversion_policy_link_tests;
+
+#[cfg(test)]
 #[path = "monomorphization_budget_test.rs"]
 mod monomorphization_budget_tests;
 

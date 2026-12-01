@@ -204,6 +204,7 @@ pub(crate) fn loaded_package_to_analyzed(
                 export_names: module.export_names,
                 namespace_exports: namespace_exports_all[index].clone(),
                 expanded_library_imports,
+                locale_pack: None,
             },
         );
     }
@@ -231,6 +232,7 @@ pub(crate) fn loaded_package_to_analyzed(
         routes,
         device_mode: Default::default(),
         keep_authored_constants: false,
+        locale_pack: None,
     })
 }
 

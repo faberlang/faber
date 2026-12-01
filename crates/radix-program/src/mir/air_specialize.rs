@@ -30,8 +30,9 @@
 use super::{
     AnalyzedProgram, BTreeMap, Config, DefId, Diagnostic, DiagnosticPhase, HashMap, HashSet,
     LibraryImportBinding, LibraryInterfaceCache, LibraryResolver, PackageMirLinks, Path, PathBuf,
-    TypeId, library_cached_analysis, with_library_cached_analysis_mut,
+    TypeId, library_cached_analysis,
 };
+use crate::library::with_library_cached_analysis_and_locale_mut;
 use crate::specialize_support::{
     bindings_are_concrete, cross_module_unspecialized_diagnostic,
     filter_call_type_args_for_instance, find_hir_function, generic_numeric_params,
@@ -395,9 +396,16 @@ fn plan_sibling_target_instances(
         return;
     }
 
+    let locale_pack = target.locale_pack.as_ref().or(config.locale_pack.as_ref());
     match kind {
         TemplateKind::Air => {
-            run_concrete_gates(target_path, &mut target.analysis, &report, errors);
+            run_concrete_gates(
+                target_path,
+                &mut target.analysis,
+                &report,
+                locale_pack,
+                errors,
+            );
         }
         TemplateKind::NumericHost => run_numeric_concrete_gates(
             target_path,
@@ -405,6 +413,7 @@ fn plan_sibling_target_instances(
             &report,
             config.device_mode,
             config.keep_authored_constants,
+            locale_pack,
             errors,
         ),
     }
@@ -476,10 +485,22 @@ fn run_concrete_gates(
     target_path: &Path,
     analysis: &mut radix_module::driver::AnalyzedModule,
     report: &radix_module::semantic::passes::air_specialize::AirSpecializationReport,
+    locale_pack: Option<&radix_module::locale::LocalePack>,
     errors: &mut Vec<Diagnostic>,
 ) {
     let file = target_path.display().to_string();
     for error in report.unmatched_policy_dispatch_errors() {
+        errors.push(Diagnostic::from_semantic_error(&file, "", &error));
+    }
+    for error in
+        radix_module::semantic::passes::numeric_specialize::validate_specialized_conversion_policies(
+            &mut analysis.hir,
+            report,
+            &analysis.types,
+            &mut analysis.interner,
+            locale_pack,
+        )
+    {
         errors.push(Diagnostic::from_semantic_error(&file, "", &error));
     }
     if let Err(instance_errors) = radix_module::semantic::passes::air_unroll::unroll_with_resolver(
@@ -719,17 +740,18 @@ fn plan_linked_library_instances(
     };
 
     let mut semantic_errors = Vec::new();
-    let result = with_library_cached_analysis_mut(
+    let result = with_library_cached_analysis_and_locale_mut(
         &import,
         library_resolver,
         library_cache,
-        |analysis, _| {
+        |analysis, library_locale_pack, _| {
             Ok(plan_instances_in_library_analysis(
                 target_path,
                 kind,
                 calls,
                 config,
                 analysis,
+                library_locale_pack,
                 &mut semantic_errors,
             ))
         },
@@ -847,6 +869,7 @@ fn plan_instances_in_library_analysis(
     calls: &[NamespaceGenericCall],
     config: &Config,
     analysis: &mut radix_module::driver::AnalyzedModule,
+    library_locale_pack: Option<&radix_module::locale::LocalePack>,
     semantic_errors: &mut Vec<Diagnostic>,
 ) -> LibraryInstancePlan {
     let selector = kind.selector();
@@ -908,14 +931,18 @@ fn plan_instances_in_library_analysis(
         false,
     );
 
+    let locale_pack = library_locale_pack.or(config.locale_pack.as_ref());
     match kind {
-        TemplateKind::Air => run_concrete_gates(target_path, analysis, &report, semantic_errors),
+        TemplateKind::Air => {
+            run_concrete_gates(target_path, analysis, &report, locale_pack, semantic_errors)
+        }
         TemplateKind::NumericHost => run_numeric_concrete_gates(
             target_path,
             analysis,
             &report,
             config.device_mode,
             config.keep_authored_constants,
+            locale_pack,
             semantic_errors,
         ),
     }

@@ -163,6 +163,7 @@ pub(crate) fn run_deferred_site(
                 .map_or_else(BTreeMap::new, |node| node.namespace_exports.clone()),
             expanded_library_imports: template
                 .map_or_else(Vec::new, |node| node.expanded_library_imports.clone()),
+            locale_pack: template.and_then(|node| node.locale_pack.clone()),
         },
     );
 
@@ -181,6 +182,7 @@ pub(crate) fn run_deferred_site(
         routes: crate::route_table::RouteTable::default(),
         device_mode: config.device_mode,
         keep_authored_constants: config.keep_authored_constants,
+        locale_pack: config.locale_pack.clone(),
     };
     // Keep the original scratch identity as the lookup key: the linker's synthetic DefId and
     // final MirFunctionId are package-local and need not equal the evaluation function's DefId.

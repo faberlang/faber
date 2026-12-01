@@ -418,15 +418,25 @@ pub(crate) fn run_numeric_concrete_gates(
     report: &AirSpecializationReport,
     device_mode: DeviceMode,
     keep_authored_constants: bool,
+    locale_pack: Option<&radix_module::locale::LocalePack>,
     errors: &mut Vec<Diagnostic>,
 ) {
     let file = target_path.display().to_string();
-    let store_errors =
+    let mut store_errors =
         radix_module::semantic::passes::numeric_specialize::check_instance_constant_stores(
             &analysis.hir,
             report,
             &analysis.types,
         );
+    store_errors.extend(
+        radix_module::semantic::passes::numeric_specialize::validate_specialized_conversion_policies(
+            &mut analysis.hir,
+            report,
+            &analysis.types,
+            &mut analysis.interner,
+            locale_pack,
+        ),
+    );
     if !store_errors.is_empty() {
         errors.extend(
             store_errors

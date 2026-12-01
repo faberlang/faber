@@ -67,6 +67,7 @@ fn cloned_closure_links_and_runs_imported_call() {
         routes: Default::default(),
         device_mode: package.device_mode,
         keep_authored_constants: package.keep_authored_constants,
+        locale_pack: package.locale_pack.clone(),
     };
     let scope = TestPackageScope {
         remap_anchor: entry_path.clone(),

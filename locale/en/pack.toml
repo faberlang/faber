@@ -7130,6 +7130,10 @@ help = "use `{copia}<T>` or `{intervallum}<T>` operands with `{op}`, or use `∈
 message = "inclusion operator `{op}` requires matching operand types, expected `{expected}`, found `{found}`"
 help = "compare two `{copia}` values with the same element type or two `{intervallum}` values with the same bound type"
 
+[diagnostics.E1788]
+message = "a conversion with an unbounded via policy parameter cannot infer an enclosing error channel or trap hole"
+help = "add an inline `⊥` recovery value or enclose the conversion in an explicit `⇥ E` or typed `catch` error channel"
+
 [diagnostics.I0001]
 message = "kernel `{kernel}` runs serialized on the {device} device"
 

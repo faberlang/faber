@@ -160,15 +160,18 @@
 # 2026-12-01: +2 for es, pt-BR, de, fr, ru for E1772 (VerteSourceNotConstructor,
 # SEM011.issues.verte_source_not_constructor, message + help); en/la and the
 # other translated packs carry it.
+# 2026-12-01: +2 each for E1788 (ConversionViaPolicyParamInferredSink,
+# SEM016.issues.conversio_via_policy_param_inferred_sink, message + help);
+# en/la carry it, translated packs budget the absent translation.
 [budget]
-ar = 1130
-hi = 1129
-"th-TH" = 1129
-vi = 1130
-"zh-Hans" = 1135
-"zh-Hant" = 1137
-es = 2658
-"pt-BR" = 2658
-de = 2658
-fr = 2658
-ru = 2658
+ar = 1132
+hi = 1131
+"th-TH" = 1131
+vi = 1132
+"zh-Hans" = 1137
+"zh-Hant" = 1139
+es = 2660
+"pt-BR" = 2660
+de = 2660
+fr = 2660
+ru = 2660

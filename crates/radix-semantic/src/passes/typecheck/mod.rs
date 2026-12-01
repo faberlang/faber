@@ -283,6 +283,12 @@ mod sort_expr_test;
 mod words;
 /// Pre-intern rewrite-local names while semantic analysis still owns the mutable interner.
 pub(crate) use numeric_twin::intern_place_temporaries;
+/// Pre-intern the closed conversion policy words so template probing can query them immutably.
+pub(crate) fn intern_conversion_policies(interner: &mut Interner) {
+    for policy in radix_syntax::ConversionPolicy::ALL {
+        interner.intern(policy.keyword_key());
+    }
+}
 /// Canonical numeric-twin names for presentation consumers; see each function's contract.
 /// These table lookups do not validate receivers, recover source spellings, or select a locale.
 pub use numeric_twin::{

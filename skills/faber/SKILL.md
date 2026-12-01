@@ -657,7 +657,10 @@ after a call is rejected (`PARSE030 call_trailing_via_policy`), while conversion
 directly in the four built-in `via` surface slots — `reduce via V ...`, `scan via V ...`, `sort via V ...`, and
 conversion `via` clauses (`x ↦ T via V`, `dst ↤ x via V`) — strictly as words (never glyphs); non-`via` clauses
 such as `scan`'s `order asc|desc` stay literal-only, and unknown or non-policy words in those `via` slots are
-refused in semantic analysis. A float-constrained
+refused in semantic analysis. For unbounded `<via V>` conversion clauses, specialization validates each concrete
+binding against the conversion rows in the template's own context (`SEM016 conversio_via_policy_param_mismatch`
+on mismatch), and bare deferred conversions inside an inferred error sink or `trap` hole are refused
+(`SEM016 conversio_via_policy_param_inferred_sink`; supply inline `⊥` recovery or an explicit `⇥ E` channel). A float-constrained
 parameter puts the selected locale's float type word before its name: `fn keep<float F>(F value) → F`
 (la `functio keep<fractus F>(F value) → F`). That type word claims the marker slot only when a
 name follows, so `<float>` by itself is an ordinary type parameter named `float`. Float parameters

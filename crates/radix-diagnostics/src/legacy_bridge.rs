@@ -1832,6 +1832,7 @@ define_legacy_bridge! {
     (KernelLaneCollision, "SEM018", Some("nucleum_lane_collision")),
     (KernelLaneConflicting, "SEM018", Some("nucleum_lane_conflicting")),
     (KernelLaneInvalidIdentifier, "SEM018", Some("nucleum_lane_invalid_identifier")),
+    (ConversionViaPolicyParamInferredSink, "SEM016", Some("conversio_via_policy_param_inferred_sink")),
     (KernelSerializedOnDevice, "INFO001", None),
     (AvoidableSync, "INFO001", Some("avoidable_sync")),
     (DeviceEligibility, "INFO001", Some("device_eligibility")),

@@ -515,3 +515,21 @@ fn conversio_via_policy_param_mismatch_renders_in_both_packs() {
         );
     }
 }
+
+#[test]
+fn conversio_via_policy_param_inferred_sink_renders_in_both_packs() {
+    for locale in ["en", "la"] {
+        let diagnostic = Diagnostic::error("SEM016")
+            .with_code("SEM016")
+            .with_arg("issue", "conversio_via_policy_param_inferred_sink");
+        let rendered = load_pack(locale)
+            .render_diagnostic_text(&diagnostic)
+            .expect("diagnostic renders")
+            .expect("SEM016 row exists");
+        assert!(!rendered.message.is_empty(), "{locale}");
+        assert!(
+            rendered.help.is_some_and(|help| !help.is_empty()),
+            "{locale}"
+        );
+    }
+}

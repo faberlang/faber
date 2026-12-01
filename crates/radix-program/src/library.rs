@@ -1558,6 +1558,26 @@ pub fn with_library_cached_analysis_mut<T>(
         &mut LibraryInterfaceCache,
     ) -> Result<T, radix_module::codegen::CodegenError>,
 ) -> Result<T, Diagnostic> {
+    with_library_cached_analysis_and_locale_mut(
+        import,
+        library_resolver,
+        library_cache,
+        |analysis, _, cache| f(analysis, cache),
+    )
+}
+
+/// Like [`with_library_cached_analysis_mut`], also lending the cached library's
+/// resolved reader [`radix_module::locale::LocalePack`] for locale-aware post-specialization gates.
+pub(crate) fn with_library_cached_analysis_and_locale_mut<T>(
+    import: &LibraryImportBinding,
+    library_resolver: &LibraryResolver,
+    library_cache: &mut LibraryInterfaceCache,
+    f: impl FnOnce(
+        &mut AnalyzedModule,
+        Option<&radix_module::locale::LocalePack>,
+        &mut LibraryInterfaceCache,
+    ) -> Result<T, radix_module::codegen::CodegenError>,
+) -> Result<T, Diagnostic> {
     let key = library_identity_key(&library_identity(&import.module));
     if library_cache
         .entries
@@ -1572,8 +1592,9 @@ pub fn with_library_cached_analysis_mut<T>(
         crate::package_diagnostic_error("library interface cache missing entry after insert")
             .with_file(import.module.interface_path.display().to_string())
     })?;
+    let locale_pack = cached.locale_pack.as_ref();
     let result = match cached.analysis.as_mut() {
-        Some(analysis) => f(analysis, library_cache).map_err(|err| {
+        Some(analysis) => f(analysis, locale_pack, library_cache).map_err(|err| {
             Diagnostic::codegen_error(&err.message)
                 .with_file(import.module.interface_path.display().to_string())
                 .with_args(err.args)

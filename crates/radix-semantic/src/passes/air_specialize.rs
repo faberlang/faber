@@ -1722,6 +1722,7 @@ impl HirVisitorMut for InstanceRewriter<'_> {
             }
         }
 
+        let template_expr_id = expr.id;
         expr.id = HirId(next_id(self.next_hir));
         if let Some(envelope) = self.integer_envelope(expr) {
             expr.ty = Some(envelope);
@@ -1808,6 +1809,15 @@ impl HirVisitorMut for InstanceRewriter<'_> {
                 if params.iter().any(|param| {
                     radix_types::parse_explicit_policy(self.interner.resolve(*param)).is_some()
                 }) {
+                    if let Some(&mask) = self
+                        .types
+                        .conversion_policy_verdicts
+                        .get(&template_expr_id.0)
+                    {
+                        self.types
+                            .conversion_policy_verdicts
+                            .insert(expr.id.0, mask);
+                    }
                     self.conversion_policy_exprs.push(expr.id);
                 }
                 self.substitute_conversio_params(params);
@@ -1816,6 +1826,15 @@ impl HirVisitorMut for InstanceRewriter<'_> {
                 if params.iter().any(|param| {
                     radix_types::parse_explicit_policy(self.interner.resolve(*param)).is_some()
                 }) {
+                    if let Some(&mask) = self
+                        .types
+                        .conversion_policy_verdicts
+                        .get(&template_expr_id.0)
+                    {
+                        self.types
+                            .conversion_policy_verdicts
+                            .insert(expr.id.0, mask);
+                    }
                     self.conversion_policy_exprs.push(expr.id);
                 }
                 self.substitute_conversio_params(params);

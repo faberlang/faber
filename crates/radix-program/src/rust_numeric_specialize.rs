@@ -36,7 +36,7 @@ use crate::import_graph::{ImportResolution, resolve_import};
 use crate::library::{
     LibraryInterfaceCache, LibraryResolver, library_cached_analysis,
     library_cached_expanded_imports, synthetic_library_item_def_id,
-    with_library_cached_analysis_mut,
+    with_library_cached_analysis_and_locale_mut, with_library_cached_analysis_mut,
 };
 use crate::paths::normalize_path;
 use crate::specialize_support::{
@@ -178,6 +178,7 @@ fn specialize_package_numeric_instances_inner(
 ) -> Result<(), Vec<Diagnostic>> {
     let device_mode = package.device_mode;
     let keep_authored_constants = package.keep_authored_constants;
+    let package_locale_pack = package.locale_pack.clone();
     let mut replaced_selective_defs: HashMap<ModuleOwner, HashSet<DefId>> = HashMap::new();
     let mut errors = Vec::new();
     let mut converged = false;
@@ -238,6 +239,7 @@ fn specialize_package_numeric_instances_inner(
                         library_cache,
                         device_mode,
                         keep_authored_constants,
+                        package_locale_pack.as_ref(),
                         &mut rewrites_by_caller,
                         &mut errors,
                     );
@@ -882,16 +884,22 @@ fn materialize_sibling_provider(
     rewrites_by_caller: &mut BTreeMap<ModuleOwner, Vec<PlannedRustRewrite>>,
     errors: &mut Vec<Diagnostic>,
 ) {
+    let package_locale_pack = package.locale_pack.clone();
     let Some(provider) = package.nodes.get_mut(module_id) else {
         return;
     };
     let target_path = provider.path.clone();
+    let locale_pack = provider
+        .locale_pack
+        .as_ref()
+        .or(package_locale_pack.as_ref());
     let materialized = materialize_in_analysis(
         &target_path,
         calls,
         &mut provider.analysis,
         device_mode,
         keep_authored_constants,
+        locale_pack,
         errors,
     );
     if !errors.is_empty() {
@@ -927,12 +935,14 @@ fn materialize_sibling_provider(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn materialize_library_provider(
     calls: &[DiscoveredNumericCall],
     library_resolver: &LibraryResolver,
     library_cache: &mut LibraryInterfaceCache,
     device_mode: DeviceMode,
     keep_authored_constants: bool,
+    package_locale_pack: Option<&radix_module::locale::LocalePack>,
     rewrites_by_caller: &mut BTreeMap<ModuleOwner, Vec<PlannedRustRewrite>>,
     errors: &mut Vec<Diagnostic>,
 ) {
@@ -941,17 +951,18 @@ fn materialize_library_provider(
     };
     let target_path = normalize_path(&import.module.interface_path);
     let mut local_errors = Vec::new();
-    let result = with_library_cached_analysis_mut(
+    let result = with_library_cached_analysis_and_locale_mut(
         &import,
         library_resolver,
         library_cache,
-        |analysis, _| {
+        |analysis, library_locale_pack, _| {
             Ok(materialize_in_analysis(
                 &target_path,
                 calls,
                 analysis,
                 device_mode,
                 keep_authored_constants,
+                library_locale_pack.or(package_locale_pack),
                 &mut local_errors,
             ))
         },
@@ -1002,6 +1013,7 @@ fn materialize_in_analysis(
     analysis: &mut AnalyzedModule,
     device_mode: DeviceMode,
     keep_authored_constants: bool,
+    locale_pack: Option<&radix_module::locale::LocalePack>,
     errors: &mut Vec<Diagnostic>,
 ) -> MaterializedInstances {
     let mut requests = Vec::with_capacity(calls.len());
@@ -1058,6 +1070,7 @@ fn materialize_in_analysis(
         &report,
         device_mode,
         keep_authored_constants,
+        locale_pack,
         errors,
     );
 

@@ -1007,6 +1007,7 @@ fn conversion_assign_composes_declared_channel_through_conversion_seam() {
     };
     let mut source = text_literal_expr(2);
     let result = checker.check_conversion_assign(
+        HirId(0),
         &mut target,
         &mut source,
         None,
@@ -1048,6 +1049,7 @@ fn conversion_assign_channel_mismatch_keeps_sem010_shape() {
     };
     let mut source = text_literal_expr(2);
     checker.check_conversion_assign(
+        HirId(0),
         &mut target,
         &mut source,
         None,

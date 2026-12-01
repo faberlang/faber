@@ -183,7 +183,7 @@ pub fn qualify_for_target(
             crate::driver::CrossModuleNumericSpecializePolicy::RefuseAndKeepTemplates => (true, false),
             crate::driver::CrossModuleNumericSpecializePolicy::DeferToPackage => (false, false),
         };
-        crate::semantic::passes::numeric_specialize::specialize_with_options(
+        crate::semantic::passes::numeric_specialize::specialize_with_options_and_locale(
             &mut unit.hir,
             &unit.resolver,
             &mut unit.radix_lanes,
@@ -192,6 +192,7 @@ pub fn qualify_for_target(
             target.is_source_language(),
             refuse_cross_module,
             remove_unused_templates,
+            config.locale_pack.as_ref(),
         )
         .map_err(|errors| {
             errors

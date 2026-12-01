@@ -2568,6 +2568,37 @@ pub enum ConversionPolicy {
 }
 
 impl ConversionPolicy {
+    /// Complete closed set of conversion policy words in bit-index order.
+    pub const ALL: [Self; 10] = [
+        Self::Le,
+        Self::Be,
+        Self::Hex,
+        Self::Bin,
+        Self::Oct,
+        Self::Code,
+        Self::Floor,
+        Self::Ceil,
+        Self::Trunc,
+        Self::HalfEven,
+    ];
+
+    /// Single-bit mask identifying this policy word in a per-expression verdict bitset.
+    #[must_use]
+    pub const fn bit(self) -> u16 {
+        match self {
+            Self::Le => 1 << 0,
+            Self::Be => 1 << 1,
+            Self::Hex => 1 << 2,
+            Self::Bin => 1 << 3,
+            Self::Oct => 1 << 4,
+            Self::Code => 1 << 5,
+            Self::Floor => 1 << 6,
+            Self::Ceil => 1 << 7,
+            Self::Trunc => 1 << 8,
+            Self::HalfEven => 1 << 9,
+        }
+    }
+
     /// Typed canonical keyword identity for this conversion policy.
     #[must_use]
     pub const fn keyword_id(self) -> radix_lexer::KeywordId {

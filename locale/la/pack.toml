@@ -7308,6 +7308,10 @@ message = "E1786"
 [diagnostics.E1787]
 message = "E1787"
 
+[diagnostics.E1788]
+message = "a conversion with an unbounded via policy parameter cannot infer an enclosing error channel or trap hole"
+help = "add an inline `⊥` recovery value or enclose the conversion in an explicit `⇥ E` or typed `cape` error channel"
+
 [diagnostics.I0001]
 message = "kernel `{kernel}` runs serialized on the {device} device"
 

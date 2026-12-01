@@ -60,7 +60,7 @@ pub enum IndexConstraint {
 /// with `bootstrap_from_types`; reusing this state with another arena is invalid.
 /// Registration is bookkeeping, not a prerequisite checked by the unifier: it
 /// can bind a valid arena hole even if that variable is absent from the registry.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct IndexInferState {
     /// Original arena node for each registered variable, even after it is solved.
     infer_ids: FxHashMap<IndexVar, IndexId>,

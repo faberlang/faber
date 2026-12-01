@@ -206,6 +206,15 @@ pub struct TypeTable {
     /// its source `field_walk_template` [`DefId`] so Faber re-emission can
     /// recover the template's original name at retargeted call sites.
     pub field_walk_instance_templates: FxHashMap<DefId, DefId>,
+
+    /// Per-expression allowed conversion policy bitmasks recorded while
+    /// typechecking unbounded `<via V>` conversion templates (`HirId.0` -> bitmask
+    /// of accepted `ConversionPolicy::bit()` entries).
+    ///
+    /// Propagated across specialization clones so post-specialization validation
+    /// checks bound words against the real conversion checker's verdicts.
+    /// Transient per-analysis fact; never serialized into [`TypeTableSnapshot`].
+    pub conversion_policy_verdicts: FxHashMap<u32, u16>,
 }
 
 /// Opaque serialized view of a [`TypeTable`] for MIR images.
@@ -343,6 +352,7 @@ impl TypeTable {
             sinking_contract_bindings: handroll::FxHashSet::default(),
             field_walk_instance_names: FxHashMap::default(),
             field_walk_instance_templates: FxHashMap::default(),
+            conversion_policy_verdicts: FxHashMap::default(),
         };
 
         for prim in REQUIRED_PRIMITIVES {
@@ -743,6 +753,7 @@ impl TypeTable {
             sinking_contract_bindings: handroll::FxHashSet::default(),
             field_walk_instance_names: FxHashMap::default(),
             field_walk_instance_templates: FxHashMap::default(),
+            conversion_policy_verdicts: FxHashMap::default(),
         })
     }
 

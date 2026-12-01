@@ -334,6 +334,15 @@ fn conversio_params_rewrite_in_both_forms() {
     let bindings = [(v, Policy(hex)), (w, Param(v))];
     let mut types = TypeTable::default();
     let target_ty = types.primitive(radix_types::Primitive::Int);
+    let conversion_template_id = HirId(101);
+    let assign_template_id = HirId(102);
+    let expected_mask = radix_syntax::ConversionPolicy::Hex.bit();
+    types
+        .conversion_policy_verdicts
+        .insert(conversion_template_id.0, expected_mask);
+    types
+        .conversion_policy_verdicts
+        .insert(assign_template_id.0, expected_mask);
     let literal = || HirExpression {
         id: HirId(0),
         kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
@@ -341,6 +350,7 @@ fn conversio_params_rewrite_in_both_forms() {
         span: Span::default(),
     };
     let mut conversion = HirExpression {
+        id: conversion_template_id,
         kind: HirExpressionKind::Conversion {
             source: Box::new(literal()),
             target: HirConversionTarget::Type(target_ty),
@@ -352,6 +362,7 @@ fn conversio_params_rewrite_in_both_forms() {
         ..literal()
     };
     let mut assignment = HirExpression {
+        id: assign_template_id,
         kind: HirExpressionKind::ConversionAssign {
             target: Box::new(literal()),
             source: Box::new(literal()),
@@ -404,6 +415,7 @@ fn conversio_params_rewrite_in_both_forms() {
     // A later specialization resolves the forwarded parameter, rather than
     // recursively applying both bindings in the first instance.
     let mut forwarded = HirExpression {
+        id: assignment.id,
         kind: HirExpressionKind::ConversionAssign {
             target: Box::new(literal()),
             source: Box::new(literal()),
@@ -420,6 +432,18 @@ fn conversio_params_rewrite_in_both_forms() {
     assert_eq!(
         conversion_policy_exprs,
         vec![conversion.id, assignment.id, forwarded.id]
+    );
+    assert_eq!(
+        types.conversion_policy_verdicts.get(&conversion.id.0),
+        Some(&expected_mask)
+    );
+    assert_eq!(
+        types.conversion_policy_verdicts.get(&assignment.id.0),
+        Some(&expected_mask)
+    );
+    assert_eq!(
+        types.conversion_policy_verdicts.get(&forwarded.id.0),
+        Some(&expected_mask)
     );
 }
 

@@ -228,6 +228,7 @@ impl TypeChecker<'_> {
     /// assignment HIR; a destination type alone does not certify a preserved route.
     pub fn check_conversion_assign(
         &mut self,
+        expr_id: radix_hir::HirId,
         target: &mut HirExpression,
         source: &mut HirExpression,
         recovery: Option<&mut HirExpression>,
@@ -259,12 +260,14 @@ impl TypeChecker<'_> {
         }
         let mut conversion_target = HirConversionTarget::Type(target_ty);
         let mut route = None;
-        let result_ty = self.check_conversion(
+        let result_ty = self.check_conversion_with_id(
+            expr_id,
             source,
             &mut conversion_target,
             params,
             recovery,
             &mut route,
+            true,
             span,
         );
         // `↤` carries no conversion row to its backends yet: an `ordo` row

@@ -101,6 +101,8 @@ const ISSUE_DECIMAL_ENDIAN_HINT_REJECTED: &str = "decimal_endianness_hint_reject
 // named (`via floor|ceil|half_even|trunc`).
 const ISSUE_FLOAT_TO_INTEGER_REQUIRES_ROUNDING: &str = "float_to_integer_requires_rounding";
 const ISSUE_CONVERSION_VIA_UNKNOWN_HINT: &str = "conversio_via_unknown_hint";
+const ISSUE_CONVERSION_VIA_POLICY_PARAM_INFERRED_SINK: &str =
+    "conversio_via_policy_param_inferred_sink";
 const ISSUE_BYTES_TO_BIVALENS_UNSUPPORTED: &str = "octeti_to_bivalens_unsupported";
 const ISSUE_LIST_TO_TEXT_UNSUPPORTED: &str = "lista_to_textus_unsupported";
 const ISSUE_TEXT_TO_LIST_UNSUPPORTED: &str = "textus_to_lista_unsupported";
@@ -909,13 +911,40 @@ impl TypeChecker<'_> {
     ///
     /// Foreign or invalid arena IDs can panic during lookup. HIR IDs, type and
     /// index IDs, and hint symbols must belong to the checker's analysis.
+    #[cfg(test)]
     pub fn check_conversion(
         &mut self,
         source: &mut HirExpression,
         target: &mut HirConversionTarget,
         params: &[Symbol],
-        mut recovery: Option<&mut HirExpression>,
+        recovery: Option<&mut HirExpression>,
         route: &mut Option<radix_hir::HirConversionRoute>,
+        span: radix_lexer::Span,
+    ) -> TypeId {
+        self.check_conversion_with_id(
+            radix_hir::HirId(0),
+            source,
+            target,
+            params,
+            recovery,
+            route,
+            false,
+            span,
+        )
+    }
+
+    /// Check an authored runtime conversion while recording per-expression
+    /// policy-parameter verdicts against `expr_id`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn check_conversion_with_id(
+        &mut self,
+        expr_id: radix_hir::HirId,
+        source: &mut HirExpression,
+        target: &mut HirConversionTarget,
+        params: &[Symbol],
+        recovery: Option<&mut HirExpression>,
+        route: &mut Option<radix_hir::HirConversionRoute>,
+        is_assign: bool,
         span: radix_lexer::Span,
     ) -> TypeId {
         *route = None;
@@ -946,6 +975,181 @@ impl TypeChecker<'_> {
         if !self.check_float_conversion_constant(source, target_resolved, span) {
             return self.error_type;
         }
+        if self.conversion_has_symbolic_policy(params) {
+            return self.check_symbolic_policy_conversion(
+                expr_id,
+                source,
+                source_ty,
+                *target,
+                target_resolved,
+                params,
+                recovery,
+                is_assign,
+                span,
+            );
+        }
+        self.check_conversion_rows(
+            source,
+            source_ty,
+            target,
+            target_resolved,
+            params,
+            recovery,
+            route,
+            span,
+        )
+    }
+
+    /// True when the active error sink would be inferred or accumulated by a
+    /// bare failable conversion, making the template's failure channel depend on
+    /// an unbounded `<via V>` policy binding.
+    fn conversion_sink_is_policy_dependent(&self) -> bool {
+        match self.body.error_sink {
+            Some(ErrorSink::Trap { .. }) => true,
+            Some(ErrorSink::Function(ty) | ErrorSink::Local(ty)) => {
+                self.is_infer(self.resolve_inferred_type(ty))
+            }
+            None => false,
+        }
+    }
+
+    /// Probe every closed conversion policy word through the real row dispatch
+    /// in the template's own context, storing the accepted bitmask on `types`
+    /// for specialization to query without duplicating conversion rules.
+    #[allow(clippy::too_many_arguments)]
+    fn check_symbolic_policy_conversion(
+        &mut self,
+        expr_id: radix_hir::HirId,
+        source: &mut HirExpression,
+        source_ty: TypeId,
+        target: TypeId,
+        target_resolved: TypeId,
+        params: &[Symbol],
+        mut recovery: Option<&mut HirExpression>,
+        is_assign: bool,
+        span: radix_lexer::Span,
+    ) -> TypeId {
+        if self.types.equals(source_ty, self.error_type)
+            || self.types.equals(target_resolved, self.error_type)
+        {
+            return self.error_type;
+        }
+        if recovery.is_none() && self.conversion_sink_is_policy_dependent() {
+            self.invalid_conversion(ISSUE_CONVERSION_VIA_POLICY_PARAM_INFERRED_SINK, span);
+            return target_resolved;
+        }
+        if let Some(recovery_expr) = recovery.as_deref_mut() {
+            self.note_conversion_recovery_checked(recovery_expr, target_resolved);
+        }
+        let mut allowed_mask: u16 = 0;
+        let Some(interner) = self.interner else {
+            self.types
+                .conversion_policy_verdicts
+                .insert(expr_id.0, allowed_mask);
+            return target_resolved;
+        };
+        for policy in radix_syntax::ConversionPolicy::ALL {
+            let Some(policy_sym) = interner.lookup(policy.keyword_key()) else {
+                continue;
+            };
+            let probe_params: Vec<Symbol> = params
+                .iter()
+                .map(|param| {
+                    if radix_types::parse_explicit_policy(interner.resolve(*param)).is_some() {
+                        policy_sym
+                    } else {
+                        *param
+                    }
+                })
+                .collect();
+            let errors_len = self.errors.len();
+            let saved_pending_conversion = self.expr_handoff.pending_conversion;
+            let saved_failable_calls = self.failable_calls.clone();
+            let saved_substitutions = self.substitutions.borrow().clone();
+            let saved_union_members = self.union_members.borrow().clone();
+            let saved_index_infer = self.index_infer.clone();
+            let saved_occurs_cache = self.occurs_cache.clone();
+            let saved_canonical_cache = self.canonical_cache.clone();
+            let saved_probing =
+                std::mem::replace(&mut self.expr_handoff.probing_conversion_policy, true);
+
+            let mut probe_target = target;
+            let mut probe_route = None;
+            let probe_ty = self.check_conversion_rows(
+                source,
+                source_ty,
+                &mut probe_target,
+                target_resolved,
+                &probe_params,
+                recovery.as_deref_mut(),
+                &mut probe_route,
+                span,
+            );
+            let assign_route_rejected = is_assign
+                && matches!(
+                    probe_route,
+                    Some(radix_hir::HirConversionRoute::Enum { .. })
+                );
+            let probe_ok = !self.errors[errors_len..]
+                .iter()
+                .any(SemanticError::is_error)
+                && !self.types.equals(probe_ty, self.error_type)
+                && !assign_route_rejected;
+
+            self.expr_handoff.probing_conversion_policy = saved_probing;
+            self.errors.truncate(errors_len);
+            self.expr_handoff.pending_conversion = saved_pending_conversion;
+            self.failable_calls = saved_failable_calls;
+            *self.substitutions.borrow_mut() = saved_substitutions;
+            *self.union_members.borrow_mut() = saved_union_members;
+            self.index_infer = saved_index_infer;
+            self.occurs_cache = saved_occurs_cache;
+            self.canonical_cache = saved_canonical_cache;
+
+            if probe_ok {
+                allowed_mask |= policy.bit();
+            }
+        }
+        self.types
+            .conversion_policy_verdicts
+            .insert(expr_id.0, allowed_mask);
+        target_resolved
+    }
+
+    /// Reject an unexpected `via` hint on a conversion row that takes no hint.
+    fn reject_conversion_via_hint_unsupported(
+        &mut self,
+        params: &[Symbol],
+        span: radix_lexer::Span,
+    ) -> TypeId {
+        let hint = self
+            .interner
+            .and_then(|interner| params.first().map(|p| interner.resolve(*p).to_owned()))
+            .unwrap_or_default();
+        self.errors.push(
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::ConversionViaTargetTakesNoHint,
+                SemanticErrorKind::ConversionInvalid,
+                span,
+            )
+            .with_arg("hint", hint),
+        );
+        self.error_type
+    }
+
+    /// Concrete conversion row dispatch shared by direct checks and symbolic-policy probes.
+    #[allow(clippy::too_many_arguments)]
+    fn check_conversion_rows(
+        &mut self,
+        source: &mut HirExpression,
+        source_ty: TypeId,
+        target: &mut TypeId,
+        target_resolved: TypeId,
+        params: &[Symbol],
+        mut recovery: Option<&mut HirExpression>,
+        route: &mut Option<radix_hir::HirConversionRoute>,
+        span: radix_lexer::Span,
+    ) -> TypeId {
         // A float or decimal into an integer family names its rounding; a
         // rounding hint on any other pairing is an unknown hint.
         let Ok(rounded) = self.check_rounding_conversion(source_ty, target_resolved, params, span)
@@ -1052,6 +1256,9 @@ impl TypeChecker<'_> {
         if let Some((result_ty, ordo_route)) =
             self.check_ordo_conversion(source_ty, target_resolved, recovery.as_deref_mut(), span)
         {
+            if !params.is_empty() {
+                return self.reject_conversion_via_hint_unsupported(params, span);
+            }
             *route = ordo_route;
             return result_ty;
         }
@@ -1061,6 +1268,9 @@ impl TypeChecker<'_> {
         // Recovery is refused; rounded float sources can still fail on NaN
         // or infinity and are checked separately below.
         if self.is_policy_word(target_resolved) {
+            if !rounded && !params.is_empty() {
+                return self.reject_conversion_via_hint_unsupported(params, span);
+            }
             if !rounded && !self.is_policy_word_conversion_source(source_ty) {
                 self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSION, span);
                 return self.error_type;
@@ -1158,6 +1368,9 @@ impl TypeChecker<'_> {
 
         if let Some(result_ty) = self.check_json_genus_conversion(source_ty, target_resolved, span)
         {
+            if !params.is_empty() {
+                return self.reject_conversion_via_hint_unsupported(params, span);
+            }
             self.settle_conversion_result(recovery, source_ty, target_resolved, span);
             return result_ty;
         }
@@ -1173,6 +1386,9 @@ impl TypeChecker<'_> {
             faber_served,
             span,
         ) {
+            if !params.is_empty() {
+                return self.reject_conversion_via_hint_unsupported(params, span);
+            }
             if let Some(recovery) = recovery {
                 self.note_conversion_recovery_checked(recovery, target_resolved);
             }
@@ -1182,6 +1398,9 @@ impl TypeChecker<'_> {
         if let Some(result_ty) =
             self.check_intervallum_materialize_conversion(source_ty, target_resolved, span)
         {
+            if !params.is_empty() {
+                return self.reject_conversion_via_hint_unsupported(params, span);
+            }
             if let Some(recovery) = recovery {
                 self.note_conversion_recovery_checked(recovery, target_resolved);
             }
@@ -1207,6 +1426,9 @@ impl TypeChecker<'_> {
         }
 
         if self.is_bounded_ascii_conversion(source_ty, target_resolved) {
+            if !params.is_empty() {
+                return self.reject_conversion_via_hint_unsupported(params, span);
+            }
             if let Some(error_ty) =
                 self.check_bounded_string_literal_overflow(source, target_resolved, span)
             {
@@ -1217,6 +1439,9 @@ impl TypeChecker<'_> {
         }
 
         if self.is_bounded_text_conversion(source_ty, target_resolved) {
+            if !params.is_empty() {
+                return self.reject_conversion_via_hint_unsupported(params, span);
+            }
             if let Some(error_ty) =
                 self.check_bounded_string_literal_overflow(source, target_resolved, span)
             {
@@ -1227,11 +1452,17 @@ impl TypeChecker<'_> {
         }
 
         if self.is_bounded_bytes_conversion(source_ty, target_resolved) {
+            if !params.is_empty() {
+                return self.reject_conversion_via_hint_unsupported(params, span);
+            }
             self.settle_conversion_result(recovery, source_ty, target_resolved, span);
             return target_resolved;
         }
 
         if self.is_bounded_list_conversion(source_ty, target_resolved) {
+            if !params.is_empty() {
+                return self.reject_conversion_via_hint_unsupported(params, span);
+            }
             // A literal source has a statically known length: outside the
             // target's length range it is a compile-time refusal, not a
             // recovery value.
@@ -1253,6 +1484,9 @@ impl TypeChecker<'_> {
             resolve_bounded_lista_padded_shape(source_ty, target_resolved, self.types)
                 .or_else(|| self.literal_padded_shape(source, source_ty, target_resolved))
         {
+            if !params.is_empty() {
+                return self.reject_conversion_via_hint_unsupported(params, span);
+            }
             // The MIR padded-snapshot arm lowers its shape carrier as
             // `lista<numerus>`; intern it here like the flat path does.
             self.register_list_to_tensor_conversion_prereqs();
@@ -1385,12 +1619,18 @@ impl TypeChecker<'_> {
             recovery.as_deref_mut(),
             span,
         ) {
+            if !params.is_empty() {
+                return self.reject_conversion_via_hint_unsupported(params, span);
+            }
             return result_ty;
         }
 
         if let Some(result_ty) =
             self.check_list_to_matrix_conversion(source, source_ty, target_carrier, span)
         {
+            if !params.is_empty() {
+                return self.reject_conversion_via_hint_unsupported(params, span);
+            }
             if !self.types.equals(result_ty, self.error_type)
                 && let Some(recovery) = recovery
             {
@@ -1414,6 +1654,9 @@ impl TypeChecker<'_> {
             && let Some(result_ty) =
                 self.check_bounded_list_to_vector_conversion(source_ty, target_carrier, span)
         {
+            if !params.is_empty() {
+                return self.reject_conversion_via_hint_unsupported(params, span);
+            }
             if !self.types.equals(result_ty, self.error_type)
                 && let Some(recovery) = recovery
             {
@@ -1425,6 +1668,9 @@ impl TypeChecker<'_> {
         if let Some(result_ty) =
             self.check_list_to_vector_conversion(source, source_ty, target_carrier, span)
         {
+            if !params.is_empty() {
+                return self.reject_conversion_via_hint_unsupported(params, span);
+            }
             if !self.types.equals(result_ty, self.error_type)
                 && let Some(recovery) = recovery
             {
@@ -1436,6 +1682,9 @@ impl TypeChecker<'_> {
         if let Some(witnessed) =
             super::tensor_index::conversion_value_shape_target(self, source_ty, *target)
         {
+            if !params.is_empty() {
+                return self.reject_conversion_via_hint_unsupported(params, span);
+            }
             // A value-shape target figura (`flat ↦ tensor<f32, shape>`) is
             // authoritative through its binding's shape witness: rewrite the
             // HIR target so check and MIR lowering share the static extents.
@@ -1461,6 +1710,9 @@ impl TypeChecker<'_> {
         }
 
         if self.record_conversion_requires_reconstruction(source_ty, target_resolved) {
+            if !params.is_empty() {
+                return self.reject_conversion_via_hint_unsupported(params, span);
+            }
             // A record and a genus with exactly the same fields convert field
             // by field in either direction; the lowerers dispatch on the pair.
             if self.record_genus_conversion_is_structural(source_ty, target_resolved) {
@@ -1483,6 +1735,9 @@ impl TypeChecker<'_> {
             .conversion_row_for(self.resolve_inferred_type(source_ty), target_resolved)
             && let Some(fn_id) = row.fn_def_id
         {
+            if !params.is_empty() {
+                return self.reject_conversion_via_hint_unsupported(params, span);
+            }
             let channel = self.functions.get(&fn_id).and_then(|sig| sig.err);
             if let Some(channel) = channel {
                 if let Some(recovery) = recovery {
@@ -3009,6 +3264,9 @@ impl TypeChecker<'_> {
         recovery: &mut HirExpression,
         target_resolved: TypeId,
     ) {
+        if self.expr_handoff.probing_conversion_policy {
+            return;
+        }
         // Check under the target as expected type so literal operands erase
         // their exact bounds exactly like a declared-type initializer
         // (`sit lista<numerus> x ← [0]`).

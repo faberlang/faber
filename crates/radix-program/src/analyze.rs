@@ -236,6 +236,9 @@ pub struct AnalyzedProgram {
     /// Whether authored constants are preserved across folding/store gates, forwarded
     /// from package analysis config to post-specialization concrete numeric gates.
     pub keep_authored_constants: bool,
+    /// Package-level reader locale pack from analysis config, used as fallback when a
+    /// specialized provider carries no file-specific pack.
+    pub locale_pack: Option<radix_module::locale::LocalePack>,
 }
 
 impl AnalyzedProgram {
@@ -259,6 +262,7 @@ impl AnalyzedProgram {
             routes: crate::route_table::RouteTable::default(),
             device_mode: radix_types::DeviceMode::default(),
             keep_authored_constants: false,
+            locale_pack: None,
         }
     }
 
@@ -294,6 +298,7 @@ impl AnalyzedProgram {
             routes: self.routes.clone(),
             device_mode: self.device_mode,
             keep_authored_constants: self.keep_authored_constants,
+            locale_pack: self.locale_pack.clone(),
         }
     }
 
@@ -392,6 +397,8 @@ pub struct AnalyzedProgramNode {
     /// Library import closure in dependency-first order, deduplicated by library
     /// identity. Empty when no library imports are reachable.
     pub expanded_library_imports: Vec<LibraryImportBinding>,
+    /// Reader locale pack resolved for this file before lexing and analysis.
+    pub locale_pack: Option<radix_module::locale::LocalePack>,
 }
 
 /// Product manifest validation callback, invoked before source loading.
@@ -1161,6 +1168,7 @@ fn analyze_package_spec_with_deadline(
                     export_names: export_names.clone(),
                     namespace_exports: namespace_exports.clone(),
                     expanded_library_imports: file.expanded_library_imports.clone(),
+                    locale_pack: file.locale_pack.clone(),
                 },
             );
             let deferred = crate::mir::praefixum_link::evaluate_deferred_module(
@@ -1237,6 +1245,7 @@ fn analyze_package_spec_with_deadline(
                     export_names: export_names.clone(),
                     namespace_exports: namespace_exports.clone(),
                     expanded_library_imports: file.expanded_library_imports.clone(),
+                    locale_pack: file.locale_pack.clone(),
                 },
             );
         }
@@ -1251,6 +1260,7 @@ fn analyze_package_spec_with_deadline(
                 export_names,
                 namespace_exports,
                 expanded_library_imports: file.expanded_library_imports.clone(),
+                locale_pack: file.locale_pack.clone(),
             },
         );
     }
@@ -1295,6 +1305,7 @@ fn analyze_package_spec_with_deadline(
         routes,
         device_mode: session.config.device_mode,
         keep_authored_constants: session.config.keep_authored_constants,
+        locale_pack: session.config.locale_pack.clone(),
     };
 
     #[cfg(feature = "hir-rust")]

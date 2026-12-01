@@ -947,6 +947,7 @@ pub fn analyze_with_cli(
     );
 
     passes::typecheck::intern_place_temporaries(&hir, interner);
+    passes::typecheck::intern_conversion_policies(interner);
     let mut shape_obligations = ShapeObligationTable::default();
     let mut tensor_edge_policies = TensorEdgePolicyTable::default();
     let mut dead_call_defaults = Vec::new();
@@ -1115,6 +1116,15 @@ pub fn analyze_with_cli(
         let air_report =
             passes::air_specialize::specialize(&mut hir, &mut radix_lanes, &mut types, interner);
         diagnostics.extend(air_report.unmatched_policy_dispatch_errors());
+        diagnostics.extend(
+            passes::numeric_specialize::validate_specialized_conversion_policies(
+                &mut hir,
+                &air_report,
+                &types,
+                interner,
+                config.locale_pack.as_ref(),
+            ),
+        );
     }
 
     // Named unroll + AIR purity: concrete-N `itera ab` → straight line, before

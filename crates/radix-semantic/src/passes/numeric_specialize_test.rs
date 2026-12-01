@@ -1049,3 +1049,273 @@ functio caller({actual} x) → lista<MyBits, magnitudo {capacity}> {{
         assert!(result.is_ok(), "{source}: {result:?}");
     }
 }
+
+#[test]
+fn conversion_via_policy_param_accepts_forwarded_valid_bindings_and_rejects_mismatches() {
+    let cases = [
+        // Forwarded two functions: infallible endian read + fallible radix parse with ⊥.
+        (
+            "forwarded_endian_and_radix_accept",
+            r#"
+functio leaf_endian<via E>(lista<b8, magnitudo 4> raw) → u32 {
+    redde raw ↦ u32 via E
+}
+functio mid_endian<via E>(lista<b8, magnitudo 4> raw) → u32 {
+    redde leaf_endian<via E>(raw)
+}
+functio leaf_radix<via R>(textus s) → u32 {
+    varia u32 out ← 0
+    out ↤ s via R ⊥ 0
+    redde out
+}
+functio mid_radix<via R>(textus s) → u32 {
+    redde leaf_radix<via R>(s)
+}
+incipit {
+    sit u32 seed ← 258
+    sit lista<b8, magnitudo 4> raw ← seed ↦ lista<b8, magnitudo 4> via be
+    nota mid_endian<via be>(raw)
+    nota mid_radix<via hex>("ff")
+}
+"#,
+            None,
+        ),
+        // Endian read bound to radix hint -> SEM016 conversio_via_policy_param_mismatch.
+        (
+            "endian_bound_to_hex_rejects",
+            r#"
+functio read_u32<via E>(lista<b8, magnitudo 4> raw) → u32 {
+    redde raw ↦ u32 via E
+}
+incipit {
+    sit u32 seed ← 258
+    sit lista<b8, magnitudo 4> raw ← seed ↦ lista<b8, magnitudo 4> via be
+    nota read_u32<via hex>(raw)
+}
+"#,
+            Some("hex"),
+        ),
+        // Non-conversion policy word (e.g. `summa`) -> SEM016 conversio_via_policy_param_mismatch.
+        (
+            "non_conversion_policy_word_rejects",
+            r#"
+functio parse_u32<via R>(textus s) → u32 {
+    redde s ↦ u32 via R ⊥ 0
+}
+incipit {
+    nota parse_u32<via summa>("ff")
+}
+"#,
+            Some("summa"),
+        ),
+        // Concrete ASCII literal capacity check: 255 fits ascii<2> in hex (2 digits) but not ascii<1> or oct (3 digits).
+        (
+            "ascii_pack_literal_capacity_hex_fits_2",
+            r#"
+functio pack2<via R>() → ascii<magnitudo 2> {
+    redde 255 ↦ ascii<magnitudo 2> via R
+}
+incipit {
+    nota pack2<via hex>()
+}
+"#,
+            None,
+        ),
+        (
+            "ascii_pack_literal_capacity_oct_overflows_2",
+            r#"
+functio pack2<via R>() → ascii<magnitudo 2> {
+    redde 255 ↦ ascii<magnitudo 2> via R
+}
+incipit {
+    nota pack2<via oct>()
+}
+"#,
+            Some("oct"),
+        ),
+        (
+            "ascii_pack_literal_capacity_hex_overflows_1",
+            r#"
+functio pack1<via R>() → ascii<magnitudo 1> {
+    redde 255 ↦ ascii<magnitudo 1> via R
+}
+incipit {
+    nota pack1<via hex>()
+}
+"#,
+            Some("hex"),
+        ),
+        // Fallibility context parity: unhandled fallible rounding rejects, explicit `⇥ textus` accepts.
+        (
+            "unhandled_fallible_rounding_rejects",
+            r#"
+functio quantize<via R>(f32 x) → i32 {
+    redde x ↦ i32 via R
+}
+incipit {
+    nota quantize<via floor>(1.5 ↦ f32)
+}
+"#,
+            Some("floor"),
+        ),
+        (
+            "explicit_channel_fallible_rounding_accepts",
+            r#"
+functio quantize<via R>(f32 x) → i32 ⇥ textus {
+    redde x ↦ i32 via R
+}
+incipit {
+    nota quantize<via floor>(1.5 ↦ f32)
+}
+"#,
+            None,
+        ),
+        // Assignment form (`↤`) rejects incompatible hint binding too.
+        (
+            "assign_form_mismatch_rejects",
+            r#"
+functio assign_parse<via R>(textus s) → u32 {
+    varia u32 out ← 0
+    out ↤ s via R ⊥ 0
+    redde out
+}
+incipit {
+    nota assign_parse<via be>("ff")
+}
+"#,
+            Some("be"),
+        ),
+        // `code` hint: `littera ↦ u32` is infallible; `u32 ↦ littera` is fallible and needs handler/recovery.
+        (
+            "code_infallible_char_to_u32_accepts",
+            r#"
+functio to_cp<via C>(littera ch) → u32 {
+    redde ch ↦ u32 via C
+}
+incipit {
+    nota to_cp<via code>('A')
+}
+"#,
+            None,
+        ),
+        (
+            "code_unhandled_u32_to_char_rejects",
+            r#"
+functio from_cp<via C>(u32 n) → littera {
+    redde n ↦ littera via C
+}
+incipit {
+    nota from_cp<via code>(65 ↦ u32)
+}
+"#,
+            Some("code"),
+        ),
+    ];
+
+    for (label, source, expected_rejected_hint) in cases {
+        let mut fixture = analyze_source_for_target_la(source, Target::MirClif);
+        assert!(
+            fixture.success(),
+            "{label}: template analysis failed: {:?}",
+            fixture.diagnostics
+        );
+        let result = super::specialize(
+            &mut fixture.hir.take().expect("typed HIR"),
+            &fixture.resolver,
+            &mut fixture.radix_lanes.clone(),
+            &mut fixture.types.clone(),
+            &mut fixture.interner.clone(),
+        );
+        if let Some(hint) = expected_rejected_hint {
+            let errors = result.expect_err(label);
+            assert!(
+                errors.iter().any(|err| {
+                    matches!(err.kind, SemanticErrorKind::ConversionInvalid)
+                        && err.issue() == Some("conversio_via_policy_param_mismatch")
+                        && err
+                            .args
+                            .iter()
+                            .any(|arg| arg.name == "hint" && arg.value == hint)
+                }),
+                "{label}: expected SEM016 conversio_via_policy_param_mismatch(hint={hint}), got {errors:?}"
+            );
+        } else {
+            assert!(result.is_ok(), "{label}: unexpected error: {result:?}");
+        }
+    }
+}
+
+#[test]
+fn conversion_via_policy_param_refuses_inferred_sink_and_trap_hole() {
+    let rejected_cases = [
+        (
+            "fac_cape_inferred_sink",
+            r#"
+functio parse_in_catch<via R>(textus s) → u32 {
+    fac {
+        redde s ↦ u32 via R
+    } cape err {
+        redde 0 ↦ u32
+    }
+}
+"#,
+        ),
+        (
+            "capta_trap_hole",
+            r#"
+functio parse_in_trap<via R>(textus s) {
+    sit _ r ← capta {
+        redde s ↦ u32 via R
+    }
+    nota r
+}
+"#,
+        ),
+    ];
+    for (label, source) in rejected_cases {
+        let fixture = analyze_source_for_target_la(source, Target::MirClif);
+        assert!(
+            fixture.diagnostics.iter().any(|err| {
+                matches!(err.kind, SemanticErrorKind::ConversionInvalid)
+                    && err.issue() == Some("conversio_via_policy_param_inferred_sink")
+            }),
+            "{label}: expected SEM016 conversio_via_policy_param_inferred_sink, got {:?}",
+            fixture.diagnostics
+        );
+    }
+
+    // Inline `⊥` recovery inside `fac`/`cape` is policy-independent and accepted.
+    let accepted = r#"
+functio parse_with_inline_recovery<via R>(textus s) → u32 {
+    fac {
+        redde s ↦ u32 via R ⊥ (0 ↦ u32)
+    } cape err {
+        redde 0 ↦ u32
+    }
+}
+"#;
+    let fixture = analyze_source_for_target_la(accepted, Target::MirClif);
+    assert!(
+        fixture.success(),
+        "inline recovery should be accepted: {:?}",
+        fixture.diagnostics
+    );
+}
+
+#[test]
+fn conversion_via_bits_stays_retired_even_when_declared_as_policy_param() {
+    let source = r#"
+functio bad<via Bits>(f32 x) → u32 {
+    redde x ↦ u32 via Bits
+}
+"#;
+    let fixture = analyze_source_for_target_la(source, Target::MirClif);
+    assert!(
+        fixture.diagnostics.iter().any(|err| {
+            matches!(err.kind, SemanticErrorKind::ConversionInvalid)
+                && err.issue() == Some("conversio_via_bits_retired")
+        }),
+        "expected conversio_via_bits_retired, got {:?}",
+        fixture.diagnostics
+    );
+}

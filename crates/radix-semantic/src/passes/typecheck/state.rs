@@ -1212,6 +1212,10 @@ pub(crate) struct ExprHandoffState {
     pub(crate) pending_shaped_compare: Option<super::ops::shaped_compare::ShapedCompareRewrite>,
     /// When set, the next checked closure's first parameter is a chorda scalar predicate slot.
     pub(crate) mark_chorda_scalar_closure_param: bool,
+    /// When set, `check_conversion_rows` is probing candidate concrete policies for a
+    /// symbolic `<via V>` conversion; recovery expressions are already checked once by the
+    /// caller and must not be re-typechecked per probe.
+    pub(crate) probing_conversion_policy: bool,
 }
 
 impl ExprHandoffState {

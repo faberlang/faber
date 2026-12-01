@@ -2771,10 +2771,12 @@ impl Lowerer<'_> {
         via: &radix_syntax::PolicyClause,
         authored: &str,
     ) -> Option<radix_diagnostics::DiagnosticId> {
-        if via.policy.is_some() || call_arg_names_caller_policy_param(self, via.word.name) {
+        if via.policy.is_some() {
             None
         } else if authored == "Bits" {
             Some(radix_diagnostics::DiagnosticId::ConversionViaBitsRetired)
+        } else if call_arg_names_caller_policy_param(self, via.word.name) {
+            None
         } else {
             Some(radix_diagnostics::DiagnosticId::ConversionViaUnknownHint)
         }

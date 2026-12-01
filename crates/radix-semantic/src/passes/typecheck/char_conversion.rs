@@ -96,6 +96,10 @@ impl TypeChecker<'_> {
                 return Some(self.error_type);
             };
             row
+        } else if !params.is_empty() {
+            // Non-`code` hints (e.g. `hex` on `littera ↦ u32` or `42 ↦ ascii via hex`)
+            // belong to later hint-aware rows and the fallback hint validator.
+            return None;
         } else {
             self.littera_text_row(source, target_resolved)?
         };

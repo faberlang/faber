@@ -18,9 +18,10 @@ use crate::{
     TypeParamConstraint, TypeTable,
 };
 use handroll::FxHashSet;
-use radix_hir::visit::{HirVisitor, walk_expr, walk_stmt};
+use radix_hir::visit::{HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut, walk_stmt};
 use radix_hir::{
-    DefId, HirExpression, HirExpressionKind, HirFunction, HirModule, HirStatement, HirStatementKind,
+    DefId, HirExpression, HirExpressionKind, HirFunction, HirId, HirModule, HirStatement,
+    HirStatementKind,
 };
 use radix_lexer::{Interner, Span};
 
@@ -123,6 +124,39 @@ pub fn specialize_with_options(
     refuse_cross_module: bool,
     remove_unused_templates: bool,
 ) -> Result<AirSpecializationReport, Vec<SemanticError>> {
+    specialize_with_options_and_locale(
+        hir,
+        resolver,
+        lanes,
+        types,
+        interner,
+        include_kernels,
+        refuse_cross_module,
+        remove_unused_templates,
+        None,
+    )
+}
+
+/// Like [`specialize_with_options`], accepting the reader locale pack so localized
+/// conversion policy bindings resolve and canonicalize against the active surface.
+///
+/// # Errors
+///
+/// Returns cross-module numeric-generic refusals, instance store/bits range diagnostics,
+/// or `SEM016 conversio_via_policy_param_mismatch` when a specialized conversion `via`
+/// policy binding is rejected by the real conversion checker's template verdicts.
+#[allow(clippy::too_many_arguments)]
+pub fn specialize_with_options_and_locale(
+    hir: &mut HirModule,
+    resolver: &Resolver,
+    lanes: &mut RadixLaneMetadata,
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    include_kernels: bool,
+    refuse_cross_module: bool,
+    remove_unused_templates: bool,
+    locale_pack: Option<&crate::LocalePack>,
+) -> Result<AirSpecializationReport, Vec<SemanticError>> {
     if refuse_cross_module {
         let errors = collect_cross_module_calls(hir, resolver, types, interner);
         if !errors.is_empty() {
@@ -143,11 +177,116 @@ pub fn specialize_with_options(
         selector,
         remove_unused_templates,
     );
-    let errors = check_instance_constant_stores(hir, &report, types);
+    let mut errors = check_instance_constant_stores(hir, &report, types);
+    errors.extend(validate_specialized_conversion_policies(
+        hir,
+        &report,
+        types,
+        interner,
+        locale_pack,
+    ));
     if !errors.is_empty() {
         return Err(errors);
     }
     Ok(report)
+}
+
+/// Validate concrete conversion `via` policy bindings substituted by specialization
+/// against the per-expression verdicts recorded by the real conversion checker during
+/// template typechecking.
+///
+/// Accepted localized policy words are normalized to their canonical keyword key so
+/// downstream MIR/codegen backends see the same spelling as direct `via` clauses.
+pub fn validate_specialized_conversion_policies(
+    hir: &mut HirModule,
+    report: &AirSpecializationReport,
+    types: &TypeTable,
+    interner: &mut Interner,
+    locale_pack: Option<&crate::LocalePack>,
+) -> Vec<SemanticError> {
+    if report.conversion_policy_exprs.is_empty() {
+        return Vec::new();
+    }
+    let instances: FxHashSet<DefId> = report.instance_defs.iter().map(|(_, def)| *def).collect();
+    let targets: FxHashSet<HirId> = report.conversion_policy_exprs.iter().copied().collect();
+    let mut validator = ConversionPolicyValidator {
+        types,
+        interner,
+        locale_pack,
+        targets,
+        errors: Vec::new(),
+    };
+    for item in &mut hir.items {
+        if instances.contains(&item.def_id)
+            && let radix_hir::HirItemKind::Function(function) = &mut item.kind
+        {
+            validator.visit_function_mut(function);
+        }
+    }
+    validator.errors
+}
+
+struct ConversionPolicyValidator<'a> {
+    types: &'a TypeTable,
+    interner: &'a mut Interner,
+    locale_pack: Option<&'a crate::LocalePack>,
+    targets: FxHashSet<HirId>,
+    errors: Vec<SemanticError>,
+}
+
+impl ConversionPolicyValidator<'_> {
+    fn validate_params(&mut self, expr_id: HirId, params: &mut [radix_lexer::Symbol], span: Span) {
+        let mask = self
+            .types
+            .conversion_policy_verdicts
+            .get(&expr_id.0)
+            .copied()
+            .unwrap_or(0);
+        for param in params {
+            let raw = self.interner.resolve(*param).to_owned();
+            if radix_types::parse_explicit_policy(&raw).is_some() {
+                continue;
+            }
+            let policy = match self.locale_pack {
+                Some(pack) => crate::locale::conversion_policy_word(pack, &raw),
+                None => radix_syntax::ConversionPolicy::from_key(&raw),
+            };
+            if let Some(policy) = policy
+                && (mask & policy.bit()) != 0
+            {
+                let canonical = policy.keyword_key();
+                if raw != canonical {
+                    *param = self.interner.intern(canonical);
+                }
+            } else {
+                self.errors.push(
+                    SemanticError::from_id(
+                        DiagnosticId::ConversionViaPolicyParamMismatch,
+                        SemanticErrorKind::ConversionInvalid,
+                        span,
+                    )
+                    .with_arg("hint", raw),
+                );
+            }
+        }
+    }
+}
+
+impl HirVisitorMut for ConversionPolicyValidator<'_> {
+    fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+        if self.targets.contains(&expr.id) {
+            let expr_id = expr.id;
+            let span = expr.span;
+            match &mut expr.kind {
+                HirExpressionKind::Conversion { params, .. }
+                | HirExpressionKind::ConversionAssign { params, .. } => {
+                    self.validate_params(expr_id, params, span);
+                }
+                _ => {}
+            }
+        }
+        walk_expr_mut(self, expr);
+    }
 }
 
 /// Apply the concrete compile-time store rule to each new instance.
