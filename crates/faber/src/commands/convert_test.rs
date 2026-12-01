@@ -1832,23 +1832,34 @@ fn convert_en_to_la_to_en_preserves_inline_comments() {
 /// writes canonical member names, so reemit reanalysis must install imported
 /// interfaces at their canonical surface instead of skipping each row as
 /// `WARN014` and reporting the emitted calls as unresolved (`CODEGEN006`).
+///
+/// The `hi` and `th-TH` reader packs carry the full member table and pin the
+/// same complete-document property for their scripts; `la` is the control.
 #[test]
 fn convert_to_sparse_library_pack_emits_full_document() {
-    for (example, ar_golden, la_golden) in [
+    for (example, goldens) in [
         (
             "reference/operator-group/transpose/glyph-transpose.fab",
-            "format/convert-transpose-ar.expected",
-            "format/convert-transpose-la.expected",
+            [
+                ("ar", "format/convert-transpose-ar.expected"),
+                ("hi", "format/convert-transpose-hi.expected"),
+                ("th-TH", "format/convert-transpose-th-TH.expected"),
+                ("la", "format/convert-transpose-la.expected"),
+            ],
         ),
         (
             "reference/concept/async-fs-leget/async-solum-leget.fab",
-            "format/convert-async-ar.expected",
-            "format/convert-async-la.expected",
+            [
+                ("ar", "format/convert-async-ar.expected"),
+                ("hi", "format/convert-async-hi.expected"),
+                ("th-TH", "format/convert-async-th-TH.expected"),
+                ("la", "format/convert-async-la.expected"),
+            ],
         ),
     ] {
         let path = example_path(example);
         let source = fs::read_to_string(&path).expect("read exemplar");
-        for (to, golden) in [("ar", ar_golden), ("la", la_golden)] {
+        for (to, golden) in goldens {
             let converted = super::super::format::convert_single_doc(
                 &path,
                 to,
@@ -1866,23 +1877,26 @@ fn convert_to_sparse_library_pack_emits_full_document() {
             );
         }
     }
-    // The emitted Arabic text keeps canonical library member names, which is why
-    // reanalysis resolves the interface at that surface.
+    // Every emitted script keeps canonical library member names (the bound name
+    // `charta` plus its `norma:fs` members), which is why reanalysis resolves the
+    // interface at that surface in each locale.
     let path = example_path("reference/concept/async-fs-leget/async-solum-leget.fab");
     let source = fs::read_to_string(&path).expect("read exemplar");
-    let converted = super::super::format::convert_single_doc(
-        &path,
-        "ar",
-        None,
-        &source,
-        radix::services::DiagnosticMode::Normal,
-        false,
-    )
-    .expect("convert async exemplar to Arabic");
-    assert!(
-        converted.contains("charta.write_file") && converted.contains("charta.read_file_async"),
-        "canonical library member names must survive conversion:\n{converted}"
-    );
+    for to in ["ar", "hi", "th-TH", "la"] {
+        let converted = super::super::format::convert_single_doc(
+            &path,
+            to,
+            None,
+            &source,
+            radix::services::DiagnosticMode::Normal,
+            false,
+        )
+        .unwrap_or_else(|status| panic!("async exemplar -> {to}: refused with status {status}"));
+        assert!(
+            converted.contains("charta.write_file") && converted.contains("charta.read_file_async"),
+            "{to}: canonical library member names must survive conversion:\n{converted}"
+        );
+    }
 }
 
 /// Exercise both the sparse Arabic pack and Latin control through the CLI.

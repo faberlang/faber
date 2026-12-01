@@ -2681,6 +2681,99 @@ fn warning_only_exemplars_format_with_full_output() {
     }
 }
 
+/// Target-bound imports format without a target.
+///
+/// The five concept exemplars author target-native imports (`go`, `ts`,
+/// `python`) whose frontmatter binds the program to that build target. The
+/// formatter runs targetless: the `HirFaber` analysis path must skip the
+/// target-bound import refusal (`SEM017` `import_target_bound`) the way
+/// compiling targets apply it, and the re-emitted document must keep each
+/// exemplar's own target word after `import`, before the path.
+#[test]
+fn target_bound_import_exemplars_format_without_a_target() {
+    for (example, target) in [
+        (
+            "reference/concept/go-import-forced/go-import-forced.fab",
+            "go",
+        ),
+        (
+            "reference/concept/go-target-bound/go-target-bound.fab",
+            "go",
+        ),
+        (
+            "reference/concept/ts-import-forced/ts-import-forced.fab",
+            "ts",
+        ),
+        (
+            "reference/concept/ts-target-bound/ts-target-bound.fab",
+            "ts",
+        ),
+        (
+            "reference/concept/python-import-condition/python-import-condition.fab",
+            "python",
+        ),
+    ] {
+        let path = example_path(example);
+        let source = fs::read_to_string(&path).expect("read exemplar");
+        let session = format_session(&path, None, &source).expect("format session");
+        let result = reemit_faber(
+            &session,
+            session
+                .config
+                .locale_pack
+                .as_ref()
+                .expect("format emission locale pack"),
+            &path.display().to_string(),
+            &source,
+        );
+        let output = result
+            .output
+            .as_ref()
+            .unwrap_or_else(|| {
+                panic!("{example}: target-bound import must re-emit a canonical document")
+            })
+            .code
+            .as_str();
+        assert!(
+            !result
+                .diagnostics
+                .iter()
+                .any(radix::module::diagnostics::Diagnostic::is_error),
+            "{example}: target-bound source must not error: {:?}",
+            result
+                .diagnostics
+                .iter()
+                .map(|d| (d.severity, d.code, d.issue()))
+                .collect::<Vec<_>>()
+        );
+        // Each exemplar keeps its own target word after `import` (the emitter
+        // writes it between the keyword and the path), not a generic import form.
+        let import_head = format!("import {target} \"");
+        assert!(
+            output.contains(&import_head),
+            "{example}: re-emitted import must retain its `{target}` target word:\n{output}"
+        );
+
+        let formatted = match super::format::format_single_doc_with_pack(
+            &path,
+            &source,
+            None,
+            radix::services::DiagnosticMode::Normal,
+            None,
+            &radix::module::driver::WarnPolicy::default(),
+            false,
+        ) {
+            Ok(super::format::FormatDoc::Full(formatted)) => formatted,
+            Ok(other) => panic!("{example}: expected full output, got {other:?}"),
+            Err(status) => panic!("{example}: target-bound source refused with status {status}"),
+        };
+        assert!(
+            formatted.contains(&import_head),
+            "{example}: formatted document must retain its `{target}` target word:\n{formatted}"
+        );
+    }
+}
+
 /// The warning-only exemplars through the real `faber format --stdout`
 /// command: exit status 0, the whole canonical document on stdout (byte-equal
 /// to the pinned golden), and the `WARN013` warning on stderr — warnings never
