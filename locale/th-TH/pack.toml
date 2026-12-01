@@ -2413,6 +2413,14 @@ help = "เพิ่ม method {method} ที่มีลายเซ็นต�
 message = "ชนิดตัวถูกดำเนินการไม่ถูกต้อง"
 help = "ใช้ชนิดตัวถูกดำเนินการที่เข้ากันได้"
 
+[diagnostics.SEM011.issues.est_infinite_requires_float]
+message = "การทดสอบค่าอนันต์ต้องใช้ตัวดำเนินการทศนิยม พบ `{type}`"
+help = "ทดสอบสเกลาร์ทศนิยม"
+
+[diagnostics.SEM011.issues.est_nan_requires_float]
+message = "การทดสอบ NaN ต้องใช้ตัวดำเนินการทศนิยม พบ `{type}`"
+help = "ทดสอบสเกลาร์ทศนิยม"
+
 [diagnostics.SEM011.issues.est_finite_requires_float]
 message = "การทดสอบค่าจำกัดต้องใช้ตัวดำเนินการทศนิยม พบ `{type}`"
 help = "ใช้ `x is finite` หรือ `x not is finite` กับสเกลาร์ทศนิยม"

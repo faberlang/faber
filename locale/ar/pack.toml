@@ -2398,6 +2398,14 @@ help = "أضف method {method} بالتوقيع الذي يعلنه {contract}،
 message = "أنواع operands غير صالحة"
 help = "استخدم أنواع operands متوافقة"
 
+[diagnostics.SEM011.issues.est_infinite_requires_float]
+message = "اختبار اللانهاية يتطلب معاملًا عائمًا، وُجد `{type}`"
+help = "اختبر قيمة عائمة قياسية"
+
+[diagnostics.SEM011.issues.est_nan_requires_float]
+message = "اختبار NaN يتطلب معاملًا عائمًا، وُجد `{type}`"
+help = "اختبر قيمة عائمة قياسية"
+
 [diagnostics.SEM011.issues.est_finite_requires_float]
 message = "اختبار القيمة المنتهية يتطلب معاملًا عائمًا، وُجد `{type}`"
 help = "استخدم `x is finite` أو `x not is finite` لقيمة عائمة قياسية"

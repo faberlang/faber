@@ -2434,6 +2434,14 @@ help = "thêm phương thức {method} với chữ ký mà {contract} khai báo,
 message = "kiểu toán hạng không hợp lệ"
 help = "dùng các kiểu toán hạng tương thích"
 
+[diagnostics.SEM011.issues.est_infinite_requires_float]
+message = "phép thử vô hạn cần toán hạng số thực, nhưng là `{type}`"
+help = "kiểm tra số thực vô hướng"
+
+[diagnostics.SEM011.issues.est_nan_requires_float]
+message = "phép thử NaN cần toán hạng số thực, nhưng là `{type}`"
+help = "kiểm tra số thực vô hướng"
+
 [diagnostics.SEM011.issues.est_finite_requires_float]
 message = "phép thử hữu hạn cần toán hạng số thực, nhưng là `{type}`"
 help = "dùng `x is finite` hoặc `x not is finite` cho số thực vô hướng"

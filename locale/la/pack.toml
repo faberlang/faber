@@ -3231,6 +3231,14 @@ help = "membrum dominii parametri consilii elige"
 message = "nulla operatio 'in' valorem {value} pro destinato {target} accipit"
 help = "'⇇' pro tensorum deposito utere, aut rem generi iniectionis destinati acceptam trade"
 
+[diagnostics.SEM011.issues.est_infinite_requires_float]
+message = "`est infinitus` operandus fractus requirit, inventus `{type}`"
+help = "proba scalarem fractum per `x est infinitus` aut `x non est infinitus`"
+
+[diagnostics.SEM011.issues.est_nan_requires_float]
+message = "`est nan` operandus fractus requirit, inventus `{type}`"
+help = "proba scalarem fractum per `x est nan` aut `x non est nan`"
+
 [diagnostics.SEM011.issues.est_finite_requires_float]
 message = "`est finitus` operandus fractus requirit, inventus `{type}`"
 help = "proba scalarem fractum per `x est finitus` aut `x non est finitus`"

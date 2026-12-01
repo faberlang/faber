@@ -2413,6 +2413,14 @@ help = "contract द्वारा घोषित signature वाली {meth
 message = "ऑपरेंड प्रकार अमान्य हैं"
 help = "संगत ऑपरेंड प्रकारों का उपयोग करें"
 
+[diagnostics.SEM011.issues.est_infinite_requires_float]
+message = "अनंत परीक्षण के लिए फ़्लोट ऑपरेंड चाहिए, मिला `{type}`"
+help = "फ़्लोट स्केलर की जाँच करें"
+
+[diagnostics.SEM011.issues.est_nan_requires_float]
+message = "NaN परीक्षण के लिए फ़्लोट ऑपरेंड चाहिए, मिला `{type}`"
+help = "फ़्लोट स्केलर की जाँच करें"
+
 [diagnostics.SEM011.issues.est_finite_requires_float]
 message = "परिमित परीक्षण के लिए फ़्लोट ऑपरेंड चाहिए, मिला `{type}`"
 help = "`x is finite` या `x not is finite` से फ़्लोट स्केलर जाँचें"

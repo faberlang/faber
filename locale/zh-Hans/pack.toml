@@ -2446,6 +2446,14 @@ help = "添加签名符合 {contract} 所声明的 {method} method，或移除 {
 message = "无效 operand 类型"
 help = "使用兼容的 operand 类型"
 
+[diagnostics.SEM011.issues.est_infinite_requires_float]
+message = "无限值测试需要浮点操作数，实际为 `{type}`"
+help = "测试浮点标量"
+
+[diagnostics.SEM011.issues.est_nan_requires_float]
+message = "NaN 测试需要浮点操作数，实际为 `{type}`"
+help = "测试浮点标量"
+
 [diagnostics.SEM011.issues.est_finite_requires_float]
 message = "有限值测试需要浮点操作数，实际为 `{type}`"
 help = "用 `x is finite` 或 `x not is finite` 测试浮点标量"

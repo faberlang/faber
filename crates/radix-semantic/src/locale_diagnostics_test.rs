@@ -41,3 +41,21 @@ exemplars = ["example"]
             .contains_key("c_constant_initialization_cycle")
     );
 }
+
+#[test]
+fn float_class_diagnostic_templates_cover_reader_packs() {
+    for id in ["ar", "en", "hi", "la", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+        let pack = LocalePack::from_toml_path(format!(
+            "{}/../../locale/{id}/pack.toml",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap_or_else(|err| panic!("load reader pack `{id}`: {err:?}"));
+        for class in ["finite", "infinite", "nan"] {
+            let key = format!("est_{class}_requires_float");
+            assert!(
+                pack.diagnostics["SEM011"].issues.contains_key(&key),
+                "{id}: {key}"
+            );
+        }
+    }
+}
