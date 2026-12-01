@@ -48,13 +48,7 @@ fn payload_binding_modes_exclude_family_patterns() {
             .iter()
             .any(|d| crate::test_support::issue(d) == Some("mutable_pattern_binding"))
     );
-    assert!(
-        fixture
-            .resolver
-            .side_tables
-            .mutable_payload_binds
-            .is_empty()
-    );
+    assert!(fixture.resolver.mutable_payload_binds().is_empty());
 }
 
 #[test]
@@ -81,4 +75,6 @@ fn payload_binding_modes_record_type_tests_and_ignore_wildcards() {
     assert!(modes.immutable_payload_binds.is_empty());
     let id = *modes.mutable_payload_binds.iter().next().unwrap();
     assert_eq!(fixture.resolver.payload_binding_modes(id), (true, false));
+    assert_eq!(fixture.resolver.mutable_payload_binds().len(), 1);
+    assert!(fixture.resolver.mutable_payload_binds().contains(&id));
 }

@@ -1065,6 +1065,12 @@ impl Resolver {
         }
     }
 
+    /// Return the runtime-only set of authored mutable payload binding identities.
+    #[must_use]
+    pub fn mutable_payload_binds(&self) -> &FxHashSet<DefId> {
+        &self.side_tables.mutable_payload_binds
+    }
+
     /// Return (mutable, immutable) authored payload mode evidence for a binding.
     /// Both flags can be set when or-pattern alternatives disagree.
     #[must_use]
