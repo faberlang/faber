@@ -868,7 +868,12 @@ fn wire_batched_row_softmax_plan(
         batched: Some(RowSoftmaxBatch {
             batch: plan.batch,
             width: plan.width,
-            mask: plan.mask_count.map(|count| RowSoftmaxMask { count }),
+            mask: plan.mask_count.map(|count| RowSoftmaxMask {
+                count,
+                // The wire facts carry no literal scale; a fused body re-lowered
+                // with this plan fails closed instead of computing a different value.
+                scale: None,
+            }),
         }),
     })
 }
