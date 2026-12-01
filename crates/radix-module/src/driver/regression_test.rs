@@ -2392,3 +2392,14 @@ main {
         "no retirement identity in: {diagnostics:?}"
     );
 }
+
+#[test]
+fn gelu_single_gradient_tuple_case_analyzes() {
+    let source = include_str!(
+        "../../../../corpus/behavior/ad-gelu-single-parameter-backward/indexes-one-element-gradient-tuple/main.fab"
+    );
+    let session = test_session_en(Target::MirClif);
+    if let Err(diagnostics) = analyze_source(&session, "gelu.fab", source, AnalyzeRequest::default()) {
+        panic!("GELU gradient case: {diagnostics:?}");
+    }
+}
