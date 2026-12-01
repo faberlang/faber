@@ -16,6 +16,7 @@ exit = 65
 stderr_contains = "text to integer conversion out of range"
 
 +++ faber
+import from "norma:console"
 # =============================================================================
 # d64 — integer ↦ d64 traps outside an error channel
 # =============================================================================
@@ -36,9 +37,9 @@ stderr_contains = "text to integer conversion out of range"
 # =============================================================================
 
 main {
-    print "before"
+    console.out ⇇ "before\n"
     let d64 value ← 92233720369 ↦ d64
-    print value
+    console.out ⇇ "§\n"(value)
 }
 
 +++ text stdout

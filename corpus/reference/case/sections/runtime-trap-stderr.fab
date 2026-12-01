@@ -12,9 +12,10 @@ stderr_contains = "array index out of bounds"
 check_only = false
 
 +++ faber
+import from "norma:console"
 main {
     let list<int> xs ← [1, 2]
-    print xs[5]
+    console.out ⇇ "§\n"(xs[5])
 }
 
 +++ text stderr

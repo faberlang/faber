@@ -11,6 +11,7 @@ exit = 70
 check_only = false
 
 +++ faber
+import from "norma:console"
 main {
     mut int rows ← 3
     mut int cols ← 3
@@ -31,7 +32,7 @@ main {
         }
     }
 
-    print "unreachable"
+    console.out ⇇ "unreachable\n"
 }
 
 +++ text stderr
