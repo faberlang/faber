@@ -1,0 +1,21 @@
++++ toml
+term = "itera"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "itera_stmt", "itera_clause", "implied_range", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "A mixed implied-zero/explicit range head with unproven lengths is refused at check."
+syntax = "for exclusive <n> with <a>‥<b> let <i> with <j>"
+related = ["ex", "itera", "apud"]
+locale = "en"
+diagnostics = ["SEM010:itera_lockstep_length_unproven"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn ranges(int n, int m) → void {
+    for exclusive n with 0‥m let i with j {
+        print i + j
+    }
+}
