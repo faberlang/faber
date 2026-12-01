@@ -103,6 +103,35 @@ fn kernel_head_tier_words_carry_tiers() {
 }
 
 #[test]
+fn english_kernel_fragment_is_retired_after_tiers_in_both_forms() {
+    for source in [
+        "@ kernel relaxed fragment\nfn k() { }\n",
+        "@ kernel unsafe fragment\nfn k() { }\n",
+        "kernel k() relaxed fragment { }\n",
+        "kernel k() unsafe fragment { }\n",
+    ] {
+        let result = crate::parse(lex_with_locale_pack(source, &EnKernelHeadPack));
+        let error = result.errors.first().expect("retired fragment diagnostic");
+        assert_eq!(error.kind, ParseErrorKind::AnnotationInvalid, "{source}");
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired"),
+            "{source}"
+        );
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "keyword" && arg.value == "fragment"),
+            "{source}"
+        );
+        assert_eq!(error.span, span_for(source, "fragment"), "{source}");
+    }
+}
+
+#[test]
 fn kernel_head_rejects_fragment_mode_at_its_keyword() {
     for source in [
         "nucleum k(f32 x) fragment → vacuum { }\n",
