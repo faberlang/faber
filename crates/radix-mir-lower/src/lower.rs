@@ -3932,3 +3932,7 @@ mod optional_tests;
 
 #[cfg(test)]
 mod rope_policy_op_test;
+
+#[cfg(test)]
+#[path = "lower/unsupported_probe_test.rs"]
+mod unsupported_probe_test;
