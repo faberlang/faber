@@ -1726,3 +1726,7 @@ mod axis_correspondence_test;
 #[cfg(test)]
 #[path = "corpus_bounded_agreement_test.rs"]
 mod corpus_bounded_agreement_test;
+
+#[cfg(test)]
+#[path = "implied_lockstep_corpus_test.rs"]
+mod implied_lockstep_corpus_test;
