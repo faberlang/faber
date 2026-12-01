@@ -2748,6 +2748,7 @@ fn interface_method_eligibility_row_loads() {
         id: HirId(9),
         def_id: DefId(USER_DEF_ID_BASE + 9),
         kind: HirItemKind::Interface(HirInterface {
+            sizes: Vec::new(),
             name: Symbol(1),
             type_params: Vec::new(),
             methods: vec![HirInterfaceMethod {
@@ -2784,6 +2785,36 @@ fn interface_method_eligibility_row_loads() {
             .iter()
             .any(|(id, _)| *id == method_def)
     );
+}
+
+#[test]
+fn interface_size_rows_round_trip_and_reject_dangling_symbols() {
+    use radix_hir::{HirInterface, HirInterfaceSize};
+
+    let mut artifact = stub_artifact();
+    artifact.hir.items.push(radix_hir::HirItem {
+        annotations: Vec::new(),
+        id: HirId(9),
+        def_id: DefId(USER_DEF_ID_BASE + 9),
+        kind: HirItemKind::Interface(HirInterface {
+            name: Symbol(0),
+            type_params: Vec::new(),
+            sizes: vec![HirInterfaceSize {
+                name: Symbol(1),
+                span: Span::default(),
+            }],
+            methods: Vec::new(),
+        }),
+        span: Span::default(),
+    });
+    let decoded = decode(&encode(&artifact).expect("encode size row")).expect("decode size row");
+    assert_eq!(decoded.hir, artifact.hir);
+
+    let HirItemKind::Interface(interface) = &mut artifact.hir.items[1].kind else {
+        panic!("interface fixture");
+    };
+    interface.sizes[0].name = Symbol(99_999);
+    assert!(decode(&encode(&artifact).expect("encode invalid size row")).is_err());
 }
 
 fn artifact_with_ordinary_eligibility_contract() -> crate::artifact::HirArtifact {

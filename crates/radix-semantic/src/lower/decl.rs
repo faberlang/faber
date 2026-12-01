@@ -1344,6 +1344,7 @@ impl Lowerer<'_> {
         let interface = HirInterface {
             name: decl.name.name,
             type_params,
+            sizes: Vec::new(),
             methods,
         };
 

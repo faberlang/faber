@@ -1016,7 +1016,7 @@ pub struct HirVariantField {
 ///
 /// Interface methods intentionally carry signatures only; implementation
 /// matching is a later semantic check against these resolved parameter and
-/// return type references.
+/// return type references. Associated sizes are bodyless contract rows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HirInterface {
     /// Contract name as interned from source.
@@ -1025,8 +1025,22 @@ pub struct HirInterface {
     /// Declared generic parameters in source order.
     pub type_params: Vec<HirTypeParam>,
 
+    /// Associated size declarations in source order.
+    #[serde(default)]
+    pub sizes: Vec<HirInterfaceSize>,
+
     /// Required method signatures.
     pub methods: Vec<HirInterfaceMethod>,
+}
+
+/// Associated size declaration required by an interface.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HirInterfaceSize {
+    /// Declared size name as interned from source.
+    pub name: Symbol,
+
+    /// Source span of the declaration.
+    pub span: Span,
 }
 
 /// Signature required by an interface.

@@ -914,9 +914,10 @@ pub struct FunctionProvenanceTableWire {
 /// `HirEntryPresentation`, `HirDiscardAwait`, and resolved scoped policy domains on
 /// generic parameters, parameterized sort directions and reduction operators, and
 /// English names for the syntax enums embedded in HIR declarations and imports,
-/// including numeric JSON literal variants, authored readonly callable qualifiers, and
-/// the authored thread mode alongside each loop domain.
-pub const SCHEMA_VERSION: u32 = 111;
+/// including numeric JSON literal variants, authored readonly callable qualifiers,
+/// the authored thread mode alongside each loop domain, and interface associated size
+/// rows (`HirInterface::sizes`).
+pub const SCHEMA_VERSION: u32 = 112;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

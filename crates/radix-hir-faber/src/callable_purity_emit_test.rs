@@ -97,6 +97,7 @@ fn function_declarations_and_interface_methods_emit_both_purity_modifiers() {
         span: Span::new(0, 0),
     };
     let interface = HirInterface {
+        sizes: Vec::new(),
         name: contract_name,
         type_params: Vec::new(),
         methods: vec![method],

@@ -424,6 +424,7 @@ fn program_with_interface_methods() -> HirModule {
             id: HirId(0),
             def_id: DefId(1),
             kind: HirItemKind::Interface(HirInterface {
+                sizes: Vec::new(),
                 name: Symbol(0),
                 type_params: Vec::new(),
                 methods: vec![method(2), method(3)],

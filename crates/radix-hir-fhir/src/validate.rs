@@ -2312,6 +2312,9 @@ pub(crate) fn validate_referential_integrity(
         for tp in &item.type_params {
             validate_type_param(tp, checks)?;
         }
+        for size in &item.sizes {
+            checks.check_symbol(size.name)?;
+        }
         for method in &item.methods {
             for a in &method.availability {
                 let radix_hir::HirAvailability::NotYet { target, reason } = a;
