@@ -2925,12 +2925,12 @@ message = "{formata} के लिए complete tensor type argument आवश्
 help = "complete tensor type argument दें"
 
 [diagnostics.SEM011.issues.tensor_formata_unproven_symbolic_reshape]
-message = "symbolic tensor reshape requires a proof that the element counts are equal"
-help = "use matching counts or a dominating size-parameter product equality assertion"
+message = "प्रतीकात्मक टेंसर का आकार बदलने के लिए तत्वों की संख्या बराबर होने का प्रमाण आवश्यक है"
+help = "बराबर तत्व संख्याएँ दें या आकार-प्राचलों के गुणनफलों की समानता का ऐसा अभिकथन दें जो आकार परिवर्तन पर प्रभुत्व रखता हो, अर्थात उस तक पहुँचने वाले सभी पथों पर हो"
 
 [diagnostics.SEM011.issues.tensor_formata_hole_requires_expected_type]
-message = "{formata}<_> requires an expected tensor type"
-help = "supply a tensor type argument or an expected tensor type"
+message = "{formata}<_> के लिए अपेक्षित टेंसर प्रकार आवश्यक है"
+help = "टेंसर प्रकार का तर्क या अपेक्षित टेंसर प्रकार दें"
 
 [diagnostics.SEM011.issues.tensor_formata_forbids_value_args]
 message = "{formata} value arguments स्वीकार नहीं करती; runtime reshape के लिए grid.{reshape}(shape) का उपयोग करें"

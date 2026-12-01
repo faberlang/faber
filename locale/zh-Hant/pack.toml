@@ -2950,12 +2950,12 @@ message = "{formata} 需要完整的張量型別引數；請使用 grid.{formata
 help = "提供完整的張量型別引數"
 
 [diagnostics.SEM011.issues.tensor_formata_unproven_symbolic_reshape]
-message = "symbolic tensor reshape requires a proof that the element counts are equal"
-help = "use matching counts or a dominating size-parameter product equality assertion"
+message = "符號張量重塑需要證明元素數量相等"
+help = "使用相等的元素數量，或使用支配重塑操作的尺寸參數乘積相等斷言，即所有到達該操作的路徑都經過該斷言"
 
 [diagnostics.SEM011.issues.tensor_formata_hole_requires_expected_type]
-message = "{formata}<_> requires an expected tensor type"
-help = "supply a tensor type argument or an expected tensor type"
+message = "{formata}<_> 需要一個預期的張量型別"
+help = "提供張量型別引數或預期的張量型別"
 
 [diagnostics.SEM011.issues.tensor_formata_forbids_value_args]
 message = "{formata} 不接受值引數；執行期重塑請使用 grid.{reshape}(shape)"

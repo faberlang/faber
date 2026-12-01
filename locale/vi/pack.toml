@@ -2946,12 +2946,12 @@ message = "{formata} cần đối số kiểu tensor đầy đủ; dùng grid.{f
 help = "cung cấp một đối số kiểu tensor đầy đủ"
 
 [diagnostics.SEM011.issues.tensor_formata_unproven_symbolic_reshape]
-message = "symbolic tensor reshape requires a proof that the element counts are equal"
-help = "use matching counts or a dominating size-parameter product equality assertion"
+message = "Phép đổi hình dạng tensor tượng trưng cần chứng minh số phần tử bằng nhau"
+help = "Dùng số phần tử bằng nhau hoặc một khẳng định đẳng thức tích các tham số kích thước chi phối phép đổi hình dạng, sao cho mọi đường đi đến phép đó đều qua khẳng định"
 
 [diagnostics.SEM011.issues.tensor_formata_hole_requires_expected_type]
-message = "{formata}<_> requires an expected tensor type"
-help = "supply a tensor type argument or an expected tensor type"
+message = "{formata}<_> cần một kiểu tensor được kỳ vọng"
+help = "Cung cấp đối số kiểu tensor hoặc kiểu tensor được kỳ vọng"
 
 [diagnostics.SEM011.issues.tensor_formata_forbids_value_args]
 message = "{formata} không nhận đối số giá trị; dùng grid.{reshape}(shape) để reshape runtime"

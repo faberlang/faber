@@ -2925,12 +2925,12 @@ message = "{formata} ต้องมีอาร์กิวเมนต์ช�
 help = "ระบุอาร์กิวเมนต์ชนิด tensor ที่สมบูรณ์"
 
 [diagnostics.SEM011.issues.tensor_formata_unproven_symbolic_reshape]
-message = "symbolic tensor reshape requires a proof that the element counts are equal"
-help = "use matching counts or a dominating size-parameter product equality assertion"
+message = "การปรับรูปร่างเทนเซอร์เชิงสัญลักษณ์ต้องมีข้อพิสูจน์ว่าจำนวนสมาชิกเท่ากัน"
+help = "ใช้จำนวนสมาชิกที่ตรงกัน หรือข้อยืนยันความเท่ากันของผลคูณพารามิเตอร์ขนาดที่ครอบงำการปรับรูปร่าง โดยทุกเส้นทางไปถึงการปรับรูปร่างต้องผ่านข้อยืนยันนั้น"
 
 [diagnostics.SEM011.issues.tensor_formata_hole_requires_expected_type]
-message = "{formata}<_> requires an expected tensor type"
-help = "supply a tensor type argument or an expected tensor type"
+message = "{formata}<_> ต้องมีชนิดเทนเซอร์ที่คาดหมาย"
+help = "ระบุอาร์กิวเมนต์ชนิดเทนเซอร์หรือชนิดเทนเซอร์ที่คาดหมาย"
 
 [diagnostics.SEM011.issues.tensor_formata_forbids_value_args]
 message = "{formata} ไม่รับอาร์กิวเมนต์ค่า; ใช้ grid.{reshape}(shape) เพื่อปรับรูปร่างระหว่างรันไทม์"

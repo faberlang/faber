@@ -2958,12 +2958,12 @@ message = "{formata} 需要完整的 tensor type argument；请使用 grid.{form
 help = "提供完整的 tensor type argument"
 
 [diagnostics.SEM011.issues.tensor_formata_unproven_symbolic_reshape]
-message = "symbolic tensor reshape requires a proof that the element counts are equal"
-help = "use matching counts or a dominating size-parameter product equality assertion"
+message = "符号张量重塑需要证明元素数量相等"
+help = "使用相等的元素数量，或使用支配重塑操作的尺寸参数乘积相等断言，即所有到达该操作的路径都经过该断言"
 
 [diagnostics.SEM011.issues.tensor_formata_hole_requires_expected_type]
-message = "{formata}<_> requires an expected tensor type"
-help = "supply a tensor type argument or an expected tensor type"
+message = "{formata}<_> 需要一个预期的张量类型"
+help = "提供张量类型实参或预期的张量类型"
 
 [diagnostics.SEM011.issues.tensor_formata_forbids_value_args]
 message = "{formata} 不接受 value arguments；runtime reshape 请使用 grid.{reshape}(shape)"

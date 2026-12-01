@@ -2910,12 +2910,12 @@ message = "{formata} يتطلب complete tensor type argument؛ استخدم gri
 help = "قدم complete tensor type argument"
 
 [diagnostics.SEM011.issues.tensor_formata_unproven_symbolic_reshape]
-message = "symbolic tensor reshape requires a proof that the element counts are equal"
-help = "use matching counts or a dominating size-parameter product equality assertion"
+message = "تتطلب إعادة تشكيل الموتر الرمزية إثبات تساوي عدد العناصر"
+help = "استخدم أعداد عناصر متطابقة أو تأكيدًا لتساوي حاصل ضرب معاملات الحجم يهيمن على إعادة التشكيل، بحيث تمر به جميع المسارات إليها"
 
 [diagnostics.SEM011.issues.tensor_formata_hole_requires_expected_type]
-message = "{formata}<_> requires an expected tensor type"
-help = "supply a tensor type argument or an expected tensor type"
+message = "يتطلب {formata}<_> نوع موتر متوقعًا"
+help = "قدم وسيط نوع موتر أو نوع موتر متوقعًا"
 
 [diagnostics.SEM011.issues.tensor_formata_forbids_value_args]
 message = "{formata} لا يقبل value arguments؛ استخدم grid.{reshape}(shape) لـ runtime reshape"
