@@ -940,7 +940,8 @@ impl TypeChecker<'_> {
         let Some(params) = self.type_params_by_def.get(&struct_def) else {
             return field_ty;
         };
-        let (mut vars, mut shape_vars, policy_vars) = applied_argument_bindings(params, &args);
+        let (mut vars, mut shape_vars, policy_vars) =
+            applied_argument_bindings(params, &args, &self.policy_infer);
         if vars.is_empty() && shape_vars.is_empty() && policy_vars.is_empty() {
             return field_ty;
         }
@@ -978,7 +979,8 @@ impl TypeChecker<'_> {
         let Some(params) = self.type_params_by_def.get(&struct_def).cloned() else {
             return sig;
         };
-        let (mut vars, mut shape_vars, mut policy_vars) = applied_argument_bindings(&params, &args);
+        let (mut vars, mut shape_vars, mut policy_vars) =
+            applied_argument_bindings(&params, &args, &self.policy_infer);
         if vars.is_empty() && shape_vars.is_empty() && policy_vars.is_empty() {
             return sig;
         }
@@ -1870,6 +1872,7 @@ impl TypeChecker<'_> {
 fn applied_argument_bindings(
     params: &[Symbol],
     args: &[radix_types::AppliedArg],
+    policy_infer: &radix_types::policy_inference::PolicyInference,
 ) -> (
     FxHashMap<Symbol, TypeId>,
     FxHashMap<Symbol, crate::index::IndexId>,
@@ -1887,7 +1890,13 @@ fn applied_argument_bindings(
                 shape_vars.insert(*param, *witness);
             }
             radix_types::AppliedArg::Policy(policy) => {
-                policy_vars.insert(*param, *policy);
+                let resolved = match *policy {
+                    radix_types::GenericPolicyArg::Infer(var) => {
+                        policy_infer.witness(var).unwrap_or(*policy)
+                    }
+                    other => other,
+                };
+                policy_vars.insert(*param, resolved);
             }
         }
     }

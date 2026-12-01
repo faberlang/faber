@@ -1,15 +1,18 @@
 //! Constraint storage for policy inference, independent of type inference.
 //!
-//! Syntax lowering carries `via _` holes as `GenericPolicyArg::Infer` with a
-//! [`PolicyVar`] from the type table's counter. Solving from context is not
-//! wired yet: a hole without a witness remains unsolved and is refused rather
-//! than selecting a policy default.
+//! Syntax lowering and call-site instantiation carry `via _` holes as
+//! `GenericPolicyArg::Infer` with a [`PolicyVar`] allocated from the type
+//! table's monotonic counter. Applied-type unification equates holes and binds
+//! concrete or forwarded witnesses in [`PolicyInference`]; a hole without a
+//! witness remains unsolved and is refused rather than selecting a policy
+//! default.
 
 use crate::GenericPolicyArg;
 
-/// Identity of a policy hole within one inference table.
+/// Identity of a policy hole within one inference session.
 ///
-/// Use only with the table that allocated it; an out-of-range handle panics.
+/// Indices are allocated monotonically by either [`PolicyInference::fresh`] or
+/// the owning `TypeTable`'s counter; the table grows lazily as needed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct PolicyVar(usize);
 
@@ -28,6 +31,19 @@ pub enum PolicyTerm {
     Infer(PolicyVar),
     /// A concrete policy or forwarded policy parameter.
     Witness(GenericPolicyArg),
+}
+
+impl PolicyTerm {
+    /// Classify a semantic policy argument as an inference hole or witness.
+    #[must_use]
+    pub fn from_arg(arg: GenericPolicyArg) -> Self {
+        match arg {
+            GenericPolicyArg::Infer(var) => Self::Infer(var),
+            witness @ (GenericPolicyArg::Policy(_) | GenericPolicyArg::Param(_)) => {
+                Self::Witness(witness)
+            }
+        }
+    }
 }
 
 /// Conflicting policy witnesses for a single hole.
@@ -55,6 +71,15 @@ impl PolicyInference {
         PolicyVar(index)
     }
 
+    /// Ensure the table covers an externally allocated `PolicyVar`.
+    fn ensure(&mut self, var: PolicyVar) {
+        while self.parents.len() <= var.0 {
+            let index = self.parents.len();
+            self.parents.push(index);
+            self.witnesses.push(None);
+        }
+    }
+
     fn root(&self, var: PolicyVar) -> usize {
         let mut index = var.0;
         while self.parents[index] != index {
@@ -64,7 +89,11 @@ impl PolicyInference {
     }
 
     /// Return the solved witness, if any. No default is supplied.
+    #[must_use]
     pub fn witness(&self, var: PolicyVar) -> Option<GenericPolicyArg> {
+        if var.0 >= self.parents.len() {
+            return None;
+        }
         self.witnesses[self.root(var)]
     }
 
@@ -74,6 +103,7 @@ impl PolicyInference {
         var: PolicyVar,
         incoming: GenericPolicyArg,
     ) -> Result<(), PolicyConflict> {
+        self.ensure(var);
         let root = self.root(var);
         if let Some(existing) = self.witnesses[root] {
             if existing != incoming {
@@ -104,6 +134,8 @@ impl PolicyInference {
 
     /// Require two holes to have the same witness, without changing either on conflict.
     pub fn equate(&mut self, left: PolicyVar, right: PolicyVar) -> Result<(), PolicyConflict> {
+        self.ensure(left);
+        self.ensure(right);
         let a = self.root(left);
         let b = self.root(right);
         if a == b {

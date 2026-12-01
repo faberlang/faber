@@ -119,7 +119,7 @@ impl TypeChecker<'_> {
                             shape_vars.insert(*param, *witness);
                         }
                         radix_types::AppliedArg::Policy(policy) => {
-                            policy_vars.insert(*param, *policy);
+                            policy_vars.insert(*param, self.resolve_policy(*policy));
                         }
                     }
                 }

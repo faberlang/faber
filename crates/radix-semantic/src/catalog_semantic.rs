@@ -668,6 +668,10 @@ fn semantic_lowering_issue_help(args: &[DiagnosticArg]) -> Option<String> {
         "policy_hole_unsolved" => {
             Some("write an explicit policy; this policy hole could not be inferred".to_owned())
         }
+        "policy_hole_conflict" => Some(
+            "supply matching policies or write an explicit policy; conflicting witnesses cannot solve one `via _` hole"
+                .to_owned(),
+        ),
         WidthLowerIssue::REMOVED_DECIMAL_WIDTH => {
             Some("d32 was removed; use d64, the only decimal width".to_owned())
         }

@@ -1868,6 +1868,10 @@ help = "declara parametrum modi ut `<via P>` et utere `via P` in signatura"
 message = "cavum modi inferendi solvi non potuit"
 help = "scribe modum explicitum; cavum non solutum modum implicitum non accipit"
 
+[diagnostics.SEM008.issues.policy_hole_conflict]
+message = "testes modi `{existing}` et `{incoming}` pro uno cavo `via _` pugnant"
+help = "praebe modos concordantes aut modum explicitum scribe; testes pugnantes unum cavum `via _` solvere non possunt"
+
 [diagnostics.SEM008.issues.capacity_hole_requires_size]
 message = "cavum numeri vel capacitatis indicatorem `{magnitudo}` requirit"
 help = "scribe `{magnitudo} _` pro numero vel capacitate inferenda; `_` nudum in loco numeri iam cavum capacitatis non est"

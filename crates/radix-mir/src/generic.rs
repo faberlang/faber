@@ -571,8 +571,11 @@ fn try_bind_generic_type_witness(
                                 radix_types::AppliedArg::Size(expected),
                                 radix_types::AppliedArg::Size(actual),
                             ) => try_bind_index_witness(types, *expected, *actual, shape_bindings),
-                            // A size argument cannot stand in for a type argument, even when
-                            // both are represented by small arena indices.
+                            (
+                                radix_types::AppliedArg::Policy(expected),
+                                radix_types::AppliedArg::Policy(actual),
+                            ) => expected == actual,
+                            // Distinct argument sorts cannot stand in for one another.
                             _ => false,
                         },
                     )
@@ -2321,6 +2324,7 @@ fn applied_type_args_match(
                 (radix_types::AppliedArg::Size(a), radix_types::AppliedArg::Size(b)) => {
                     types.index_equals(*a, *b)
                 }
+                (radix_types::AppliedArg::Policy(a), radix_types::AppliedArg::Policy(b)) => a == b,
                 _ => false,
             })
 }

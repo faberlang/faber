@@ -1182,6 +1182,13 @@ impl TypeChecker<'_> {
                             }),
                     ));
                 }
+                (
+                    radix_types::AppliedArg::Policy(actual),
+                    radix_types::AppliedArg::Policy(expected),
+                ) => {
+                    let unified = self.unify_applied_policy(actual, expected, span, issue)?;
+                    args.push(radix_types::AppliedArg::Policy(unified));
+                }
                 _ => {
                     self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
                     return None;
@@ -1189,6 +1196,81 @@ impl TypeChecker<'_> {
             }
         }
         Some(args)
+    }
+
+    /// Allocate a fresh policy inference hole from the shared type-table counter.
+    pub(super) fn fresh_policy_hole(&self) -> radix_types::GenericPolicyArg {
+        radix_types::GenericPolicyArg::Infer(self.types.fresh_policy_var())
+    }
+
+    /// Resolve a policy argument through the active policy inference table.
+    ///
+    /// Solved holes return their concrete or forwarded witness; unsolved holes
+    /// and already-concrete/forwarded policies return unchanged.
+    pub(super) fn resolve_policy(
+        &self,
+        policy: radix_types::GenericPolicyArg,
+    ) -> radix_types::GenericPolicyArg {
+        match policy {
+            radix_types::GenericPolicyArg::Infer(var) => {
+                self.policy_infer.witness(var).unwrap_or(policy)
+            }
+            other => other,
+        }
+    }
+
+    /// Format a policy witness for structured diagnostic arguments.
+    fn format_policy_arg_for_diagnostic(&self, policy: radix_types::GenericPolicyArg) -> String {
+        match policy {
+            radix_types::GenericPolicyArg::Policy(sym)
+            | radix_types::GenericPolicyArg::Param(sym) => self.interner.map_or_else(
+                || "policy".to_owned(),
+                |interner| interner.resolve(sym).to_owned(),
+            ),
+            radix_types::GenericPolicyArg::Infer(_) => "_".to_owned(),
+        }
+    }
+
+    /// Unify two `AppliedArg::Policy` slots.
+    ///
+    /// Two mismatched non-hole witnesses remain an ordinary type mismatch with
+    /// the caller's `issue`. When either side is a `via _` inference hole, the
+    /// pair unifies through `policy_infer`, mapping any conflicting witnesses
+    /// to `SEM008:policy_hole_conflict`.
+    fn unify_applied_policy(
+        &mut self,
+        actual: radix_types::GenericPolicyArg,
+        expected: radix_types::GenericPolicyArg,
+        span: radix_lexer::Span,
+        issue: &'static str,
+    ) -> Option<radix_types::GenericPolicyArg> {
+        let term_a = radix_types::policy_inference::PolicyTerm::from_arg(actual);
+        let term_b = radix_types::policy_inference::PolicyTerm::from_arg(expected);
+        let involves_hole = matches!(
+            (term_a, term_b),
+            (radix_types::policy_inference::PolicyTerm::Infer(_), _)
+                | (_, radix_types::policy_inference::PolicyTerm::Infer(_))
+        );
+        if !involves_hole {
+            if actual == expected {
+                return Some(actual);
+            }
+            self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+            return None;
+        }
+        match self.policy_infer.unify(term_a, term_b) {
+            Ok(()) => Some(self.resolve_policy(expected)),
+            Err(conflict) => {
+                let existing = self.format_policy_arg_for_diagnostic(conflict.existing);
+                let incoming = self.format_policy_arg_for_diagnostic(conflict.incoming);
+                let error = SemanticError::structured(SemanticErrorKind::LoweringError, span)
+                    .with_arg("issue", "policy_hole_conflict")
+                    .with_arg("existing", existing)
+                    .with_arg("incoming", incoming);
+                self.errors.push(error);
+                None
+            }
+        }
     }
 
     /// Relate nominal size terms at an active call or function-return boundary.

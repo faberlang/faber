@@ -144,15 +144,17 @@
 # along with the `before`/`until` retired range-word keyword rows when infix word ranges were removed.
 # 2026-12-01: +2 each for PKG001.issues.package_edition_unsupported (message + help);
 # en/la carry it, translated packs budget the absent translation.
+# 2026-12-01: reconcile pre-existing absent rows on main plus +2 each for
+# SEM008.issues.policy_hole_conflict (message + help); en/la carry it.
 [budget]
-ar = 1089
-hi = 1090
-"th-TH" = 1090
-vi = 1091
-"zh-Hans" = 1096
-"zh-Hant" = 1098
-es = 2620
-"pt-BR" = 2622
-de = 2622
-fr = 2622
-ru = 2626
+ar = 1107
+hi = 1108
+"th-TH" = 1108
+vi = 1109
+"zh-Hans" = 1114
+"zh-Hant" = 1116
+es = 2628
+"pt-BR" = 2628
+de = 2628
+fr = 2628
+ru = 2628

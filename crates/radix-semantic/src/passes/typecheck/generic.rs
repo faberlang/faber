@@ -123,18 +123,38 @@ const ISSUE_CANNOT_INFER_SIZE_PARAM: &str = "cannot_infer_size_param";
 /// for MIR lowering rather than evaluated by the typechecker.
 pub(super) const ISSUE_SIZE_LIFT_NEGATIVE: &str = "size_lift_negative";
 
-/// Per-call signature, type-witness map, size-witness map, policy-witness map, and explicit symbols.
+/// Per-call signature, type-witness map, size-witness map, policy-witness map,
+/// explicitly bound symbols, and explicit `via _` policy-hole symbols.
 ///
 /// Maps share witnesses across repeated occurrences of a symbol; an empty
 /// explicit-symbol set means no witness was successfully bound explicitly.
-/// The tuple order is shared by both instantiation paths.
-type CallInstantiation = (
-    FuncSig,
-    FxHashMap<Symbol, TypeId>,
-    FxHashMap<Symbol, IndexId>,
-    FxHashMap<Symbol, radix_types::GenericPolicyArg>,
-    FxHashSet<Symbol>,
-);
+struct CallInstantiation {
+    sig: FuncSig,
+    param_vars: FxHashMap<Symbol, TypeId>,
+    shape_vars: FxHashMap<Symbol, IndexId>,
+    policy_vars: FxHashMap<Symbol, radix_types::GenericPolicyArg>,
+    explicit_bound: FxHashSet<Symbol>,
+    explicit_policy_holes: FxHashSet<Symbol>,
+}
+
+/// One call-site `via _` policy hole whose witness was still unsolved when the
+/// call returned, retained for finalization once enclosing constraints run.
+pub(super) struct PendingPolicyHole {
+    pub(super) var: radix_types::policy_inference::PolicyVar,
+    pub(super) domain: Option<radix_types::PolicyDomain>,
+}
+
+/// Call-site policy-hole validation and specialization deferred until enclosing
+/// call and binding constraints have unified.
+pub(super) struct PendingPolicyCall {
+    pub(super) span: radix_lexer::Span,
+    pub(super) caller: Option<DefId>,
+    pub(super) callee: Option<DefId>,
+    pub(super) policy_callee: Option<DefId>,
+    pub(super) holes: Vec<PendingPolicyHole>,
+    pub(super) enclosing_policy_domains: FxHashMap<Symbol, radix_types::PolicyDomain>,
+    pub(super) bindings: Option<Vec<ResolvedGenericBinding>>,
+}
 
 impl TypeChecker<'_> {
     /// Whether `ty` names one of the active function's type parameters.
@@ -424,23 +444,29 @@ impl TypeChecker<'_> {
         } else {
             FxHashSet::default()
         };
-        let (sig, param_vars, mut shape_vars, mut policy_vars, explicit_bound) =
-            if explicit_type_args.is_empty() {
-                self.instantiate_inferred_bindings(&sig, &shape_symbols)
-            } else if let Some(error_ty) =
-                self.reject_invalid_explicit_type_args(&sig, explicit_type_args, args, span)
-            {
-                return error_ty;
-            } else if self.reject_type_arg_domain_misses(
-                &sig,
-                &self.split_explicit_args(explicit_type_args).0,
-                span,
-            ) {
-                self.typecheck_call_arg_exprs(args);
-                return self.error_type;
-            } else {
-                self.bind_explicit_type_args(&sig, explicit_type_args, &shape_symbols)
-            };
+        let CallInstantiation {
+            sig,
+            param_vars,
+            mut shape_vars,
+            mut policy_vars,
+            explicit_bound,
+            explicit_policy_holes,
+        } = if explicit_type_args.is_empty() {
+            self.instantiate_inferred_bindings(&sig, &shape_symbols)
+        } else if let Some(error_ty) =
+            self.reject_invalid_explicit_type_args(&sig, explicit_type_args, args, span)
+        {
+            return error_ty;
+        } else if self.reject_type_arg_domain_misses(
+            &sig,
+            &self.split_explicit_args(explicit_type_args).0,
+            span,
+        ) {
+            self.typecheck_call_arg_exprs(args);
+            return self.error_type;
+        } else {
+            self.bind_explicit_type_args(&sig, explicit_type_args, &shape_symbols)
+        };
 
         if !explicit_type_args.is_empty() && self.validate_complex_components_in_sig(&sig, span) {
             self.typecheck_call_arg_exprs(args);
@@ -485,8 +511,18 @@ impl TypeChecker<'_> {
             tc.check_call_args_lifting(&sig, args, span, user_function, markers, axis.as_deref())
         });
         if lifted {
-            if self.reject_unsolved_call_policy_holes(&policy_vars, span) {
-                return self.error_type;
+            let pending_policy_holes =
+                self.collect_pending_policy_holes(&sig, &policy_vars, &explicit_policy_holes);
+            if !pending_policy_holes.is_empty() {
+                self.pending_policy_calls.push(PendingPolicyCall {
+                    span,
+                    caller: self.fn_scope.def_id,
+                    callee,
+                    policy_callee,
+                    holes: pending_policy_holes,
+                    enclosing_policy_domains: self.fn_scope.generics.policy_domains.clone(),
+                    bindings: None,
+                });
             }
             return expected.unwrap_or(self.error_type);
         }
@@ -518,9 +554,16 @@ impl TypeChecker<'_> {
                 self.unify_carrier_assign(sig.ret, expected, span, ISSUE_EXPRESSION_TYPE_MISMATCH);
             }
         }
-        // Part 1 has no policy solver. Refuse explicit inference witnesses after
-        // binding and argument checking, before recording a specialization.
-        if self.reject_unsolved_call_policy_holes(&policy_vars, span) {
+        // Collect any explicit `via _` holes still unsolved after immediate
+        // argument and expected-type checking so enclosing call constraints can
+        // still solve linked holes before finalization validates or refuses them.
+        let pending_policy_holes =
+            self.collect_pending_policy_holes(&sig, &policy_vars, &explicit_policy_holes);
+        // Validate any policy witness already solved by inference against
+        // declared policy domains or the active locale vocabulary before
+        // specialization. Deferred holes are validated at finalization once
+        // solved.
+        if self.reject_inferred_policy_domain_misses(&sig, &policy_vars, &explicit_bound, span) {
             return self.error_type;
         }
         // Arguments and the result context take precedence over defaults.
@@ -528,6 +571,7 @@ impl TypeChecker<'_> {
         // root. A default can be applied only if every earlier descriptor yielded
         // a witness. An incomplete vector is not a specialization record;
         // earlier bindings still remain visible to the checks below.
+        let mut deferred_bindings = None;
         if solve_shape_params
             && let Some(mut bindings) = self.resolve_generic_bindings(
                 &sig,
@@ -535,6 +579,7 @@ impl TypeChecker<'_> {
                 &mut shape_vars,
                 &mut policy_vars,
                 &explicit_bound,
+                &explicit_policy_holes,
                 span,
             )
         {
@@ -559,22 +604,37 @@ impl TypeChecker<'_> {
                     );
                 }
             }
-            let resolved_call = ResolvedGenericCall {
-                call_span: span,
-                callee,
-                bindings,
-            };
-            if !resolved_call.bindings.is_empty() {
-                self.tensor_edge_generic_calls.push(
-                    super::tensor_edge_policy_generic::GenericPolicyCall {
-                        caller: self.fn_scope.def_id,
-                        callee: policy_callee,
-                        span,
-                        bindings: resolved_call.bindings.clone(),
-                    },
-                );
+            if pending_policy_holes.is_empty() {
+                let resolved_call = ResolvedGenericCall {
+                    call_span: span,
+                    callee,
+                    bindings,
+                };
+                if !resolved_call.bindings.is_empty() {
+                    self.tensor_edge_generic_calls.push(
+                        super::tensor_edge_policy_generic::GenericPolicyCall {
+                            caller: self.fn_scope.def_id,
+                            callee: policy_callee,
+                            span,
+                            bindings: resolved_call.bindings.clone(),
+                        },
+                    );
+                }
+                self.types.resolved_generic_calls.push(resolved_call);
+            } else {
+                deferred_bindings = Some(bindings);
             }
-            self.types.resolved_generic_calls.push(resolved_call);
+        }
+        if !pending_policy_holes.is_empty() {
+            self.pending_policy_calls.push(PendingPolicyCall {
+                span,
+                caller: self.fn_scope.def_id,
+                callee,
+                policy_callee,
+                holes: pending_policy_holes,
+                enclosing_policy_domains: self.fn_scope.generics.policy_domains.clone(),
+                bindings: deferred_bindings,
+            });
         }
         // A shape param bound by neither arguments nor the expected type is
         // an explicit error, never a silent guess.
@@ -583,7 +643,7 @@ impl TypeChecker<'_> {
         }
         // A policy param without an explicit `via` argument or declaration default
         // cannot be inferred from value arguments.
-        if self.reject_unbound_policy_params(&sig, &policy_vars, span) {
+        if self.reject_unbound_policy_params(&sig, &policy_vars, &explicit_policy_holes, span) {
             return self.error_type;
         }
         if self.reject_inferred_type_arg_domain_misses(&sig, &param_vars, span) {
@@ -620,16 +680,28 @@ impl TypeChecker<'_> {
                 param_vars.insert(param.name, infer);
             }
         }
+        let mut policy_vars = FxHashMap::default();
+        for param in &sig.type_params {
+            if param.sort == GenericParamSort::Policy {
+                policy_vars.insert(param.name, self.fresh_policy_hole());
+            }
+        }
         let mut shape_vars = self.shape_vars_for(shape_symbols);
         self.seed_rigid_enclosing_params(sig, &mut param_vars);
-        let sig = self.substitute_func_sig(sig, &mut param_vars, Some(&mut shape_vars));
-        (
+        let sig = self.substitute_func_sig_with_policies(
+            sig,
+            &mut param_vars,
+            Some(&mut shape_vars),
+            Some(&policy_vars),
+        );
+        CallInstantiation {
             sig,
             param_vars,
             shape_vars,
-            FxHashMap::default(),
-            FxHashSet::default(),
-        )
+            policy_vars,
+            explicit_bound: FxHashSet::default(),
+            explicit_policy_holes: FxHashSet::default(),
+        }
     }
 
     /// Keep the enclosing function's own rigid type parameters rigid when a
@@ -714,20 +786,35 @@ impl TypeChecker<'_> {
         let mut shape_vars = self.shape_vars_for(shape_symbols);
         self.bind_explicit_magnitudo_args(sig, &size_args, &mut shape_vars, &mut explicit_bound);
         let mut policy_vars = FxHashMap::default();
-        self.bind_explicit_policy_args(sig, &policy_args, &mut policy_vars, &mut explicit_bound);
+        let mut explicit_policy_holes = FxHashSet::default();
+        self.bind_explicit_policy_args(
+            sig,
+            &policy_args,
+            &mut policy_vars,
+            &mut explicit_bound,
+            &mut explicit_policy_holes,
+        );
+        for param in &sig.type_params {
+            if param.sort == GenericParamSort::Policy {
+                policy_vars
+                    .entry(param.name)
+                    .or_insert_with(|| self.fresh_policy_hole());
+            }
+        }
         let instantiated_sig = self.substitute_func_sig_with_policies(
             sig,
             &mut param_vars,
             Some(&mut shape_vars),
             Some(&policy_vars),
         );
-        (
-            instantiated_sig,
+        CallInstantiation {
+            sig: instantiated_sig,
             param_vars,
             shape_vars,
             policy_vars,
             explicit_bound,
-        )
+            explicit_policy_holes,
+        }
     }
 
     /// Reject a size-slot argument whose compile-time value is negative.
@@ -2012,7 +2099,7 @@ impl TypeChecker<'_> {
                             self.substitute_index_params(*id, shape_vars.as_deref_mut()),
                         ),
                         radix_types::AppliedArg::Policy(policy) => radix_types::AppliedArg::Policy(
-                            policy.substitute_bindings(&policy_bindings),
+                            self.resolve_policy(policy.substitute_bindings(&policy_bindings)),
                         ),
                     })
                     .collect();
@@ -2188,14 +2275,14 @@ impl TypeChecker<'_> {
     }
 
     /// Policy witness of an explicit `via` argument: an enclosing `via V`
-    /// parameter forwards as `GenericPolicyArg::Param(V)`, while any other
-    /// policy name resolves to `GenericPolicyArg::Policy(sym)`.
+    /// parameter forwards as `GenericPolicyArg::Param(V)`, any other policy
+    /// name resolves to `GenericPolicyArg::Policy(sym)`, and `via _` returns
+    /// `None` so the slot remains unbound for call-argument/expected-type
+    /// inference while still consuming its positional parameter.
     fn explicit_policy_witness(&self, ty: TypeId) -> Option<radix_types::GenericPolicyArg> {
         let name = self.explicit_policy_of(ty)?;
         if name == "_" {
-            return Some(radix_types::GenericPolicyArg::Infer(
-                self.types.fresh_policy_var(),
-            ));
+            return None;
         }
         let sym = self.interner?.lookup(name)?;
         if self.is_policy_param_symbol(sym) {
@@ -2206,12 +2293,18 @@ impl TypeChecker<'_> {
     }
 
     /// Bind the policy-marked partition to `via` descriptors in declaration order.
+    ///
+    /// Concrete and forwarded witnesses bind into `policy_vars` and
+    /// `explicit_bound`. An explicit `via _` consumes its slot without binding
+    /// and is recorded in `explicit_policy_holes` so an unsolved hole is
+    /// refused rather than falling back to a parameter default.
     fn bind_explicit_policy_args(
         &self,
         sig: &FuncSig,
         policy_args: &[TypeId],
         policy_vars: &mut FxHashMap<Symbol, radix_types::GenericPolicyArg>,
         explicit_bound: &mut FxHashSet<Symbol>,
+        explicit_policy_holes: &mut FxHashSet<Symbol>,
     ) {
         for (param, ty) in sig
             .type_params
@@ -2222,6 +2315,8 @@ impl TypeChecker<'_> {
             if let Some(policy) = self.explicit_policy_witness(*ty) {
                 policy_vars.insert(param.name, policy);
                 explicit_bound.insert(param.name);
+            } else if self.explicit_policy_of(*ty) == Some("_") {
+                explicit_policy_holes.insert(param.name);
             }
         }
     }
@@ -2328,6 +2423,7 @@ impl TypeChecker<'_> {
         shape_vars: &mut FxHashMap<Symbol, IndexId>,
         policy_vars: &mut FxHashMap<Symbol, radix_types::GenericPolicyArg>,
         explicit_bound: &FxHashSet<Symbol>,
+        explicit_policy_holes: &FxHashSet<Symbol>,
         span: radix_lexer::Span,
     ) -> Option<Vec<ResolvedGenericBinding>> {
         let mut bindings = Vec::with_capacity(sig.type_params.len());
@@ -2380,9 +2476,28 @@ impl TypeChecker<'_> {
                         }
                     }
                     GenericParamSort::Policy => {
-                        if let Some(policy) = policy_vars.get(&param.name).copied() {
+                        let resolved = policy_vars
+                            .get(&param.name)
+                            .copied()
+                            .map(|policy| self.resolve_policy(policy));
+                        if let Some(policy) = resolved
+                            && !matches!(policy, radix_types::GenericPolicyArg::Infer(_))
+                        {
                             (
-                                GenericBindingSource::Explicit,
+                                GenericBindingSource::Inferred,
+                                GenericWitness::Policy(policy),
+                            )
+                        } else if explicit_policy_holes.contains(&param.name) {
+                            // An explicit `via _` hole never falls back to the
+                            // parameter default. Retain the placeholder hole so
+                            // `PendingPolicyCall` can commit the specialization
+                            // if enclosing constraints solve it before finalize.
+                            let Some(policy @ radix_types::GenericPolicyArg::Infer(_)) = resolved
+                            else {
+                                return None;
+                            };
+                            (
+                                GenericBindingSource::Inferred,
                                 GenericWitness::Policy(policy),
                             )
                         } else {
@@ -2426,6 +2541,12 @@ impl TypeChecker<'_> {
                                     }
                                 }
                             }
+                            if let Some(radix_types::GenericPolicyArg::Infer(var)) =
+                                policy_vars.get(&param.name).copied()
+                                && self.policy_infer.bind(var, policy).is_err()
+                            {
+                                return None;
+                            }
                             (
                                 GenericBindingSource::Defaulted,
                                 GenericWitness::Policy(policy),
@@ -2447,7 +2568,10 @@ impl TypeChecker<'_> {
     /// Normalize locale-spelled sort direction policy words (`asc`/`desc` etc.) to
     /// their canonical Latin keys (`ascendens`/`descendens`) in recorded generic
     /// witnesses so specialization and lowering never depend on the reader pack.
-    fn canonicalize_direction_policy_witness(&self, witness: GenericWitness) -> GenericWitness {
+    pub(super) fn canonicalize_direction_policy_witness(
+        &self,
+        witness: GenericWitness,
+    ) -> GenericWitness {
         let GenericWitness::Policy(radix_types::GenericPolicyArg::Policy(sym)) = witness else {
             return witness;
         };
@@ -2487,7 +2611,7 @@ impl TypeChecker<'_> {
                 Some(GenericWitness::Size(id))
             }
             GenericParamSort::Policy => {
-                let policy = *policy_vars.get(&param.name)?;
+                let policy = self.resolve_policy(*policy_vars.get(&param.name)?);
                 Some(GenericWitness::Policy(policy))
             }
         }
@@ -2615,33 +2739,140 @@ impl TypeChecker<'_> {
         rejected
     }
 
-    /// Refuse policy inference witnesses before a call can be specialized.
-    fn reject_unsolved_call_policy_holes(
-        &mut self,
+    /// Collect explicit `via _` policy holes still unsolved after immediate
+    /// argument and expected-type checking so enclosing call constraints can
+    /// solve linked holes before finalization validates or refuses them.
+    fn collect_pending_policy_holes(
+        &self,
+        sig: &FuncSig,
         policy_vars: &FxHashMap<Symbol, radix_types::GenericPolicyArg>,
+        explicit_policy_holes: &FxHashSet<Symbol>,
+    ) -> Vec<PendingPolicyHole> {
+        if explicit_policy_holes.is_empty() {
+            return Vec::new();
+        }
+        let mut pending = Vec::new();
+        for param in &sig.type_params {
+            if param.sort != GenericParamSort::Policy
+                || !explicit_policy_holes.contains(&param.name)
+            {
+                continue;
+            }
+            let Some(policy) = policy_vars
+                .get(&param.name)
+                .copied()
+                .map(|arg| self.resolve_policy(arg))
+            else {
+                continue;
+            };
+            if let radix_types::GenericPolicyArg::Infer(var) = policy {
+                pending.push(PendingPolicyHole {
+                    var,
+                    domain: param.domain.clone(),
+                });
+            }
+        }
+        pending
+    }
+
+    /// Validate one inferred (non-explicit) policy witness against a declared
+    /// policy domain or the active locale vocabulary.
+    ///
+    /// Pass `enclosing_policy_domains = Some(...)` when running at finalization
+    /// after `fn_scope` has been exited, or `None` to consult the active scope.
+    pub(super) fn reject_inferred_policy_witness(
+        &mut self,
+        domain: Option<&radix_types::PolicyDomain>,
+        enclosing_policy_domains: Option<&FxHashMap<Symbol, radix_types::PolicyDomain>>,
+        policy: radix_types::GenericPolicyArg,
         span: radix_lexer::Span,
     ) -> bool {
-        if policy_vars
-            .values()
-            .any(|policy| matches!(policy, radix_types::GenericPolicyArg::Infer(_)))
-        {
-            self.error_issue(
-                SemanticErrorKind::LoweringError,
-                "policy_hole_unsolved",
-                span,
-            );
-            true
-        } else {
-            false
+        match policy {
+            radix_types::GenericPolicyArg::Infer(_) => false,
+            radix_types::GenericPolicyArg::Policy(member) => {
+                let name = self
+                    .interner
+                    .map_or_else(String::new, |interner| interner.resolve(member).to_owned());
+                if let Some(domain) = domain {
+                    if !domain.contains(member) {
+                        self.invalid_operand_types_with_args(
+                            "policy_arg_outside_domain",
+                            span,
+                            &[("policy", name)],
+                        );
+                        return true;
+                    }
+                } else if !name.is_empty()
+                    && !is_valid_concrete_policy_name(&name, self.config.locale_pack)
+                {
+                    self.invalid_operand_types_with_args(
+                        ISSUE_GENERIC_POLICY_ARG_INVALID,
+                        span,
+                        &[("policy", name)],
+                    );
+                    return true;
+                }
+                false
+            }
+            radix_types::GenericPolicyArg::Param(sym) => {
+                if let Some(target) = domain {
+                    let domains =
+                        enclosing_policy_domains.unwrap_or(&self.fn_scope.generics.policy_domains);
+                    if !domains
+                        .get(&sym)
+                        .is_some_and(|source| source.is_subset_of(target))
+                    {
+                        let name = self
+                            .interner
+                            .map_or_else(String::new, |interner| interner.resolve(sym).to_owned());
+                        self.invalid_operand_types_with_args(
+                            "policy_domain_not_subset",
+                            span,
+                            &[("policy", name)],
+                        );
+                        return true;
+                    }
+                }
+                false
+            }
         }
     }
 
+    /// Validate inferred (non-explicit) policy witnesses against declared policy
+    /// domains or the active locale vocabulary before recording a specialization.
+    fn reject_inferred_policy_domain_misses(
+        &mut self,
+        sig: &FuncSig,
+        policy_vars: &FxHashMap<Symbol, radix_types::GenericPolicyArg>,
+        explicit_bound: &FxHashSet<Symbol>,
+        span: radix_lexer::Span,
+    ) -> bool {
+        let mut rejected = false;
+        for param in &sig.type_params {
+            if param.sort != GenericParamSort::Policy || explicit_bound.contains(&param.name) {
+                continue;
+            }
+            let Some(policy) = policy_vars
+                .get(&param.name)
+                .copied()
+                .map(|arg| self.resolve_policy(arg))
+            else {
+                continue;
+            };
+            if self.reject_inferred_policy_witness(param.domain.as_ref(), None, policy, span) {
+                rejected = true;
+            }
+        }
+        rejected
+    }
+
     /// Diagnose declared `via` policy parameters that received neither an explicit
-    /// `via` argument nor a declaration default.
+    /// `via` argument, an inferred witness, nor a declaration default.
     fn reject_unbound_policy_params(
         &mut self,
         sig: &FuncSig,
         policy_vars: &FxHashMap<Symbol, radix_types::GenericPolicyArg>,
+        explicit_policy_holes: &FxHashSet<Symbol>,
         span: radix_lexer::Span,
     ) -> bool {
         let mut rejected = false;
@@ -2649,7 +2880,17 @@ impl TypeChecker<'_> {
             if param.sort != GenericParamSort::Policy {
                 continue;
             }
-            if policy_vars.contains_key(&param.name) {
+            if explicit_policy_holes.contains(&param.name) {
+                // Explicit `via _` holes are validated or refused at finalization
+                // once enclosing call constraints have run.
+                continue;
+            }
+            if policy_vars.get(&param.name).is_some_and(|policy| {
+                !matches!(
+                    self.resolve_policy(*policy),
+                    radix_types::GenericPolicyArg::Infer(_)
+                )
+            }) {
                 continue;
             }
             if matches!(
@@ -2743,36 +2984,29 @@ impl TypeChecker<'_> {
                             self.validate_applied_policy_args_inner(inner, span, seen);
                         }
                         radix_types::AppliedArg::Size(_) => {}
-                        radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Policy(
-                            sym,
-                        )) => {
-                            let Some(name) = self
-                                .interner
-                                .map(|interner| interner.resolve(sym).to_owned())
-                            else {
-                                continue;
-                            };
-                            if !name.is_empty()
-                                && !is_valid_concrete_policy_name(&name, self.config.locale_pack)
+                        radix_types::AppliedArg::Policy(policy) => {
+                            if let radix_types::GenericPolicyArg::Policy(sym) =
+                                self.resolve_policy(policy)
                             {
-                                self.invalid_operand_types_with_args(
-                                    ISSUE_GENERIC_POLICY_ARG_INVALID,
-                                    span,
-                                    &[("policy", name)],
-                                );
+                                let Some(name) = self
+                                    .interner
+                                    .map(|interner| interner.resolve(sym).to_owned())
+                                else {
+                                    continue;
+                                };
+                                if !name.is_empty()
+                                    && !is_valid_concrete_policy_name(
+                                        &name,
+                                        self.config.locale_pack,
+                                    )
+                                {
+                                    self.invalid_operand_types_with_args(
+                                        ISSUE_GENERIC_POLICY_ARG_INVALID,
+                                        span,
+                                        &[("policy", name)],
+                                    );
+                                }
                             }
-                        }
-                        radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Param(
-                            _,
-                        )) => {}
-                        radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Infer(
-                            _,
-                        )) => {
-                            self.error_issue(
-                                SemanticErrorKind::LoweringError,
-                                "policy_hole_unsolved",
-                                span,
-                            );
                         }
                     }
                 }

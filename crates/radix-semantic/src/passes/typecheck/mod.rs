@@ -774,6 +774,13 @@ pub(crate) struct TypeChecker<'a> {
     /// Index shape inference state (parallel to type inference above).
     pub index_infer: IndexInferState,
 
+    /// Policy inference hole constraint table (parallel to type and index inference).
+    pub policy_infer: radix_types::policy_inference::PolicyInference,
+
+    /// Call-site `via _` policy holes still unsolved after immediate argument and
+    /// expected-type checking, drained once enclosing constraints have unified.
+    pending_policy_calls: Vec<generic::PendingPolicyCall>,
+
     /// Compile-time `lista<numerus>` shape witnesses for index constraint sources.
     pub shape_witnesses: FxHashMap<DefId, crate::index::IndexId>,
     /// List lengths recorded from initializers, for lockstep length proofs and
@@ -1154,6 +1161,8 @@ impl<'a> TypeChecker<'a> {
             union_members: RefCell::new(FxHashMap::default()),
             trap_error_holes: FxHashSet::default(),
             index_infer,
+            policy_infer: radix_types::policy_inference::PolicyInference::default(),
+            pending_policy_calls: Vec::new(),
             shape_witnesses: FxHashMap::default(),
             static_collection_lengths: FxHashMap::default(),
             lockstep_path_aliases: FxHashMap::default(),
@@ -1414,6 +1423,10 @@ impl<'a> TypeChecker<'a> {
                 }
             });
         }
+
+        // Resolve call-site `via _` holes linked to enclosing calls before field-walk
+        // specialization inspects `resolved_generic_calls`.
+        self.finalize_pending_policy_calls();
 
         // Instantiate and check field-walking generic templates per concrete witness before finalization.
         self.specialize_field_walk_templates(hir);

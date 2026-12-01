@@ -693,10 +693,35 @@ impl super::FaberCodegen<'_> {
                     .join("."),
             },
         };
-        if form.args.is_empty() {
+        let mut args = self.type_form_args_to_faber(&form.args, names, surface)?;
+        // Authored type forms do not yet carry a dedicated `HirTypeFormArg`
+        // variant for `via` policy arguments, so restore trailing policy
+        // witnesses from the canonical `Type::Applied` witness when missing.
+        if let Type::Applied(_, applied_args) = self.types.get(form.ty) {
+            let policy_args: Vec<String> = applied_args
+                .iter()
+                .filter_map(|arg| match arg {
+                    radix_types::AppliedArg::Policy(
+                        radix_types::GenericPolicyArg::Policy(sym)
+                        | radix_types::GenericPolicyArg::Param(sym),
+                    ) => Some(format!(
+                        "{} {}",
+                        surface.keyword(TokenKind::Via),
+                        self.symbol_to_string(*sym)
+                    )),
+                    radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Infer(_)) => {
+                        Some(format!("{} _", surface.keyword(TokenKind::Via)))
+                    }
+                    radix_types::AppliedArg::Type(_) | radix_types::AppliedArg::Size(_) => None,
+                })
+                .collect();
+            if !policy_args.is_empty() && args.len() + policy_args.len() == applied_args.len() {
+                args.extend(policy_args);
+            }
+        }
+        if args.is_empty() {
             return Ok(head);
         }
-        let args = self.type_form_args_to_faber(&form.args, names, surface)?;
         Ok(format!("{head}<{}>", args.join(", ")))
     }
 

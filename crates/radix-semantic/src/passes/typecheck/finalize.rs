@@ -54,8 +54,119 @@ impl TypeChecker<'_> {
     /// module with changed substitutions requires discarding or invalidating those cached facts.
     pub fn finalize_hir(&mut self, hir: &mut HirModule) {
         WARNED_HOLE_VARS.with(|cell| cell.borrow_mut().clear());
+        self.canonical_cache.clear();
+        self.finalize_pending_policy_calls();
         self.visit_program_mut(hir);
+        self.canonicalize_resolved_generic_calls();
         self.validate_resolved_generic_call_bodies(hir);
+    }
+
+    /// Resolve, validate, or refuse deferred call-site `via _` policy holes
+    /// once enclosing call and binding constraints have unified.
+    ///
+    /// Drains `pending_policy_calls` so repeated invocations (before field-walk
+    /// template specialization and at finalization entry) process each call once.
+    pub(super) fn finalize_pending_policy_calls(&mut self) {
+        let pending = std::mem::take(&mut self.pending_policy_calls);
+        for call in pending {
+            let mut has_unsolved_hole = false;
+            let mut rejected = false;
+            for hole in &call.holes {
+                let resolved = self.resolve_policy(radix_types::GenericPolicyArg::Infer(hole.var));
+                if matches!(resolved, radix_types::GenericPolicyArg::Infer(_)) {
+                    has_unsolved_hole = true;
+                    continue;
+                }
+                if self.reject_inferred_policy_witness(
+                    hole.domain.as_ref(),
+                    Some(&call.enclosing_policy_domains),
+                    resolved,
+                    call.span,
+                ) {
+                    rejected = true;
+                }
+            }
+            if has_unsolved_hole {
+                self.error_issue(
+                    SemanticErrorKind::LoweringError,
+                    "policy_hole_unsolved",
+                    call.span,
+                );
+                continue;
+            }
+            if rejected {
+                continue;
+            }
+            let Some(mut bindings) = call.bindings else {
+                continue;
+            };
+            let mut still_unresolved_policy = false;
+            for binding in &mut bindings {
+                match binding.witness {
+                    GenericWitness::Type(ty) => {
+                        binding.witness = GenericWitness::Type(self.resolve_inferred_type(ty));
+                    }
+                    GenericWitness::Size(size) => {
+                        binding.witness = GenericWitness::Size(self.resolve_index(size));
+                    }
+                    GenericWitness::Policy(policy) => {
+                        let resolved = self.resolve_policy(policy);
+                        if matches!(resolved, radix_types::GenericPolicyArg::Infer(_)) {
+                            still_unresolved_policy = true;
+                            break;
+                        }
+                        binding.witness = self.canonicalize_direction_policy_witness(
+                            GenericWitness::Policy(resolved),
+                        );
+                    }
+                }
+            }
+            if still_unresolved_policy {
+                continue;
+            }
+            let resolved_call = ResolvedGenericCall {
+                call_span: call.span,
+                callee: call.callee,
+                bindings,
+            };
+            if !resolved_call.bindings.is_empty() {
+                self.tensor_edge_generic_calls.push(
+                    super::tensor_edge_policy_generic::GenericPolicyCall {
+                        caller: call.caller,
+                        callee: call.policy_callee,
+                        span: call.span,
+                        bindings: resolved_call.bindings.clone(),
+                    },
+                );
+            }
+            self.types.resolved_generic_calls.push(resolved_call);
+        }
+    }
+
+    /// Rewrite solved type and policy inference holes inside recorded generic
+    /// call witnesses so downstream specialization never sees an already-solved
+    /// `GenericPolicyArg::Infer`.
+    fn canonicalize_resolved_generic_calls(&mut self) {
+        let count = self.types.resolved_generic_calls.len();
+        for index in 0..count {
+            let binding_count = self.types.resolved_generic_calls[index].bindings.len();
+            for binding_index in 0..binding_count {
+                let witness =
+                    self.types.resolved_generic_calls[index].bindings[binding_index].witness;
+                let canonical = match witness {
+                    GenericWitness::Type(ty) => GenericWitness::Type(self.canonicalize_type(ty)),
+                    GenericWitness::Size(size) => {
+                        GenericWitness::Size(self.canonicalize_index(size))
+                    }
+                    GenericWitness::Policy(policy) => {
+                        let resolved = self.resolve_policy(policy);
+                        self.canonicalize_direction_policy_witness(GenericWitness::Policy(resolved))
+                    }
+                };
+                self.types.resolved_generic_calls[index].bindings[binding_index].witness =
+                    canonical;
+            }
+        }
     }
 
     /// Normalize semantic type witnesses in the matching module's authored-type and discard
@@ -322,7 +433,7 @@ impl TypeChecker<'_> {
                             radix_types::AppliedArg::Size(self.canonicalize_index(size))
                         }
                         radix_types::AppliedArg::Policy(policy) => {
-                            radix_types::AppliedArg::Policy(policy)
+                            radix_types::AppliedArg::Policy(self.resolve_policy(policy))
                         }
                     })
                     .collect::<Vec<_>>();
@@ -506,7 +617,108 @@ impl TypeChecker<'_> {
             self.missing_type_annotation(issue, span);
             return true;
         }
+        if self.type_has_unsolved_policy_hole(ty) {
+            self.error_issue(
+                SemanticErrorKind::LoweringError,
+                "policy_hole_unsolved",
+                span,
+            );
+            return true;
+        }
         false
+    }
+
+    /// Whether an unsolved `via _` policy hole remains in `ty`.
+    ///
+    /// Expects a canonicalized input: solved policy holes have already been
+    /// substituted with their witnesses by `canonicalize_type`.
+    fn type_has_unsolved_policy_hole(&self, ty: TypeId) -> bool {
+        let mut seen = FxHashSet::default();
+        self.type_has_unsolved_policy_hole_inner(ty, &mut seen)
+    }
+
+    fn type_has_unsolved_policy_hole_inner(
+        &self,
+        ty: TypeId,
+        seen: &mut FxHashSet<TypeId>,
+    ) -> bool {
+        if !seen.insert(ty) {
+            return false;
+        }
+        match self.types.get(ty) {
+            Type::Array(inner)
+            | Type::RangedArray { element: inner, .. }
+            | Type::BoundedArray { element: inner, .. }
+            | Type::Queue(inner)
+            | Type::BoundedQueue { element: inner, .. }
+            | Type::Stack(inner)
+            | Type::BoundedStack { element: inner, .. }
+            | Type::Atomic(inner)
+            | Type::Complex(inner)
+            | Type::Range(inner, _)
+            | Type::Set(inner)
+            | Type::Promise(inner)
+            | Type::Cursor(inner)
+            | Type::Option(inner)
+            | Type::Ref(_, inner)
+            | Type::Alias(_, inner)
+            | Type::Tensor(inner, _)
+            | Type::Vector(inner, _)
+            | Type::Matrix(inner, _)
+            | Type::Sparse(inner, _) => self.type_has_unsolved_policy_hole_inner(*inner, seen),
+            Type::Map(a, b)
+            | Type::Ledger(a, b)
+            | Type::PromiseFailable(a, b)
+            | Type::AsyncCursor(a, b) => {
+                self.type_has_unsolved_policy_hole_inner(*a, seen)
+                    || self.type_has_unsolved_policy_hole_inner(*b, seen)
+            }
+            Type::Record(fields) => fields
+                .values()
+                .any(|field_ty| self.type_has_unsolved_policy_hole_inner(*field_ty, seen)),
+            Type::Tuple(elements) => elements
+                .iter()
+                .any(|elem| self.type_has_unsolved_policy_hole_inner(*elem, seen)),
+            Type::Union(members) | Type::Intersection(members) => members
+                .iter()
+                .any(|member| self.type_has_unsolved_policy_hole_inner(*member, seen)),
+            Type::Func(sig) => {
+                sig.params
+                    .iter()
+                    .any(|param| self.type_has_unsolved_policy_hole_inner(param.ty, seen))
+                    || self.type_has_unsolved_policy_hole_inner(sig.ret, seen)
+                    || sig
+                        .err
+                        .is_some_and(|err| self.type_has_unsolved_policy_hole_inner(err, seen))
+            }
+            Type::Applied(base, args) => {
+                self.type_has_unsolved_policy_hole_inner(*base, seen)
+                    || args.iter().any(|arg| match arg {
+                        radix_types::AppliedArg::Type(id) => {
+                            self.type_has_unsolved_policy_hole_inner(*id, seen)
+                        }
+                        radix_types::AppliedArg::Size(_) => false,
+                        radix_types::AppliedArg::Policy(policy) => {
+                            matches!(policy, radix_types::GenericPolicyArg::Infer(_))
+                        }
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    /// Canonicalize a non-inferred declaration type slot and report any
+    /// remaining unsolved `via _` policy hole.
+    fn finalize_non_inferred_policy_slot(&mut self, ty: &mut TypeId, span: Span) {
+        let canonical = self.canonicalize_type(*ty);
+        if self.type_has_unsolved_policy_hole(canonical) {
+            self.error_issue(
+                SemanticErrorKind::LoweringError,
+                "policy_hole_unsolved",
+                span,
+            );
+        }
+        *ty = canonical;
     }
 
     /// Whether a union hole remains in one of the compound positions matched below.
@@ -855,12 +1067,30 @@ impl HirVisitorMut for TypeChecker<'_> {
                 self.visit_expr_mut(&mut const_item.value);
             }
             HirItemKind::Struct(struct_item) => {
+                for contract in &mut struct_item.implements {
+                    for arg in &mut contract.args {
+                        self.finalize_non_inferred_policy_slot(arg, item.span);
+                    }
+                }
                 for field in &mut struct_item.fields {
                     self.visit_field_mut(field);
                 }
                 for method in &mut struct_item.methods {
                     self.finalize_function(&mut method.func, method.span);
                 }
+            }
+            HirItemKind::Enum(enum_item) => {
+                for field in &mut enum_item.commune_fields {
+                    self.finalize_non_inferred_policy_slot(&mut field.ty, field.span);
+                }
+                for variant in &mut enum_item.variants {
+                    for field in &mut variant.fields {
+                        self.finalize_non_inferred_policy_slot(&mut field.ty, field.span);
+                    }
+                }
+            }
+            HirItemKind::TypeAlias(alias_item) => {
+                self.finalize_non_inferred_policy_slot(&mut alias_item.ty, item.span);
             }
             _ => {}
         }

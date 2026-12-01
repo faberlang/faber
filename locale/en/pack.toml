@@ -2271,6 +2271,10 @@ help = "declare a policy parameter such as `<via P>` and use `via P` in the sign
 message = "the policy inference hole could not be solved"
 help = "write an explicit policy; an unsolved policy hole does not use the default"
 
+[diagnostics.SEM008.issues.policy_hole_conflict]
+message = "conflicting policy witnesses `{existing}` and `{incoming}` for one `via _` hole"
+help = "supply matching policies or write an explicit policy; conflicting witnesses cannot solve one `via _` hole"
+
 [diagnostics.SEM008.issues.capacity_hole_requires_size]
 message = "an inferred count or capacity hole requires the `size` marker"
 help = "write `size _` for an inferred count or capacity; a bare `_` in a count slot is no longer a capacity hole"

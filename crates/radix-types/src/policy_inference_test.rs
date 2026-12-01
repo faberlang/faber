@@ -91,3 +91,30 @@ fn policy_terms_unify_witnesses_and_independent_holes() {
     );
     assert_eq!(inference.witness(b), Some(forwarded));
 }
+
+#[test]
+fn policy_inference_grows_lazily_for_table_allocated_vars() {
+    let mut inference = PolicyInference::default();
+    let hole_a = PolicyVar::from_index(4);
+    let hole_b = PolicyVar::from_index(9);
+    let untouched = PolicyVar::from_index(12);
+    assert_eq!(inference.witness(hole_a), None);
+    assert_eq!(inference.witness(untouched), None);
+
+    let full = GenericPolicyArg::Policy(Symbol(7));
+    inference
+        .unify(
+            PolicyTerm::from_arg(GenericPolicyArg::Infer(hole_a)),
+            PolicyTerm::from_arg(GenericPolicyArg::Infer(hole_b)),
+        )
+        .unwrap();
+    inference
+        .unify(
+            PolicyTerm::from_arg(full),
+            PolicyTerm::from_arg(GenericPolicyArg::Infer(hole_b)),
+        )
+        .unwrap();
+    assert_eq!(inference.witness(hole_a), Some(full));
+    assert_eq!(inference.witness(hole_b), Some(full));
+    assert_eq!(inference.witness(untouched), None);
+}

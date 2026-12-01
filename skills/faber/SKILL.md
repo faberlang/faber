@@ -605,8 +605,9 @@ domain (`SEM011 policy_arg_outside_domain`). Member names are always bare identi
 (including those forwarded to `rope` or `softmax`) to be subsets; unbounded forwarding to these
 bounded consumers is `SEM011 policy_domain_not_subset`. Inside a generic body, a bounded `via P` supports compile-time dispatch by its bare parameter name (mirroring `<size P>`): exhaustive statement dispatch `match P { case a { ... } case b { ... } default { ... } }` (la `discerne P { casu a { ... } casu b { ... } ceterum { ... } }`, also admitting `case a or b` / `casu a aut b` and `case _` / `casu _`) and compile-time boolean predicates `P ≡ a` / `P ≢ a` (valid in `if` and `✓ ✗`). All arm/comparand members and `match P` exhaustiveness are verified at definition time (`SEM011 policy_arg_outside_domain`, `SEM011 policy_dispatch_requires_domain`, `SEM040 missing_cases`), specialization folds dispatch and predicates in concrete clones so dead branches emit zero runtime branching, and value-position uses of `P` remain refused (`SEM001 name_not_value`). Call sites pass policy arguments inside angle brackets with
 `via` (`f<via sum>(x)`, or forwarding an enclosing policy parameter `g<via V>(x)`); the hole
-spelling `via _` (`heap<int, size _, via _>`, `f<via _>(x)`) is the policy inference hole: an
-unsolved hole is `SEM008 policy_hole_unsolved` (solving from context is not wired yet), a hole
+spelling `via _` (`heap<int, size _, via _>`, `f<via _>(x)`) is the policy inference hole:
+solved from initializer/expected or call-argument types, an unsolved hole is `SEM008 policy_hole_unsolved`
+(never falling back to a default), conflicting witnesses are `SEM008 policy_hole_conflict`, a hole
 in a parameter/return signature is `SEM008 policy_hole_in_signature` (declare `via P`
 explicitly), and bare `_` in a policy slot is `SEM008 policy_hole_requires_via`. Writing `f(x) via sum`
 after a call is rejected (`PARSE030 call_trailing_via_policy`), while conversion `via` clauses (`x ↦ u32 via hex`,

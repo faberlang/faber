@@ -657,9 +657,9 @@ fn bare_policy_hole_in_applied_type_requires_via() {
     }
 
     let type_hole = crate::test_support::analyze_source_la(
-        "genus Capsa<T, via V> { varia T x }\nincipit { sit Capsa<_, via summa> c ← Capsa<numerus, via summa> { x = 1 } }",
+        "genus Capsa<T, via V> { varia T x }\nincipit { sit Capsa<_, via summa> c ← Capsa<numerus, via summa> { x = 1 }\nnota c.x }",
     );
-    rejects_with_issue(&type_hole, "initializer_annotation_mismatch");
+    accepts(&type_hole);
     assert!(
         !type_hole
             .result
@@ -935,6 +935,311 @@ fn via_infer_call_checks_arguments_before_refusal() {
         "argument was not checked: {:?}",
         fixture.result.diagnostics
     );
+}
+
+fn no_unresolved_policy_witness(fixture: &AnalyzedFixture) {
+    for row in &fixture.result.types.resolved_generic_calls {
+        for binding in &row.bindings {
+            assert!(
+                !matches!(
+                    binding.witness,
+                    GenericWitness::Policy(GenericPolicyArg::Infer(_))
+                ),
+                "unresolved policy hole leaked into resolved_generic_calls: {:?}",
+                row.bindings
+            );
+        }
+    }
+}
+
+#[test]
+fn via_infer_solves_from_initializer_and_call_argument() {
+    let fixture = crate::test_support::analyze_source_la(
+        r"genus Capsa<via V> {
+    varia numerus x
+}
+
+functio fac() → Capsa<via maxima> {
+    redde Capsa<via maxima> { x = 7 }
+}
+
+functio trans<via V>(Capsa<via V> c) → Capsa<via V> {
+    redde c
+}
+
+incipit {
+    sit Capsa<via _> a ← fac()
+    sit Capsa<via _> b ← trans<via _>(a)
+    sit Capsa<via maxima> c ← b
+}",
+    );
+    accepts(&fixture);
+    no_unresolved_policy_witness(&fixture);
+
+    let binding = fixture
+        .result
+        .types
+        .resolved_generic_calls
+        .iter()
+        .flat_map(|row| row.bindings.iter())
+        .find(|binding| fixture.interner.resolve(binding.name) == "V")
+        .expect("resolved V binding for trans<via _>");
+    assert_eq!(binding.source, GenericBindingSource::Inferred);
+    match binding.witness {
+        GenericWitness::Policy(GenericPolicyArg::Policy(sym)) => {
+            assert_eq!(fixture.interner.resolve(sym), "maxima");
+        }
+        other => panic!("expected inferred Policy(maxima), got {other:?}"),
+    }
+}
+
+#[test]
+fn via_infer_solves_from_expected_return_type() {
+    let fixture = crate::test_support::analyze_source_la(
+        r"genus Capsa<via V> {
+    varia numerus x
+}
+
+functio crea<via V>(numerus x) → Capsa<via V> {
+    redde Capsa<via V> { x = x }
+}
+
+incipit {
+    sit Capsa<via causal> c ← crea<via _>(5)
+}",
+    );
+    accepts(&fixture);
+    no_unresolved_policy_witness(&fixture);
+
+    let binding = fixture
+        .result
+        .types
+        .resolved_generic_calls
+        .iter()
+        .flat_map(|row| row.bindings.iter())
+        .find(|binding| fixture.interner.resolve(binding.name) == "V")
+        .expect("resolved V binding for crea<via _>");
+    assert_eq!(binding.source, GenericBindingSource::Inferred);
+    match binding.witness {
+        GenericWitness::Policy(GenericPolicyArg::Policy(sym)) => {
+            assert_eq!(fixture.interner.resolve(sym), "causal");
+        }
+        other => panic!("expected inferred Policy(causal), got {other:?}"),
+    }
+}
+
+#[test]
+fn via_infer_solves_two_independent_holes_and_partial_explicit_args() {
+    let fixture = crate::test_support::analyze_source_la(
+        r"genus Capsa<via V> {
+    varia numerus x
+}
+
+functio par<via A, via B>(Capsa<via A> sinistra, Capsa<via B> dextra) → numerus {
+    redde sinistra.x + dextra.x
+}
+
+incipit {
+    sit Capsa<via summa> s ← Capsa<via summa> { x = 1 }
+    sit Capsa<via maxima> m ← Capsa<via maxima> { x = 2 }
+    sit numerus p ← par<via _, via _>(s, m)
+    sit numerus q ← par<via _, via maxima>(s, m)
+}",
+    );
+    accepts(&fixture);
+    no_unresolved_policy_witness(&fixture);
+
+    assert_eq!(fixture.result.types.resolved_generic_calls.len(), 2);
+    let first = &fixture.result.types.resolved_generic_calls[0].bindings;
+    assert_eq!(first.len(), 2);
+    assert_eq!(first[0].source, GenericBindingSource::Inferred);
+    assert_eq!(first[1].source, GenericBindingSource::Inferred);
+    match (first[0].witness, first[1].witness) {
+        (
+            GenericWitness::Policy(GenericPolicyArg::Policy(a)),
+            GenericWitness::Policy(GenericPolicyArg::Policy(b)),
+        ) => {
+            assert_eq!(fixture.interner.resolve(a), "summa");
+            assert_eq!(fixture.interner.resolve(b), "maxima");
+        }
+        other => panic!("expected independent (summa, maxima), got {other:?}"),
+    }
+
+    let second = &fixture.result.types.resolved_generic_calls[1].bindings;
+    assert_eq!(second[0].source, GenericBindingSource::Inferred);
+    assert_eq!(second[1].source, GenericBindingSource::Explicit);
+}
+
+#[test]
+fn via_infer_preserves_forwarded_policy_parameter() {
+    let fixture = crate::test_support::analyze_source_la(
+        r"genus Capsa<via V> {
+    varia numerus x
+}
+
+functio interior<via V>(Capsa<via V> c) → Capsa<via V> {
+    redde c
+}
+
+functio exterior<via W>(Capsa<via W> c) → Capsa<via W> {
+    sit Capsa<via _> t ← interior<via _>(c)
+    redde t
+}
+
+incipit {
+    sit Capsa<via full> a ← Capsa<via full> { x = 3 }
+    sit Capsa<via _> b ← exterior<via _>(a)
+}",
+    );
+    accepts(&fixture);
+    no_unresolved_policy_witness(&fixture);
+
+    let forwarded = fixture
+        .result
+        .types
+        .resolved_generic_calls
+        .iter()
+        .flat_map(|row| row.bindings.iter())
+        .any(|binding| {
+            fixture.interner.resolve(binding.name) == "V"
+                && binding.source == GenericBindingSource::Inferred
+                && matches!(
+                    binding.witness,
+                    GenericWitness::Policy(GenericPolicyArg::Param(sym))
+                        if fixture.interner.resolve(sym) == "W"
+                )
+        });
+    assert!(
+        forwarded,
+        "expected forwarded V = Inferred(Param(W)), got {:?}",
+        fixture.result.types.resolved_generic_calls
+    );
+}
+
+#[test]
+fn via_infer_conflicting_witnesses_report_policy_hole_conflict() {
+    let fixture = crate::test_support::analyze_source_la(
+        r"genus Capsa<via V> {
+    varia numerus x
+}
+
+functio eadem<via V>(Capsa<via V> a, Capsa<via V> b) → numerus {
+    redde a.x + b.x
+}
+
+incipit {
+    sit Capsa<via summa> a ← Capsa<via summa> { x = 1 }
+    sit Capsa<via maxima> b ← Capsa<via maxima> { x = 2 }
+    sit numerus c ← eadem<via _>(a, b)
+}",
+    );
+    let diagnostic = fixture
+        .result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            crate::semantic_spec(diagnostic.kind).code == "SEM008"
+                && diagnostic.issue() == Some("policy_hole_conflict")
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "expected SEM008:policy_hole_conflict, got {:?}",
+                fixture.result.diagnostics
+            )
+        });
+    assert!(
+        diagnostic
+            .args
+            .iter()
+            .any(|arg| arg.name == "existing" && arg.value == "summa")
+    );
+    assert!(
+        diagnostic
+            .args
+            .iter()
+            .any(|arg| arg.name == "incoming" && arg.value == "maxima")
+    );
+    assert!(
+        !fixture
+            .result
+            .diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("policy_hole_unsolved")),
+        "conflict must not also emit policy_hole_unsolved: {:?}",
+        fixture.result.diagnostics
+    );
+}
+
+#[test]
+fn via_infer_unsolved_never_falls_back_to_default_policy() {
+    for source in [
+        "functio tag<via V = summa>(numerus x) → numerus { redde x }\nincipit { sit numerus y ← tag<via _>(7) }",
+        "genus Capsa<via V = summa> { varia numerus x }\nincipit { varia Capsa<via _> c ← vacua }",
+    ] {
+        let fixture = crate::test_support::analyze_source_la(source);
+        assert!(
+            fixture.result.diagnostics.iter().any(|diagnostic| {
+                crate::semantic_spec(diagnostic.kind).code == "SEM008"
+                    && diagnostic.issue() == Some("policy_hole_unsolved")
+            }),
+            "expected SEM008:policy_hole_unsolved for {source}, got {:?}",
+            fixture.result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn via_infer_solved_witness_enforces_policy_domains() {
+    let outside = crate::test_support::analyze_source_la(
+        r"genus Capsa<via V> {
+    varia numerus x
+}
+
+functio narrow<via V ∈ [full, causal]>(Capsa<via V> c) → numerus {
+    redde c.x
+}
+
+incipit {
+    sit Capsa<via summa> c ← Capsa<via summa> { x = 1 }
+    sit numerus y ← narrow<via _>(c)
+}",
+    );
+    rejects_with_issue(&outside, "policy_arg_outside_domain");
+
+    let not_subset = crate::test_support::analyze_source_la(
+        r"genus Capsa<via V> {
+    varia numerus x
+}
+
+functio narrow<via V ∈ [full, causal]>(Capsa<via V> c) → numerus {
+    redde c.x
+}
+
+functio wide<via W>(Capsa<via W> c) → numerus {
+    redde narrow<via _>(c)
+}
+
+incipit { }",
+    );
+    rejects_with_issue(&not_subset, "policy_domain_not_subset");
+
+    let subset_ok = crate::test_support::analyze_source_la(
+        r"genus Capsa<via V> {
+    varia numerus x
+}
+
+functio narrow<via V ∈ [full, causal]>(Capsa<via V> c) → numerus {
+    redde c.x
+}
+
+functio sub<via W ∈ [causal]>(Capsa<via W> c) → numerus {
+    redde narrow<via _>(c)
+}
+
+incipit { }",
+    );
+    accepts(&subset_ok);
+    no_unresolved_policy_witness(&subset_ok);
 }
 
 fn en_pass_config() -> crate::PassConfig {
@@ -1286,4 +1591,199 @@ functio value_use<via P ∈ [a, b]>() → numerus {
         "expected value-position refusal SEM001:name_not_value, got {:?}",
         fixture.result.diagnostics
     );
+}
+
+#[test]
+fn via_infer_solves_alongside_type_and_size_holes() {
+    let fixture = crate::test_support::analyze_source_with_config(
+        r"class Wrap<T, size N, via V> {
+    let tensor<T, [N]> data
+}
+
+fn process<T, size N, via V>(Wrap<T, size N, via V> w) → T {
+    return w.data[[0]]
+}
+
+main {
+    let tensor<f32, [4]> t ← tf32[4] {}
+    let Wrap<f32, size 4, via desc> w ← Wrap<f32, size 4, via desc> { data = t }
+    let Wrap<_, size _, via _> w2 ← w
+    let f32 a ← process<f32, size 4, via _>(w2)
+    let f32 b ← process<_, via _>(w2)
+}",
+        en_pass_config(),
+    );
+    accepts(&fixture);
+    no_unresolved_policy_witness(&fixture);
+}
+
+#[test]
+fn via_infer_solves_nested_call_holes_from_enclosing_annotation() {
+    let fixture = crate::test_support::analyze_source_with_config(
+        r"class Box<via V> {
+    mut int value
+}
+
+fn create<via V ∈ [full, causal]>(int x) → Box<via V> {
+    return Box<via V> { value = x }
+}
+
+fn pass<via V>(Box<via V> b) → Box<via V> {
+    return b
+}
+
+main {
+    let Box<via full> x ← pass<via _>(create<via _>(1))
+    let _ y ← pass<via _>(create<via _>(2))
+    let Box<via causal> z ← y
+}",
+        en_pass_config(),
+    );
+    accepts(&fixture);
+    no_unresolved_policy_witness(&fixture);
+
+    let solved: Vec<&str> = fixture
+        .result
+        .types
+        .resolved_generic_calls
+        .iter()
+        .flat_map(|row| row.bindings.iter())
+        .filter(|binding| fixture.interner.resolve(binding.name) == "V")
+        .map(|binding| {
+            assert_eq!(binding.source, GenericBindingSource::Inferred);
+            match binding.witness {
+                GenericWitness::Policy(GenericPolicyArg::Policy(sym)) => {
+                    fixture.interner.resolve(sym)
+                }
+                other => panic!("expected inferred Policy witness, got {other:?}"),
+            }
+        })
+        .collect();
+    assert_eq!(
+        solved.iter().filter(|&&name| name == "full").count(),
+        2,
+        "expected both pass<via _> and create<via _> to resolve to full, got {solved:?}"
+    );
+    assert_eq!(
+        solved.iter().filter(|&&name| name == "causal").count(),
+        2,
+        "expected both deferred flow-constrained calls to resolve to causal, got {solved:?}"
+    );
+}
+
+#[test]
+fn via_infer_unconstrained_nested_call_holes_still_refuse_unsolved() {
+    let fixture = crate::test_support::analyze_source_with_config(
+        r"class Box<via V> {
+    mut int value
+}
+
+fn create<via V>(int x) → Box<via V> {
+    return Box<via V> { value = x }
+}
+
+fn pass<via V>(Box<via V> b) → Box<via V> {
+    return b
+}
+
+main {
+    let _ x ← pass<via _>(create<via _>(1))
+}",
+        en_pass_config(),
+    );
+    assert!(
+        fixture.result.diagnostics.iter().any(|diagnostic| {
+            crate::semantic_spec(diagnostic.kind).code == "SEM008"
+                && diagnostic.issue() == Some("policy_hole_unsolved")
+        }),
+        "expected SEM008:policy_hole_unsolved, got {:?}",
+        fixture.result.diagnostics
+    );
+    no_unresolved_policy_witness(&fixture);
+}
+
+#[test]
+fn via_infer_nested_call_holes_enforce_domains_after_solving() {
+    for (outer_policy, expected_issue) in [
+        ("wrong", "policy_arg_outside_domain"),
+        ("sum", "policy_arg_outside_domain"),
+    ] {
+        let source = format!(
+            r"class Box<via V> {{
+    mut int value
+}}
+
+fn create<via V ∈ [full, causal]>(int x) → Box<via V> {{
+    return Box<via V> {{ value = x }}
+}}
+
+fn pass<via V>(Box<via V> b) → Box<via V> {{
+    return b
+}}
+
+main {{
+    let Box<via {outer_policy}> x ← pass<via _>(create<via _>(1))
+}}"
+        );
+        let fixture = crate::test_support::analyze_source_with_config(&source, en_pass_config());
+        rejects_with_issue(&fixture, expected_issue);
+        assert!(
+            !fixture
+                .result
+                .diagnostics
+                .iter()
+                .any(|d| d.issue() == Some("policy_hole_unsolved")),
+            "solved domain violation for {outer_policy} must not report policy_hole_unsolved: {:?}",
+            fixture.result.diagnostics
+        );
+        no_unresolved_policy_witness(&fixture);
+    }
+
+    // Forwarded enclosing policy parameters keep their declared domain snapshot
+    // across deferred inner-call finalization.
+    let subset_ok = crate::test_support::analyze_source_with_config(
+        r"class Box<via V> {
+    mut int value
+}
+
+fn create<via V ∈ [full, causal]>(int x) → Box<via V> {
+    return Box<via V> { value = x }
+}
+
+fn pass<via V>(Box<via V> b) → Box<via V> {
+    return b
+}
+
+fn outer<via W ∈ [causal]>(int x) → Box<via W> {
+    return pass<via _>(create<via _>(x))
+}
+
+main { }",
+        en_pass_config(),
+    );
+    accepts(&subset_ok);
+    no_unresolved_policy_witness(&subset_ok);
+
+    let not_subset = crate::test_support::analyze_source_with_config(
+        r"class Box<via V> {
+    mut int value
+}
+
+fn create<via V ∈ [full, causal]>(int x) → Box<via V> {
+    return Box<via V> { value = x }
+}
+
+fn pass<via V>(Box<via V> b) → Box<via V> {
+    return b
+}
+
+fn outer<via W>(int x) → Box<via W> {
+    return pass<via _>(create<via _>(x))
+}
+
+main { }",
+        en_pass_config(),
+    );
+    rejects_with_issue(&not_subset, "policy_domain_not_subset");
+    no_unresolved_policy_witness(&not_subset);
 }

@@ -559,6 +559,10 @@ fn policy_hole_refusals_have_issue_specific_catalog_help() {
             "policy_hole_unsolved",
             "write an explicit policy; this policy hole could not be inferred",
         ),
+        (
+            "policy_hole_conflict",
+            "supply matching policies or write an explicit policy; conflicting witnesses cannot solve one `via _` hole",
+        ),
     ] {
         let args = [DiagnosticArg::new("issue", issue)];
         assert_eq!(
