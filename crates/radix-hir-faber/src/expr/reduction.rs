@@ -138,7 +138,7 @@ impl crate::FaberCodegen<'_> {
         self.write_reduction_source(source, true, env, writer);
         for extra in lockstep {
             writer.write(" ");
-            writer.write(env.surface.keyword(TokenKind::Et));
+            writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Cum));
             writer.write(" ");
             self.write_reduction_source(&extra.source, false, env, writer);
         }
@@ -541,7 +541,7 @@ impl crate::FaberCodegen<'_> {
         }
         for &(_, extra) in clause.extra_binders {
             writer.write(" ");
-            writer.write(env.surface.keyword(TokenKind::Et));
+            writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Cum));
             writer.write(" ");
             writer.write(&self.symbol_to_string(extra));
         }

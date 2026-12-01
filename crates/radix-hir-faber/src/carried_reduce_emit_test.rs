@@ -495,11 +495,11 @@ fn lockstep_reduction_emits_localized_and_sources_and_binders() {
 
     let mut en_writer = CodeWriter::new();
     codegen.write_expr(&reduction, &names, &EnglishSurface, &mut en_writer);
-    assert_eq!(en_writer.finish(), "∑ from xs and ys let x and y ∴ x * y");
+    assert_eq!(en_writer.finish(), "∑ from xs with ys let x with y ∴ x * y");
 
     let mut la_writer = CodeWriter::new();
     codegen.write_expr(&reduction, &names, &LatinSurface, &mut la_writer);
-    assert_eq!(la_writer.finish(), "∑ ex xs et ys sit x et y ∴ x * y");
+    assert_eq!(la_writer.finish(), "∑ ex xs cum ys sit x cum y ∴ x * y");
 }
 
 #[test]
@@ -583,14 +583,14 @@ fn lockstep_reduction_roundtrips_with_locale_packs() {
             include_str!(
                 "../../../corpus/reference/concept/reducta-lockstep-roundtrip-en/reducta-lockstep-roundtrip-en.fab"
             ),
-            "from a and b let x and y",
+            "from a with b let x with y",
         ),
         (
             "la",
             include_str!(
                 "../../../corpus/reference/concept/reducta-lockstep-roundtrip-la/reducta-lockstep-roundtrip-la.fab"
             ),
-            "ex a et b sit x et y",
+            "ex a cum b sit x cum y",
         ),
     ] {
         let source = fixture.split_once("+++ faber\n").unwrap().1;
@@ -617,11 +617,22 @@ fn lockstep_reduction_roundtrips_with_locale_packs() {
             .unwrap()
             .code;
         assert!(output.contains(joined), "{locale}: {output}");
-        let reparsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(&output, pack));
+        assert!(output.contains("5 … 1"), "{locale}: {output}");
+        let mut reparsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(&output, pack));
         assert!(
             reparsed.success(),
             "{locale}: {:?}\n{output}",
             reparsed.errors
+        );
+        let reanalysis = radix_semantic::analyze(
+            reparsed.program.as_ref().unwrap(),
+            &config,
+            &mut reparsed.interner,
+        );
+        assert!(
+            reanalysis.success(),
+            "{locale}: {:?}",
+            reanalysis.diagnostics
         );
     }
 }
