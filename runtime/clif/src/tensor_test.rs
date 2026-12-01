@@ -417,6 +417,29 @@ fn tensor_matmul_keeps_the_contracted_order_under_cancellation() {
     assert_eq!(element(arena, vector_product, &[0]), 0.0);
 }
 
+/// Cancellation order is preserved across both row and column tile boundaries.
+#[test]
+fn tensor_matmul_cancellation_across_tiles() {
+    let arena = arena();
+    let mut left_values = vec![0.0; 65 * 3];
+    for row in left_values.chunks_mut(3) {
+        row.copy_from_slice(&[1.0e16, 1.0, -1.0e16]);
+    }
+    let left = float_tensor(arena, 1, &left_values, &[65, 3]);
+    let right = float_tensor(arena, 1, &vec![1.0; 3 * 65], &[3, 65]);
+    let vector = float_tensor(arena, 1, &[1.0, 1.0, 1.0], &[3]);
+    // SAFETY: the arena and tensor handles are live.
+    let matrix_product = unsafe { __faber_clif_v1_tensor_matmul(arena, left, right, 1) };
+    // SAFETY: the arena and tensor handles are live.
+    let vector_product = unsafe { __faber_clif_v1_tensor_matmul(arena, left, vector, 1) };
+    for row in 0..65 {
+        assert_eq!(element(arena, vector_product, &[row]), 0.0);
+        for column in 0..65 {
+            assert_eq!(element(arena, matrix_product, &[row, column]), 0.0);
+        }
+    }
+}
+
 /// A binary32 product accumulates in binary64 and rounds once: the one survives
 /// where a binary32 accumulator would have lost it.
 #[test]
