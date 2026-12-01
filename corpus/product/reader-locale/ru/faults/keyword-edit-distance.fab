@@ -1,0 +1,6 @@
++++ toml
+locale = "ru"
+
++++ faber
+# Fault: keyword with a doubled letter (LOCALE002 suggestion).
+функцияя приветствуй() { }

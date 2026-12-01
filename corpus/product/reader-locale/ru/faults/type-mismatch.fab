@@ -1,0 +1,9 @@
++++ toml
+locale = "ru"
+
++++ faber
+# Fault: text literal bound to a number-typed binding (SEM010).
+начало {
+  пусть целое неверный_тип ← "текст_значения"
+  печатай неверный_тип
+}

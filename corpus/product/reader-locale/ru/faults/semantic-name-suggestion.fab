@@ -1,0 +1,9 @@
++++ toml
+locale = "ru"
+
++++ faber
+# Fault: undeclared spelling of an accented/similar name (LOCALE002 suggestion).
+начало {
+  пусть текст расчёт ← "прощай"
+  печатай расчет
+}

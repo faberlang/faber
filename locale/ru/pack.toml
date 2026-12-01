@@ -1,0 +1,2340 @@
+[pack]
+id = "ru"
+schema_version = 1
+
+[keywords]
+ab = "диапазон"
+ad = "вызов"
+adfirma = "утверди"
+annotatio = "аннотация"
+ante = "исключая"
+apud = "при"
+argmaxima = "аргмакс"
+argminima = "аргмин"
+argumenta = "аргументы"
+ascendens = "возрастание"
+aut = "или"
+axis = "ось"
+be = "старший"
+bin = "двоичный"
+bits = "биты"
+brevis = "краткий"
+cape = "поймай"
+capta = "перехвати"
+casu = "случай"
+causal = "причинный"
+cede = "уступи"
+ceil = "вверх"
+ceteri = "остаток"
+ceterum = "прочее"
+clausura = "лямбда"
+cli = "консоль"
+code = "код"
+columna = "столбец"
+commune = "общий"
+conversio = "преобразование"
+conversion = "конверсия"
+copy = "копия"
+cum = "с"
+cursor = "курсор"
+custodi = "огради"
+de = "ссылка"
+descendens = "убывание"
+descriptio = "описание"
+discerne = "сопоставь"
+discretio = "объединение"
+dum = "пока"
+ego = "сам"
+elige = "выбери"
+ergo = "тогда"
+errata = "ошибки"
+erratur = "ожидается_сбой"
+est = "есть"
+et = "и"
+ex = "из"
+exitus = "выход"
+fac = "делай"
+factum = "произведение"
+falsum = "ложь"
+fer = "перенос"
+fiet = "асинхронный"
+filum = "поток"
+finge = "вариант"
+fiunt = "генератор"
+fixum = "константа"
+floor = "вниз"
+fragilis = "хрупкий"
+fragment = "фрагмент"
+full = "полный"
+functio = "функция"
+futura = "будущее"
+futurum = "предстоит"
+generis = "статический"
+genus = "класс"
+gregatim = "пакетно"
+half = "половина"
+half_even = "банковское"
+hex = "шестнадцатеричный"
+iace = "брось"
+iacit = "бросает"
+idonea = "пригодный"
+immutata = "неизменяемый"
+imperia = "команды"
+imperium = "команда"
+implendum = "интерфейс"
+implet = "реализует"
+importa = "импорт"
+in = "изменяемый"
+incipit = "начало"
+insere = "встрой"
+insignatus = "беззнаковый"
+inter = "между"
+interleaved = "чередуемый"
+interna = "внутренний"
+intra = "внутри"
+intutus = "небезопасный"
+itera = "для"
+iuncta = "кортеж"
+lane = "полоса"
+laxus = "ослабленный"
+le = "младший"
+lege = "читай"
+liber = "свободный"
+lineam = "строка"
+longum = "длинный"
+machina = "устройство"
+magnitudo = "размер"
+maxima = "макс"
+metior = "замер"
+minima = "мин"
+modulus = "циклический"
+mone = "предупреди"
+mori = "паника"
+nomen = "имя"
+non = "не"
+nondum = "нестабильный"
+nonnumerus = "нечисло"
+nota = "печатай"
+nucleum = "ядро"
+nulla = "нуль"
+numeratio = "счет"
+oct = "восьмеричный"
+omitte = "пропусти"
+omnia = "все"
+operandus = "операнд"
+optio = "опция"
+optiones = "параметры"
+ordinata = "сортировка"
+ordo = "перечисление"
+own = "владение"
+pagina = "страница"
+per = "шаг"
+perge = "продолжи"
+postpara = "очистка"
+postparabit = "асинх_очистка"
+praefixum = "предвычисление"
+praepara = "подготовка"
+praeparabit = "асинх_подготовка"
+prima = "первый"
+privata = "приватный"
+pro = "на"
+proba = "тест"
+probandum = "опиши"
+protecta = "защищенный"
+publica = "публичный"
+purus = "чистый"
+quilibet = "любой"
+radix = "радикс"
+redde = "верни"
+reducta = "свертка"
+regio = "модуль"
+reice = "отклони"
+repete = "повтори"
+requirit = "требуй"
+responsum = "ответ"
+rumpe = "прерви"
+scan = "скан"
+scan_exclusive = "исключая"
+scan_inclusive = "включая"
+scan_order = "порядок"
+scan_total = "итог"
+schema = "схема"
+scribe = "пиши"
+scriptum = "формат"
+secus = "иначе"
+si = "если"
+signatus = "знаковый"
+sin = "иначе_если"
+singula = "каждый"
+siste = "стоп"
+sit = "пусть"
+solum = "только"
+solum_in = "только_в"
+sparge = "раскрой"
+sponte = "опциональный"
+summa = "сумма"
+tacebit = "жди"
+tacet = "бездействие"
+tag = "метка"
+temporis = "таймаут"
+trunc = "усечение"
+typus = "тип"
+ubique = "глобальный"
+usque = "включая"
+ut = "как"
+vacua = "пусто"
+varia = "изменяемый"
+vel = "либо"
+verbum = "слово"
+versio = "версия"
+verte = "переименуй"
+verum = "истина"
+via = "через"
+vide = "отладь"
+visibilitas = "видимость"
+
+[types]
+ArithmeticaFault = "СбойАрифметики"
+ConversioFault = "СбойПреобразования"
+IndexFault = "СбойИндекса"
+MapFault = "СбойСловаря"
+RangeFault = "СбойДиапазона"
+ascii = "аски"
+atomic = "атомарный"
+bivalens = "булево"
+census = "сводка"
+clampa = "ограничение"
+complexus = "комплексное"
+copia = "множество"
+cursor = "итератор"
+erratum = "ошибка"
+exactus = "строгое"
+filtrum = "фильтр"
+finitus = "конечное"
+fractus = "вещественное"
+ignotum = "неизвестное"
+insignatus = "беззнаковый"
+instans = "момент"
+intervallum = "интервал"
+involuta = "обертка"
+json = "джейсон"
+lista = "список"
+littera = "символ"
+matrix = "матрица"
+meus = "отправка"
+modulus = "модульное"
+nihil = "ничто"
+numerus = "целое"
+numquam = "никогда"
+objectum = "объект"
+paginae = "страницы"
+promissum = "обещание"
+queue = "очередь"
+quidlibet = "всякое"
+ratio = "запись"
+reflexa = "отражение"
+regex = "регвыр"
+saturatus = "насыщаемое"
+scrinium = "кадр"
+series = "ряд"
+sermo = "канал"
+signatus = "знаковый"
+sparsa = "разреженное"
+stack = "стек"
+tabula = "словарь"
+tabulae = "реестр"
+tensor = "тензор"
+textus = "текст"
+trapped = "перехваченное"
+tuus = "прием"
+vacuum = "пустота"
+valor = "значение"
+vector = "вектор"
+verba = "слова"
+
+[llm]
+system_prompt_snippet = "Пишите код Faber в русской читательской локали (ru), используя русские ключевые слова для объявлений, управления потоком, циклов, возвратов, логических значений, базовых типов и коллекций (функция, пусть, константа, если, иначе, сопоставь, верни и др.), сохраняя неизменные структурные глифы (←, →, ∴) и стандартные математические/тензорные имена (sqrt, sin, matmul, softmax и др.). В ключевых словах, типах и методах всегда используется «е» без «ё». Объявления начинаются с типа: функция приветствуй(текст сообщение) → текст { верни сообщение }. Если строка содержит кавычку (\" или '), записывайте ее в кавычках-елочках «…» — они не требуют экранирования."
+exemplars = ["./exemplars/salve-munde.ru.fab"]
+
+[intrinsics]
+abs = "abs"
+accipe = "получи"
+acos = "acos"
+acosh = "acosh"
+adde = "добавь"
+addita = "прибавленный"
+addita_bias = "смещенный"
+alterna = "переключи"
+alternata = "переключенный"
+appende = "допиши"
+applica = "примени"
+approximata = "приближенно"
+apud = "элемент"
+argmaxima = "аргмакс"
+argminima = "аргмин"
+ascii = "аски"
+asin = "asin"
+asinh = "asinh"
+atan = "atan"
+atan2 = "atan2"
+atanh = "atanh"
+cbrt = "cbrt"
+ceiling = "ceiling"
+clamp = "clamp"
+claves = "ключи"
+coetus = "группа"
+collecta = "собери"
+compare_exchange = "сравни_обменяй"
+complementa = "инвертируй"
+complementata = "инвертированный"
+coniuncta = "конъюнкция"
+coniunge = "маскируй"
+conj = "conj"
+consentit = "совпадает"
+continet = "содержит"
+control = "управляющий"
+cos = "cos"
+cosh = "cosh"
+count_nonzero = "count_nonzero"
+crea = "создай"
+cross = "cross"
+cross_entropy = "cross_entropy"
+cumulata = "накопленный"
+cursor = "итератор"
+decapita = "отсеки"
+dele = "удали"
+densata = "уплотни"
+detrahe = "извлеки"
+dextra = "сдвинь_вправо"
+dextrata = "сдвинут_вправо"
+differentia = "разность"
+digit = "цифра"
+disiuncta = "дизъюнкция"
+disiunge = "объедини"
+disloco = "сдвиг"
+divida = "раздели"
+divide = "разбей"
+divisa = "деленный"
+dot = "dot"
+eq = "eq"
+exchange = "обменяй"
+exhauri = "исчерпай"
+exp = "exp"
+exp2 = "exp2"
+expande = "расширенный"
+expm1 = "expm1"
+extende = "расширь"
+filtrata = "фильтруй"
+fini = "заверши"
+finis = "кончается"
+flatten = "flatten"
+floor = "floor"
+formata = "вид"
+gather = "gather"
+gelu = "gelu"
+habet = "имеет"
+hypot = "hypot"
+immerge = "влей"
+initium = "начинается"
+inter = "пересеки"
+intersectio = "пересечение"
+inventa = "найди"
+inventum = "текст"
+inversa = "обратный"
+inverte = "переверни"
+layer_norm = "layer_norm"
+ldexp = "ldexp"
+letter = "буква"
+limes = "граница"
+ln = "ln"
+load = "загрузи"
+log10 = "log10"
+log1p = "log1p"
+log2 = "log2"
+longitudo = "длина"
+lower = "строчная"
+maior = "больше"
+maiuscula = "прописные"
+mappata = "отобрази"
+materialize = "materialize"
+matmul = "matmul"
+maxima = "макс"
+maxime = "не_менее"
+maximus = "максимум"
+mean = "mean"
+minima = "мин"
+minime = "не_более"
+minimus = "минимум"
+minor = "меньше"
+minuscula = "строчные"
+modula = "модулируй"
+modulata = "остаток"
+multiplica = "умножь"
+multiplicata = "умноженный"
+munita = "экранируй"
+muta = "замени"
+nega = "отрицай"
+negativa = "отрицательный"
+neq = "neq"
+nominatus = "именованная"
+norm = "norm"
+normalize = "normalize"
+omissa = "отбрось"
+omnia = "все"
+ordina = "сортируй"
+ordinata = "отсортированный"
+ponde = "установи"
+pone = "положи"
+power = "power"
+praeimple = "предзаполни"
+prima = "возьми"
+primus = "первый"
+principium = "начало"
+quilibet = "любой"
+rank = "rank"
+recide = "обрежь"
+reducta = "свертка"
+relu = "relu"
+reperta = "найди"
+reple = "заполни"
+reshape = "reshape"
+rms_norm = "rms_norm"
+rope = "rope"
+round = "round"
+rsqrt = "обркорень"
+scatter = "рассей"
+sectio = "срез"
+shape = "shape"
+sigmoid = "sigmoid"
+sign = "sign"
+silu = "silu"
+sin = "sin"
+sinh = "sinh"
+sinistra = "сдвинь_влево"
+sinistrata = "сдвинут_влево"
+softmax = "softmax"
+space = "пробел"
+sqrt = "sqrt"
+store = "сохрани"
+subseteq = "subseteq"
+subtracta = "вычтенный"
+subtrahe = "вычти"
+summa = "сумма"
+supseteq = "supseteq"
+swizzle = "перестановка"
+symmetrica = "симметричная"
+tan = "tan"
+tanh = "tanh"
+terminus = "конец"
+transpose = "transpose"
+truncate = "truncate"
+ultima = "последние"
+ultimus = "последний"
+unio = "объединение"
+union = "объединение"
+upper = "заглавная"
+vacua = "пусто"
+valores = "значения"
+
+[diagnostics.LOCALE002]
+message = "читательская локаль '{pack}' встретила написание '{spelling}', похожее на ключевое слово"
+help = "используйте '{suggestion}', если имелось в виду ключевое слово; '{spelling}' допустимо как обычное имя"
+
+[diagnostics.LOCALE002.issues.source_reads_as_other_locale]
+message = "в исходном файле не объявлена локаль, а его ключевые слова распознаются как '{detected}'"
+help = "объявите локаль в заголовке `+++ locale = \"{detected}\" +++` или передайте `--locale {detected}`; это примечание не выбирает локаль автоматически"
+
+[diagnostics.LOCALE003]
+message = "неизвестная или некорректная читательская локаль '{locale_id}' в заголовке"
+help = "проверьте, что идентификатор локали совпадает с именем каталога читательской локали в стандартном пути"
+
+[diagnostics.LOCALE003.issues.invalid_id]
+message = "локаль '{locale_id}' в заголовке не является допустимым идентификатором; идентификатор должен быть простым именем каталога"
+help = "Укажите одно имя каталога, а не путь, для языкового пакета в настроенном корне читательских пакетов."
+
+[diagnostics.LOCALE003.issues.no_root]
+message = "в заголовке объявлена локаль '{locale_id}', но корневой каталог языковых пакетов не настроен"
+help = "Настройте корневой каталог читательских пакетов и выберите подкаталог локали внутри него."
+
+[diagnostics.LOCALE003.issues.outside_root]
+message = "локаль '{locale_id}' из заголовка разрешается за пределы корня языковых пакетов"
+help = "Проверьте каталог локали и символические ссылки: пакет должен находиться внутри настроенного корня читательских пакетов."
+
+[diagnostics.LOCALE003.issues.load_failed]
+message = "неизвестная читательская локаль '{locale_id}' в заголовке: {detail}"
+help = "Проверьте, что каталог локали содержит читаемый и корректный файл `pack.toml`."
+
+[diagnostics.LOCALE003.issues.not_a_string]
+message = "ключ 'locale' в заголовке должен быть строкой"
+help = "Запишите `locale` как строку в кавычках, например `locale = \"ru\"`."
+
+[diagnostics.LOCALE003.issues.unresolved]
+message = "не удалось разрешить читательскую локаль для этого исходного файла"
+help = "проверьте, что идентификатор локали является допустимым именем каталога читательской локали в стандартном пути"
+
+[diagnostics.LOCALE004]
+message = "идентификатор '{identifier}' смешивает письменности: {scripts}"
+help = "проверьте наличие похожих символов из другого алфавита; имя принято в текущем виде"
+
+[diagnostics.LEX001]
+message = "незавершенный строковый литерал"
+help = "закройте строковый литерал до конца строки или файла"
+
+[diagnostics.LEX001.issues.unterminated_regex_literal]
+message = "незавершенный литерал регулярного выражения"
+help = "Закройте шаблон символом `/` до конца строки; косую черту внутри экранируйте как `\\/`."
+
+[diagnostics.LEX001.issues.empty_regex_literal]
+message = "пустой литерал регулярного выражения; запишите шаблон между косыми чертами"
+help = "запишите шаблон между косыми чертами"
+
+[diagnostics.LEX002]
+message = "некорректный числовой литерал"
+help = "проверьте разделители цифр и префиксы системы счисления"
+
+[diagnostics.LEX002.issues.float_overflow]
+message = "вещественный литерал слишком велик; переполнение до бесконечности"
+help = "Выберите конечное значение в допустимом диапазоне чисел с плавающей точкой; уменьшите мантиссу или положительный показатель степени."
+
+[diagnostics.LEX002.issues.float_underflow]
+message = "вещественный литерал слишком мал; потеря значимости до нуля"
+help = "Увеличьте ненулевое значение или сделайте отрицательный показатель степени меньше по модулю, чтобы остаться в допустимом диапазоне."
+
+[diagnostics.LEX003]
+message = "недопустимая escape-последовательность"
+help = "используйте поддерживаемую escape-последовательность или экранируйте обратную косую черту"
+
+[diagnostics.LEX003.issues.unknown_escape]
+message = "неизвестная escape-последовательность `\\{escape}`; литерал допускает только экранирование своего разделителя, обратной косой черты, n, t, r и u{{...}"
+help = "удалите обратную косую черту или напишите `\\\\` для самой обратной косой черты"
+
+[diagnostics.LEX004]
+message = "неожиданный символ"
+help = "удалите символ или экранируйте его, если он должен быть частью текста"
+
+[diagnostics.LEX004.issues.unexpected_character]
+message = "неожиданный символ: {char}"
+help = "Если это текст, заключите его в строковый литерал; иначе удалите символ или используйте допустимое написание Faber."
+
+[diagnostics.LEX004.issues.homoglyph_did_you_mean]
+message = "неожиданный символ: '{char}'; возможно, вы имели в виду '{suggestion}'?"
+help = "замените '{char}' на каноническое написание '{suggestion}'"
+
+[diagnostics.LEX006]
+message = "недопустимый синтаксис комментария"
+help = "начинайте комментарии с # вместо // или /* */"
+
+[diagnostics.LEX007]
+message = "комментарии с # могут завершать строку только после законченного оператора или открывающей скобки блока"
+help = "Ставьте # после законченного оператора или открывающей фигурной скобки, но не внутри незавершенного выражения."
+
+[diagnostics.CODEGEN001]
+message = "не удалось повторно сгенерировать исходный код"
+help = "исправьте ошибку генерации исходного кода перед форматированием или преобразованием"
+
+[diagnostics.CODEGEN001.issues.c_constant_initialization_cycle]
+message = "цикл при инициализации констант C: {cycle}"
+help = "разорвите цикл, чтобы каждая константа инициализировалась после всех констант, от которых она зависит"
+
+[diagnostics.PARSE000]
+message = "лексическая ошибка во время разбора"
+help = "сначала исправьте лексическую ошибку; синтаксический разбор продолжается на корректных токенах"
+
+[diagnostics.PARSE001]
+message = "ожидался токен"
+help = "убедитесь, что в этой позиции присутствует ожидаемый токен"
+
+[diagnostics.PARSE001.issues.ratio_field_list_hole_not_sole]
+message = "заполнитель `…` в списке полей `{ratio}` должен быть единственным элементом"
+help = "Используйте `{ratio}<*>` для вывода всего списка полей; не сочетайте `*` с именованными полями."
+
+[diagnostics.PARSE001.issues.ratio_type_arg_label_required]
+message = "аргумент типа `{ratio}` должен иметь метку поля"
+help = "Записывайте каждый аргумент типа `{ratio}` в виде `поле: тип`, например `имя: целое`."
+
+[diagnostics.PARSE001.issues.annotation_field_name]
+message = "имя поля аннотации должно быть идентификатором"
+help = "укажите простое имя поля внутри фигурных скобок аннотации"
+
+[diagnostics.PARSE001.issues.label_bind_distinction]
+message = "синтаксис метки использует `{label_operator}`, а не оператор связывания `{binding_operator}`"
+help = "напишите `{label}{label_operator} значение` для именованного аргумента или передайте его позиционно"
+
+[diagnostics.PARSE001.issues.labeled_actual_non_template_call]
+message = "этот вызов не принимает именованные аргументы; метки допустимы только в вызовах шаблонов"
+help = "уберите метку `{label}` и передайте значение позиционно, либо вызывайте шаблонный литерал"
+
+[diagnostics.PARSE001.issues.labeled_actual_spread_unsupported]
+message = "аргумент раскрытия не может иметь метку"
+help = "удалите метку у аргумента раскрытия"
+
+[diagnostics.PARSE001.issues.copy_into_value_expected]
+message = "после оператора копирования `{operator}` требуется значение"
+help = "Укажите исходное выражение после `{operator}`."
+
+[diagnostics.PARSE001.issues.duplicate_tuple_element_label]
+message = "метка элемента кортежа `{label}` используется более одного раза"
+help = "дайте каждому элементу уникальную метку или уберите метки"
+
+[diagnostics.PARSE001.issues.implements_slot_requires_name]
+message = "слот реализации должен называть контракт; `_` не является объявлением соответствия"
+help = "укажите имя контракта в предложении реализации"
+
+[diagnostics.PARSE001.issues.import_field_name]
+message = "поле импорта должно быть идентификатором"
+help = "используйте поддерживаемое имя поля: {ex}, {visibilitas}, {nomen}, {ut} или {omnia}"
+
+[diagnostics.PARSE001.issues.item_list_missing_separator]
+message = "элементы списка должны быть разделены; перед этим элементом отсутствует разделитель"
+help = "добавьте запятую между элементами (или `{cum}` между шаблонами)"
+
+[diagnostics.PARSE001.issues.item_list_trailing_comma]
+message = "список не может заканчиваться запятой перед закрывающим разделителем"
+help = "удалите запятую перед закрывающим разделителем"
+
+[diagnostics.PARSE001.issues.type_arguments_end]
+message = "ожидалась '>' после аргументов типа"
+help = "Добавьте закрывающую `>` после аргументов типа"
+
+[diagnostics.PARSE001.issues.function_type_start]
+message = "ожидалась '(' перед параметрами функционального типа"
+help = "Начните функциональный тип с `(` перед типами его параметров"
+
+[diagnostics.PARSE001.issues.function_type_parameters_end]
+message = "ожидалась ')' после параметров функционального типа"
+help = "Закройте список параметров символом `)` перед стрелкой возврата `→`"
+
+[diagnostics.PARSE001.issues.function_type_return_arrow]
+message = "ожидалась стрелка '→' перед типом возвращаемого значения функции"
+help = "Поставьте `→` между списком параметров и типом возвращаемого значения"
+
+[diagnostics.PARSE001.issues.numeric_wrapper_start]
+message = "ожидалась '<' после имени числовой обертки"
+help = "Используйте тип с явной разрядностью, например `i32` или `f32`; числовые типы больше не принимают `<...>`"
+
+[diagnostics.PARSE001.issues.tuple_type_label_separator]
+message = "ожидалось ':' после метки элемента кортежа"
+help = "Отделите метку элемента кортежа от его типа двоеточием `:`, например `кортеж<имя: текст>`."
+
+[diagnostics.PARSE001.issues.ratio_type_label_separator]
+message = "ожидалось ':' после метки элемента `{ratio}`"
+help = "Отделите метку поля записи от его типа двоеточием `:`, например `запись<имя: текст>`."
+
+[diagnostics.PARSE001.issues.shape_dimensions_end]
+message = "ожидалась ']' после размерностей формы"
+help = "Закройте размерности формы скобкой `]`, например `tf32[2, 3]`."
+
+[diagnostics.PARSE001.issues.shape_parenthesis_end]
+message = "ожидалась ')' после выражения формы в скобках"
+help = "Закройте выражение размера в скобках символом `)`, например `{magnitudo} (n + 1)`."
+
+[diagnostics.PARSE001.issues.awaited_binding_assignment]
+message = "ожидалась '←' после ожидаемого связывания"
+help = "используйте объявление `пусть` или `изменяемый` с оператором `↢` для ожидаемого связывания"
+
+[diagnostics.PARSE001.issues.array_binding_pattern_start]
+message = "ожидалась '[' в начале шаблона связывания массива"
+help = "Начните связывание массива с `[`, например `{sit} [первый, второй] ← значения`."
+
+[diagnostics.PARSE001.issues.array_binding_pattern_end]
+message = "ожидалась ']' в конце шаблона связывания массива"
+help = "Закройте связывание массива скобкой `]`, например `{sit} [первый, второй] ← значения`."
+
+[diagnostics.PARSE001.issues.object_binding_pattern_start]
+message = "ожидалась открывающая фигурная скобка в начале шаблона связывания объекта"
+help = "Начните связывание объекта с `{{`, например `{sit} {{ имя } ← значение`."
+
+[diagnostics.PARSE001.issues.object_binding_pattern_end]
+message = "ожидалась закрывающая фигурная скобка в конце шаблона связывания объекта"
+help = "Закройте связывание объекта скобкой `}`, например `{sit} {{ имя } ← значение`."
+
+[diagnostics.PARSE001.issues.function_declaration_parameters_start]
+message = "ожидалась '(' перед параметрами объявления функции"
+help = "Укажите параметры функции в круглых скобках после имени: `{functio} приветствуй(текст имя)`."
+
+[diagnostics.PARSE001.issues.function_declaration_parameters_end]
+message = "ожидалась ')' после параметров объявления функции"
+help = "Закройте список параметров после последнего параметра: `{functio} приветствуй(текст имя)`."
+
+[diagnostics.PARSE001.issues.class_body_end]
+message = "ожидалась закрывающая фигурная скобка после тела класса"
+help = "Закройте класс после его членов, например `{genus} Имя {{ {sit} целое значение }`."
+
+[diagnostics.PARSE001.issues.interface_body_start]
+message = "ожидалась открывающая фигурная скобка для тела интерфейса"
+help = "Начните тело интерфейса с `{{`, например `{implendum} Имя {{ {functio} метод() }`."
+
+[diagnostics.PARSE001.issues.interface_method_parameters_start]
+message = "ожидалась '(' перед параметрами метода интерфейса"
+help = "Укажите параметры метода интерфейса в круглых скобках: `{functio} метод(текст имя)`."
+
+[diagnostics.PARSE001.issues.interface_method_parameters_end]
+message = "ожидалась ')' после параметров метода интерфейса"
+help = "Закройте список параметров метода после последнего параметра: `{functio} метод(текст имя)`."
+
+[diagnostics.PARSE001.issues.interface_body_end]
+message = "ожидалась закрывающая фигурная скобка после тела интерфейса"
+help = "Закройте интерфейс после сигнатур его методов, например `{implendum} Имя {{ {functio} метод() }`."
+
+[diagnostics.PARSE001.issues.type_alias_value_separator]
+message = "ожидался символ '=' перед значением псевдонима типа"
+help = "Записывайте псевдоним типа через `=`, например `{typus} Имя = текст`."
+
+[diagnostics.PARSE001.issues.schema_body_start]
+message = "ожидалась открывающая фигурная скобка для тела схемы"
+help = "Начните тело схемы с `{{`, например `{schema} Имя {{ {columna} целое ид }`."
+
+[diagnostics.PARSE001.issues.schema_body_end]
+message = "ожидалась закрывающая фигурная скобка после тела схемы"
+help = "Закройте схему после ее столбцов, например `{schema} Имя {{ {columna} целое ид }`."
+
+[diagnostics.PARSE001.issues.enum_body_start]
+message = "ожидалась открывающая фигурная скобка для тела перечисления"
+help = "Начните тело перечисления с `{{`, например `{ordo} Имя {{ Первый, Второй }`."
+
+[diagnostics.PARSE001.issues.enum_body_end]
+message = "ожидалась закрывающая фигурная скобка после тела перечисления"
+help = "Закройте перечисление после его элементов, например `{ordo} Имя {{ Первый, Второй }`."
+
+[diagnostics.PARSE001.issues.union_body_start]
+message = "ожидалась открывающая фигурная скобка для тела объединения"
+help = "Начните тело объединения с `{{`, например `{discretio} Имя {{ Первый, Второй }`."
+
+[diagnostics.PARSE001.issues.union_variant_fields_end]
+message = "ожидалась закрывающая фигурная скобка после полей варианта объединения"
+help = "Закройте поля варианта после их перечисления, например `Круг {{ целое радиус }`."
+
+[diagnostics.PARSE001.issues.union_body_end]
+message = "ожидалась закрывающая фигурная скобка после тела объединения"
+help = "Закройте объединение после его вариантов, например `{discretio} Имя {{ Первый, Второй }`."
+
+[diagnostics.PARSE001.issues.import_record_start]
+message = "ожидалась открывающая фигурная скобка для записи импорта"
+help = "Начните запись импорта с `{{`, например `{importa} {{ {ex} = \"norma:console\" }`."
+
+[diagnostics.PARSE001.issues.import_field_value_separator]
+message = "ожидался символ '=' после имени поля импорта"
+help = "Отделите поле импорта от его значения символом `=`, например `{ex} = \"norma:console\"`."
+
+[diagnostics.PARSE001.issues.import_record_end]
+message = "ожидалась закрывающая фигурная скобка после полей записи импорта"
+help = "Закройте запись импорта после ее полей, например `{importa} {{ {ex} = \"norma:console\" }`."
+
+[diagnostics.PARSE001.issues.probandum_body_start]
+message = "ожидалась открывающая фигурная скобка для тела `{probandum}`"
+help = "Начните тело набора тестов с `{{`, например `{probandum} \"набор\" {{`."
+
+[diagnostics.PARSE001.issues.probandum_body_end]
+message = "ожидалась закрывающая фигурная скобка после тела `{probandum}`"
+help = "Закройте набор тестов скобкой `}` после его тестов и хуков подготовки."
+
+[diagnostics.PARSE001.issues.annotation_fields_start]
+message = "ожидалась открывающая фигурная скобка для полей аннотации"
+help = "Для полей аннотации используйте фигурные скобки, например `@{cli} {{ name = \"runner\" }`."
+
+[diagnostics.PARSE001.issues.annotation_field_value_separator]
+message = "ожидался символ '=' после имени поля аннотации"
+help = "Отделите поле аннотации от его значения символом `=`, например `@{cli} {{ name = \"runner\" }`."
+
+[diagnostics.PARSE001.issues.annotation_fields_end]
+message = "ожидалась закрывающая фигурная скобка после полей аннотации"
+help = "Закройте аннотацию в фигурных скобках после ее полей, например `@{cli} {{ name = \"runner\" }`."
+
+[diagnostics.PARSE001.issues.nucleum_annotation_fields_start]
+message = "ожидалась открывающая фигурная скобка для полей аннотации `{nucleum}`"
+help = "Указывайте параметры ядра в фигурных скобках, например `@{nucleum} {{ {fragment} = {verum} }`."
+
+[diagnostics.PARSE001.issues.nucleum_annotation_field_value_separator]
+message = "ожидался символ '=' после имени поля аннотации `{nucleum}`"
+help = "Отделите параметр ядра от его значения символом `=`, например `@{nucleum} {{ {fragment} = {verum} }`."
+
+[diagnostics.PARSE001.issues.nucleum_annotation_fields_end]
+message = "ожидалась закрывающая фигурная скобка после полей аннотации `{nucleum}`"
+help = "Закройте параметры ядра в фигурных скобках после их перечисления: `@{nucleum} {{ {fragment} = {verum} }`."
+
+[diagnostics.PARSE001.issues.block_start]
+message = "ожидалась открывающая фигурная скобка для блока"
+help = "Начните блок после его заголовка, например `{si} готово {{ {tacet} }`."
+
+[diagnostics.PARSE001.issues.block_end]
+message = "ожидалась закрывающая фигурная скобка в конце блока"
+help = "Закройте блок символом `}` после его операторов."
+
+[diagnostics.PARSE001.issues.generic_parameters_end]
+message = "ожидалась '>' после обобщенных параметров"
+help = "Закройте список обобщенных параметров символом `>`, например `{functio} тождество<T>(T значение)`."
+
+[diagnostics.PARSE001.issues.contract_type_arguments_end]
+message = "ожидалась '>' после аргументов типа контракта"
+help = "Закройте аргументы типа контракта символом `>`, например `Контракт<Тип>`."
+
+[diagnostics.PARSE001.issues.elige_body_start]
+message = "ожидалась открывающая фигурная скобка для тела `{elige}`"
+help = "Напишите `{elige} значение {{ ... }` с ветками `{casu}` внутри."
+
+[diagnostics.PARSE001.issues.elige_body_end]
+message = "ожидалась закрывающая фигурная скобка после веток `{elige}`"
+help = "Закройте тело `{elige}` после веток `{casu}` и необязательной ветки `{ceterum}`."
+
+[diagnostics.PARSE001.issues.discerne_body_start]
+message = "ожидалась открывающая фигурная скобка для тела `{discerne}`"
+help = "Напишите `{discerne} значение {{ ... }` с ветками шаблонов `{casu}` внутри."
+
+[diagnostics.PARSE001.issues.discerne_body_end]
+message = "ожидалась закрывающая фигурная скобка после веток `{discerne}`"
+help = "Закройте тело `{discerne}` после веток `{casu}` и необязательной ветки `{ceterum}`."
+
+[diagnostics.PARSE001.issues.custodi_body_start]
+message = "ожидалась открывающая фигурная скобка для тела `{custodi}`"
+help = "Начните тело с `{custodi} {{` и добавьте одно или несколько условий `{si}`."
+
+[diagnostics.PARSE001.issues.custodi_body_end]
+message = "ожидалась закрывающая фигурная скобка после условий `{custodi}`"
+help = "Закройте тело `{custodi}` после его условий `{si}`."
+
+[diagnostics.PARSE001.issues.expected_identifier]
+message = "ожидался идентификатор"
+help = "укажите имя идентификатора в этой позиции"
+
+[diagnostics.PARSE001.issues.expected_string_literal]
+message = "ожидался строковый литерал"
+help = "укажите строковый литерал в кавычках в этой позиции"
+
+[diagnostics.PARSE001.issues.expected_mutability_keyword]
+message = "ожидалось ключевое слово '{fixum}' или '{varia}'"
+help = "Используйте `{fixum}` для константы времени компиляции или `{varia}` для изменяемого связывания."
+
+[diagnostics.PARSE001.issues.await_binding_requires_name]
+message = "перед '↢' ожидалось именованное связывание"
+help = "связывайте '↢' с одним именем; деструктуризация использует '←'"
+
+[diagnostics.PARSE001.issues.expected_method_declaration]
+message = "ожидалось объявление метода"
+help = "оформите метод как объявление '{functio}'"
+
+[diagnostics.PARSE001.issues.expected_praepara_hook]
+message = "ожидался хук '{praepara}'"
+help = "используйте '{praepara}', '{praeparabit}', '{postpara}' или '{postparabit}'"
+
+[diagnostics.PARSE001.issues.expected_lane_value]
+message = "ожидался строковый литерал или идентификатор"
+help = "укажите значение полосы как строку в кавычках или простое имя"
+
+[diagnostics.PARSE001.issues.expected_scribe_keyword]
+message = "ожидалось ключевое слово '{scribe}'"
+help = "используйте '{scribe}', '{vide}', '{mone}' или '{nota}'"
+
+[diagnostics.PARSE001.issues.expected_incipit_keyword]
+message = "ожидалась точка входа `начало`"
+help = "начните точку входа с `начало`; для асинхронной точки входа напишите `начало асинхронный`"
+
+[diagnostics.PARSE001.issues.enum_member_value_number]
+message = "ожидалось число после '='"
+help = "укажите целое число после '=' или удалите '='"
+
+[diagnostics.PARSE001.issues.enum_member_value]
+message = "ожидалось значение элемента перечисления"
+help = "укажите целое число или строку после '='"
+
+[diagnostics.PARSE002]
+message = "неожиданный токен"
+help = "удалите или переместите неожиданный токен"
+
+[diagnostics.PARSE002.issues.enum_value_out_of_range]
+message = "значение элемента перечисления выходит за пределы знакового 64-битного диапазона"
+help = "выберите значение в диапазоне от −2^63 до 2^63−1"
+
+[diagnostics.PARSE002.issues.exitus_value_out_of_range]
+message = "код `{exitus}` выходит за пределы знакового 64-битного диапазона"
+help = "выберите значение в диапазоне от −2^63 до 2^63−1"
+
+[diagnostics.PARSE002.issues.json_integer_overflow]
+message = "целое число в JSON-литерале выходит за пределы знакового 64-битного диапазона"
+help = "чтобы сохранить большое целое точно, разберите текст JSON с помощью `json.parse`"
+
+[diagnostics.PARSE002.issues.test_modifier_integer_out_of_range]
+message = "целочисленный параметр модификатора `{modifier}` выходит за пределы знакового 64-битного диапазона"
+help = "используйте неотрицательное целое число не больше 2^63−1"
+
+[diagnostics.PARSE002.issues.declaration_block_comma]
+message = "запятые не разделяют члены блока объявления"
+help = "удалите запятую; члены объявления разделяются переводами строк"
+
+[diagnostics.PARSE002.issues.construction_spread_removed]
+message = "'{sparge}' недопустим в литерале конструирования"
+help = "укажите каждое поле явно; копирование с изменениями записывается как '{genus} {{ поле = значение } {ex} источник'"
+
+[diagnostics.PARSE010]
+message = "некорректное объявление"
+help = "проверьте ключевые слова объявления и его обязательные части"
+
+[diagnostics.PARSE010.issues.schema_inheritance]
+message = "схема не может использовать sub, `{implet}` или интерфейс"
+help = "удалите это предложение; схемы определяют только столбцы"
+
+[diagnostics.PARSE010.issues.schema_method]
+message = "схема не может объявлять метод"
+help = "объявите метод в классе"
+
+[diagnostics.PARSE011]
+message = "ожидалось имя функции после '{functio}'"
+help = "добавьте имя функции после '{functio}'"
+
+[diagnostics.PARSE012]
+message = "ожидалось тело функции для объявления '{functio}'"
+help = "добавьте '{block}' к объявлению функции"
+
+[diagnostics.PARSE013]
+message = "ожидалось имя класса после '{genus}'"
+help = "добавьте имя класса после '{genus}'"
+
+[diagnostics.PARSE014]
+message = "ожидалось тело класса после объявления '{genus}'"
+help = "добавьте блок после заголовка объявления '{genus}'"
+
+[diagnostics.PARSE015]
+message = "некорректный параметр"
+help = "проверьте синтаксис и порядок параметров"
+
+[diagnostics.PARSE016]
+message = "некорректный параметр типа"
+help = "проверьте запятые и идентификаторы в списке параметров типа"
+
+[diagnostics.PARSE017]
+message = "недопустимый модификатор"
+help = "переместите или удалите модификатор"
+
+[diagnostics.PARSE018]
+message = "некорректная аннотация"
+help = "укажите имя аннотации после '@'"
+
+[diagnostics.PARSE018.issues.answer_pattern_route_deferred]
+message = "шаблонные маршруты после `@ {responsum}` пока отложены"
+help = "обслуживайте один точный маршрут: `@ {responsum} 'prefix:name'`"
+
+[diagnostics.PARSE018.issues.duplicate_nucleum]
+message = "объявление содержит более одной аннотации `@ {nucleum}`"
+help = "оставьте одну аннотацию `@ {nucleum}`"
+
+[diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
+message = "режим ядра {keyword} и соответствующие формы аннотаций упразднены"
+help = "используйте `{nucleum}` для запускаемой точки входа или `{functio}` для общей вспомогательной функции"
+
+[diagnostics.PARSE019]
+message = "повторяющийся модификатор"
+help = "удалите дублирующийся модификатор"
+
+[diagnostics.PARSE020]
+message = "некорректный оператор"
+help = "используйте допустимую форму оператора"
+
+[diagnostics.PARSE020.issues.fac_cape_after_dum]
+message = "'{cape}' должно стоять перед '{dum}' в цикле '{fac}'"
+help = "запишите обработчик перед условием: {fac} … {cape} … {dum} …"
+
+[diagnostics.PARSE020.issues.fac_modifier_redundant]
+message = "блок '{fac}' принимает только один модификатор; '{gregatim}' и устаревшее '{omnia}' занимают одну позицию"
+help = "используйте только один модификатор: '{gregatim}' — канонический модификатор пакета, а устаревшее '{omnia}' по-прежнему принимается в той же позиции"
+
+[diagnostics.PARSE020.issues.discerne_subject_comma_retired]
+message = "запятая больше не разделяет проверяемые значения в '{discerne}'"
+help = "разделяйте проверяемые значения с помощью '{cum}'"
+
+[diagnostics.PARSE020.issues.discerne_subject_not_path]
+message = "проверяемое значение в '{discerne}' должно быть именем или путем к члену"
+help = "сначала свяжите значение с именем, а затем примените '{discerne}' к этому имени"
+
+[diagnostics.PARSE020.issues.nesting_too_deep]
+message = "вложенность исходного кода превышает предел парсера ({limit})"
+help = "разбейте конструкцию на именованные связывания"
+
+[diagnostics.PARSE021]
+message = "отсутствует условие"
+help = "добавьте выражение условия"
+
+[diagnostics.PARSE022]
+message = "ожидался блок '{block}' или тело после '{ergo}'"
+help = "добавьте '{block}' или начните одиночный оператор с '{ergo}'"
+
+[diagnostics.PARSE026]
+message = "∴ предназначено только для компактных замыканий; для тела из одного оператора используйте `{ergo}`"
+help = "используйте '{ergo}' для тела из одного оператора или оберните тело в фигурные скобки"
+
+[diagnostics.PARSE027]
+message = "`{ergo}` предназначено только для тел из одного оператора; для компактного `{clausura}` используйте ∴"
+help = "используйте '∴' между сигнатурой замыкания и его телом"
+
+[diagnostics.PARSE023]
+message = "ожидался шаблон, например '{wildcard}' или {identifier}"
+help = "используйте '{wildcard}', литерал или шаблон {identifier}"
+
+[diagnostics.PARSE023.issues.discerne_pattern_comma_retired]
+message = "запятая больше не разделяет шаблоны '{casu}'"
+help = "разделяйте шаблоны с помощью '{cum}'"
+
+[diagnostics.PARSE024]
+message = "ожидалась ветка '{casu}' или ветка по умолчанию '{ceterum}'"
+help = "начните ветку разбора с '{casu}' или завершите ее веткой '{ceterum}'"
+
+[diagnostics.PARSE025]
+message = "недопустимое значение ветки выбора"
+help = "используйте допустимое выражение для ветки выбора"
+
+[diagnostics.PARSE030]
+message = "некорректное выражение"
+help = "проверьте синтаксис выражения"
+
+[diagnostics.PARSE030.issues.extrema_glyph_retired]
+message = "`{glyph}` — устаревший оператор экстремума; используйте `{replacement}`"
+help = "пишите `{replacement}` вместо `{glyph}`"
+
+[diagnostics.PARSE030.issues.dot_glyph_retired]
+message = "`{glyph}` — устаревший оператор скалярного произведения; используйте `{replacement}`"
+help = "пишите `{replacement}` (U+22C5 DOT OPERATOR) вместо `{glyph}` (U+00B7 MIDDLE DOT)"
+
+[diagnostics.PARSE030.issues.ordering_glyph_retired]
+message = "`{glyph}` — устаревший оператор упорядочения; используйте `{replacement}`"
+help = "пишите `{replacement}` вместо `{glyph}`"
+
+[diagnostics.PARSE030.issues.conversio_via_missing_hint]
+message = "после `через` требуется подсказка преобразования"
+help = "добавьте допустимую подсказку после `через`, например `x ↦ u32 через шестнадцатеричный`"
+
+[diagnostics.PARSE030.issues.conversio_hint_type_argument]
+message = "подсказка преобразования не является аргументом типа"
+help = "указывайте подсказку предложением `через` после целевого типа: `u32 через младший`, `аски<{magnitudo} 8> через шестнадцатеричный`, `{littera} через код`"
+
+[diagnostics.PARSE030.issues.conversio_hint_tail_argument]
+message = "подсказка преобразования не указывается в угловых скобках после целевого типа"
+help = "запишите подсказку предложением `через` после целевого типа: `{lista}<b8, {magnitudo} 16> через младший`"
+
+[diagnostics.PARSE030.issues.expected_expression]
+message = "ожидалось выражение"
+help = "укажите корректное выражение в этой позиции"
+
+[diagnostics.PARSE030.issues.expression_too_long]
+message = "выражение превышает предел парсера в {limit} операторов"
+help = "разбейте выражение на именованные связывания"
+
+[diagnostics.PARSE030.issues.nesting_too_deep]
+message = "вложенность исходного кода превышает предел парсера ({limit})"
+help = "разбейте выражение на именованные связывания"
+
+[diagnostics.PARSE031]
+message = "некорректный литерал"
+help = "проверьте форму литерала"
+
+[diagnostics.PARSE032]
+message = "недопустимый оператор"
+help = "проверьте расположение оператора и его операнды"
+
+[diagnostics.PARSE033]
+message = "незавершенная группа"
+help = "закройте группирующий разделитель"
+
+[diagnostics.PARSE034]
+message = "некорректный аргумент вызова"
+help = "проверьте синтаксис аргументов вызова"
+
+[diagnostics.PARSE035]
+message = "некорректный доступ к члену"
+help = "проверьте синтаксис доступа к члену"
+
+[diagnostics.PARSE036]
+message = "недопустимая цель присваивания"
+help = "присваивайте значения только допустимым левым выражениям"
+
+[diagnostics.PARSE040]
+message = "некорректный тип"
+help = "проверьте синтаксис типа"
+
+[diagnostics.PARSE040.issues.promissum_alternate_uses_exit_arrow]
+message = "альтернативная ветка `{promissum}` должна использовать стрелку ошибки `⇥`, а не стрелку возврата `→`"
+help = "запишите альтернативную ветку через `⇥`"
+
+[diagnostics.PARSE040.issues.nesting_too_deep]
+message = "вложенность исходного кода превышает предел парсера ({limit})"
+help = "вынесите вложенные типы в именованные псевдонимы типов"
+
+[diagnostics.PARSE040.issues.unexpected_cap_after_union_hole]
+message = "`∩` не может следовать за заполнителем `∪` в типе"
+help = "одиночное `∪` является заполнителем типа; перед `∩` указывайте конкретные типы, например `A ∩ B`"
+
+[diagnostics.PARSE040.issues.unexpected_cup_after_union_hole]
+message = "`∪` не может следовать за заполнителем `∪` в типе"
+help = "используйте одиночное `∪` само по себе как заполнитель типа или укажите участника после бинарного объединения: `A ∪ B`"
+
+[diagnostics.PARSE041]
+message = "некорректная аннотация типа"
+help = "проверьте форму аннотации типа"
+
+[diagnostics.PARSE042]
+message = "незавершенный список параметров типа"
+help = "закройте список параметров типа символом '>'"
+
+[diagnostics.PARSE050]
+message = "некорректный импорт"
+help = "проверьте синтаксис импорта"
+
+[diagnostics.PARSE050.issues.unknown_import_field]
+message = "неизвестное поле импорта"
+help = "используйте {ex}, {visibilitas}, {nomen}, {ut} или {omnia}"
+
+[diagnostics.PARSE050.issues.wrong_locale_import_field]
+message = "поле импорта `{field}` не объявлено в этой читательской локали"
+help = "используйте `{expected}` для читательской локали этого файла"
+
+[diagnostics.PARSE050.issues.missing_import_source]
+message = "запись импорта требует источник `{ex}`"
+help = "добавьте `{ex} = \"путь\"` в запись импорта"
+
+[diagnostics.PARSE050.issues.mixed_wildcard_and_named_import]
+message = "импорт со звездочкой не может одновременно задавать именованное связывание"
+help = "используйте `{omnia}` отдельно или `{nomen}`/`{ut}` для именованного импорта"
+
+[diagnostics.PARSE050.issues.invalid_import_visibility]
+message = "недопустимая видимость импорта"
+help = "используйте `{publica}`"
+
+[diagnostics.PARSE050.issues.import_privata_removed]
+message = "маркер `{privata}` у импортов удален; по умолчанию импорты не реэкспортируются"
+help = "уберите маркер или используйте `{publica}` для реэкспорта"
+
+[diagnostics.PARSE050.issues.import_name_inference_failed]
+message = "не удалось вывести имя импорта из {path}"
+help = "укажите непустой путь источника; если имя невозможно вывести, добавьте явное связывание после пути"
+
+[diagnostics.PARSE060]
+message = "комментарий находится в недопустимой позиции прикрепления"
+help = "размещайте комментарии перед оператором, объявлением или членом, либо непосредственно перед закрывающей '}' блока или концом файла"
+
+[diagnostics.SEM001]
+message = "необъявленная переменная"
+help = "объявите переменную до использования{?suggestion|; возможно, вы имели в виду |?}"
+
+[diagnostics.SEM001.issues.unknown_identifier]
+message = "неизвестный идентификатор"
+help = "объявите или импортируйте имя до использования{?suggestion|; возможно, вы имели в виду |?}"
+
+[diagnostics.SEM001.issues.scribe_callee]
+message = "неизвестный идентификатор"
+help = "`{spelling}` — это оператор вывода, а не функция: импортируйте пространство имен консоли (`{importa} {ex} \"norma:console\"`, затем `console.print(...)`) или сначала свяжите значение (`{sit} _ x ← …`, затем `{spelling} x`)"
+
+[diagnostics.SEM002]
+message = "необъявленный тип"
+help = "объявите тип или импортируйте его"
+
+[diagnostics.SEM002.issues.schema_unknown_type]
+message = "тип столбца указывает на неизвестный тип"
+help = "используйте объявленный или импортированный тип для этого `{columna}`"
+
+[diagnostics.SEM002.issues.unknown_type]
+message = "неизвестный тип"
+help = "объявите тип или импортируйте его"
+
+[diagnostics.SEM003]
+message = "необъявленная функция"
+help = "объявите функцию или импортируйте ее"
+
+[diagnostics.SEM004]
+message = "необъявленный член"
+help = "проверьте имя члена и его тип"
+
+[diagnostics.SEM005]
+message = "повторное определение"
+help = "переименуйте одно из определений"
+
+[diagnostics.SEM005.issues.schema_duplicate_source]
+message = "два видимых столбца ссылаются на одно и то же исходное имя"
+help = "задайте одному из столбцов отличное исходное имя"
+
+[diagnostics.SEM005.issues.schema_duplicate_visible]
+message = "два столбца схемы объявляют одинаковое публичное имя"
+help = "переименуйте один из столбцов"
+
+[diagnostics.SEM006]
+message = "импорт не найден"
+help = "проверьте путь импорта"
+
+[diagnostics.SEM006.issues.kernel_invalid_path]
+message = "{reason}"
+help = "Используйте актуальный импорт `norma:<модуль>`; поверхность импорта ядра `faber:` удалена"
+
+[diagnostics.SEM007]
+message = "циклическая зависимость"
+help = "разорвите цикл между модулями"
+
+[diagnostics.SEM008]
+message = "ошибка понижения представления"
+help = "исправьте конструкцию AST для корректного понижения"
+
+[diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
+message = "граница диапазона должна быть целочисленным литералом, ∞ или статическим размером"
+help = "используйте целочисленное значение, маркер бесконечности (`-∞` только на нижней границе), статический размер вроде `константа размер N = 8` или свидетельство времени выполнения вроде `пусть размер N ← n`"
+
+[diagnostics.SEM008.issues.ranged_policy_bound_value_name]
+message = "граница диапазона не может ссылаться на обычное значение"
+help = "объявите свидетельство размера для значения, например `пусть размер N ← n`, и используйте N как границу диапазона"
+
+[diagnostics.SEM008.issues.policy_hole_requires_via]
+message = "выводимый заполнитель политики требует маркера `через`"
+help = "напишите `через _` для выводимой политики"
+
+[diagnostics.SEM008.issues.policy_hole_in_signature]
+message = "заполнитель вывода политики недопустим в сигнатуре функции"
+help = "объявите параметр политики, например `<через P>`, и используйте `через P` в сигнатуре"
+
+[diagnostics.SEM008.issues.policy_hole_unsolved]
+message = "не удалось вывести политику для заполнителя"
+help = "укажите политику явно; неразрешенный заполнитель не подставляет значение по умолчанию"
+
+[diagnostics.SEM008.issues.callable_posture_conflict]
+message = "режим вызываемой сущности из аннотации '{annotation_posture}' конфликтует с указанным режимом '{written_posture}'"
+help = "исправьте конструкцию AST для корректного понижения"
+
+[diagnostics.SEM008.issues.comment_without_owner]
+message = "комментарию не соответствует ни один пониженный оператор или элемент для прикрепления"
+help = "исправьте конструкцию AST для корректного понижения"
+
+[diagnostics.SEM008.issues.conversio_signature]
+message = "функция `@ преобразование` должна принимать ровно один параметр и объявлять ровно один тип возврата"
+help = "запишите `{functio} имя(Источник) → Назначение` для пары преобразования"
+
+[diagnostics.SEM008.issues.labeled_actual_non_template_call]
+message = "именованный аргумент '{label}' допустим только в вызове шаблона"
+help = "Используйте именованные аргументы только при вызове строкового или шаблонного литерала."
+
+[diagnostics.SEM008.issues.schema_nested_column]
+message = "столбец не может быть вложенным объявлением схемы"
+help = "используйте для каждого столбца тип, не являющийся схемой; схемы описывают плоские результирующие столбцы"
+
+[diagnostics.SEM008.issues.undefined_name]
+message = "необъявленное имя при понижении"
+help = "Объявите или импортируйте имя до использования и проверьте его написание"
+
+[diagnostics.SEM008.issues.itera_filum_range_requires_zero_origin]
+message = "диапазон `{filum}` должен начинаться с литерала 0 и не иметь шага"
+help = "Начните диапазон с литерала 0 и опустите шаг"
+
+[diagnostics.SEM009]
+message = "ошибка проверки контракта CLI"
+help = "исправьте контракт аннотаций CLI перед генерацией исполняемого кода CLI"
+
+[diagnostics.SEM009.issues.unsupported_type]
+message = "неподдерживаемый тип CLI '{type}'"
+help = "Используйте `{textus}`, `{numerus}`, `{fractus}`, `{bivalens}`, `{ignotum}` или поддерживаемый тип `{lista}`."
+
+[diagnostics.SEM010]
+message = "несоответствие типов"
+help = "приведите тип выражения в соответствие с ожидаемым типом"
+
+[diagnostics.SEM010.issues.implet_missing_assoc_size]
+message = "{genus} не объявляет связанный размер {size} контракта {contract}"
+help = "объявите `константа размер {size}` в {genus}"
+
+[diagnostics.SEM010.issues.implet_missing_method]
+message = "{genus} не объявляет метод {method} контракта {contract}"
+help = "объявите {method} в {genus} с сигнатурой, заданной контрактом {contract}"
+
+[diagnostics.SEM010.issues.initializer_annotation_mismatch]
+message = "инициализатор не соответствует аннотации типа"
+help = "измените аннотацию или инициализатор так, чтобы значение имело объявленный тип; используйте `↦` для явного преобразования"
+
+[diagnostics.SEM010.issues.itera_apud_head_arity_mismatch]
+message = "число координат `{apud}` ({actual}) не совпадает с числом осей заголовка цикла ({expected})"
+help = "Укажите в `{apud}` по одному имени для каждой оси каждого предложения в заголовке цикла, начиная с внешнего"
+
+[diagnostics.SEM010.issues.itera_apud_range_requires_zero_origin]
+message = "диапазон `{apud}` должен начинаться с литерала 0 и не иметь шага"
+help = "Начните диапазон с литерала 0 и опустите шаг, либо уберите `{apud}`"
+
+[diagnostics.SEM010.issues.nominal_ascription_not_provable]
+message = "`∷` утверждает факт, который компилятор должен доказать; '{found}' не является '{expected}', и отношение `{implet}` не объявлено"
+help = "приведите исходный тип к целевому, объявите контракт через `{implet}` или выполните явное преобразование с помощью `↦`"
+
+[diagnostics.SEM010.issues.break_in_thread_body]
+message = "`{rumpe}` не может завершать цикл `{filum}`"
+help = "`{rumpe}` не может остановить другие полосы `{filum}`. Используйте `{perge}`, чтобы пропустить остаток текущей полосы; для поиска первого совпадения используйте `{reducta} {via} {argminima} …` или вычислите границу заранее."
+
+[diagnostics.SEM010.issues.return_in_thread_body]
+message = "`{redde}` не может выходить из цикла `{filum}`"
+help = "`{redde}` не может выйти из функции из полосы `{filum}`. Используйте `{redde} {filum}` для выхода из полосы с любой глубины или `{perge}` на верхнем уровне; для объединения результатов полос используйте `{reducta}` или вычислите границу заранее."
+
+[diagnostics.SEM010.issues.return_thread_outside_lane]
+message = "`{redde} {filum}` допустимо только внутри тела поточного цикла"
+help = "используйте `{redde} {filum}` только внутри тела цикла `{itera} ... {filum}`"
+
+[diagnostics.SEM010.issues.return_thread_with_value]
+message = "`{redde} {filum}` не принимает значения"
+help = "удалите значение; полосы передают результаты через свои записи в память"
+
+[diagnostics.SEM010.issues.return_thread_lowering_pending]
+message = "`верни поток` пока не поддерживается при понижении; удалите его или перестройте полосу без раннего выхода."
+help = "Откажитесь от раннего выхода из полосы до появления поддержки в понижении."
+
+[diagnostics.SEM010.issues.return_thread_in_nested_body]
+message = "`{redde} {filum}` во вложенном теле не может завершить внешнюю полосу"
+help = "используйте `{redde} {filum}` непосредственно в теле полосы, а не во вложенном замыкании или теле свертки"
+
+[diagnostics.SEM010.issues.readonly_mut_param_forbidden]
+message = "вызываемая сущность `{immutata}` не может иметь изменяемый параметр"
+help = "уберите маркер изменяемого параметра или уберите `{immutata}`"
+
+[diagnostics.SEM010.issues.readonly_mutation_forbidden]
+message = "вызываемая сущность `{immutata}` не может изменять параметр, получатель или захваченное связывание"
+help = "изменяйте локальное связывание вместо этого или уберите `{immutata}`"
+
+[diagnostics.SEM010.issues.reducta_range_source_apud]
+message = "свертка по диапазону не принимает координаты"
+help = "уберите предложение `{apud}`: связывание уже хранит значение диапазона на каждом шаге"
+
+[diagnostics.SEM010.issues.reducta_range_source_grouped]
+message = "свертка по диапазону не может быть сгруппированной"
+help = "у диапазона нет корзин; для группировки сворачивайте тензор либо сверните диапазон в один результат"
+
+[diagnostics.SEM010.issues.reducta_range_source_filum]
+message = "свертка по диапазону не принимает предложение `{filum}`"
+help = "уберите `{filum}`: внешний цикл по полосам уже выполняется параллельно, а каждая полоса сворачивает свой диапазон по порядку"
+
+[diagnostics.SEM010.issues.reducta_range_source_positional]
+message = "аргмакс и аргмин не допускаются для диапазона"
+help = "в диапазоне выбранная позиция совпадает со значением самой переменной; используйте вместо этого макс, мин или счет"
+
+[diagnostics.SEM010.issues.reducta_range_source_requires_body]
+message = "свертка по диапазону требует тело вычисления элемента"
+help = "свяжите значение диапазона и верните слагаемое: `{reducta} {via} … {ex} a ‥ b {sit} k {{ {redde} … }`"
+
+[diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
+message = "для синхронно обходимых тензорных источников не доказано равенство форм"
+help = "Используйте тензорные источники с одинаковым известным рангом и доказанно равными размерами по каждой оси; равенства общего числа элементов недостаточно."
+
+[diagnostics.SEM010.issues.reducta_identity_not_applicable]
+message = "У этой свертки есть нейтральный элемент, поэтому она не принимает значение `{vel}`"
+help = "Удалите `{vel}`; оно допустимо только для сверток `{maxima}`, `{minima}`, `{argmaxima}` и `{argminima}`."
+
+[diagnostics.SEM010.issues.reducta_prelude_requires_term]
+message = "преамбула свертки требует связывания и тела"
+help = "укажите связывание свертки и тело для преамбулы"
+
+[diagnostics.SEM010.issues.reducta_prelude_requires_raw_binder]
+message = "преамбула свертки требует исходного связывания элемента"
+help = "укажите отдельное исходное связывание для элемента источника"
+
+[diagnostics.SEM010.issues.reducta_prelude_raw_binder_aliases_authored]
+message = "исходное и итоговое связывания свертки должны различаться"
+help = "используйте отдельное исходное связывание для элемента источника"
+
+[diagnostics.SEM010.issues.reducta_prelude_requires_initialized_local]
+message = "преамбула свертки может содержать только инициализированные локальные переменные"
+help = "инициализируйте каждую локальную переменную в преамбуле свертки"
+
+[diagnostics.SEM010.issues.reducta_prelude_requires_authored_final_binder]
+message = "последней локальной переменной преамбулы свертки должно быть итоговое связывание"
+help = "завершите преамбулу итоговым связыванием свертки"
+
+[diagnostics.SEM010.issues.reducta_unknown_operator]
+message = "неизвестный оператор свертки"
+help = "используйте оператор свертки или внешний параметр политики `через`"
+
+[diagnostics.SEM010.issues.scan_unknown_operator]
+message = "неизвестный оператор сканирования"
+help = "используйте оператор сканирования или внешний параметр политики `через`"
+
+[diagnostics.SEM010.issues.sort_unknown_direction]
+message = "неизвестное направление сортировки"
+help = "используйте направление сортировки или внешний параметр политики `через`"
+
+[diagnostics.SEM011]
+message = "недопустимые типы операндов"
+help = "используйте совместимые типы операндов"
+
+[diagnostics.SEM011.issues.gpu_builtin_device_function_required]
+message = "вызов встроенной функции GPU допустим только внутри функций устройства"
+help = "вызывайте встроенные функции GPU только внутри функций `@ {nucleum}` или объявленных в манифесте стадий `@ {fragment}`"
+
+[diagnostics.SEM011.issues.tensor_bracket_slot_integer_or_range]
+message = "индекс в квадратных скобках тензора должен быть целым числом или диапазоном"
+help = "укажите в каждой позиции скобок целое число или целочисленный диапазон, например `0 ‥ 2`"
+
+[diagnostics.SEM011.issues.tensor_formata_unproven_symbolic_reshape]
+message = "символьное изменение формы тензора требует доказательства равенства числа элементов"
+help = "используйте согласованное число элементов или доминирующее утверждение о равенстве произведений параметров размера"
+
+[diagnostics.SEM011.issues.tensor_formata_hole_requires_expected_type]
+message = "`{formata}<_>` требует ожидаемого тензорного типа"
+help = "укажите аргумент тензорного типа или задайте ожидаемый тензорный тип"
+
+[diagnostics.SEM011.issues.ordina_policy_invalid]
+message = "политика направления сортировки должна быть `возрастание` или `убывание`"
+help = "используйте `<через возрастание>` или `<через убывание>`"
+
+[diagnostics.SEM011.issues.attention_policy_unknown]
+message = "политика маски внимания должна быть `{full}` или `{causal}`"
+help = "напишите `q.attention<{via} {full}>(k, v, scale)` или `q.attention<{via} {causal}>(k, v, scale)`"
+
+[diagnostics.SEM011.issues.attention_shape_unsupported]
+message = "механизм внимания требует форму Q [kv, qpk, rows, D] и форму K/V [kv, T, D]"
+help = "используйте согласованное число голов KV, длину последовательности и размерность головы"
+
+[diagnostics.SEM011.issues.attention_element_unsupported]
+message = "механизм внимания требует элементы тензора типа f32 и коэффициент масштабирования типа f32"
+help = "используйте Q, K, V и коэффициент масштабирования типа f32"
+
+[diagnostics.SEM011.issues.attention_cached_pending]
+message = "кэшированное внимание пока не поддерживается"
+help = "используйте форму внимания с тремя аргументами"
+
+[diagnostics.SEM011.issues.rope_dim_required]
+message = "rope требует обобщенный аргумент `{magnitudo}` для размерности вращения; используйте `x.rope<{magnitudo} dim>(pos, table)`"
+help = "передайте размерность вращения как обобщенный аргумент `{magnitudo}`: `x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.SEM011.issues.rope_generic_arity]
+message = "rope принимает только один обобщенный аргумент `{magnitudo}` для размерности вращения"
+help = "передайте один обобщенный аргумент `{magnitudo}`: `x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.SEM011.issues.rope_value_arity]
+message = "rope требует два аргумента-значения: позицию и таблицу вращения"
+help = "передайте позицию и таблицу вращения: `x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.SEM012]
+message = "значение нельзя вызвать"
+help = "вызывайте функцию или замыкание"
+
+[diagnostics.SEM013]
+message = "неверное число аргументов"
+help = "исправьте количество передаваемых аргументов"
+
+[diagnostics.SEM014]
+message = "отсутствует аннотация типа"
+help = "добавьте аннотацию типа"
+
+[diagnostics.SEM014.issues.cannot_infer_size_param]
+message = "не удалось вывести параметр размера {param}"
+help = "передайте размер явно (`<размер N>`) или задайте результату конкретный тип"
+
+[diagnostics.SEM014.issues.vacua_requires_declared_type]
+message = "маркер пустой коллекции требует явного объявленного типа"
+help = "укажите объявленный тип коллекции для пустого значения"
+
+[diagnostics.SEM015]
+message = "недопустимое приведение типа"
+help = "приводите к совместимому типу"
+
+[diagnostics.SEM016]
+message = "недопустимое преобразование"
+help = "используйте допустимое преобразование или укажите значение по умолчанию через `⊥`"
+
+[diagnostics.SEM016.issues.bits_via_clause_not_allowed]
+message = "преобразование битов одинаковой разрядности не принимает предложение `через`"
+help = "уберите предложение `через`; преобразование bN одинаковой разрядности сохраняет битовый шаблон и не требует подсказки"
+
+[diagnostics.SEM016.issues.bits_via_clause_required]
+message = "преобразование списка битов с изменением разрядности требует `через младший` или `через старший`"
+help = "Укажите порядок байтов при преобразовании, например `{lista}<b8> ↦ {lista}<u16> {via} младший`; для одинаковой разрядности предложение не нужно"
+
+[diagnostics.SEM016.issues.list_b8_to_tensor_record_big_endian]
+message = "тензор записей читает байты в порядке little-endian раскладки записи; пишите `через младший`, а не `через старший`"
+help = "пишите `{lista}<b8> ↦ тензор<Запись, [n]> через младший`; порядок байтов элемента-записи фиксирован ее раскладкой"
+
+[diagnostics.SEM016.issues.code_hint_pair_mismatch]
+message = "подсказка `код` преобразует только `символ ↦ u32 через код` (чтение кодовой точки) и `целое ↦ символ через код` (построение символа)"
+help = "используйте `символ ↦ u32 через код` или `целое ↦ символ через код`; без `код` число преобразуется в свои цифры"
+
+[diagnostics.SEM016.issues.conversio_via_policy_param_mismatch]
+message = "связывание параметра `через` значением `{hint}` недопустимо для этого преобразования"
+help = "свяжите параметр `через` с подсказкой, совместимой с этим преобразованием"
+
+[diagnostics.SEM016.issues.conversio_via_unknown_hint]
+message = "`{hint}` не является подсказкой преобразования"
+help = "используйте после `через` одно из значений: шестнадцатеричный, двоичный, восьмеричный, старший, младший или код; вниз, вверх, банковское и усечение относятся только к преобразованию вещественного или десятичного числа в целое"
+
+[diagnostics.SEM016.issues.float_to_integer_requires_rounding]
+message = "вещественное или десятичное число не преобразуется в целое без указания правила округления"
+help = "укажите правило округления, например `x ↦ {numerus} через вниз` или `x ↦ {numerus} через банковское` (также `вверх` и `усечение`)"
+
+[diagnostics.SEM016.issues.conversio_via_bits_retired]
+message = "`via Bits` упразднено: битовый шаблон хранится в типе-маркере bN, а не выбирается подсказкой"
+help = "напишите `x ↦ b32`, чтобы прочитать вещественное число как битовый шаблон (b16, b32 или b64 по разрядности), и `b32 ↦ f32` для обратного построения; шаблон в числе сначала проходит через свой маркер, например `u16 ↦ b16 ↦ f16`"
+
+[diagnostics.SEM016.issues.conversio_failure_channel_value_required]
+message = "распространение ошибки материализации `{sermo}` требует альтернативного канала выхода типа `значение`"
+help = "объявите канал с типом `{valor}` или `{ignotum}`, либо зарегистрируйте `@ {conversio}` из `{valor}` в тип ошибки канала"
+
+[diagnostics.SEM016.issues.record_conversion_requires_reconstruction]
+message = "преобразование записи требует явного пересоздания; пишите `Тип {{ поле = значение, … }` вместо `↦`"
+help = "пересоздайте запись с помощью `Тип {{ поле = значение, … }` вместо преобразования через `↦`"
+
+[diagnostics.SEM016.issues.matrix_conversion_requires_shaped_arrow]
+message = "поэлементное преобразование матриц одинаковой формы требует форменной стрелки"
+help = "используйте `↠` или `↞` для поэлементного преобразования матриц"
+
+[diagnostics.SEM016.issues.matrix_conversion_shape_mismatch]
+message = "формы матриц не совпадают при преобразовании"
+help = "измените форму явно перед преобразованием"
+
+[diagnostics.SEM016.issues.shaped_conversion_execution_unsupported]
+message = "выполнение форменного преобразования пока не поддерживается"
+help = "уберите форменное преобразование; `↠` и `↞` пока не могут выполняться"
+
+[diagnostics.SEM016.issues.conversio_assign_route_unsupported]
+message = "`↤` пока не поддерживает преобразование через ветку `{ordo}`"
+help = "напишите `цель ← источник ↦ T` вместо `↤` для этого преобразования"
+
+[diagnostics.SEM016.issues.inferred_constructor_no_expected_type]
+message = "`_ {{ … }` строит значение ожидаемого типа, но здесь ожидаемый тип отсутствует"
+help = "укажите тип явно: напишите `Тип {{ … }` или задайте связыванию, параметру или возврату явный тип"
+
+[diagnostics.SEM016.issues.inferred_constructor_ambiguous_union]
+message = "`_ {{ … }` строит значение ожидаемого типа, но ожидаемый тип является объединением нескольких типов"
+help = "укажите явный конструктор `Тип {{ … }` для нужного варианта"
+
+[diagnostics.SEM016.issues.inferred_constructor_entries_need_map]
+message = "`_ {{ \"ключ\": значение, … }` задает пары словаря, но ожидаемый тип не является словарем"
+help = "пары `\"ключ\": значение` строят словарь; для `{genus}` указывайте поля `имя = значение`"
+
+[diagnostics.SEM016.issues.inferred_constructor_fields_for_map]
+message = "`_ {{ имя = значение, … }` задает поля, но ожидаемый тип является словарем"
+help = "словарь принимает пары `\"ключ\": значение`; поля `имя = значение` строят `{genus}`"
+
+[diagnostics.SEM017]
+message = "недоступное объявление"
+help = "используйте доступное объявление или реализуйте отмеченный интерфейс"
+
+[diagnostics.SEM017.issues.import_target_bound]
+message = "эта программа импортирует {target} \"{specifier}\" и может собираться только для {target}; текущая цель сборки — {build}"
+help = "соберите программу для `{target}` или удалите целевой импорт"
+
+[diagnostics.SEM018]
+message = "некорректная аннотация"
+help = "исправьте контракт аннотации перед семантическим понижением"
+
+[diagnostics.SEM018.issues.radix_contract_sinking_shape]
+message = "контракт стока должен объявлять ровно `sink(T) → {vacuum} ⇥ E` и `flush() → {vacuum} ⇥ E` с одним параметром типа"
+help = "объявите `{implendum} Sink<T>` с методами `{functio} sink(T res) → {vacuum} ⇥ E` и `{functio} flush() → {vacuum} ⇥ E`"
+
+[diagnostics.PKG001]
+message = "сборка пакета завершилась с ошибкой"
+
+[diagnostics.PKG001.issues.contract_target_mismatch]
+message = "контракт требует цель `{required}`, но выбрана цель `{target}`"
+help = "выберите цель выполнения, требуемую контрактом; форматирование исходного кода и сериализация HIR сохраняют аннотацию"
+
+[diagnostics.PKG001.issues.package_target_unsupported]
+message = "Компиляция пакета не поддерживается для цели `{target}`."
+help = "Для этой цели нет маршрута сборки графа исходников пакета. Выберите поддерживаемую цель пакета или скомпилируйте один файл."
+
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "операция устройства {code} завершилась с ошибкой: {detail}"
+help = "Проверьте указанное устройство, воркер, ресурсы или бюджеты перед повторной попыткой."
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "операция устройства {code} завершилась с ошибкой: {detail}"
+help = "Проверьте указанное устройство, воркер, ресурсы или бюджеты перед повторной попыткой."
+
+[diagnostics.PKG001.issues.kernel_target_requirements_not_met]
+message = "ядро `{kernel}` не допущено для цели {target}: {detail}"
+help = "Указанная разрядность не имеет нативной поддержки на этой цели; само ядро корректно на Faber. Запустите его на CPU с `--device cpu` или выберите устройство cpu в манифесте."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "операция устройства {code} завершилась с ошибкой: {detail}"
+help = "Проверьте указанное устройство, воркер, ресурсы или бюджеты перед повторной попыткой."
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "операция устройства {code} завершилась с ошибкой: {detail}"
+help = "Проверьте указанное устройство, воркер, ресурсы или бюджеты перед повторной попыткой."
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "операция устройства {code} завершилась с ошибкой: {detail}"
+help = "Проверьте указанное устройство, воркер, ресурсы или бюджеты перед повторной попыткой."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "операция устройства {code} завершилась с ошибкой: {detail}"
+help = "Проверьте указанное устройство, воркер, ресурсы или бюджеты перед повторной попыткой."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED_not_yet]
+message = "операция устройства {code} завершилась с ошибкой: {detail}"
+help = "Проверьте указанное устройство, воркер, ресурсы или бюджеты перед повторной попыткой."
+
+[diagnostics.PKG001.issues.E_DEVICE_INTERNAL]
+message = "внутренняя ошибка компилятора устройства {code}: {detail}"
+help = "Сообщите об этом внутреннем сбое компилятора, приложив сведения об устройстве и программе."
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "операция устройства {code} завершилась с ошибкой: {detail}"
+help = "Проверьте указанное устройство, воркер, ресурсы или бюджеты перед повторной попыткой."
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "операция устройства {code} завершилась с ошибкой: {detail}"
+help = "Проверьте указанное устройство, воркер, ресурсы или бюджеты перед повторной попыткой."
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "операция устройства {code} завершилась с ошибкой: {detail}"
+help = "Проверьте указанное устройство, воркер, ресурсы или бюджеты перед повторной попыткой."
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "операция устройства {code} завершилась с ошибкой: {detail}"
+help = "Проверьте указанное устройство, воркер, ресурсы или бюджеты перед повторной попыткой."
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "операция устройства {code} завершилась с ошибкой: {detail}"
+help = "Проверьте указанное устройство, воркер, ресурсы или бюджеты перед повторной попыткой."
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "некорректная конфигурация кластера: {detail}"
+help = "Проверьте идентификаторы воркеров, классы устройств, число разделов и бюджеты ресурсов."
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "операция устройства {code} завершилась с ошибкой: {detail}"
+help = "Проверьте указанное устройство, воркер, ресурсы или бюджеты перед повторной попыткой."
+
+[diagnostics.PKG001.issues.device_dependency_cycle]
+message = "эти ядра зависят друг от друга: `{writer}` записывает, а `{reader}` читает{?buffer| тот же буфер `|`}."
+help = "{?writer_at|Запись выполняется в |. }{?reader_at|Чтение выполняется в |. }Выделите для значения отдельный тензор между двумя вызовами или измените порядок вызовов так, чтобы чтение происходило до следующей записи."
+
+[diagnostics.PKG001.issues.device_buffer_uninitialized]
+message = "ядро читает `{buffer}` до того, как в него было записано какое-либо значение"
+help = "передайте значение на вход или заполните тензор предыдущим вызовом ядра до его чтения"
+
+[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
+message = "ядро `{kernel}` использует форму, которую устройство {device} не может запустить"
+help = "проверьте параметры и тело ядра на совместимость с выбранным устройством или выберите другое устройство"
+
+[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
+message = "ядро `{kernel}` совмещает операции, которые устройство {device} не может запускать раздельно"
+help = "разделите ядро так, чтобы каждый вызов выполнял одну операцию, либо запустите пакет на устройстве, поддерживающем такую комбинацию"
+
+[diagnostics.PKG001.issues.device_target_limit]
+message = "устройство {device} отклоняет эту программу: {reason}"
+help = "в причине указано ограничение устройства; измените программу или выберите другое устройство"
+
+[diagnostics.PKG001.issues.device_runtime_failure]
+message = "устройство {device} завершило выполнение программы с ошибкой: {reason}"
+help = "в причине указан ответ устройства; проверьте устройство и входные данные ядра, затем повторите запуск"
+
+[diagnostics.PKG001.issues.c_compiler_unavailable]
+message = "для сборки C-пакета требуется компилятор C (`cc`, `gcc` или `clang`) в PATH, но ни один не найден"
+help = "установите GCC или Clang или убедитесь, что `cc`, `gcc` или `clang` доступны в PATH, затем повторите сборку"
+
+[diagnostics.PKG001.issues.c_runtime_unavailable]
+message = "не удалось материализовать встроенную среду выполнения C: {detail}"
+help = "этот исполняемый файл faber встраивает заголовок среды выполнения C; сообщите об ошибке как о дефекте сборки пакета"
+
+[diagnostics.PKG001.issues.c_compile_failed]
+message = "этап {step} с компилятором '{compiler}' завершился ошибкой: {detail}"
+help = "компилятор C отклонил сгенерированный модуль; подробности содержат вывод самого компилятора"
+
+[diagnostics.PKG001.issues.c_link_failed]
+message = "этап {step} с компилятором '{compiler}' завершился ошибкой: {detail}"
+help = "компилятор C не смог скомпоновать исполняемый файл; подробности содержат вывод компоновщика"
+
+[diagnostics.PKG001.issues.invalid_mir_runtime_generic_shape_has_no_stable_formal_carrier_witness]
+message = "некорректный MIR: динамическая обобщенная форма не имеет устойчивого формального носителя размера"
+help = "передайте динамические размеры как явные аргументы размера при вызове, например `conv<размер A, размер B>(raw)`, или добавьте вызываемой функции параметр, несущий размерность; размерности только в типе результата недостаточно"
+
+[diagnostics.PKG001.issues.evm_unsupported]
+message = "экспериментальная цель EVM отклоняет {shape} ({reason})"
+help = "Используйте только ограниченное скалярное подмножество evm_entry; эта экспериментальная цель не поддерживает пакеты и выполнение."
+
+[diagnostics.PKG001.issues.invalid_mir_applied_class_field_materialization_limit_exceeded]
+message = "некорректный MIR: превышен предел материализации полей примененного класса (64)"
+help = "граф полей примененного класса не замыкается: поле обобщенного класса применяет собственный класс к составному типу из параметров этого класса, поэтому каждый шаг подстановки порождает все более крупное применение; перепишите тип поля так, чтобы число достижимых применений оставалось конечным"
+
+[diagnostics.SEM019]
+message = "конфликтующие аннотации видимости"
+help = "укажите один уровень видимости для каждого объявления"
+
+[diagnostics.SEM020]
+message = "присваивание неизменяемому связыванию"
+help = "используйте изменяемое связывание `изменяемый`, чтобы разрешить переприсваивание, или удалите лишнее присваивание"
+
+[diagnostics.SEM021]
+message = "недопустимая цель присваивания"
+help = "присваивайте значение допустимому левому выражению"
+
+[diagnostics.SEM030]
+message = "прерывание вне прерываемого контекста"
+help = "используйте '{rumpe}' внутри {dum}, {itera}, {fac}, {meus} или {tuus}"
+
+[diagnostics.SEM031]
+message = "переход к следующей итерации вне цикла"
+help = "используйте '{perge}' внутри цикла"
+
+[diagnostics.SEM032]
+message = "возврат значения вне функции"
+help = "используйте '{redde}' внутри функции"
+
+[diagnostics.SEM033]
+message = "отсутствует оператор возврата"
+help = "добавьте оператор возврата или укажите тип возврата '{vacuum}'"
+
+[diagnostics.SEM040]
+message = "неисчерпывающее сопоставление с образцом"
+help = "добавьте недостающие ветки или ветку по умолчанию '{ceterum}'"
+
+[diagnostics.SEM041]
+message = "недостижимый шаблон"
+help = "удалите или переставьте недостижимый шаблон"
+
+[diagnostics.SEM042]
+message = "повторяющийся шаблон"
+help = "удалите дублирующийся шаблон"
+
+[diagnostics.SEM043]
+message = "`{omnia}` требует перечисляемого проверяемого значения"
+help = "используйте `{omnia}` только с одним проверяемым значением перечислимого типа"
+
+[diagnostics.SEM044]
+message = "`{omnia}` запрещает универсальные ветки"
+help = "перечислите каждый вариант явно вместо `{casu} _` или `{ceterum}`"
+
+[diagnostics.SEM050]
+message = "использование после перемещения"
+help = "не используйте значение после того, как оно было перемещено"
+
+[diagnostics.SEM051]
+message = "заимствование перемещенного значения"
+help = "заимствуйте только значения, которые не были перемещены"
+
+[diagnostics.SEM052]
+message = "конфликт изменяемого заимствования"
+help = "избегайте пересекающихся изменяемых заимствований"
+
+[diagnostics.SEM053]
+message = "невозможно переместить значение"
+help = "используйте ссылку или копию вместо перемещения"
+
+[diagnostics.SEM054]
+message = "несоответствие времени жизни"
+help = "убедитесь, что заимствованные значения живут достаточно долго"
+
+[diagnostics.SEM055]
+message = "затененная переменная"
+help = "переименуйте одну из переменных"
+
+[diagnostics.SEM056]
+message = "присваивание неизменяемому заимствованию"
+help = "объявите параметр как '{in}', если требуется изменение"
+
+[diagnostics.SEM057]
+message = "несоответствие режима параметра"
+help = "согласуйте режимы передачи параметров между вызывающей и вызываемой сторонами"
+
+[diagnostics.SEM058]
+message = "использование до инициализации"
+help = "присвойте связыванию значение до чтения или объявите его как `{sponte}`"
+
+[diagnostics.SEM059]
+message = "нарушение чистоты AIR"
+help = "сохраняйте функции `@ радикс полоса \"air\"` в допустимом чистом подмножестве"
+
+[diagnostics.SEM059.issues.cede]
+message = "@ радикс полоса \"{lane}\" отклоняет тело функции: `уступи` не входит в подмножество AIR v1"
+help = "вынесите асинхронные и потоковые операции за пределы AIR и передавайте в AIR уже готовое значение"
+
+[diagnostics.SEM059.issues.reducta_first_unbounded_source]
+message = "@ радикс полоса \"{lane}\" отклоняет тело функции: источник свертки первого совпадения не имеет статически известного размера, требуемого подмножеством AIR v1"
+help = "используйте источник со статической формой (полностью типизированный тензор или матрицу) для свертки первого совпадения"
+
+[diagnostics.SEM059.issues.method_call]
+message = "@ радикс полоса \"{lane}\" отклоняет тело функции: вызов метода `{method}` не входит в подмножество AIR v1"
+help = "замените неподдерживаемый метод на допустимую в AIR арифметическую операцию над тензором или выполните вызов вне AIR"
+
+[diagnostics.SEM059.issues.recovery_type_mismatch]
+message = "@ радикс полоса \"{lane}\" отклоняет тело функции: тип возвращаемого значения ветки восстановления отличается от типа обычного выхода защищенной области, что требуется в AIR v1"
+help = "сделайте так, чтобы каждый обычный выход из ветки восстановления имел тот же тип, что и защищенная область"
+
+[diagnostics.SEM059.issues.rethrow_in_recovery]
+message = "@ радикс полоса \"{lane}\" отклоняет тело функции: повторный выброс `брось` внутри ветки восстановления не входит в подмножество AIR v1"
+help = "Обработайте ошибку в ветке восстановления; не используйте там `{iace}`"
+
+[diagnostics.SEM059.issues.sort_expression_unsupported]
+message = "@ радикс полоса \"{lane}\" отклоняет тело функции: выражения сортировки не входят в подмножество AIR v1"
+help = "Отсортируйте данные вне полосы AIR и передайте уже упорядоченное значение"
+
+[diagnostics.SEM059.issues.tacet]
+message = "@ радикс полоса \"{lane}\" отклоняет тело функции: `{tacet}` не входит в подмножество AIR v1"
+help = "Удалите `{tacet}`; оставьте блок пустым, если в нем нет действий"
+
+[diagnostics.SEM059.issues.tensor_method_receiver]
+message = "@ радикс полоса \"{lane}\" отклоняет тело функции: тензорный метод `{method}` на нетензорном получателе не входит в подмножество AIR v1"
+help = "Вызывайте этот метод на тензорном получателе; для скалярных значений используйте скалярную операцию"
+
+[diagnostics.SEM060]
+message = "некорректный инициализатор константы"
+help = "перенесите вычисление в функцию или используйте блок `{praefixum}`"
+
+[diagnostics.SEM060.issues.constant_initializer_not_constant]
+message = "инициализатор константы `{name}` не является константой времени компиляции"
+help = "для `=` требуются литералы, поддерживаемые арифметические или текстовые выражения, литералы коллекций или другие константы; используйте `{praefixum}` для вычислений на этапе сборки или `{sit} T имя ← значение` для значения времени выполнения"
+
+[diagnostics.SEM060.issues.constant_arithmetic_overflow]
+message = "инициализатор константы `{name}` не помещается в ее тип"
+help = "константа `=` должна помещаться в свой тип независимо от политики переполнения; выберите более широкий тип или меньшее значение"
+
+[diagnostics.SEM060.issues.constant_division_by_zero]
+message = "инициализатор константы `{name}` делит на ноль"
+help = "исправьте делитель"
+
+[diagnostics.SEM060.issues.constant_deferred]
+message = "вычисление инициализатора константы отложено"
+help = "Этот инициализатор `{praefixum}` вычисляется на более позднем этапе сборки; зависимые константы сворачиваются после него"
+
+[diagnostics.SEM060.issues.constant_dependency]
+message = "инициализатор константы зависит от неконстантного значения"
+help = "ссылайтесь только на другие константы"
+
+[diagnostics.SEM061]
+message = "некорректное встраивание файла на этапе сборки"
+help = "встраивайте существующий файл относительно корня пакета как `{textus}` (UTF-8) или `{lista}<b8>`"
+
+[diagnostics.SEM061.issues.insere_file_missing]
+message = "встраиваемый файл `{path}` не существует"
+help = "Проверьте путь и убедитесь, что файл существует относительно корня пакета или каталога текущего исходного файла при отсутствии пакета"
+
+[diagnostics.SEM061.issues.insere_file_unreadable]
+message = "встраиваемый файл `{path}` не удается прочитать"
+help = "встраивайте обычный доступный для чтения файл"
+
+[diagnostics.SEM061.issues.insere_path_absolute]
+message = "путь встраиваемого файла `{path}` является абсолютным"
+help = "укажите путь относительно корня пакета"
+
+[diagnostics.SEM061.issues.insere_path_escapes_package]
+message = "путь встраиваемого файла `{path}` выходит за пределы пакета"
+help = "встраивайте только файлы внутри пакета; переходы `..` не должны выходить выше корня пакета"
+
+[diagnostics.SEM061.issues.insere_no_source_root]
+message = "для встраиваемого пути `{path}` нет пакета, относительно которого его можно разрешить"
+help = "`{insere}` требует исходного файла на диске и не может использоваться при чтении из stdin"
+
+[diagnostics.SEM061.issues.insere_invalid_utf8]
+message = "встраиваемый файл `{path}` не является корректным UTF-8"
+help = "объявите константу с типом `{lista}<b8>`, чтобы встроить сырые байты"
+
+[diagnostics.SEM061.issues.insere_type_invalid]
+message = "инициализатор `{insere}` должен объявлять тип `{textus}` или `{lista}<b8>`"
+help = "объявите `{textus}` для текста UTF-8 или `{lista}<b8>` для сырых байтов"
+
+[diagnostics.SEM061.issues.insere_type_required]
+message = "у инициализатора `{insere}` нет контекста `{textus}` или `{lista}<b8>` для определения типа"
+help = "свяжите его с типизированной константой: `{fixum} {textus} ИМЯ = {insere} \"путь\"` для текста UTF-8 или `{fixum} {lista}<b8> ИМЯ = {insere} \"путь\"` для сырых байтов"
+
+[diagnostics.SEM061.issues.insere_outside_constant]
+message = "`{insere}` допускается только в инициализаторе константы `=` или значения поля по умолчанию"
+help = "прочитайте файл в константу (`{fixum} {textus} ИМЯ = {insere} \"путь\"`) и используйте эту константу здесь"
+
+[diagnostics.SEM062]
+message = "связывание на верхнем уровне модуля"
+help = "значение уровня модуля может быть только константой времени компиляции: `{fixum} T X = …`; значения времени выполнения размещаются в функциях"
+
+[diagnostics.SEM062.issues.top_level_binding]
+message = "верхнеуровневое связывание `{name}`: изменяемого состояния уровня модуля не существует"
+help = "значение уровня модуля может быть только константой времени компиляции: `{fixum} T X = …`; значения времени выполнения размещаются в функциях"
+
+[diagnostics.SEM063]
+message = "член недоступен в этом контексте"
+help = "обращайтесь к члену через публичный метод или функцию-конструктор, либо измените его видимость"
+
+[diagnostics.SEM063.issues.member_private_read]
+message = "член `{member}` является приватным в модуле определения `{owner}` и недоступен для чтения из другого модуля"
+help = "читайте его через публичный метод `{owner}` или вспомогательную функцию в его модуле определения"
+
+[diagnostics.SEM063.issues.member_private_write]
+message = "член `{member}` является приватным в модуле определения `{owner}` и недоступен для записи из другого модуля"
+help = "изменяйте его через публичный метод `{owner}` или вспомогательную функцию в его модуле определения"
+
+[diagnostics.SEM063.issues.member_private_call]
+message = "метод `{member}` является приватным в модуле определения `{owner}` и не может вызываться из другого модуля"
+help = "вызывайте вместо этого публичный метод `{owner}`"
+
+[diagnostics.SEM063.issues.member_private_construct]
+message = "невозможно сконструировать `{owner}` здесь, поскольку поле `{member}` является приватным в своем модуле определения"
+help = "конструируйте или обновляйте `{owner}` через функцию-конструктор или метод в его модуле определения"
+
+[diagnostics.SEM063.issues.member_interna_read]
+message = "член `{member}` типа `{owner}` является внутренним для своего пакета и недоступен для чтения из другого пакета"
+help = "используйте публичный член `{owner}`"
+
+[diagnostics.SEM063.issues.member_interna_write]
+message = "член `{member}` типа `{owner}` является внутренним для своего пакета и недоступен для записи из другого пакета"
+help = "используйте публичный член или метод `{owner}`"
+
+[diagnostics.SEM063.issues.member_interna_call]
+message = "метод `{member}` типа `{owner}` является внутренним для своего пакета и не может вызываться из другого пакета"
+help = "вызывайте вместо этого публичный метод `{owner}`"
+
+[diagnostics.SEM063.issues.member_interna_construct]
+message = "невозможно сконструировать `{owner}` из другого пакета, поскольку поле `{member}` является внутренним для своего пакета"
+help = "конструируйте или обновляйте `{owner}` через публичную функцию-конструктор или публичный метод"
+
+[diagnostics.SEM063.issues.union_member_visibility_differs]
+message = "запись в `{member}` через объединение, участники которого объявляют разную видимость: {detail}"
+help = "объявите `{member}` с одинаковой видимостью у каждого участника объединения"
+
+[diagnostics.SEM064]
+message = "некорректный инициализатор `{praefixum}`"
+help = "ограничьте тело `{praefixum}` чистыми вычислениями, возвращающими литеральное значение"
+
+[diagnostics.SEM064.issues.praefixum_outside_constant]
+message = "`{praefixum}` допускается только как инициализатор константы `=`: константы модуля, константы блока или поля `{genus}` по умолчанию"
+help = "перенесите вычисление в инициализатор константы: `{fixum} T ИМЯ = {praefixum}`, за которым следует блок"
+
+[diagnostics.SEM064.issues.praefixum_captures_local]
+message = "инициализатор `{praefixum}` для `{name}` читает `{captured}` — параметр или локальную переменную охватывающего тела"
+help = "Тело вычисления на этапе сборки не может читать внешние локальные переменные. Вынесите зависимую от них часть за пределы `{praefixum}` или поднимите независимые значения в константу модуля"
+
+[diagnostics.SEM064.issues.praefixum_type_parameter]
+message = "инициализатор `{praefixum}` для `{name}` зависит от параметра типа `{param}`"
+help = "вычисление на этапе сборки выполняется один раз, а не для каждой подстановки: уберите `{param}` из тела или вынесите константу за пределы обобщенного объявления"
+
+[diagnostics.SEM064.issues.praefixum_forbidden]
+message = "инициализатор `{praefixum}` для `{name}` достигает эффекта `{effect}` через {chain}"
+help = "тело вычисления на этапе сборки может выполнять вычисления, циклы и чистые функции Faber, но не может использовать `{ad}`, ожидание, асинхронный код, внешний код, ввод или вывод"
+
+[diagnostics.SEM064.issues.praefixum_failed]
+message = "инициализатор `{praefixum}` для `{name}` завершился ошибкой на этапе сборки: {message}"
+help = "Исправьте операцию или условие, вызвавшее ошибку вычисления на этапе сборки"
+
+[diagnostics.SEM064.issues.praefixum_step_limit]
+message = "инициализатор `{praefixum}` для `{name}` не завершился за {limit}"
+help = "Сократите объем вычислений и проверьте наличие бесконечного цикла или неограниченной рекурсии"
+
+[diagnostics.SEM064.issues.praefixum_no_result]
+message = "инициализатор `{praefixum}` для `{name}` завершился без значения"
+help = "завершайте каждую ветку тела оператором `{redde}` со значением"
+
+[diagnostics.SEM064.issues.praefixum_result_not_literal]
+message = "значение инициализатора `{praefixum}` для `{name}` не имеет литеральной формы"
+help = "возвращайте скаляры, текст, коллекции из них, кортежи или необобщенный класс, но не замыкания и не дескрипторы"
+
+[diagnostics.SEM064.issues.praefixum_unsupported]
+message = "инициализатор `{praefixum}` для `{name}` не может выполняться на этапе сборки: {detail}"
+help = "Перепишите тело с использованием конструкций, поддерживаемых вычислителем этапа сборки: чистых выражений, циклов и чистых вызовов Faber"
+
+[diagnostics.SEM064.issues.praefixum_import_unavailable]
+message = "инициализатор `{praefixum}` для `{name}` обращается к импорту `{callee}`, который вычислитель этапа сборки не исполняет в этом режиме анализа"
+help = "вычисление следует за вызовами в другие модули пакета: перенесите вычисление в этот модуль или анализируйте пакет целиком"
+
+[diagnostics.SEM065]
+message = "`{name}` разделило бы доступ к значению только для чтения `{binding}` как к изменяемому имени (`{fixum}` глубоко неизменяемо)"
+help = "напишите `{varia} {name} ← {copy} {binding}` для независимой копии или `{varia} {name} ← {own} {binding}` для передачи владения"
+
+[diagnostics.SEM066]
+message = "операция копирования отклонена: {head} нельзя дублировать{?path| — путь к члену `|`}"
+help = "{head} — ресурс с идентичностью: делитесь значением без `{copy}` или передавайте владение через `{own}`, когда потребитель может владеть ресурсом"
+
+[diagnostics.SEM067]
+message = "нельзя захватить значение ограниченного буфера из именованного места `{name}`"
+help = "ограниченные буферы нельзя захватывать из именованного места; передавайте буфер параметром замыкания"
+
+[diagnostics.SEM067.issues.bounded_buffer_named_place]
+message = "нельзя использовать значение ограниченного буфера из именованного места `{name}` без явного получения"
+help = "ограниченные буферы передаются явно: связывайте их через `{copy}`, `{own}` или `{de}`"
+
+[diagnostics.SEM067.issues.explicit_value_needs_marker]
+message = "нельзя использовать значение ограниченного буфера из именованного места `{name}` без явного получения"
+help = "ограниченные буферы передаются явно: связывайте их через `{copy}`, `{own}` или `{de}`"
+
+[diagnostics.SEM067.issues.bounded_buffer_capture]
+message = "нельзя захватить значение ограниченного буфера из именованного места `{name}`"
+help = "ограниченные буферы нельзя захватывать из именованного места; передавайте буфер параметром замыкания"
+
+[diagnostics.WARN001]
+message = "неиспользуемая переменная"
+help = "удалите переменную или добавьте префикс '_'"
+
+[diagnostics.WARN002]
+message = "неиспользуемый импорт"
+help = "удалите неиспользуемый импорт"
+
+[diagnostics.WARN003]
+message = "неиспользуемая функция"
+help = "удалите функцию или отметьте ее как используемую"
+
+[diagnostics.WARN004]
+message = "недостижимый код"
+help = "удалите недостижимый код"
+
+[diagnostics.WARN005]
+message = "избыточное приведение типа"
+help = "удалите лишнее приведение типа"
+
+[diagnostics.WARN007]
+message = "конструкция не выполняет действий на выбранной цели"
+help = "удалите конструкцию или ограничьте ее по цели сборки"
+
+[diagnostics.WARN008]
+message = "неиспользуемый параметр изменяемой ссылки"
+help = "замените '{in}' на '{de}', если изменение не требуется"
+
+[diagnostics.WARN009]
+message = "неиспользуемый параметр с перемещением владения"
+help = "замените '{ex}' на '{de}', если передача владения не требуется"
+
+[diagnostics.WARN010]
+message = "явная аннотация `{ignotum}`"
+help = "предпочитайте конкретную аннотацию типа для точной проверки типов"
+
+[diagnostics.WARN011]
+message = "подстановочный шаблон поглощает пустое значение"
+help = "добавьте явную ветку `{casu} {nihil}`, чтобы случай пустого значения обрабатывался осознанно"
+
+[diagnostics.WARN013]
+message = "избыточный модификатор изменяемости"
+help = "используйте `пусть`, если связыванию никогда не присваивается новое значение"
+
+[diagnostics.WARN014]
+message = "интерфейс файла пропустил неподдерживаемый экспорт"
+help = "используйте поддерживаемый экспорт модуля или дождитесь полной поддержки этой сигнатуры в интерфейсе файлов"
+
+[diagnostics.WARN016]
+message = "мономорфный заполнитель выведен как объединение нескольких типов"
+help = "укажите явный тип объединения или заполнитель `∪`, если требовалась сумма типов"
+
+[diagnostics.WARN017]
+message = "заполнитель объединения выведен мономорфно"
+help = "используйте `_`, если предполагался один тип"
+
+[diagnostics.WARN018]
+message = "длинная конкатенация строк; предпочтите строковый шаблон"
+help = "используйте строковый шаблон (\"…§…\"(аргументы)) для длинных цепочек конкатенации"
+
+[diagnostics.WARN018.issues.prefer_string_template]
+message = "длинная конкатенация строк; предпочтите строковый шаблон"
+help = "используйте строковый шаблон (\"…§…\"(аргументы)) для длинных цепочек конкатенации"
+
+[diagnostics.WARN019]
+message = "изменяемые локальные ссылки не рекомендуются; предпочтите изменяемый параметр"
+help = "объявите исключительное заимствование как изменяемый параметр вместо локальной переменной"
+
+[diagnostics.WARN019.issues.mut_local]
+message = "изменяемые локальные ссылки не рекомендуются; предпочтите изменяемый параметр"
+help = "объявите исключительное заимствование как изменяемый параметр вместо локальной переменной"
+
+[diagnostics.WARN021]
+message = "связывание затеняет маркер пустой коллекции"
+help = "выберите другое имя связывания, если требуется маркер пустой коллекции"
+
+[diagnostics.WARN021.issues.empty_marker_shadowing]
+message = "связывание затеняет маркер пустой коллекции"
+help = "выберите другое имя связывания, если требуется маркер пустой коллекции"
+
+[diagnostics.WARN021.issues.value_literal_shadowing]
+message = "связывание затеняет литерал значения `{keyword}`"
+help = "выберите другое имя связывания, если требуется литерал `{keyword}`"
+
+[diagnostics.WARN021.issues.builtin_word_shadowed]
+message = "`{word}` затеняет встроенное слово"
+help = "{?console|импортируйте пространство имен консоли и вызывайте встроенную функцию как `console.|()`}{?method|вызывайте его как `x.|()`}"
+
+[diagnostics.WARN022]
+message = "индексация скаляров в неограниченном `{textus}` проходит по UTF-8 и аварийно завершается на не-ASCII скалярах"
+help = "преобразуйте к `{textus}<{magnitudo} N>` для индексации за O(1) или обходите скаляры итерацией"
+
+[diagnostics.WARN022.issues.unbounded_textus_index]
+message = "индексация скаляров в неограниченном `{textus}` проходит по UTF-8 и аварийно завершается на не-ASCII скалярах"
+help = "преобразуйте к `текст<{magnitudo} N>` для индексации за O(1) или используйте `{itera} {ex}` для обхода скаляров Unicode"
+
+[diagnostics.WARN023]
+message = "проверка типа называет вариант, которого нет в объединении"
+help = "сужайте тип до одного из объявленных вариантов объединения или исправьте проверяемый тип"
+
+[diagnostics.WARN023.issues.type_test_member_absent]
+message = "проверка типа `{type}` всегда ложна: этот тип не входит в `{union}`"
+help = "сужайте тип до одного из объявленных вариантов объединения или исправьте проверяемый тип"
+
+[diagnostics.WARN025]
+message = "объединение не имеет общих членов; до сужения доступно только хранение"
+help = "сузьте тип с помощью `{est}`/`{discerne}` перед обращением к членам; само объединение доступно только для хранения"
+
+[diagnostics.WARN025.issues.union_no_common_members]
+message = "объединение `{union}` не имеет общих членов; до сужения оно доступно только для хранения"
+help = "сузьте тип с помощью `{est}` или `{discerne}` перед обращением к членам; само объединение доступно только для хранения"
+
+[diagnostics.WARN026]
+message = "одноименный метод с несовпадающими сигнатурами не является общим"
+help = "согласуйте сигнатуры в вариантах или переименуйте один из методов"
+
+[diagnostics.WARN026.issues.union_method_signature_shadowed]
+message = "метод `{method}` не является общим в `{union}`: сигнатуры вариантов расходятся"
+help = "согласуйте сигнатуры в вариантах или переименуйте один из методов"
+
+[diagnostics.WARN027]
+message = "функция превышает бюджет сложности"
+help = "разбейте функцию на части или увеличьте бюджет сложности для этой проверки"
+
+[diagnostics.WARN027.issues.complexity_budget_exceeded]
+message = "функция превышает бюджет сложности"
+help = "разбейте функцию на части или увеличьте бюджет"
+
+[diagnostics.WARN028]
+message = "аннотация видимости члена избыточна"
+help = "удалите аннотацию; члены публичны по умолчанию"
+
+[diagnostics.WARN028.issues.redundant_member_publica]
+message = "аннотация `{annotation}` у члена избыточна; члены публичны по умолчанию"
+help = "удалите аннотацию; члены публичны по умолчанию"
+
+[diagnostics.WARN029]
+message = "полнота сопоставления не проверялась"
+help = "добавьте ветку '{ceterum}' или разбейте сопоставление так, чтобы каждый вид шаблонов поддавался проверке"
+
+[diagnostics.WARN029.issues.coverage_unchecked]
+message = "не удалось вычислить полноту сопоставления для этих видов шаблонов; исчерпываемость не проверена"
+help = "добавьте ветку '{ceterum}' или разбейте сопоставление так, чтобы каждый вид шаблонов поддавался проверке"
+
+[diagnostics.WARN030]
+message = "ведущее подчеркивание `_` в идентификаторе не соответствует стилю Faber"
+help = "уберите ведущее `_`; неотмеченные объявления верхнего уровня уже приватны"
+
+[diagnostics.WARN030.issues.leading_underscore]
+message = "`{name}`: ведущее `_` не соответствует стилю Faber"
+help = "уберите ведущее `_`; неотмеченные объявления верхнего уровня уже приватны"
+
+[diagnostics.WARN031]
+message = "закрываемое значение может оказаться в цикле ссылок"
+help = "вызовите `close()` явно или разорвите цикл ссылок"
+
+[diagnostics.WARN031.issues.closable_in_cycle]
+message = "поле `{type}.{field}` может хранить закрываемое значение внутри цикла ссылок; цикл никогда не освобождает последнюю ссылку, поэтому значение не закроется автоматически"
+help = "вызовите `close()` явно или разорвите цикл ссылок"
+
+[diagnostics.WARN032]
+message = "замыкающий параметр ядра типа `u32` связывается как идентификатор полосы; позиционная форма полосы устаревает"
+help = "связывайте координату итерации с помощью `{apud}` в цикле `{filum}`: `{itera} {ex} t {apud} [i, j] {filum} полоса {fixum} v`"
+
+[diagnostics.WARN032.issues.positional_lane_param]
+message = "`{parameter}` служит идентификатором полосы ядра `{kernel}` только потому, что это замыкающий `u32`; позиционная форма полосы устаревает в пользу `{filum}`"
+help = "связывайте координату итерации с помощью `{apud}` в цикле `{filum}`: `{itera} {ex} t {apud} [i, j] {filum} полоса {sit} v`"
+
+[diagnostics.WARN033]
+message = "не удалось доказать принадлежность индекса в ядре допустимому диапазону; сохраняется проверка границ (одно сравнение на полосу, аварийная остановка при промахе)"
+help = "ограничьте индекс диапазонным типом (например `насыщаемое<целое, 0 ‥ N>`) или проверкой границ, либо читайте через `получи`"
+
+[diagnostics.WARN033.issues.unproven_kernel_index]
+message = "не удалось доказать принадлежность индекса в ядре допустимому диапазону; сохраняется проверка границ (одно сравнение на полосу, аварийная остановка при промахе)"
+help = "ограничьте индекс диапазонным типом (например `насыщаемое<целое, 0 ‥ N>`) или проверкой границ, либо читайте через `получи`"
+
+[diagnostics.WARN039]
+message = "явной локальной переменной ширины {width} требуется проверка во время выполнения при сужении доказанного значения ширины {natural}"
+help = "объявите локальную переменную с собственной шириной значения или опустите аннотацию; сужайте только там, где доказанный интервал помещается"
+
+[diagnostics.WARN039.issues.narrowing_annotation_guard]
+message = "явной локальной переменной ширины {width} требуется проверка во время выполнения при сужении доказанного значения ширины {natural}"
+help = "объявите локальную переменную с собственной шириной значения или опустите аннотацию; сужайте только там, где доказанный интервал помещается"
+
+[diagnostics.WARN034]
+message = "эта строка экранирует `\\\"`; запишите ее в «…», где экранирование не требуется"
+help = "используйте «...» для текста, содержащего кавычки"
+
+[diagnostics.WARN035]
+message = "этот шаблон смешивает обычные и нумерованные заполнители; обычные заполнители читают {reads}"
+help = "пронумеруйте каждый заполнитель (`§0`, `§1`, …), чтобы каждый читал нужный аргумент"
+
+[diagnostics.WARN036]
+message = "ничто внутри границы `{capta}` не может завершиться ошибкой: ее канал ошибок пуст"
+help = "уберите границу или вызовите внутри операцию, способную завершиться ошибкой"
+
+[diagnostics.WARN037]
+message = "этот импорт использует устаревшую форму связывания"
+help = "связывайте импорт с помощью `{sit}`"
+
+[diagnostics.WARN037.issues.import_binding_retired]
+message = "форма связывания импорта `{form}` упразднена"
+help = "напишите `{importa} {ex} \"…\" {sit} имя` для связывания модуля (имя можно опустить, если оно совпадает со значением по умолчанию) или `{sit} {{ член [как псевдоним], … }` для связывания членов"
+
+[diagnostics.WARN038]
+message = "это чтение `{tensor}` синхронизирует запуск ядра `{kernel}` внутри пакетного блока"
+help = "перенесите чтение за пределы блока или удалите его; пакетный блок сам откладывает запуск"
+
+[diagnostics.WARN038.issues.batch_host_sync]
+message = "это чтение `{tensor}` синхронизирует запуск ядра `{kernel}` внутри пакетного блока"
+help = "перенесите чтение за пределы блока или удалите его; пакетный блок сам откладывает запуск"
+
+[diagnostics.INFO001]
+message = "ядро `{kernel}` выполняется последовательно на устройстве {device}"
+
+[diagnostics.GAS001]
+message = "не удалось разрешить обобщенный экземпляр AIR"
+
+[diagnostics.GAS001.issues.generic_air_instance_provider_missing]
+message = "отсутствует проанализированный поставщик для обобщенного экземпляра AIR"
+help = "Сохраняйте результаты анализа соседнего модуля или подключенной библиотеки на этапе компоновки пакета."
+
+[diagnostics.GAS001.issues.generic_air_library_import_missing]
+message = "отсутствует библиотечный импорт для обобщенного экземпляра AIR"
+help = "Восстановите связывание импорта библиотеки перед планированием обобщенных экземпляров AIR."
+
+[diagnostics.ENGINE001]
+message = "отказ от запуска на интерпретаторе MIR: {detail}"
+
+[diagnostics.ENGINE002]
+message = "отказ от запуска ядра `{kernel}` на интерпретируемом движке полос: {detail}"
+
+[diagnostics.ERR001]
+message = "файл не найден"
+help = "Убедитесь, что путь существует и доступен."
+
+[diagnostics.ERR002]
+message = "отказано в доступе"
+help = "Проверьте требуемые права и политику доступа."
+
+[diagnostics.ERR003]
+message = "путь не является каталогом"
+help = "Укажите путь к каталогу для этой операции."
+
+[diagnostics.ERR004]
+message = "путь указывает на каталог, а не на файл"
+help = "Укажите путь к файлу вместо каталога."
+
+[diagnostics.ERR005]
+message = "недопустимый аргумент"
+help = "Передайте аргумент, принимаемый этой операцией."
+
+[diagnostics.ERR006]
+message = "элемент уже существует"
+help = "Выберите новое имя или разрешите замену."
+
+[diagnostics.ERR007]
+message = "превышено время ожидания операции"
+help = "Повторите операцию или увеличьте таймаут."
+
+[diagnostics.ERR008]
+message = "соединение отклонено"
+help = "Проверьте, что служба запущена и принимает соединения."
+
+[diagnostics.ERR009]
+message = "соединение сброшено"
+help = "Повторите подключение; удаленный узел или сеть могли закрыть соединение."
+
+[diagnostics.ERR010]
+message = "адрес уже используется"
+help = "Выберите другой адрес или освободите текущий."
+
+[diagnostics.ERR011]
+message = "ошибка операции ввода-вывода"
+help = "Проверьте базовое устройство, поток или файловую систему."
+
+[diagnostics.ERR012]
+message = "ресурс закрыт"
+help = "Откройте или создайте ресурс перед использованием."
+
+[diagnostics.ERR013]
+message = "значение не задано"
+help = "Задайте требуемое значение перед чтением."
+
+[diagnostics.ERR014]
+message = "ресурс недоступен"
+help = "Проверьте, доступен ли ресурс в этой системе."
+
+[diagnostics.ERR015]
+message = "операция отменена"
+help = "Повторяйте операцию только если ее повторное выполнение безопасно."
+
+[diagnostics.ERR016]
+message = "сбой преобразования"
+help = "Проверьте значение и целевой тип преобразования."
+
+[diagnostics.ERR017]
+message = "значение при преобразовании вне допустимого диапазона"
+help = "Проверьте, что значение помещается в диапазон целевого типа."
+
+[diagnostics.ERR018]
+message = "ожидался неотрицательный целочисленный индекс"
+help = "Используйте индекс больше или равный нулю."
+
+[diagnostics.ERR019]
+message = "индекс массива выходит за границы"
+help = "Проверяйте длину массива перед индексацией."
+
+[diagnostics.ERR020]
+message = "окно массива выходит за границы"
+help = "Проверьте, что окно остается в пределах массива."
+
+[diagnostics.ERR021]
+message = "индекс текста выходит за границы"
+help = "Проверяйте длину текста перед индексацией."
+
+[diagnostics.ERR022]
+message = "окно текста выходит за границы"
+help = "Проверьте, что окно остается в пределах текста."
+
+[diagnostics.ERR023]
+message = "индекс списка байтов выходит за границы"
+help = "Проверяйте длину списка байтов перед индексацией."
+
+[diagnostics.ERR024]
+message = "запись в тензор выходит за границы"
+help = "Проверяйте границы тензора перед записью."
+
+[diagnostics.ERR025]
+message = "ключ не найден в словаре"
+help = "Проверьте наличие ключа перед чтением."
+
+[diagnostics.ERR026]
+message = "размер словаря изменился во время итерации"
+help = "Не изменяйте словарь во время обхода по нему."
+
+[diagnostics.ERR027]
+message = "добавление в ограниченную коллекцию при полной вместимости"
+help = "Проверьте вместимость или удалите элементы перед добавлением."
+
+[diagnostics.ERR028]
+message = "шаг диапазона должен быть положительным"
+help = "Используйте шаг диапазона больше нуля."
+
+[diagnostics.ERR029]
+message = "шаг интервала должен быть положительным"
+help = "Используйте шаг интервала больше нуля."
+
+[diagnostics.ERR030]
+message = "границы интервала должны быть монотонны"
+help = "Сделайте начало интервала меньше или равным его концу."
+
+[diagnostics.ERR031]
+message = "ограничение интервала дало пустой интервал"
+help = "Проверьте границы интервала перед ограничением."
+
+[diagnostics.ERR032]
+message = "целочисленное деление на ноль"
+help = "Проверяйте делитель перед делением."
+
+[diagnostics.ERR033]
+message = "целочисленное переполнение"
+help = "Проверьте операнды на переполнение перед выполнением операции."
+
+[diagnostics.ERR034]
+message = "взятие остатка от деления на ноль"
+help = "Проверяйте делитель перед вычислением остатка."
+
+[diagnostics.ERR035]
+message = "отрицательная величина сдвига"
+help = "Используйте неотрицательную величину сдвига."
+
+[diagnostics.ERR036]
+message = "слишком большая величина сдвига"
+help = "Используйте величину сдвига в пределах разрядности типа."
+
+[diagnostics.ERR037]
+message = "сбой целочисленного возведения в степень: отрицательный показатель"
+help = "Используйте неотрицательный показатель степени для целочисленного возведения в степень."
+
+[diagnostics.WARN040]
+message = "укажите тип явно внутри ядра"
+help = "напишите `i32` (или другую явную целочисленную разрядность)"
+
+[diagnostics.WARN040.issues.nucleum_untyped_int_literal]
+message = "укажите тип явно внутри ядра"
+help = "напишите `i32` (или другую явную целочисленную разрядность)"
+
+[diagnostics.WARN042]
+message = "предпочитайте `≡`, когда типы обоих операндов уже совпадают"
+help = "используйте `≡` / `≢`, когда оба операнда уже имеют один и тот же конкретный тип"
+
+[diagnostics.WARN041]
+message = "эта форма ввода-вывода устарела"
+help = "используйте `console.out`, `console.err` или `console.read_line()` вместо нее"
+
+[diagnostics.WARN041.issues.io_form_deprecated]
+message = "эта форма ввода-вывода устарела"
+help = "используйте `console.out`, `console.err` или `console.read_line()` вместо нее"
