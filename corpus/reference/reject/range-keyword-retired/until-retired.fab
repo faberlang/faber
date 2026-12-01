@@ -1,0 +1,25 @@
++++ toml
+term = "usque"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "itera_stmt", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+category = "range"
+canonical = false
+summary = "`until` is not an infix range operator; use a range glyph."
+syntax = "<expression> until <expression> — rejected; use <expression> ‥ <expression> or <expression> … <expression>"
+related = ["ante", "usque", "…"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "PARSE001:itera_binder_introducer_required"
+diagnostics = ["PARSE001:itera_binder_introducer_required"]
+
+[case.expect]
+check_only = true
+
++++ faber
+# unsupported infix range word — expected compile failure
+
+main {
+    for range 0 until 3 let i {
+        print i
+    }
+}

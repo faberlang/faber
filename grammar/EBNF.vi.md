@@ -3177,6 +3177,11 @@ Using `hoặc_nếu_rỗng` as a conversio default is rejected with a migration 
 
 ### Call and Member Access
 
+The list type-receiver constructor is `lista.praeimple(count, value)` (English:
+`list.prefill(count, value)`). It takes exactly two arguments: an integer count
+and a value whose type determines the resulting `lista<T>` element type. This
+constructor form is specified here but is not yet supported by the frontend.
+
 A `call_expr` may continue with the zero-argument `transpose_suffix` `⊺`
 (U+22BA) after its ordinary primary/member/index chain. This is postfix
 source sugar, not a method spelling: semantic analysis applies the rank-2-only
