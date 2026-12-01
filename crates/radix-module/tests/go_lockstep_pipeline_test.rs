@@ -142,3 +142,45 @@ fn lockstep_mismatch_guard_is_emitted_for_real_fixture_sources() {
         "Go must trap before a mismatched lockstep walk: {code}"
     );
 }
+
+#[test]
+fn lockstep_range_heads_corpus_executes_on_go() {
+    let source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/behavior/lockstep/range-heads-walk-one-shared-index/main.fab"
+    ));
+    let result = radix_module::program::compile_cli_source(
+        "range-heads-walk-one-shared-index.fab",
+        source,
+        radix_module::codegen::Target::HirGo,
+    );
+    let Some(radix_module::Output::Go(output)) = result.output else {
+        panic!("Go emission failed: {:?}", result.diagnostics);
+    };
+    let dir = std::env::temp_dir().join(format!("faber-go-range-heads-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/go")
+        .canonicalize()
+        .unwrap();
+    std::fs::write(dir.join("main.go"), output.code).unwrap();
+    std::fs::write(
+        dir.join("go.mod"),
+        format!(
+            "module test\n\ngo 1.22\n\nrequire faber/rt v0.0.0\nreplace faber/rt => {}\n",
+            runtime.display()
+        ),
+    )
+    .unwrap();
+    let run = std::process::Command::new("go")
+        .args(["run", "."])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "0 0\n1 1\n2 2\nempty heads\none member\n0 0\nauthored strides\n0 0\n2 1\n4 2\ndescending explicit heads\n3 2\n2 1\n1 0\ncomma heads stay products\n0 0\n0 1\n1 0\n1 1\n"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
