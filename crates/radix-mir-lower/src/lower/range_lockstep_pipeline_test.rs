@@ -10,8 +10,9 @@ use radix_semantic::{
 use radix_target::Target;
 
 /// Lower one behavior case body through parse, semantic analysis, MIR lowering,
-/// and MIR validation. Requires an analysis success and no lowering errors.
-fn lower_case(source: &str, locale: &str) {
+/// and MIR validation, then hand the validated program to `inspect`. Requires an
+/// analysis success and no lowering errors.
+fn with_lowered_case<R>(source: &str, locale: &str, inspect: impl FnOnce(&ValidatedMir<'_>) -> R) -> R {
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path(locale)).expect("locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
     assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
@@ -69,6 +70,13 @@ fn lower_case(source: &str, locale: &str) {
             .any(|function| function.blocks.len() > 1),
         "the aligned walks lowered to control flow"
     );
+    inspect(&lowered.validated)
+}
+
+/// Lower one behavior case body through parse, semantic analysis, MIR lowering,
+/// and MIR validation. Requires an analysis success and no lowering errors.
+fn lower_case(source: &str, locale: &str) {
+    with_lowered_case(source, locale, |_| ());
 }
 
 #[test]
@@ -102,6 +110,25 @@ fn range_head_sugar_latin_lowers_through_the_pipeline() {
         .map(|(body, _)| body)
         .expect("Faber source section");
     lower_case(body, "la");
+}
+
+/// The same Latin reference case, run through the shared MIR interpreter, prints
+/// exactly the stdout its corpus oracle declares: the `ante`/`usque` heads, `per`
+/// steps, `cum` lockstep and explicit `ab` walks keep their asserted values.
+#[test]
+fn range_head_sugar_latin_reference_case_prints_its_declared_stdout() {
+    let source = include_str!("../../../../corpus/reference/concept/range-head-sugar-la/range-head-sugar-la.fab");
+    let (body, oracle) = source
+        .split_once("+++ faber\n")
+        .and_then(|(_, rest)| rest.split_once("\n+++ text stdout\n"))
+        .expect("case declares its Faber source and stdout");
+    let printed = with_lowered_case(body, "la", |validated| {
+        let mut host = radix_mir_interpreter::BufferHost::default();
+        radix_mir_interpreter::run_entry(validated, &mut host)
+            .unwrap_or_else(|errors| panic!("the Latin range-head-sugar case failed: {errors:?}"));
+        host.stdout_lines
+    });
+    assert_eq!(format!("{}\n", printed.join("\n")), oracle);
 }
 
 #[test]
