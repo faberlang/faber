@@ -1478,7 +1478,8 @@ fn check_reduction_prelude(
 /// The binder walks the range as a `for range` binder does, with the same type and the same
 /// interval facts, so a body indexing a tensor by `k` is proved by the range's bounds.
 /// Numeric ranges can be folded directly when no term body is written; bodyless `count`
-/// counts walked elements, while bodyless `all`, `any` and `first` are refused by
+/// counts walked elements only for implied-zero ranges. Explicit-range bodyless `count`,
+/// and bodyless `all`, `any` and `first`, are refused by
 /// `reducta_range_source_requires_body`. A written body binds each range value, and an
 /// `all`, `any`, `count` or `first` term must be boolean. A `first` body is the predicate
 /// over the range value: the result is the first matching member, always optional.
@@ -1538,7 +1539,14 @@ fn check_range_reduction_expr(
                     | HirReductionOp::Product
                     | HirReductionOp::Max
                     | HirReductionOp::Min
-            ) || op == HirReductionOp::Count =>
+            ) || (op == HirReductionOp::Count
+                && matches!(
+                    &source.kind,
+                    HirExpressionKind::Range {
+                        implied_start: true,
+                        ..
+                    }
+                )) =>
         {
             checker.constant_range_loop_type(source, bound)
         }

@@ -351,8 +351,20 @@ fn range_reduction_first_requires_body() {
 }
 
 #[test]
-fn range_reduction_bodyless_written_count_is_integer() {
-    for source in ["ex 0 ‥ 4", "ex 0 … 4", "ex 3 ‥ 0", "ex 1 … 10 per 2"] {
+fn range_reduction_bodyless_count_respects_range_origin() {
+    use crate::test_support::assert_rejects_with_issue_la;
+
+    for source in [
+        "ex 0 ‥ 4",
+        "ex 0 … 4",
+        "ex 3 ‥ 0",
+        "ex 1 … 10 per 2",
+        "ex 0 ‥ 0",
+    ] {
+        let program = format!("incipit {{ nota reducta via numeratio {source} }}");
+        assert_rejects_with_issue_la(&program, "reducta_range_source_requires_body");
+    }
+    for source in ["ante 4", "ante -2", "usque 0", "usque -1", "ante 4 per 2"] {
         let program = format!("incipit {{ sit numerus x ← reducta via numeratio {source} }}");
         assert_accepts_la(&program);
     }
