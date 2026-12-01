@@ -96,6 +96,62 @@ fn list_sum_checked_store_clif_object_has_wide_trap() {
 }
 
 #[test]
+fn list_sum_checked_stores_execute_clif_jit() {
+    const CHILD: &str = "RADIX_LIST_SUM_STORE_CHILD";
+    let cases = [
+        (
+            include_str!("../../../../corpus/behavior/lista/a-list-sum-overflow-at-assignment/main.fab"),
+            Some("9223372036854775808 does not fit in `i64` (assignment to `s`)"),
+        ),
+        (
+            include_str!("../../../../corpus/behavior/lista/a-list-sum-at-the-cap-is-a-checked-store/main.fab"),
+            Some("18446744073709551614 does not fit in `i64` (declaration of `s`)"),
+        ),
+        (
+            include_str!("../../../../corpus/behavior/lista/runner-sums-empty-numerus-lista/main.fab"),
+            None,
+        ),
+    ];
+    if let Some(index) = std::env::var_os(CHILD) {
+        let index: usize = index.to_str().unwrap().parse().unwrap();
+        faber_cli::package::register_clif_runtime();
+        let session = Session::new(
+            la_config()
+                .with_target(Target::MirClif)
+                .with_dev_locale_root()
+                .with_clif_engine(crate::ClifEngine::Jit(crate::installed_clif_runtime().unwrap().clone())),
+        );
+        let result = crate::driver::compile(&session, "test.fab", cases[index].0, ModuleCompileRequest::default());
+        assert!(result.success(), "{:?}", result.diagnostics);
+        let Some(crate::Output::ClifJit(output)) = result.output else {
+            panic!("no JIT image")
+        };
+        match faber_cli::package::run_image_or_refuse(|| Ok(output.program)) {}
+    }
+    for (index, (_, expected)) in cases.iter().enumerate() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "mir::lower::tests::list_sum_checked_stores_execute_clif_jit",
+                "--nocapture",
+            ])
+            .env(CHILD, index.to_string())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if let Some(expected) = expected {
+            assert_eq!(output.status.code(), Some(70), "{output:?}");
+            assert!(stderr.contains(expected), "{stderr}");
+        } else {
+            assert!(output.status.success(), "{output:?}");
+            assert!(stderr.is_empty(), "{stderr}");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(stdout.lines().any(|line| line == "0"), "{stdout}");
+        }
+    }
+}
+
+#[test]
 fn air_rank1_tensor_iteration_lowers_and_compiles_for_clif() {
     let source = r#"
 @ radix { lane = "air" }
