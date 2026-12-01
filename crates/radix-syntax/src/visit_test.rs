@@ -906,3 +906,45 @@ fn visitor_nested_suite_depth_is_reported() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn syntax_visitor_visits_union_field_initializers() {
+    let stmt = Stmt {
+        id: 0,
+        kind: StmtKind::Union(crate::UnionDecl {
+            name: test_ident(1),
+            type_params: vec![],
+            shared_fields: vec![crate::UnionField {
+                leading_trivia: vec![],
+                annotations: vec![],
+                field: crate::FieldDecl {
+                    modifier: None,
+                    sponte: false,
+                    ty: infer_type(),
+                    name: test_ident(2),
+                    init: Some(Box::new(deep_binary_chain(1))),
+                },
+                span: Span::new(0, 1),
+            }],
+            variants: vec![crate::Variant {
+                leading_trivia: vec![],
+                name: test_ident(3),
+                fields: vec![crate::VariantField {
+                    ty: infer_type(),
+                    name: test_ident(4),
+                    span: Span::new(0, 1),
+                }],
+                span: Span::new(0, 1),
+            }],
+        }),
+        span: Span::new(0, 1),
+        annotations: vec![],
+        leading_trivia: vec![],
+        trailing_comment: None,
+    };
+    let mut probe = DepthProbe::new();
+    probe.visit_stmt(&stmt);
+    assert_eq!(probe.expr_visits, 3);
+    assert_eq!(probe.type_visits, 2);
+    assert!(probe.exceeded_at.is_none());
+}

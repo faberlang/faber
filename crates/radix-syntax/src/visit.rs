@@ -365,7 +365,26 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
             }
         }
         StmtKind::Enum(decl) => visitor.visit_ident(&decl.name),
-        StmtKind::Union(decl) => visitor.visit_ident(&decl.name),
+        StmtKind::Union(decl) => {
+            visitor.visit_ident(&decl.name);
+            for param in &decl.type_params {
+                walk_type_param(visitor, param);
+            }
+            for shared in &decl.shared_fields {
+                visitor.visit_type_expr(&shared.field.ty);
+                visitor.visit_ident(&shared.field.name);
+                if let Some(init) = &shared.field.init {
+                    visitor.visit_expr(init);
+                }
+            }
+            for variant in &decl.variants {
+                visitor.visit_ident(&variant.name);
+                for field in &variant.fields {
+                    visitor.visit_type_expr(&field.ty);
+                    visitor.visit_ident(&field.name);
+                }
+            }
+        }
         StmtKind::Import(decl) => match &decl.kind {
             ImportKind::Named { name, alias, .. } => {
                 visitor.visit_ident(name);
