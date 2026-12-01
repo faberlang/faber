@@ -617,6 +617,29 @@ fn reports_incomplete_tensor_type_with_structured_event() {
 }
 
 #[test]
+fn authored_english_builtin_inside_a_generic_argument_resolves_by_typed_head() {
+    // The parser wall keeps the authored word (`value` under the English pack)
+    // and records the compiler identity on the type expression, so the lenient
+    // generic-argument check must read that head instead of only the canonical
+    // Latin spelling. The enclosing parameter is itself named `value`, the
+    // shadowing shape a `list<value>` argument sees in a library module.
+    let mut interner = Interner::new();
+    let list = ident(&mut interner, "list");
+    let mut element = named_type(ident(&mut interner, "value"), &interner);
+    element.builtin_head = Some(radix_syntax::SyntaxBuiltinTypeHead::DynamicValue);
+    let mut list_ty = named_type_with_params(list, vec![element], &interner);
+    list_ty.builtin_head = Some(radix_syntax::SyntaxBuiltinTypeHead::List);
+    let program = func_with_param_type(&mut interner, list_ty);
+
+    let mut resolver = Resolver::new();
+    let mut types = TypeTable::new();
+    collect::collect(&program, &mut resolver, &mut types).expect("collect");
+
+    resolve::resolve(&program, &mut resolver, &interner, &mut types)
+        .expect("a classified builtin head carries its identity past the parser wall");
+}
+
+#[test]
 fn resolves_local_runtime_value_as_function_extent() {
     let parsed = parse(crate::test_support::lex_latin(
         "functio f(numerus value) → numerus {\n    sit numerus n ← value\n    sit tf32[n, 2] shaped ← value\n    redde n\n}",

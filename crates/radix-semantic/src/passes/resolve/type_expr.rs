@@ -374,13 +374,19 @@ fn resolve_generic_arg(
             // A bare named argument may bind a magnitudo/index slot, so it
             // validates leniently exactly like the `Name` shape.
             TypeExprKind::Named(ident, nested) if nested.is_empty() => {
-                resolve_named_generic_arg_ident(resolver, interner, ident, errors);
+                resolve_named_generic_arg_ident(
+                    resolver,
+                    interner,
+                    ident,
+                    ty.builtin_head.map(BuiltinTypeHead::from_syntax),
+                    errors,
+                );
             }
             _ => resolve_type_expr(resolver, interner, ty, errors),
         },
         GenericArgExpr::Size(figura) => resolve_figura_expr(resolver, interner, figura, errors),
         GenericArgExpr::Name(ident) => {
-            resolve_named_generic_arg_ident(resolver, interner, ident, errors);
+            resolve_named_generic_arg_ident(resolver, interner, ident, None, errors);
         }
         // A range bound that is a name resolves when the type lowers, against
         // a module static size (`ranged_policy_bound_not_constant` otherwise).
@@ -397,12 +403,20 @@ fn resolve_generic_arg(
 /// only a kind-availability check; the enclosing application's argument sorts and
 /// arity are not bound here. Unlike `resolve_type_ident`, it does not consult the
 /// selective-import type route; a collected local-kind import is not a type-kind match.
+/// `builtin_head` is the parser-classified identity of the written spelling: the
+/// parser wall keeps the authored word (`value` under the English pack) while the
+/// static spelling tables hold canonical Latin keys, so a lexical or spelling-only
+/// match would report the localized builtin as an unknown or non-type name.
 fn resolve_named_generic_arg_ident(
     resolver: &mut Resolver,
     interner: &Interner,
     ident: &radix_syntax::Ident,
+    builtin_head: Option<BuiltinTypeHead>,
     errors: &mut Vec<SemanticError>,
 ) {
+    if builtin_head.is_some_and(BuiltinTypeHead::is_resolvable_builtin_head) {
+        return;
+    }
     if is_builtin_type(interner.resolve(ident.name)) {
         return;
     }

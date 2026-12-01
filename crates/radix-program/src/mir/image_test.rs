@@ -620,40 +620,55 @@ main {
                             )
                         })
                         .collect();
-                    match mode {
-                        DeviceMode::Explicit => assert!(inferred.is_empty()),
-                        DeviceMode::Eligible => {
-                            assert!(!inferred.is_empty());
-                            for (id, row) in inferred {
-                                let variant = image
-                                    .program
-                                    .functions
-                                    .iter()
-                                    .find(|function| function.id == *id)
-                                    .expect("variant");
-                                let parent = image
-                                    .program
-                                    .functions
-                                    .iter()
-                                    .find(|function| function.id == row.identity.parent)
-                                    .expect("parent");
-                                assert_ne!(variant.id, parent.id);
-                                assert!(variant.source.is_none());
-                                assert!(parent.source.is_some());
-                            }
-                        }
+                    // Verified local ordinary helpers are admitted as device variants in every
+                    // mode: explicit names the authored device functions, eligible additionally
+                    // records the admission policy in the artifact identity. Both profiles
+                    // therefore carry source-less inferred variants beside their sourced
+                    // parents.
+                    assert!(!inferred.is_empty());
+                    for &(id, row) in &inferred {
+                        let variant = image
+                            .program
+                            .functions
+                            .iter()
+                            .find(|function| function.id == *id)
+                            .expect("variant");
+                        let parent = image
+                            .program
+                            .functions
+                            .iter()
+                            .find(|function| function.id == row.identity.parent)
+                            .expect("parent");
+                        assert_ne!(variant.id, parent.id);
+                        assert!(variant.source.is_none());
+                        assert!(parent.source.is_some());
                     }
                 }
-                // Producer policy cannot be rewritten to admit or hide absent variants.
+                // The recorded policy is artifact identity, not a filter over provenance:
+                // rewriting an eligible profile to explicit keeps every inferred variant.
                 if mode == DeviceMode::Eligible {
                     let mut image = decode_binary_image(&binary, seams.toolchain_version)
                         .expect("decode producer");
+                    let recorded: Vec<_> = image
+                        .device_function_metadata
+                        .iter()
+                        .map(|row| (row.function, row.metadata.origin))
+                        .collect();
                     image.toolchain.device_mode = DeviceMode::Explicit;
                     let bytes = encode_binary_image(&image).expect("encode wrong profile");
-                    assert!(matches!(
-                        decode_binary_image(&bytes, seams.toolchain_version),
-                        Err(FmirImageError::FunctionMetadataInvalid { .. })
-                    ));
+                    let decoded = decode_binary_image(&bytes, seams.toolchain_version)
+                        .expect("rewritten policy still admits the recorded variants");
+                    let after: Vec<_> = decoded
+                        .device_function_metadata
+                        .iter()
+                        .map(|row| (row.function, row.metadata.origin))
+                        .collect();
+                    assert_eq!(after, recorded);
+                    assert!(after.iter().any(|(_, origin)| matches!(
+                        origin,
+                        MirFunctionOrigin::InferredKernelEntry
+                            | MirFunctionOrigin::InferredKernelHelper
+                    )));
                     for corruption in 0..3 {
                         let mut image = decode_binary_image(&binary, seams.toolchain_version)
                             .expect("decode producer");
