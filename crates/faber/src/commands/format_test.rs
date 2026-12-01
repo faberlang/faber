@@ -2775,6 +2775,78 @@ fn target_bound_import_exemplars_format_without_a_target() {
     }
 }
 
+/// The cited `objectum` (`ex`) and `liber` exemplars format whole.
+///
+/// The `corpus/format` fixtures pin the canonical bytes, but the `liber`
+/// fixture is a widened document rather than the cited exemplar, so drive the
+/// reference files themselves through the formatter entry point. A full
+/// document with no error diagnostic is what the issue's `faber format` item
+/// requires; formatting that output again must leave it unchanged.
+#[test]
+fn cited_objectum_and_liber_exemplars_format_with_full_output() {
+    for example in [
+        "reference/keyword/ex/objectum.fab",
+        "reference/modifier/liber/liber.fab",
+    ] {
+        let path = example_path(example);
+        let source = fs::read_to_string(&path).expect("read exemplar");
+        let session = format_session(&path, None, &source).expect("format session");
+        let result = reemit_faber(
+            &session,
+            session
+                .config
+                .locale_pack
+                .as_ref()
+                .expect("format emission locale pack"),
+            &path.display().to_string(),
+            &source,
+        );
+        assert!(result.output.is_some(), "{example}: no canonical output");
+        assert!(
+            !result
+                .diagnostics
+                .iter()
+                .any(radix::module::diagnostics::Diagnostic::is_error),
+            "{example}: cited exemplar must not error: {:?}",
+            result
+                .diagnostics
+                .iter()
+                .map(|d| (d.severity, d.code, d.issue()))
+                .collect::<Vec<_>>()
+        );
+
+        let formatted = match super::format::format_single_doc_with_pack(
+            &path,
+            &source,
+            None,
+            radix::services::DiagnosticMode::Normal,
+            None,
+            &radix::module::driver::WarnPolicy::default(),
+            false,
+        ) {
+            Ok(super::format::FormatDoc::Full(formatted)) => formatted,
+            Ok(other) => panic!("{example}: expected full output, got {other:?}"),
+            Err(status) => panic!("{example}: cited exemplar refused with status {status}"),
+        };
+
+        let canonical_path = path.with_file_name("canonical.fab");
+        let again = match super::format::format_single_doc_with_pack(
+            &canonical_path,
+            &formatted,
+            None,
+            radix::services::DiagnosticMode::Normal,
+            None,
+            &radix::module::driver::WarnPolicy::default(),
+            false,
+        ) {
+            Ok(super::format::FormatDoc::Full(again)) => again,
+            Ok(other) => panic!("{example}: canonical form is not full output: {other:?}"),
+            Err(status) => panic!("{example}: canonical form refused with status {status}"),
+        };
+        assert_eq!(again, formatted, "{example}: formatting is not idempotent");
+    }
+}
+
 /// The warning-only exemplars through the real `faber format --stdout`
 /// command: exit status 0, the whole canonical document on stdout (byte-equal
 /// to the pinned golden), and the `WARN013` warning on stderr — warnings never
