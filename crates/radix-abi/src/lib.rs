@@ -481,6 +481,10 @@ abi_string_family! {
         // rank travel separately and cannot be reconstructed from the kind code.
         SYMBOL_TENSOR_NEW = "__faber_rt_v1_tensor_new",
         SYMBOL_TENSOR_CREATE = "__faber_rt_v1_tensor_create",
+        // The flat→tensor row takes `(seed, shape, flat, fill)`: the seed tensor, the shape
+        // row, the flat cell row, and the zero fill word. Every wasm bridge (collection op,
+        // scan, tensor lift, flat conversion) emits this order, and a host must read the
+        // parameters in the same order.
         SYMBOL_TENSOR_FROM_FLAT = "__faber_rt_v1_tensor_from_flat",
         SYMBOL_TENSOR_LENGTH = "__faber_rt_v1_tensor_length",
         SYMBOL_TENSOR_RANK = "__faber_rt_v1_tensor_rank",
