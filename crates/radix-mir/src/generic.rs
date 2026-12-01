@@ -2449,7 +2449,11 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
                     }
                     radix_types::AppliedArg::Size(id) => index_contains_param(types, *id),
                     radix_types::AppliedArg::Policy(policy) => {
-                        matches!(policy, radix_types::GenericPolicyArg::Param(_))
+                        matches!(
+                            policy,
+                            radix_types::GenericPolicyArg::Param(_)
+                                | radix_types::GenericPolicyArg::Infer(_)
+                        )
                     }
                 })
         }

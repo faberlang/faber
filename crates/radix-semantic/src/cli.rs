@@ -1036,7 +1036,8 @@ impl CliBuilder<'_> {
                     },
                     GenericArgExpr::Size(_)
                     | GenericArgExpr::Range(_)
-                    | GenericArgExpr::Policy { .. } => {
+                    | GenericArgExpr::Policy { .. }
+                    | GenericArgExpr::PolicyInfer { .. } => {
                         self.error(span, ISSUE_UNSUPPORTED_TYPE_SHAPE);
                         return CliType::Textus;
                     }

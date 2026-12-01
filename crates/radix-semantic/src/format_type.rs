@@ -414,6 +414,9 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
                         radix_types::GenericPolicyArg::Policy(sym)
                         | radix_types::GenericPolicyArg::Param(sym),
                     ) => format!("{via} {}", interner.resolve(*sym)),
+                    AppliedArg::Policy(radix_types::GenericPolicyArg::Infer(_)) => {
+                        format!("{via} _")
+                    }
                 })
                 .collect();
             format!("{}<{}>", base_str, args_str.join(", "))

@@ -364,7 +364,12 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable) -> bool {
                 || args.iter().any(|arg| match arg {
                     AppliedArg::Type(t) => type_contains_symbolic(*t, types),
                     AppliedArg::Size(i) => index_contains_symbolic(*i, types),
-                    AppliedArg::Policy(policy) => matches!(policy, GenericPolicyArg::Param(_)),
+                    AppliedArg::Policy(policy) => {
+                        matches!(
+                            policy,
+                            GenericPolicyArg::Param(_) | GenericPolicyArg::Infer(_)
+                        )
+                    }
                 })
         }
         Type::Func(sig) => {

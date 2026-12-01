@@ -540,6 +540,11 @@ pub(crate) fn rehome_witness(
         GenericWitness::Policy(GenericPolicyArg::Param(sym)) => GenericWitness::Policy(
             GenericPolicyArg::Param(target_interner.intern(source_interner.resolve(sym))),
         ),
+        // A hole witness carries no interner spelling; it stays unsolved and
+        // the import-side refusals handle it.
+        GenericWitness::Policy(GenericPolicyArg::Infer(var)) => {
+            GenericWitness::Policy(GenericPolicyArg::Infer(var))
+        }
     }
 }
 
@@ -1074,7 +1079,12 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable, require_concrete_sizes:
                     AppliedArg::Size(i) => {
                         require_concrete_sizes && index_contains_symbolic(*i, types)
                     }
-                    AppliedArg::Policy(policy) => matches!(policy, GenericPolicyArg::Param(_)),
+                    AppliedArg::Policy(policy) => {
+                        matches!(
+                            policy,
+                            GenericPolicyArg::Param(_) | GenericPolicyArg::Infer(_)
+                        )
+                    }
                 })
         }
         Type::Func(sig) => {

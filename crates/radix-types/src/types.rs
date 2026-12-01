@@ -103,6 +103,10 @@ pub struct TypeTable {
     interval_step_one: Option<IndexId>,
     /// Monotonic source for [`IndexExpr::Infer`] vars across lowering passes.
     next_index_var: u32,
+    /// Monotonic source for [`GenericPolicyArg::Infer`] holes. Interior-mutable
+    /// so inference-hole allocation needs only `&self` (identity is refused
+    /// before codegen, so rollback is not required).
+    next_policy_var: std::cell::Cell<u32>,
     /// Memo for [`Self::equals`] results by ordered `(TypeId, TypeId)` pair.
     /// Interior-mutable: `equals` takes `&self` and is pure over existing entries.
     equals_memo: RefCell<FxHashMap<(TypeId, TypeId), bool>>,
@@ -319,6 +323,7 @@ impl TypeTable {
             unspecified_shape: None,
             interval_step_one: None,
             next_index_var: 0,
+            next_policy_var: std::cell::Cell::new(0),
             equals_memo: RefCell::new(FxHashMap::default()),
             assignable_memo: RefCell::new(FxHashMap::default()),
             find_equal_memo: RefCell::new(FxHashMap::default()),
@@ -718,6 +723,7 @@ impl TypeTable {
             unspecified_shape: snapshot.unspecified_shape,
             interval_step_one,
             next_index_var: snapshot.next_index_var,
+            next_policy_var: std::cell::Cell::new(0),
             equals_memo: RefCell::new(FxHashMap::default()),
             assignable_memo: RefCell::new(FxHashMap::default()),
             find_equal_memo: RefCell::new(FxHashMap::default()),
@@ -1398,6 +1404,13 @@ impl TypeTable {
         let var = super::index::IndexVar(self.next_index_var);
         self.next_index_var += 1;
         var
+    }
+
+    /// Allocate a fresh `PolicyVar` for surface `via _` policy inference holes.
+    pub fn fresh_policy_var(&self) -> super::policy_inference::PolicyVar {
+        super::policy_inference::PolicyVar::from_index(
+            self.next_policy_var.replace(self.next_policy_var.get() + 1) as usize,
+        )
     }
 
     /// Append an index expression and return its arena id.
@@ -4530,6 +4543,9 @@ pub enum GenericPolicyArg {
     Policy(LexSymbol),
     /// A reference to an enclosing generic policy parameter.
     Param(LexSymbol),
+    /// An unsolved policy inference hole (`via _`). Never falls back to a
+    /// default policy: it is solved from context or refused.
+    Infer(super::policy_inference::PolicyVar),
 }
 
 impl GenericPolicyArg {
@@ -4549,7 +4565,7 @@ impl GenericPolicyArg {
                 .iter()
                 .find_map(|(parameter, argument)| (*parameter == name).then_some(*argument))
                 .unwrap_or(self),
-            Self::Policy(_) => self,
+            Self::Policy(_) | Self::Infer(_) => self,
         }
     }
 }

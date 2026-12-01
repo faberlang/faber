@@ -485,6 +485,9 @@ impl TypeChecker<'_> {
             tc.check_call_args_lifting(&sig, args, span, user_function, markers, axis.as_deref())
         });
         if lifted {
+            if self.reject_unsolved_call_policy_holes(&policy_vars, span) {
+                return self.error_type;
+            }
             return expected.unwrap_or(self.error_type);
         }
         // A result that only needs a checked integer store to reach the slot
@@ -514,6 +517,11 @@ impl TypeChecker<'_> {
             } else {
                 self.unify_carrier_assign(sig.ret, expected, span, ISSUE_EXPRESSION_TYPE_MISMATCH);
             }
+        }
+        // Part 1 has no policy solver. Refuse explicit inference witnesses after
+        // binding and argument checking, before recording a specialization.
+        if self.reject_unsolved_call_policy_holes(&policy_vars, span) {
+            return self.error_type;
         }
         // Arguments and the result context take precedence over defaults.
         // Resolve descriptors in order, binding a default only for an unbound
@@ -901,6 +909,10 @@ impl TypeChecker<'_> {
                 continue;
             };
             let name = name.to_owned();
+            // Holes are bound as inference witnesses and refused at finalization.
+            if name == "_" {
+                continue;
+            }
             if let Some(sym) = self.interner.and_then(|interner| interner.lookup(&name)) {
                 if matches!(
                     self.fn_scope.generics.enclosing_kind(sym),
@@ -2180,6 +2192,11 @@ impl TypeChecker<'_> {
     /// policy name resolves to `GenericPolicyArg::Policy(sym)`.
     fn explicit_policy_witness(&self, ty: TypeId) -> Option<radix_types::GenericPolicyArg> {
         let name = self.explicit_policy_of(ty)?;
+        if name == "_" {
+            return Some(radix_types::GenericPolicyArg::Infer(
+                self.types.fresh_policy_var(),
+            ));
+        }
         let sym = self.interner?.lookup(name)?;
         if self.is_policy_param_symbol(sym) {
             Some(radix_types::GenericPolicyArg::Param(sym))
@@ -2575,6 +2592,27 @@ impl TypeChecker<'_> {
         rejected
     }
 
+    /// Refuse policy inference witnesses before a call can be specialized.
+    fn reject_unsolved_call_policy_holes(
+        &mut self,
+        policy_vars: &FxHashMap<Symbol, radix_types::GenericPolicyArg>,
+        span: radix_lexer::Span,
+    ) -> bool {
+        if policy_vars
+            .values()
+            .any(|policy| matches!(policy, radix_types::GenericPolicyArg::Infer(_)))
+        {
+            self.error_issue(
+                SemanticErrorKind::LoweringError,
+                "policy_hole_unsolved",
+                span,
+            );
+            true
+        } else {
+            false
+        }
+    }
+
     /// Diagnose declared `via` policy parameters that received neither an explicit
     /// `via` argument nor a declaration default.
     fn reject_unbound_policy_params(
@@ -2704,6 +2742,15 @@ impl TypeChecker<'_> {
                         radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Param(
                             _,
                         )) => {}
+                        radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Infer(
+                            _,
+                        )) => {
+                            self.error_issue(
+                                SemanticErrorKind::LoweringError,
+                                "policy_hole_unsolved",
+                                span,
+                            );
+                        }
                     }
                 }
             }

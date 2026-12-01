@@ -57,6 +57,8 @@ pub(super) enum TypeLowerError {
     UnboundAlias,
     /// Terminal failure identified by a stable diagnostic issue string.
     Issue(&'static str),
+    /// Terminal failure anchored to a specific nested syntax node.
+    IssueAt(&'static str, radix_lexer::Span),
     /// Terminal failure needing one additional machine-readable diagnostic argument.
     IssueWithArg {
         /// Diagnostic issue identity, not localized prose.
@@ -170,6 +172,7 @@ fn record_type_lowering_error(
     match error {
         TypeLowerError::UnboundAlias => errors.push(lowering_error(ISSUE_TYPE_ALIAS_CYCLE, span)),
         TypeLowerError::Issue(issue) => errors.push(lowering_error(issue, span)),
+        TypeLowerError::IssueAt(issue, span) => errors.push(lowering_error(issue, *span)),
         TypeLowerError::IssueWithArg { issue, name, value } => errors.push(
             SemanticError::structured(SemanticErrorKind::LoweringError, span)
                 .with_arg("issue", *issue)
@@ -368,11 +371,11 @@ fn resolve_schema_column(
     // Faber type contract: lower through the existing type resolver so
     // `T ∪ nihil` spells nullability. Every failure to establish the
     // column type in the type namespace raises the pinned
-    // `schema_unknown_type` issue (or a count range diagnostic) and interns the recovery sentinel so
-    // the ordered metadata stays complete.
+    // `schema_unknown_type` issue (or a count range / anchored signature diagnostic)
+    // and interns the recovery sentinel so the ordered metadata stays complete.
     let ty = match lower_type_expr(&column.ty, resolver, interner, types) {
         Ok(ty) => ty,
-        Err(error @ TypeLowerError::CountRange { .. }) => {
+        Err(error @ (TypeLowerError::CountRange { .. } | TypeLowerError::IssueAt(..))) => {
             record_type_lowering_error(&error, column.ty.span, errors);
             types.intern(Type::Error)
         }
@@ -532,6 +535,54 @@ fn lower_func_type_expr(
     interner: &Interner,
     types: &mut TypeTable,
 ) -> Result<TypeId, TypeLowerError> {
+    // Alias bodies are interned before HIR lowering. Refuse holes in every
+    // function signature slot here, before any named-type dispatch can mask
+    // the policy-hole diagnostic or persist an inference variable in an alias.
+    use radix_syntax::Visitor;
+    struct PolicyHole {
+        span: Option<radix_lexer::Span>,
+        incomplete: bool,
+    }
+    impl Visitor for PolicyHole {
+        fn on_depth_exceeded(&mut self, _: radix_syntax::DepthExceeded) {
+            self.incomplete = true;
+        }
+
+        fn visit_type_expr(&mut self, ty: &TypeExpr) {
+            if self.span.is_some() || self.incomplete {
+                return;
+            }
+            if let TypeExprKind::Named(_, args) | TypeExprKind::Qualified(_, args) = &ty.kind {
+                self.span = args.iter().find_map(|arg| match arg {
+                    GenericArgExpr::PolicyInfer { span } => Some(*span),
+                    _ => None,
+                });
+            }
+            if self.span.is_none() {
+                radix_syntax::walk_type_expr(self, ty);
+            }
+        }
+    }
+    let mut hole = PolicyHole {
+        span: None,
+        incomplete: false,
+    };
+    for ty in func
+        .params
+        .iter()
+        .chain(std::iter::once(func.ret.as_ref()))
+        .chain(func.err.iter().map(AsRef::as_ref))
+    {
+        hole.visit_type_expr(ty);
+    }
+    if let Some(span) = hole.span {
+        return Err(TypeLowerError::IssueAt("policy_hole_in_signature", span));
+    }
+    if hole.incomplete {
+        // An incomplete walk cannot establish that the signature has no hole.
+        return Err(TypeLowerError::Issue(ISSUE_UNKNOWN_TYPE_LOWERING));
+    }
+
     let mut params = Vec::with_capacity(func.params.len());
     for param in &func.params {
         let ty = lower_parameter_type_expr(param, resolver, interner, types)?;

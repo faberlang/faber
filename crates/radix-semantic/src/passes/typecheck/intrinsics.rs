@@ -594,6 +594,10 @@ fn reject_tensor_policy_args(
             checker.typecheck_call_arg_exprs(args);
             return true;
         }
+        // Holes are bound as inference witnesses and refused at call finalization.
+        if word == "_" {
+            continue;
+        }
         // The parameter maps key the unmarked operand, while `symbol` spells
         // the `via ` transport marker around it.
         let is_forwarded = interner

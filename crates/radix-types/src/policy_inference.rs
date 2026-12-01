@@ -1,7 +1,9 @@
 //! Constraint storage for policy inference, independent of type inference.
 //!
-//! This is not connected to syntax lowering yet. A missing witness remains
-//! missing rather than selecting a policy default.
+//! Syntax lowering carries `via _` holes as `GenericPolicyArg::Infer` with a
+//! [`PolicyVar`] from the type table's counter. Solving from context is not
+//! wired yet: a hole without a witness remains unsolved and is refused rather
+//! than selecting a policy default.
 
 use crate::GenericPolicyArg;
 
@@ -10,6 +12,14 @@ use crate::GenericPolicyArg;
 /// Use only with the table that allocated it; an out-of-range handle panics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct PolicyVar(usize);
+
+impl PolicyVar {
+    /// Wrap a raw index allocated by an owning table's counter.
+    #[must_use]
+    pub fn from_index(index: usize) -> Self {
+        Self(index)
+    }
+}
 
 /// A policy slot participating in an inference constraint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

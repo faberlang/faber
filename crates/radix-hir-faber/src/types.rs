@@ -430,6 +430,11 @@ impl super::FaberCodegen<'_> {
                             surface.keyword(TokenKind::Via),
                             self.symbol_to_string(*sym)
                         ),
+                        radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Infer(
+                            _,
+                        )) => {
+                            format!("{} _", surface.keyword(TokenKind::Via))
+                        }
                     })
                     .collect();
                 format!("{}<{}>", base_str, args_str.join(", "))

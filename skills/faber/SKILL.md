@@ -63,7 +63,8 @@ These holes occupy different slots and never substitute for each other.
   name. Conversely, `let int ? ← expr` discards the value but does not infer
   its type. `_` is refused in a name slot — a loop binder, a lone typed binding (`let int _ ← e`)
   or an array-pattern element reports `PARSE001 underscore_name_refused` / `PARSE010 underscore_name_slot_retired`;
-  `?` fills those name slots. Bounded count slots use `size _` as their capacity hole (`list<T, size _>`, `queue<T, size _>`, `stack<T, size _>`, `string<size _>`, `ascii<size _>`, `vector<T, size _>`); bare `_` there is `SEM008 capacity_hole_requires_size`. A tensor, matrix or sparse shape bracket keeps its bare `_`. `mut ?`, `const ?` and `ref ?` are refused by name
+  `?` fills those name slots. Bounded count slots use `size _` as their capacity hole (`list<T, size _>`, `queue<T, size _>`, `stack<T, size _>`, `string<size _>`, `ascii<size _>`, `vector<T, size _>`); bare `_` there is `SEM008 capacity_hole_requires_size`. A policy
+generic slot uses `via _` as its inference hole (`heap<int, via _>`); bare `_` there is `SEM008 policy_hole_requires_via`. A tensor, matrix or sparse shape bracket keeps its bare `_`. `mut ?`, `const ?` and `ref ?` are refused by name
   (`PARSE010 name_hole_writable_refused`): `?` binds nothing, so there is nothing to write. A
   `T?` type suffix is refused (`nullable_type_suffix_retired`; write `T ∪ none`); `int ?` with a
   space in a name slot is the name hole, not that suffix. Every written `for` binder opens with `let` or `mut`; the
@@ -593,7 +594,11 @@ members and rejects a duplicate list member, an unknown named domain, and a defa
 domain. A bounded callee requires concrete arguments to belong to its domain and forwarded domains
 (including those forwarded to `rope` or `softmax`) to be subsets; unbounded forwarding to these
 bounded consumers is `SEM011 policy_domain_not_subset`. Call sites pass policy arguments inside angle brackets with
-`via` (`f<via sum>(x)`, or forwarding an enclosing policy parameter `g<via V>(x)`); writing `f(x) via sum`
+`via` (`f<via sum>(x)`, or forwarding an enclosing policy parameter `g<via V>(x)`); the hole
+spelling `via _` (`heap<int, size _, via _>`, `f<via _>(x)`) is the policy inference hole: an
+unsolved hole is `SEM008 policy_hole_unsolved` (solving from context is not wired yet), a hole
+in a parameter/return signature is `SEM008 policy_hole_in_signature` (declare `via P`
+explicitly), and bare `_` in a policy slot is `SEM008 policy_hole_requires_via`. Writing `f(x) via sum`
 after a call is rejected (`PARSE030 call_trailing_via_policy`), while conversion `via` clauses (`x ↦ u32 via hex`,
 `let u32 y ↤ f(x) via le`) keep their trailing syntax. A float-constrained
 parameter puts the selected locale's float type word before its name: `fn keep<float F>(F value) → F`

@@ -69,7 +69,10 @@ fn generic_type_expr(arg: &GenericArgExpr) -> Option<TypeExpr> {
             form: radix_syntax::TypeFormLevel::LONG,
             iuncta_label: None,
         }),
-        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Policy { .. } => None,
+        GenericArgExpr::Size(_)
+        | GenericArgExpr::Range(_)
+        | GenericArgExpr::Policy { .. }
+        | GenericArgExpr::PolicyInfer { .. } => None,
     }
 }
 
@@ -347,7 +350,9 @@ impl Lowerer<'_> {
             .params
             .iter()
             .map(|param| {
+                self.signature_type_nesting += 1;
                 let ty = self.lower_parameter_type(param);
+                self.signature_type_nesting -= 1;
                 ParamType {
                     ty,
                     mode: match param.mode {
@@ -691,7 +696,7 @@ impl Lowerer<'_> {
                 self.error("generic_size_argument_in_type_position");
                 self.types.intern(Type::Error)
             }
-            GenericArgExpr::Policy { .. } => {
+            GenericArgExpr::Policy { .. } | GenericArgExpr::PolicyInfer { .. } => {
                 self.error("generic_policy_argument_in_type_position");
                 self.types.intern(Type::Error)
             }
@@ -730,7 +735,9 @@ impl Lowerer<'_> {
                 }
                 self.lower_named_index_arg(ident)
             }
-            GenericArgExpr::Type(_) | GenericArgExpr::Policy { .. } => {
+            GenericArgExpr::Type(_)
+            | GenericArgExpr::Policy { .. }
+            | GenericArgExpr::PolicyInfer { .. } => {
                 self.error("generic_type_argument_in_size_position");
                 None
             }
@@ -808,6 +815,9 @@ impl Lowerer<'_> {
             GenericArgExpr::Type(ty) => AppliedArg::Type(self.lower_nested_type(ty)),
             GenericArgExpr::Policy { name, .. } => {
                 AppliedArg::Policy(self.lower_generic_policy_arg(name))
+            }
+            GenericArgExpr::PolicyInfer { span } => {
+                AppliedArg::Policy(self.lower_via_infer_policy_arg(*span))
             }
             GenericArgExpr::Range(_) => {
                 self.error(crate::numeric_width::WidthLowerIssue::RANGED_ARITY);
@@ -976,6 +986,9 @@ impl Lowerer<'_> {
                         GenericArgExpr::Policy { name, .. } => {
                             AppliedArg::Policy(self.lower_generic_policy_arg(name))
                         }
+                        GenericArgExpr::PolicyInfer { span } => {
+                            AppliedArg::Policy(self.lower_via_infer_policy_arg(*span))
+                        }
                         GenericArgExpr::Type(ty) if matches!(ty.kind, TypeExprKind::Infer) => {
                             self.push_error(
                                 crate::SemanticErrorKind::LoweringError,
@@ -1026,6 +1039,26 @@ impl Lowerer<'_> {
                 }
             }
         }
+    }
+
+    /// Lower a `via _` policy inference hole.
+    ///
+    /// A signature position refuses the hole outright; elsewhere it becomes a
+    /// fresh unsolved policy variable that must be solved or refused before
+    /// code generation.
+    fn lower_via_infer_policy_arg(
+        &mut self,
+        span: radix_lexer::Span,
+    ) -> radix_types::GenericPolicyArg {
+        if self.signature_type_nesting > 0 {
+            self.push_error(
+                crate::SemanticErrorKind::LoweringError,
+                vec![DiagnosticArg::new("issue", "policy_hole_in_signature")],
+                span,
+            );
+            return radix_types::GenericPolicyArg::Policy(self.interner.intern(""));
+        }
+        radix_types::GenericPolicyArg::Infer(self.types.fresh_policy_var())
     }
 
     /// True when a `Type(Named(…))` argument names a compile-time index — a
@@ -1789,7 +1822,10 @@ fn generic_arg_is_ascii_format_hint(
             }
             _ => false,
         },
-        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Policy { .. } => false,
+        GenericArgExpr::Size(_)
+        | GenericArgExpr::Range(_)
+        | GenericArgExpr::Policy { .. }
+        | GenericArgExpr::PolicyInfer { .. } => false,
     }
 }
 

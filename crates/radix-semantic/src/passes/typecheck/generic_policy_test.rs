@@ -738,3 +738,201 @@ fn bare_policy_hole_in_call_requires_via() {
         fixture.result.diagnostics
     );
 }
+
+#[test]
+fn via_infer_hole_in_signature_is_refused() {
+    let fixture = crate::test_support::analyze_source_la(
+        "genus Capsa<via V> { varia numerus x }\nfunctio f(Capsa<via _> c) → numerus { redde 0 }",
+    );
+    assert!(
+        fixture.result.diagnostics.iter().any(|diagnostic| {
+            crate::semantic_spec(diagnostic.kind).code == "SEM008"
+                && diagnostic.issue() == Some("policy_hole_in_signature")
+        }),
+        "expected SEM008:policy_hole_in_signature, got {:?}",
+        fixture.result.diagnostics
+    );
+}
+
+#[test]
+fn via_infer_hole_unsolved_is_refused() {
+    for source in [
+        // Unsolved in a local annotation: no initializer witness solves it.
+        "genus Capsa<via V> { varia numerus x }\nincipit { sit Capsa<via _> c ← vacua }",
+        // Unsolved in a call turbofish.
+        "functio tag<via V>(numerus x) → numerus { redde x }\nincipit { sit numerus y ← tag<via _>(7) }",
+        // Unsolved on a tensor policy method call.
+        "functio norm(tf32[4] x) → tf32[4] { redde x.softmax<via _>() }",
+    ] {
+        let fixture = crate::test_support::analyze_source_la(source);
+        assert!(
+            fixture.result.diagnostics.iter().any(|diagnostic| {
+                crate::semantic_spec(diagnostic.kind).code == "SEM008"
+                    && diagnostic.issue() == Some("policy_hole_unsolved")
+            }),
+            "expected SEM008:policy_hole_unsolved for {source}, got {:?}",
+            fixture.result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn via_infer_hole_unsolved_is_refused_in_english_locale() {
+    for source in [
+        "class Box<via V> { mut int value }\nmain { mut Box<via _> box ← empty }",
+        "fn tag<via V>(int x) → int { return x }\nmain { let int y ← tag<via _>(7) }",
+        "class Box<via V> { mut int value }\nfn use_box(Box<via _> box) → int { return 0 }",
+    ] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .expect("English locale pack"),
+        );
+        let fixture = crate::test_support::analyze_source_with_config(source, config);
+        let expected = if source.contains("use_box") {
+            "policy_hole_in_signature"
+        } else {
+            "policy_hole_unsolved"
+        };
+        assert!(
+            fixture.result.diagnostics.iter().any(|diagnostic| {
+                crate::semantic_spec(diagnostic.kind).code == "SEM008"
+                    && diagnostic.issue() == Some(expected)
+            }),
+            "expected SEM008:{expected} for {source}, got {:?}",
+            fixture.result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn via_infer_function_type_slots_are_signature_positions() {
+    for source in [
+        "genus Capsa<via V> { varia numerus x }\nincipit { sit (Capsa<via _>) → numerus handler ← vacua }",
+        "genus Capsa<via V> { varia numerus x }\nincipit { sit (numerus) → Capsa<via _> handler ← vacua }",
+    ] {
+        let fixture = crate::test_support::analyze_source_la(source);
+        assert!(
+            fixture.result.diagnostics.iter().any(|diagnostic| {
+                crate::semantic_spec(diagnostic.kind).code == "SEM008"
+                    && diagnostic.issue() == Some("policy_hole_in_signature")
+            }),
+            "expected signature refusal for {source}, got {:?}",
+            fixture.result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn via_infer_function_type_alias_slots_are_signature_positions() {
+    for source in [
+        "genus Capsa<via V> { varia numerus x }\ntypus Handler = (Capsa<via _>) → numerus",
+        "genus Capsa<via V> { varia numerus x }\ntypus Handler = (numerus) → Capsa<via _>",
+        "genus Capsa<via V> { varia numerus x }\ntypus Handler = (lista<Capsa<via _>>) → numerus",
+        "genus Capsa<via V> { varia numerus x }\ntypus Handler = lista<(Capsa<via _>) → numerus>",
+        "genus Capsa<via V> { varia numerus x }\ntypus Handler = (numerus) → numerus ⇥ Capsa<via _>",
+    ] {
+        let parsed = radix_parser::parse(crate::test_support::lex_latin(source));
+        assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+        let program = parsed.program.as_ref().expect("program");
+        let mut resolver = crate::Resolver::new();
+        let mut types = crate::TypeTable::new();
+        crate::passes::collect::collect(program, &mut resolver, &mut types).expect("collect");
+        let errors =
+            crate::passes::resolve::resolve(program, &mut resolver, &parsed.interner, &mut types)
+                .expect_err("signature hole must be rejected during declaration type resolution");
+        let diagnostic = errors
+            .iter()
+            .find(|diagnostic| {
+                crate::semantic_spec(diagnostic.kind).code == "SEM008"
+                    && diagnostic.issue() == Some("policy_hole_in_signature")
+            })
+            .unwrap_or_else(|| panic!("resolve diagnostics: {errors:?}"));
+        assert_eq!(
+            &source[diagnostic.span.start as usize..diagnostic.span.end as usize],
+            "via _"
+        );
+        let fixture = crate::test_support::analyze_source_la(source);
+        assert!(
+            fixture.result.diagnostics.iter().any(|diagnostic| {
+                crate::semantic_spec(diagnostic.kind).code == "SEM008"
+                    && diagnostic.issue() == Some("policy_hole_in_signature")
+            }),
+            "expected signature refusal for {source}, got {:?}",
+            fixture.result.diagnostics
+        );
+        assert!(
+            !fixture.result.diagnostics.iter().any(|diagnostic| {
+                diagnostic.issue() == Some("generic_size_argument_in_type_position")
+            }),
+            "unexpected size diagnostic for {source}: {:?}",
+            fixture.result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn explicit_policy_parameter_in_function_type_alias_resolves() {
+    let source = "genus Capsa<via V> { varia numerus x }\ntypus Handler<via V> = (Capsa<via V>) → Capsa<via V>";
+    let parsed = radix_parser::parse(crate::test_support::lex_latin(source));
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let program = parsed.program.as_ref().expect("program");
+    let mut resolver = crate::Resolver::new();
+    let mut types = crate::TypeTable::new();
+    crate::passes::collect::collect(program, &mut resolver, &mut types).expect("collect");
+    crate::passes::resolve::resolve(program, &mut resolver, &parsed.interner, &mut types)
+        .expect("explicit policy parameter must resolve");
+}
+
+#[test]
+fn via_infer_function_type_alias_english_signature_is_refused() {
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack"),
+    );
+    let source = "class Box<via V> { mut int x }\ntype Handler = (Box<via _>) → int";
+    let fixture = crate::test_support::analyze_source_with_config(source, config);
+    assert!(
+        fixture.result.diagnostics.iter().any(|diagnostic| {
+            crate::semantic_spec(diagnostic.kind).code == "SEM008"
+                && diagnostic.issue() == Some("policy_hole_in_signature")
+        }),
+        "{:?}",
+        fixture.result.diagnostics
+    );
+    assert!(
+        !fixture.result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.issue() == Some("generic_size_argument_in_type_position")
+        }),
+        "{:?}",
+        fixture.result.diagnostics
+    );
+}
+
+#[test]
+fn via_infer_call_checks_arguments_before_refusal() {
+    let fixture = crate::test_support::analyze_source_la(
+        "functio tag<via V>(numerus x) → numerus { redde x }\nincipit { sit numerus y ← tag<via _>(verum) }",
+    );
+    assert!(
+        fixture
+            .result
+            .diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("policy_hole_unsolved")),
+        "{:?}",
+        fixture.result.diagnostics
+    );
+    assert!(
+        fixture
+            .result
+            .diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("argument_type_mismatch")),
+        "argument was not checked: {:?}",
+        fixture.result.diagnostics
+    );
+}

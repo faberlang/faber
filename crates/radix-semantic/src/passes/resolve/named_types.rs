@@ -141,7 +141,10 @@ fn generic_type_expr(arg: &GenericArgExpr) -> Option<TypeExpr> {
             form: radix_syntax::TypeFormLevel::LONG,
             iuncta_label: None,
         }),
-        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Policy { .. } => None,
+        GenericArgExpr::Size(_)
+        | GenericArgExpr::Range(_)
+        | GenericArgExpr::Policy { .. }
+        | GenericArgExpr::PolicyInfer { .. } => None,
     }
 }
 
@@ -167,9 +170,9 @@ fn lower_generic_type_arg(
         GenericArgExpr::Size(_) => Err(TypeLowerError::Issue(
             "generic_size_argument_in_type_position",
         )),
-        GenericArgExpr::Policy { .. } => Err(TypeLowerError::Issue(
-            "generic_policy_argument_in_type_position",
-        )),
+        GenericArgExpr::Policy { .. } | GenericArgExpr::PolicyInfer { .. } => Err(
+            TypeLowerError::Issue("generic_policy_argument_in_type_position"),
+        ),
         GenericArgExpr::Range(_) => Err(TypeLowerError::Issue(WidthLowerIssue::RANGED_ARITY)),
     }
 }
@@ -247,7 +250,9 @@ fn lower_generic_index_arg(
             }
             lower_named_index_ident(ident, resolver, types)
         }
-        GenericArgExpr::Type(_) | GenericArgExpr::Policy { .. } => {
+        GenericArgExpr::Type(_)
+        | GenericArgExpr::Policy { .. }
+        | GenericArgExpr::PolicyInfer { .. } => {
             Err(TypeLowerError::Issue(ISSUE_FIGURA_TYPE_PARAM_IN_INDEX))
         }
         GenericArgExpr::Range(_) => Err(TypeLowerError::Issue(WidthLowerIssue::RANGED_ARITY)),
@@ -318,6 +323,9 @@ pub(super) fn lower_applied_arg(
             };
             Ok(AppliedArg::Policy(policy))
         }
+        GenericArgExpr::PolicyInfer { .. } => Ok(AppliedArg::Policy(
+            radix_types::GenericPolicyArg::Infer(types.fresh_policy_var()),
+        )),
         GenericArgExpr::Range(_) => Err(TypeLowerError::Issue(WidthLowerIssue::RANGED_ARITY)),
     }
 }

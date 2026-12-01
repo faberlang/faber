@@ -3416,7 +3416,8 @@ fn interface_type_from_generic_arg(
         }
         radix_syntax::GenericArgExpr::Size(_)
         | radix_syntax::GenericArgExpr::Range(_)
-        | radix_syntax::GenericArgExpr::Policy { .. } => None,
+        | radix_syntax::GenericArgExpr::Policy { .. }
+        | radix_syntax::GenericArgExpr::PolicyInfer { .. } => None,
     }
 }
 
@@ -3431,7 +3432,8 @@ fn generic_arg_bare_name(arg: &radix_syntax::GenericArgExpr) -> Option<radix_syn
         },
         radix_syntax::GenericArgExpr::Size(_)
         | radix_syntax::GenericArgExpr::Range(_)
-        | radix_syntax::GenericArgExpr::Policy { .. } => None,
+        | radix_syntax::GenericArgExpr::Policy { .. }
+        | radix_syntax::GenericArgExpr::PolicyInfer { .. } => None,
     }
 }
 

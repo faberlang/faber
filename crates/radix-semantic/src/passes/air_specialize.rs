@@ -645,6 +645,10 @@ fn numeric_instance_name(
                 radix_types::GenericPolicyArg::Policy(sym)
                 | radix_types::GenericPolicyArg::Param(sym),
             ) => Some(interner.resolve(sym).to_owned()),
+            // An unsolved hole is never specializable; the suffix is defensive.
+            GenericWitness::Policy(radix_types::GenericPolicyArg::Infer(_)) => {
+                Some("via_hole".to_owned())
+            }
         })
         .collect::<Vec<_>>()
         .join("__");
@@ -1228,7 +1232,11 @@ fn contains_unresolved_type(
                         require_concrete_sizes,
                     ),
                     radix_types::AppliedArg::Policy(policy) => {
-                        matches!(policy, radix_types::GenericPolicyArg::Param(_))
+                        matches!(
+                            policy,
+                            radix_types::GenericPolicyArg::Param(_)
+                                | radix_types::GenericPolicyArg::Infer(_)
+                        )
                     }
                 })
         }
@@ -1442,13 +1450,16 @@ impl InstanceRewriter<'_> {
             };
             let binding = radix_types::GenericPolicyArg::Param(symbol)
                 .substitute_bindings(self.policy_bindings);
-            *param = match binding {
-                radix_types::GenericPolicyArg::Policy(word) => word,
+            match binding {
+                radix_types::GenericPolicyArg::Policy(word) => *param = word,
                 radix_types::GenericPolicyArg::Param(name) => {
                     let marked = radix_types::spell_explicit_policy(self.interner.resolve(name));
-                    self.interner.intern(&marked)
+                    *param = self.interner.intern(&marked);
                 }
-            };
+                // An unsolved hole has no concrete spelling to substitute; the
+                // marked parameter stays and unresolved-type guards refuse it.
+                radix_types::GenericPolicyArg::Infer(_) => {}
+            }
         }
     }
 
@@ -1525,7 +1536,7 @@ fn forwarded_policy_param(
 ) -> Symbol {
     match radix_types::GenericPolicyArg::Param(name).substitute_bindings(bindings) {
         radix_types::GenericPolicyArg::Param(forwarded) => forwarded,
-        radix_types::GenericPolicyArg::Policy(_) => name,
+        radix_types::GenericPolicyArg::Policy(_) | radix_types::GenericPolicyArg::Infer(_) => name,
     }
 }
 
@@ -1724,14 +1735,18 @@ fn substitute_type(
             {
                 let substituted = radix_types::GenericPolicyArg::Param(operand_sym)
                     .substitute_bindings(policy_bindings);
-                let target_sym = match substituted {
+                match substituted {
                     radix_types::GenericPolicyArg::Policy(sym)
-                    | radix_types::GenericPolicyArg::Param(sym) => sym,
-                };
-                if target_sym != operand_sym {
-                    let target_name = interner.resolve(target_sym).to_owned();
-                    let marked = interner.intern(&radix_types::spell_explicit_policy(&target_name));
-                    return types.intern(Type::Param(marked));
+                    | radix_types::GenericPolicyArg::Param(sym) => {
+                        if sym != operand_sym {
+                            let target_name = interner.resolve(sym).to_owned();
+                            let marked =
+                                interner.intern(&radix_types::spell_explicit_policy(&target_name));
+                            return types.intern(Type::Param(marked));
+                        }
+                    }
+                    // An unsolved hole has no concrete spelling to substitute.
+                    radix_types::GenericPolicyArg::Infer(_) => {}
                 }
             }
             Type::Param(symbol)

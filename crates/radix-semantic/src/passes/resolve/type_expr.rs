@@ -394,6 +394,8 @@ fn resolve_generic_arg(
         // Policy arguments are contextual names or enclosing `via` parameters;
         // sort and binding validation run during lowering and typechecking.
         GenericArgExpr::Policy { .. } => {}
+        // A policy inference hole solves or is refused during typechecking.
+        GenericArgExpr::PolicyInfer { .. } => {}
     }
 }
 
@@ -555,6 +557,7 @@ fn generic_arg_span(arg: &GenericArgExpr) -> radix_lexer::Span {
             dims.first().map(generic_figura_span).unwrap_or_default()
         }
         GenericArgExpr::Policy { span, .. } => *span,
+        GenericArgExpr::PolicyInfer { span } => *span,
     }
 }
 
@@ -605,7 +608,10 @@ fn generic_arg_named_shape(arg: &GenericArgExpr) -> Option<(&radix_syntax::Ident
             TypeExprKind::Named(ident, nested) => Some((ident, !nested.is_empty())),
             _ => None,
         },
-        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Policy { .. } => None,
+        GenericArgExpr::Size(_)
+        | GenericArgExpr::Range(_)
+        | GenericArgExpr::Policy { .. }
+        | GenericArgExpr::PolicyInfer { .. } => None,
     }
 }
 
@@ -723,7 +729,8 @@ fn capacity_index_issue(
         },
         GenericArgExpr::Size(ShapeExpr::Tuple(_) | ShapeExpr::Range(_))
         | GenericArgExpr::Range(_)
-        | GenericArgExpr::Policy { .. } => {
+        | GenericArgExpr::Policy { .. }
+        | GenericArgExpr::PolicyInfer { .. } => {
             return Some(ISSUE_BOUNDED_CAPACITY_NOT_NATURAL);
         }
         GenericArgExpr::Type(TypeExpr {

@@ -818,6 +818,10 @@ fn validate_named_form(
             ) => {
                 check_symbol(sym)?;
             }
+            // An unsolved `via _` hole must never reach a serialized form.
+            radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Infer(_)) => {
+                return Err(type_presentation_issue("named_argument_witness", site));
+            }
         }
     }
     Ok(())

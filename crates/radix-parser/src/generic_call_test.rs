@@ -665,3 +665,42 @@ fn indexed_calls_reject_trailing_policy_without_affecting_conversion() {
     let result = parse_ok_la("sit u32 x ↤ dst.scatter<via summa>(axis 1, ids, src) via le");
     assert!(result.success());
 }
+
+#[test]
+fn via_infer_hole_parses_as_policy_generic_argument() {
+    // `via _` in a call turbofish parses as a policy inference hole.
+    let call = parse_ok_la("incipit { sit _ x ← f<via _>(v) }");
+    let call_expr = first_call_expr(&call);
+    assert!(matches!(
+        call_expr.type_args.as_slice(),
+        [radix_syntax::GenericArgExpr::PolicyInfer { .. }]
+    ));
+    // A named policy argument still parses with its name.
+    let named = parse_ok_la("incipit { sit _ x ← f<via summa>(v) }");
+    let named_call = first_call_expr(&named);
+    assert!(matches!(
+        named_call.type_args.as_slice(),
+        [radix_syntax::GenericArgExpr::Policy { name, .. }] if named.interner.resolve(name.name) == "summa"
+    ));
+    // A `via _` hole in a type annotation parses the same way.
+    let annotated = parse_ok_la("incipit { sit Capsa<via _> c ← vacua }");
+    let program = annotated.program.as_ref().expect("program");
+    let stmt = program.statements.last().expect("statement");
+    let StmtKind::Entry(entry) = &stmt.kind else {
+        panic!("expected entry");
+    };
+    let IfBody::Block(block) = &entry.body else {
+        panic!("expected block body");
+    };
+    let StmtKind::Var(var) = &block.statements[0].kind else {
+        panic!("expected var declaration");
+    };
+    let ty = var.ty.as_ref().expect("annotation");
+    let TypeExprKind::Named(_, args) = &ty.kind else {
+        panic!("expected named type application");
+    };
+    assert!(matches!(
+        args.as_slice(),
+        [radix_syntax::GenericArgExpr::PolicyInfer { .. }]
+    ));
+}

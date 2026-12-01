@@ -2984,6 +2984,11 @@ fn lower_call_generic_arg(lowerer: &mut Lowerer<'_>, arg: &GenericArgExpr) -> Ty
         let operand = lowerer.interner.resolve(name.name).to_owned();
         return call_policy_arg(lowerer, &operand);
     }
+    // `via _` travels the call path as the marked policy operand `_`, decoded
+    // back to an inference hole by the typechecker before specialization.
+    if let GenericArgExpr::PolicyInfer { .. } = arg {
+        return call_policy_arg(lowerer, "_");
+    }
     if let GenericArgExpr::Size(radix_syntax::ShapeExpr::Lift(lift)) = arg
         && let radix_syntax::LiftExtent::Shape(dims) = lift.as_ref()
     {
@@ -3017,6 +3022,10 @@ fn lower_call_generic_arg(lowerer: &mut Lowerer<'_>, arg: &GenericArgExpr) -> Ty
             let sym = match policy {
                 radix_types::GenericPolicyArg::Policy(sym)
                 | radix_types::GenericPolicyArg::Param(sym) => sym,
+                // An inference hole keeps its `_` operand spelling.
+                radix_types::GenericPolicyArg::Infer(_) => {
+                    return call_policy_arg(lowerer, "_");
+                }
             };
             let operand = lowerer.interner.resolve(sym).to_owned();
             call_policy_arg(lowerer, &operand)
@@ -3085,7 +3094,10 @@ fn call_arg_unmarked_policy_span(
         GenericArgExpr::Name(ident) => {
             call_arg_names_caller_policy_param(lowerer, ident.name).then_some(ident.span)
         }
-        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Policy { .. } => None,
+        GenericArgExpr::Size(_)
+        | GenericArgExpr::Range(_)
+        | GenericArgExpr::Policy { .. }
+        | GenericArgExpr::PolicyInfer { .. } => None,
     }
 }
 
@@ -3146,7 +3158,8 @@ fn call_arg_unmarked_size_span(
     match arg {
         GenericArgExpr::Size(radix_syntax::ShapeExpr::Lift(_) | radix_syntax::ShapeExpr::Infer)
         | GenericArgExpr::Range(_)
-        | GenericArgExpr::Policy { .. } => None,
+        | GenericArgExpr::Policy { .. }
+        | GenericArgExpr::PolicyInfer { .. } => None,
         GenericArgExpr::Size(_) => Some(lowerer.current_span),
         GenericArgExpr::Type(ty) => {
             let name = call_arg_bare_name(arg)?;
@@ -3378,7 +3391,10 @@ fn generic_type_expr(arg: &GenericArgExpr) -> Option<TypeExpr> {
             form: radix_syntax::TypeFormLevel::LONG,
             iuncta_label: None,
         }),
-        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Policy { .. } => None,
+        GenericArgExpr::Size(_)
+        | GenericArgExpr::Range(_)
+        | GenericArgExpr::Policy { .. }
+        | GenericArgExpr::PolicyInfer { .. } => None,
     }
 }
 
@@ -3487,6 +3503,9 @@ fn conversion_hint_symbol(arg: &GenericArgExpr) -> Option<radix_lexer::Symbol> {
             TypeExprKind::Named(ident, _) => Some(ident.name),
             _ => None,
         },
-        GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Policy { .. } => None,
+        GenericArgExpr::Size(_)
+        | GenericArgExpr::Range(_)
+        | GenericArgExpr::Policy { .. }
+        | GenericArgExpr::PolicyInfer { .. } => None,
     }
 }

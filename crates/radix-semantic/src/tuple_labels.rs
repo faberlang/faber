@@ -50,7 +50,8 @@ pub fn from_type_expr(ty: &TypeExpr, _interner: &Interner) -> Option<Vec<Option<
                 GenericArgExpr::Size(_)
                 | GenericArgExpr::Name(_)
                 | GenericArgExpr::Range(_)
-                | GenericArgExpr::Policy { .. } => None,
+                | GenericArgExpr::Policy { .. }
+                | GenericArgExpr::PolicyInfer { .. } => None,
             })
             .collect(),
     )

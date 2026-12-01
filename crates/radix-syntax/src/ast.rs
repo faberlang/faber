@@ -2768,6 +2768,11 @@ pub enum GenericArgExpr {
         /// Span covering both the `via` keyword and policy name.
         span: Span,
     },
+    /// Policy inference hole (`via _`), solved from context or refused.
+    PolicyInfer {
+        /// Span covering both the `via` keyword and the `_` hole.
+        span: Span,
+    },
     /// Unclassified bare name; the callee's generic sort decides its meaning.
     Name(Ident),
     /// A range after the width of a store policy (`saturating<u32, 0‥8>`): the

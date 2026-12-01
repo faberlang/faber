@@ -3344,6 +3344,15 @@ pub(crate) fn validate_referential_integrity(
                             radix_types::GenericPolicyArg::Policy(sym)
                             | radix_types::GenericPolicyArg::Param(sym),
                         ) => checks.check_symbol(*sym)?,
+                        // An unsolved `via _` hole must never reach a serialized artifact.
+                        radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Infer(
+                            _,
+                        )) => {
+                            return Err(HirArtifactError::MalformedSnapshot {
+                                kind: "types",
+                                detail: "unsolved policy hole in applied type".to_owned(),
+                            });
+                        }
                     }
                 }
             }
@@ -3916,6 +3925,15 @@ pub(crate) fn validate_referential_integrity(
                         radix_types::GenericPolicyArg::Policy(sym)
                         | radix_types::GenericPolicyArg::Param(sym),
                     ) => checks.check_symbol(sym)?,
+                    // An unsolved `via _` hole must never reach a serialized call.
+                    radix_types::GenericWitness::Policy(radix_types::GenericPolicyArg::Infer(
+                        _,
+                    )) => {
+                        return Err(HirArtifactError::MalformedSnapshot {
+                            kind: "generic calls",
+                            detail: "unsolved policy hole in generic call witness".to_owned(),
+                        });
+                    }
                 }
             }
         }

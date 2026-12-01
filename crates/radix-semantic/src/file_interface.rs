@@ -1504,6 +1504,10 @@ fn snapshot_interface_type_inner(
                             radix_types::GenericPolicyArg::Param(sym) => {
                                 InterfacePolicyArg::Param(interner.resolve(*sym).to_owned())
                             }
+                            // An unsolved `via _` hole has no export witness.
+                            radix_types::GenericPolicyArg::Infer(_) => {
+                                return Err(FileInterfaceError::InferenceTypeUnsupported);
+                            }
                         }))
                     }
                 })
@@ -2315,6 +2319,10 @@ fn snapshot_interface_callable_inner(
                             ) => Ok(InterfaceGenericParamDefault::Via(
                                 interner.resolve(*member).to_owned(),
                             )),
+                            // A policy default is a spelled member; a hole has no witness.
+                            SemanticGenericParamDefault::Policy(
+                                radix_types::GenericPolicyArg::Infer(_),
+                            ) => Err(FileInterfaceError::InferenceTypeUnsupported),
                         })
                         .transpose()?,
                     domain: param.domain.as_ref().map(|domain| {

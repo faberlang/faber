@@ -522,6 +522,16 @@ fn generic_policy_bindings_substitute_simultaneously() {
         Param(a).substitute_bindings(&[(a, Param(b)), (a, Policy(sum))]),
         Param(b)
     );
+    // A `via _` inference hole passes through substitution untouched: it has
+    // no parameter identity to rewrite and never takes a bound witness.
+    let hole = crate::GenericPolicyArg::Infer(crate::policy_inference::PolicyVar::from_index(0));
+    assert_eq!(hole.substitute_bindings(&bindings), hole);
+    assert_eq!(hole.substitute(a, Param(b)), hole);
+    let encoded = serde_json::to_string(&hole).unwrap();
+    assert_eq!(
+        serde_json::from_str::<crate::GenericPolicyArg>(&encoded).unwrap(),
+        hole
+    );
 }
 
 #[test]

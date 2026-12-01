@@ -1059,6 +1059,7 @@ fn walk_generic_arg_expr<V: Visitor>(visitor: &mut V, arg: &GenericArgExpr) {
         GenericArgExpr::Type(ty) => visitor.visit_type_expr(ty),
         GenericArgExpr::Size(figura) => walk_figura_expr(visitor, figura),
         GenericArgExpr::Policy { name, .. } => visitor.visit_ident(name),
+        GenericArgExpr::PolicyInfer { .. } => {}
         GenericArgExpr::Name(ident) => visitor.visit_ident(ident),
         GenericArgExpr::Range(range) => {
             for bound in [&range.lo, &range.hi] {

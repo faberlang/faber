@@ -1425,10 +1425,7 @@ impl FunctionBuilder<'_> {
         let op = radix_intrinsics::mir_collection_op(entry)?;
         if op == MirCollectionOp::TensorBatchedAttention {
             if let Err(parameter) = self.resolved_catalog_policy_word(span, "mask", "full") {
-                let parameter = self
-                    .context
-                    .interner
-                    .map_or_else(|| "policy".to_owned(), |interner| interner.resolve(parameter).to_owned());
+                let parameter = self.unresolved_catalog_policy_operand(parameter);
                 self.errors
                     .push(forwarded_attention_policy_error(span, &parameter));
                 return None;
@@ -1442,10 +1439,7 @@ impl FunctionBuilder<'_> {
             let mask = match self.resolved_catalog_policy_word(span, "mask", "full") {
                 Ok(mask) => mask,
                 Err(parameter) => {
-                    let parameter = self
-                        .context
-                        .interner
-                        .map_or_else(|| "policy".to_owned(), |interner| interner.resolve(parameter).to_owned());
+                    let parameter = self.unresolved_catalog_policy_operand(parameter);
                     self.errors.push(MirError::not_yet(
                         span,
                         format!("forwarded softmax mask policy `{parameter}` is not specialized yet"),
@@ -1462,9 +1456,15 @@ impl FunctionBuilder<'_> {
     ///
     /// The semantic generic binder records defaulted and explicit witnesses by
     /// parameter name. A forwarded enclosing `<via V>` parameter is not a
-    /// concrete word yet; `Err(symbol)` returns it so the caller can refuse the
-    /// specialization by name instead of guessing.
-    fn resolved_catalog_policy_word(&self, span: Span, parameter: &str, fallback: &str) -> Result<String, Symbol> {
+    /// concrete word yet; `Err(Some(symbol))` returns it so the caller can refuse
+    /// the specialization by name instead of guessing. An unsolved `via _` hole
+    /// returns `Err(None)` and is refused the same way.
+    fn resolved_catalog_policy_word(
+        &self,
+        span: Span,
+        parameter: &str,
+        fallback: &str,
+    ) -> Result<String, Option<Symbol>> {
         let Some(interner) = self.context.interner else {
             return Ok(fallback.to_owned());
         };
@@ -1474,10 +1474,24 @@ impl FunctionBuilder<'_> {
         {
             return match policy {
                 radix_types::GenericPolicyArg::Policy(symbol) => Ok(interner.resolve(symbol).to_owned()),
-                radix_types::GenericPolicyArg::Param(symbol) => Err(symbol),
+                radix_types::GenericPolicyArg::Param(symbol) => Err(Some(symbol)),
+                radix_types::GenericPolicyArg::Infer(_) => Err(None),
             };
         }
         Ok(fallback.to_owned())
+    }
+
+    /// Spell one unresolved catalog policy operand for a refusal diagnostic.
+    ///
+    /// A forwarded parameter keeps its name; an unsolved hole stays a hole.
+    fn unresolved_catalog_policy_operand(&self, unresolved: Option<Symbol>) -> String {
+        match unresolved {
+            None => "via _".to_owned(),
+            Some(symbol) => self
+                .context
+                .interner
+                .map_or_else(|| "policy".to_owned(), |interner| interner.resolve(symbol).to_owned()),
+        }
     }
 
     fn lookup_method_for_payload(

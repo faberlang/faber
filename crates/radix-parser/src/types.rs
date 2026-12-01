@@ -1512,10 +1512,17 @@ impl Parser {
             )
     }
 
-    /// Consume `via` and one policy identifier, keeping the full span across both tokens.
+    /// Consume `via` and one policy identifier or inference hole, keeping the full span
+    /// across both tokens.
     fn parse_policy_generic_arg(&mut self) -> Result<GenericArgExpr, ParseError> {
         let via_span = self.current_span();
         self.advance();
+        if matches!(self.peek().kind, TokenKind::Underscore(_)) {
+            let hole_span = self.current_span();
+            self.advance();
+            let span = via_span.merge(hole_span);
+            return Ok(GenericArgExpr::PolicyInfer { span });
+        }
         let name = self.parse_ident()?;
         let span = via_span.merge(name.span);
         Ok(GenericArgExpr::Policy { name, span })

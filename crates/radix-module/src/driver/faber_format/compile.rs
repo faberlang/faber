@@ -1518,6 +1518,7 @@ fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut
                         radix_types::GenericPolicyArg::Param(sym) => {
                             format!("via-param:{}", analysis.interner.resolve(*sym))
                         }
+                        radix_types::GenericPolicyArg::Infer(_) => "via-hole".to_owned(),
                     },
                 })
                 .collect::<Vec<_>>()

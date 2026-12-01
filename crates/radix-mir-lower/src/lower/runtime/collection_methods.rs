@@ -168,10 +168,7 @@ impl FunctionBuilder<'_> {
         let layout = match self.resolved_catalog_policy_word(expr.span, "layout", "interleaved") {
             Ok(layout) => layout,
             Err(parameter) => {
-                let parameter = self
-                    .context
-                    .interner
-                    .map_or_else(|| "policy".to_owned(), |interner| interner.resolve(parameter).to_owned());
+                let parameter = self.unresolved_catalog_policy_operand(parameter);
                 self.errors.push(MirError::not_yet(
                     expr.span,
                     format!("forwarded rope layout policy `{parameter}` is not specialized yet"),

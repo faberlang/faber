@@ -425,6 +425,10 @@ impl TypeChecker<'_> {
                     || format!("via_{}", sym.0),
                     |interner| format!("via_{}", interner.resolve(*sym)),
                 ),
+                // An unsolved hole never reaches a field-walk instance; defensive suffix.
+                crate::GenericWitness::Policy(radix_types::GenericPolicyArg::Infer(_)) => {
+                    "via_hole".to_owned()
+                }
             };
             suffix_parts.push(sanitize_ident_segment(&raw));
         }
@@ -490,7 +494,11 @@ impl TypeChecker<'_> {
                     witnesses.push(crate::GenericWitness::Size(resolved));
                 }
                 crate::GenericWitness::Policy(policy) => {
-                    if matches!(policy, radix_types::GenericPolicyArg::Param(_)) {
+                    if matches!(
+                        policy,
+                        radix_types::GenericPolicyArg::Param(_)
+                            | radix_types::GenericPolicyArg::Infer(_)
+                    ) {
                         self.error_issue(
                             SemanticErrorKind::TypeMismatch,
                             super::for_fields::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
@@ -566,7 +574,11 @@ impl TypeChecker<'_> {
                         }
                         radix_types::AppliedArg::Size(_) => false,
                         radix_types::AppliedArg::Policy(policy) => {
-                            matches!(policy, radix_types::GenericPolicyArg::Param(_))
+                            matches!(
+                                policy,
+                                radix_types::GenericPolicyArg::Param(_)
+                                    | radix_types::GenericPolicyArg::Infer(_)
+                            )
                         }
                     })
             }

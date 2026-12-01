@@ -1451,6 +1451,13 @@ impl super::FaberCodegen<'_> {
                     )) => {
                         writer.write(&self.symbol_to_string(*member));
                     }
+                    // A policy default is always a spelled member; a hole never
+                    // survives lowering, so this arm is defensive only.
+                    SemanticGenericParamDefault::Policy(radix_types::GenericPolicyArg::Infer(
+                        _,
+                    )) => {
+                        writer.write("_");
+                    }
                 }
             }
         }
