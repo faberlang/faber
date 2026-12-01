@@ -462,7 +462,24 @@ fn gather(tensor<f32, [2, 3]> src, mut tensor<f32, [2, 3]> out) → void {
 }
 main {}
 ";
-    let dump = lower(source, KernelLowering::Device).unwrap_or_else(|errors| panic!("{errors:?}"));
+    let unit = analyze(source);
+    let options = MirLoweringOptions { kernel_lowering: KernelLowering::Device, ..Default::default() };
+    let lowered = lower_analyzed_unit(unit.application_view(), options).unwrap_or_else(|errors| panic!("{errors:?}"));
+    let ids = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .map(|function| function.id)
+        .collect();
+    let folded = radix_kir_lower::fold_validated_device_program(&lowered.validated, &ids)
+        .expect("static shape folding must accept the shifted read");
+    let dump = dump_program(folded.program());
+    assert_eq!(
+        dump,
+        dump_program(lowered.validated.program()),
+        "shape folding must leave this kernel unchanged"
+    );
     // Pin the full data flow, including which successor reads and which supplies
     // the fallback. The snapshots checked here must also form the read index.
     assert!(
