@@ -35,6 +35,7 @@ fn en_pack_covers_every_registry_intrinsic() {
     let en = owned_installed_pack("en");
     let missing: Vec<&str> = INTRINSICS
         .iter()
+        .chain(STAGED_INDEXED_ROWS)
         .filter(|entry| entry.retired_issue.is_none())
         .filter(|entry| !en.intrinsics.contains_key(entry.faber_name))
         .map(|entry| entry.faber_name)
@@ -55,6 +56,7 @@ fn en_pack_intrinsic_keys_match_registry_exactly() {
     let en = owned_installed_pack("en");
     let registry: BTreeSet<&str> = INTRINSICS
         .iter()
+        .chain(STAGED_INDEXED_ROWS)
         .filter(|entry| entry.retired_issue.is_none())
         .map(|entry| entry.faber_name)
         .chain(SERMO_VIEW_METHODS.iter().map(|entry| entry.faber_name))
@@ -148,6 +150,7 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "store",
     "cursor",
     "gather",
+    "scatter",
     "materialize",
     "union",
     // intrinsics — algorithm and shader-domain terms of art (operator rulings
@@ -529,9 +532,7 @@ fn channel_view_method_rows_are_owned_and_resolve_in_every_pack() {
 #[test]
 fn staged_indexed_locale_surfaces_are_recognized_without_method_admission() {
     let path = crate::locale::workspace_locale_pack_path("en");
-    let source = std::fs::read_to_string(path)
-        .unwrap()
-        .replace("gather = \"gather\"", "gather = \"gather\"\nscatter = \"scatter\"");
+    let source = std::fs::read_to_string(path).unwrap();
     let en = LocalePack::from_toml_str(&source).unwrap();
     assert!(super::validate_locale_pack(&en).is_empty());
     let collision = LocalePack::from_toml_str(&source.replace("scatter = \"scatter\"", "scatter = \"gather\""));

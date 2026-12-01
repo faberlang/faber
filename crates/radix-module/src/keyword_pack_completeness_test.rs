@@ -179,7 +179,8 @@ fn conversion_annotation_rows_follow_the_sealed_locale_surface() {
 
 /// Per-section key-set drift between packs, naming both sets. `sections`
 /// pairs a locale with the keys its pack owns for one table. A `[keywords]`
-/// key intentionally omitted by a sealed or staged pack is not drift.
+/// key intentionally omitted by a sealed or staged pack is not drift. The staged
+/// English-only scatter intrinsic is likewise omitted from translated packs.
 fn key_set_drift(section: &str, sections: &[(&str, BTreeSet<String>)]) -> Vec<String> {
     let union: BTreeSet<&String> = sections.iter().flat_map(|(_, keys)| keys).collect();
     let mut drift = Vec::new();
@@ -190,6 +191,7 @@ fn key_set_drift(section: &str, sections: &[(&str, BTreeSet<String>)]) -> Vec<St
             .filter(|key| {
                 !(section == "keywords"
                     && super::tests::is_allowed_keyword_row_omission(locale, "keyword", key.as_str()))
+                    && !(section == "intrinsics" && *locale != "en" && key.as_str() == "scatter")
             })
             .collect();
         if !missing.is_empty() {
@@ -204,7 +206,7 @@ fn key_set_drift(section: &str, sections: &[(&str, BTreeSet<String>)]) -> Vec<St
 }
 
 /// The eight installed packs carry one key set per table (modulo the sealed
-/// keyword omissions), so the locale table
+/// keyword omissions and the staged English-only scatter row), so the locale table
 /// can join them on the Latin key. `[keywords]` and `[types]` are compared
 /// across all eight; `[intrinsics]` across the seven non-la packs (la owns no
 /// section: identity-by-absence, asserted by the intrinsic completeness gate).
@@ -231,6 +233,16 @@ fn installed_packs_carry_one_key_set_per_section() {
         &keys(&|p| p.intrinsics.keys().cloned().collect(), true),
     ));
     assert!(drift.is_empty(), "locale pack key-set drift: {drift:#?}");
+
+    // Scatter is staged only for en; translated packs must not expose its Latin key.
+    for (locale, pack) in &packs {
+        if !matches!(*locale, "en" | "la") {
+            assert!(
+                !pack.intrinsics.contains_key("scatter"),
+                "{locale} must not expose staged scatter"
+            );
+        }
+    }
 
     let en = &packs
         .iter()
