@@ -14,7 +14,7 @@ fn check_resolves_parent_relative_package_from_nested_cwd() {
 [package]
 name = "relative-check"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -312,7 +312,7 @@ fn check_lower_lowers_each_module_of_a_package_without_an_entry() {
     std::fs::create_dir_all(root.path().join("src")).expect("create src");
     std::fs::write(
         root.path().join("faber.toml"),
-        "[package]\nname = \"entryless\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n\n[library]\nprovider = \"entryless\"\n\n[locale]\nlocale = \"en\"\n",
+        "[package]\nname = \"entryless\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n\n[library]\nprovider = \"entryless\"\n\n[locale]\nlocale = \"en\"\n",
     )
     .expect("write manifest");
     std::fs::write(
@@ -564,7 +564,7 @@ fn plain_check_uses_a_manifest_declared_target_and_the_flag_wins() {
 [package]
 name = "declared"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [build]
 target = "go"
@@ -608,7 +608,7 @@ entry = "main.fab"
 [package]
 name = "declared"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -640,7 +640,7 @@ fn plain_check_on_a_library_declaring_fmir_keeps_the_library_contract() {
 [package]
 name = "gradi"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "gradi"

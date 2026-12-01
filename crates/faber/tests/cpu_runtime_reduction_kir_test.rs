@@ -65,7 +65,7 @@ fn package() -> tempfile::TempDir {
         r#"[package]
 name = "cpu-runtime-reduction-kir"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

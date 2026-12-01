@@ -17,7 +17,7 @@ fn write_package(root: &Path, name: &str, main: &str, extra: &[(&str, &str)]) {
     fs::write(
         root.join("faber.toml"),
         format!(
-            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \".\"\nentry = \"main.fab\"\n"
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \".\"\nentry = \"main.fab\"\n"
         ),
     )
     .expect("manifest");

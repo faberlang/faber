@@ -34,7 +34,7 @@ fn write_gsf1_package(dir: &std::path::Path) -> std::path::PathBuf {
 [package]
 name = "gsf1-size-forwarding"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -146,7 +146,7 @@ fn write_sibling_uncarried_size_package(
 [package]
 name = "sibling-uncarried-size"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

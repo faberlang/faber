@@ -30,7 +30,7 @@ fn package_at(root: &Path, locale: &str, kernel_source: &str) -> (PathBuf, PathB
         r#"[package]
 name = "format-kernel-modules"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "formatkernels"

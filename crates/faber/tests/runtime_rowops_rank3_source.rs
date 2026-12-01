@@ -41,7 +41,7 @@ fn write_package(directory: &Path) {
         r#"[package]
 name = "runtime-rowops-rank3-source"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "."

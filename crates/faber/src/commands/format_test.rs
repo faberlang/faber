@@ -1973,7 +1973,7 @@ main {
         r#"[package]
 name = "norma-format-regression"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -2185,7 +2185,7 @@ fn write_imported_call_package(root: &Path, call: &str, annotation: &str) -> Pat
         r#"[package]
 name = "imported-call-package"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -2517,7 +2517,7 @@ fn format_check_resolves_a_package_files_import_templates() {
             "[package]\n",
             "name = \"templated\"\n",
             "version = \"0.1.0\"\n",
-            "edition = \"2026\"\n",
+            "edition = \"balbus\"\n",
             "\n",
             "[paths]\n",
             "source = \"src\"\n",

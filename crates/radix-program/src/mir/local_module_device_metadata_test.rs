@@ -55,7 +55,7 @@ fn write_package(dir: &Path, with_local_module: bool) -> PathBuf {
 [package]
 name = "local-module-device"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

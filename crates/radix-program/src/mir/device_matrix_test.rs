@@ -84,7 +84,7 @@ fn write_twins_package(dir: &Path, library: &str, main: &str) -> PathBuf {
 [package]
 name = "device-matrix"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

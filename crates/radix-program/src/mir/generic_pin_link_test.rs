@@ -64,7 +64,7 @@ fn write_pin_package(dir: &std::path::Path, main_source: &str) -> std::path::Pat
 [package]
 name = "gsf2-generic-pin"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

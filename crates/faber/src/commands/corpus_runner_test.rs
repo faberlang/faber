@@ -1413,7 +1413,7 @@ fn a_package_directory_is_a_case_with_its_entry_header_as_oracle() {
     fs::create_dir_all(package.join("src")).expect("package dirs");
     fs::write(
         package.join("faber.toml"),
-        "[package]\nname = \"clock-routes\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n\
+        "[package]\nname = \"clock-routes\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n\
          [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\ntarget = \"rust\"\nkind = \"bin\"\n",
     )
     .expect("manifest");
@@ -1893,7 +1893,7 @@ fn a_suite_target_table_overrides_the_harness_default_whole() {
     );
 }
 
-const SMOKE_MANIFEST: &str = "[package]\nname = \"smoke\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n\
+const SMOKE_MANIFEST: &str = "[package]\nname = \"smoke\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n\
                               [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n\
                               [build]\ntarget = \"rust\"\nkind = \"bin\"\n";
 

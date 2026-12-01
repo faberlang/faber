@@ -72,6 +72,10 @@ pub struct CheckCommand {
     /// Requested diagnostic-message locale identifier, independent of the
     /// reader locale. `None` leaves message-locale selection to the consumer.
     pub diagnostics_locale: Option<String>,
+
+    /// Explicit Faber language edition override (`--edition`). `None` leaves
+    /// file frontmatter, package manifest, and compiler default in control.
+    pub edition: Option<crate::diagnostics::Edition>,
 }
 
 /// Request an emitted artifact or reflection data without requesting execution.

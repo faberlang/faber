@@ -63,7 +63,7 @@ pub mod module {
     /// [`radix_module::diagnostics`]. An absent output denotes failure; warnings alone need
     /// not fail compilation unless warning policy promotes them to errors.
     pub use radix_module::{
-        CompileResult, Compiler, Config, DeviceMode, Diagnostic, FaberOutput, GoOutput,
+        CompileResult, Compiler, Config, DeviceMode, Diagnostic, Edition, FaberOutput, GoOutput,
         HaskellOutput, Output, PythonOutput, RustOutput, Session, SwiftOutput, Target,
         TypeScriptOutput, WarnPolicy, apply_warn_policy, is_known_diagnostic_code,
     };
@@ -245,7 +245,8 @@ pub use radix_module::locale;
 /// diagnostic type/catalog lookup owned by [`radix_module`]. These are the same items exposed
 /// through [`module`], not a second compilation path or distinct set of type identities.
 pub use radix_module::{
-    CompileResult, Compiler, Config, Diagnostic, Output, Session, Target, is_known_diagnostic_code,
+    CompileResult, Compiler, Config, Diagnostic, Edition, Output, Session, Target,
+    is_known_diagnostic_code,
 };
 
 /// Typed device-kernel IR, target facts, builders and validation.

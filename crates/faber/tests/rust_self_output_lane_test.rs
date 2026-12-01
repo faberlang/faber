@@ -63,7 +63,7 @@ fn write_package(root: &Path, source: &str) {
         r#"[package]
 name = "rust-self-output-lane"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

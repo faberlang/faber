@@ -105,7 +105,7 @@ fn write_package(dir: &Path) -> PathBuf {
 [package]
 name = "applied-size-field"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -266,7 +266,7 @@ fn write_library_package(dir: &Path) -> PathBuf {
 [package]
 name = "gradus"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "gradus"

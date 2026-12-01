@@ -189,7 +189,7 @@ fn write_seam_package(
 [package]
 name = "mono-field-assign"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

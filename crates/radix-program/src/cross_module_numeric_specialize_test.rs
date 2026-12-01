@@ -56,7 +56,7 @@ fn write_package(dir: &Path, name: &str, files: &[(&str, &str)]) -> PathBuf {
             r#"[package]
 name = "{name}"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -672,7 +672,7 @@ fn write_library_consumer_workspace(
             r#"[package]
 name = "{lib_name}"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "{lib_name}"
@@ -700,7 +700,7 @@ locale = "en"
             r#"[package]
 name = "app"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

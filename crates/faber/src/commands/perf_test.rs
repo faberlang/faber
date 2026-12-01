@@ -226,7 +226,7 @@ fn every_documented_performance_scenario_has_a_valid_manifest() {
     std::fs::write(one.join("README.md"), "# 01-saxpy\n").expect("readme");
     std::fs::write(
         one.join("faber/faber.toml"),
-        "[package]\nname = \"saxpy\"\nversion = \"0.1.0\"\nedition = \"2026\"\n",
+        "[package]\nname = \"saxpy\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n",
     )
     .expect("faber.toml");
     std::fs::write(one.join("case.toml"), VALID).expect("01-saxpy case.toml");
@@ -236,7 +236,7 @@ fn every_documented_performance_scenario_has_a_valid_manifest() {
     std::fs::write(two.join("README.md"), "# 02-fixed-input\n").expect("readme");
     std::fs::write(
         two.join("faber/faber.toml"),
-        "[package]\nname = \"fixed\"\nversion = \"0.1.0\"\nedition = \"2026\"\n",
+        "[package]\nname = \"fixed\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n",
     )
     .expect("faber.toml");
     std::fs::write(two.join("input.txt"), "42\n").expect("fixed input");
@@ -290,7 +290,7 @@ fn bench_gpu_manifest_validation_covers_synthetic_suite() {
         std::fs::write(scenario.join("README.md"), format!("# {name}\n")).expect("readme");
         std::fs::write(
             scenario.join("faber/faber.toml"),
-            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2026\"\n"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n"),
         )
         .expect("faber.toml");
         std::fs::write(scenario.join("case.toml"), VALID).expect("case.toml");
@@ -448,7 +448,7 @@ fn bench_gpu_manifest_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
     std::fs::write(scenario.join("README.md"), "# sample\n").expect("scenario README");
     std::fs::write(
         scenario.join("faber/faber.toml"),
-        "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2026\"\n",
+        "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n",
     )
     .expect("variant package manifest");
     let manifest = scenario.join("case.toml");

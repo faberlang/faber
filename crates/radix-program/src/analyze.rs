@@ -897,7 +897,8 @@ fn analyze_package_spec_with_deadline(
                 .with_resolved_locale_pack(pack.clone()),
             Some(pack) => session.config.clone().with_locale_pack(pack.clone()),
             None => session.config.clone(),
-        };
+        }
+        .with_explicit_edition(file.edition);
         let library_roots: BTreeSet<PathBuf> = file
             .library_imports
             .iter()
@@ -1960,6 +1961,7 @@ fn load_package_with_session(
             frontmatter: loaded.frontmatter,
             locale_pack: loaded.locale_pack,
             locale_declared: loaded.locale_declared,
+            edition: loaded.edition,
             program: loaded.program,
             interner: loaded.interner,
             library_imports: Vec::new(),

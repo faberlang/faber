@@ -48,7 +48,7 @@ use crate::error::HirArtifactError;
 use crate::package::{
     FhirPackage, FhirPackageError, FhirPackageModule, LibraryImportWire, LocalLinkWire,
     PACKAGE_SCHEMA_VERSION, PackageDependencyWire, PackageIdentityWire, validate_dependencies,
-    validate_local_links, validate_module_table,
+    validate_identity, validate_local_links, validate_module_table,
 };
 use crate::shape::wire_shape_hash;
 use crate::validate::validate_referential_integrity;
@@ -1671,6 +1671,7 @@ impl FhirPackageDto {
             modules,
             dependencies: self.dependencies,
         };
+        validate_identity(&pkg)?;
         validate_module_table(&pkg, &decoded)?;
         validate_dependencies(&pkg)?;
         validate_local_links(&pkg)?;

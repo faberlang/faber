@@ -62,7 +62,7 @@ fn emit_metal_text_package_entry_emits_imported_kernel_msl() {
 [package]
 name = "emit-metal-text"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -98,7 +98,7 @@ fn metal_kernel_package(name: &str, source: &str) -> (PathBuf, impl Sized) {
 [package]
 name = "{name}"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -228,7 +228,7 @@ fn clif_package_object_emits_for_a_leafless_package() {
 [package]
 name = "clif-package-object"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -394,7 +394,7 @@ fn g4_native_library_links_into_application_build() {
         r#"[package]
 name = "libmath"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "libmath"
@@ -558,7 +558,7 @@ fn g4_relative_lock_paths_resolve_against_app_package_root() {
         r#"[package]
 name = "libmath"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "libmath"

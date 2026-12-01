@@ -22,7 +22,7 @@ use std::fs;
 use std::path::Path;
 
 use radix_module::codegen::Target;
-use radix_module::diagnostics::Diagnostic;
+use radix_module::diagnostics::{Diagnostic, Edition};
 use serde::Deserialize;
 
 /// Compiler projection of `faber.toml`.
@@ -85,7 +85,7 @@ pub struct ManifestPackage {
     pub version: String,
 
     /// Faber source edition, distinct from the generated Rust edition.
-    /// Defaults to `"2026"`; must be non-empty after trimming.
+    /// Defaults to `"balbus"` ([`Edition::DEFAULT`]); validated against [`Edition`].
     #[serde(default = "default_edition")]
     pub edition: String,
 }
@@ -318,7 +318,43 @@ fn default_version() -> String {
 
 /// Serde default for `[package] edition`: the current Faber source edition.
 fn default_edition() -> String {
-    "2026".to_owned()
+    Edition::DEFAULT.name().to_owned()
+}
+
+/// Validate and parse `[package] edition` from `faber.toml` into a typed [`Edition`].
+///
+/// Trims surrounding whitespace; matching is otherwise exact and lowercase-canonical.
+/// `path` supplies diagnostic context only and no files are read.
+///
+/// # Errors
+///
+/// Returns a structured `PKG001` diagnostic when `raw` is empty or does not match a
+/// supported [`Edition`] spelling (issue `package_edition_unsupported`, carrying
+/// `edition` and `accepted`).
+pub fn manifest_edition(raw: &str, path: &Path) -> Result<Edition, Box<Diagnostic>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        let accepted = Edition::accepted_names();
+        return Err(Box::new(
+            crate::package_diagnostic_error("faber.toml package.edition must not be empty")
+                .with_file(path.display().to_string())
+                .with_arg("issue", "package_edition_unsupported")
+                .with_arg("edition", String::new())
+                .with_arg("accepted", accepted),
+        ));
+    }
+    Edition::parse(trimmed).ok_or_else(|| {
+        let accepted = Edition::accepted_names();
+        Box::new(
+            crate::package_diagnostic_error(format!(
+                "faber.toml package.edition '{trimmed}' is not supported; use one of: {accepted}"
+            ))
+            .with_file(path.display().to_string())
+            .with_arg("issue", "package_edition_unsupported")
+            .with_arg("edition", trimmed.to_owned())
+            .with_arg("accepted", accepted),
+        )
+    })
 }
 
 /// Serde default for `[paths] source`: the conventional `src` directory.

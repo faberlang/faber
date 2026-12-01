@@ -61,7 +61,7 @@ fn write_rei_package(dir: &std::path::Path) -> std::path::PathBuf {
 [package]
 name = "runtime-extent-itera-coords"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

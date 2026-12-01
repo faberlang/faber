@@ -172,7 +172,7 @@ fn write_device_package_with_main(dir: &std::path::Path, main: &str) -> std::pat
 [package]
 name = "generic-device-link"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -204,7 +204,7 @@ fn write_lane_template_collision_package(dir: &std::path::Path) -> std::path::Pa
 [package]
 name = "lane-template-collision"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "."
@@ -510,7 +510,7 @@ fn package_mir_signature_only_imported_device_fails_closed() {
 [package]
 name = "generic-device-signature-only"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -641,7 +641,7 @@ fn package_mir_internal_sibling_device_helper_registers_private() {
 [package]
 name = "generic-device-internal-sibling"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

@@ -240,7 +240,7 @@ fn convert_module_qualified_member_keeps_user_spelling() {
         r#"[package]
 name = "mutarepro"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "mutarepro"

@@ -1294,12 +1294,7 @@ fn validate_package_identity(manifest: &FaberManifest, path: &Path) -> Result<()
         ));
     }
 
-    if manifest.package.edition.trim().is_empty() {
-        return Err(Box::new(
-            crate::package_diagnostic_error("faber.toml package.edition must not be empty")
-                .with_file(path.display().to_string()),
-        ));
-    }
+    radix::program::manifest::manifest_edition(&manifest.package.edition, path)?;
 
     if manifest.paths.source.trim().is_empty() {
         return Err(Box::new(

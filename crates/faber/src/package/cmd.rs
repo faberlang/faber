@@ -1563,6 +1563,10 @@ pub fn cmd_check_package_with_routing(
                 Some(budget) => config.with_kernel_complexity_budget(budget),
                 None => config,
             };
+            let config = match command.edition {
+                Some(edition) => config.with_explicit_edition(edition),
+                None => config,
+            };
             let manifest_input = (!no_package).then_some(input_path.as_path());
             (kernel.apply(config, manifest_input), pack)
         }

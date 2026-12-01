@@ -66,7 +66,7 @@ fn write_package(label: &str) -> (PathBuf, PathBuf) {
 [package]
 name = "fhir-pkg001-fixture"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

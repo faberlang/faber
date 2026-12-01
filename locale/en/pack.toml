@@ -7734,3 +7734,7 @@ help = "use a supported shape for the Go target"
 [diagnostics.CODEGEN001.issues.go_vector_zero_width_unsupported_not_yet]
 message = "Go cannot emit a vector zero with a nonliteral width"
 help = "use a literal vector width for the Go target"
+
+[diagnostics.PKG001.issues.package_edition_unsupported]
+message = "unsupported Faber edition '{edition}'"
+help = "set `edition` to one of: {accepted}"

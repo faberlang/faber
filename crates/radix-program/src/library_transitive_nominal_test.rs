@@ -18,7 +18,7 @@ const LIB_MANIFEST: &str = r#"
 [package]
 name = "lib10"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "lib10"

@@ -3052,7 +3052,7 @@ fn library_interface_exports_backward_companion() {
         r#"[package]
 name = "testgrad"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "testgrad"
@@ -3166,7 +3166,7 @@ fn package_mir_runs_library_imported_companion_end_to_end() {
         r#"[package]
 name = "testgrad"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "testgrad"
@@ -3270,7 +3270,7 @@ fn package_mir_linking_fails_closed_on_unresolvable_companion() {
         r#"[package]
 name = "testgrad"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "testgrad"
@@ -3359,7 +3359,7 @@ fn package_mir_runs_library_imported_companion_with_sub_companion() {
         r#"[package]
 name = "testgrad"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "testgrad"
@@ -3463,7 +3463,7 @@ fn package_mir_runs_local_helper_backward_through_all_fmir_images() {
         r#"[package]
 name = "local-helper"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 [paths]
 source = "src"
 entry = "main.fab"
@@ -3580,7 +3580,7 @@ fn write_en_library_package(lib_root: &Path, name: &str, module: &str, source: &
     fs::write(
         pkg_root.join("faber.toml"),
         format!(
-            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n\
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n\
              [library]\nprovider = \"{name}\"\n\n\
              [paths]\nsource = \"src\"\n\n\
              [build]\nkind = \"lib\"\ntarget = \"fmir\"\ntargets = [\"fmir\"]\n\n\
@@ -3598,7 +3598,7 @@ fn write_en_bin_package(app_root: &Path, name: &str, source: &str) -> std::path:
     fs::write(
         app_root.join("faber.toml"),
         format!(
-            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n\
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n\
              [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n\
              [build]\ntarget = \"fmir\"\nkind = \"bin\"\n\n\
              [reader]\nlocale = \"en\"\n"

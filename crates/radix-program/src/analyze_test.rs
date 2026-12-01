@@ -848,7 +848,7 @@ fn colocated_faber_test_section_accesses_and_constructs_private_members_while_si
     fs::create_dir_all(&src).expect("create src");
     fs::write(
         dir.join("faber.toml"),
-        "[package]\nname = \"colocated_priv\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+        "[package]\nname = \"colocated_priv\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
     )
     .expect("write manifest");
     fs::write(

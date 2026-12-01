@@ -48,7 +48,7 @@ fn package_round_trip_two_modules() {
     let main = analyze("main.fab", &sample_source("salve"));
     let aux = analyze("aux.fab", &sample_source("vale"));
     let pkg = build_package(
-        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "2026".to_owned() },
+        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "balbus".to_owned() },
         "main.fab",
         None,
         vec![input("aux.fab", false, &aux), input("main.fab", true, &main)],
@@ -150,7 +150,7 @@ fn both_codec_loaded_package_equivalence() {
     aux_input.export_names = vec!["auxilia".to_owned()];
 
     let mut pkg = build_package(
-        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "2026".to_owned() },
+        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "balbus".to_owned() },
         "main.fab",
         None,
         vec![aux_input, main_input],
@@ -296,7 +296,7 @@ fn package_build_is_deterministic_across_input_order() {
             PackageIdentityWire {
                 name: "exemplum".to_owned(),
                 version: "1.0.0".to_owned(),
-                edition: "2026".to_owned(),
+                edition: "balbus".to_owned(),
             },
             "main.fab",
             None,
@@ -319,7 +319,7 @@ fn package_build_is_deterministic_across_input_order() {
 fn package_load_from_disk_round_trip() {
     let unit = analyze("main.fab", &sample_source("salve"));
     let pkg = build_package(
-        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "2026".to_owned() },
+        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "balbus".to_owned() },
         "main.fab",
         None,
         vec![input("main.fab", true, &unit)],
@@ -344,7 +344,7 @@ fn package_load_from_disk_round_trip() {
 fn package_load_rejects_tampered_unit_payload() {
     let unit = analyze("main.fab", &sample_source("salve"));
     let pkg = build_package(
-        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "2026".to_owned() },
+        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "balbus".to_owned() },
         "main.fab",
         None,
         vec![input("main.fab", true, &unit)],
@@ -367,7 +367,7 @@ fn load_package_rejects_legacy_postcard_fail_closed() {
     // legacy error naming the ratchet — no fallback decode, no dual writer.
     let unit = analyze("main.fab", &sample_source("salve"));
     let mut pkg = build_package(
-        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "2026".to_owned() },
+        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "balbus".to_owned() },
         "main.fab",
         None,
         vec![input("main.fab", true, &unit)],
@@ -395,7 +395,7 @@ fn package_entry_flag_is_single_and_matches_entry_path() {
     let main = analyze("main.fab", &sample_source("salve"));
     let aux = analyze("aux.fab", &sample_source("vale"));
     let pkg = build_package(
-        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "2026".to_owned() },
+        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "balbus".to_owned() },
         "main.fab",
         None,
         vec![input("aux.fab", false, &aux), input("main.fab", true, &main)],
@@ -416,7 +416,7 @@ fn package_entry_flag_is_single_and_matches_entry_path() {
 fn package_dependencies_survive_round_trip() {
     let unit = analyze("main.fab", &sample_source("salve"));
     let pkg = build_package(
-        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "2026".to_owned() },
+        PackageIdentityWire { name: "exemplum".to_owned(), version: "1.0.0".to_owned(), edition: "balbus".to_owned() },
         "main.fab",
         None,
         vec![input("main.fab", true, &unit)],
@@ -522,7 +522,7 @@ fn kernel_metadata_records_device_body_identity() {
 fn kernel_package_round_trip_preserves_visibility_roles() {
     let unit = analyze("device.fab", kernel_source());
     let pkg = build_package(
-        PackageIdentityWire { name: "nucleum".to_owned(), version: "1.0.0".to_owned(), edition: "2026".to_owned() },
+        PackageIdentityWire { name: "nucleum".to_owned(), version: "1.0.0".to_owned(), edition: "balbus".to_owned() },
         "device.fab",
         None,
         vec![kernel_input("device.fab", &unit)],
@@ -564,7 +564,7 @@ fn package_build_rejects_signature_only_public_kernel() {
     )
     .expect("bodyless kernel declaration analyzes");
     let result = build_package(
-        PackageIdentityWire { name: "nucleum".to_owned(), version: "1.0.0".to_owned(), edition: "2026".to_owned() },
+        PackageIdentityWire { name: "nucleum".to_owned(), version: "1.0.0".to_owned(), edition: "balbus".to_owned() },
         "iface.fab",
         None,
         vec![kernel_input("iface.fab", &unit)],

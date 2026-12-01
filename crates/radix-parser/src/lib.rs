@@ -267,6 +267,9 @@ pub struct ParseOptions {
     /// An omitted block is stored as `FuncDecl::body == None`, not synthesized as an empty body.
     /// `false` requires a block unless the declaration has the separate annotation exemption.
     pub allow_bodyless_functions: bool,
+
+    /// Active Faber language edition for edition-gated syntax recognition.
+    pub edition: radix_diagnostics::Edition,
 }
 
 /// Consume lexer output with the default declaration policy.

@@ -43,7 +43,7 @@ fn write_package(dir: &Path, main: &str) -> PathBuf {
 [package]
 name = "captured-runtime-size"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

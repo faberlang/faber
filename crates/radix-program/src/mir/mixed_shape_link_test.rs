@@ -57,7 +57,7 @@ fn write_mixed_shape_package(dir: &std::path::Path) -> std::path::PathBuf {
 [package]
 name = "mixed-shape-link"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

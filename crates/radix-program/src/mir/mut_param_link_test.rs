@@ -56,7 +56,7 @@ fn write_package(
 [package]
 name = "mut-param-link"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

@@ -253,7 +253,7 @@ fn write_convert_kernel_package(package: &Path) {
         r#"[package]
 name = "convert-kernel-package"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -480,7 +480,7 @@ fn convert_uses_manifest_import_path_templates() {
     fs::create_dir_all(&src).expect("create pkg src dir");
     fs::write(
         pkg.join("faber.toml"),
-        "[package]\nname = \"template-import-test\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[paths.templates]\na2 = \"../shared\"\n\n[locale]\nlocale = \"en\"\n",
+        "[package]\nname = \"template-import-test\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[paths.templates]\na2 = \"../shared\"\n\n[locale]\nlocale = \"en\"\n",
     )
     .expect("write manifest");
     fs::write(
@@ -1425,7 +1425,7 @@ fn write_round_trip_manifest(package: &std::path::Path, locale: &str) {
     fs::write(
         package.join("faber.toml"),
         format!(
-            "[package]\nname = \"ctr11-roundtrip\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n\
+            "[package]\nname = \"ctr11-roundtrip\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n\
              [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n\
              [locale]\nlocale = \"{locale}\"\n"
         ),

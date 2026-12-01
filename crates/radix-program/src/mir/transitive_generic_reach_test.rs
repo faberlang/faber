@@ -78,7 +78,7 @@ fn write_package(dir: &std::path::Path) -> std::path::PathBuf {
 [package]
 name = "transitive-generic-reach"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

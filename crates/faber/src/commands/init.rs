@@ -64,8 +64,9 @@ pub(crate) fn scaffold(root: &std::path::Path, package_name: &str) -> Result<(),
 
     // The package name is inserted as TOML text, not through a serializer; callers must supply a
     // value safe inside the quoted basic string used by this fixed template.
+    let edition = radix::diagnostics::Edition::DEFAULT.name();
     let manifest_source = format!(
-        "[package]\nname = \"{package_name}\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n"
+        "[package]\nname = \"{package_name}\"\nversion = \"0.1.0\"\nedition = \"{edition}\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n"
     );
     if let Err(err) = std::fs::write(&manifest, manifest_source) {
         return Err(format!("failed to write '{}': {}", manifest.display(), err));

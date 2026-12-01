@@ -106,6 +106,7 @@ fn colliding_module_identities_are_refused_with_both_files_named() {
             frontmatter: None,
             locale_pack: None,
             locale_declared: false,
+            edition: radix_module::diagnostics::Edition::DEFAULT,
             program: parse.program.expect("program"),
             interner: parse.interner,
             library_imports: Vec::new(),

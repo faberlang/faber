@@ -46,7 +46,7 @@ fn write_edge_policy_package(dir: &std::path::Path) -> std::path::PathBuf {
 [package]
 name = "tensor-edge-policy-link"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

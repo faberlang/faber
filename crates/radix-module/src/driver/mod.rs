@@ -105,7 +105,7 @@ use crate::CompileResult;
 use crate::codegen::input::{CodegenAnalysis, CodegenProvider};
 use crate::codegen::{self, Target};
 use crate::diagnostics::DiagnosticConvert;
-use crate::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase, Severity, Span, locale_unknown_spec};
+use crate::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase, Edition, Severity, Span, locale_unknown_spec};
 use crate::hir::visit::{HirVisitor, walk_expr};
 use crate::hir::{
     DefId, HirExpression, HirExpressionKind, HirFunction, HirItemKind, HirModule, HirPresentation, LibraryRegistry,
@@ -2809,7 +2809,7 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
     let AnalyzeRequest { cli_program: cli_program_override, contract } = request;
     let mut diagnostics = Vec::new();
 
-    let Ok(ParsedSourceBody { body, mut program, mut interner, lex_pack }) =
+    let Ok(ParsedSourceBody { body, mut program, mut interner, lex_pack, edition }) =
         parse_frontend_source_deferring_locale(session, name, peeled, &mut diagnostics, locale_candidates)
     else {
         return Err(diagnostics);
@@ -2859,6 +2859,7 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
         diagnostics: &mut diagnostics,
         insere_files: insere.files,
         lex_pack,
+        edition,
         self_test_import,
     }) else {
         return Err(diagnostics);
@@ -3104,7 +3105,7 @@ pub fn default_code_pack(config: &Config) -> Result<LocalePack, Box<Diagnostic>>
     resolve_frontmatter_locale_pack(config, DEFAULT_CODE_LOCALE_ID)
 }
 
-/// Parsed body, AST, and owning symbol arena plus the resolved input reader pack.
+/// Parsed body, AST, and owning symbol arena plus the resolved input reader pack and edition.
 struct ParsedSourceBody<'a> {
     body: &'a str,
     program: Program,
@@ -3112,6 +3113,66 @@ struct ParsedSourceBody<'a> {
     /// Resolved reader pack shared with semantics so type spellings match lexing.
     /// `None` means an explicit pack-free read, not an unresolved default.
     lex_pack: Option<LocalePack>,
+    /// Active Faber language edition resolved for this unit's frontend phases.
+    edition: Edition,
+}
+
+/// Resolve a peeled body's Faber language edition using the configured precedence.
+///
+/// Declared frontmatter `edition` values are always validated even when an explicit session
+/// override (for example CLI `--edition`) wins for selection, so malformed or unknown declared
+/// editions always emit `PKG001` (`package_edition_unsupported`) and return `Err(())`.
+pub(crate) fn resolve_peeled_edition(
+    session: &Session,
+    peeled: &PeeledSource,
+    name: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<Edition, ()> {
+    let declared = match peeled
+        .frontmatter
+        .as_ref()
+        .and_then(FileFrontmatter::edition_result)
+    {
+        Some(Err(())) => {
+            let accepted = Edition::accepted_names();
+            diagnostics.push(
+                Diagnostic::error(format!("frontmatter 'edition' key must be a string; use one of: {accepted}"))
+                    .with_phase(DiagnosticPhase::Tool)
+                    .with_code("PKG001")
+                    .with_file(name.to_owned())
+                    .with_arg("issue", "package_edition_unsupported")
+                    .with_arg("edition", "<non-string>")
+                    .with_arg("accepted", accepted),
+            );
+            return Err(());
+        }
+        Some(Ok(raw)) => {
+            let trimmed = raw.trim();
+            if let Some(edition) = Edition::parse(trimmed) {
+                Some(edition)
+            } else {
+                let accepted = Edition::accepted_names();
+                diagnostics.push(
+                    Diagnostic::error(format!(
+                        "frontmatter edition '{trimmed}' is not supported; use one of: {accepted}"
+                    ))
+                    .with_phase(DiagnosticPhase::Tool)
+                    .with_code("PKG001")
+                    .with_file(name.to_owned())
+                    .with_arg("issue", "package_edition_unsupported")
+                    .with_arg("edition", trimmed.to_owned())
+                    .with_arg("accepted", accepted),
+                );
+                return Err(());
+            }
+        }
+        None => None,
+    };
+    if session.config.edition_explicit {
+        Ok(session.config.edition)
+    } else {
+        Ok(declared.unwrap_or(session.config.edition))
+    }
 }
 
 /// Resolve a peeled body's reader pack using the configured precedence.
@@ -3203,15 +3264,21 @@ fn parse_frontend_source_deferring_locale<'a>(
 ) -> Result<ParsedSourceBody<'a>, ()> {
     let body = peeled.body;
 
-    // Resolve once so lexing, semantic type spellings, and display tokens agree.
+    // Resolve once so lexing, parsing, semantic checks, and display tokens agree.
+    let Ok(edition) = resolve_peeled_edition(session, peeled, name, diagnostics) else {
+        return Err(());
+    };
     let Ok(lex_pack) = resolve_peeled_lex_pack(session, peeled, diagnostics) else {
         return Err(());
     };
 
-    let lex_result = match lex_pack.as_ref() {
-        Some(pack) => lexer::lex_with_locale_pack(body, pack),
-        None => lexer::lex(body),
-    };
+    let lex_result = lexer::lex_with_options(
+        body,
+        lex_pack
+            .as_ref()
+            .map(|pack| pack as &dyn lexer::KeywordPack),
+        lexer::LexOptions { edition },
+    );
     locale_candidates.extend(
         lex_result
             .locale_suggestions
@@ -3233,7 +3300,7 @@ fn parse_frontend_source_deferring_locale<'a>(
 
     let parse_result = parser::parse_with_options(
         lex_result,
-        parser::ParseOptions { allow_bodyless_functions: session.config.allow_bodyless_functions },
+        parser::ParseOptions { allow_bodyless_functions: session.config.allow_bodyless_functions, edition },
     );
     for err in &parse_result.errors {
         diagnostics.push(Diagnostic::from_parse_error(name, body, err));
@@ -3264,7 +3331,7 @@ fn parse_frontend_source_deferring_locale<'a>(
         program
     };
 
-    Ok(ParsedSourceBody { body, program, interner, lex_pack })
+    Ok(ParsedSourceBody { body, program, interner, lex_pack, edition })
 }
 
 /// Keep only the recovered program's successfully-parsed top-level items.
@@ -3378,6 +3445,8 @@ struct SemanticAnalysisInput<'a> {
     /// Used for type-spelling registration and HIR lowering so they match the
     /// input locale, not the output locale.
     lex_pack: Option<LocalePack>,
+    /// Active Faber language edition resolved for this source unit.
+    edition: Edition,
     /// Sibling import specifier of a test-section unit's implicit self-import;
     /// `None` for every other unit. See [`ModuleImportContract::self_test_import`].
     self_test_import: Option<String>,
@@ -3402,6 +3471,7 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
         diagnostics,
         insere_files,
         lex_pack,
+        edition,
         self_test_import,
     } = input;
 
@@ -3410,6 +3480,7 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
     // Rust borrow analysis runs after assembly via `qualify_rust_borrow`, so
     // base semantic analysis does not duplicate that target-specific check.
     let mut pass_config = PassConfig::base();
+    pass_config.edition = edition;
     pass_config.target = session.config.target;
     // The TypeScript (issue 2607), Go (issue 2658), C, Python, Swift, and wasm-text targets
     // have no ranged-store lowering: their analysis erases the loop-proven `apud` coordinate

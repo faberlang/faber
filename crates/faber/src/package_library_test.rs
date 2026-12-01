@@ -2225,7 +2225,7 @@ fn parse_later(string text) → string
         r#"[package]
 name = "nondum-consumer"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 entry = "src/main.fab"

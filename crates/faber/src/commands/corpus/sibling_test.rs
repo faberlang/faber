@@ -78,7 +78,7 @@ fn source_policy_sibling_norma_prefers_explicit_home_and_retains_fallback() {
     let custom = home.path().join("norma");
     std::fs::create_dir_all(&custom).unwrap();
     std::fs::write(custom.join("console.fab"), "").unwrap();
-    std::fs::write(home.path().join("norma/faber.toml"), "[package]\nname = \"norma\"\nversion = \"0.1.0\"\nedition = \"2026\"\n[library]\nprovider = \"norma\"\n[paths]\nsource = \".\"\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n").unwrap();
+    std::fs::write(home.path().join("norma/faber.toml"), "[package]\nname = \"norma\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n[library]\nprovider = \"norma\"\n[paths]\nsource = \".\"\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n").unwrap();
     let (_, selected) = resolve_module(entry, "norma:console", Some(home.path()))
         .unwrap()
         .unwrap();

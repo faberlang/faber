@@ -20,7 +20,7 @@
 
 use super::target_bindings::TargetBindings;
 use crate::codegen::{OutputMode, Target};
-use crate::diagnostics::Severity;
+use crate::diagnostics::{Edition, Severity};
 use crate::locale::LocalePack;
 use handroll::FxHashMap;
 /// Device-helper admission policy owned by `radix_types`, shared with semantic analysis.
@@ -122,6 +122,15 @@ pub struct Config {
     /// Output target identity used by qualification and emission policy.
     /// Selecting an enum value does not enable or validate its backend feature.
     pub target: Target,
+
+    /// Active Faber language edition for frontend lex/parse/semantic behavior.
+    /// Defaults to [`Edition::DEFAULT`]. MIR and codegen backends never read it.
+    pub edition: Edition,
+
+    /// Whether [`Config::edition`] was explicitly selected by the caller
+    /// (for example via CLI `--edition`) and must win over source frontmatter
+    /// or package manifest edition settings.
+    pub edition_explicit: bool,
 
     /// Requested explanatory-comment policy; defaults to `true`.
     /// The module driver does not currently consult it during output dispatch.
@@ -326,6 +335,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             target: Target::HirRust,
+            edition: Edition::DEFAULT,
+            edition_explicit: false,
             emit_comments: true,
             // Frontmatter-locale sources resolve their reader pack through the
             // language-pack root, so the default config discovers the workspace
@@ -379,6 +390,22 @@ impl Config {
     #[must_use]
     pub fn with_target(mut self, target: Target) -> Self {
         self.target = target;
+        self
+    }
+
+    /// Set the default Faber edition for this configuration without overriding source frontmatter.
+    #[must_use]
+    pub fn with_edition(mut self, edition: Edition) -> Self {
+        self.edition = edition;
+        self
+    }
+
+    /// Set an explicit Faber edition override (for example from CLI `--edition`) that wins over
+    /// source frontmatter and package manifest settings.
+    #[must_use]
+    pub fn with_explicit_edition(mut self, edition: Edition) -> Self {
+        self.edition = edition;
+        self.edition_explicit = true;
         self
     }
 

@@ -429,7 +429,7 @@ fn package_shaped_input_with_air_is_unsupported() {
 [package]
 name = "air-pkg"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

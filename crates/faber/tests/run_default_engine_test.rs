@@ -2058,7 +2058,7 @@ fn an_imported_generic_glyph_kernel_runs_on_metal() {
     fs::create_dir_all(package.join("src")).expect("source directory");
     fs::write(
         package.join("faber.toml"),
-        "[package]\nname = \"glyph-import\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+        "[package]\nname = \"glyph-import\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
     )
     .expect("manifest");
     fs::write(

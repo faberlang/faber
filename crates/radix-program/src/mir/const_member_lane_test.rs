@@ -33,7 +33,7 @@ fn write_const_member_package(
 [package]
 name = "{provider}"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "{provider}"

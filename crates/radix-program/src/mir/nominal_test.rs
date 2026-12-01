@@ -42,7 +42,7 @@ fn write_nominal_package(
 [package]
 name = "fhir-nominal"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -73,7 +73,7 @@ fn write_three_module_package(
 [package]
 name = "fhir-nominal-distinct"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -351,7 +351,7 @@ fn write_nominal_library_package(
 [package]
 name = "fhir-nominal-libvariant"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

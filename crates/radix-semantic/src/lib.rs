@@ -459,6 +459,8 @@ impl SemanticResult {
 // them per analysis request and the fields are read separately.
 #[allow(clippy::struct_excessive_bools)]
 pub struct PassConfig {
+    /// Active Faber language edition for edition-gated semantic checks.
+    pub edition: radix_diagnostics::Edition,
     /// Target identity used by target-tagged checks and rewrite policy; it does
     /// not prove a backend feature is compiled in or an output route exists.
     pub target: Target,
@@ -586,6 +588,7 @@ impl PassConfig {
     #[must_use]
     pub fn base() -> Self {
         Self {
+            edition: radix_diagnostics::Edition::DEFAULT,
             target: Target::HirFaber,
             defer_backend_checks: false,
             borrow_analysis: false,

@@ -514,3 +514,143 @@ exemplars = ["example"]
         "production registry priority must break zh-Hans/zh-Hant tie in favor of zh-Hans"
     );
 }
+
+#[test]
+fn resolve_peeled_edition_precedence_and_validation() {
+    use crate::diagnostics::Edition;
+    use crate::driver::{Session, peel_raw_source, resolve_peeled_edition};
+
+    let hyginus_src = "+++\nedition = \"hyginus\"\n+++\n\nfunctio main() {}\n";
+    let peeled_hyginus = peel_raw_source("unit.fab", hyginus_src).expect("peel hyginus");
+
+    // Frontmatter selects hyginus over default Balbus.
+    let default_session = Session::new(Config::default());
+    let mut diags = Vec::new();
+    assert_eq!(
+        resolve_peeled_edition(&default_session, &peeled_hyginus, "unit.fab", &mut diags),
+        Ok(Edition::Hyginus)
+    );
+    assert!(diags.is_empty());
+
+    // Non-explicit session edition (e.g. manifest) yields to frontmatter.
+    let balbus_src = "+++\nedition = \"balbus\"\n+++\n\nfunctio main() {}\n";
+    let peeled_balbus = peel_raw_source("unit.fab", balbus_src).expect("peel balbus");
+    let manifest_hyginus = Session::new(Config::default().with_edition(Edition::Hyginus));
+    assert_eq!(
+        resolve_peeled_edition(&manifest_hyginus, &peeled_balbus, "unit.fab", &mut diags),
+        Ok(Edition::Balbus)
+    );
+    assert!(diags.is_empty());
+
+    // Explicit session edition (CLI `--edition`) overrides frontmatter.
+    let explicit_balbus = Session::new(Config::default().with_explicit_edition(Edition::Balbus));
+    assert_eq!(
+        resolve_peeled_edition(&explicit_balbus, &peeled_hyginus, "unit.fab", &mut diags),
+        Ok(Edition::Balbus)
+    );
+    assert!(diags.is_empty());
+
+    // Unknown string frontmatter edition emits PKG001 package_edition_unsupported.
+    let bad_src = "+++\nedition = \"2026\"\n+++\n\nfunctio main() {}\n";
+    let peeled_bad = peel_raw_source("unit.fab", bad_src).expect("peel bad");
+    let mut bad_diags = Vec::new();
+    assert!(resolve_peeled_edition(&default_session, &peeled_bad, "unit.fab", &mut bad_diags).is_err());
+    let diag = bad_diags.first().expect("PKG001 diagnostic");
+    assert_eq!(diag.code, Some("PKG001"));
+    assert_eq!(diag.issue(), Some("package_edition_unsupported"));
+    assert!(
+        diag.args
+            .iter()
+            .any(|arg| arg.name == "edition" && arg.value == "2026")
+    );
+    assert!(
+        diag.args
+            .iter()
+            .any(|arg| arg.name == "accepted" && arg.value == Edition::accepted_names())
+    );
+
+    // Non-string frontmatter edition emits PKG001 package_edition_unsupported.
+    let int_src = "+++\nedition = 2026\n+++\n\nfunctio main() {}\n";
+    let peeled_int = peel_raw_source("unit.fab", int_src).expect("peel int");
+    let mut int_diags = Vec::new();
+    assert!(resolve_peeled_edition(&default_session, &peeled_int, "unit.fab", &mut int_diags).is_err());
+    let diag = int_diags.first().expect("PKG001 diagnostic");
+    assert_eq!(diag.code, Some("PKG001"));
+    assert_eq!(diag.issue(), Some("package_edition_unsupported"));
+
+    // Invalid frontmatter edition is still diagnosed even when explicit CLI `--edition` is set.
+    let mut explicit_bad_diags = Vec::new();
+    assert!(resolve_peeled_edition(&explicit_balbus, &peeled_bad, "unit.fab", &mut explicit_bad_diags).is_err());
+    let diag = explicit_bad_diags.first().expect("PKG001 diagnostic");
+    assert_eq!(diag.code, Some("PKG001"));
+    assert_eq!(diag.issue(), Some("package_edition_unsupported"));
+}
+
+#[test]
+fn edition_flows_end_to_end_through_lex_parse_semantic_and_driver() {
+    use crate::diagnostics::Edition;
+    use crate::driver::{AnalyzeRequest, Session, analyze_source};
+    use crate::lexer::{LexOptions, Lexer, lex_with_options};
+    use crate::parser::{ParseOptions, parse_with_options};
+    use crate::semantic::{PassConfig, analyze};
+
+    let body = "functio id(numerus x) → numerus { redde x }\n";
+
+    // 1. Lexer carries the configured Edition.
+    let lexer = Lexer::new(body).with_edition(Edition::Hyginus);
+    assert_eq!(lexer.edition(), Edition::Hyginus);
+    let lex_result = lex_with_options(body, None, LexOptions { edition: Edition::Hyginus });
+    assert!(lex_result.success(), "lex errors: {:?}", lex_result.errors);
+
+    // 2. Parser accepts ParseOptions carrying Edition.
+    let mut parse_result = parse_with_options(
+        lex_result,
+        ParseOptions { allow_bodyless_functions: false, edition: Edition::Hyginus },
+    );
+    assert!(parse_result.success(), "parse errors: {:?}", parse_result.errors);
+
+    // 3. Semantic analysis runs with PassConfig carrying Edition.
+    let pass_config = PassConfig { edition: Edition::Hyginus, ..PassConfig::base() };
+    assert_eq!(pass_config.edition, Edition::Hyginus);
+    let program = parse_result.program.expect("parsed program");
+    let sem_result = analyze(&program, &pass_config, &mut parse_result.interner);
+    assert!(sem_result.success(), "semantic diagnostics: {:?}", sem_result.diagnostics);
+
+    // 4. Full driver `analyze_source` resolves frontmatter `edition = "hyginus"` end-to-end
+    //    (exercising the checked-in corpus/behavior/edition accept case).
+    let hyginus_src = include_str!("../../../../corpus/behavior/edition/frontmatter-hyginus-accepted/main.fab");
+    let default_session = Session::new(Config::default());
+    let analyzed = analyze_source(
+        &default_session,
+        "corpus/behavior/edition/frontmatter-hyginus-accepted/main.fab",
+        hyginus_src,
+        AnalyzeRequest::default(),
+    )
+    .expect("hyginus corpus case should analyze cleanly");
+    assert!(
+        !analyzed
+            .diagnostics
+            .iter()
+            .any(crate::diagnostics::Diagnostic::is_error)
+    );
+
+    // 5. Full driver rejects invalid frontmatter edition (the checked-in corpus reject case)
+    //    even under explicit CLI `--edition`.
+    let bad_src = include_str!("../../../../corpus/behavior/edition/frontmatter-unknown-edition-rejected/main.fab");
+    let explicit_session = Session::new(Config::default().with_explicit_edition(Edition::Balbus));
+    let err_diags = match analyze_source(
+        &explicit_session,
+        "corpus/behavior/edition/frontmatter-unknown-edition-rejected/main.fab",
+        bad_src,
+        AnalyzeRequest::default(),
+    ) {
+        Ok(_) => panic!("invalid frontmatter edition must fail even under explicit CLI edition"),
+        Err(diagnostics) => diagnostics,
+    };
+    assert!(
+        err_diags
+            .iter()
+            .any(|diag| diag.code == Some("PKG001") && diag.issue() == Some("package_edition_unsupported")),
+        "expected PKG001:package_edition_unsupported, got: {err_diags:?}"
+    );
+}

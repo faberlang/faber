@@ -18,7 +18,7 @@ fn write_two_packages(dir: &Path, modules: &[(&str, &str)], main_source: &str) {
     fs::create_dir_all(library.join("src")).expect("create library src");
     fs::write(
         library.join("faber.toml"),
-        "[package]\nname = \"shop\"\nversion = \"1.0.0\"\nedition = \"2026\"\n\n[library]\nprovider = \"shop\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\n\n[locale]\nlocale = \"en\"\n",
+        "[package]\nname = \"shop\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n\n[library]\nprovider = \"shop\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\n\n[locale]\nlocale = \"en\"\n",
     )
     .expect("write library manifest");
     for (name, body) in modules {
@@ -29,7 +29,7 @@ fn write_two_packages(dir: &Path, modules: &[(&str, &str)], main_source: &str) {
     fs::create_dir_all(package.join("src")).expect("create package src");
     fs::write(
         package.join("faber.toml"),
-        "[package]\nname = \"app\"\nversion = \"1.0.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[dependencies]\nshop = \"1.0.0\"\n\n[build]\nkind = \"bin\"\n\n[locale]\nlocale = \"en\"\n",
+        "[package]\nname = \"app\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[dependencies]\nshop = \"1.0.0\"\n\n[build]\nkind = \"bin\"\n\n[locale]\nlocale = \"en\"\n",
     )
     .expect("write package manifest");
     let lib = library.display();

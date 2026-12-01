@@ -552,7 +552,7 @@ fn canonical_revalidation_rejects_shortened_imported_variant_path() {
         r#"[package]
 name = "canonicalrevalidation"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "canonicalrevalidation"

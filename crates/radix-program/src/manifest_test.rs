@@ -28,7 +28,7 @@ fn projection_parses_compiler_fields() {
 [package]
 name = "demo"
 version = "0.2.0"
-edition = "2024"
+edition = "hyginus"
 
 [paths]
 source = "src"
@@ -62,7 +62,7 @@ norma = "0.1.0"
     .expect("compiler projection parses");
     assert_eq!(manifest.package.name, "demo");
     assert_eq!(manifest.package.version, "0.2.0");
-    assert_eq!(manifest.package.edition, "2024");
+    assert_eq!(manifest.package.edition, "hyginus");
     assert_eq!(manifest.paths.source, "src");
     assert_eq!(manifest.paths.entry.as_deref(), Some("main.fab"));
     assert_eq!(
@@ -126,7 +126,7 @@ fn projection_applies_defaults() {
     let manifest: FaberManifest =
         toml::from_str("[package]\nname = \"demo\"\n").expect("defaults apply");
     assert_eq!(manifest.package.version, "0.1.0");
-    assert_eq!(manifest.package.edition, "2026");
+    assert_eq!(manifest.package.edition, "balbus");
     assert_eq!(manifest.paths.source, "src");
     assert!(manifest.paths.entry.is_none());
     assert!(manifest.paths.templates.is_empty());
@@ -354,4 +354,46 @@ fn target_tables_accept_target_spellings() {
         .expect("target spellings validate");
     let empty = manifest_with_target_tables("");
     validate_target_tables(&empty.target, Path::new("faber.toml")).expect("no tables validate");
+}
+
+#[test]
+fn manifest_edition_accepts_named_editions_and_trims() {
+    let path = Path::new("faber.toml");
+    assert_eq!(
+        manifest_edition("balbus", path).expect("balbus"),
+        Edition::Balbus
+    );
+    assert_eq!(
+        manifest_edition("hyginus", path).expect("hyginus"),
+        Edition::Hyginus
+    );
+    assert_eq!(
+        manifest_edition("  hyginus  ", path).expect("trimmed hyginus"),
+        Edition::Hyginus
+    );
+}
+
+#[test]
+fn manifest_edition_rejects_empty_and_unknown_with_pkg001_issue() {
+    let path = Path::new("faber.toml");
+    for (raw, expected_edition) in [
+        ("", ""),
+        ("   ", ""),
+        ("2026", "2026"),
+        ("Balbus", "Balbus"),
+        ("unknown", "unknown"),
+    ] {
+        let err = manifest_edition(raw, path)
+            .expect_err("empty or unknown edition spelling must fail manifest validation");
+        assert_eq!(err.code, Some("PKG001"));
+        assert_eq!(err.issue(), Some("package_edition_unsupported"));
+        assert!(
+            err.args
+                .iter()
+                .any(|arg| arg.name == "edition" && arg.value == expected_edition),
+            "missing edition arg for raw '{raw}': {:?}",
+            err.args
+        );
+        assert_eq!(accepted_arg(&err), Edition::accepted_names());
+    }
 }

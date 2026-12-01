@@ -88,7 +88,7 @@ fn binding_manifest_verifies_bodyless_declarations_and_shim() {
         r#"[package]
 name = "sqlite"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "sqlite"
@@ -237,7 +237,7 @@ name = "defaults"
     let manifest = read_manifest(&manifest).expect("read manifest");
     assert_eq!(manifest.package.name, "defaults");
     assert_eq!(manifest.package.version, "0.1.0");
-    assert_eq!(manifest.package.edition, "2026");
+    assert_eq!(manifest.package.edition, "balbus");
     assert_eq!(manifest.paths.source, "src");
     assert_eq!(manifest.paths.entry, None);
     assert!(manifest.library.is_none());
@@ -940,7 +940,7 @@ fn package_check_reads_la_library_under_its_own_locale() {
         r#"[package]
 name = "lalib"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "lalib"
@@ -988,7 +988,7 @@ functio make_vector() → Vector3 {
         r#"[package]
 name = "la-library-en-consumer"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 entry = "src/main.fab"
@@ -1364,4 +1364,46 @@ fn run() {}
         diag.args
             .contains(&DiagnosticArg::new("issue", "nested_module_mount"))
     }));
+}
+
+#[test]
+fn discover_package_accepts_named_editions_and_rejects_unknown_edition() {
+    let dir = test_temp_dir("manifest-edition");
+    fs::create_dir_all(dir.join("src")).expect("create src");
+    fs::write(dir.join("src/main.fab"), "main {}\n").expect("write entry");
+    let manifest_path = dir.join("faber.toml");
+
+    fs::write(
+        &manifest_path,
+        "[package]\nname = \"demo\"\nedition = \"hyginus\"\n\n[paths]\nentry = \"main.fab\"\n",
+    )
+    .expect("write hyginus manifest");
+    discover_package(&dir).expect("hyginus manifest accepted");
+
+    fs::write(
+        &manifest_path,
+        "[package]\nname = \"demo\"\nedition = \"2026\"\n\n[paths]\nentry = \"main.fab\"\n",
+    )
+    .expect("write legacy manifest");
+    let err = discover_package(&dir).expect_err("year edition must be rejected");
+    assert_eq!(err.code, Some("PKG001"));
+    assert_eq!(err.issue(), Some("package_edition_unsupported"));
+}
+
+#[test]
+fn config_with_locale_applies_manifest_edition_non_explicitly() {
+    let dir = test_temp_dir("locale-manifest-edition");
+    fs::create_dir_all(dir.join("src")).expect("create src");
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"demo\"\nedition = \"hyginus\"\n\n[paths]\nentry = \"main.fab\"\n",
+    )
+    .expect("write manifest");
+    fs::write(dir.join("src/main.fab"), "main {}\n").expect("write entry");
+
+    let (config, _) =
+        super::config_with_locale(Target::HirRust, &dir.join("src/main.fab"), None, None)
+            .expect("config_with_locale succeeds");
+    assert_eq!(config.edition, radix::diagnostics::Edition::Hyginus);
+    assert!(!config.edition_explicit);
 }

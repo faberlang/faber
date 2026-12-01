@@ -209,7 +209,7 @@ fn write_library_package(
 [package]
 name = "fhir-lane-{lib_name}"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -245,7 +245,7 @@ fn write_local_method_package(dir: &std::path::Path) -> std::path::PathBuf {
 [package]
 name = "fhir-lane-local-method"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -281,7 +281,7 @@ fn package_test_self_provider_methods_execute_linked_bodies() {
 [package]
 name = "geomlib"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "geomlib"
@@ -558,7 +558,7 @@ fn write_sibling_namespace_package(
 [package]
 name = "fhir-lane-{sibling_name}"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -706,7 +706,7 @@ fn package_mir_shadowed_alias_rewrites_shadowing_local_receiver_namespace_calls(
 [package]
 name = "fhir-lane-shadowed"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -1183,7 +1183,7 @@ fn linear_carrier(int x) → int ⇥ NnError {
 [package]
 name = "fhir-lane-return-conv"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

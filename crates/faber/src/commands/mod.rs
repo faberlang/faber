@@ -827,6 +827,34 @@ fn dispatch(command: Command) {
 /// is passed only to the single-source advisory route; device advice receives its own JSON flag on
 /// the package route. Package compilation and optional target refusals remain in
 /// `faber_cli::package`; this function neither lowers nor executes a program itself.
+/// Parse an optional CLI `--edition` value into a typed [`radix::diagnostics::Edition`].
+///
+/// Blank or unrecognized spellings return a structured `PKG001` (`package_edition_unsupported`)
+/// diagnostic carrying `edition` and `accepted` arguments.
+pub(crate) fn resolve_cli_edition(
+    raw: Option<&str>,
+) -> Result<Option<radix::diagnostics::Edition>, Box<radix::diagnostics::Diagnostic>> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    radix::diagnostics::Edition::parse(trimmed)
+        .map(Some)
+        .ok_or_else(|| {
+            let accepted = radix::diagnostics::Edition::accepted_names();
+            Box::new(
+                radix::diagnostics::Diagnostic::error(format!(
+                    "--edition '{trimmed}' is not supported; use one of: {accepted}"
+                ))
+                .with_phase(radix::diagnostics::DiagnosticPhase::Tool)
+                .with_code("PKG001")
+                .with_arg("issue", "package_edition_unsupported")
+                .with_arg("edition", trimmed.to_owned())
+                .with_arg("accepted", accepted),
+            )
+        })
+}
+
 fn cmd_check(args: crate::cli::CheckArgs) {
     reject_mixed_stdin(&args.input, "check");
     reject_reader_locale_without_package(
@@ -835,6 +863,17 @@ fn cmd_check(args: crate::cli::CheckArgs) {
         args.routing.package,
     );
     validate_deny_codes(&args.diagnostics.deny);
+    let cli_edition = match resolve_cli_edition(args.edition.as_deref()) {
+        Ok(edition) => edition,
+        Err(diagnostic) => {
+            faber_cli::postprocess::print_diagnostics(
+                std::slice::from_ref(diagnostic.as_ref()),
+                diagnostic_mode(args.diagnostics.no_diagnostics),
+                None,
+            );
+            exit_status::exit_usage();
+        }
+    };
     let check_target = args.target.map(crate::cli::FaberCliTarget::to_radix);
     if check_target.is_some() {
         // The target-refusal step compiles what a build would compile, so it
@@ -910,6 +949,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
                 diagnostics_locale_pack: None,
                 locale: args.source.locale.clone(),
                 diagnostics_locale: args.diagnostics.diagnostics_locale.clone(),
+                edition: cli_edition,
             },
             true,
             args.json,
@@ -934,6 +974,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
                 diagnostics_locale_pack: None,
                 locale: args.source.locale,
                 diagnostics_locale: args.diagnostics.diagnostics_locale,
+                edition: cli_edition,
             },
             args.complexity_budget,
             args.kernel_complexity_budget,
@@ -960,6 +1001,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
             diagnostics_locale_pack: None,
             locale: args.source.locale,
             diagnostics_locale: args.diagnostics.diagnostics_locale,
+            edition: cli_edition,
         };
         cmd_check_file(
             &check_command,
@@ -1575,6 +1617,10 @@ fn cmd_check_file(
             }
         };
     let locale_config = kernel.apply(locale_config, input_path.as_deref());
+    let locale_config = match command.edition {
+        Some(edition) => locale_config.with_explicit_edition(edition),
+        None => locale_config,
+    };
     let mut result = radix::services::check_diagnostics_for_source_with_config(
         &name,
         &source,

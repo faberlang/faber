@@ -1599,7 +1599,7 @@ fn clif_cross_package_field_walk_template_instantiates_two_record_shapes() {
 [package]
 name = "campi"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "campi"
@@ -1646,7 +1646,7 @@ fn sum_ints<T>(T value) → int {
 [package]
 name = "app"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -1698,7 +1698,7 @@ fn clif_jit_run_and_test_agree_on_member_imported_generic_class_inferred_return(
 [package]
 name = "app"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

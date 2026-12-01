@@ -45,6 +45,7 @@ fn parse_file_with_locale_pack(
         lex,
         radix_module::parser::ParseOptions {
             allow_bodyless_functions: false,
+            ..radix_module::parser::ParseOptions::default()
         },
     );
     assert!(parse.success(), "parse failed for {path:?}");
@@ -57,6 +58,7 @@ fn parse_file_with_locale_pack(
         frontmatter: None,
         locale_pack: None,
         locale_declared: false,
+        edition: radix_module::diagnostics::Edition::DEFAULT,
         program: parse.program.expect("program"),
         interner: parse.interner,
         library_imports: Vec::new(),
@@ -291,7 +293,7 @@ fn resolve_import_nested_library_under_consumer_dir_stays_library() {
         r#"[package]
 name = "testlib"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "testlib"
@@ -540,7 +542,7 @@ fn template_import_rust_output_is_independent_of_package_location() {
 [package]
 name = "stable-template-import"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

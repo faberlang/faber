@@ -49,7 +49,7 @@ fn write_cross_module_package(root: &Path) {
         r#"[package]
 name = "cross-module-policy-e2e"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

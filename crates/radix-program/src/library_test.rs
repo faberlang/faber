@@ -149,7 +149,7 @@ fn resolve_installed_provider_from_home_manifest() {
     fs::create_dir_all(provider_repo.join("src")).expect("mkdir src");
     fs::write(
         provider_repo.join("faber.toml"),
-        "[package]\nname = \"prov\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[library]\nprovider = \"prov\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"fhir\"]\n",
+        "[package]\nname = \"prov\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[library]\nprovider = \"prov\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"fhir\"]\n",
     )
     .expect("write manifest");
     fs::write(

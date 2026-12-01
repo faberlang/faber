@@ -93,6 +93,8 @@ pub struct LoadedPackageSource {
     /// advisory wrong-locale detection; it does not record which selection won.
     /// With an explicit override, even a non-string frontmatter locale is bypassed.
     pub locale_declared: bool,
+    /// Active Faber language edition resolved for this source unit.
+    pub edition: radix_module::diagnostics::Edition,
     /// Successfully parsed, not yet resolved or typechecked source program.
     pub program: Program,
     /// Symbol storage belonging to `program`; do not substitute another file's.
@@ -506,6 +508,8 @@ fn load_peeled_body(
         return None;
     }
 
+    let edition =
+        resolve_source_edition(path, config, manifest, frontmatter.as_ref(), diagnostics).ok()?;
     let locale_pack = resolve_locale_pack(
         locale_probe_path,
         config,
@@ -546,10 +550,13 @@ fn load_peeled_body(
         let baseline = locale_pack.as_ref()?;
         source_reads_as_other_locale(config, &display_name, &body, baseline)
     };
-    let lex_result = match locale_pack.as_ref() {
-        Some(pack) => radix_module::lexer::lex_with_locale_pack(&body, pack),
-        None => radix_module::lexer::lex(&body),
-    };
+    let lex_result = radix_module::lexer::lex_with_options(
+        &body,
+        locale_pack
+            .as_ref()
+            .map(|pack| pack as &dyn radix_module::lexer::KeywordPack),
+        radix_module::lexer::LexOptions { edition },
+    );
     // Reader-locale suggestions wait for the parse result: an edit-distance
     // guess is shown only where a parse error sits at its span. Name-lookup
     // errors are found later, by the per-file analysis, which filters its own.
@@ -590,6 +597,7 @@ fn load_peeled_body(
         lex_result,
         radix_module::parser::ParseOptions {
             allow_bodyless_functions: manifest.is_some_and(|manifest| manifest.build.kind == "lib"),
+            edition,
         },
     );
     if !parse.success() {
@@ -638,9 +646,70 @@ fn load_peeled_body(
         frontmatter,
         locale_pack,
         locale_declared,
+        edition,
         program,
         interner,
     })
+}
+
+/// Resolve a package file's active Faber edition: CLI (`config.edition_explicit`) >
+/// frontmatter `edition` > package manifest `[package] edition` > `config.edition`.
+///
+/// Declared frontmatter `edition` values are always validated even when `config.edition_explicit`
+/// wins for selection, so malformed or unknown declared editions never pass silently.
+fn resolve_source_edition(
+    path: &Path,
+    config: &Config,
+    manifest: Option<&FaberManifest>,
+    frontmatter: Option<&FileFrontmatter>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<radix_module::diagnostics::Edition, ()> {
+    let declared = match frontmatter.and_then(FileFrontmatter::edition_result) {
+        Some(Err(())) => {
+            let accepted = radix_module::diagnostics::Edition::accepted_names();
+            diagnostics.push(
+                crate::package_diagnostic_error(format!(
+                    "frontmatter 'edition' key must be a string; use one of: {accepted}"
+                ))
+                .with_file(path.display().to_string())
+                .with_arg("issue", "package_edition_unsupported")
+                .with_arg("edition", "<non-string>")
+                .with_arg("accepted", accepted),
+            );
+            return Err(());
+        }
+        Some(Ok(raw)) => {
+            let trimmed = raw.trim();
+            let edition = radix_module::diagnostics::Edition::parse(trimmed).ok_or_else(|| {
+                let accepted = radix_module::diagnostics::Edition::accepted_names();
+                diagnostics.push(
+                    crate::package_diagnostic_error(format!(
+                        "frontmatter edition '{trimmed}' is not supported; use one of: {accepted}"
+                    ))
+                    .with_file(path.display().to_string())
+                    .with_arg("issue", "package_edition_unsupported")
+                    .with_arg("edition", trimmed.to_owned())
+                    .with_arg("accepted", accepted),
+                );
+            })?;
+            Some(edition)
+        }
+        None => None,
+    };
+    if config.edition_explicit {
+        return Ok(config.edition);
+    }
+    if let Some(edition) = declared {
+        return Ok(edition);
+    }
+    if let Some(manifest) = manifest {
+        return crate::manifest::manifest_edition(&manifest.package.edition, path).map_err(
+            |diag| {
+                diagnostics.push(*diag);
+            },
+        );
+    }
+    Ok(config.edition)
 }
 
 /// Resolve declared/configured reader selection before applying the default.

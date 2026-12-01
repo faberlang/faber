@@ -243,6 +243,8 @@ pub struct Lexer<'a> {
     reader_type_surfaces: HashMap<String, String>,
     /// Reader spelling to canonical key of each math prefix word.
     reader_math_prefix_keys: HashMap<String, &'static str>,
+    /// Active Faber language edition for edition-gated lexical rules.
+    edition: radix_diagnostics::Edition,
     /// Code has been emitted since the last separately scanned line break.
     /// Literal-internal newlines are not trivia and do not reset this flag.
     line_has_code: bool,
@@ -274,8 +276,22 @@ impl<'a> Lexer<'a> {
                 .iter()
                 .map(|key| ((*key).to_owned(), *key))
                 .collect(),
+            edition: radix_diagnostics::Edition::DEFAULT,
             line_has_code: false,
         }
+    }
+
+    /// Select the Faber language edition for this lexer run.
+    #[must_use]
+    pub fn with_edition(mut self, edition: radix_diagnostics::Edition) -> Self {
+        self.edition = edition;
+        self
+    }
+
+    /// Return the configured Faber language edition for this lexer run.
+    #[must_use]
+    pub const fn edition(&self) -> radix_diagnostics::Edition {
+        self.edition
     }
 
     /// Configure reader spellings and parser claim policy before scanning.

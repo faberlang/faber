@@ -525,7 +525,7 @@ fn cli_build_package_rust_binary_is_copied_to_out_dir() {
     fs::create_dir_all(&source).expect("create source directory");
     fs::write(
         package.join("faber.toml"),
-        "[package]\nname = \"cli-artifact\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n",
+        "[package]\nname = \"cli-artifact\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n",
     )
     .expect("write package manifest");
     fs::write(source.join("main.fab"), "main { }\n").expect("write entry source");

@@ -82,7 +82,7 @@ fn fixture_library_home(dir: &Path) -> PathBuf {
     fs::create_dir_all(&triga_src).expect("create fixture triga src");
     fs::write(
         home.join("triga/faber.toml"),
-        "[package]\nname = \"triga\"\nversion = \"0.0.0\"\nedition = \"2026\"\n\n[library]\nprovider = \"triga\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n\n[locale]\nlocale = \"en\"\n",
+        "[package]\nname = \"triga\"\nversion = \"0.0.0\"\nedition = \"balbus\"\n\n[library]\nprovider = \"triga\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n\n[locale]\nlocale = \"en\"\n",
     )
     .expect("write fixture triga manifest");
     fs::write(
@@ -111,7 +111,7 @@ fn write_local_package(dir: &std::path::Path) -> std::path::PathBuf {
 [package]
 name = "fhir-fixture"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -138,7 +138,7 @@ fn write_const_member_package(dir: &std::path::Path) -> std::path::PathBuf {
 [package]
 name = "fhir-const-member"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -169,7 +169,7 @@ fn write_comptime_package(dir: &std::path::Path) -> std::path::PathBuf {
 [package]
 name = "fhir-comptime"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -203,7 +203,7 @@ fn write_library_const_package(dir: &std::path::Path) -> std::path::PathBuf {
 [package]
 name = "fhir-const-library"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -238,7 +238,7 @@ fn write_local_locale_package(dir: &std::path::Path) -> std::path::PathBuf {
 [package]
 name = "local-locale-fixture"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -308,7 +308,7 @@ fn write_external_library_locale_package(
 [package]
 name = "external-library-locale-fixture"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -333,7 +333,7 @@ fn write_generics_patterns_package(dir: &std::path::Path) -> std::path::PathBuf 
 [package]
 name = "fhir-generics"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -384,7 +384,7 @@ fn write_library_package(dir: &std::path::Path, declared: bool) -> std::path::Pa
 [package]
 name = "fhir-library"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -424,7 +424,7 @@ fn write_trivial_lib_package(dir: &std::path::Path) -> std::path::PathBuf {
 [package]
 name = "libpkg"
 version = "0.0.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "libpkg"
@@ -461,7 +461,7 @@ fn write_triga_math_lib_package(dir: &std::path::Path) -> std::path::PathBuf {
 [package]
 name = "libpkg"
 version = "0.0.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "libpkg"
@@ -1117,7 +1117,7 @@ fn write_neutral_comptime_envelope(dir: &Path, entry: &Path) -> PathBuf {
     let identity = PackageIdentityWire {
         name: "fhir-comptime".to_owned(),
         version: "1.0.0".to_owned(),
-        edition: "2026".to_owned(),
+        edition: "balbus".to_owned(),
     };
     let (package, _nucleum) =
         build_package_with_nucleum(identity, "src/main.fab", None, inputs, Vec::new())
@@ -1184,7 +1184,7 @@ fn write_comptime_provider_package(dir: &std::path::Path) -> std::path::PathBuf 
 [package]
 name = "fhir-comptime-provider"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -1343,7 +1343,7 @@ fn package_mir_non_function_member_call_fails_closed() {
 [package]
 name = "fhir-non-function"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

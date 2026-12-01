@@ -16,7 +16,7 @@ fn write_named_test_file_fixture(dir: &Path) {
         r#"[package]
 name = "route_filter_fixture"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "route_filter_fixture"

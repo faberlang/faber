@@ -91,7 +91,7 @@ fn write_package(label: &str, source: &str) -> (tempfile::TempDir, PathBuf) {
 [package]
 name = "stats-fixture"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -902,7 +902,7 @@ fn kernel_free_device_selection_with_stats_is_refused_before_launch_with_no_arti
         r#"[package]
 name = "stats-fixture"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

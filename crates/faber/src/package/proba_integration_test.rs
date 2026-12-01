@@ -93,7 +93,7 @@ fn write_minimal_lib_package(dir: &Path) {
         r#"[package]
 name = "proba_fixture"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "proba_fixture"
@@ -556,7 +556,7 @@ fn norma_style_test_file_loads_with_local_product_import() {
         r#"[package]
 name = "norma_style"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "norma_style"

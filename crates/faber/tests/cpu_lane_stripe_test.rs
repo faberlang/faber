@@ -51,7 +51,7 @@ fn package(source: &str) -> tempfile::TempDir {
     fs::write(root.path().join("src/main.fab"), source).expect("write source");
     fs::write(
         root.path().join("faber.toml"),
-        "[package]\nname = \"cpu-lane-stripe\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n\
+        "[package]\nname = \"cpu-lane-stripe\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n\
          [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
     )
     .expect("write manifest");

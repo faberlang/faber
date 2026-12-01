@@ -232,7 +232,7 @@ fn named_package_cannot_drop_implicit_store_contract() {
     let original = artifact();
     let package = FhirPackage {
         package_schema_version: PACKAGE_SCHEMA_VERSION,
-        identity: PackageIdentityWire { name: "checked".into(), version: "1.0.0".into(), edition: "2026".into() },
+        identity: PackageIdentityWire { name: "checked".into(), version: "1.0.0".into(), edition: "balbus".into() },
         entry_path: "main.fab".into(),
         entry_frontmatter: None,
         modules: vec![FhirPackageModule {

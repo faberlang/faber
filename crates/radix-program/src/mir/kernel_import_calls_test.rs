@@ -49,7 +49,7 @@ fn lower(name: &str, callee: &str) -> Result<(), Vec<radix_module::diagnostics::
     fs::create_dir_all(&src).expect("create package src");
     fs::write(
         dir.join("faber.toml"),
-        "[package]\nname = \"kic\"\nversion = \"1.0.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n",
+        "[package]\nname = \"kic\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n",
     )
     .expect("write faber.toml");
     fs::write(src.join("helper.fab"), HELPER).expect("write helper");

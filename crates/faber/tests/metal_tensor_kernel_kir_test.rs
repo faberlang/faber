@@ -84,7 +84,7 @@ fn runtime_size_transpose_launches_through_kir_on_metal() {
     fs::write(
         directory.path().join("faber.toml"),
         concat!(
-            "[package]\nname = \"runtime-transpose-kir\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n",
+            "[package]\nname = \"runtime-transpose-kir\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n",
             "[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n",
             "[locale]\nlocale = \"en\"\n",
         ),
@@ -130,7 +130,7 @@ fn tensor_expression_kernels_launch_through_kir_on_metal() {
     fs::write(source.join("main.fab"), SOURCE).expect("write source");
     fs::write(
         directory.path().join("faber.toml"),
-        "[package]\nname = \"tensor-kernel-kir\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n\
+        "[package]\nname = \"tensor-kernel-kir\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n\
          [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
     )
     .expect("write manifest");
@@ -198,7 +198,7 @@ fn summa_proof_scalar_return_launches_through_kir_on_metal() {
     fs::write(source_dir.join("main.fab"), source).expect("write source");
     fs::write(
         directory.path().join("faber.toml"),
-        "[package]\nname = \"summa-proof-kir\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n\
+        "[package]\nname = \"summa-proof-kir\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n\
          [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
     )
     .expect("write manifest");
@@ -291,7 +291,7 @@ fn runtime_length_reductions_launch_through_kir_on_metal() {
     fs::write(source.join("main.fab"), RUNTIME_REDUCTION_SOURCE).expect("write source");
     fs::write(
         directory.path().join("faber.toml"),
-        "[package]\nname = \"runtime-reduction-kir\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n\
+        "[package]\nname = \"runtime-reduction-kir\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n\
          [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
     )
     .expect("write manifest");

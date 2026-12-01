@@ -19,7 +19,7 @@ fn package() -> tempfile::TempDir {
         r#"[package]
 name = "host-copy-into-device-residency"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

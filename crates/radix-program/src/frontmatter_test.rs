@@ -9,7 +9,7 @@ fn test_manifest() -> FaberManifest {
 [package]
 name = "test-package"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [build]
 target = "rust"
@@ -173,7 +173,7 @@ fn validate_frontmatter_no_paths_entry_conflict_when_not_set_in_manifest() {
 [package]
 name = "test-package"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [build]
 target = "rust"

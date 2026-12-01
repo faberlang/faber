@@ -743,7 +743,7 @@ fn web4_library_package(label: &str) -> TestDir {
         r#"[package]
 name = "web4-lib"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "web4lib"

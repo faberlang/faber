@@ -51,6 +51,8 @@ pub use keywords::{
     keyword_allowed_as_ident, keyword_group_specs, keyword_specs, keyword_spelling_for_token,
     keyword_token_kind, lookup_keyword_spec, lookup_keyword_spec_by_id,
 };
+/// Language edition identity from `radix-diagnostics`.
+pub use radix_diagnostics::Edition;
 /// Stable issue facts emitted by the scanner for specific lexical failures.
 pub use scan::{HOMOGLYPH_ISSUE, INLINE_COMMENT_ISSUE};
 /// Stateful scanner and symbol table, defined in `scan.rs`.
@@ -119,6 +121,27 @@ pub fn lex(source: &str) -> LexResult {
 /// The scanner queries [`KeywordPack::keyword_latin_key`] for keyword claims;
 /// implementing only the token-kind lookup does not activate those claims.
 /// Suggestions and mixed-script advisories remain non-fatal.
+/// Lexer-level options controlling language edition during tokenization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LexOptions {
+    /// Active Faber language edition for edition-gated lexical recognition.
+    pub edition: radix_diagnostics::Edition,
+}
+
+/// Lex one loaded Faber source body with an optional reader pack and explicit [`LexOptions`].
+#[must_use]
+pub fn lex_with_options(
+    source: &str,
+    pack: Option<&dyn KeywordPack>,
+    options: LexOptions,
+) -> LexResult {
+    let mut lexer = Lexer::new(source).with_edition(options.edition);
+    if let Some(pack) = pack {
+        lexer = lexer.with_locale_pack(pack);
+    }
+    lexer.lex()
+}
+
 pub fn lex_with_locale_pack(source: &str, pack: &dyn KeywordPack) -> LexResult {
     Lexer::new(source).with_locale_pack(pack).lex()
 }

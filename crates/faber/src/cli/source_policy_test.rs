@@ -626,3 +626,68 @@ fn test_partitions_validates_positive_values_and_cpu_only_device() {
         );
     }
 }
+
+#[test]
+fn check_edition_flag_parses_named_editions_and_rejects_unknown() {
+    use radix::diagnostics::Edition;
+
+    let Command::Check(default_args) = parsed_command(&["faber", "check", "main.fab"]) else {
+        panic!("expected check command");
+    };
+    assert_eq!(default_args.edition, None);
+    assert_eq!(
+        crate::commands::resolve_cli_edition(default_args.edition.as_deref()).expect("none"),
+        None
+    );
+
+    let Command::Check(balbus_args) =
+        parsed_command(&["faber", "check", "--edition", "balbus", "main.fab"])
+    else {
+        panic!("expected check command");
+    };
+    assert_eq!(balbus_args.edition.as_deref(), Some("balbus"));
+    assert_eq!(
+        crate::commands::resolve_cli_edition(balbus_args.edition.as_deref()).expect("balbus"),
+        Some(Edition::Balbus)
+    );
+
+    let Command::Check(hyginus_args) =
+        parsed_command(&["faber", "check", "--edition", "hyginus", "main.fab"])
+    else {
+        panic!("expected check command");
+    };
+    assert_eq!(hyginus_args.edition.as_deref(), Some("hyginus"));
+    assert_eq!(
+        crate::commands::resolve_cli_edition(hyginus_args.edition.as_deref()).expect("hyginus"),
+        Some(Edition::Hyginus)
+    );
+
+    // Unknown or empty CLI `--edition` values parse through clap and report a structured
+    // PKG001 (`package_edition_unsupported`) diagnostic via `resolve_cli_edition`.
+    let Command::Check(bad_args) =
+        parsed_command(&["faber", "check", "--edition", "2026", "main.fab"])
+    else {
+        panic!("expected check command");
+    };
+    assert_eq!(bad_args.edition.as_deref(), Some("2026"));
+    for (raw, expected) in [("2026", "2026"), ("", ""), ("unknown", "unknown")] {
+        let diag = crate::commands::resolve_cli_edition(Some(raw))
+            .expect_err("unsupported --edition must return a structured diagnostic");
+        assert_eq!(diag.code, Some("PKG001"));
+        assert_eq!(diag.issue(), Some("package_edition_unsupported"));
+        assert!(
+            diag.args
+                .iter()
+                .any(|arg| arg.name == "edition" && arg.value == expected),
+            "missing edition arg for '{raw}': {:?}",
+            diag.args
+        );
+        assert!(
+            diag.args
+                .iter()
+                .any(|arg| arg.name == "accepted" && arg.value == Edition::accepted_names()),
+            "missing accepted arg for '{raw}': {:?}",
+            diag.args
+        );
+    }
+}

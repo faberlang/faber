@@ -1166,6 +1166,11 @@ pub struct CheckArgs {
     #[command(flatten)]
     pub source: SourcePolicyArgs,
 
+    /// Override the Faber language edition for this check (`balbus` or `hyginus`);
+    /// overrides file frontmatter and `[package] edition` in `faber.toml`
+    #[arg(long = "edition", value_name = "EDITION")]
+    pub edition: Option<String>,
+
     /// Downgrade unresolved/import-driven semantic errors to warnings
     #[arg(long)]
     pub permissive: bool,

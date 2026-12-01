@@ -124,7 +124,7 @@ fn the_flood_solver_shapes_launch_through_kir_on_metal() {
     fs::write(source_dir.join("main.fab"), source()).expect("write source");
     fs::write(
         directory.path().join("faber.toml"),
-        "[package]\nname = \"a2-flood-kir\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n\
+        "[package]\nname = \"a2-flood-kir\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n\
          [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
     )
     .expect("write manifest");

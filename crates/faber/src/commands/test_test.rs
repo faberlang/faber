@@ -281,7 +281,7 @@ fn package_single_test_focus_applies_to_every_test_unit() {
         r#"[package]
 name = "u8_package_wide_solum"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "u8_package_wide_solum"
@@ -338,7 +338,7 @@ fn package_analysis_failure_returns_err_instead_of_exiting() {
         r#"[package]
 name = "sb442_analysis_failure"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "sb442_analysis_failure"
@@ -384,7 +384,7 @@ fn package_test_degrades_per_unit_when_one_unit_cannot_lower() {
         r#"[package]
 name = "e10_two_unit"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "e10_two_unit"

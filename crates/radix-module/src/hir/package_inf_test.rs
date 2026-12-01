@@ -24,7 +24,7 @@ fn an_inf_module_round_trips_through_the_package_with_its_spellings() {
     let analysis =
         analyze_source(&session, "main.fab", INF_SOURCE, AnalyzeRequest::default()).expect("analyze inf source");
     let pkg = build_package(
-        PackageIdentityWire { name: "inf".to_owned(), version: "1.0.0".to_owned(), edition: "2026".to_owned() },
+        PackageIdentityWire { name: "inf".to_owned(), version: "1.0.0".to_owned(), edition: "balbus".to_owned() },
         "main.fab",
         None,
         vec![PackageUnitInput {

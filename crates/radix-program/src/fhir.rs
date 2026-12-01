@@ -233,7 +233,7 @@ fn manifest_for_spec(
 
 /// Preserve manifest coordinates or supply legacy manifestless defaults.
 /// The fallback uses the lossy root basename (or `"package"`), version `0.1.0`,
-/// and edition `2026`; these values are compatibility labels, not inferred history.
+/// and edition `balbus`; these values are compatibility labels, not inferred history.
 fn package_identity(
     package: &AnalyzedProgram,
     manifest: Option<&crate::manifest::FaberManifest>,
@@ -250,7 +250,9 @@ fn package_identity(
                 |name| name.to_string_lossy().into_owned(),
             ),
             version: "0.1.0".to_owned(),
-            edition: "2026".to_owned(),
+            edition: radix_module::diagnostics::Edition::DEFAULT
+                .name()
+                .to_owned(),
         },
     }
 }

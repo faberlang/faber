@@ -33,7 +33,7 @@ fn selective_and_namespace_imported_functions_can_be_values() {
 [package]
 name = "imported-function-value"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -74,7 +74,7 @@ fn zero_argument_sibling_function_value_lowers() {
 [package]
 name = "imported-zero-argument-function-value"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

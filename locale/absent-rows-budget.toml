@@ -142,11 +142,13 @@
 # +2 each for SEM010.issues.filum_group_nested (message and help).
 # 2026-12-01: -2 each after dropping PARSE001.issues.range_keyword_retired (message + help)
 # along with the `before`/`until` retired range-word keyword rows when infix word ranges were removed.
+# 2026-12-01: +2 each for PKG001.issues.package_edition_unsupported (message + help);
+# en/la carry it, translated packs budget the absent translation.
 [budget]
-ar = 1087
-hi = 1088
-"th-TH" = 1088
-vi = 1089
-"zh-Hans" = 1094
-"zh-Hant" = 1096
-es = 2618
+ar = 1089
+hi = 1090
+"th-TH" = 1090
+vi = 1091
+"zh-Hans" = 1096
+"zh-Hant" = 1098
+es = 2620

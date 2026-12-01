@@ -170,6 +170,8 @@ pub struct PackageFile {
     /// selection; an undeclared default stays second-guessable by the
     /// wrong-locale advisory.
     pub locale_declared: bool,
+    /// Active Faber language edition resolved for this file's frontend analysis.
+    pub edition: radix_module::diagnostics::Edition,
     /// Parsed body, with default import names already applied by the package loader.
     pub program: radix_module::syntax::Program,
     /// Symbol arena for `program`; must not be replaced by another file's interner.

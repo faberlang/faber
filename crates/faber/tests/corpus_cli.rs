@@ -132,7 +132,7 @@ fn corpus_judges_a_package_directory_by_its_entry_sections() {
         .expect("write entry source");
     fs::write(
         temp.path().join("faber.toml"),
-        "[package]\nname = \"corpus-smoke\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+        "[package]\nname = \"corpus-smoke\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
     )
     .expect("write package manifest");
 
@@ -212,7 +212,7 @@ fn corpus_runs_a_package_case_with_its_manifest_args_on_clif_jit() {
     .expect("write entry source");
     fs::write(
         temp.path().join("faber.toml"),
-        "[package]\nname = \"args-probe\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+        "[package]\nname = \"args-probe\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
     )
     .expect("write package manifest");
     fs::write(
@@ -995,7 +995,7 @@ fn corpus_external_recipe_builds_a_package_directory_checked_by_its_entry_sectio
     fs::create_dir_all(package.join("src")).expect("create package source directory");
     fs::write(
         package.join("faber.toml"),
-        "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\ntarget = \"go\"\nkind = \"bin\"\n",
+        "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\ntarget = \"go\"\nkind = \"bin\"\n",
     )
     .expect("write package manifest");
     fs::write(

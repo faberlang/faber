@@ -30,7 +30,7 @@ fn library_test_link_passes_struct_literal_to_ref_method_param() {
         r#"[package]
 name = "pl"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "pl"
@@ -110,7 +110,7 @@ fn faber_run_passes_struct_literal_to_imported_ref_method_and_function_params() 
         r#"[package]
 name = "pl"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "pl"
@@ -157,7 +157,7 @@ fn red_channel(ref Color c) → f64 {
         r#"[package]
 name = "app"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

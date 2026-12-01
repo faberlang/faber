@@ -7180,3 +7180,7 @@ help = "Utere figura quam Go sustinet."
 [diagnostics.CODEGEN001.issues.go_vector_zero_width_unsupported_not_yet]
 message = "Go vectorem nullum sine latitudine litterali emittere non potest"
 help = "Utere latitudine litterali."
+
+[diagnostics.PKG001.issues.package_edition_unsupported]
+message = "editio Faber non sustenta '{edition}'"
+help = "pone `edition` ad unum ex: {accepted}"

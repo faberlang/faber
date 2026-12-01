@@ -266,7 +266,7 @@ fn executed_lane_analysis_target_seam_is_single_valued() {
 [package]
 name = "lane-seam"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -309,7 +309,7 @@ kind = "bin"
 [package]
 name = "lane-seam-bare"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -417,6 +417,7 @@ fn manifest_target_command_probe() {
                 diagnostics_locale_pack: None,
                 locale: None,
                 diagnostics_locale: None,
+                edition: None,
             },
             None,
             None,
@@ -1473,7 +1474,7 @@ fn package_fmir_image_rejects_device_steps_on_single_run_program() {
 [package]
 name = "device-steps-single"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -1524,7 +1525,7 @@ fn package_fmir_image_refuses_a_kernel_the_metal_row_refuses() {
 [package]
 name = "device-metal-row"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

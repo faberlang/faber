@@ -140,3 +140,18 @@ fn package_name_accessor_returns_none_for_empty_table() {
     let parsed = parse_file_frontmatter("[package]").expect("parse");
     assert_eq!(parsed.package_name(), None);
 }
+
+#[test]
+fn edition_accessor_and_result_handle_string_non_string_and_absent() {
+    let valid = parse_file_frontmatter(r#"edition = "hyginus""#).expect("parse");
+    assert_eq!(valid.edition(), Some("hyginus"));
+    assert_eq!(valid.edition_result(), Some(Ok("hyginus")));
+
+    let non_string = parse_file_frontmatter("edition = 2026").expect("parse");
+    assert_eq!(non_string.edition(), None);
+    assert_eq!(non_string.edition_result(), Some(Err(())));
+
+    let absent = parse_file_frontmatter(r#"sectio = "smoke""#).expect("parse");
+    assert_eq!(absent.edition(), None);
+    assert_eq!(absent.edition_result(), None);
+}

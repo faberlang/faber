@@ -135,8 +135,12 @@ pub fn config_with_locale(
     cli_locale: Option<&str>,
     cli_diagnostics_locale: Option<&str>,
 ) -> Result<(Config, Option<LocalePack>), Box<Diagnostic>> {
-    let code_pack = load_locale_pack_for_input(input, cli_locale)?;
+    let (code_pack, manifest_edition) = load_locale_pack_and_edition_for_input(input, cli_locale)?;
     let base = product_locale_base().with_target(target);
+    let base = match manifest_edition {
+        Some(edition) => base.with_edition(edition),
+        None => base,
+    };
     // The explicit bit, not the presence of a pack, decides whether source frontmatter
     // can replace this session default. Message-locale selection must not set that bit.
     let config = match code_pack.as_ref() {
@@ -290,6 +294,14 @@ pub fn load_locale_pack_for_input(
     input: &Path,
     cli_locale: Option<&str>,
 ) -> Result<Option<LocalePack>, Box<Diagnostic>> {
+    let (pack, _) = load_locale_pack_and_edition_for_input(input, cli_locale)?;
+    Ok(pack)
+}
+
+fn load_locale_pack_and_edition_for_input(
+    input: &Path,
+    cli_locale: Option<&str>,
+) -> Result<(Option<LocalePack>, Option<radix::diagnostics::Edition>), Box<Diagnostic>> {
     let spec = discover_package(input)?;
     // Preserve discovery's manifest-backed distinction: a vanished validated
     // manifest is an error, not permission to silently change locale policy.
@@ -302,7 +314,14 @@ pub fn load_locale_pack_for_input(
     let locale = selected_locale(cli_locale, manifest.as_ref())?;
     let pack =
         load_selected_locale_pack(input, &package_root, &locale, cli_locale, manifest.as_ref())?;
-    Ok(Some(pack))
+    let edition = match manifest.as_ref() {
+        Some(manifest) => Some(radix::program::manifest::manifest_edition(
+            &manifest.package.edition,
+            manifest_path.as_deref().unwrap_or(input),
+        )?),
+        None => None,
+    };
+    Ok((Some(pack), edition))
 }
 
 /// Choose an id without loading it: trimmed CLI value, manifest value, then `en`.

@@ -11,7 +11,7 @@ use super::driver::with_prepared_package_mir_with_cli_mode_and_consumer;
 use super::{CliPlanningMode, Config, Diagnostic, PackageMirConsumer};
 use std::fs;
 
-const PACKAGE_TOML: &str = "[package]\nname = \"mono-budget\"\nversion = \"1.0.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n";
+const PACKAGE_TOML: &str = "[package]\nname = \"mono-budget\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n";
 
 fn write_package(dir: &std::path::Path, sources: &[(&str, &str)]) -> std::path::PathBuf {
     let src = dir.join("src");

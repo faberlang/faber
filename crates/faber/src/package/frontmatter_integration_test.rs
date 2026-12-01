@@ -528,7 +528,7 @@ fn compile_lib_package_without_entry_synthesizes_harness_for_test_files() {
         r#"[package]
 name = "leafy"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "leafy"

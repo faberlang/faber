@@ -72,7 +72,10 @@ fn legacy_modifier_offsets(pack: &LocalePack, body: &str) -> Result<Vec<crate::l
     }
     let tokens: Vec<Token> = lexed.tokens.clone();
     let identities = lexed.reader_keyword_latin_keys.clone();
-    let parsed = parser::parse_with_options(lexed, parser::ParseOptions { allow_bodyless_functions: true });
+    let parsed = parser::parse_with_options(
+        lexed,
+        parser::ParseOptions { allow_bodyless_functions: true, ..parser::ParseOptions::default() },
+    );
     // This is a structural, byte-preserving rewrite, not a name/locale admission check.
     // A foreign keyword hint retains the original identifier syntax, so it must not
     // prevent an unrelated `do all` migration. Genuine syntax errors still refuse.

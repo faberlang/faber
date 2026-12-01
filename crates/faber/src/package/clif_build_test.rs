@@ -85,7 +85,7 @@ fn clif_package_runs_library_home_option_chain_method_with_installed_manifest() 
 [package]
 name = "geolib"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "geolib"
@@ -159,7 +159,7 @@ fn sample() → Geometry {
 [package]
 name = "library-option-chain"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

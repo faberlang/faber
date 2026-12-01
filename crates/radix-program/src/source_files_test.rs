@@ -108,3 +108,114 @@ fn is_package_source_path_respects_proba_flag() {
     assert!(is_proba_source_path(&proba));
     assert!(!is_proba_source_path(&fab));
 }
+
+#[test]
+fn resolve_source_edition_precedence_and_validation() {
+    use radix_module::diagnostics::Edition;
+    use radix_module::driver::{Config, parse_file_frontmatter};
+    use std::path::Path;
+
+    let manifest_hyginus: crate::manifest::FaberManifest =
+        toml::from_str("[package]\nname = \"demo\"\nedition = \"hyginus\"\n")
+            .expect("manifest parses");
+    let fm_balbus = parse_file_frontmatter("edition = \"balbus\"").expect("frontmatter parses");
+    let fm_bad = parse_file_frontmatter("edition = \"2026\"").expect("frontmatter parses");
+    let fm_int = parse_file_frontmatter("edition = 2026").expect("frontmatter parses");
+    let path = Path::new("src/main.fab");
+
+    // 1. Default config, no manifest, no frontmatter -> Edition::DEFAULT (Balbus).
+    let mut diags = Vec::new();
+    assert_eq!(
+        super::resolve_source_edition(path, &Config::default(), None, None, &mut diags),
+        Ok(Edition::Balbus)
+    );
+    assert!(diags.is_empty());
+
+    // 2. Manifest overrides default.
+    assert_eq!(
+        super::resolve_source_edition(
+            path,
+            &Config::default(),
+            Some(&manifest_hyginus),
+            None,
+            &mut diags
+        ),
+        Ok(Edition::Hyginus)
+    );
+    assert!(diags.is_empty());
+
+    // 3. Frontmatter overrides manifest.
+    assert_eq!(
+        super::resolve_source_edition(
+            path,
+            &Config::default(),
+            Some(&manifest_hyginus),
+            Some(&fm_balbus),
+            &mut diags
+        ),
+        Ok(Edition::Balbus)
+    );
+    assert!(diags.is_empty());
+
+    // 4. Explicit CLI config overrides frontmatter and manifest.
+    let cli_hyginus = Config::default().with_explicit_edition(Edition::Hyginus);
+    assert_eq!(
+        super::resolve_source_edition(
+            path,
+            &cli_hyginus,
+            Some(&manifest_hyginus),
+            Some(&fm_balbus),
+            &mut diags
+        ),
+        Ok(Edition::Hyginus)
+    );
+    assert!(diags.is_empty());
+
+    // 5. Unknown frontmatter string emits PKG001 package_edition_unsupported.
+    let mut bad_diags = Vec::new();
+    assert!(
+        super::resolve_source_edition(
+            path,
+            &Config::default(),
+            Some(&manifest_hyginus),
+            Some(&fm_bad),
+            &mut bad_diags
+        )
+        .is_err()
+    );
+    let diag = bad_diags.first().expect("PKG001 diagnostic");
+    assert_eq!(diag.code, Some("PKG001"));
+    assert_eq!(diag.issue(), Some("package_edition_unsupported"));
+
+    // 6. Non-string frontmatter edition emits PKG001 package_edition_unsupported.
+    let mut int_diags = Vec::new();
+    assert!(
+        super::resolve_source_edition(
+            path,
+            &Config::default(),
+            Some(&manifest_hyginus),
+            Some(&fm_int),
+            &mut int_diags
+        )
+        .is_err()
+    );
+    let diag = int_diags.first().expect("PKG001 diagnostic");
+    assert_eq!(diag.code, Some("PKG001"));
+    assert_eq!(diag.issue(), Some("package_edition_unsupported"));
+
+    // 7. Invalid frontmatter edition still fails even when explicit CLI edition is set.
+    let mut explicit_bad_diags = Vec::new();
+    assert!(
+        super::resolve_source_edition(
+            path,
+            &cli_hyginus,
+            Some(&manifest_hyginus),
+            Some(&fm_bad),
+            &mut explicit_bad_diags
+        )
+        .is_err()
+    );
+    let diag = explicit_bad_diags.first().expect("PKG001 diagnostic");
+    assert_eq!(diag.code, Some("PKG001"));
+    assert_eq!(diag.issue(), Some("package_edition_unsupported"));
+}

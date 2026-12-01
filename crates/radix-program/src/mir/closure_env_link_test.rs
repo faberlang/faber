@@ -36,7 +36,7 @@ fn write_self_provider_package(
 [package]
 name = "{provider}"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "{provider}"
@@ -75,7 +75,7 @@ fn write_library_dep_package(dir: &Path, dep: &str, dep_modules: &[(&str, &str)]
 [package]
 name = "{dep}"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "{dep}"
@@ -106,7 +106,7 @@ locale = "en"
 [package]
 name = "closure-env-lib-link"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

@@ -89,6 +89,28 @@ impl FileFrontmatter {
         }
     }
 
+    /// Borrow the top-level Faber `edition` spelling without validating against [`crate::diagnostics::Edition`].
+    ///
+    /// `None` covers both absence and a non-string value. Use [`Self::edition_result`]
+    /// when that distinction must produce an edition-resolution error.
+    #[must_use]
+    pub fn edition(&self) -> Option<&str> {
+        self.get_str("edition")
+    }
+
+    /// Inspect top-level `edition` without conflating malformed metadata with absence.
+    ///
+    /// Returns `Some(Ok(value))` for a string, including an empty one,
+    /// `Some(Err(()))` for any other TOML type, and `None` only for an absent key.
+    #[must_use]
+    pub fn edition_result(&self) -> Option<Result<&str, ()>> {
+        match self.0.get("edition") {
+            Some(toml::Value::String(s)) => Some(Ok(s.as_str())),
+            Some(_) => Some(Err(())),
+            None => None,
+        }
+    }
+
     /// Borrow `[build].target` without checking target identity or availability.
     #[must_use]
     pub fn build_target(&self) -> Option<&str> {

@@ -48,6 +48,7 @@ fn library_home_missing_renders_message_hint_and_real_line() {
         lex,
         radix_module::parser::ParseOptions {
             allow_bodyless_functions: false,
+            ..radix_module::parser::ParseOptions::default()
         },
     );
     assert!(parse.success(), "parse failed");

@@ -39,7 +39,7 @@ fn write_package(dir: &Path, module: &str) -> PathBuf {
     fs::create_dir_all(&src).expect("create package src");
     fs::write(
         dir.join("faber.toml"),
-        "[package]\nname = \"helper-order\"\nversion = \"1.0.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n",
+        "[package]\nname = \"helper-order\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n",
     )
     .expect("write faber.toml");
     fs::write(src.join("k.fab"), module).expect("write k.fab");

@@ -88,7 +88,7 @@ fn write_library_home(dir: &std::path::Path) {
 [package]
 name = "geolib"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "geolib"
@@ -121,7 +121,7 @@ fn write_entry_package(dir: &std::path::Path) -> std::path::PathBuf {
 [package]
 name = "library-option-chain"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

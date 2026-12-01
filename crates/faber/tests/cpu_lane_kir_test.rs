@@ -85,7 +85,7 @@ fn a_plain_lane_kernel_and_a_faulting_one_both_launch_through_kir() {
         r#"[package]
 name = "cpu-lane-kir"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -160,7 +160,7 @@ fn two_lane_kernels_match_one_partition(cells: u64) {
         r#"[package]
 name = "cpu-slab-read"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -353,7 +353,7 @@ main args args {
     fs::write(src.join("main.fab"), source).expect("write source");
     fs::write(
         directory.path().join("faber.toml"),
-        "[package]\nname = \"cpu-lane-kir-umul\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+        "[package]\nname = \"cpu-lane-kir-umul\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
     )
     .expect("write manifest");
     let stats = directory.path().join("stats.json");
@@ -501,7 +501,7 @@ main {
         r#"[package]
 name = "range-comma-head"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -592,7 +592,7 @@ main {
         r#"[package]
 name = "dynamic-range-comma-head"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -705,7 +705,7 @@ main {
         r#"[package]
 name = "range-apud-comma-head"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

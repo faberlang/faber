@@ -104,7 +104,10 @@ fn unmarked_field_offsets(pack: &LocalePack, body: &str) -> Result<Vec<usize>, S
         .filter(|token| !token.kind.is_trivia())
         .map(|token| token.span.start)
         .collect();
-    let parsed = parser::parse_with_options(lexed, parser::ParseOptions { allow_bodyless_functions: true });
+    let parsed = parser::parse_with_options(
+        lexed,
+        parser::ParseOptions { allow_bodyless_functions: true, ..parser::ParseOptions::default() },
+    );
     // An unmarked field is itself a recoverable parse error; it is
     // exactly what this codemod repairs, so only other errors refuse the file.
     let mut blocking = parsed

@@ -117,7 +117,7 @@ fn run_serial(list<b8> input) → SerialResult {
         r#"[package]
 name = "conversation-runner"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

@@ -39,7 +39,7 @@ fn write_package(dir: &std::path::Path, util: &str, main: &str) -> std::path::Pa
 [package]
 name = "imported-optional-default"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

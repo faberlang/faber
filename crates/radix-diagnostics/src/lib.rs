@@ -21,6 +21,7 @@
 //! continue: callers apply severity policy and pass diagnostics to the renderer.
 
 mod diagnostic;
+mod edition;
 mod fix;
 mod registry;
 mod span;
@@ -32,6 +33,8 @@ pub use diagnostic::{
     SemanticErrorKind, Severity, WarningKind, diagnostic_identity, get_line_at_offset,
     nearest_char_boundary, offset_to_line, parse_arg_value,
 };
+/// Named, chronologically ordered Faber language editions.
+pub use edition::{Edition, EditionParseError};
 /// Structured source edits, applicability tiers, and pure edit validation/splicing helpers.
 pub use fix::{
     DiagnosticFix, FixApplicability, FixValidationError, TextEdit, apply_edits, validate_edits,
@@ -53,6 +56,10 @@ pub use spec::{
 #[cfg(test)]
 #[path = "diagnostic_test.rs"]
 mod diagnostic_tests;
+
+#[cfg(test)]
+#[path = "edition_test.rs"]
+mod edition_tests;
 
 #[cfg(test)]
 #[path = "fix_test.rs"]

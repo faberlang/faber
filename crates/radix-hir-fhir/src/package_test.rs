@@ -26,7 +26,7 @@ fn stub_package() -> FhirPackage {
         identity: PackageIdentityWire {
             name: "exemplum".to_owned(),
             version: "1.0.0".to_owned(),
-            edition: "2026".to_owned(),
+            edition: "balbus".to_owned(),
         },
         entry_path: "src/main.fab".to_owned(),
         entry_frontmatter: None,
@@ -306,4 +306,26 @@ fn package_unit_failing_referential_integrity_is_rejected() {
         decode_package(&encode(&pkg)).is_err(),
         "tampered unit must be rejected"
     );
+}
+
+#[test]
+fn package_validates_identity_edition_on_decode() {
+    for valid in ["balbus", "hyginus"] {
+        let mut pkg = stub_package();
+        pkg.identity.edition = valid.to_owned();
+        let decoded = decode_package(&encode(&pkg)).expect("valid edition must decode");
+        assert_eq!(decoded.identity.edition, valid);
+    }
+
+    for invalid in ["", "2026", "Balbus", " balbus ", "unknown"] {
+        let mut pkg = stub_package();
+        pkg.identity.edition = invalid.to_owned();
+        match decode_package(&encode(&pkg)) {
+            Err(FhirPackageError::UnsupportedEdition { found, accepted }) => {
+                assert_eq!(found, invalid);
+                assert_eq!(accepted, radix_lexer::Edition::accepted_names());
+            }
+            other => panic!("expected UnsupportedEdition for '{invalid}', got {other:?}"),
+        }
+    }
 }

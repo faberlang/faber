@@ -221,7 +221,7 @@ fn lane_lowering_gaps_launch_through_kir_on_metal() {
     fs::write(source.join("main.fab"), SOURCE).expect("write source");
     fs::write(
         directory.path().join("faber.toml"),
-        "[package]\nname = \"lane-gaps-kir\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n\
+        "[package]\nname = \"lane-gaps-kir\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n\
          [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
     )
     .expect("write manifest");

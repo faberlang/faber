@@ -73,7 +73,7 @@ fn write_typearg_package(dir: &std::path::Path, main_source: &str) -> std::path:
 [package]
 name = "ns-typearg-link"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -125,7 +125,7 @@ fn write_failable_typearg_package(dir: &std::path::Path) -> std::path::PathBuf {
 [package]
 name = "ns-typearg-failable"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -341,7 +341,7 @@ fn write_air_typearg_package(dir: &std::path::Path) -> std::path::PathBuf {
 [package]
 name = "air-typearg-link"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -417,7 +417,7 @@ fn write_failable_namespace_package(dir: &std::path::Path) -> std::path::PathBuf
 [package]
 name = "ns-failable-link"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -521,7 +521,7 @@ fn package_mir_links_norma_fs_read_file_generic_failable() {
 [package]
 name = "norma-fs-read-file"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -564,7 +564,7 @@ fn package_mir_links_norma_fs_read_file_operand_arg_validates() {
 [package]
 name = "norma-fs-read-file-operand"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -615,7 +615,7 @@ fn package_mir_links_norma_fs_read_file_literal_in_cli_main_validates() {
 [package]
 name = "norma-fs-read-file-literal-in-cli-main"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -664,7 +664,7 @@ fn package_mir_cli_operand_print_only_validates() {
 [package]
 name = "norma-fs-read-file-cli-operand-print-only"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -710,7 +710,7 @@ fn write_norma_fs_read_file_package(dir: &std::path::Path) -> std::path::PathBuf
 [package]
 name = "norma-fs-read-file"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -865,7 +865,7 @@ fn package_mir_links_norma_time_awaited_sleep_async() {
 [package]
 name = "norma-time-sleep"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -919,7 +919,7 @@ fn package_mir_links_norma_fs_awaited_read_file_async_string() {
 [package]
 name = "norma-fs-read-file-async"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

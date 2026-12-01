@@ -1324,6 +1324,7 @@ fn read_and_parse_library_interface(
         tokens,
         parser::ParseOptions {
             allow_bodyless_functions: true,
+            ..parser::ParseOptions::default()
         },
     );
     if !parse.success() {

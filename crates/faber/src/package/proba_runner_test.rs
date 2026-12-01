@@ -230,7 +230,7 @@ fn write_minimal_lib_package(dir: &Path) {
         r#"[package]
 name = "runner_proba_fixture"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "runner_proba_fixture"
@@ -571,7 +571,7 @@ fn write_reader_locale_lib_package(dir: &Path) {
         r#"[package]
 name = "runner_locale_fixture"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "runner_locale_fixture"

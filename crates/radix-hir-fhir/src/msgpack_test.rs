@@ -678,7 +678,7 @@ fn multi_module_package() -> FhirPackage {
         identity: PackageIdentityWire {
             name: "exemplum".to_owned(),
             version: "0.1.0".to_owned(),
-            edition: "2026".to_owned(),
+            edition: "balbus".to_owned(),
         },
         entry_path: "src/main.fab".to_owned(),
         entry_frontmatter: Some("[entry]\nname = \"exemplum\"\n".to_owned()),
@@ -1633,4 +1633,31 @@ fn hir_legacy_and_supported_carriers_keep_distinct_wire_tags() {
         "Yield",
     );
     assert!(SCHEMA_VERSION >= 109);
+}
+
+#[test]
+fn package_msgpack_validates_identity_edition_on_decode() {
+    for valid in ["balbus", "hyginus"] {
+        let mut pkg = multi_module_package();
+        pkg.identity.edition = valid.to_owned();
+        let bytes = encode_package_msgpack(&pkg).expect("encode msgpack package");
+        let decoded = decode_package_msgpack(&bytes).expect("valid edition must decode");
+        assert_eq!(decoded.identity.edition, valid);
+    }
+
+    for invalid in ["", "2026", "Balbus", "unknown"] {
+        let mut pkg = multi_module_package();
+        pkg.identity.edition = invalid.to_owned();
+        let bytes = encode_package_msgpack(&pkg).expect("encode msgpack package");
+        match decode_package_msgpack(&bytes) {
+            Err(MsgpackError::InvalidPackage(FhirPackageError::UnsupportedEdition {
+                found,
+                accepted,
+            })) => {
+                assert_eq!(found, invalid);
+                assert_eq!(accepted, radix_lexer::Edition::accepted_names());
+            }
+            other => panic!("expected UnsupportedEdition for '{invalid}', got {other:?}"),
+        }
+    }
 }

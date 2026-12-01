@@ -645,7 +645,7 @@ fn configured_faulting_lane_kernel_records_the_stream_fallback_id() {
     std::fs::create_dir(package.join("src")).expect("create package source directory");
     std::fs::write(
         package.join("faber.toml"),
-        "[package]\nname = \"stream-fault-fallback\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+        "[package]\nname = \"stream-fault-fallback\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
     )
     .expect("write package manifest");
     std::fs::write(
@@ -990,7 +990,7 @@ fn run_kernel_stats_include_engine_and_cpu_worker_partition_counts() {
         r#"[package]
 name = "engine-stats"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 [paths]
 source = "src"
 entry = "main.fab"
@@ -1135,7 +1135,7 @@ fn route_stats_manifest_device_run_follows_d4_without_the_retired_refusal() {
         r#"[package]
 name = "stats-manifest-metal"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -1165,7 +1165,7 @@ fn safe_package(label: &str, device_table: &str) -> TestTempDir {
     std::fs::write(
         dir.join("faber.toml"),
         format!(
-            "[package]\nname = \"safe-switch\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n\
+            "[package]\nname = \"safe-switch\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n\
              [paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n\n{device_table}"
         ),
     )

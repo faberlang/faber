@@ -73,7 +73,7 @@ fn check_library_uses_faber_toml_source_dot_not_src_fallback() {
     let root = tempfile::tempdir().expect("temp home");
     write_file(
         &root.path().join("triga/faber.toml"),
-        "[package]\nname = \"triga\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[library]\nprovider = \"triga\"\n\n[paths]\nsource = \".\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
+        "[package]\nname = \"triga\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[library]\nprovider = \"triga\"\n\n[paths]\nsource = \".\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n",
     );
     write_file(&root.path().join("triga/math.fab"), LIB_FAB);
 

@@ -10,7 +10,7 @@ fn cpu_streamed_lanes_match_whole_transfer_with_tail() {
     fs::create_dir(package.path().join("src")).expect("source directory");
     fs::write(
         package.path().join("faber.toml"),
-        "[package]\nname = \"cpu-stream-lanes\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+        "[package]\nname = \"cpu-stream-lanes\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
     )
     .expect("manifest");
     fs::write(

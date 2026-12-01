@@ -86,7 +86,7 @@ fn default_stats_preserves_preparation_diagnostics() {
         r#"[package]
 name = "stats-fixture"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 [paths]
 source = "src"
 entry = "main.fab"

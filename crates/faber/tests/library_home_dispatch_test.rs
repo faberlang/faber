@@ -172,7 +172,7 @@ fn check_fmir_declaring_consumer_resolves_library_through_flag() {
     let provider = home.join("gradus");
     write(
         &provider.join("faber.toml"),
-        "[package]\nname = \"gradus\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[library]\nprovider = \"gradus\"\n\n[paths]\nsource = \"src\"\nlibrary_home = \"..\"\n\n[build]\nkind = \"lib\"\ntarget = \"fmir\"\ntargets = [\"fmir\", \"rust\"]\n\n[locale]\nlocale = \"en\"\n",
+        "[package]\nname = \"gradus\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[library]\nprovider = \"gradus\"\n\n[paths]\nsource = \"src\"\nlibrary_home = \"..\"\n\n[build]\nkind = \"lib\"\ntarget = \"fmir\"\ntargets = [\"fmir\", \"rust\"]\n\n[locale]\nlocale = \"en\"\n",
     );
     // A source-only cista manifest beside the Faber manifest, as the real checkout carries.
     write(
@@ -190,7 +190,7 @@ fn check_fmir_declaring_consumer_resolves_library_through_flag() {
     let consumer = provider.join("exempla/gradient-seam");
     write(
         &consumer.join("faber.toml"),
-        "[package]\nname = \"gradient-seam\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\ntarget = \"fmir\"\nkind = \"bin\"\n\n[locale]\nlocale = \"en\"\n",
+        "[package]\nname = \"gradient-seam\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\ntarget = \"fmir\"\nkind = \"bin\"\n\n[locale]\nlocale = \"en\"\n",
     );
     write(
         &consumer.join("src/main.fab"),

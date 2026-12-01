@@ -31,7 +31,7 @@ fn write_reach_library_package(dir: &std::path::Path) -> std::path::PathBuf {
 [package]
 name = "fhir-reach-library"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -145,7 +145,7 @@ fn write_nested_reach_library_package(dir: &std::path::Path) -> std::path::PathB
 [package]
 name = "fhir-reach-nested"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

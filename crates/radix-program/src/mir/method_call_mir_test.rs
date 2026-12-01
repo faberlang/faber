@@ -180,7 +180,7 @@ fn write_nested_tensor_package(dir: &std::path::Path) -> std::path::PathBuf {
 [package]
 name = "method-call-mir"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -247,7 +247,7 @@ fn write_self_provider_tensor_package(dir: &std::path::Path) -> std::path::PathB
 [package]
 name = "tensorlib"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "tensorlib"
@@ -426,7 +426,7 @@ fn write_self_provider_union_package(dir: &std::path::Path) -> std::path::PathBu
 [package]
 name = "unionlib"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [library]
 provider = "unionlib"

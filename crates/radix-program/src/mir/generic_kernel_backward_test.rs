@@ -43,7 +43,7 @@ fn generic_kernel_primal_and_companion_calls_reach_concrete_functions() {
     fs::create_dir_all(&src).expect("create package src");
     fs::write(
         dir.join("faber.toml"),
-        "[package]\nname = \"gkb\"\nversion = \"1.0.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n",
+        "[package]\nname = \"gkb\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n",
     )
     .expect("write faber.toml");
     fs::write(src.join("main.fab"), MAIN).expect("write main.fab");
@@ -118,7 +118,7 @@ fn unspecialized_generic_backward_wrapper_links_from_imported_library() {
     fs::create_dir_all(&mylib_src).expect("create library src");
     fs::write(
         libhome.join("mylib").join("faber.toml"),
-        "[package]\nname = \"mylib\"\nversion = \"1.0.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"fmir\"]\n\n[library]\nprovider = \"mylib\"\n",
+        "[package]\nname = \"mylib\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"fmir\"]\n\n[library]\nprovider = \"mylib\"\n",
     )
     .expect("write library faber.toml");
     fs::write(
@@ -155,7 +155,7 @@ fn label() → string {
     fs::create_dir_all(&app_src).expect("create app src");
     fs::write(
         dir.join("app").join("faber.toml"),
-        "[package]\nname = \"app\"\nversion = \"1.0.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n",
+        "[package]\nname = \"app\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n",
     )
     .expect("write app faber.toml");
     fs::write(

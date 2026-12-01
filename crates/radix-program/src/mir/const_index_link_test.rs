@@ -21,7 +21,7 @@ fn write_const_index_package(dir: &std::path::Path, main: &str) -> std::path::Pa
 [package]
 name = "const-index-link"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

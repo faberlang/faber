@@ -67,7 +67,7 @@ fn write_two_file_package(dir: &Path) -> String {
 [package]
 name = "c-two-file"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

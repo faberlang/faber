@@ -19,7 +19,7 @@ fn write_stats_package(dir: &std::path::Path, label: &str, source: &str) -> std:
 [package]
 name = "stats-route-{label}"
 version = "0.1.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

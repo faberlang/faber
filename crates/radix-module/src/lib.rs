@@ -110,8 +110,8 @@ use std::path::Path;
 
 /// Target identity and feature-availability queries; product capabilities are separate.
 pub use codegen::Target;
-/// Diagnostic transport, conversion, and catalog queries exposed by `diagnostics`.
-pub use diagnostics::{Diagnostic, DiagnosticConvert, is_known_diagnostic_code};
+/// Diagnostic transport, conversion, edition identity, and catalog queries exposed by `diagnostics`.
+pub use diagnostics::{Diagnostic, DiagnosticConvert, Edition, EditionParseError, is_known_diagnostic_code};
 /// Driver configuration, explicit import requests, session memo scope, and warning policy.
 pub use driver::{Config, DeviceMode, HostWorkerCount, ModuleCompileRequest, Session, WarnPolicy, apply_warn_policy};
 

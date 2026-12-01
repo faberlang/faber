@@ -196,7 +196,7 @@ fn write_compose_package(dir: &Path, library: &str, consumer: &str) -> PathBuf {
 [package]
 name = "consumer-device-composition"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"
@@ -229,7 +229,7 @@ fn write_sibling_package(dir: &Path, sibling: &str, consumer: &str) -> PathBuf {
 [package]
 name = "consumer-device-composition-sibling"
 version = "1.0.0"
-edition = "2026"
+edition = "balbus"
 
 [paths]
 source = "src"

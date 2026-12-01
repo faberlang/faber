@@ -51,15 +51,17 @@ pub const FHIR_PACKAGE_EXTENSION: &str = "fhirpkg";
 
 /// Portable manifest coordinates, without build-host metadata.
 ///
-/// These strings are preserved verbatim; format decoding does not validate their syntax or reject
-/// empty values. Manifest interpretation belongs to the package producer and consumer.
+/// `name` and `version` are preserved verbatim without syntax checks. `edition` must name a
+/// supported canonical Faber edition (`balbus`, `hyginus`, ...) and is validated on package
+/// decoding.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PackageIdentityWire {
     /// Declared package name, not a filesystem location.
     pub name: String,
     /// Declared package version text; not parsed or compared by this crate.
     pub version: String,
-    /// Declared language edition text; not an instruction to rerun analysis on load.
+    /// Declared canonical language edition name, validated against [`radix_lexer::Edition`] on
+    /// package decode; not an instruction to rerun analysis on load.
     pub edition: String,
 }
 
@@ -302,6 +304,13 @@ pub enum FhirPackageError {
     /// A record list decreases by its ordering key; `what` identifies `"module table"`,
     /// `"dependencies"`, or `"local links"`. Equal adjacent keys use the duplicate-specific errors.
     Unsorted { what: &'static str },
+    /// Package identity declared an empty or unrecognized Faber language edition.
+    UnsupportedEdition {
+        /// The edition spelling found in `PackageIdentityWire.edition`.
+        found: String,
+        /// Comma-separated canonical edition names accepted by this reader.
+        accepted: String,
+    },
 }
 
 impl std::fmt::Display for FhirPackageError {
@@ -369,6 +378,10 @@ impl std::fmt::Display for FhirPackageError {
             Self::Unsorted { what } => {
                 write!(f, "FHIR package {what} is not in canonical sorted order")
             }
+            Self::UnsupportedEdition { found, accepted } => write!(
+                f,
+                "FHIR package declares unsupported Faber edition `{found}` (supported editions: {accepted})"
+            ),
         }
     }
 }
@@ -515,6 +528,7 @@ pub fn decode_package(bytes: &[u8]) -> Result<DecodedFhirPackage, FhirPackageErr
         });
     }
 
+    validate_identity(&pkg)?;
     validate_module_table(&pkg, &modules)?;
     validate_dependencies(&pkg)?;
     validate_local_links(&pkg)?;
@@ -531,6 +545,20 @@ pub fn decode_package(bytes: &[u8]) -> Result<DecodedFhirPackage, FhirPackageErr
 // ---------------------------------------------------------------------------
 // Package-level validation
 // ---------------------------------------------------------------------------
+
+/// Validate package identity fields checked at the FHIR wire boundary.
+///
+/// Requires `identity.edition` to match a canonical lowercase [`radix_lexer::Edition`] spelling
+/// (`balbus`, `hyginus`, ...) with no extra whitespace.
+pub(crate) fn validate_identity(pkg: &FhirPackage) -> Result<(), FhirPackageError> {
+    if radix_lexer::Edition::parse(&pkg.identity.edition).is_none() {
+        return Err(FhirPackageError::UnsupportedEdition {
+            found: pkg.identity.edition.clone(),
+            accepted: radix_lexer::Edition::accepted_names(),
+        });
+    }
+    Ok(())
+}
 
 /// Check strict module-path order and exactly one flagged module matching the declared entry.
 ///
