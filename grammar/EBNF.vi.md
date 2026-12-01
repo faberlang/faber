@@ -1510,7 +1510,7 @@ binders, or array and tuple literal element stores.
   the written type is the conversion destination, then the binding is
   initialized. `biến _`, `đặt _`, and untyped destructuring reject `↤` (no
   concrete destination type).
-- `hằng T x = e` (D5.10) declares a typed **constant**; at the top of a file
+- `hằng T x = e` declares a typed **constant**; at the top of a file
   the same declaration is the module-level constant (next section). `=` states a
   compile-time fact, so `e` is evaluated while compiling (literals, arithmetic
   and the other operators on scalars, module constants, earlier constants) and
@@ -1561,10 +1561,10 @@ are always legal.
 ### Module-level constants
 
 A module declares values only as compile-time constants: `hằng T X = e` at the
-top of a file (en `const T X = e`), for example `hằng numerus LIMES = 4096`
-(D5.8, st1 R1). It is the same declaration as the block-level constant above,
+top of a file (en `const T X = e`), for example `hằng numerus LIMES = 4096`.
+It is the same declaration as the block-level constant above,
 with `=` stating a compile-time fact, and it is the only top-level value
-declaration. Module-level mutable state does not exist (D5.7): a top-level
+declaration. Module-level mutable state does not exist: a top-level
 `biến`, `đặt`, destructuring, or a runtime initializer (`←`, `↤`, `↢`) is a
 compile error, SEM062 `top_level_binding` — a runtime value belongs in a
 function. `biến T X = e` stays `varia_compile_time_initializer`, and a
@@ -1581,7 +1581,7 @@ followed by anything else is an ordinary identifier. In a `kiểu` body the
 same word is the separate `PARSE010 static_member_retired`; the type-level
 member is the constant `hằng T X = e` (see Classes).
 
-Constants are **immutable and initialized with `=` only** (D5.9), never `←`.
+Constants are **immutable and initialized with `=` only**, never `←`.
 The initializer must be evaluable at compile time: literals;
 arithmetic, comparison, bit, and logical operators on `numerus`, `thập_phân`,
 and `bivalens` scalars, plus `textus` concatenation; references to other
@@ -1605,7 +1605,7 @@ may not mention a type parameter (`praefixum_type_parameter`). A block-level bod
 is evaluated like a module constant; an inner `tiền_tố` constant runs before
 the one that contains it, and a cycle through a site is `constant_cycle`.
 
-**Build-time file embed, `nhúng` (en `embed`, D8.10).** An `=` constant at
+**Build-time file embed, `nhúng` (en `embed`).** An `=` constant at
 module level or block level, or a `kiểu` field default under any modifier
 (`hằng` constant member, `đặt`, `biến`), may take `nhúng "path"` as its initializer
 instead of an ordinary expression:
@@ -1661,7 +1661,7 @@ construction literal (`Genus { field = value }`).
   methods and its `thực_thi` contracts are declared on the type itself. Code
   elsewhere cannot add either. Allowing it would need coherence rules, and is
   revisited together with the contract features that are deferred.
-- **Contract bounds on type parameters (D1.1-D1.3).** `hàm maior<T thực_thi Orderable<T>>(T a, T b) → T`
+- **Contract bounds on type parameters.** `hàm maior<T thực_thi Orderable<T>>(T a, T b) → T`
   bounds a *callable's* type parameter to witnesses that declare that
   contract. Several bounds on one parameter join with `∩` only
   (`<T thực_thi Orderable<T> ∩ Equatable<T>>` — never a comma there; a comma
@@ -1673,10 +1673,10 @@ construction literal (`Genus { field = value }`).
   through the genus's own `thực_thi` clause instead (below). Every generic
   contract is written with its type arguments in full — `Orderable<Persona>`,
   `Orderable<T>` — never a bare name (`implet_contract_arity` on a mismatched
-  count). Satisfaction stays nominal (D1.3): a witness must declare the bound
+  count). Satisfaction stays nominal: a witness must declare the bound
   itself.
 
-- **Copy with changes (D15.1-D15.3, D6).** `Genus { field = value, … } từ source` builds a new value: the braced fields override, and every other field is copied independently of `source` (a collection or nested value is duplicated, not shared). Both `Genus { … }` and `Genus { … } từ source` are legal only where every instance field of `Genus` is visible (`SEM063` `member_private_construct` / `member_interna_construct` if any field is `@ privata` outside the defining module or `@ interna` outside the defining package). `từ` must start on the closing `}`'s line — a line-leading `từ` is instead the extraction statement (`từ p đặt x, y`). Exactly one source is legal (`construction_source_repeated` on a second same-line `từ`); the source must be the same genus type as the constructor. A labelled record takes the same suffix (`record<label: T, …> { field = value } từ source`, or a bare `{ field = value } từ source` at a destination record type): the source must be the same record type, every omitted label is taken from it, and unchanged tensor and collection fields are **shared** with the source rather than duplicated (record fields are read-only, so the sharing is not observable). `rải` was removed from construction literals (D15.4); it stays for lists and calls.
+- **Copy with changes.** `Genus { field = value, … } từ source` builds a new value: the braced fields override, and every other field is copied independently of `source` (a collection or nested value is duplicated, not shared). Both `Genus { … }` and `Genus { … } từ source` are legal only where every instance field of `Genus` is visible (`SEM063` `member_private_construct` / `member_interna_construct` if any field is `@ privata` outside the defining module or `@ interna` outside the defining package). `từ` must start on the closing `}`'s line — a line-leading `từ` is instead the extraction statement (`từ p đặt x, y`). Exactly one source is legal (`construction_source_repeated` on a second same-line `từ`); the source must be the same genus type as the constructor. A labelled record takes the same suffix (`record<label: T, …> { field = value } từ source`, or a bare `{ field = value } từ source` at a destination record type): the source must be the same record type, every omitted label is taken from it, and unchanged tensor and collection fields are **shared** with the source rather than duplicated (record fields are read-only, so the sharing is not observable). `rải` was removed from construction literals; it stays for lists and calls.
 
 ### Kernel declarations
 
@@ -1835,14 +1835,14 @@ wire operation such as `json.pange(value ↦ json)`.
 
 - `thực_thi` = implements (conformance to an `giao_ước` contract), written
   with the contract's type arguments in full
-  (`kiểu Persona thực_thi Orderable<Persona>`, D1.2).
+  (`kiểu Persona thực_thi Orderable<Persona>`).
 - Every `kiểu` member declares exactly one of `đặt` (en `let`) / `biến` (en `mut`)
-  / `hằng` (en `const`) (D16.1); there is no default — an unmarked field is a parse error: PARSE010
+  / `hằng` (en `const`); there is no default — an unmarked field is a parse error: PARSE010
   `field_modifier_missing` (D5c). The `hợp_nhất` shared-field position
   (`union_member`) keeps today's unmarked form (fork F7 held).
   `đặt T x`: per instance, set only in
   a construction literal (`Genus { field = value }`), never reassigned;
-  `Genus { … } từ p` copies it unchanged (D16.3), independent of visibility
+  `Genus { … } từ p` copies it unchanged, independent of visibility
   (`@ privata` + `đặt` is legal). `biến T x`: per instance, reassignable.
   `hằng T X = …` (en `const T X = …`): the type-level constant, one per type,
   compile-time and read-only, with the same `=` initializer as a module or
@@ -1856,7 +1856,7 @@ wire operation such as `json.pange(value ↦ json)`.
   word is `PARSE010 static_member_retired` (there is no alias) and `ra` (en
   `ref`) is `ref_field_refused`. The former `nexum` field modifier is removed
   and rejected with a migration diagnostic.
-- `kiểu` members are public by default (D5.2). `@ privata` on a member is module-scoped: accessible to the type's own methods, same-file functions, and co-located `+++ faber test` sections, and hidden outside the defining file; `@ interna` is package-scoped: accessible anywhere in the defining package and hidden outside it. A construction literal `Genus { … }` and update `Genus { … } từ p` are legal only where every instance field of `Genus` is visible (so external callers cannot bypass module-level constructors or update a public field while leaving private state stale). Reading, writing, calling, or constructing with an inaccessible member from outside its allowed scope is `SEM063` (`member_private_read`/`_write`/`_call`/`_construct`, or `member_interna_read`/`_write`/`_call`/`_construct`); `@ công_khai` on a member is a redundant-annotation warning `WARN028` (`redundant_member_publica`), an error when warnings are denied.
+- `kiểu` members are public by default. `@ privata` on a member is module-scoped: accessible to the type's own methods, same-file functions, and co-located `+++ faber test` sections, and hidden outside the defining file; `@ interna` is package-scoped: accessible anywhere in the defining package and hidden outside it. A construction literal `Genus { … }` and update `Genus { … } từ p` are legal only where every instance field of `Genus` is visible (so external callers cannot bypass module-level constructors or update a public field while leaving private state stale). Reading, writing, calling, or constructing with an inaccessible member from outside its allowed scope is `SEM063` (`member_private_read`/`_write`/`_call`/`_construct`, or `member_interna_read`/`_write`/`_call`/`_construct`); `@ công_khai` on a member is a redundant-annotation warning `WARN028` (`redundant_member_publica`), an error when warnings are denied.
 - A type may refer to itself: `hợp_nhất Expr { Adde { Expr sinister, Expr dexter } }`
   and `kiểu Nodus { Nodus ∪ nihil next }` need no keyword and no box type.
   Values have reference semantics, so the indirection is implied; a backend
@@ -1875,7 +1875,7 @@ is a top-level function that takes the contract type. Contract inheritance (a
 contract that requires another), associated types, and retroactive
 conformance are deferred.
 
-**The one ordering contract, `Orderable<T>` (D1.4).** Norma declares it (`norma:order`) as an ordinary `giao_ước` with one method, `compare(T other) → numerus`: negative, zero, or positive when `self` sorts before, with, or after `other`. A `kiểu` opts in by naming itself (`thực_thi Orderable<Persona>`, D1.1-D1.3); satisfaction stays nominal. The compiler recognizes the contract by a mark on its declaration, never by its name: `@ radix contract "ordering"` (C2). That mark is what lets the contract drive language-level behaviour a plain `giao_ước` cannot: **`≺ ≻ ≼ ≽` on a conforming type call its one `compare`**, so the glyphs and `compare` can never disagree; **`numerus`, `thập_phân`, `textus`, and `instans` conform without any code** (integers by value, floats by IEEE 754 totalOrder so NaN sorts above every number — the bare comparison glyphs on `thập_phân` stay IEEE, where NaN compares `sai`; text by Unicode code point; instants by time); and **tuples order lexicographically** when every element conforms. There is no contract tower and no default method (D1.10): a bound generic uses the contract the same way, `hàm maior<T thực_thi Orderable<T>>(T a, T b) → T`. `@ radix` stays reserved for compiler-owned metadata; an application must not write it, and today `"ordering"` is the only recognized role.
+**The one ordering contract, `Orderable<T>`.** Norma declares it (`norma:order`) as an ordinary `giao_ước` with one method, `compare(T other) → numerus`: negative, zero, or positive when `self` sorts before, with, or after `other`. A `kiểu` opts in by naming itself (`thực_thi Orderable<Persona>`); satisfaction stays nominal. The compiler recognizes the contract by a mark on its declaration, never by its name: `@ radix contract "ordering"` (C2). That mark is what lets the contract drive language-level behaviour a plain `giao_ước` cannot: **`≺ ≻ ≼ ≽` on a conforming type call its one `compare`**, so the glyphs and `compare` can never disagree; **`numerus`, `thập_phân`, `textus`, and `instans` conform without any code** (integers by value, floats by IEEE 754 totalOrder so NaN sorts above every number — the bare comparison glyphs on `thập_phân` stay IEEE, where NaN compares `sai`; text by Unicode code point; instants by time); and **tuples order lexicographically** when every element conforms. There is no contract tower and no default method: a bound generic uses the contract the same way, `hàm maior<T thực_thi Orderable<T>>(T a, T b) → T`. `@ radix` stays reserved for compiler-owned metadata; an application must not write it, and today `"ordering"` is the only recognized role.
 
 ### Type Aliases
 
@@ -1883,7 +1883,7 @@ conformance are deferred.
 ### Enums
 
 
-`liệt_kê` (an enum) and `hợp_nhất` (a tagged union) are **data only** (D9.1): a
+`liệt_kê` (an enum) and `hợp_nhất` (a tagged union) are **data only**: a
 `hàm` member inside either body is a parse error (`sum_type_function`,
 recovered so parsing resumes at the next member), and an `thực_thi` clause on
 either header is a parse error (`sum_type_implements`) before the body is even
@@ -1891,7 +1891,7 @@ read. Shared behavior over an `liệt_kê`/`hợp_nhất` value is an ordinary
 top-level function that takes the type, the same posture `giao_ước` already
 uses for contract default bodies.
 
-An `liệt_kê` converts without user code (D9.4). A member's discriminant is the
+An `liệt_kê` converts without user code. A member's discriminant is the
 authored number, or the previous member's number plus one; the first member
 defaults to `0`. A string-valued member has no discriminant.
 
@@ -1920,7 +1920,7 @@ Variant lists are an item list: comma required between variants, forbidden
 after the last. Payload fields inside a variant are a declaration block
 (genus-style, no commas).
 
-**Union overlap access (D9.2):** a call, read, or write on a field/method name
+**Union overlap access:** a call, read, or write on a field/method name
 through a union (`hợp_nhất` or `∪`) value type-checks when **every**
 constituent exposes it with the **same declared type**, then dispatches per
 the value's actual member at runtime — access is not restricted to a common
@@ -1978,11 +1978,11 @@ case is the author's choice.
 ### Modules (`vùng`)
 
 
-`vùng NAME` (en `module NAME`, D7.7) optionally names the file. It is legal only as the file's very first declaration, before any import or other statement, and at most once (a second `vùng` is `module_declaration_duplicate`; one that is not first is `module_declaration_misplaced`). The spelling is contextual: `vùng` is claimed only in that leading, statement-initial position immediately followed by an identifier, so it stays an ordinary identifier everywhere else (a field, a local, a parameter named `vùng`).
+`vùng NAME` (en `module NAME`) optionally names the file. It is legal only as the file's very first declaration, before any import or other statement, and at most once (a second `vùng` is `module_declaration_duplicate`; one that is not first is `module_declaration_misplaced`). The spelling is contextual: `vùng` is claimed only in that leading, statement-initial position immediately followed by an identifier, so it stays an ordinary identifier everywhere else (a field, a local, a parameter named `vùng`).
 
 The declared name does two jobs. It is the file's **default import name**: `nhập từ "library:geo"` binds `geometria` when that file declares `vùng geometria`, instead of the last path segment. Two imports that would default to the same name are a compile error; alias one with `như`. There is no warning when the declared name differs from the file's own name — the name is never visible on the import line — but an explicit alias (`nhập từ "library:geo" geo`) is always available.
 
-It is also the **module doc anchor** (D7.3, D7.6): the comment block directly above `vùng` (with no blank line between) is the file's module documentation, replacing the older "first block in the file" rule. A file without `vùng` keeps today's behaviour on both counts: the default import name is the last path segment, and the leading comment block attaches forward to whatever follows it.
+It is also the **module doc anchor**: the comment block directly above `vùng` (with no blank line between) is the file's module documentation, replacing the older "first block in the file" rule. A file without `vùng` keeps today's behaviour on both counts: the default import name is the last path segment, and the leading comment block attaches forward to whatever follows it.
 
 ### Imports
 
@@ -2023,7 +2023,7 @@ into `faber.<module>.<verb>` calls. It is not a wildcard re-export and does not 
 - **Generic policy arguments (`thông_qua V`).** A declaration may abstract a policy parameter (`policy_param ::= 'thông_qua' IDENTIFIER`) with an optional scoped domain and an optional bare-member default (`thông_qua P ∈ MyEnum = tổng`, `thông_qua P ∈ [a, b] = a`, mirroring `kích_thước N = 4`). A written `∈` domain resolves during lowering to its member set: a named `liệt_kê` supplies its variants and a written `[a, b]` list supplies its members. Lowering rejects a duplicate list member (`policy_domain_duplicate_member`), an unknown or non-enum named domain (`unknown_type`) and a default outside the resolved domain (`policy_arg_outside_domain`); bounded function calls check concrete arguments for membership (`policy_arg_outside_domain`) and require forwarded policy domains to be subsets (`policy_domain_not_subset`); an unbounded forwarded policy cannot satisfy a bounded parameter. Unbounded callee parameters retain the locale policy vocabulary check. The tensor `rope` and `softmax` policy rows also require forwarded domains to be subsets of their respective admitted words; unbounded forwarding is rejected. A call supplies the policy inside its angle list as `thông_qua <word>` (`policy_arg ::= 'thông_qua' (IDENTIFIER | '_')`): `call<thông_qua sum>(...)`, `call<size K, thông_qua asc>(...)`, `call<thông_qua V>(...)` forwarding a caller's policy parameter. The hole spelling `thông_qua _` is the policy inference hole, carried through generic arguments as an unsolved inference variable: an unsolved hole is refused (`SEM008 policy_hole_unsolved`; solving from context is not wired yet), a hole in a parameter or return signature is refused (`policy_hole_in_signature`; declare `thông_qua P` explicitly), and a bare `_` in a policy slot is `policy_hole_requires_via` directing the author to `thông_qua _`, mirroring `size _`. A policy modifier is only ever an angle-list argument; the trailing form `call(...) thông_qua sum` is `call_trailing_via_policy`, so trailing `thông_qua` keeps its meanings on `↦` / `↤` / `↠` / `↞` conversions, `conversio_tail`, and the `reduce thông_qua` / `scan thông_qua` / `sort thông_qua` heads. Policy words are bare words: `<thông_qua ∑>` does not parse as a policy. Tensor method rows fix their own words and order: `x.rope<size D, thông_qua interleaved | half>` defaults to `interleaved`, admits `half`, and reports `rope_generic_order` when `<thông_qua …>` precedes `<size …>`; `x.softmax<thông_qua full | causal>()` defaults to `full` and admits `causal`. `.rope_half` and `.softmax_causal` are retired (`rope_half_retired`, `softmax_causal_retired`).
 - **Indexed operations.** `src.gather(ids)` keeps its one-argument form (row gather over a rank-one `tensor<u32, [n]>` ids operand, result `[n, ..]`). The ruled static-axis forms are `src.gather(trục k, ids)` and `dst.scatter(trục k, ids, src)`: `k` is a compile-time axis of the source or destination, the ids operand is a rank-one `tensor<i32, [n]>` or `tensor<u32, [n]>`, the gather result is the source shape with `dims[k] = n`, and the scatter result is the destination shape. Scatter's default is overwrite, written by omitting the policy (there is no `thông_qua replace` / `thông_qua set` word); the accumulation policies are the angle-list policy argument, `dst.scatter<thông_qua sum | product | max | min>(trục k, ids, src)`. These calls parse; their semantic admission and the AIR-only indexed nodes that will carry them are not wired yet, so the planned axis-marker diagnostics (`SEM057 axis_marker_required` for a bare integer in the first argument and `axis_marker_unexpected` for an `trục` elsewhere) are not emitted until the static-axis signatures are registered and their diagnostic tests exist, and the MIR bridge's dispatch refusal (`air_to_mir_indexed_gather_dispatch_unsupported` / `air_to_mir_indexed_scatter_dispatch_unsupported`) is kept until the device lowering lands, so no program runs a partial kernel.
 - Applied `NATURAL` arguments are `kích_thước` capacities, not width markers. Bounded `lista`, `queue`, `stack`, `textus` and `ascii` require `kích_thước`; bare `queue<T, N>`, `stack<T, N>`, `textus<N>` and `ascii<N>` are `SEM008 capacity_needs_size`, and bare list counts are `SEM008 list_count_needs_size`. The count hole is `kích_thước _` (en `size _`); bare `_` is `SEM008 capacity_hole_requires_size`, while `_` in a type slot remains a type hole. Width markers such as `i32` and `f32` stay the separate `widthTypeSugar` production below.
-- **Convert hints are not type arguments (D11.9).** A hint (`hex` / `bin` / `oct` / `be` / `le` / `code`) is a `thông_qua` clause on the `↦` conversion, never a further argument of the target type (see Runtime conversion). The retired spellings are parse errors with a pointer at the clause: a hint as a further type argument of a scalar head (`ascii<N, hex>`, `littera<code>`; the wrapped numeric heads `numerus<W, hex>` and `thập_phân<f64, be>` are rejected whole as `numeric_wrapper_retired`, see Sized primitives) is `conversio_hint_type_argument`, and a bracketed hint tail after the target (`lista<b8, 16><le>`, `vector<u32, kích_thước 4><be>`) is `conversio_hint_tail_argument`. Only scalar heads are checked, so a user type named like a hint stays a legal argument of a collection target (`↦ lista<code>`).
+- **Convert hints are not type arguments.** A hint (`hex` / `bin` / `oct` / `be` / `le` / `code`) is a `thông_qua` clause on the `↦` conversion, never a further argument of the target type (see Runtime conversion). The retired spellings are parse errors with a pointer at the clause: a hint as a further type argument of a scalar head (`ascii<N, hex>`, `littera<code>`; the wrapped numeric heads `numerus<W, hex>` and `thập_phân<f64, be>` are rejected whole as `numeric_wrapper_retired`, see Sized primitives) is `conversio_hint_type_argument`, and a bracketed hint tail after the target (`lista<b8, 16><le>`, `vector<u32, kích_thước 4><be>`) is `conversio_hint_tail_argument`. Only scalar heads are checked, so a user type named like a hint stays a legal argument of a collection target (`↦ lista<code>`).
 - Type arguments admit the hole forms: `lista<∪>` infers a heterogeneous element union and `tabula<K, ∪>` a heterogeneous value union; `lista<_>` keeps the monomorphic single-inhabitant hole.
 - Explicit generic call-site lists use the same `typeArguments` production: `id<_>(x)` is a type hole (equivalent to omitted `id(x)` for a one-param callee), and mixed lists such as `both<_, textus>(a, b)` are legal. Arity stays exact (`both<_>` is still one argument). `∪` in that list is rejected (`explicit_union_type_arg_unsupported`): a callee type param is a monomorphic witness slot.
 - `labeledTypeArgument` is the optional label prefix on `bộ` type arguments only (`bộ<gx: f32, T>`; mixed labeled/unlabeled legal). A label in a non-`bộ` list (`f<gx: T>(x)`, `lista<gx: T>`) is a parse error. Absence is the only unlabeled form; there is no `_: T` spelling. Keyword spellings are legal labels under the contextual law (`bộ<hằng: A>`).
@@ -2069,13 +2069,13 @@ functio apply((numerus) → numerus ⇥ textus op, numerus n) → numerus ⇥ te
 | `textus<kích_thước N>` | shipped; bounded Unicode string; `N` is a `kích_thước` / `NATURAL` capacity, not a width marker. `textus<kích_thước _>` (en `string<size _>`) is the capacity hole (infer `N`; otherwise run-time bound — admitted, scheduled (K14), not shipped); bare `textus<_>` is refused by `capacity_hole_requires_size`. |
 | `ascii`    | ASCII-only string |
 | `ascii<kích_thước N>` | shipped; bounded ASCII string; `N` is a `kích_thước` / `NATURAL` capacity, not a width marker. `ascii<kích_thước _>` (en `ascii<size _>`) is the capacity hole (infer `N`; otherwise run-time bound — admitted, scheduled (K14), not shipped); bare `ascii<_>` is refused by `capacity_hole_requires_size`. |
-| `littera`  | en `char`; one Unicode scalar value (D10.1–10.2): a 4-byte value that never allocates (Rust `char`, Go `rune`). Element of `textus` / `ascii` iteration and of `textus[i]` / `ascii[i]` indexing. Grapheme clusters are norma library work, not this type. |
+| `littera`  | en `char`; one Unicode scalar value: a 4-byte value that never allocates (Rust `char`, Go `rune`). Element of `textus` / `ascii` iteration and of `textus[i]` / `ascii[i]` indexing. Grapheme clusters are norma library work, not this type. |
 | `forma`    | captured template + params |
 | `numerus`  | integer (default `i64`) |
 | `môđun<W>` | en `wrapping<W>`; modular word, signed or unsigned (N7e); a store reduces modulo 2^W |
 | `saturatus<W>` | en `saturating<W>`; saturating integer; a store clamps at both ends of W |
-| `exactus<W>` | en `trapping<W>`; the trapping policy spelled out (D11.8, N7a): the same type as the bare marker `W`, and a store traps when the value does not fit |
-| `inf` | the unbounded integer (D11.5): a width marker in the `numerus` family with no upper or lower bound, spelled `inf` in every locale (no keyword). `inf`, `exactus<inf>`, `môđun<inf>` and `saturatus<inf>` (en `trapping<inf>`, `wrapping<inf>`, `saturating<inf>`) all name this one type; the wrapped `inf` is retired. **Shipped:** the type, big literals, the join, store and conversion rules, exact run-time arithmetic, and the host-only rejections, on the MIR runner, Rust, TypeScript, Go and Python, in part on the Racket (`sexp`) target, and on Haskell as native `Integer`. Swift carries it through `FaberRuntime.Magnus` and fails closed with a named diagnostic on the forms it does not lower; LLVM and Wasm have no unbounded carrier and fail closed with a named diagnostic. Metal, WGSL and AIR never carry it; see The unbounded integer `inf`. |
+| `exactus<W>` | en `trapping<W>`; the trapping policy spelled out: the same type as the bare marker `W`, and a store traps when the value does not fit |
+| `inf` | the unbounded integer: a width marker in the `numerus` family with no upper or lower bound, spelled `inf` in every locale (no keyword). `inf`, `exactus<inf>`, `môđun<inf>` and `saturatus<inf>` (en `trapping<inf>`, `wrapping<inf>`, `saturating<inf>`) all name this one type; the wrapped `inf` is retired. **Shipped:** the type, big literals, the join, store and conversion rules, exact run-time arithmetic, and the host-only rejections, on the MIR runner, Rust, TypeScript, Go and Python, in part on the Racket (`sexp`) target, and on Haskell as native `Integer`. Swift carries it through `FaberRuntime.Magnus` and fails closed with a named diagnostic on the forms it does not lower; LLVM and Wasm have no unbounded carrier and fail closed with a named diagnostic. Metal, WGSL and AIR never carry it; see The unbounded integer `inf`. |
 | `thập_phân`  | float (default `f64`) |
 | `bivalens` | boolean |
 | `nihil`    | null |
@@ -2097,7 +2097,7 @@ bytes; it is not a list of numbers, so `lista<b8>` converts to `lista<u8>`
 only with an explicit `↦` and never widens to `lista<int>` or `lista<b16>`.
 `ascii<kích_thước 1>` is an ordinary ASCII string of
 length one (the type of `'x'`), not a separate character type; it widens
-implicitly `ascii<kích_thước 1> → littera → textus` (D10.5), so `s[i] ≡ '\n'` keeps
+implicitly `ascii<kích_thước 1> → littera → textus`, so `s[i] ≡ '\n'` keeps
 working across the chain.
 
 A sized numeric type is written as its **bare width marker** (not a user type parameter): `i2`..`i64`, `u1`..`u64` (non-native widths `u1`..`u63` and `i2`..`i63` excluding `{8, 16, 32}` pack contiguously LSB-first into row-padded 32-bit words in `tensor<uK|iK, …>` and sit in the next native register as standalone scalars; `i1` is refused), `d64`, `inf` (the integer family) and `f16`, `bf16`, `f32`, `f64` (the float family). The three policy words wrap a marker and keep their `<W>` argument:
@@ -2142,8 +2142,7 @@ width. Integer literals in a decimal context are rejected
 (`decimal_integer_literal_rejected`); write `1.0` or convert explicitly with
 `↦`, as for every crossing between number families. A decimal literal with more
 than eight fraction digits into `d64` is a compile error: a written literal is
-never silently changed, while a computed value is rounded by the slot. Display
-(D2.6): with a `¶` spec the value prints exactly as the spec says (`12.5 ¶
+never silently changed, while a computed value is rounded by the slot. Display: with a `¶` spec the value prints exactly as the spec says (`12.5 ¶
 ".2"` is `12.50`, rounding half-even when the spec cuts digits); without one
 (`print`, `§` holes) it prints the shortest form with trailing zeros dropped,
 `12.5` and `12`, never `12.50` or `12.0`. A decimal stores its value only, with
@@ -2158,8 +2157,7 @@ convert hint is never a type argument, so there is no hint hole; hints are
 
 ### Numeric model
 
-The numeric rules below are D11.1–D11.8 and the operator rulings of
-2026-09-29/30 (delivery spec `d11-6-widening-delivery.md` §3). They apply to
+The numeric rules below apply to
 scalars on the host; tensors and kernels follow the same store rule
 per element, with the device profile of ruling 18.
 
@@ -2219,11 +2217,11 @@ and construction fields). Under ruling 51 a compile-time-known value (a literal,
 a named constant or an expression made only of those) is checked
 at the store at compile time: a misfit into a trapping cell is a compile error and
 a `môđun<W>` or `saturatus<W>` cell applies its policy.
-The unbounded integer `inf` (D11.5) is a type (see its subsection below), so a
+The unbounded integer `inf` is a type (see its subsection below), so a
 bounded expression still obeys the 64-bit range above and an `inf` slot never
 applies a size policy.
 
-The D11.8 naming frame puts the policy outside and the representation inside:
+The naming frame puts the policy outside and the representation inside:
 en `trapping<W>`, `wrapping<W>`, `saturating<W>`; la `exactus<W>`, `môđun<W>`,
 `saturatus<W>`. A bare marker takes its domain's default policy (`u8` is
 `trapping<u8>`; integers and `d64` trap, floats follow IEEE).
@@ -2423,7 +2421,7 @@ integers of any width and policy `≡`/`≢` compare by exact value, as `≺` do
 across number families they are unchanged.) A comparison stores nothing, so the family-crossing rule
 does not reach it.
 
-**Conversion.** `↦` is the checked, recoverable form (D1.11: `∷` states only
+**Conversion.** `↦` is the checked, recoverable form (`∷` states only
 what the compiler can prove, and `↦` is a check). Into a trapping integer type
 it is a magnitude-checked narrowing that fails through `⇥`, `⊥` or `bẫy`. Into
 a `wrapping<W>` type it reduces the exact source value modulo 2^W, and into a
@@ -2445,8 +2443,7 @@ error naming the store; declare a wider slot, or write `↦` with a `⊥` defaul
 There is no exemption. An `inf` type is rejected in an AIR-lane function
 outright (`air_unbounded_integer`): AIR has no representation for a heap value.
 
-**The unbounded integer `inf` (D11.5; F9 rulings 32–50, operator-ruled
-2026-09-30).** `inf` is the opt-in integer with no range: every integer is a
+**The unbounded integer `inf`.** `inf` is the opt-in integer with no range: every integer is a
 value, ∞ and NaN are not (`inf` has no upper bound; ∞ is not one of its
 values). It is never a default and is never inferred from bounded operands; an
 author writes `inf` in a slot or converts with `↦ inf`. Its rules in full:
@@ -2804,7 +2801,7 @@ needs all four combinations or a `mặc_định`. A missing variant or combinati
 an error that names one uncovered case. The multi-subject form parses today —
 subjects and an arm's patterns are separated by `cùng`
 (`trường_hợp đúng cùng sai`) — and its coverage is checked over the product,
-but its lowering is **admitted, not shipped** (D22.4, the `dms` unit): the Rust
+but its lowering is **admitted, not shipped**: the Rust
 emitter lowers it, while the MIR runner, TypeScript, Go and Haskell reject it (for example `unsupported MIR lowering: multi-subject phân_tích before
 switch MIR lowering`). Open types (`numerus`, `textus`, …)
 are complete only with a catch-all arm. When coverage cannot be computed for a
@@ -3025,10 +3022,10 @@ they never apply to text: a `textus` right operand is rejected with a
 diagnostic that points to the `contains` method. The former keywords `intra`
 and `inter` are retired from the grammar.
 
-**Format operator (`¶`, U+00B6, D2.1–D2.5, D2.7):** `value ¶ "spec"` renders a
+**Format operator (`¶`, U+00B6):** `value ¶ "spec"` renders a
 built-in value as `textus`. It pairs with `§`: `§` marks *where* a value
 goes, `¶` says *how* it is shown — `"Summa: §"(pretium ¶ ".2")`. `¶` is an
-**operator, not an arrow**, because it cannot fail (D2.4): it is a pure
+**operator, not an arrow**, because it cannot fail: it is a pure
 computation like `+` or `≡`, with no state change, no control flow, and no
 failure path. A malformed spec, or a spec that does not fit the left side's
 type, is a compile error (pass 1 checks only that a literal is present; pass
@@ -3058,17 +3055,17 @@ only the parts that make sense: `[fill][align][sign][0][width][.precision][kind]
 - **`instans`:** named presets only (`iso`, `date`, `time`); no
   strftime-style patterns (norma work, if ever).
 - **Left out on purpose:** thousands separators (country-aware, so library
-  work, not this operator) and computed specs (D2.2).
+  work, not this operator) and computed specs.
 - **Split from `↦`:** `↦ ascii<kích_thước N> thông_qua hex` is exact conversion — fixed width,
   fails if the value does not fit; `¶` is display — width is a minimum that
   grows to fit, and never fails.
 - **No word twin:** `¶` is the same glyph in every locale, like `✓ ✗`.
-- `d64` decimals print as decimal numbers (D2.6): with a spec, exactly what the
+- `d64` decimals print as decimal numbers: with a spec, exactly what the
   spec says (`12.5 ¶ ".2"` is `12.50`, digits cut below the carrier's scale
   round half-even); without one, the shortest form with trailing zeros dropped
   (`12.5`, `12`).
 
-**Edge-case outputs (D2.7):** `NaN` / `∞` / `-∞` print as `NaN`, `∞`, `-∞`
+**Edge-case outputs:** `NaN` / `∞` / `-∞` print as `NaN`, `∞`, `-∞`
 (precision does not apply); a negative number in hex/bin/oct prints sign plus
 digits (`-42 ¶ "x"` = `-2a`), not two's complement (`↦ ascii<kích_thước N> thông_qua hex` stays
 the strict tool and rejects negatives); `textus` width counts `littera`
@@ -3110,14 +3107,14 @@ The `↦` glyph (U+21A6, "rightwards arrow from bar") is the runtime value conve
 - `n ↦ ascii<kích_thước N> thông_qua hex|bin|oct` — shipped; fixed-width lowercase digits, zero-padded to `N`, with overflow and negative sources rejected.
 - `n ↦ ascii<kích_thước _> thông_qua hex|bin|oct` — shipped for const-foldable numerus sources; the hole is solved to the source digit count. Runtime sources leave the hole unsolved and require explicit `N`.
 
-**The `thông_qua` clause (D11.9).** A convert hint is a clause on the conversion, not a type argument: `"ff" ↦ i32 thông_qua hex`, `65 ↦ littera thông_qua code`, `lista<b8>[0 ‥ 2] ↦ u16 thông_qua le ↦ b16 ↦ f16 ↦ f32`. The grammar is `conversio_expr := '↦' type_annotation via_clause? inline_default?` and `via_clause := 'thông_qua' IDENTIFIER`.
+**The `thông_qua` clause.** A convert hint is a clause on the conversion, not a type argument: `"ff" ↦ i32 thông_qua hex`, `65 ↦ littera thông_qua code`, `lista<b8>[0 ‥ 2] ↦ u16 thông_qua le ↦ b16 ↦ f16 ↦ f32`. The grammar is `conversio_expr := '↦' type_annotation via_clause? inline_default?` and `via_clause := 'thông_qua' IDENTIFIER`.
 
 - `thông_qua` is contextual: it is claimed only on the conversion's own line, immediately after the target type. Everywhere else it is an ordinary identifier (radix corpora contain 186 real uses of `thông_qua` as an identifier: gradus 129, examples 29, inferentia 26, norma 2).
 - The hint (`hex`, `bin`, `oct`, `be`, `le`, `code`) is a compile-time identifier that selects the conversion row. It is not part of the target type and it is not a keyword. The set is exactly those six (there is no `Radix` hint; `Bits` retired, see below). Hint spellings are the same short English identifiers in every locale; the word `thông_qua` itself is per-locale (`thông_qua` in en and la).
 - The clause binds tighter than the `⊥` default: `x ↦ u32 thông_qua hex ⊥ 0` is `(x ↦ u32 thông_qua hex) ⊥ 0`. Conversions chain, each hop with its own clause.
 - Whether a hint is known, and whether the target takes one, is semantic (lowering), not grammar.
 
-**Retired spellings.** Before D11.9 a hint was written as the second type argument of the `↦` target (`ascii<N, hex>`, `littera<code>`) or as a bracketed tail (`lista<b8, 16><le>`). Both are rejected at parse time (`conversio_hint_type_argument`, `conversio_hint_tail_argument`); the `thông_qua` clause is the only spelling.
+**Retired spellings.** Previously, a hint was written as the second type argument of the `↦` target (`ascii<N, hex>`, `littera<code>`) or as a bracketed tail (`lista<b8, 16><le>`). Both are rejected at parse time (`conversio_hint_type_argument`, `conversio_hint_tail_argument`); the `thông_qua` clause is the only spelling.
 
 The hint selects the conversion row. `hex` / `bin` / `oct` / `be` / `le` / `code` are convert hints in the `thông_qua` clause, not keywords and not new `baseType` productions. For ascii output, `hex` / `bin` / `oct` select the lowercase fixed-width digit pack; the hint is not part of type identity. Target support is not a grammar production (see Target Support).
 
@@ -3130,7 +3127,7 @@ The hint selects the conversion row. `hex` / `bin` / `oct` / `be` / `le` / `code
 - `thông_qua Bits` — **retired**. A bit pattern is a `bN` value (`b8`, `b16`, `b32`, `b64`), and the one rule is: from a number, `↦` converts the value; from bits, `↦` to a same-width type reads those bits as that type. A float to its pattern is `x ↦ b32` (b16 for f16 and bf16, b64 for f64); a pattern to a float is `p ↦ f32`; a number that holds a pattern says so in one step, `u16 ↦ b16 ↦ f16`. `n ↦ f32` on a `u32` stays the value conversion. Every `thông_qua Bits` spelling is `SEM016` (`conversio_via_bits_retired`), whose help names the `↦ bN` replacement.
 - `W ↦ lista<b8, kích_thước N> thông_qua be` / `… ↦ lista<b8, kích_thước N> thông_qua le` — shipped on the checker, the MIR runner and Rust, for a sized numeric source `W` (`i16` / `u16` / `i32` / `u32` / `i64` / `u64` / `f32` / `f64`) and a target `lista<b8, kích_thước N>` whose `N` equals the source element's byte width. The `thông_qua le` / `thông_qua be` hint is required: no hint, or any other hint, is `SEM016` `numeric_to_octeti_unspecified`, and a wrong `N` is `SEM016` `octeti_endian_width_mismatch`. The row cannot fail — no recovery channel, no `⊥` — and it is bit-exact: two's-complement integers and IEEE-754 bits, so NaN payloads and `-0.0` survive the round trip. An unsized `int` source, an 8-bit source (write `x ↦ b8`, with no clause; there is no `lista<b8, kích_thước 1>` row) and an unsized `lista<b8>` target keep `numeric_to_octeti_unspecified`. Go declines the row by name (`go_scalar_octeti_conversio_unsupported`), and the other targets refuse bounded `lista<b8, kích_thước N>`. Register targets take the clause today: `v ↦ lista<b8, kích_thước 16> thông_qua le`, `corpus[0 ‥ 16] ↦ vector<u32, kích_thước 4> thông_qua be`.
 - `'A' ↦ u32 thông_qua code` — shipped; the code point as a `u32` (`u32` holds every code point, as Rust's `char as u32`); the source must be `littera`. `65 ↦ littera thông_qua code` — shipped; builds the character for that code point, failing above U+10FFFF and on a surrogate. `code` is a `thông_qua` hint like `hex`/`le`; any other hint on these targets, or a source/target type other than `littera`/`u32`, is `SEM016` (`code_hint_pair_mismatch`).
-- `n ↦ textus` / `n ↦ ascii` / `n ↦ littera` — a number's digits (D10.6): `7 ↦ textus` = `"7"`, `7 ↦ ascii` = `"7"`, `7 ↦ littera` = `'7'`; `littera` fails outside 0–9 (`42 ↦ littera` fails, two letters).
+- `n ↦ textus` / `n ↦ ascii` / `n ↦ littera` — a number's digits: `7 ↦ textus` = `"7"`, `7 ↦ ascii` = `"7"`, `7 ↦ littera` = `'7'`; `littera` fails outside 0–9 (`42 ↦ littera` fails, two letters).
 - `littera ↦ numerus` — parses the digit, failing otherwise (as `"22" ↦ numerus` parses).
 - `littera ↦ textus` — the one-letter string; never fails.
 - `textus ↦ littera` — the only letter; fails unless the text is exactly one letter.
@@ -3147,7 +3144,7 @@ for wrapping arithmetic.
 
 **Default channel (`⊥`):** `⊥` (U+22A5 UP TACK) supplies a value when a
 conversion or a failable call fails: `hằng numerus n ← "abc" ↦ numerus ⊥ 0`,
-or `hằng numerus n ← risum() ⊥ 0` (X3, D17.7) when `risum` is failable. On a
+or `hằng numerus n ← risum() ⊥ 0` when `risum` is failable. On a
 conversion it is written immediately after the conversio target (`↦ T ⊥
 default`) or after the value of a `↤` assignment; on a call it is written
 immediately after the complete call chain (`f(x).m() ⊥ default`).
@@ -3696,7 +3693,7 @@ ordinary postfix `conversio` materializes the resulting conversation handle.
   a `la` file uses the Latin ones only.
 - `sermo ↦ T` materializes inbound frames into one value of type `T` using
   the type-directed collector for `T`.
-- **`sermo<O, R>` (D6.11, D6.12).** A conversation carries its types: `O` is
+- **`sermo<O, R>`.** A conversation carries its types: `O` is
   what the caller sends (the opener; `nihil` when the call sends none) and
   `R` is each item frame back. `sermo` (en `channel`) takes zero or exactly
   two type arguments — bare `sermo` means `sermo<valor, valor>`, the same
@@ -3758,7 +3755,7 @@ surfaces are not Norma declarations.
 
 `đầu_tiên` and `ultima` are ordinary method names, not transform keywords.
 
-`ordina(key)` (D1.7) sorts a `lista` in place by a key selector. The zero-argument
+`ordina(key)` sorts a `lista` in place by a key selector. The zero-argument
 forms `ordina()` / `sắp_xếp()` sort by the element's natural order; `sắp_xếp()`
 returns a new list and leaves the receiver untouched. These sorts are **stable**.
 The key selector's result must be a number or `textus`; other key types are
@@ -3773,9 +3770,9 @@ The optional `tại` coordinate clause names the index a loop is walking. The
 en reader spelling is "at": `lặp từ grid tại [r, c]` reads as iterating
 `grid` at coordinates `[r, c]`.
 
-- **`lista`** (D3.1): one name binds the element's position
+- **`lista`**: one name binds the element's position
   (`lặp từ items tại [i] đặt v`).
-- **`tabula`** (D3.1-D3.3): one name binds the entry's key
+- **`tabula`**: one name binds the entry's key
   (`lặp từ m tại [k] đặt v`); a composite-key
   `tabula<bộ<K1, …, Kn>, V>` takes N names, one per part of the `bộ`
   key, in declared part order.
@@ -3801,14 +3798,14 @@ en reader spelling is "at": `lặp từ grid tại [r, c]` reads as iterating
   arithmetic, extra coordinates, mismatched extents and nested lane
   permutations remain refused. Existing own-row stores are unchanged.
 
-**Composite-key index (D3.2, D3.3).** The same bracket-list shape indexes a
+**Composite-key index.** The same bracket-list shape indexes a
 composite key outside a loop, too: on a `tabula<bộ<K1, …, Kn>, V>`,
 `m[[k1, …, kn]]` reads or writes the entry keyed by that `bộ` — an
 ordinary index expression, not a distinct production. A bracket list of the
 wrong part count or part type falls through to the ordinary map-index
 type-mismatch report.
 
-**Hashable keys and elements (D3.4).** A `tabula` key or `copia` element must
+**Hashable keys and elements.** A `tabula` key or `copia` element must
 be hashable: no `thập_phân` of any width (NaN breaks equality; ±0 hash apart on
 some targets), no mutable collection (`lista`, `tabula`, `copia`, and the
 other reference collections), no `valor`/`json`/`regex`. `bộ`, `kiểu`,
