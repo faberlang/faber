@@ -1751,6 +1751,50 @@ fn vector_exemplar_directory_is_its_own_suite() {
 }
 
 #[test]
+fn case_and_operator_group_directories_are_their_own_suites() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference");
+    // A nested suite manifest must not hide either cluster from the parent reference walk.
+    let mut walked = Vec::new();
+    super::find_cases(&root, &mut walked).unwrap_or_else(|error| panic!("reference walk: {error}"));
+    for name in ["case", "operator-group"] {
+        let dir = root.join(name);
+        assert!(
+            dir.join("corpus.toml").is_file(),
+            "{name}: the cluster directory is its own suite root"
+        );
+        let loaded = super::load_suite(&dir, "clif-jit")
+            .unwrap_or_else(|error| panic!("{name} suite: {error}"));
+        assert!(!loaded.cases.is_empty(), "{name}: discovers its exempla");
+        for case in &loaded.cases {
+            assert!(
+                case.input.is_file() && case.input.extension().is_some_and(|ext| ext == "fab"),
+                "{name}: the case input is the exemplar file, not its directory: {}",
+                case.input.display()
+            );
+            assert!(
+                case.id.ends_with(".fab"),
+                "{name}: the case id names the exemplar file: {}",
+                case.id
+            );
+        }
+        // The cluster suite runs exactly the exempla the parent reference walk runs, so the
+        // two commands judge the same programs.
+        let mut walked_here: Vec<_> = walked
+            .iter()
+            .filter(|path| path.starts_with(&dir))
+            .cloned()
+            .collect();
+        walked_here.sort();
+        let mut discovered: Vec<_> = loaded.cases.iter().map(|case| case.input.clone()).collect();
+        discovered.sort();
+        assert_eq!(
+            discovered, walked_here,
+            "{name} suite: exactly the exempla the reference walk discovers"
+        );
+    }
+}
+
+#[test]
 fn lazy_cursor_suite_discovers_generator_cases() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior");
     let suite = super::load_suite(&root.join("lazy-cursor"), "clif-jit")

@@ -1,0 +1,6 @@
+# The case exempla as their own suite root, so
+# `faber corpus corpus/reference/case`
+# runs the eighteen case exempla instead of treating the directory as one bare
+# input whose package entry is a missing `main.fab`.
+version = 1
+cases_dir = "."
