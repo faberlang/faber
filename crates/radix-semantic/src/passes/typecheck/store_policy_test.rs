@@ -229,6 +229,9 @@ fn word_source_destination_corpus_programs_typecheck() {
             "../../../../../corpus/behavior/store-policy/inf-source-destinations/main.fab"
         ),
         include_str!(
+            "../../../../../corpus/behavior/store-policy/signed-trapping-source-destinations/main.fab"
+        ),
+        include_str!(
             "../../../../../corpus/behavior/store-policy/ranged-source-destinations/main.fab"
         ),
         include_str!(
