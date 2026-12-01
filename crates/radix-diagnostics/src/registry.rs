@@ -1918,6 +1918,7 @@ define_diagnostic_registry! {
     (ReduceUntilRefused, "E1769", Error),
     (ForLoopUntilMultiHeadRefused, "E1770", Error),
     (ForLoopUntilThreadRefused, "E1771", Error),
+    (VerteSourceNotConstructor, "E1772", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

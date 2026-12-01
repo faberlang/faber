@@ -5447,3 +5447,7 @@ help = "请改用 `console.out`、`console.err` 或 `console.read_line()`"
 [diagnostics.WARN041.issues.io_form_deprecated]
 message = "此输入或输出形式已弃用"
 help = "请改用 `console.out`、`console.err` 或 `console.read_line()`"
+
+[diagnostics.SEM011.issues.verte_source_not_constructor]
+message = "聚合类型标注需要构造表达式或目标类型的值"
+help = "请显式构造聚合值，或使用同一类型的现有值"

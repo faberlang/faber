@@ -5447,3 +5447,7 @@ help = "hãy dùng `console.out`, `console.err` hoặc `console.read_line()` tha
 [diagnostics.WARN041.issues.io_form_deprecated]
 message = "dạng nhập hoặc xuất này đã lỗi thời"
 help = "hãy dùng `console.out`, `console.err` hoặc `console.read_line()` thay thế"
+
+[diagnostics.SEM011.issues.verte_source_not_constructor]
+message = "phép định kiểu tập hợp cần một phép tạo hoặc một giá trị thuộc kiểu đích"
+help = "hãy tạo tập hợp tường minh hoặc dùng giá trị đã có cùng kiểu"

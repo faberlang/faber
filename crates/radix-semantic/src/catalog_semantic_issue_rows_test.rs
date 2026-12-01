@@ -768,3 +768,29 @@ fn gpu_builtin_device_function_help_names_surviving_surfaces() {
         )
     );
 }
+
+#[test]
+fn verte_source_not_constructor_has_catalog_and_locale_rows() {
+    let issue = "verte_source_not_constructor";
+    let args = [DiagnosticArg::new("issue", issue)];
+    assert_eq!(
+        super::semantic_spec(SemanticErrorKind::OperandTypesInvalid).code,
+        "SEM011"
+    );
+    assert!(super::semantic_help(SemanticErrorKind::OperandTypesInvalid, &args).is_some());
+    for lang in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../locale/{lang}/pack.toml"));
+        let text = fs::read_to_string(path).expect("read locale pack");
+        let pack: toml::Table = text.parse().expect("locale pack parses");
+        let row = &pack["diagnostics"]["SEM011"]["issues"][issue];
+        assert!(
+            row["message"].as_str().is_some_and(|s| !s.is_empty()),
+            "{lang}"
+        );
+        assert!(
+            row["help"].as_str().is_some_and(|s| !s.is_empty()),
+            "{lang}"
+        );
+    }
+}

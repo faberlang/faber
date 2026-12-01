@@ -7813,3 +7813,7 @@ help = "use a literal vector width for the Go target"
 [diagnostics.PKG001.issues.package_edition_unsupported]
 message = "unsupported Faber edition '{edition}'"
 help = "set `edition` to one of: {accepted}"
+
+[diagnostics.SEM011.issues.verte_source_not_constructor]
+message = "an aggregate ascription requires a constructor or a value of the target type"
+help = "construct the aggregate explicitly, or ascribe an existing value of that type"

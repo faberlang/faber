@@ -5458,3 +5458,7 @@ help = "ใช้ `console.out`, `console.err` หรือ `console.read_line()
 [diagnostics.WARN041.issues.io_form_deprecated]
 message = "รูปแบบรับเข้าหรือส่งออกนี้เลิกใช้แล้ว"
 help = "ใช้ `console.out`, `console.err` หรือ `console.read_line()` แทน"
+
+[diagnostics.SEM011.issues.verte_source_not_constructor]
+message = "การระบุชนิดรวมต้องใช้ตัวสร้างหรือค่าที่มีชนิดเป้าหมาย"
+help = "สร้างค่ารวมอย่างชัดเจน หรือใช้ค่าที่มีชนิดเดียวกัน"

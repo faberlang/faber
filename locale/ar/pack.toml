@@ -5451,3 +5451,7 @@ help = "استخدم `console.out` أو `console.err` أو `console.read_line()`
 [diagnostics.WARN041.issues.io_form_deprecated]
 message = "صيغة الإدخال أو الإخراج هذه مهجورة"
 help = "استخدم `console.out` أو `console.err` أو `console.read_line()` بدلاً منها"
+
+[diagnostics.SEM011.issues.verte_source_not_constructor]
+message = "يتطلب إسناد النوع المركب منشئاً أو قيمة من النوع المقصود"
+help = "أنشئ القيمة المركبة صراحةً، أو أسند قيمة من النوع نفسه"

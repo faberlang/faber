@@ -5458,3 +5458,7 @@ help = "इसके बजाय `console.out`, `console.err` या `console.r
 [diagnostics.WARN041.issues.io_form_deprecated]
 message = "यह इनपुट या आउटपुट रूप अप्रचलित है"
 help = "इसके बजाय `console.out`, `console.err` या `console.read_line()` का उपयोग करें"
+
+[diagnostics.SEM011.issues.verte_source_not_constructor]
+message = "समुच्चय प्रकार के अभिकथन के लिए रचनाकार या लक्ष्य प्रकार का मान आवश्यक है"
+help = "समुच्चय को स्पष्ट रूप से बनाएँ या उसी प्रकार के मौजूदा मान का प्रयोग करें"

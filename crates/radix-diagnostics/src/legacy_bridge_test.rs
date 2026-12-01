@@ -116,3 +116,21 @@ fn envelope_diagnostics_refine_id_when_issue_arg_attached() {
     assert_eq!(io.code, Some("IO001"));
     assert_eq!(io.issue(), Some("source_read_failed"));
 }
+
+#[test]
+fn verte_source_not_constructor_identity_round_trips() {
+    let id = DiagnosticId::VerteSourceNotConstructor;
+    assert_eq!(
+        crate::lookup_by_code("E1772").map(|entry| entry.id),
+        Some(id)
+    );
+    assert_eq!(
+        lookup_by_legacy("SEM011", Some("verte_source_not_constructor")),
+        Some(id)
+    );
+    assert_eq!(id.legacy_identity().code, "SEM011");
+    assert_eq!(
+        id.legacy_identity().issue,
+        Some("verte_source_not_constructor")
+    );
+}

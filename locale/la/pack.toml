@@ -7253,3 +7253,7 @@ help = "Utere latitudine litterali."
 [diagnostics.PKG001.issues.package_edition_unsupported]
 message = "editio Faber non sustenta '{edition}'"
 help = "pone `edition` ad unum ex: {accepted}"
+
+[diagnostics.SEM011.issues.verte_source_not_constructor]
+message = "adscriptio aggregati constructorem vel valorem generis destinati requirit"
+help = "aggregatum explicite construe, vel valorem eiusdem generis adscribito"

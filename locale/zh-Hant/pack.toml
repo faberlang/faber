@@ -5440,3 +5440,7 @@ help = "請改用 `console.out`、`console.err` 或 `console.read_line()`"
 [diagnostics.WARN041.issues.io_form_deprecated]
 message = "此輸入或輸出形式已棄用"
 help = "請改用 `console.out`、`console.err` 或 `console.read_line()`"
+
+[diagnostics.SEM011.issues.verte_source_not_constructor]
+message = "聚合型別標註需要建構運算式或目標型別的值"
+help = "請明確建構聚合值，或使用相同型別的現有值"
