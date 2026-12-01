@@ -39,7 +39,6 @@ pub(in crate::passes::typecheck) struct NumericShape {
 impl NumericShape {
     /// Strip integer storage policy while retaining its primitive and width.
     /// Other numeric and generic families keep their operator semantics.
-    #[allow(dead_code)]
     pub(in crate::passes::typecheck) fn without_integer_policy(mut self) -> Self {
         if self.prim == Primitive::Int
             && !self.is_decimal()
@@ -350,7 +349,7 @@ impl TypeChecker<'_> {
             self.invalid_operand_types(issue, span);
             return self.error_type;
         }
-        if lhs_shape.family != rhs_shape.family {
+        if lhs_shape.without_integer_policy().family != rhs_shape.without_integer_policy().family {
             let issue = family_mismatch_issue(Some(lhs_shape), Some(rhs_shape));
             self.invalid_operand_types(issue, span);
             return self.error_type;
@@ -686,7 +685,7 @@ impl TypeChecker<'_> {
             self.invalid_operand_types(SAME_WIDTH_INTEGER_OPERANDS_REQUIRED, span);
             return self.error_type;
         }
-        if lhs_shape.family != rhs_shape.family {
+        if lhs_shape.without_integer_policy().family != rhs_shape.without_integer_policy().family {
             let issue = family_mismatch_issue(Some(lhs_shape), Some(rhs_shape));
             self.invalid_operand_types(issue, span);
             return self.error_type;

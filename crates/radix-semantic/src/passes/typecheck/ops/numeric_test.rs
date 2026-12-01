@@ -113,3 +113,39 @@ fn scalar_arithmetic_and_common_type_reject_incompatible_families() {
         "common_type_mismatch",
     );
 }
+
+#[test]
+fn integer_policy_normalization_preserves_generic_and_float_families() {
+    let modular = shape(Primitive::Int, Some(NumericWidth::U32), IntFamily::Modular);
+    let saturating = shape(
+        Primitive::Int,
+        Some(NumericWidth::U32),
+        IntFamily::Saturating,
+    );
+    let generic = shape(
+        Primitive::Int,
+        None,
+        IntFamily::IntegerParam(Symbol(1), false),
+    );
+    let float = shape(
+        Primitive::Float,
+        Some(NumericWidth::F32),
+        IntFamily::Policy(FloatPolicy::Trapping),
+    );
+    assert!(matches!(
+        modular.without_integer_policy().family,
+        IntFamily::Plain
+    ));
+    assert!(matches!(
+        saturating.without_integer_policy().family,
+        IntFamily::Plain
+    ));
+    assert!(matches!(
+        generic.without_integer_policy().family,
+        IntFamily::IntegerParam(Symbol(1), false)
+    ));
+    assert!(matches!(
+        float.without_integer_policy().family,
+        IntFamily::Policy(FloatPolicy::Trapping)
+    ));
+}
