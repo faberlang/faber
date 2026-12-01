@@ -2104,3 +2104,63 @@ fn native_providers_flag_overrides_manifest_and_no_package_ignores_it() {
     assert!(!config(None, true).providers_none);
     assert!(config(Some(package::ProvidersChoice::None), true).providers_none);
 }
+
+#[cfg(all(feature = "device-runtime", target_os = "macos"))]
+#[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
+fn cpu_product_stats_name_the_selected_provider_class() {
+    let dir = tempfile::tempdir().expect("private temp directory");
+    let entry = dir.path().join("main.fab");
+    std::fs::write(
+        &entry,
+        r#"@ public
+kernel multiply(tf32[128, 128] a, tf32[128, 128] b, mut tf32[128, 128] out) → void {
+    out ⇇ a.matmul(b)
+}
+main {
+    let tf32[128, 128] a ← tf32[128, 128] {}
+    let tf32[128, 128] b ← tf32[128, 128] {}
+    mut tf32[128, 128] out ← tf32[128, 128] {}
+    multiply(a, b, mut out)
+    print out[[0, 0]]
+}
+"#,
+    )
+    .expect("write product program");
+    for (flags, suffix) in [
+        (
+            vec!["--device", "cpu", "--stats", "--providers", "auto"],
+            ".routine_gemm",
+        ),
+        (
+            vec!["--device", "cpu", "--stats", "--providers", "none"],
+            ".cpu_row",
+        ),
+        (
+            vec!["--device", "cpu", "--stats", "--deterministic"],
+            ".cpu_row",
+        ),
+    ] {
+        let output = run_faber_binary(&entry, &flags);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let json = stdout
+            .lines()
+            .find(|line| line.starts_with("{\"kind\":\"faber-run-stats\","))
+            .expect("stats JSON line");
+        let stats: serde_json::Value = serde_json::from_str(json).expect("stats JSON");
+        let launches = stats["device"]["kir"]["launches"]
+            .as_array()
+            .expect("KIR launches");
+        assert!(
+            launches.iter().any(|launch| launch["class"]
+                .as_str()
+                .is_some_and(|name| name.ends_with(suffix))),
+            "expected {suffix}: {launches:?}"
+        );
+    }
+}
