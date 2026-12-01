@@ -34,9 +34,7 @@ class Persona {
 }
 
 fn append_name(string out, Persona p) → string {
-    if out ≡ "" {
-        return p.nomen
-    }
+    if out ≡ "" then return p.nomen
 
     return out + " " + p.nomen
 }
