@@ -606,36 +606,39 @@ fn check_shifted_rank_two_kir(case: &str, expected: &[[f32; 6]]) {
     let input = [10.0_f32, 11.0, 12.0, 20.0, 21.0, 22.0];
     let initial = [0.0_f32; 6];
     let mut outputs = vec![initial; expected.len()];
-    let rows: Vec<_> = stage
-        .stage
-        .bindings
-        .iter()
-        .map(|binding| match &binding.source {
-            BindingSource::Param(Param::Buffer { name, .. }) if name == "b0" => {
-                PackedArgRepr { read: input.as_ptr().cast(), scratch: std::ptr::null_mut(), len: 24, element: 0 }
-            }
-            BindingSource::Param(Param::Buffer { name, .. }) => {
-                let index: usize = name
-                    .strip_prefix('b')
-                    .expect("buffer name")
-                    .parse()
-                    .expect("buffer index");
-                PackedArgRepr {
-                    read: initial.as_ptr().cast(),
-                    scratch: outputs[index - 1].as_mut_ptr().cast(),
-                    len: 24,
-                    element: 4,
+    for chunks in [&[(0, 3), (3, 6)][..], &[(0, 6)][..], &[(0, 2), (2, 5), (5, 6)][..]] {
+        outputs.fill(initial);
+        let rows: Vec<_> = stage
+            .stage
+            .bindings
+            .iter()
+            .map(|binding| match &binding.source {
+                BindingSource::Param(Param::Buffer { name, .. }) if name == "b0" => {
+                    PackedArgRepr { read: input.as_ptr().cast(), scratch: std::ptr::null_mut(), len: 24, element: 0 }
                 }
-            }
-            other => panic!("unexpected binding {other:?}"),
-        })
-        .collect();
-    for (start, end) in [(0, 3), (3, 6)] {
-        let mut status = [u32::MAX; 3];
-        // SAFETY: rows point to live buffers of the indicated length; the
-        // writable scratch buffers are disjoint and live through both calls.
-        unsafe { (stage.entry())(start, end, rows.as_ptr(), rows.len(), status.as_mut_ptr()) };
-        assert_eq!(status[STATUS_KIND], STATUS_OK, "{status:?}");
+                BindingSource::Param(Param::Buffer { name, .. }) => {
+                    let index: usize = name
+                        .strip_prefix('b')
+                        .expect("buffer name")
+                        .parse()
+                        .expect("buffer index");
+                    PackedArgRepr {
+                        read: initial.as_ptr().cast(),
+                        scratch: outputs[index - 1].as_mut_ptr().cast(),
+                        len: 24,
+                        element: 4,
+                    }
+                }
+                other => panic!("unexpected binding {other:?}"),
+            })
+            .collect();
+        for &(start, end) in chunks {
+            let mut status = [u32::MAX; 3];
+            // SAFETY: rows point to live buffers of the indicated length; the
+            // writable scratch buffers are disjoint and live through each call.
+            unsafe { (stage.entry())(start, end, rows.as_ptr(), rows.len(), status.as_mut_ptr()) };
+            assert_eq!(status[STATUS_KIND], STATUS_OK, "{status:?}");
+        }
+        assert_eq!(outputs, expected, "chunks: {chunks:?}");
     }
-    assert_eq!(outputs, expected);
 }
