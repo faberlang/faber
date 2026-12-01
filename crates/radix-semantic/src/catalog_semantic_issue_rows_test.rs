@@ -643,3 +643,29 @@ fn via_slot_unknown_words_have_semantic_catalog_and_pack_rows() {
         }
     }
 }
+
+#[test]
+fn associated_size_conformance_rows_exist_in_en_and_la() {
+    for locale in ["en", "la"] {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../locale/{locale}/pack.toml"));
+        let text = fs::read_to_string(path).expect("read pack");
+        let pack: toml::Table = text.parse().expect("parse pack");
+        let issues = pack["diagnostics"]["SEM010"]["issues"]
+            .as_table()
+            .expect("SEM010 issue rows");
+        let row = issues["implet_missing_assoc_size"]
+            .as_table()
+            .expect("associated size diagnostic row");
+        let message = row["message"].as_str().expect("message");
+        for arg in ["genus", "size", "contract"] {
+            assert!(message.contains(&format!("{{{arg}}}")), "{locale}: {arg}");
+        }
+        assert!(
+            row["help"]
+                .as_str()
+                .is_some_and(|help| help.contains("{size}"))
+        );
+        assert!(issues.contains_key("implet_missing_method"));
+    }
+}
