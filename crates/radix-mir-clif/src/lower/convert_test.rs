@@ -66,6 +66,25 @@ fn bare_int_cell_tags_preserve_unsigned_display_and_signed_neighbors() {
     }
 }
 
+#[test]
+fn bare_int_wide_classification_and_neighbors() {
+    let mut types = TypeTable::new();
+    let narrow = types.sized_numeric(Primitive::Int, NumericWidth::U32);
+    let unsigned = types.sized_numeric(Primitive::Int, NumericWidth::U64);
+    for (id, cap, u64_sized) in [
+        (types.primitive(Primitive::Int), true, false),
+        (types.primitive(Primitive::Signed), true, false),
+        (types.primitive(Primitive::Unsigned), true, true),
+        (types.primitive(Primitive::Float), false, false),
+        (narrow, false, false),
+        (unsigned, true, true),
+    ] {
+        let ty = MirType::semantic(id);
+        assert_eq!(crate::lower::wide::cap_int(&types, ty), cap);
+        assert_eq!(crate::lower::wide::is_u64_sized(&types, ty), u64_sized);
+    }
+}
+
 struct Fixture {
     types: TypeTable,
 }

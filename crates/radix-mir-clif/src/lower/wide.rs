@@ -44,15 +44,17 @@ const EXACT_MAX: i128 = u64::MAX as i128;
 
 /// Test whether a semantic type selects cap-width integer arithmetic.
 ///
-/// Unsized `int` and sized `i64`/`u64` select the wide path because intermediates can leave `i64`
+/// Bare host integers and sized `i64`/`u64` select the wide path because intermediates can leave `i64`
 /// while staying exact. Narrower integer types and modular/saturating words return false, although
 /// the parent can still route an already-wide operand here. Alias chains are resolved; layout IDs
 /// are not consulted. `ty` must belong to `table`; an invalid semantic ID can panic in lookup.
 pub(super) fn cap_int(table: &TypeTable, ty: MirType) -> bool {
     matches!(
         resolve(table, ty.semantic_id()),
-        Type::Primitive(Primitive::Int)
-            | Type::SizedNumeric(Primitive::Int, NumericWidth::I64 | NumericWidth::U64)
+        Type::Primitive(primitive) if super::bare_integer(*primitive).is_some()
+    ) || matches!(
+        resolve(table, ty.semantic_id()),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I64 | NumericWidth::U64)
             // A saturating 64-bit successor at its maximum is an exact value its store clamps,
             // and the saturating `u64` word keeps its clamp endpoint `u64::MAX` whole.
             | Type::SaturatingWord(NumericWidth::I64 | NumericWidth::U64)
@@ -186,21 +188,25 @@ fn u64_store_convert(table: &TypeTable, call: &radix_mir::MirRuntimeCall) -> boo
         && is_u64_carried(table, conversion.target_ty)
 }
 
-/// Whether a type holds an exact `u64`: the sized `u64` itself or its saturating word, whose
+/// Whether a type holds an exact `u64`: bare unsigned, sized `u64`, or its saturating word, whose
 /// clamp endpoint `u64::MAX` still exceeds `i64::MAX`.
 fn is_u64_carried(table: &TypeTable, ty: MirType) -> bool {
-    matches!(
-        resolve(table, ty.semantic_id()),
-        Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-            | Type::SaturatingWord(NumericWidth::U64)
-    )
+    is_u64_sized(table, ty)
+        || matches!(
+            resolve(table, ty.semantic_id()),
+            Type::SaturatingWord(NumericWidth::U64)
+        )
 }
 
-/// Whether a type is the sized `u64`, whose exact value needs more than the `i64` carrier.
+/// Whether a type is bare unsigned or sized `u64`, needing more than the `i64` carrier.
 pub(super) fn is_u64_sized(table: &TypeTable, ty: MirType) -> bool {
     matches!(
         resolve(table, ty.semantic_id()),
         Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
+    ) || matches!(
+        resolve(table, ty.semantic_id()),
+        Type::Primitive(primitive)
+            if super::bare_integer(*primitive).is_some_and(|(_, width)| width == NumericWidth::U64)
     )
 }
 
