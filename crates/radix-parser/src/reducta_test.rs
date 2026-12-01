@@ -143,7 +143,9 @@ fn reduction_node_owns_optional_clauses_and_body() {
     let ExprKind::Reduce(reduction) = &statement.expr.kind else {
         panic!("expected Reduction node");
     };
-    assert_eq!(reduction.op, ReduceOp::Sum);
+    assert!(
+        matches!(&reduction.op, radix_syntax::ReductionOperator::Word(op) if *op == ReduceOp::Sum)
+    );
     assert_eq!(reduction.apud.len(), 1);
     assert!(reduction.group.is_some());
     assert_eq!(
@@ -326,7 +328,9 @@ fn prima_parses_as_the_first_reduction_operator_after_via() {
     let ExprKind::Reduce(reduction) = &statement.expr.kind else {
         panic!("expected Reduction node");
     };
-    assert_eq!(reduction.op, ReduceOp::First);
+    assert!(
+        matches!(&reduction.op, radix_syntax::ReductionOperator::Word(op) if *op == ReduceOp::First)
+    );
     assert!(reduction.body.is_some());
 }
 
@@ -791,7 +795,9 @@ fn parses_glyph_heads_and_compact_therefore_bodies() {
         let ExprKind::Reduce(reduction) = &expression_statement(&result).kind else {
             panic!("expected Reducta for {source}");
         };
-        assert_eq!(reduction.op, expected_op);
+        assert!(
+            matches!(&reduction.op, radix_syntax::ReductionOperator::Word(op) if *op == expected_op)
+        );
         let body = reduction.body.as_ref().expect("compact body");
         assert_eq!(body.statements.len(), 1);
         assert!(matches!(body.statements[0].kind, StmtKind::Return(_)));
@@ -801,7 +807,9 @@ fn parses_glyph_heads_and_compact_therefore_bodies() {
     let ExprKind::Reduce(lockstep) = &expression_statement(&en).kind else {
         panic!("expected lockstep Reducta");
     };
-    assert_eq!(lockstep.op, ReduceOp::Sum);
+    assert!(
+        matches!(&lockstep.op, radix_syntax::ReductionOperator::Word(op) if *op == ReduceOp::Sum)
+    );
     assert_eq!(lockstep.lockstep.len(), 1);
     assert_eq!(lockstep.lockstep_bindings.len(), 1);
     let body = lockstep.body.as_ref().expect("compact body");
@@ -815,14 +823,18 @@ fn parses_glyph_head_without_body_and_with_implied_range() {
     let ExprKind::Reduce(reduction) = &expression_statement(&bare).kind else {
         panic!("expected Reducta");
     };
-    assert_eq!(reduction.op, ReduceOp::All);
+    assert!(
+        matches!(&reduction.op, radix_syntax::ReductionOperator::Word(op) if *op == ReduceOp::All)
+    );
     assert!(reduction.body.is_none());
 
     let ranged = parse_ok_en("∑ exclusive n let k ∴ k * k");
     let ExprKind::Reduce(reduction) = &expression_statement(&ranged).kind else {
         panic!("expected Reducta");
     };
-    assert_eq!(reduction.op, ReduceOp::Sum);
+    assert!(
+        matches!(&reduction.op, radix_syntax::ReductionOperator::Word(op) if *op == ReduceOp::Sum)
+    );
     assert!(matches!(reduction.source.kind, ExprKind::Range(_)));
     assert!(reduction.body.is_some());
 }

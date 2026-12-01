@@ -368,17 +368,22 @@ fn lower_reducta(lowerer: &mut Lowerer, reduction: &radix_syntax::ReduceExpr) ->
         lowered
     });
     lowerer.pop_scope();
-    let op = match reduction.op {
-        radix_syntax::ReduceOp::Sum => radix_hir::HirReductionOp::Sum,
-        radix_syntax::ReduceOp::Product => radix_hir::HirReductionOp::Product,
-        radix_syntax::ReduceOp::Max => radix_hir::HirReductionOp::Max,
-        radix_syntax::ReduceOp::Min => radix_hir::HirReductionOp::Min,
-        radix_syntax::ReduceOp::ArgMax => radix_hir::HirReductionOp::ArgMax,
-        radix_syntax::ReduceOp::ArgMin => radix_hir::HirReductionOp::ArgMin,
-        radix_syntax::ReduceOp::All => radix_hir::HirReductionOp::All,
-        radix_syntax::ReduceOp::Any => radix_hir::HirReductionOp::Any,
-        radix_syntax::ReduceOp::Count => radix_hir::HirReductionOp::Count,
-        radix_syntax::ReduceOp::First => radix_hir::HirReductionOp::First,
+    let op = match &reduction.op {
+        radix_syntax::ReductionOperator::Param(ident) => {
+            lower_policy_reduction_slot(lowerer, ident, "reducta_unknown_operator")
+        }
+        radix_syntax::ReductionOperator::Word(op) => match op {
+            radix_syntax::ReduceOp::Sum => radix_hir::HirReductionOp::Sum,
+            radix_syntax::ReduceOp::Product => radix_hir::HirReductionOp::Product,
+            radix_syntax::ReduceOp::Max => radix_hir::HirReductionOp::Max,
+            radix_syntax::ReduceOp::Min => radix_hir::HirReductionOp::Min,
+            radix_syntax::ReduceOp::ArgMax => radix_hir::HirReductionOp::ArgMax,
+            radix_syntax::ReduceOp::ArgMin => radix_hir::HirReductionOp::ArgMin,
+            radix_syntax::ReduceOp::All => radix_hir::HirReductionOp::All,
+            radix_syntax::ReduceOp::Any => radix_hir::HirReductionOp::Any,
+            radix_syntax::ReduceOp::Count => radix_hir::HirReductionOp::Count,
+            radix_syntax::ReduceOp::First => radix_hir::HirReductionOp::First,
+        },
     };
     HirExpressionKind::Reduction {
         op,
@@ -498,17 +503,22 @@ fn lower_scan(
     }
     lowerer.pop_scope();
 
-    let op = match scan.op {
-        radix_syntax::ReduceOp::Sum => radix_hir::HirReductionOp::Sum,
-        radix_syntax::ReduceOp::Product => radix_hir::HirReductionOp::Product,
-        radix_syntax::ReduceOp::Max => radix_hir::HirReductionOp::Max,
-        radix_syntax::ReduceOp::Min => radix_hir::HirReductionOp::Min,
-        radix_syntax::ReduceOp::All => radix_hir::HirReductionOp::All,
-        radix_syntax::ReduceOp::Any => radix_hir::HirReductionOp::Any,
-        radix_syntax::ReduceOp::Count => radix_hir::HirReductionOp::Count,
-        radix_syntax::ReduceOp::ArgMax => radix_hir::HirReductionOp::ArgMax,
-        radix_syntax::ReduceOp::ArgMin => radix_hir::HirReductionOp::ArgMin,
-        radix_syntax::ReduceOp::First => radix_hir::HirReductionOp::First,
+    let op = match &scan.op {
+        radix_syntax::ReductionOperator::Param(ident) => {
+            lower_policy_reduction_slot(lowerer, ident, "scan_unknown_operator")
+        }
+        radix_syntax::ReductionOperator::Word(op) => match op {
+            radix_syntax::ReduceOp::Sum => radix_hir::HirReductionOp::Sum,
+            radix_syntax::ReduceOp::Product => radix_hir::HirReductionOp::Product,
+            radix_syntax::ReduceOp::Max => radix_hir::HirReductionOp::Max,
+            radix_syntax::ReduceOp::Min => radix_hir::HirReductionOp::Min,
+            radix_syntax::ReduceOp::All => radix_hir::HirReductionOp::All,
+            radix_syntax::ReduceOp::Any => radix_hir::HirReductionOp::Any,
+            radix_syntax::ReduceOp::Count => radix_hir::HirReductionOp::Count,
+            radix_syntax::ReduceOp::ArgMax => radix_hir::HirReductionOp::ArgMax,
+            radix_syntax::ReduceOp::ArgMin => radix_hir::HirReductionOp::ArgMin,
+            radix_syntax::ReduceOp::First => radix_hir::HirReductionOp::First,
+        },
     };
     let total = match scan.total {
         radix_syntax::ScanTotal::Inclusive => radix_hir::HirScanTotal::Inclusive,
@@ -555,9 +565,15 @@ fn lower_sort(lowerer: &mut Lowerer, sort: &radix_syntax::SortExpr) -> HirExpres
     });
     lowerer.pop_scope();
     HirExpressionKind::Sort {
-        direction: match sort.direction {
-            radix_syntax::SortDirection::Ascending => radix_hir::HirSortDirection::Ascending,
-            radix_syntax::SortDirection::Descending => radix_hir::HirSortDirection::Descending,
+        direction: match &sort.direction {
+            radix_syntax::SortOrder::Param(ident) => {
+                validate_policy_slot(lowerer, ident, "sort_unknown_direction");
+                radix_hir::HirSortDirection::Param(ident.name)
+            }
+            radix_syntax::SortOrder::Word(direction) => match direction {
+                radix_syntax::SortDirection::Ascending => radix_hir::HirSortDirection::Ascending,
+                radix_syntax::SortDirection::Descending => radix_hir::HirSortDirection::Descending,
+            },
         },
         source_mode: match sort.source_mode {
             radix_syntax::SortSourceMode::Values => radix_hir::HirSortSource::Values,
@@ -3071,6 +3087,34 @@ fn call_arg_unmarked_policy_span(
         }
         GenericArgExpr::Size(_) | GenericArgExpr::Range(_) | GenericArgExpr::Policy { .. } => None,
     }
+}
+
+/// Validate a symbolic operator before retaining its authored name in HIR.
+fn validate_policy_slot(
+    lowerer: &mut Lowerer<'_>,
+    ident: &radix_syntax::Ident,
+    issue: &'static str,
+) {
+    if !call_arg_names_caller_policy_param(lowerer, ident.name) {
+        let word = lowerer.interner.resolve(ident.name).to_owned();
+        lowerer.push_error(
+            SemanticErrorKind::TypeMismatch,
+            vec![
+                DiagnosticArg::new("issue", issue),
+                DiagnosticArg::new("word", word),
+            ],
+            ident.span,
+        );
+    }
+}
+
+fn lower_policy_reduction_slot(
+    lowerer: &mut Lowerer<'_>,
+    ident: &radix_syntax::Ident,
+    issue: &'static str,
+) -> radix_hir::HirReductionOp {
+    validate_policy_slot(lowerer, ident, issue);
+    radix_hir::HirReductionOp::Param(ident.name)
 }
 
 /// True when `name` denotes a caller-owned compile-time policy parameter (`via V`).

@@ -2688,7 +2688,7 @@ impl Parser {
         Ok(Expr {
             id: self.next_id(),
             kind: ExprKind::Reduce(Box::new(ReduceExpr {
-                op,
+                op: ReductionOperator::Word(op),
                 source: Box::new(source),
                 lockstep,
                 apud,
@@ -2811,7 +2811,7 @@ impl Parser {
         Ok(Expr {
             id: self.next_id(),
             kind: ExprKind::Scan(Box::new(ScanExpr {
-                op,
+                op: ReductionOperator::Word(op),
                 total,
                 source,
                 apud,
@@ -2939,7 +2939,7 @@ impl Parser {
         Ok(Expr {
             id: self.next_id(),
             kind: ExprKind::Sort(Box::new(SortExpr {
-                direction,
+                direction: SortOrder::Word(direction),
                 source_mode,
                 source: Box::new(source),
                 mutability,

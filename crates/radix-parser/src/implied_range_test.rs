@@ -97,7 +97,9 @@ fn reduction_implied_range_preserves_its_identity_on_the_english_surface() {
     let ExprKind::Reduce(reduction) = &statement.expr.kind else {
         panic!("expected reduction expression");
     };
-    assert_eq!(reduction.op, ReduceOp::Sum);
+    assert!(
+        matches!(&reduction.op, radix_syntax::ReductionOperator::Word(op) if *op == ReduceOp::Sum)
+    );
     let ExprKind::Range(range) = &reduction.source.kind else {
         panic!("expected implied range source");
     };

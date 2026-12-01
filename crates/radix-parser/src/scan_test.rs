@@ -74,7 +74,7 @@ fn scan_node_keeps_default_inclusive_row_major_order() {
     let ExprKind::Scan(scan) = &statement.value.as_ref().expect("return value").kind else {
         panic!("expected Scan node");
     };
-    assert_eq!(scan.op, ReduceOp::Sum);
+    assert!(matches!(&scan.op, radix_syntax::ReductionOperator::Word(op) if *op == ReduceOp::Sum));
     assert_eq!(scan.total, ScanTotal::Inclusive);
     assert_eq!(scan.order, SortDirection::Ascending);
     assert_eq!(scan.apud.len(), 1);
@@ -142,7 +142,7 @@ fn scan_retains_positional_operators_for_semantic_refusal() {
         let ExprKind::Scan(scan) = &statement.value.as_ref().unwrap().kind else {
             panic!("expected scan")
         };
-        assert_eq!(scan.op, expected);
+        assert!(matches!(&scan.op, radix_syntax::ReductionOperator::Word(op) if *op == expected));
     }
 }
 

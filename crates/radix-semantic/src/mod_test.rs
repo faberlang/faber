@@ -638,3 +638,114 @@ fn filum_group_mode_is_preserved_in_lowered_recovery_hir() {
         );
     }
 }
+
+#[test]
+fn symbolic_operator_ast_slots_lower_only_enclosing_policy_names() {
+    use radix_hir::visit::{HirVisitor, walk_expr};
+    use radix_hir::{HirExpression, HirExpressionKind, HirReductionOp, HirSortDirection};
+    use radix_syntax::{ExprKind, Ident, ReductionOperator, SortOrder, StmtKind};
+
+    #[derive(Default)]
+    struct Slots(Vec<radix_lexer::Symbol>);
+    impl HirVisitor for Slots {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            match &expr.kind {
+                HirExpressionKind::Reduction {
+                    op: HirReductionOp::Param(name),
+                    ..
+                }
+                | HirExpressionKind::Scan {
+                    op: HirReductionOp::Param(name),
+                    ..
+                }
+                | HirExpressionKind::Sort {
+                    direction: HirSortDirection::Param(name),
+                    ..
+                } => self.0.push(*name),
+                _ => {}
+            }
+            walk_expr(self, expr);
+        }
+    }
+    for (body, issue) in [
+        ("reducta via summa ex xs", "reducta_unknown_operator"),
+        (
+            "scan via summa ex xs apud [i] filum lane sit x { redde x }",
+            "scan_unknown_operator",
+        ),
+        ("ordinata via ascendens ex xs", "sort_unknown_direction"),
+    ] {
+        for (name, accepted) in [
+            ("V", true),
+            ("T", false),
+            ("xs", false),
+            ("W", false),
+            ("missing", false),
+        ] {
+            let source = format!(
+                "functio f<T, via V>(tensor<numerus, [4]> xs) {{ redde {body} }} functio other<via W>() {{ }}"
+            );
+            let mut parsed = radix_parser::parse(crate::test_support::lex_latin(&source));
+            assert!(parsed.errors.is_empty(), "{source}: {:?}", parsed.errors);
+            let symbol = parsed.interner.intern(name);
+            let program = parsed.program.as_mut().unwrap();
+            let StmtKind::Func(function) = &mut program.statements[0].kind else {
+                panic!("function")
+            };
+            let StmtKind::Return(ret) = &mut function.body.as_mut().unwrap().statements[0].kind
+            else {
+                panic!("return")
+            };
+            let expr = ret.value.as_mut().unwrap();
+            let word = if body.starts_with("ordinata") {
+                "ascendens"
+            } else {
+                "summa"
+            };
+            let start = source.find(word).unwrap() as u32;
+            let span = radix_lexer::Span {
+                start,
+                end: start + word.len() as u32,
+            };
+            let ident = Ident { name: symbol, span };
+            match &mut expr.kind {
+                ExprKind::Reduce(reduction) => reduction.op = ReductionOperator::Param(ident),
+                ExprKind::Scan(scan) => scan.op = ReductionOperator::Param(ident),
+                ExprKind::Sort(sort) => sort.direction = SortOrder::Param(ident),
+                _ => panic!("slot"),
+            }
+            let mut resolver = crate::scope::Resolver::new();
+            let mut types = crate::TypeTable::new();
+            let mut lowerer = crate::lower::Lowerer::new_with_contracts(
+                &mut resolver,
+                &mut types,
+                &mut parsed.interner,
+                None,
+                None,
+                None,
+            );
+            let module = lowerer.lower_program(program);
+            let mut slots = Slots::default();
+            slots.visit_program(&module);
+            assert_eq!(slots.0, vec![symbol]);
+            let errors = lowerer.take_errors();
+            let diagnostic = errors.iter().find(|error| {
+                error
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == issue)
+            });
+            assert_eq!(diagnostic.is_none(), accepted, "{name}: {errors:?}");
+            if let Some(error) = diagnostic {
+                assert_eq!(error.kind, SemanticErrorKind::TypeMismatch);
+                assert_eq!(error.span, span);
+                assert!(
+                    error
+                        .args
+                        .iter()
+                        .any(|arg| arg.name == "word" && arg.value == name)
+                );
+            }
+        }
+    }
+}

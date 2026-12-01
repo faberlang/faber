@@ -31,7 +31,9 @@ fn sort_values_and_keys_parse_with_direction_and_source_mode() {
         "functio t(lista<numerus> xs) → lista<numerus> { ordinata via ascendens ex xs }",
     );
     let sort = sort_of(&program);
-    assert_eq!(sort.direction, SortDirection::Ascending);
+    assert!(
+        matches!(&sort.direction, radix_syntax::SortOrder::Word(direction) if *direction == SortDirection::Ascending)
+    );
     assert_eq!(sort.source_mode, SortSourceMode::Values);
     assert!(sort.body.is_none());
     assert!(sort.binding.is_none());
@@ -40,7 +42,9 @@ fn sort_values_and_keys_parse_with_direction_and_source_mode() {
         "functio t(tabula<textus, numerus> m) → lista<textus> { ordinata via descendens de m }",
     );
     let sort = sort_of(&program);
-    assert_eq!(sort.direction, SortDirection::Descending);
+    assert!(
+        matches!(&sort.direction, radix_syntax::SortOrder::Word(direction) if *direction == SortDirection::Descending)
+    );
     assert_eq!(sort.source_mode, SortSourceMode::Keys);
 }
 

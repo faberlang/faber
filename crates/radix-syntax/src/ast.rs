@@ -1750,7 +1750,7 @@ pub struct CopyIntoExpr {
 #[derive(Debug)]
 pub struct ReduceExpr {
     /// Parsed operator identity; operand compatibility is checked later.
-    pub op: ReduceOp,
+    pub op: ReductionOperator,
     /// Reduction input expression.
     pub source: Box<Expr>,
     /// Additional lockstep sources joined by `et`; empty for a single-source reduction.
@@ -1807,7 +1807,7 @@ pub struct CarriedReduceExpr {
 #[derive(Debug)]
 pub struct ScanExpr {
     /// Prefix-combine operation; semantic analysis checks scan support.
-    pub op: ReduceOp,
+    pub op: ReductionOperator,
     /// Inclusive/exclusive prefix convention; defaults to `Inclusive` when unwritten.
     pub total: ScanTotal,
     /// Ordered-prefix input expression.
@@ -1839,8 +1839,7 @@ pub enum ScanTotal {
 
 /// A built-in reduction operator or an authored policy parameter in a `via` slot.
 ///
-/// This representation is not yet used by expression nodes; parsing and lowering
-/// must be updated together before policy parameters can be admitted.
+/// Parsing must resolve the word before policy parameters can be admitted.
 #[derive(Debug, Clone)]
 pub enum ReductionOperator {
     /// A locale-defined built-in operator.
@@ -1879,7 +1878,7 @@ pub enum ReduceOp {
 #[derive(Debug)]
 pub struct SortExpr {
     /// Required ascending/descending order.
-    pub direction: SortDirection,
+    pub direction: SortOrder,
     /// Whether the source supplies values or keys.
     pub source_mode: SortSourceMode,
     /// Expression whose values or keys are ordered.
@@ -1894,8 +1893,7 @@ pub struct SortExpr {
 
 /// A built-in sort direction or an authored policy parameter in a `via` slot.
 ///
-/// This representation is not yet used by expression nodes; the scan order
-/// clause remains a literal [`SortDirection`].
+/// The scan order clause remains a literal [`SortDirection`].
 #[derive(Debug, Clone)]
 pub enum SortOrder {
     /// A locale-defined built-in direction.
