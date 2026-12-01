@@ -393,11 +393,19 @@ impl TypeChecker<'_> {
         &mut self,
         op: HirBinOp,
         lhs: &HirExpression,
+        rhs: &HirExpression,
         lhs_ty: TypeId,
         rhs_ty: TypeId,
     ) -> Option<TypeId> {
         let span = lhs.span;
         let (register, peer, other_ty) = self.register_lift_pairing(lhs_ty, rhs_ty)?;
+        let is_equality = matches!(
+            op,
+            HirBinOp::ApproxEq | HirBinOp::ApproxNotEq | HirBinOp::FuzzyEq | HirBinOp::FuzzyNotEq
+        );
+        if is_equality && peer.is_none() {
+            return self.check_aggregate_equality(lhs, rhs, lhs_ty, rhs_ty);
+        }
         // Keep source operand order for the element rule so a mismatch
         // diagnostic names the operands as the author wrote them.
         let register_first = self.register_operand(lhs_ty).is_some();
@@ -435,7 +443,10 @@ impl TypeChecker<'_> {
             HirBinOp::Lt | HirBinOp::Gt | HirBinOp::LtEq | HirBinOp::GtEq => {
                 self.numeric_ordering_bin(l_elem, r_elem, span);
             }
-            HirBinOp::ApproxEq | HirBinOp::ApproxNotEq => {
+            HirBinOp::ApproxEq
+            | HirBinOp::ApproxNotEq
+            | HirBinOp::FuzzyEq
+            | HirBinOp::FuzzyNotEq => {
                 self.numeric_value_equality_types(l_elem, r_elem, span);
             }
             _ => return None,
@@ -444,7 +455,11 @@ impl TypeChecker<'_> {
             return Some(self.error_type);
         }
         let bivalens = self.bool_type();
-        Some(self.register_result(&register, bivalens))
+        if is_equality {
+            Some(bivalens)
+        } else {
+            Some(self.register_result(&register, bivalens))
+        }
     }
 
     /// `non` over a bool register, retaining kind and extent.

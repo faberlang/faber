@@ -53,7 +53,7 @@ impl TypeChecker<'_> {
     /// other types are diagnosed and return `error_type`. On success the pre-binding,
     /// resolved right-hand type is returned, not a precision join. Current callers
     /// ignore that value and produce a boolean comparison result.
-    fn instans_join(&mut self, lhs: TypeId, rhs: TypeId, span: Span) -> TypeId {
+    pub(super) fn instans_join(&mut self, lhs: TypeId, rhs: TypeId, span: Span) -> TypeId {
         let lhs_resolved = self.resolve_inferred_type(lhs);
         let rhs_resolved = self.resolve_inferred_type(rhs);
         if lhs_resolved == self.error_type || rhs_resolved == self.error_type {
@@ -279,6 +279,31 @@ impl TypeChecker<'_> {
         rhs: &mut HirExpression,
     ) -> TypeId {
         let (lhs_ty, rhs_ty) = self.check_approximate_equality_operands(lhs, rhs);
+        let before_errors = self.errors.len();
+        let result = self.check_approximate_equality_result(op, lhs, rhs, lhs_ty, rhs_ty);
+        if matches!(op, HirBinOp::ApproxEq | HirBinOp::ApproxNotEq)
+            && self.errors.len() == before_errors
+            && self.is_redundant_concrete_value_eq(lhs_ty, rhs_ty)
+        {
+            self.errors.push(
+                crate::SemanticError::structured(
+                    crate::SemanticErrorKind::Warning(crate::WarningKind::RedundantValueEquality),
+                    lhs.span,
+                )
+                .with_arg("issue", "redundant_value_equality"),
+            );
+        }
+        result
+    }
+
+    fn check_approximate_equality_result(
+        &mut self,
+        op: HirBinOp,
+        lhs: &HirExpression,
+        rhs: &HirExpression,
+        lhs_ty: TypeId,
+        rhs_ty: TypeId,
+    ) -> TypeId {
         if let Some(result) = self.check_list_compare(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
         }
@@ -311,6 +336,37 @@ impl TypeChecker<'_> {
         }
         self.check_approximate_scalar_equality(op, lhs, rhs, lhs_ty, rhs_ty);
         self.bool_type()
+    }
+
+    fn is_redundant_concrete_value_eq(&self, lhs_ty: TypeId, rhs_ty: TypeId) -> bool {
+        let l = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(lhs_ty))
+            .1;
+        let r = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(rhs_ty))
+            .1;
+        !self.type_contains_non_concrete(l)
+            && !self.type_contains_non_concrete(r)
+            && self.types.equals(l, r)
+    }
+
+    fn type_contains_non_concrete(&self, ty: TypeId) -> bool {
+        let resolved = self.resolve_inferred_type(ty);
+        match self.types.get(resolved) {
+            Type::Infer(_) | Type::Param(_) | Type::Error => true,
+            Type::Alias(_, target) => self.type_contains_non_concrete(*target),
+            Type::Array(elem)
+            | Type::BoundedArray { element: elem, .. }
+            | Type::RangedArray { element: elem, .. }
+            | Type::Tensor(elem, _)
+            | Type::Vector(elem, _)
+            | Type::Matrix(elem, _)
+            | Type::Option(elem) => self.type_contains_non_concrete(*elem),
+            Type::Tuple(elems) => elems.iter().any(|e| self.type_contains_non_concrete(*e)),
+            _ => false,
+        }
     }
 
     /// Check operands for `≅`/`≇`/`≈`/`≉` and apply decimal/aggregate/param peer context.

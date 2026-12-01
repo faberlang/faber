@@ -51,7 +51,7 @@ mod membership;
 /// Scalar numeric shape classification, arithmetic/bitwise/boolean joins, and `common_type`.
 mod numeric;
 /// Operand literal shaping and peer-context propagation.
-mod operands;
+pub(in crate::passes::typecheck) mod operands;
 /// Queue/stack arithmetic, Hadamard admission, and shared result-container construction.
 mod queue_stack_lift;
 /// Tensor/register lifting, shape-preserving scalar broadcasts, and mask selects.

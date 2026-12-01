@@ -6985,6 +6985,14 @@ help = "scribe `i32` (vel aliam latitudinem integram expressam)"
 message = "hoc expresse in nucleo signa"
 help = "scribe `i32` (vel aliam latitudinem integram expressam)"
 
+[diagnostics.WARN042]
+message = "praefer `≡` cum ambo operandi idem typum concretum iam habent"
+help = "utere `≡` / `≢` cum ambo operandi idem typum concretum iam habent"
+
+[diagnostics.WARN042.issues.redundant_value_equality]
+message = "praefer `≡` cum ambo operandi idem typum concretum iam habent"
+help = "utere `≡` / `≢` cum ambo operandi idem typum concretum iam habent"
+
 # MIR-lowering refusal row; the producer message lives in `MaterializationLimitError`.
 [diagnostics.PKG001.issues.invalid_mir_applied_class_field_materialization_limit_exceeded]
 message = "MIR invalidum: terminus materiei camporum classis applicatae exceditur (64)"

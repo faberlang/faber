@@ -77,6 +77,7 @@ mod carriers;
 mod checked_runtime;
 mod collection_higher_order;
 
+mod aggregate_eq;
 mod context;
 mod control;
 mod conversio_route;

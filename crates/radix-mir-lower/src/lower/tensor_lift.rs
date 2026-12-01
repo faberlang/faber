@@ -34,7 +34,7 @@ impl FunctionBuilder<'_> {
     /// An absent expression type returns false without a diagnostic; matrices and register vectors
     /// are not tensors for this classifier. Shared access-marker peeling resolves aliases and
     /// removes at most one wrapper. A positive result does not establish semantic admission.
-    fn is_tensor_operand(&self, expr: &HirExpression) -> bool {
+    pub(super) fn is_tensor_operand(&self, expr: &HirExpression) -> bool {
         expr.ty.is_some_and(|ty| {
             let payload = self.types.peel_access_marker(ty).1;
             matches!(self.normalized_type(payload), Type::Tensor(..))
@@ -75,8 +75,10 @@ impl FunctionBuilder<'_> {
             // semantic admission, rather than this classifier, establishes operand compatibility.
             HirBinOp::Eq | HirBinOp::StrictEq if !against_scalar => MirLiftOp::WholeEq,
             HirBinOp::NotEq | HirBinOp::StrictNotEq if !against_scalar => MirLiftOp::WholeNotEq,
-            HirBinOp::ApproxEq => MirLiftOp::Eq,
-            HirBinOp::ApproxNotEq => MirLiftOp::NotEq,
+            HirBinOp::ApproxEq if !against_scalar && self.tensor_same_non_decimal_elem(lhs, rhs) => MirLiftOp::WholeEq,
+            HirBinOp::ApproxNotEq if !against_scalar && self.tensor_same_non_decimal_elem(lhs, rhs) => {
+                MirLiftOp::WholeNotEq
+            }
             HirBinOp::Lt => MirLiftOp::Lt,
             HirBinOp::Gt => MirLiftOp::Gt,
             HirBinOp::LtEq => MirLiftOp::LtEq,
@@ -86,6 +88,18 @@ impl FunctionBuilder<'_> {
             HirBinOp::Coalesce => MirLiftOp::Coalesce,
             _ => return None,
         })
+    }
+
+    fn tensor_same_non_decimal_elem(&self, lhs: &HirExpression, rhs: &HirExpression) -> bool {
+        let (Some(lty), Some(rty)) = (lhs.ty, rhs.ty) else {
+            return false;
+        };
+        let (Type::Tensor(le, _), Type::Tensor(re, _)) = (self.normalized_type(lty), self.normalized_type(rty)) else {
+            return false;
+        };
+        let (le, re) = (*le, *re);
+        self.types.equals(le, re)
+            && !matches!(self.normalized_type(le), Type::SizedNumeric(Primitive::Int, NumericWidth::D64))
     }
 
     /// Select negation or logical-not for a typed tensor operand without lowering it.

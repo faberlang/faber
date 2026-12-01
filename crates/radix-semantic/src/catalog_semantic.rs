@@ -133,6 +133,7 @@ pub(crate) const WARNING_KINDS: &[WarningKind] = &[
     WarningKind::ImportBindingRetired,
     WarningKind::BatchHostSync,
     WarningKind::NucleumUntypedIntLiteral,
+    WarningKind::RedundantValueEquality,
     WarningKind::IoFormDeprecated,
 ];
 
@@ -2001,6 +2002,10 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
         WarningKind::NucleumUntypedIntLiteral => DiagnosticSpec {
             code: "WARN040",
             help: Some("write `i32` (or another explicit integer width)"),
+        },
+        WarningKind::RedundantValueEquality => DiagnosticSpec {
+            code: "WARN042",
+            help: Some("use `≡` / `≢` when both operands already have the same concrete type"),
         },
     }
 }

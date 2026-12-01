@@ -506,6 +506,8 @@ ldexp = "ldexp"
 relu = "relu"
 cross_entropy = "cross_entropy"
 softmax = "softmax"
+eq = "eq"
+neq = "neq"
 transpose = "transpose"
 # K6: an explicit zero-copy broadcast view; `expande` remains the Latin id.
 expande = "expanded"
@@ -7557,6 +7559,14 @@ help = "write `i32` (or another explicit integer width)"
 [diagnostics.WARN040.issues.nucleum_untyped_int_literal]
 message = "type this explicitly in a kernel"
 help = "write `i32` (or another explicit integer width)"
+
+[diagnostics.WARN042]
+message = "prefer `≡` when both operand types already match"
+help = "use `≡` / `≢` when both operands already have the same concrete type"
+
+[diagnostics.WARN042.issues.redundant_value_equality]
+message = "prefer `≡` when both operand types already match"
+help = "use `≡` / `≢` when both operands already have the same concrete type"
 
 # MIR-lowering refusal row. An issue'd PKG001 diagnostic renders its message
 # only through its own issue row, so a refusal whose message the corpus oracle

@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "tensor"
 canonical = false
 summary = "Numeric comparisons lift per cell over a matrix (a bool matrix), and/or/not and the ✓ ✗ select work on bool matrices, and ≡ stays whole-value."
-syntax = "m < n | m ≽ 2.0 | 2.0 > m | m ≅ n | mask and mask | not mask | mask ✓ m ✗ n"
+syntax = "m < n | m ≽ 2.0 | 2.0 > m | m.eq(n) | m.neq(n) | mask and mask | not mask | mask ✓ m ✗ n"
 related = ["matrix", "vector", "tensor", "bivalens"]
 locale = "en"
 
@@ -15,14 +15,14 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • Comparisons — `< > ≼ ≽ ≅ ≇` act on each cell and give a bool matrix of the same shape
+#   • Comparisons — `< > ≼ ≽` and `.eq(n)` / `.neq(n)` act on each cell and give a bool matrix of the same shape
 #   • A scalar may stand on either side; an untyped literal adopts the matrix's element type
 #   • Logic — `and`, `or`, `not` act per cell on bool matrices and always evaluate both sides
 #   • Select — `mask ✓ m ✗ n` takes `m` where the mask is true and `n` elsewhere
-#   • Whole values — `≡` and `≢` still give one bool for the whole matrix
+#   • Whole values — `≡`, `≢`, `≅`, `≇`, `≈`, and `≉` give one bool for the whole matrix
 #
 # Common mistakes:
-#   • writing `m ≡ n` for a mask — it is one yes/no; write `m ≅ n`
+#   • writing `m ≡ n` or `m ≅ n` for a mask — equality operators give one yes/no; write `m.eq(n)`
 #   • using a bool matrix as an `if` condition — reduce it or select with it
 #   • comparing matrices of different shapes — that is a compile error
 #
@@ -50,11 +50,11 @@ fn bigger_than(f32 s, matrix<f32, [2, 2]> a) → matrix<bool, [2, 2]> {
 }
 
 fn cell_equal(matrix<f32, [2, 2]> a, matrix<f32, [2, 2]> b) → matrix<bool, [2, 2]> {
-    return a ≅ b
+    return a.eq(b)
 }
 
 fn cell_apart(matrix<f32, [2, 2]> a, matrix<f32, [2, 2]> b) → matrix<bool, [2, 2]> {
-    return a ≇ b
+    return a.neq(b)
 }
 
 fn clamped(matrix<f32, [2, 2]> a, f32 limit) → matrix<f32, [2, 2]> {

@@ -368,19 +368,22 @@ fn the_extrema_lift_over_a_vector() {
 }
 
 #[test]
-fn approximate_equality_waits_for_the_tensor_ruling_over_a_vector() {
+fn approximate_equality_over_a_vector_pair_returns_bool_and_rejects_scalar() {
     for op in ["≈", "≉"] {
-        for peer in ["vector<f32, magnitudo 3> b", "f32 b"] {
-            rejects(
-                &function(
-                    &format!("vector<f32, magnitudo 3> a, {peer}"),
-                    "bivalens",
-                    &format!("a {op} b"),
-                ),
-                SemanticErrorKind::OperandTypesInvalid,
-                "tensor_approx_comparison_deferred",
-            );
-        }
+        accepts(&function(
+            "vector<f32, magnitudo 3> a, vector<f32, magnitudo 3> b",
+            "bivalens",
+            &format!("a {op} b"),
+        ));
+        rejects(
+            &function(
+                "vector<f32, magnitudo 3> a, f32 b",
+                "bivalens",
+                &format!("a {op} b"),
+            ),
+            SemanticErrorKind::OperandTypesInvalid,
+            "aggregate_equality_scalar_operand",
+        );
     }
 }
 

@@ -580,6 +580,17 @@ impl FunctionBuilder<'_> {
         {
             return lowered.ok();
         }
+        if let [arg] = args
+            && self.is_tensor_operand(receiver)
+            && matches!(method_name.as_str(), "eq" | "neq")
+        {
+            let lift = if method_name == "eq" {
+                MirLiftOp::Eq
+            } else {
+                MirLiftOp::NotEq
+            };
+            return self.lower_tensor_lift(lift, &[receiver, &arg.expr], expr);
+        }
         if let Some(lowered) = self.lower_vector_method(receiver, &method_name, args, expr) {
             return lowered.ok();
         }

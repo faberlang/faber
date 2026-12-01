@@ -253,14 +253,14 @@ functio i(tensor<u8, [2]> a, tensor<u16, [2]> b) → tensor<u16, [2]> { redde a 
 
 #[test]
 fn comparisons_produce_a_boolean_tensor() {
-    // Numeric comparisons lift per element; `≡ ≢` compare whole values and are
-    // pinned in `aggregate_compare_test`.
-    for op in ["≺", "≻", "≼", "≽", "≅", "≇"] {
+    // Relational operators lift per element to a boolean mask; `.eq`/`.neq`
+    // produce explicit boolean masks; `≅ ≇ ≈ ≉` reduce to one `bivalens`.
+    for op in ["≺", "≻", "≼", "≽"] {
         accepts(&format!(
             "functio f(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<bivalens, [2, 2]> {{ redde a {op} b }}"
         ));
     }
-    for op in ["≺", "≻", "≼", "≽", "≅", "≇"] {
+    for op in ["≺", "≻", "≼", "≽"] {
         accepts(&format!(
             "functio f(tensor<f32, [2, 2]> a) → tensor<bivalens, [2, 2]> {{ redde a {op} 0.0 }}"
         ));
@@ -268,8 +268,21 @@ fn comparisons_produce_a_boolean_tensor() {
             "functio f(tensor<f32, [2, 2]> a) → tensor<bivalens, [2, 2]> {{ redde 1.0 {op} a }}"
         ));
     }
+    for method in ["eq", "neq"] {
+        accepts(&format!(
+            "functio f(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<bivalens, [2, 2]> {{ redde a.{method}(b) }}"
+        ));
+        accepts(&format!(
+            "functio f(tensor<f32, [2, 2]> a) → tensor<bivalens, [2, 2]> {{ redde a.{method}(0.0) }}"
+        ));
+    }
+    for op in ["≅", "≇", "≈", "≉"] {
+        accepts(&format!(
+            "functio f(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → bivalens {{ redde a {op} b }}"
+        ));
+    }
     accepts("functio f(tensor<u8, [3]> a) → tensor<bivalens, [3]> { redde a ≻ 100 }");
-    // The result is a tensor, never a scalar.
+    // Relational ordering results are tensors, never scalars.
     rejects(
         "functio f(tensor<f32, [2]> a, tensor<f32, [2]> b) → bivalens { redde a ≻ b }",
         SemanticErrorKind::TypeMismatch,
@@ -286,8 +299,9 @@ fn exact_equality_needs_identical_elements_and_value_equality_does_not() {
         EXACT_EQUALITY,
         &[],
     );
+    accepts("functio f(tensor<u8, [2]> a, tensor<u16, [2]> b) → bivalens { redde a ≅ b }");
     accepts(
-        "functio f(tensor<u8, [2]> a, tensor<u16, [2]> b) → tensor<bivalens, [2]> { redde a ≅ b }",
+        "functio f(tensor<u8, [2]> a, tensor<u16, [2]> b) → tensor<bivalens, [2]> { redde a.eq(b) }",
     );
     accepts(
         "functio f(tensor<i32, [2]> a, tensor<f32, [2]> b) → tensor<bivalens, [2]> { redde a ≺ b }",
@@ -295,16 +309,11 @@ fn exact_equality_needs_identical_elements_and_value_equality_does_not() {
 }
 
 #[test]
-fn approximate_comparison_is_deferred_to_the_numeric_contract() {
-    for (op, glyph) in [("≈", "≈"), ("≉", "≉")] {
-        rejects(
-            &format!(
-                "functio f(tensor<f32, [2]> a, tensor<f32, [2]> b) → tensor<bivalens, [2]> {{ redde a {op} b }}"
-            ),
-            SemanticErrorKind::OperandTypesInvalid,
-            "tensor_approx_comparison_deferred",
-            &[("op", glyph)],
-        );
+fn approximate_comparison_on_tensors_produces_bool() {
+    for op in ["≈", "≉"] {
+        accepts(&format!(
+            "functio f(tensor<f32, [2]> a, tensor<f32, [2]> b) → bivalens {{ redde a {op} b }}"
+        ));
     }
 }
 

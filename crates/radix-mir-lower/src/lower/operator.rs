@@ -140,6 +140,13 @@ impl FunctionBuilder<'_> {
         if let Some(lowered) = self.lower_register_lift_binary(op, lhs, rhs, expr) {
             return lowered.ok();
         }
+        if matches!(
+            op,
+            HirBinOp::ApproxEq | HirBinOp::ApproxNotEq | HirBinOp::FuzzyEq | HirBinOp::FuzzyNotEq
+        ) && let Some(lowered) = self.lower_aggregate_value_equality(op, lhs, rhs, expr)
+        {
+            return lowered;
+        }
         // List `% ÷ ⊙ ⊘` are elementwise collection ops, not scalar or glyph products.
         if matches!(
             op,

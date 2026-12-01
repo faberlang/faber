@@ -78,6 +78,8 @@ intrinsic_ids! {
     Atanh => "atanh",
     Cbrt => "cbrt",
     Ceiling => "ceiling",
+    Eq => "eq",
+    Neq => "neq",
     Clamp => "clamp",
     Keys => "claves",
     Group => "coetus",
@@ -355,6 +357,8 @@ pub enum IntrinsicReturnKind {
     Void,
     /// A boolean predicate result.
     Bool,
+    /// A shaped boolean mask (`tensor<bool, S>`, `vector<bool, [N]>`, `matrix<bool, [R, C]>`).
+    ShapedBoolMask,
     /// A bare `numerus` result, commonly a length, count, rank, or match offset.
     Int,
     /// A text result, not the receiver element type.
@@ -1782,6 +1786,22 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     },
     intrinsic!(
         Tensor,
+        "eq",
+        1,
+        &[IntrinsicParamKind::TensorPeer],
+        ShapedBoolMask,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Tensor,
+        "neq",
+        1,
+        &[IntrinsicParamKind::TensorPeer],
+        ShapedBoolMask,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Tensor,
         "transpose",
         0,
         &[],
@@ -1958,6 +1978,22 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // Rank-2 transpose: [R, C] → [C, R]. The return type is specialized in
     // typecheck (SameAsReceiver would keep the receiver shape).
     intrinsic!(Matrix, "transpose", 0, &[], SameAsReceiver, CodegenOnly),
+    intrinsic!(
+        Matrix,
+        "eq",
+        1,
+        &[IntrinsicParamKind::TensorPeer],
+        ShapedBoolMask,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Matrix,
+        "neq",
+        1,
+        &[IntrinsicParamKind::TensorPeer],
+        ShapedBoolMask,
+        CodegenOnly
+    ),
     // Cellwise extremum (`⊔`/`⊓`) against a scalar or a same-shape matrix.
     intrinsic!(
         Matrix,
@@ -2119,6 +2155,22 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         CodegenOnly
     ),
     intrinsic!(Vector, "crea", 0, &[], SameAsReceiver, CodegenOnly),
+    intrinsic!(
+        Vector,
+        "eq",
+        1,
+        &[IntrinsicParamKind::TensorPeer],
+        ShapedBoolMask,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Vector,
+        "neq",
+        1,
+        &[IntrinsicParamKind::TensorPeer],
+        ShapedBoolMask,
+        CodegenOnly
+    ),
     // The cataloged unary scalar math functions lift over vector lanes lane by
     // lane: MIR expansion reads each lane, applies the scalar operation, and
     // assembles the result vector. `MirMathFunction` owns float-only classification.

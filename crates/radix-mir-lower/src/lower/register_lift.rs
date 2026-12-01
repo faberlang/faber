@@ -206,8 +206,6 @@ impl FunctionBuilder<'_> {
             HirBinOp::Gt => MirLaneOp::Gt,
             HirBinOp::LtEq => MirLaneOp::LtEq,
             HirBinOp::GtEq => MirLaneOp::GtEq,
-            HirBinOp::ApproxEq => MirLaneOp::Eq,
-            HirBinOp::ApproxNotEq => MirLaneOp::NotEq,
             HirBinOp::And => MirLaneOp::And,
             HirBinOp::Or => MirLaneOp::Or,
             _ => return None,
@@ -259,6 +257,8 @@ impl FunctionBuilder<'_> {
         let lane = match method_name {
             "maximus" => MirLaneOp::Max,
             "minimus" => MirLaneOp::Min,
+            "eq" => MirLaneOp::Eq,
+            "neq" => MirLaneOp::NotEq,
             _ => return None,
         };
         let receiver_kind = self.lift_operand(receiver);

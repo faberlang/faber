@@ -734,13 +734,9 @@ impl TypeChecker<'_> {
         ) {
             return self.check_aggregate_equality(lhs, rhs, lhs_ty, rhs_ty);
         }
-        // `≈ ≉` over a register or a sparsa fail closed exactly like the
-        // tensor form, so every aggregate kind gets one deferral diagnostic.
+        // `≈ ≉` over a sparsa stays deferred.
         if matches!(op, HirBinOp::FuzzyEq | HirBinOp::FuzzyNotEq)
-            && (self.register_operand(lhs_ty).is_some()
-                || self.register_operand(rhs_ty).is_some()
-                || self.is_sparsa_operand(lhs_ty)
-                || self.is_sparsa_operand(rhs_ty))
+            && (self.is_sparsa_operand(lhs_ty) || self.is_sparsa_operand(rhs_ty))
         {
             let kind = self.aggregate_kind_of_pair(lhs_ty, rhs_ty);
             self.invalid_operand_types_with_args(
@@ -753,25 +749,26 @@ impl TypeChecker<'_> {
             );
             return Some(self.error_type);
         }
-        if let Some(result) = self.check_register_lift_compare(op, lhs, lhs_ty, rhs_ty) {
+        if let Some(result) = self.check_register_lift_compare(op, lhs, rhs, lhs_ty, rhs_ty) {
             return Some(result);
+        }
+        let is_equality = matches!(
+            op,
+            HirBinOp::ApproxEq | HirBinOp::ApproxNotEq | HirBinOp::FuzzyEq | HirBinOp::FuzzyNotEq
+        );
+        let is_tensor_ty = |tc: &Self, ty: TypeId| {
+            let resolved = tc.resolve_inferred_type(ty);
+            let (_, payload) = tc.types.peel_access_marker(resolved);
+            matches!(tc.types.get(payload), Type::Tensor(..))
+        };
+        if is_equality && (is_tensor_ty(self, lhs_ty) != is_tensor_ty(self, rhs_ty)) {
+            return self.check_aggregate_equality(lhs, rhs, lhs_ty, rhs_ty);
         }
         let pair = match self.lift_pairing(lhs_ty, rhs_ty, span, true) {
             LiftPairing::NotLifted => return None,
             LiftPairing::Failed => return Some(self.error_type),
             LiftPairing::Lifted(pair) => pair,
         };
-        if matches!(op, HirBinOp::FuzzyEq | HirBinOp::FuzzyNotEq) {
-            self.invalid_operand_types_with_args(
-                ISSUE_TENSOR_APPROX_COMPARISON_DEFERRED,
-                span,
-                &[
-                    ("op", approx_glyph(op).to_owned()),
-                    ("kind", "tensor".to_owned()),
-                ],
-            );
-            return Some(self.error_type);
-        }
         if !self.lift_pair_elements_admitted(&pair, span) {
             return Some(self.error_type);
         }
@@ -780,7 +777,10 @@ impl TypeChecker<'_> {
             HirBinOp::Lt | HirBinOp::Gt | HirBinOp::LtEq | HirBinOp::GtEq => {
                 self.numeric_ordering_bin(pair.l_elem, pair.r_elem, span);
             }
-            HirBinOp::ApproxEq | HirBinOp::ApproxNotEq => {
+            HirBinOp::ApproxEq
+            | HirBinOp::ApproxNotEq
+            | HirBinOp::FuzzyEq
+            | HirBinOp::FuzzyNotEq => {
                 self.numeric_value_equality_types(pair.l_elem, pair.r_elem, span);
             }
             _ => return None,
@@ -788,7 +788,18 @@ impl TypeChecker<'_> {
         if self.errors.len() != before {
             return Some(self.error_type);
         }
-        Some(self.lift_bool_result(pair.shape))
+        if is_equality {
+            self.types.intern(Type::Option(pair.l_elem));
+            self.types.intern(Type::Option(pair.r_elem));
+            self.types.intern(Type::Array(pair.l_elem));
+            self.types.intern(Type::Array(pair.r_elem));
+            let int_ty = self.types.primitive(Primitive::Int);
+            self.types.intern(Type::Option(int_ty));
+            self.types.intern(Type::Array(int_ty));
+            Some(self.bool_type())
+        } else {
+            Some(self.lift_bool_result(pair.shape))
+        }
     }
 
     /// `a ⊔ b` / `a ⊓ b` with a register receiver: the lanewise extremum

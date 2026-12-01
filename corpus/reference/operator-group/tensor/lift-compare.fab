@@ -15,8 +15,8 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • Comparisons — `< > ≼ ≽ ≅ ≇` on tensors give `tensor<bool, S>`, one verdict per element
-#   • Whole values — `≡` and `≢` compare the whole tensor and give one bool (see equality-whole)
+#   • Comparisons — `< > ≼ ≽` and `.eq(b)` / `.neq(b)` on tensors give `tensor<bool, S>`, one verdict per element
+#   • Whole values — `≡`, `≢`, `≅`, `≇`, `≈`, and `≉` compare the whole tensor and give one bool (see equality-whole)
 #   • Logic — `and`, `or`, `not` act per element on bool tensors and always evaluate both sides
 #   • Select — `mask ✓ a ✗ b` takes `a` where the mask is true and `b` elsewhere; both branches are evaluated
 #   • coalesce each (la `vel singula`) — `t coalesce each v` fills the `none` elements of a `T ∪ none` tensor; a plain `coalesce` acts on the whole tensor, which is never none
@@ -58,10 +58,10 @@ main {
     let tensor<bool, [2, 2]> small ← a ≼ 2.0
     let list<bool> small_out ← small.flatten()
     print small_out
-    let tensor<bool, [2, 2]> level ← a ≅ 2.0
+    let tensor<bool, [2, 2]> level ← a.eq(2.0)
     let list<bool> level_out ← level.flatten()
     print level_out
-    let tensor<bool, [2, 2]> unlike ← a ≇ b
+    let tensor<bool, [2, 2]> unlike ← a.neq(b)
     let list<bool> unlike_out ← unlike.flatten()
     print unlike_out
     let tensor<bool, [2, 2]> not_small ← not small

@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "vector"
 canonical = false
 summary = "Numeric comparisons lift per lane over a vector (a bool vector), and/or/not and the ✓ ✗ select work on bool vectors, and ≡ stays whole-value."
-syntax = "v < w | v ≽ 2.0 | 2.0 > v | v ≅ w | mask and mask | not mask | mask ✓ v ✗ w"
+syntax = "v < w | v ≽ 2.0 | 2.0 > v | v.eq(w) | v.neq(w) | mask and mask | not mask | mask ✓ v ✗ w"
 related = ["vector", "tensor", "bivalens"]
 locale = "en"
 
@@ -15,14 +15,14 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • Comparisons — `< > ≼ ≽ ≅ ≇` act on each lane and give a bool vector of the same width
+#   • Comparisons — `< > ≼ ≽` and `.eq(w)` / `.neq(w)` act on each lane and give a bool vector of the same width
 #   • A scalar may stand on either side; an untyped literal adopts the vector's element type
 #   • Logic — `and`, `or`, `not` act per lane on bool vectors and always evaluate both sides
 #   • Select — `mask ✓ v ✗ w` takes `v` where the mask is true and `w` elsewhere
-#   • Whole values — `≡` and `≢` still give one bool for the whole vector
+#   • Whole values — `≡`, `≢`, `≅`, `≇`, `≈`, and `≉` give one bool for the whole vector
 #
 # Common mistakes:
-#   • writing `v ≡ w` for a mask — it is one yes/no; write `v ≅ w`
+#   • writing `v ≡ w` or `v ≅ w` for a mask — equality operators give one yes/no; write `v.eq(w)`
 #   • using a bool vector as an `if` condition — reduce it or select with it
 #   • comparing vectors of different widths — that is a compile error
 #
@@ -49,11 +49,11 @@ fn bigger_than(f32 s, vector<f32, size 3> a) → vector<bool, size 3> {
 }
 
 fn lane_equal(vector<f32, size 3> a, vector<f32, size 3> b) → vector<bool, size 3> {
-    return a ≅ b
+    return a.eq(b)
 }
 
 fn lane_apart(vector<f32, size 3> a, vector<f32, size 3> b) → vector<bool, size 3> {
-    return a ≇ b
+    return a.neq(b)
 }
 
 fn clamped(vector<f32, size 3> a, f32 limit) → vector<f32, size 3> {

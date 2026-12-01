@@ -369,6 +369,8 @@ pub enum WarningKind {
     NucleumUntypedIntLiteral,
     /// A deprecated I/O form should be replaced by a console operation.
     IoFormDeprecated,
+    /// `≅` / `≇` was used where both operands already share the same concrete type.
+    RedundantValueEquality,
 }
 
 /// Semantic diagnostic categories used by passes and command policy.

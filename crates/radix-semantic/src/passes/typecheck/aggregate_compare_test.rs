@@ -260,7 +260,7 @@ fn the_shape_mismatch_names_both_types() {
 
 #[test]
 fn a_register_comparison_gives_a_bool_register_of_the_same_shape() {
-    for op in ["≺", "≻", "≼", "≽", "≅", "≇"] {
+    for op in ["≺", "≻", "≼", "≽"] {
         accepts(&function(
             &format!("{V} a, {V} b"),
             "vector<bivalens, magnitudo 3>",
@@ -292,6 +292,40 @@ fn a_register_comparison_gives_a_bool_register_of_the_same_shape() {
             &format!("1.0 {op} a"),
         ));
     }
+    for method in ["eq", "neq"] {
+        accepts(&function(
+            &format!("{V} a, {V} b"),
+            "vector<bivalens, magnitudo 3>",
+            &format!("a.{method}(b)"),
+        ));
+        accepts(&function(
+            &format!("{V} a"),
+            "vector<bivalens, magnitudo 3>",
+            &format!("a.{method}(1.0)"),
+        ));
+        accepts(&function(
+            &format!("{M} a, {M} b"),
+            "matrix<bivalens, [2, 3]>",
+            &format!("a.{method}(b)"),
+        ));
+        accepts(&function(
+            &format!("{M} a"),
+            "matrix<bivalens, [2, 3]>",
+            &format!("a.{method}(1.0)"),
+        ));
+    }
+    for op in ["≅", "≇", "≈", "≉"] {
+        accepts(&function(
+            &format!("{V} a, {V} b"),
+            "bivalens",
+            &format!("a {op} b"),
+        ));
+        accepts(&function(
+            &format!("{M} a, {M} b"),
+            "bivalens",
+            &format!("a {op} b"),
+        ));
+    }
 }
 
 #[test]
@@ -303,7 +337,11 @@ fn a_register_comparison_is_never_a_scalar() {
         &[],
     );
     rejects(
-        &function(&format!("{M} a, {M} b"), "bivalens", "a ≅ b"),
+        &function(
+            &format!("{M} a, {M} b"),
+            "vector<bivalens, magnitudo 3>",
+            "a.eq(b)",
+        ),
         SemanticErrorKind::TypeMismatch,
         "return_type_mismatch",
         &[],
@@ -324,8 +362,13 @@ fn register_comparisons_join_elements_by_value_as_scalars_do() {
     ));
     accepts(&function(
         "matrix<u8, [2, 2]> a, matrix<u16, [2, 2]> b",
-        "matrix<bivalens, [2, 2]>",
+        "bivalens",
         "a ≅ b",
+    ));
+    accepts(&function(
+        "matrix<u8, [2, 2]> a, matrix<u16, [2, 2]> b",
+        "matrix<bivalens, [2, 2]>",
+        "a.eq(b)",
     ));
 }
 
@@ -364,19 +407,18 @@ fn register_comparisons_need_the_same_shape_and_numeric_operands() {
 }
 
 #[test]
-fn approximate_comparison_over_a_register_stays_deferred() {
+fn approximate_comparison_over_a_register_returns_bool_for_pairs_and_rejects_scalar() {
     for op in ["≈", "≉"] {
-        rejects(
-            &function(&format!("{V} a, {V} b"), "bivalens", &format!("a {op} b")),
-            SemanticErrorKind::OperandTypesInvalid,
-            "tensor_approx_comparison_deferred",
-            &[("op", op)],
-        );
+        accepts(&function(
+            &format!("{V} a, {V} b"),
+            "bivalens",
+            &format!("a {op} b"),
+        ));
         rejects(
             &function(&format!("{M} a"), "bivalens", &format!("a {op} 1.0")),
             SemanticErrorKind::OperandTypesInvalid,
-            "tensor_approx_comparison_deferred",
-            &[("op", op)],
+            "aggregate_equality_scalar_operand",
+            &[("kind", "matrix")],
         );
     }
 }
@@ -399,7 +441,7 @@ fn a_literal_beside_a_register_float_comparison_takes_the_element_type() {
 
 #[test]
 fn a_literal_beside_a_tensor_float_comparison_takes_the_element_type() {
-    for op in ["≺", "≼", "≻", "≽", "≅", "≇"] {
+    for op in ["≺", "≼", "≻", "≽"] {
         assert_literal_is_f32(&function(
             &format!("{T} a"),
             "tensor<bivalens, [2, 2]>",
@@ -411,20 +453,20 @@ fn a_literal_beside_a_tensor_float_comparison_takes_the_element_type() {
             &format!("0.0 {op} a"),
         ));
     }
+    assert_literal_is_f32(&function(
+        &format!("{T} a"),
+        "tensor<bivalens, [2, 2]>",
+        "a.eq(0.0)",
+    ));
 }
 
 #[test]
 fn a_literal_beside_a_promoted_exact_register_comparison_takes_the_element_type() {
-    for op in ["≅", "≇"] {
+    for method in ["eq", "neq"] {
         assert_literal_is_f32(&function(
             &format!("{V} a"),
             "vector<bivalens, magnitudo 3>",
-            &format!("a {op} 0.0"),
-        ));
-        assert_literal_is_f32(&function(
-            &format!("{V} a"),
-            "vector<bivalens, magnitudo 3>",
-            &format!("0.0 {op} a"),
+            &format!("a.{method}(0.0)"),
         ));
     }
 }
@@ -618,6 +660,22 @@ fn hadamard_glyphs_with_a_scalar_operand_name_the_scalar_forms() {
 }
 
 #[test]
+fn list_value_equality_allows_differing_capacities_and_nested_cross_representation() {
+    for op in ["≅", "≇"] {
+        accepts(&function(
+            "lista<i32, magnitudo 2> a, lista<i32, magnitudo 3> b",
+            "bivalens",
+            &format!("a {op} b"),
+        ));
+        accepts(&function(
+            "lista<lista<i32>> a, lista<lista<f64>> b",
+            "bivalens",
+            &format!("a {op} b"),
+        ));
+    }
+}
+
+#[test]
 fn approximate_comparison_over_lists_fails_closed_at_check_time() {
     for op in ["≈", "≉"] {
         for body in [
@@ -648,21 +706,52 @@ fn approximate_comparison_over_lists_fails_closed_at_check_time() {
 #[test]
 fn approximate_comparison_deferral_names_its_aggregate_kind() {
     rejects(
-        &function(&format!("{V} a, {V} b"), "bivalens", "a ≈ b"),
+        &function("lista<f32> a, lista<f32> b", "bivalens", "a ≈ b"),
         SemanticErrorKind::OperandTypesInvalid,
         "tensor_approx_comparison_deferred",
-        &[("op", "≈"), ("kind", "vector")],
+        &[("op", "≈"), ("kind", "list")],
     );
-    rejects(
-        &function(&format!("{M} a"), "bivalens", "a ≉ 1.0"),
-        SemanticErrorKind::OperandTypesInvalid,
-        "tensor_approx_comparison_deferred",
-        &[("op", "≉"), ("kind", "matrix")],
-    );
-    rejects(
-        &function(&format!("{T} a, {T} b"), "bivalens", "a ≈ b"),
-        SemanticErrorKind::OperandTypesInvalid,
-        "tensor_approx_comparison_deferred",
-        &[("op", "≈"), ("kind", "tensor")],
-    );
+    accepts(&function(&format!("{V} a, {V} b"), "bivalens", "a ≈ b"));
+    accepts(&function(&format!("{M} a, {M} b"), "bivalens", "a ≉ b"));
+    accepts(&function(&format!("{T} a, {T} b"), "bivalens", "a ≈ b"));
+}
+
+#[test]
+fn redundant_same_type_value_equality_warns_only_on_concrete_types() {
+    let has_warn = |src: &str| {
+        let result = analyze_source_la(src);
+        assert!(result.is_ok(), "{src}\n{:?}", result.diagnostics);
+        result.diagnostics.iter().any(|d| {
+            matches!(
+                d.kind,
+                SemanticErrorKind::Warning(crate::WarningKind::RedundantValueEquality)
+            )
+        })
+    };
+    assert!(has_warn(&function("i32 a, i32 b", "bivalens", "a ≅ b")));
+    assert!(has_warn(&function(
+        "textus a, textus b",
+        "bivalens",
+        "a ≇ b"
+    )));
+    assert!(has_warn(&function(
+        "lista<i32> a, lista<i32> b",
+        "bivalens",
+        "a ≅ b"
+    )));
+    assert!(has_warn(&function(
+        &format!("{T} a, {T} b"),
+        "bivalens",
+        "a ≅ b"
+    )));
+
+    assert!(!has_warn(&function("u8 a, u16 b", "bivalens", "a ≅ b")));
+    assert!(!has_warn(&function(
+        "ascii a, textus b",
+        "bivalens",
+        "a ≅ b"
+    )));
+    assert!(!has_warn(
+        "functio eq<T>(T a, T b) → bivalens { redde a ≅ b }\n",
+    ));
 }

@@ -1045,6 +1045,10 @@ pub(super) fn check_intrinsic_method_call(
         }
     }
 
+    if matches!(entry.return_kind, IntrinsicReturnKind::ShapedBoolMask) {
+        return Some(check_shaped_bool_mask(checker, payload_ty, args, span));
+    }
+
     if matches!(entry.mir_kind, IntrinsicMirKind::ListExtend) {
         return Some(check_list_extend(checker, ctx.inner, args, span));
     }
@@ -2014,6 +2018,85 @@ fn resolve_rounding_return_type(
     }
 }
 
+fn check_shaped_bool_mask(
+    checker: &mut TypeChecker<'_>,
+    payload_ty: TypeId,
+    args: &mut [HirCallArg],
+    span: radix_lexer::Span,
+) -> TypeId {
+    let resolved = checker.resolve_inferred_type(payload_ty);
+    let bool_ty = checker.bool_type();
+    let (recv_elem, result_ty) = match checker.types.get(resolved).clone() {
+        Type::Tensor(elem, shape) => (elem, checker.types.intern(Type::Tensor(bool_ty, shape))),
+        Type::Vector(elem, width) => (elem, checker.types.intern(Type::Vector(bool_ty, width))),
+        Type::Matrix(elem, shape) => (elem, checker.types.intern(Type::Matrix(bool_ty, shape))),
+        _ => {
+            checker.typecheck_call_arg_exprs(args);
+            return checker.error_type;
+        }
+    };
+    let [arg] = args else {
+        checker.typecheck_call_arg_exprs(args);
+        checker.invalid_operand_types(ISSUE_ARGUMENT_TYPE_MISMATCH, span);
+        return checker.error_type;
+    };
+    let hint = super::ops::operands::is_numeric_literal(&arg.expr).then_some(recv_elem);
+    let arg_ty = checker.check_expr_with_expected(&mut arg.expr, hint);
+    if recv_elem == checker.error_type || arg_ty == checker.error_type {
+        return checker.error_type;
+    }
+    let arg_resolved = checker.resolve_inferred_type(arg_ty);
+    let (_, arg_payload) = checker.types.peel_access_marker(arg_resolved);
+    let arg_elem = match (
+        checker.types.get(resolved).clone(),
+        checker.types.get(arg_payload).clone(),
+    ) {
+        (Type::Tensor(_, l_shape), Type::Tensor(r_elem, r_shape)) => {
+            let before = checker.errors.len();
+            checker.constrain_index_equal(l_shape, r_shape, span);
+            if checker.errors.len() != before {
+                return checker.error_type;
+            }
+            r_elem
+        }
+        (Type::Vector(_, l_w), Type::Vector(r_elem, r_w)) => {
+            let before = checker.errors.len();
+            checker.constrain_index_equal(l_w, r_w, span);
+            if checker.errors.len() != before {
+                return checker.error_type;
+            }
+            r_elem
+        }
+        (Type::Matrix(_, l_shape), Type::Matrix(r_elem, r_shape)) => {
+            let before = checker.errors.len();
+            checker.constrain_index_equal(l_shape, r_shape, span);
+            if checker.errors.len() != before {
+                return checker.error_type;
+            }
+            r_elem
+        }
+        (
+            _,
+            Type::Tensor(..)
+            | Type::Vector(..)
+            | Type::Matrix(..)
+            | Type::Array(..)
+            | Type::BoundedArray { .. }
+            | Type::RangedArray { .. },
+        ) => {
+            checker.invalid_operand_types(ISSUE_ARGUMENT_TYPE_MISMATCH, arg.span);
+            return checker.error_type;
+        }
+        _ => arg_payload,
+    };
+    let before = checker.errors.len();
+    checker.numeric_value_equality_types(recv_elem, arg_elem, span);
+    if checker.errors.len() != before {
+        return checker.error_type;
+    }
+    result_ty
+}
+
 fn resolve_return_type(
     checker: &mut TypeChecker<'_>,
     entry: &MethodIntrinsic,
@@ -2023,6 +2106,24 @@ fn resolve_return_type(
     match entry.return_kind {
         IntrinsicReturnKind::Void => checker.vacuum_type(),
         IntrinsicReturnKind::Bool => checker.bool_type(),
+        IntrinsicReturnKind::ShapedBoolMask => {
+            let bool_ty = checker.bool_type();
+            match ctx.receiver_ty.map(|ty| checker.types.get(ty)) {
+                Some(Type::Tensor(_, shape)) => {
+                    let shape = *shape;
+                    checker.types.intern(Type::Tensor(bool_ty, shape))
+                }
+                Some(Type::Vector(_, width)) => {
+                    let width = *width;
+                    checker.types.intern(Type::Vector(bool_ty, width))
+                }
+                Some(Type::Matrix(_, shape)) => {
+                    let shape = *shape;
+                    checker.types.intern(Type::Matrix(bool_ty, shape))
+                }
+                _ => checker.error_type,
+            }
+        }
         IntrinsicReturnKind::Int => checker.number_type(),
         IntrinsicReturnKind::IntFromFloat => {
             resolve_rounding_return_type(checker, ctx.receiver_ty, ctx.expected_ty)

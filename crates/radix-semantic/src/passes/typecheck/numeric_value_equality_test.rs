@@ -94,9 +94,9 @@ functio same(instans<ns> fine, instans<ms> coarse) → bivalens {
             expect: ValueEqualityExpect::RejectsIssue(EXACT_EQ_ISSUE),
         },
         ValueEqualityCase {
-            name: "ascii_textus_approx_rejects",
-            source: "incipit { si 'a' ≅ \"a\" { nota \"bad\" } }",
-            expect: ValueEqualityExpect::RejectsIssue(NUMERIC_VALUE_EQ_ISSUE),
+            name: "ascii_textus_approx_accepts",
+            source: "incipit { adfirma 'a' ≅ \"a\" }",
+            expect: ValueEqualityExpect::Accepts,
         },
         // Same-typed non-numeric operands: the numeric requirement is the
         // operator's admission law, not merely a mixed-type fallback.

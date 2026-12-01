@@ -283,6 +283,28 @@ impl TypeChecker<'_> {
         if left.is_none() && right.is_none() {
             return None;
         }
+        // `≅ ≇` on lists always compare two lists element-by-element and return `bool`.
+        if matches!(op, HirBinOp::ApproxEq | HirBinOp::ApproxNotEq) {
+            let (Some(left), Some(right)) = (left, right) else {
+                return None;
+            };
+            if self.is_error(left.element) || self.is_error(right.element) {
+                return Some(self.error_type);
+            }
+            if self
+                .check_list_compare(op, left.element, right.element, span)
+                .is_none()
+            {
+                if self.is_instans(left.element) && self.is_instans(right.element) {
+                    self.instans_join(left.element, right.element, span);
+                } else if !(self.is_cord_text(left.element) && self.is_cord_text(right.element)) {
+                    self.numeric_value_equality_types(left.element, right.element, span);
+                }
+            }
+            self.types.intern(Type::Option(left.element));
+            self.types.intern(Type::Option(right.element));
+            return Some(self.bool_type());
+        }
         let ordering = matches!(
             op,
             HirBinOp::Lt | HirBinOp::Gt | HirBinOp::LtEq | HirBinOp::GtEq
