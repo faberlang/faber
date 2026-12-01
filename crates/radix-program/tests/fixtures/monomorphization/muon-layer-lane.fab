@@ -42,10 +42,9 @@ args = ["1"]
 #   1. KIR now admits read-shared self-products. The Gram product keeps the resident transpose
 #      view (`let _ xt ← x.transpose(); a ⇇ x ⋅ xt`), and the square is `a2 ⇇ a ⋅ a`; both bind
 #      the shared physical input once, with a separate output buffer.
-#   2. Size-generic `class` kernel parameters fail clif-jit ABI synthesis:
-#      `kernel adamw_1d_lane<size D>(mut AdamW1D<D> st, AdamWHypers hp)` fails CODEGEN001:clif-policy
-#      (`ABI synthesis failed: indexed kernel resource must be device view`). Using concrete
-#      `class AdamW1D64` compiles and runs on both clif-jit (CPU) and Metal.
+#   2. This fixture retains concrete `class AdamW1D64`. Size-generic tensor-bearing
+#      class kernel parameters are covered by corpus/behavior/kernel-launch/
+#      a-size-generic-class-kernel-parameter-runs-two-sizes.
 #
 # Work accounting per unit (identical to muon-layer-expr):
 #   Newton-Schulz matmul FLOPs: 58,327,040

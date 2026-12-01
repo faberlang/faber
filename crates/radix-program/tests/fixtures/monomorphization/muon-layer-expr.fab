@@ -71,11 +71,9 @@ args = ["1"]
 #      `reduce via sum` writes into a [1] device tensor; computing `1 / (sqrt(ss[0]) + eps)`
 #      on the device inside a whole-tensor kernel is refused (`ScalarMath(Sqrt) has no kernel
 #      plan`), so -expr reads `ss` on the host. muon-layer-lane keeps norm + scaling on device.
-#   5. Size-generic `class` kernel parameters fail clif-jit ABI synthesis:
-#      `kernel step<size R, size C>(mut MuonParam<R, C> st, ...)` fails CODEGEN001:clif-policy
-#      (`ABI synthesis failed: indexed kernel resource must be device view`). Concrete class
-#      parameters work on both CPU and Metal (used for 1D norms in muon-layer-lane); 2D Muon
-#      groups use host-side generic `class MuonParam<size R, size C>` unpacked at kernel calls.
+#   5. This fixture unpacks host-side generic `class MuonParam<size R, size C>` at kernel calls.
+#      Size-generic tensor-bearing class kernel parameters are covered by
+#      corpus/behavior/kernel-launch/a-size-generic-class-kernel-parameter-runs-two-sizes.
 #
 # Out-of-place contract: inputs `p, g, b, m, v` are never mutated; every unit writes
 # `pn, bn, mn, vn` and scratch buffers fresh, so stdout is identical for n = 1 and n = 2.
