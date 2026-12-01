@@ -676,6 +676,40 @@ impl Diagnostic {
             .with_id(id)
     }
 
+    /// Create a diagnostic from a [`DiagnosticId`] while populating its legacy
+    /// `(code, issue)` wire identity during the Phase 4–5 migration window.
+    ///
+    /// Sets `severity` to `id.severity()`, `diagnostic_id` to `Some(id)`, `code`
+    /// to the bridged legacy code, attaches an `"issue"` argument when present,
+    /// and sets `message` to the legacy identity (`CODE` or `CODE:issue`).
+    ///
+    /// Phase 5 (`#7576`) switches emission to flat `[EWI]nnnn` codes; Phase 6
+    /// (`#7577`) removes this transition bridge.
+    #[must_use]
+    pub fn from_id_bridged(id: DiagnosticId) -> Self {
+        let legacy = id.legacy_identity();
+        let message = match legacy.issue {
+            Some(issue) => format!("{}:{issue}", legacy.code),
+            None => legacy.code.to_owned(),
+        };
+        Self::from_id_bridged_with_message(id, message)
+    }
+
+    /// Create a bridged diagnostic from a [`DiagnosticId`] while keeping caller-supplied
+    /// prose in `message` (used by backend, package, and I/O diagnostics whose message
+    /// carries non-template detail).
+    #[must_use]
+    pub fn from_id_bridged_with_message(id: DiagnosticId, message: impl Into<String>) -> Self {
+        let legacy = id.legacy_identity();
+        let mut diag = Self::new(id.severity(), message)
+            .with_id(id)
+            .with_code(legacy.code);
+        if let Some(issue) = legacy.issue {
+            diag = diag.with_arg("issue", issue);
+        }
+        diag
+    }
+
     /// Create an error-severity diagnostic with the other defaults of `Self::new`.
     ///
     /// Construction records a fault; it does not stop compilation.

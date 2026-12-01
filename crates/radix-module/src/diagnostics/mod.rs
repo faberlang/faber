@@ -26,11 +26,11 @@ pub use convert::{
 /// Shared diagnostic data and source helpers owned by `radix-diagnostics`.
 pub use radix_diagnostics::{
     DIAGNOSTIC_CODES, Diagnostic, DiagnosticArg, DiagnosticEntry, DiagnosticFix, DiagnosticId, DiagnosticPhase,
-    DiagnosticSpec, Edition, EditionParseError, FixApplicability, FixValidationError, LexErrorKind, ParseErrorKind,
-    PhaseErrorKind, RETIRED_DIAGNOSTIC_CODES, SemanticErrorKind, Severity, Span, TextEdit, WarningKind, apply_edits,
-    diagnostic_identity, generic_air_specialization_spec, get_line_at_offset, is_flat_diagnostic_code, is_retired_code,
-    locale_suggestion_spec, locale_unknown_spec, lookup_by_code, nearest_char_boundary, offset_to_line,
-    parse_arg_value, validate_edits,
+    DiagnosticSpec, Edition, EditionParseError, FixApplicability, FixValidationError, LegacyDiagnosticIdentity,
+    LexErrorKind, ParseErrorKind, PhaseErrorKind, RETIRED_DIAGNOSTIC_CODES, SemanticErrorKind, Severity, Span,
+    TextEdit, WarningKind, apply_edits, diagnostic_identity, generic_air_specialization_spec, get_line_at_offset,
+    is_flat_diagnostic_code, is_retired_code, locale_suggestion_spec, locale_unknown_spec, lookup_by_code,
+    lookup_by_legacy, nearest_char_boundary, offset_to_line, parse_arg_value, validate_edits,
 };
 /// Catalog and named-argument queries owned by `radix-semantic`.
 pub use radix_semantic::{

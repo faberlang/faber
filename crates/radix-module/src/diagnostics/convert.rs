@@ -16,10 +16,21 @@
 use crate::lexer::{LexError, LocaleSuggestion, MixedScriptAdvisory};
 use crate::parser::ParseError;
 use crate::semantic::SemanticError;
-use radix_diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase, PhaseErrorKind, Severity, diagnostic_identity};
-use radix_semantic::catalog;
+use radix_diagnostics::{
+    Diagnostic, DiagnosticArg, DiagnosticId, DiagnosticPhase, PhaseErrorKind, Severity, diagnostic_identity,
+    lookup_by_legacy,
+};
 use radix_semantic::catalog_semantic;
 use radix_semantic::catalog_syntax;
+
+/// Attach a central-registry [`DiagnosticId`] resolved from the legacy `(code, issue)` pair,
+/// when present in the transition bridge.
+fn attach_bridged_id(diag: Diagnostic, code: &str) -> Diagnostic {
+    match lookup_by_legacy(code, diag.issue()) {
+        Some(id) => diag.with_id(id),
+        None => diag,
+    }
+}
 
 /// Normalize a lexer error using the diagnostic code catalog.
 ///
@@ -32,12 +43,13 @@ use radix_semantic::catalog_syntax;
 #[must_use]
 pub fn convert_from_lex_error(file: &str, source: &str, err: &LexError) -> Diagnostic {
     let spec = catalog_syntax::lex_spec(err.kind);
-    Diagnostic::error(diagnostic_identity(spec.code, &err.args))
+    let diag = Diagnostic::error(diagnostic_identity(spec.code, &err.args))
         .with_phase(DiagnosticPhase::Lex)
         .with_code(spec.code)
         .with_lex_kind(err.kind)
         .with_args(err.args.clone())
-        .with_source_context(file, source, err.span)
+        .with_source_context(file, source, err.span);
+    attach_bridged_id(diag, spec.code)
 }
 
 /// Normalize a reader-locale spelling suggestion into a non-fatal tool-phase warning.
@@ -49,11 +61,8 @@ pub fn convert_from_lex_error(file: &str, source: &str, err: &LexError) -> Diagn
 /// Its initial severity is a warning, but later driver policy may promote it.
 #[must_use]
 pub fn convert_from_locale_suggestion(file: &str, source: &str, suggestion: &LocaleSuggestion) -> Diagnostic {
-    let spec = catalog::locale_suggestion_spec();
-
-    Diagnostic::warning(diagnostic_identity(spec.code, &[]))
+    Diagnostic::from_id_bridged(DiagnosticId::LocaleKeywordSuggestion)
         .with_phase(DiagnosticPhase::Tool)
-        .with_code(spec.code)
         .with_args(vec![
             DiagnosticArg::new("pack", suggestion.pack_id.clone()),
             DiagnosticArg::new("spelling", suggestion.spelling.clone()),
@@ -127,6 +136,14 @@ fn is_suggestion_error(diagnostic: &Diagnostic) -> bool {
     if !diagnostic.is_error() {
         return false;
     }
+    if diagnostic.phase == DiagnosticPhase::Analysis
+        && matches!(
+            diagnostic.diagnostic_id(),
+            Some(DiagnosticId::UnknownIdentifier | DiagnosticId::UndefinedName)
+        )
+    {
+        return true;
+    }
     match (diagnostic.phase, diagnostic.code) {
         (DiagnosticPhase::Parse, _) => true,
         (DiagnosticPhase::Analysis, Some("SEM001")) => {
@@ -153,11 +170,8 @@ fn spans_overlap(left: radix_diagnostics::Span, right: radix_diagnostics::Span) 
 /// policy may still promote the warning to an error.
 #[must_use]
 pub fn convert_from_mixed_script_advisory(file: &str, source: &str, advisory: &MixedScriptAdvisory) -> Diagnostic {
-    let spec = radix_diagnostics::mixed_script_identifier_spec();
-
-    Diagnostic::warning(diagnostic_identity(spec.code, &[]))
+    Diagnostic::from_id_bridged(DiagnosticId::MixedScriptIdentifier)
         .with_phase(DiagnosticPhase::Tool)
-        .with_code(spec.code)
         .with_args(vec![
             DiagnosticArg::new("identifier", advisory.spelling.clone()),
             DiagnosticArg::new("scripts", advisory.scripts.join(", ")),
@@ -180,20 +194,22 @@ pub fn convert_from_mixed_script_advisory(file: &str, source: &str, advisory: &M
 pub fn convert_from_parse_error(file: &str, source: &str, err: &ParseError) -> Diagnostic {
     if let Some(PhaseErrorKind::Lex(kind)) = err.error_kind {
         let spec = catalog_syntax::lex_spec(kind);
-        return Diagnostic::error(diagnostic_identity(spec.code, &err.args))
+        let diag = Diagnostic::error(diagnostic_identity(spec.code, &err.args))
             .with_phase(DiagnosticPhase::Lex)
             .with_code(spec.code)
             .with_lex_kind(kind)
             .with_args(err.args.clone())
             .with_source_context(file, source, err.span);
+        return attach_bridged_id(diag, spec.code);
     }
     let spec = catalog_syntax::parse_spec(err.kind);
-    Diagnostic::error(diagnostic_identity(spec.code, &err.args))
+    let diag = Diagnostic::error(diagnostic_identity(spec.code, &err.args))
         .with_phase(DiagnosticPhase::Parse)
         .with_code(spec.code)
         .with_parse_kind(err.kind)
         .with_args(err.args.clone())
-        .with_source_context(file, source, err.span)
+        .with_source_context(file, source, err.span);
+    attach_bridged_id(diag, spec.code)
 }
 
 /// Normalize a semantic error while preserving its error-versus-warning classification.
@@ -213,12 +229,13 @@ pub fn convert_from_semantic_error(file: &str, source: &str, err: &SemanticError
 
     let spec = catalog_semantic::semantic_spec(err.kind);
 
-    Diagnostic::new(severity, diagnostic_identity(spec.code, &err.args))
+    let diag = Diagnostic::new(severity, diagnostic_identity(spec.code, &err.args))
         .with_phase(DiagnosticPhase::Analysis)
         .with_code(spec.code)
         .with_semantic_kind(err.kind)
         .with_args(err.args.clone())
-        .with_source_context(file, source, err.span)
+        .with_source_context(file, source, err.span);
+    attach_bridged_id(diag, spec.code)
 }
 
 /// Associated conversion API implemented for `Diagnostic`.

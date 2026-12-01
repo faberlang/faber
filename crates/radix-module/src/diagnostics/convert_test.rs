@@ -14,8 +14,7 @@ use crate::lexer::{LexErrorKind, LocaleSuggestion, Span, lex};
 use crate::parser::{ParseError, ParseErrorKind};
 use crate::semantic::{SemanticError, SemanticErrorKind, WarningKind};
 use crate::test_support::assert_diagnostic_args_eq;
-use radix_diagnostics::get_line_at_offset;
-use radix_diagnostics::{Diagnostic, DiagnosticArg};
+use radix_diagnostics::{Diagnostic, DiagnosticArg, DiagnosticId, get_line_at_offset};
 
 #[test]
 fn lex_error_normalization_carries_identity_and_facts_only() {
@@ -372,4 +371,42 @@ fn assert_transport(
     assert_eq!(diagnostic.code, Some(code));
     assert_eq!(diagnostic.issue(), issue);
     assert_diagnostic_args_eq(diagnostic, args);
+}
+
+#[test]
+fn phase_converters_attach_central_diagnostic_ids() {
+    let lex_err = crate::lexer::LexError {
+        kind: LexErrorKind::InlineComment,
+        span: Span::new(0, 2),
+        args: vec![DiagnosticArg::new("issue", "inline_hash_after_code")],
+    };
+    let lex_diag = from_lex_error("a.fab", "x # y", &lex_err);
+    assert_eq!(lex_diag.diagnostic_id(), Some(DiagnosticId::InlineHashAfterCode));
+
+    let parse_err =
+        ParseError::structured(ParseErrorKind::Expected, Span::new(0, 1)).with_arg("issue", "expected_identifier");
+    let parse_diag = from_parse_error("a.fab", "x", &parse_err);
+    assert_eq!(parse_diag.diagnostic_id(), Some(DiagnosticId::ExpectedIdentifier));
+
+    let sem_err = SemanticError::structured(SemanticErrorKind::VariableUndefined, Span::new(0, 1))
+        .with_arg("issue", "unknown_identifier");
+    let sem_diag = from_semantic_error("a.fab", "x", &sem_err);
+    assert_eq!(sem_diag.diagnostic_id(), Some(DiagnosticId::UnknownIdentifier));
+
+    let suggestion = LocaleSuggestion {
+        pack_id: "en".to_owned(),
+        spelling: "fnct".to_owned(),
+        suggestion: "fn".to_owned(),
+        span: Span::new(0, 4),
+    };
+    let suggestion_diag = from_locale_suggestion("a.fab", "fnct foo()", &suggestion);
+    assert_eq!(suggestion_diag.diagnostic_id(), Some(DiagnosticId::LocaleKeywordSuggestion));
+
+    // Flat DiagnosticId-only name-lookup error authorizes overlapping edit-distance guess.
+    let flat_unknown = Diagnostic::from_id(DiagnosticId::UnknownIdentifier, "E0510")
+        .with_phase(DiagnosticPhase::Analysis)
+        .with_file("a.fab")
+        .with_span(Span::new(0, 4));
+    let kept = Diagnostic::filter_locale_suggestions(vec![suggestion_diag], &[flat_unknown]);
+    assert_eq!(kept.len(), 1);
 }
