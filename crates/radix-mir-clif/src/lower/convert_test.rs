@@ -1134,6 +1134,18 @@ fn open_data_and_unbounded_integers_convert_by_tag_and_range() {
     let regex = f.primitive(Primitive::Regex);
     assert!(f.supported(int, inf));
     assert!(f.supported(u64_, inf));
+    for source in [
+        f.modular(NumericWidth::U16),
+        f.saturating(NumericWidth::U16),
+    ] {
+        assert!(f.supported(source, inf));
+        assert!(f.supported(source, decimal));
+        assert!(f.supported(source, value));
+    }
+    let saturating_u64 = f.saturating(NumericWidth::U64);
+    assert!(f.supported(saturating_u64, inf));
+    assert!(!f.supported(saturating_u64, decimal));
+    assert!(!f.supported(saturating_u64, value));
     assert!(f.supported(float, inf));
     assert!(f.supported(decimal, inf));
     assert!(f.supported(text, regex));

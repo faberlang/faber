@@ -332,12 +332,9 @@ pub(crate) fn numeric_conversion(
                 || (matches!(to.policy, IntPolicy::Wrap | IntPolicy::Saturate) && !to.ranged)
         }
         (Num::Bool | Num::Char, Num::Int(to)) => to.policy == IntPolicy::Trap,
-        // Decimal, open-data, instant and unbounded-integer targets take an
-        // integer only when its trapping cell fits the carrier.
-        (Num::Int(from), Num::Dec | Num::Dyn | Num::Ins(_)) => {
-            from.policy == IntPolicy::Trap && carrier_exact(from)
-        }
-        (Num::Int(from), Num::Inf) => from.policy == IntPolicy::Trap,
+        // These targets require an integer that fits the carrier, regardless of source policy.
+        (Num::Int(from), Num::Dec | Num::Dyn | Num::Ins(_)) => carrier_exact(from),
+        (Num::Int(_), Num::Inf) => true,
         (Num::Dyn, Num::Float(width)) => width == NumericWidth::F64,
         // A trapping integer can expose a same-width pattern; a u64 source keeps its exact
         // carrier until the low bits are extracted by conversion_source_int. A wrapping or
