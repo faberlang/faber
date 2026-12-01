@@ -1249,6 +1249,63 @@ fn matmul_batch_into<T: Copy, E>(
     matmul_matrix_into(plan, left, right, out, mac)
 }
 
+/// Row and column block width for the dense float product. A block keeps one
+/// tile of output cells live while each cell's contracted terms are added in
+/// ascending `k`, so tiling never reassociates a sum.
+const DENSE_MATMUL_TILE: usize = 64;
+
+/// Dense float matrix product: every cell accumulates its terms ascending in
+/// `k` as `acc += a * b` (no fused multiply-add, no reassociation) and is
+/// written once into the caller's output buffer.
+fn dense_float_matrix_into(
+    left: &[f64],
+    right: &[f64],
+    out: &mut [f64],
+    rows: usize,
+    inner: usize,
+    columns: usize,
+) {
+    for row_start in (0..rows).step_by(DENSE_MATMUL_TILE) {
+        for column_start in (0..columns).step_by(DENSE_MATMUL_TILE) {
+            let row_end = (row_start + DENSE_MATMUL_TILE).min(rows);
+            let column_end = (column_start + DENSE_MATMUL_TILE).min(columns);
+            let mut acc = [0.0_f64; DENSE_MATMUL_TILE * DENSE_MATMUL_TILE];
+            for step in 0..inner {
+                for row in row_start..row_end {
+                    let factor = left[row * inner + step];
+                    for column in column_start..column_end {
+                        let slot = (row - row_start) * DENSE_MATMUL_TILE + column - column_start;
+                        acc[slot] += factor * right[step * columns + column];
+                    }
+                }
+            }
+            for row in row_start..row_end {
+                for column in column_start..column_end {
+                    let slot = (row - row_start) * DENSE_MATMUL_TILE + column - column_start;
+                    out[row * columns + column] = acc[slot];
+                }
+            }
+        }
+    }
+}
+
+/// Dense float matrix-vector product: one ascending-`k` sum per output row.
+fn dense_float_vector_into(
+    left: &[f64],
+    right: &[f64],
+    out: &mut [f64],
+    rows: usize,
+    inner: usize,
+) {
+    for (row, cell) in out.iter_mut().take(rows).enumerate() {
+        let mut acc = 0.0_f64;
+        for step in 0..inner {
+            acc += left[row * inner + step] * right[step];
+        }
+        *cell = acc;
+    }
+}
+
 /// The dense-float form of [`tensor_matmul`]: read each operand's row-major float prefix
 /// directly ([`TensorValue::float_prefix`]), run the matrix and vector kernels in binary64
 /// with each cell's k ascending (`acc += a*b`, no mul_add), and store the result as typed
@@ -1296,14 +1353,15 @@ fn dense_float_matmul(
             .batch_slices(batch, &a, &b)
             .unwrap_or_else(|message| trap(arena, message));
         let out_base = usize::try_from(batch).unwrap_or_default() * matrix_cells;
-        matmul_batch_into(
-            &plan,
-            left_slice,
-            right_slice,
-            &mut data[out_base..out_base + matrix_cells],
-            |acc, factor, rhs| Ok::<_, &'static str>(acc + factor * rhs),
-        )
-        .unwrap_or_else(|message| trap(arena, message));
+        let out = &mut data[out_base..out_base + matrix_cells];
+        let rows = usize::try_from(plan.rows).unwrap_or_default();
+        let inner = usize::try_from(plan.inner).unwrap_or_default();
+        if plan.vector_rhs {
+            dense_float_vector_into(left_slice, right_slice, out, rows, inner);
+        } else {
+            let columns = usize::try_from(plan.columns).unwrap_or_default();
+            dense_float_matrix_into(left_slice, right_slice, out, rows, inner, columns);
+        }
     }
     let storage = match result_kind {
         DenseKind::F64 => DenseStorage::F64(data),

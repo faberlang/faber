@@ -190,6 +190,28 @@ fn dense_float_matmul_matches_the_boxed_path_bit_for_bit() {
                     }
                 }
             }
+            // A product larger than one tile crosses both row and column blocks;
+            // the tiled binary64 kernel must still store the boxed path's cells.
+            let tile_left = vec![1.0_f64; 65 * 67];
+            let tile_right = vec![1.0_f64; 67 * 66];
+            let tile_dense = flattened(tensor_matmul(
+                arena,
+                tensor_with_shape(&tile_left, &[65, 67], device::DENSE_KIND_F64),
+                tensor_with_shape(&tile_right, &[67, 66], device::DENSE_KIND_F64),
+                device::DENSE_KIND_F64,
+            ));
+            let tile_boxed = flattened(tensor_matmul(
+                arena,
+                boxed_left(&tile_left, &[65, 67], device::DENSE_KIND_F64),
+                tensor_with_shape(&tile_right, &[67, 66], device::DENSE_KIND_F64),
+                device::DENSE_KIND_F64,
+            ));
+            if tile_dense != tile_boxed
+                || tile_dense.len() != 65 * 66
+                || tile_dense.iter().any(|cell| *cell != 67.0)
+            {
+                failures += 1;
+            }
             // The f32 narrowing case stores the boxed path's rounded bits.
             let narrowed = flattened(tensor_matmul(
                 arena,
