@@ -127,7 +127,7 @@ fn itera_missing_witness_refuses_emission() {
 #[test]
 fn range_product_partial_hir_conversion_heads() {
     let mut parsed = parse(lex(
-        "incipit { itera ab 0‥2 sit a ↦ fractus cum b ↦ fractus { nota a, b } }",
+        "incipit { itera ab 0‥2 varia a ↦ numerus ⊥ 3 cum b ↦ fractus { nota a, b } }",
     ));
     let program = parsed.program.take().unwrap();
     let mut interner = parsed.interner;
@@ -147,10 +147,33 @@ fn range_product_partial_hir_conversion_heads() {
         .unwrap()
         .code;
     assert!(
-        emitted.contains("sit a ↦ fractus, b ↦ fractus"),
+        emitted.contains("varia a ↦ numerus ⊥ 3 cum b ↦ fractus"),
         "{emitted}"
     );
     assert!(!emitted.contains("__itera_element_"), "{emitted}");
+    // The emitted head must round-trip: reparsing it and re-analyzing yields
+    // the same clause/binder shape and the same diagnostic identities, so the
+    // product head is a faithful re-emission rather than a shape change.
+    let mut reparsed = parse(lex(&emitted));
+    assert!(reparsed.success(), "{:?}\n{emitted}", reparsed.errors);
+    let program = reparsed.program.take().unwrap();
+    let reanalyzed = radix_semantic::analyze(&program, &PassConfig::base(), &mut reparsed.interner);
+    let issues = |analysis: &radix_semantic::SemanticResult| {
+        let mut issues: Vec<String> = analysis
+            .diagnostics
+            .iter()
+            .filter_map(|d| d.issue().map(str::to_owned))
+            .collect();
+        issues.sort_unstable();
+        issues.dedup();
+        issues
+    };
+    assert_eq!(
+        issues(&reanalyzed),
+        issues(&analysis),
+        "{:?}\n{emitted}",
+        reanalyzed.diagnostics
+    );
 }
 
 #[test]

@@ -592,9 +592,16 @@ impl crate::FaberCodegen<'_> {
             writer.write(" ");
             write_loop_binder_marker(writer, *mutable, env.surface);
             writer.write(" ");
+            // The product's binders are one same-clause series; `cum` keeps the
+            // re-parsed head a single clause rather than a comma-separated
+            // binder-group nest that no clause matches.
+            let sep = format!(
+                " {} ",
+                env.surface.contextual_keyword(radix_lexer::KeywordId::Cum)
+            );
             for (index, (binder, name)) in bindings.iter().enumerate() {
                 if index > 0 {
-                    writer.write(", ");
+                    writer.write(&sep);
                 }
                 self.write_itera_binder(expr, *binder, *name, body, env, writer);
             }
