@@ -1,7 +1,7 @@
 # Faber Language Specification
 
 This file is generated from `grammar/sources/source.fg`, its `sidecar.en.toml` and its `prose.en.md`, and
-`grammar/sources/glossary.th-TH.toml`; edit those, not this file (`scripta/check-grammar` fails on drift).
+`grammar/sources/glossary.th-TH.toml` and `locale/th-TH/pack.toml`; edit those, not this file (`scripta/check-grammar` fails on drift).
 Production IDs are the grammar's stable snake_case spine and their
 anchors are derived from those IDs.
 
@@ -2990,9 +2990,9 @@ destructuring have no concrete destination and are rejected.
 The rounding hint on `↤` takes the same `ผ่านทาง` word as `↦` (`ผ่านทาง floor|ceil|half_even|trunc`): `a ↤ x ผ่านทาง trunc ⊥ 0` converts `x` to the type of `a` with the hint, and the clause binds tighter than the `⊥` default.
 
 `เป็น` and `ไม่ เป็น` test a type — including a declared or imported one —
-or the float value class `finitus` (en `finite`). The class is not a type:
-`x เป็น finitus` accepts a float scalar and is true for finite values, but false
-for NaN and both infinities; `x ไม่ เป็น finitus` negates that result. A
+or the float value class `จำกัด` (en `finite`). The class is not a type:
+`x เป็น จำกัด` accepts a float scalar and is true for finite values, but false
+for NaN and both infinities; `x ไม่ เป็น จำกัด` negates that result. A
 non-float operand is `SEM011:est_finite_requires_float`. These operators never
 convert; a value spelling on the right is rejected in the reader's own words
 (`SEM011:est_value_rhs`), pointing at the equality family. In particular `∞`

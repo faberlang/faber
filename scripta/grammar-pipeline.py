@@ -1064,12 +1064,14 @@ def mark_inline_keyword_holes(text: str, keys: set[str]) -> str:
     return "".join(pieces)
 
 
-def mark_template(text: str, keys: set[str]) -> str:
+def mark_template(
+    text: str, keys: set[str], inline_keys: frozenset[str] = frozenset()
+) -> str:
     """Insert `§{key}` holes in designated regions of an identity render."""
     return transform_substituted_regions(
         text,
         lambda body: mark_ebnf_keyword_holes(body, keys),
-        lambda body: mark_inline_keyword_holes(body, keys),
+        lambda body: mark_inline_keyword_holes(body, keys | inline_keys),
     )
 
 
@@ -1132,7 +1134,7 @@ def stamp_locale_banner(text: str, locale: str) -> str:
     replacement = (
         "This file is generated from `grammar/sources/source.fg`, its "
         f"`sidecar.en.toml` and its `prose.en.md`, and\n`grammar/sources/"
-        f"glossary.{locale}.toml`; edit those, not this file (`scripta/check-grammar` fails on drift)."
+        f"glossary.{locale}.toml` and `locale/{locale}/pack.toml`; edit those, not this file (`scripta/check-grammar` fails on drift)."
     )
     if IDENTITY_BANNER not in text:
         raise SubstitutionError(
@@ -1149,8 +1151,18 @@ def render_with_glossary(
     path: str = "",
     locale: str | None = None,
 ) -> str:
-    template = mark_template(identity_markdown, keys)
-    rendered = apply_glossary(template, glossary, path=path)
+    class_names = {}
+    if locale:
+        pack_path = RADIX / "locale" / locale / "pack.toml"
+        with pack_path.open("rb") as handle:
+            pack = tomllib.load(handle)
+        types = pack.get("types")
+        spelling = types.get("finitus") if isinstance(types, dict) else None
+        if not isinstance(spelling, str) or not spelling:
+            raise SubstitutionError(f"{display_path(pack_path)}: missing types.finitus")
+        class_names["finitus"] = spelling
+    template = mark_template(identity_markdown, keys, frozenset(class_names))
+    rendered = apply_glossary(template, {**glossary, **class_names}, path=path)
     if locale:
         rendered = stamp_locale_banner(rendered, locale)
     return rendered

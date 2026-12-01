@@ -1,7 +1,7 @@
 # Faber Language Specification
 
 This file is generated from `grammar/sources/source.fg`, its `sidecar.en.toml` and its `prose.en.md`, and
-`grammar/sources/glossary.ar.toml`; edit those, not this file (`scripta/check-grammar` fails on drift).
+`grammar/sources/glossary.ar.toml` and `locale/ar/pack.toml`; edit those, not this file (`scripta/check-grammar` fails on drift).
 Production IDs are the grammar's stable snake_case spine and their
 anchors are derived from those IDs.
 
@@ -2990,9 +2990,9 @@ destructuring have no concrete destination and are rejected.
 The rounding hint on `↤` takes the same `عبر` word as `↦` (`عبر floor|ceil|half_even|trunc`): `a ↤ x عبر trunc ⊥ 0` converts `x` to the type of `a` with the hint, and the clause binds tighter than the `⊥` default.
 
 `هو` and `ليس هو` test a type — including a declared or imported one —
-or the float value class `finitus` (en `finite`). The class is not a type:
-`x هو finitus` accepts a float scalar and is true for finite values, but false
-for NaN and both infinities; `x ليس هو finitus` negates that result. A
+or the float value class `منته` (en `finite`). The class is not a type:
+`x هو منته` accepts a float scalar and is true for finite values, but false
+for NaN and both infinities; `x ليس هو منته` negates that result. A
 non-float operand is `SEM011:est_finite_requires_float`. These operators never
 convert; a value spelling on the right is rejected in the reader's own words
 (`SEM011:est_value_rhs`), pointing at the equality family. In particular `∞`
