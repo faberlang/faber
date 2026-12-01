@@ -521,6 +521,29 @@ impl<'a> Lowerer<'a> {
         self.lexical_type_param(name).map(|(_, kind)| kind)
     }
 
+    /// True when `name` denotes an active, unshadowed compile-time policy
+    /// parameter (`via P`) in the enclosing declaration's generic scope.
+    pub(super) fn is_policy_param(&self, name: Symbol) -> bool {
+        if self
+            .local_scopes
+            .iter()
+            .rev()
+            .any(|scope| scope.contains_key(&name))
+        {
+            return false;
+        }
+        if matches!(
+            self.lexical_generic_param_kind(name),
+            Some(GenericParamKind::Policy)
+        ) {
+            return true;
+        }
+        self.resolver
+            .lookup(name)
+            .and_then(|def_id| self.resolver.get_symbol(def_id))
+            .is_some_and(|symbol| symbol.kind == crate::SymbolKind::PolicyParam)
+    }
+
     /// The HIR type-parameter entry (its `HirTypeParam` def and kind) for a
     /// body-visible generic parameter name, innermost scope first. `None` means
     /// no lexical layer has that name; it says nothing about resolver types.

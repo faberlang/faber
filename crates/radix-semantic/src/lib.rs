@@ -1107,7 +1107,9 @@ pub fn analyze_with_cli(
                 | Target::MirFmirBinary
         )
     {
-        passes::air_specialize::specialize(&mut hir, &mut radix_lanes, &mut types, interner);
+        let air_report =
+            passes::air_specialize::specialize(&mut hir, &mut radix_lanes, &mut types, interner);
+        diagnostics.extend(air_report.unmatched_policy_dispatch_errors());
     }
 
     // Named unroll + AIR purity: concrete-N `itera ab` → straight line, before

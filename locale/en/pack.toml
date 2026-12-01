@@ -3704,6 +3704,14 @@ help = "bound the forwarded policy to members admitted by the target domain"
 message = "policy argument is outside the declared domain"
 help = "choose a member of the policy parameter domain"
 
+[diagnostics.SEM011.issues.policy_dispatch_requires_domain]
+message = "compile-time policy dispatch requires a bounded policy domain"
+help = "declare a scoped domain on the policy parameter, such as `via P ∈ Domain` or `via P ∈ [a, b]`"
+
+[diagnostics.SEM011.issues.policy_dispatch_pattern_invalid]
+message = "policy match arm must name a bare domain member or `_`"
+help = "write a bare member identifier (not a qualified path, literal, or binding) or `_`"
+
 [diagnostics.SEM011.issues.into_pair_undefined]
 message = "no defined into operation accepts value {value} for target {target}"
 help = "use '⇇' for tensor storage or deliver an item accepted by the target's sink type"

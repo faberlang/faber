@@ -1077,6 +1077,17 @@ impl<'a> DeadSourceAnalyzer<'a> {
         let exited = self.flow.exit_branch();
         debug_assert_eq!(exited, Ok(()));
     }
+
+    fn visit_policy_dispatch(&mut self, arms: &[radix_hir::HirPolicyDispatchArm]) {
+        self.flow.enter_branch();
+        for arm in arms {
+            self.visit_expr(&arm.body);
+            let finished = self.flow.finish_branch_arm();
+            debug_assert_eq!(finished, Ok(()));
+        }
+        let exited = self.flow.exit_branch();
+        debug_assert_eq!(exited, Ok(()));
+    }
 }
 
 /// Translate one HIR function's parameter list into the semantic signature
@@ -1162,6 +1173,7 @@ impl HirVisitor for DeadSourceAnalyzer<'_> {
             HirExpressionKind::Match {
                 scrutinees, arms, ..
             } => self.visit_discerne(scrutinees, arms),
+            HirExpressionKind::PolicyDispatch { arms, .. } => self.visit_policy_dispatch(arms),
             HirExpressionKind::Block(block) => self.visit_block(block),
             HirExpressionKind::Loop(block) => {
                 // Model loops against an empty alternative to withhold unconditional events

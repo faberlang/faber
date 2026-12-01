@@ -162,7 +162,7 @@ pub fn check_instance_constant_stores(
     let instances: FxHashSet<DefId> = report.instance_defs.iter().map(|(_, def)| *def).collect();
     let mut visitor = InstanceConstantStoreChecker {
         types,
-        errors: Vec::new(),
+        errors: report.unmatched_policy_dispatch_errors(),
     };
     for item in &hir.items {
         if instances.contains(&item.def_id)

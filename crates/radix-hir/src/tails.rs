@@ -44,6 +44,9 @@ pub fn branch_tails(expr: &HirExpression) -> Vec<&HirExpression> {
             .chain(else_block.iter().filter_map(|block| block.expr.as_deref()))
             .collect(),
         HirExpressionKind::Match { arms, .. } => arms.iter().map(|arm| &arm.body).collect(),
+        HirExpressionKind::PolicyDispatch { arms, .. } => {
+            arms.iter().map(|arm| &arm.body).collect()
+        }
         _ => Vec::new(),
     }
 }

@@ -1350,6 +1350,7 @@ fn is_branching_expr(kind: &HirExpressionKind) -> bool {
         kind,
         HirExpressionKind::If { .. }
             | HirExpressionKind::Match { .. }
+            | HirExpressionKind::PolicyDispatch { .. }
             | HirExpressionKind::While(..)
             | HirExpressionKind::Loop(..)
             | HirExpressionKind::For { .. }

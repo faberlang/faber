@@ -199,6 +199,18 @@ impl TypeChecker<'_> {
             HirExpressionKind::Match {
                 scrutinees, arms, ..
             } => self.check_match(scrutinees, arms, expected),
+            HirExpressionKind::PolicyDispatch {
+                param,
+                param_span,
+                arms,
+                ..
+            } => self.check_policy_dispatch(*param, *param_span, arms, expected),
+            HirExpressionKind::PolicyTest {
+                param,
+                member,
+                member_span,
+                ..
+            } => self.check_policy_test(*param, *member, *member_span, expr.span),
             HirExpressionKind::Loop(block) => {
                 self.check_loop_block(block);
                 self.vacuum_type()

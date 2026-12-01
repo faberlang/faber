@@ -43,7 +43,13 @@ pub(crate) fn generic_numeric_params(
         return None;
     }
     let function = find_hir_function(hir, def_id)?;
-    if !include_kernels && function.is_kernel {
+    if !include_kernels
+        && function.is_kernel
+        && !function
+            .type_params
+            .iter()
+            .any(|param| param.kind == GenericParamKind::Policy)
+    {
         return None;
     }
     function

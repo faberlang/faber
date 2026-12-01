@@ -245,7 +245,8 @@ impl TypeChecker<'_> {
                 HirExpressionKind::Ascribe { source, .. } => root(checker, source),
                 HirExpressionKind::Block(_)
                 | HirExpressionKind::If { .. }
-                | HirExpressionKind::Match { .. } => radix_hir::tails::branch_tails(expr)
+                | HirExpressionKind::Match { .. }
+                | HirExpressionKind::PolicyDispatch { .. } => radix_hir::tails::branch_tails(expr)
                     .into_iter()
                     .find_map(|tail| root(checker, tail)),
                 HirExpressionKind::Binary(radix_hir::HirBinOp::Coalesce, left, right) => {

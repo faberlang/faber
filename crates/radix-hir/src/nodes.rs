@@ -2162,6 +2162,44 @@ pub enum HirExpressionKind {
         exhaustive: bool,
     },
 
+    /// Compile-time dispatch over a bounded `via` policy parameter (`discerne P { ... }`).
+    ///
+    /// Exhaustiveness and bare-member validity are checked at definition time against
+    /// `param`'s resolved policy domain. Specialization folds this node into the matching
+    /// arm's body, dropping dead arms so zero runtime branches reach host or device codegen.
+    PolicyDispatch {
+        /// Enclosing `via` policy parameter name.
+        param: Symbol,
+
+        /// Source span of the policy parameter subject.
+        param_span: Span,
+
+        /// Arms in source order (including any trailing `ceterum` default arm).
+        arms: Vec<HirPolicyDispatchArm>,
+
+        /// Source `omnia` marker when written (`discerne omnia P { ... }`).
+        exhaustive: bool,
+    },
+
+    /// Compile-time boolean predicate comparing a bounded `via` policy parameter to a
+    /// bare domain member (`P ≡ a` / `P ≢ a`).
+    ///
+    /// Valid in boolean expression positions such as `si` and `✓ ✗`. Specialization folds
+    /// this node to a boolean literal (`verum` / `falsum`) and drops dead enclosing branches.
+    PolicyTest {
+        /// Enclosing `via` policy parameter name.
+        param: Symbol,
+
+        /// Bare domain member name compared against `param`.
+        member: Symbol,
+
+        /// `true` for `≢` (not equal), `false` for `≡` (equal).
+        negated: bool,
+
+        /// Source span of the bare member identifier.
+        member_span: Span,
+    },
+
     /// Infinite loop.
     Loop(HirBlock),
 
@@ -3520,6 +3558,59 @@ pub struct HirMatchArm {
 
     /// Source span of the arm.
     pub span: Span,
+}
+
+/// One arm in a compile-time [`HirExpressionKind::PolicyDispatch`] (`discerne P`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HirPolicyDispatchArm {
+    /// Policy member pattern or catchall matched by this arm.
+    pub pattern: HirPolicyPattern,
+
+    /// `true` when lowered from a trailing `ceterum` / `else` clause rather than `casu _`.
+    pub is_default: bool,
+
+    /// Arm body expression (a block expression).
+    pub body: HirExpression,
+
+    /// Source span of the arm.
+    pub span: Span,
+}
+
+/// Compile-time pattern matching a bounded `via` policy parameter inside `PolicyDispatch`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HirPolicyPattern {
+    /// Bare domain member spelling (`casu half`).
+    Member(Symbol),
+
+    /// Catchall pattern (`casu _` or trailing `ceterum`).
+    Wildcard,
+
+    /// Alternative policy patterns (`casu a aut b`).
+    Or(Vec<HirPolicyPattern>),
+}
+
+impl HirPolicyPattern {
+    /// Return `true` when this pattern matches the concrete policy member `member`.
+    #[must_use]
+    pub fn matches_member(&self, member: Symbol) -> bool {
+        match self {
+            Self::Member(candidate) => *candidate == member,
+            Self::Wildcard => true,
+            Self::Or(alternatives) => alternatives
+                .iter()
+                .any(|alternative| alternative.matches_member(member)),
+        }
+    }
+
+    /// Return `true` when this pattern matches every member of any policy domain.
+    #[must_use]
+    pub fn is_catchall(&self) -> bool {
+        match self {
+            Self::Member(_) => false,
+            Self::Wildcard => true,
+            Self::Or(alternatives) => alternatives.iter().any(Self::is_catchall),
+        }
+    }
 }
 
 /// Pattern taxonomy for `discerne` and related binding positions.

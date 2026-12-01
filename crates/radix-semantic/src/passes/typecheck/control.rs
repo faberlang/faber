@@ -436,6 +436,113 @@ impl TypeChecker<'_> {
         result_ty.unwrap_or_else(|| self.vacuum_type())
     }
 
+    /// Typecheck a compile-time policy dispatch (`discerne P { casu a { ... } }`).
+    ///
+    /// Validates that `param` has a bounded policy domain and that every bare member
+    /// pattern belongs to that domain, then checks every arm body in its own scope and
+    /// joins arm result types identically to [`Self::check_match`].
+    pub fn check_policy_dispatch(
+        &mut self,
+        param: Symbol,
+        param_span: Span,
+        arms: &mut [radix_hir::HirPolicyDispatchArm],
+        expected: Option<TypeId>,
+    ) -> TypeId {
+        fn check_pattern_members(
+            checker: &mut TypeChecker<'_>,
+            pattern: &radix_hir::HirPolicyPattern,
+            domain: &radix_types::PolicyDomain,
+            arm_span: Span,
+        ) {
+            match pattern {
+                radix_hir::HirPolicyPattern::Member(member) => {
+                    if !domain.contains(*member) {
+                        checker.error_issue(
+                            SemanticErrorKind::OperandTypesInvalid,
+                            "policy_arg_outside_domain",
+                            arm_span,
+                        );
+                    }
+                }
+                radix_hir::HirPolicyPattern::Wildcard => {}
+                radix_hir::HirPolicyPattern::Or(alternatives) => {
+                    for alternative in alternatives {
+                        check_pattern_members(checker, alternative, domain, arm_span);
+                    }
+                }
+            }
+        }
+
+        if let Some(domain) = self.fn_scope.generics.policy_domains.get(&param).cloned() {
+            for arm in arms.iter() {
+                check_pattern_members(self, &arm.pattern, &domain, arm.span);
+            }
+        } else {
+            self.error_issue(
+                SemanticErrorKind::OperandTypesInvalid,
+                "policy_dispatch_requires_domain",
+                param_span,
+            );
+        }
+
+        let mut result_ty = None;
+        let mut result_const = None;
+        for arm in arms {
+            self.push_scope();
+            let body_ty = self.check_expr_with_expected(&mut arm.body, expected);
+            let body_const = Self::const_join_range(&arm.body);
+            result_ty = Some(match result_ty {
+                None => {
+                    result_const = body_const;
+                    body_ty
+                }
+                Some(existing) => {
+                    let joined = self.common_type_with_consts(
+                        (existing, result_const),
+                        (body_ty, body_const),
+                        arm.span,
+                    );
+                    result_const = match (result_const, body_const) {
+                        (Some(a), Some(b)) => Some(radix_types::numeric_range::hull(a, b)),
+                        _ => None,
+                    };
+                    joined
+                }
+            });
+            self.pop_scope();
+        }
+        result_ty.unwrap_or_else(|| self.vacuum_type())
+    }
+
+    /// Typecheck a compile-time policy equality test (`P ≡ a` / `P ≢ a`).
+    ///
+    /// Requires `param` to declare a scoped policy domain and `member` to belong to it;
+    /// always yields `bivalens` (`bool`).
+    pub fn check_policy_test(
+        &mut self,
+        param: Symbol,
+        member: Symbol,
+        member_span: Span,
+        expr_span: Span,
+    ) -> TypeId {
+        if let Some(domain) = self.fn_scope.generics.policy_domains.get(&param) {
+            if !domain.contains(member) {
+                self.error_issue(
+                    SemanticErrorKind::OperandTypesInvalid,
+                    "policy_arg_outside_domain",
+                    member_span,
+                );
+            }
+        } else {
+            self.error_issue(
+                SemanticErrorKind::OperandTypesInvalid,
+                "policy_dispatch_requires_domain",
+                expr_span,
+            );
+        }
+        self.types.primitive(Primitive::Bool)
+    }
+
     /// Check a truth-value condition and annotate its nested expressions.
     ///
     /// Normally supplies a `bivalens` hint. A syntactic probe for an import
@@ -1949,6 +2056,9 @@ impl TypeChecker<'_> {
             HirExpressionKind::Match { arms, .. } => {
                 // An empty match still completes (it types to `vacuum`), so
                 // only a match whose every arm diverges counts as diverging.
+                !arms.is_empty() && arms.iter().all(|arm| self.expression_diverges(&arm.body))
+            }
+            HirExpressionKind::PolicyDispatch { arms, .. } => {
                 !arms.is_empty() && arms.iter().all(|arm| self.expression_diverges(&arm.body))
             }
             HirExpressionKind::Handled { body, catch } => {

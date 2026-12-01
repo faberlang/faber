@@ -588,12 +588,11 @@ absent from value parameter types reports `SEM014 cannot_infer_size_param`.
 Generic parameters follow the declaration name in `<>`, ordered as type parameters, then `size`
 parameters, then `via` policy parameters: `fn f<T, size N, via V>(...)` (la `functio f<T, magnitudo N, via V>(...)`).
 A policy parameter is written `via V` (contextual: `<via>` alone remains an ordinary type parameter named `via`)
-and may take a bare-member `= default`. An optional scoped domain follows the name: `via P ∈ MyEnum`
-(a named `ordo` supplies its members) or `via P ∈ [a, b]` (an anonymous list); lowering resolves the
-members and rejects a duplicate list member, an unknown named domain, and a default outside the
-domain. A bounded callee requires concrete arguments to belong to its domain and forwarded domains
+and may declare a scoped domain (`via P ∈ MyEnum` using a named `enum`/`ordo`, or inline `via P ∈ [a, b]`) and an optional bare-member `= default` (`via P ∈ MyEnum = a` / `via P ∈ [a, b] = a`). Lowering resolves the
+members and rejects a duplicate list member (`SEM011 policy_domain_duplicate_member`), an unknown named domain, and a default outside the
+domain (`SEM011 policy_arg_outside_domain`). Member names are always bare identifiers — at call sites (`f<via half>(x)`), in defaults (`= half`), in dispatch arms (`case half { ... }`), and in predicates (`P ≡ half`) — never `MyEnum.half`. A bounded callee requires concrete arguments to belong to its domain and forwarded domains
 (including those forwarded to `rope` or `softmax`) to be subsets; unbounded forwarding to these
-bounded consumers is `SEM011 policy_domain_not_subset`. Call sites pass policy arguments inside angle brackets with
+bounded consumers is `SEM011 policy_domain_not_subset`. Inside a generic body, a bounded `via P` supports compile-time dispatch by its bare parameter name (mirroring `<size P>`): exhaustive statement dispatch `match P { case a { ... } case b { ... } default { ... } }` (la `discerne P { casu a { ... } casu b { ... } ceterum { ... } }`, also admitting `case a or b` / `casu a aut b` and `case _` / `casu _`) and compile-time boolean predicates `P ≡ a` / `P ≢ a` (valid in `if` and `✓ ✗`). All arm/comparand members and `match P` exhaustiveness are verified at definition time (`SEM011 policy_arg_outside_domain`, `SEM011 policy_dispatch_requires_domain`, `SEM040 missing_cases`), specialization folds dispatch and predicates in concrete clones so dead branches emit zero runtime branching, and value-position uses of `P` remain refused (`SEM001 name_not_value`). Call sites pass policy arguments inside angle brackets with
 `via` (`f<via sum>(x)`, or forwarding an enclosing policy parameter `g<via V>(x)`); the hole
 spelling `via _` (`heap<int, size _, via _>`, `f<via _>(x)`) is the policy inference hole: an
 unsolved hole is `SEM008 policy_hole_unsolved` (solving from context is not wired yet), a hole

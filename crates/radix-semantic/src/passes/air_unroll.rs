@@ -732,6 +732,24 @@ fn rewrite_nested_expr(
                 );
             }
         }
+        HirExpressionKind::PolicyDispatch { arms, .. } => {
+            for arm in arms {
+                rewrite_nested_expr(
+                    presentation,
+                    &mut arm.body,
+                    root_locals,
+                    lanes,
+                    interner,
+                    ids,
+                    errors,
+                    mask,
+                    types,
+                    fullness,
+                    emitted_lanes,
+                    multiplicity,
+                );
+            }
+        }
         HirExpressionKind::Loop(block) | HirExpressionKind::For { body: block, .. } => {
             rewrite_block(
                 presentation,
@@ -1916,6 +1934,7 @@ impl BodyDecline<'_> {
             HirExpressionKind::Loop(_)
             | HirExpressionKind::While(_, _)
             | HirExpressionKind::Match { .. }
+            | HirExpressionKind::PolicyDispatch { .. }
             | HirExpressionKind::For { .. } => self.reject(REASON_UNSUPPORTED_CONTROL),
             HirExpressionKind::Call(callee, _, args, _) => {
                 if !super::air_purity::is_air_callable_expr(

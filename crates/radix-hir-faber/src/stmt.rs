@@ -619,6 +619,7 @@ impl super::FaberCodegen<'_> {
                 HirExpressionKind::Block(_)
                     | HirExpressionKind::If { .. }
                     | HirExpressionKind::Match { .. }
+                    | HirExpressionKind::PolicyDispatch { .. }
                     | HirExpressionKind::Loop(_)
                     | HirExpressionKind::While(..)
                     | HirExpressionKind::For { .. }

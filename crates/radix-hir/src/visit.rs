@@ -504,6 +504,12 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
                 visitor.visit_casu_arm(arm);
             }
         }
+        HirExpressionKind::PolicyDispatch { arms, .. } => {
+            for arm in arms {
+                visitor.visit_expr(&arm.body);
+            }
+        }
+        HirExpressionKind::PolicyTest { .. } => {}
         HirExpressionKind::While(cond, block) => {
             visitor.visit_expr(cond);
             visitor.visit_block(block);
@@ -1334,6 +1340,12 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
                 visitor.visit_casu_arm_mut(arm);
             }
         }
+        HirExpressionKind::PolicyDispatch { arms, .. } => {
+            for arm in arms {
+                visitor.visit_expr_mut(&mut arm.body);
+            }
+        }
+        HirExpressionKind::PolicyTest { .. } => {}
         HirExpressionKind::While(cond, block) => {
             visitor.visit_expr_mut(cond);
             visitor.visit_block_mut(block);

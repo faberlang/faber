@@ -59,6 +59,9 @@ impl HirVisitor for BorrowChecker<'_> {
             HirExpressionKind::Match {
                 scrutinees, arms, ..
             } => self.visit_discerne(scrutinees, arms, returns),
+            HirExpressionKind::PolicyDispatch { arms, .. } => {
+                self.visit_policy_dispatch(arms, returns);
+            }
             HirExpressionKind::If {
                 cond,
                 then_block,
@@ -141,6 +144,30 @@ impl BorrowChecker<'_> {
         for scrutinee in scrutinees {
             self.visit_expr(scrutinee);
         }
+        let base = self.flow_marks();
+        let mut joined = Vec::new();
+        for arm in arms {
+            self.restore_marks(&base);
+            self.push_scope();
+            if returns {
+                self.check_return_expr(&arm.body);
+            } else {
+                self.visit_expr(&arm.body);
+            }
+            self.pop_scope();
+            if !matches!(&arm.body.kind, HirExpressionKind::Block(block) if own_arg::block_diverges(block))
+            {
+                joined.push(self.flow_marks());
+            }
+        }
+        if joined.is_empty() {
+            joined.push(base);
+        }
+        self.join_marks(joined);
+    }
+
+    /// Check `PolicyDispatch` arms from one base snapshot, joining fallthrough arm facts.
+    fn visit_policy_dispatch(&mut self, arms: &[radix_hir::HirPolicyDispatchArm], returns: bool) {
         let base = self.flow_marks();
         let mut joined = Vec::new();
         for arm in arms {

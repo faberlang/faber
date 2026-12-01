@@ -3246,6 +3246,14 @@ help = "circumscribe consilium transmissum ad membra dominii destinati"
 message = "argumentum consilii extra dominium declaratum iacet"
 help = "membrum dominii parametri consilii elige"
 
+[diagnostics.SEM011.issues.policy_dispatch_requires_domain]
+message = "discretio consilii tempore compilationis dominium circumscriptum requirit"
+help = "dominium parametri consilii declara, velut `via P ∈ Dominium` aut `via P ∈ [a, b]`"
+
+[diagnostics.SEM011.issues.policy_dispatch_pattern_invalid]
+message = "casus discretionis consilii solum membrum nudum dominii aut `_` nominare potest"
+help = "nomen membri nudum (non viam qualificatam, litterale, aut ligationem) vel `_` scribe"
+
 [diagnostics.SEM011.issues.into_pair_undefined]
 message = "nulla operatio 'in' valorem {value} pro destinato {target} accipit"
 help = "'⇇' pro tensorum deposito utere, aut rem generi iniectionis destinati acceptam trade"

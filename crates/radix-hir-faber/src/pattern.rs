@@ -252,7 +252,7 @@ impl super::FaberCodegen<'_> {
 
     /// Print block contents without adding braces, or one non-block expression and a newline.
     /// The arm wrapper owns indentation and block-end trivia so the structural end is not doubled.
-    fn write_match_arm_body(
+    pub(super) fn write_match_arm_body(
         &self,
         body: &HirExpression,
         names: &FxHashMap<DefId, Symbol>,

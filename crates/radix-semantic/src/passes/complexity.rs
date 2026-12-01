@@ -82,6 +82,7 @@ impl HirVisitor for DecisionPointCounter {
             // Match/value dispatch (+1 per match, never per arm), loops, scans,
             // short-circuit/coalesce operators, and error-handling forms: +1 each.
             HirExpressionKind::Match { .. }
+            | HirExpressionKind::PolicyDispatch { .. }
             | HirExpressionKind::Loop(_)
             | HirExpressionKind::While(..)
             | HirExpressionKind::For { .. }

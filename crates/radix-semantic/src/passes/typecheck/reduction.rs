@@ -2131,6 +2131,12 @@ impl ReductionBodyState {
                     self.walk_expr(checker, &arm.body);
                 }
             }
+            HirExpressionKind::PolicyDispatch { arms, .. } => {
+                for arm in arms {
+                    self.walk_expr(checker, &arm.body);
+                }
+            }
+            HirExpressionKind::PolicyTest { .. } => {}
             HirExpressionKind::While(cond, block) => {
                 self.walk_expr(checker, cond);
                 self.walk_block(checker, block);

@@ -384,6 +384,12 @@ impl AirPurityChecker<'_> {
                     self.check_expr(&arm.body);
                 }
             }
+            HirExpressionKind::PolicyDispatch { arms, .. } => {
+                for arm in arms {
+                    self.check_expr(&arm.body);
+                }
+            }
+            HirExpressionKind::PolicyTest { .. } => {}
             HirExpressionKind::Loop(block) => {
                 self.reject(expr.span, "loop");
                 self.check_block(block);
@@ -803,6 +809,9 @@ impl AirPurityChecker<'_> {
             HirExpressionKind::Match { arms, .. } => arms
                 .iter()
                 .find_map(|arm| self.construct_exit_type(&arm.body)),
+            HirExpressionKind::PolicyDispatch { arms, .. } => arms
+                .iter()
+                .find_map(|arm| self.construct_exit_type(&arm.body)),
             _ => expr.ty,
         }
     }
@@ -991,6 +1000,7 @@ fn is_control_expr_statement(expr: &HirExpression) -> bool {
         expr.kind,
         HirExpressionKind::If { .. }
             | HirExpressionKind::Match { .. }
+            | HirExpressionKind::PolicyDispatch { .. }
             | HirExpressionKind::Block(_)
             | HirExpressionKind::Handled { .. }
             | HirExpressionKind::Trap(_)

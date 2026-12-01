@@ -363,6 +363,7 @@ fn conversio_params_rewrite_in_both_forms() {
     let mut next_hir = 0;
     let mut operator_policy_exprs = Vec::new();
     let mut conversion_policy_exprs = Vec::new();
+    let mut unmatched_policy_dispatches = Vec::new();
     let mut rewriter = InstanceRewriter {
         type_map: &FxHashMap::default(),
         index_map: &FxHashMap::default(),
@@ -375,6 +376,7 @@ fn conversio_params_rewrite_in_both_forms() {
         next_hir: &mut next_hir,
         conversion_policy_exprs: &mut conversion_policy_exprs,
         operator_policy_exprs: &mut operator_policy_exprs,
+        unmatched_policy_dispatches: &mut unmatched_policy_dispatches,
     };
     rewriter.visit_expr_mut(&mut conversion);
     rewriter.visit_expr_mut(&mut assignment);
@@ -491,6 +493,7 @@ fn via_slots_forward_symbolic_policy_bindings_without_claiming_concrete_words() 
     let mut next_hir = 0;
     let mut operator_policy_exprs = vec![];
     let mut conversion_policy_exprs = vec![];
+    let mut unmatched_policy_dispatches = vec![];
     let mut rewriter = InstanceRewriter {
         type_map: &FxHashMap::default(),
         index_map: &FxHashMap::default(),
@@ -503,6 +506,7 @@ fn via_slots_forward_symbolic_policy_bindings_without_claiming_concrete_words() 
         next_hir: &mut next_hir,
         conversion_policy_exprs: &mut conversion_policy_exprs,
         operator_policy_exprs: &mut operator_policy_exprs,
+        unmatched_policy_dispatches: &mut unmatched_policy_dispatches,
     };
     let mut concrete = reduction.clone();
     if let HirExpressionKind::Reduction { op, .. } = &mut concrete.kind {
@@ -564,6 +568,7 @@ fn numeric_width_members_specialize_only_matching_parameters() {
     let mut next_hir = 2;
     let mut operator_policy_exprs = vec![];
     let mut conversions = vec![];
+    let mut unmatched_policy_dispatches = vec![];
     let mut rewriter = InstanceRewriter {
         type_map: &FxHashMap::default(),
         index_map: &FxHashMap::default(),
@@ -576,6 +581,7 @@ fn numeric_width_members_specialize_only_matching_parameters() {
         next_hir: &mut next_hir,
         conversion_policy_exprs: &mut conversions,
         operator_policy_exprs: &mut operator_policy_exprs,
+        unmatched_policy_dispatches: &mut unmatched_policy_dispatches,
     };
     let mut signed = field(DefId(10), max);
     let mut negative = field(DefId(10), min);
@@ -604,4 +610,232 @@ fn numeric_width_members_specialize_only_matching_parameters() {
     ));
     assert!(matches!(other.kind, HirExpressionKind::Field(..)));
     assert!(matches!(invalid.kind, HirExpressionKind::Field(..)));
+}
+
+#[test]
+fn generic_policy_dispatch_and_predicates_fold_in_specialized_clones() {
+    use radix_hir::visit::{HirVisitor, walk_expr, walk_function};
+
+    struct PolicyNodeCounter {
+        dispatches: usize,
+        tests: usize,
+        ifs: usize,
+        ints: Vec<u64>,
+    }
+
+    impl HirVisitor for PolicyNodeCounter {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            match &expr.kind {
+                HirExpressionKind::PolicyDispatch { .. } => self.dispatches += 1,
+                HirExpressionKind::PolicyTest { .. } => self.tests += 1,
+                HirExpressionKind::If { .. } => self.ifs += 1,
+                HirExpressionKind::Literal(HirLiteral::Int(v)) => self.ints.push(*v),
+                _ => {}
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    let source = r"
+ordo Layout {
+    interleaved,
+    half
+}
+
+functio compute<via L ∈ Layout = interleaved>(numerus x) → numerus {
+    sit numerus p ← L ≡ half ✓ (x + 100) ✗ (x + 200)
+    sit bivalens flag ← L ≢ half
+    varia numerus bonus ← 0
+    si L ≡ half {
+        bonus ← 300
+    } secus {
+        bonus ← 400
+    }
+    discerne L {
+        casu half {
+            redde p + bonus + 500
+        }
+        casu interleaved {
+            si flag {
+                redde p + bonus + 600
+            }
+            redde 700
+        }
+    }
+}
+
+incipit {
+    sit numerus a ← compute(1)
+    sit numerus b ← compute<via half>(2)
+    nota a
+    nota b
+}
+";
+    let mut fixture = crate::test_support::analyze_source_la(source);
+    assert!(
+        fixture.result.is_ok(),
+        "analysis diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+    let mut hir = fixture.result.hir.take().expect("hir");
+    let mut lanes = fixture.result.radix_lanes.clone();
+    let mut types = fixture.result.types;
+    let mut interner = fixture.interner;
+
+    // Keep the template so we can verify both the untouched template and the folded clones.
+    let report = specialize_requested_with_selector(
+        &mut hir,
+        &mut lanes,
+        &mut types,
+        &mut interner,
+        &[],
+        SpecializationSelector::NumericHost,
+        false,
+    );
+    assert_eq!(
+        report.instance_defs.len(),
+        2,
+        "expected two clones (interleaved default + half), got {}",
+        report.instance_defs.len()
+    );
+
+    // Template must remain untouched with its PolicyDispatch and PolicyTest nodes intact.
+    let template = hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(func)
+                if interner.resolve(func.name) == "compute" && !func.type_params.is_empty() =>
+            {
+                Some(func)
+            }
+            _ => None,
+        })
+        .expect("template function must remain intact");
+    let mut template_counts = PolicyNodeCounter {
+        dispatches: 0,
+        tests: 0,
+        ifs: 0,
+        ints: Vec::new(),
+    };
+    walk_function(&mut template_counts, template);
+    assert_eq!(template_counts.dispatches, 1);
+    assert_eq!(template_counts.tests, 3);
+
+    // Every specialized clone must contain zero PolicyDispatch and zero PolicyTest nodes,
+    // and only the literals from its chosen arms (dead arms dropped).
+    for (_, def_id) in &report.instance_defs {
+        let clone = hir
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                HirItemKind::Function(func) if item.def_id == *def_id => Some(func),
+                _ => None,
+            })
+            .expect("specialized clone item");
+        let name = interner.resolve(clone.name);
+        let mut counts = PolicyNodeCounter {
+            dispatches: 0,
+            tests: 0,
+            ifs: 0,
+            ints: Vec::new(),
+        };
+        walk_function(&mut counts, clone);
+        assert_eq!(
+            counts.dispatches, 0,
+            "clone {name} must contain zero PolicyDispatch nodes"
+        );
+        assert_eq!(
+            counts.tests, 0,
+            "clone {name} must contain zero PolicyTest nodes"
+        );
+        if name.ends_with("__half") {
+            assert!(counts.ints.contains(&100), "{name}: {:?}", counts.ints);
+            assert!(counts.ints.contains(&300), "{name}: {:?}", counts.ints);
+            assert!(counts.ints.contains(&500), "{name}: {:?}", counts.ints);
+            assert!(!counts.ints.contains(&200), "dead arm leaked in {name}");
+            assert!(!counts.ints.contains(&400), "dead arm leaked in {name}");
+            assert!(!counts.ints.contains(&600), "dead arm leaked in {name}");
+            assert_eq!(counts.ifs, 0, "all policy ifs must fold away in {name}");
+        } else if name.ends_with("__interleaved") {
+            assert!(counts.ints.contains(&200), "{name}: {:?}", counts.ints);
+            assert!(counts.ints.contains(&400), "{name}: {:?}", counts.ints);
+            assert!(counts.ints.contains(&600), "{name}: {:?}", counts.ints);
+            assert!(!counts.ints.contains(&100), "dead arm leaked in {name}");
+            assert!(!counts.ints.contains(&300), "dead arm leaked in {name}");
+            assert!(!counts.ints.contains(&500), "dead arm leaked in {name}");
+        } else {
+            panic!("unexpected clone name: {name}");
+        }
+    }
+}
+
+#[test]
+fn unmatched_policy_dispatch_fails_closed_without_synthesizing_empty_block() {
+    use radix_hir::{HirPolicyDispatchArm, HirPolicyPattern};
+    use radix_types::GenericPolicyArg::Policy;
+
+    let mut interner = Interner::new();
+    let param = interner.intern("P");
+    let arm_member = interner.intern("half");
+    let foreign_witness = interner.intern("interleaved");
+    let mut types = TypeTable::default();
+    let int_ty = types.primitive(radix_types::Primitive::Int);
+    let dispatch_span = Span::new(10, 42);
+    let mut dispatch = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::PolicyDispatch {
+            param,
+            param_span: Span::new(19, 20),
+            arms: vec![HirPolicyDispatchArm {
+                pattern: HirPolicyPattern::Member(arm_member),
+                body: HirExpression {
+                    id: HirId(2),
+                    kind: HirExpressionKind::Literal(HirLiteral::Int(100)),
+                    ty: Some(int_ty),
+                    span: Span::new(32, 35),
+                },
+                is_default: false,
+                span: Span::new(22, 36),
+            }],
+            exhaustive: false,
+        },
+        ty: Some(int_ty),
+        span: dispatch_span,
+    };
+    let bindings = [(param, Policy(foreign_witness))];
+    let mut next_hir = 10;
+    let mut conversion_policy_exprs = Vec::new();
+    let mut operator_policy_exprs = Vec::new();
+    let mut unmatched_policy_dispatches = Vec::new();
+    let mut rewriter = InstanceRewriter {
+        type_map: &FxHashMap::default(),
+        index_map: &FxHashMap::default(),
+        policy_bindings: &bindings,
+        size_values: &FxHashMap::default(),
+        width_values: &FxHashMap::default(),
+        integer_envelopes: &FxHashMap::default(),
+        types: &mut types,
+        interner: &mut interner,
+        next_hir: &mut next_hir,
+        conversion_policy_exprs: &mut conversion_policy_exprs,
+        operator_policy_exprs: &mut operator_policy_exprs,
+        unmatched_policy_dispatches: &mut unmatched_policy_dispatches,
+    };
+    rewriter.visit_expr_mut(&mut dispatch);
+
+    assert_eq!(unmatched_policy_dispatches, vec![dispatch_span]);
+    assert!(
+        matches!(dispatch.kind, HirExpressionKind::PolicyDispatch { .. }),
+        "unmatched dispatch must stay a PolicyDispatch rather than folding to an empty block, got {:?}",
+        dispatch.kind
+    );
+    let report = AirSpecializationReport {
+        unmatched_policy_dispatches,
+        ..AirSpecializationReport::default()
+    };
+    let errors = report.unmatched_policy_dispatch_errors();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].issue(), Some("policy_arg_outside_domain"));
+    assert_eq!(errors[0].span, dispatch_span);
 }

@@ -1268,6 +1268,11 @@ fn walk_expr_callees(expr: &HirExpression, index: &NucleumIndex, names: &mut Vec
             walk_expr_callees(cond, index, names);
             walk_block_callees(block, index, names);
         }
+        HirExpressionKind::PolicyDispatch { arms, .. } => {
+            for arm in arms {
+                walk_expr_callees(&arm.body, index, names);
+            }
+        }
         _ => {}
     }
 }

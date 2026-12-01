@@ -33,6 +33,11 @@ impl KeywordPack for PolicyParamLocale {
             "let" => Some("sit"),
             "via" => Some("via"),
             "enum" => Some("ordo"),
+            "if" => Some("si"),
+            "then" => Some("ergo"),
+            "match" => Some("discerne"),
+            "case" => Some("casu"),
+            "default" => Some("ceterum"),
             _ => None,
         }
     }
@@ -65,10 +70,19 @@ impl KeywordSurface for PolicyParamLocale {
             (true, TokenKind::Incipit) => "main",
             (true, TokenKind::Sit) => "let",
             (true, TokenKind::Ordo) => "enum",
+            (true, TokenKind::Si) => "if",
+            (true, TokenKind::Ergo) => "then",
+            (true, TokenKind::Discerne) => "match",
+            (true, TokenKind::Casu) => "case",
+            (true, TokenKind::Ceterum) => "default",
             (false, TokenKind::Functio) => "functio",
             (false, TokenKind::Redde) => "redde",
             (false, TokenKind::Incipit) => "incipit",
             (false, TokenKind::Sit) => "sit",
+            (false, TokenKind::Si) => "si",
+            (false, TokenKind::Discerne) => "discerne",
+            (false, TokenKind::Casu) => "casu",
+            (false, TokenKind::Ceterum) => "ceterum",
             (_, TokenKind::Via) => "via",
             _ => "keyword",
         }
@@ -82,6 +96,11 @@ impl KeywordSurface for PolicyParamLocale {
                 "redde" => "return",
                 "incipit" => "main",
                 "sit" => "let",
+                "si" => "if",
+                "ergo" => "then",
+                "discerne" => "match",
+                "casu" => "case",
+                "ceterum" => "default",
                 _ => latin_key,
             }
         } else {
@@ -292,4 +311,47 @@ fn tag<via V ∈ Strategy = first>(int x) → int {
         .expect("named domain re-emits again")
         .code;
     assert!(reemitted.contains("∈ Strategy = first"), "{reemitted}");
+}
+
+#[test]
+fn roundtrips_policy_dispatch_and_predicates_en() {
+    assert_roundtrip(
+        r"fn pick<via L ∈ [interleaved, half] = interleaved>(int x) → int {
+    let int p ← L ≡ half ✓ x + 1 ✗ x + 2
+    if L ≢ half {
+        return p + 10
+    }
+    match L {
+        case half {
+            return p + 20
+        }
+        default {
+            return p + 30
+        }
+    }
+}",
+        PolicyParamLocale { english: true },
+        "L ≡ half",
+        "match L {",
+    );
+}
+
+#[test]
+fn roundtrips_policy_dispatch_and_predicates_la() {
+    assert_roundtrip(
+        r"functio elige<via P ∈ [par, impar] = par>(numerus x) → numerus {
+    sit numerus p ← P ≢ par ✓ x + 1 ✗ x + 2
+    discerne P {
+        casu par {
+            redde p
+        }
+        casu _ {
+            redde p + 1
+        }
+    }
+}",
+        PolicyParamLocale { english: false },
+        "P ≢ par",
+        "discerne P {",
+    );
 }

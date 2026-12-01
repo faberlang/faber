@@ -396,7 +396,9 @@ fn plan_sibling_target_instances(
     }
 
     match kind {
-        TemplateKind::Air => run_concrete_gates(target_path, &mut target.analysis, errors),
+        TemplateKind::Air => {
+            run_concrete_gates(target_path, &mut target.analysis, &report, errors);
+        }
         TemplateKind::NumericHost => run_numeric_concrete_gates(
             target_path,
             &mut target.analysis,
@@ -473,8 +475,13 @@ fn plan_sibling_target_instances(
 fn run_concrete_gates(
     target_path: &Path,
     analysis: &mut radix_module::driver::AnalyzedModule,
+    report: &radix_module::semantic::passes::air_specialize::AirSpecializationReport,
     errors: &mut Vec<Diagnostic>,
 ) {
+    let file = target_path.display().to_string();
+    for error in report.unmatched_policy_dispatch_errors() {
+        errors.push(Diagnostic::from_semantic_error(&file, "", &error));
+    }
     if let Err(instance_errors) = radix_module::semantic::passes::air_unroll::unroll_with_resolver(
         &mut analysis.hir,
         &mut analysis.presentation,
@@ -863,7 +870,7 @@ fn plan_instances_in_library_analysis(
     );
 
     match kind {
-        TemplateKind::Air => run_concrete_gates(target_path, analysis, semantic_errors),
+        TemplateKind::Air => run_concrete_gates(target_path, analysis, &report, semantic_errors),
         TemplateKind::NumericHost => run_numeric_concrete_gates(
             target_path,
             analysis,

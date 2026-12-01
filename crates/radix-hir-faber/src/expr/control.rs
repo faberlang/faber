@@ -180,6 +180,91 @@ impl crate::FaberCodegen<'_> {
         writer.write("}");
     }
 
+    /// Emit a compile-time `discerne P { casu a { ... } ceterum { ... } }` policy dispatch.
+    pub(super) fn write_policy_dispatch_expr<S: KeywordSurface>(
+        &self,
+        param: Symbol,
+        arms: &[radix_hir::HirPolicyDispatchArm],
+        exhaustive: bool,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        writer.write(
+            env.surface
+                .contextual_keyword(radix_lexer::KeywordId::Discerne),
+        );
+        if exhaustive {
+            writer.write(" ");
+            writer.write(
+                env.surface
+                    .contextual_keyword(radix_lexer::KeywordId::Omnia),
+            );
+        }
+        writer.write(" ");
+        writer.write(&self.symbol_to_string(param));
+        writer.writeln(" {");
+        writer.indented(|writer| {
+            for arm in arms {
+                if arm.is_default {
+                    writer.write(
+                        env.surface
+                            .contextual_keyword(radix_lexer::KeywordId::Ceterum),
+                    );
+                } else {
+                    writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Casu));
+                    writer.write(" ");
+                    self.write_policy_pattern(&arm.pattern, env.surface, writer);
+                }
+                writer.writeln(" {");
+                writer.indented(|writer| {
+                    self.write_match_arm_body(&arm.body, env.names, env.surface, writer);
+                    if let HirExpressionKind::Block(block) = &arm.body.kind {
+                        self.write_block_end_trivia(block, writer);
+                    }
+                });
+                writer.writeln("}");
+            }
+        });
+        writer.write("}");
+    }
+
+    fn write_policy_pattern<S: KeywordSurface>(
+        &self,
+        pattern: &radix_hir::HirPolicyPattern,
+        surface: &S,
+        writer: &mut CodeWriter,
+    ) {
+        match pattern {
+            radix_hir::HirPolicyPattern::Member(member) => {
+                writer.write(&self.symbol_to_string(*member));
+            }
+            radix_hir::HirPolicyPattern::Wildcard => writer.write("_"),
+            radix_hir::HirPolicyPattern::Or(alternatives) => {
+                for (index, alternative) in alternatives.iter().enumerate() {
+                    if index > 0 {
+                        writer.write(" ");
+                        writer.write(surface.keyword(TokenKind::Aut));
+                        writer.write(" ");
+                    }
+                    self.write_policy_pattern(alternative, surface, writer);
+                }
+            }
+        }
+    }
+
+    /// Emit a compile-time `P ≡ a` / `P ≢ a` policy predicate.
+    pub(super) fn write_policy_test_expr(
+        &self,
+        param: Symbol,
+        member: Symbol,
+        negated: bool,
+        writer: &mut CodeWriter,
+    ) {
+        writer.write(&self.symbol_to_string(param));
+        writer.write(if negated { " ≢ " } else { " ≡ " });
+        writer.write(&self.symbol_to_string(member));
+    }
+
     /// Reconstruct a handled body while retaining its grammar-level attachment.
     pub(super) fn write_handled_expr<S: KeywordSurface>(
         &self,

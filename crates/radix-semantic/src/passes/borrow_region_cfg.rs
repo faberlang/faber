@@ -684,6 +684,9 @@ impl Builder {
             HirExpressionKind::Match {
                 scrutinees, arms, ..
             } => self.build_discerne(expression, scrutinees, arms),
+            HirExpressionKind::PolicyDispatch { arms, .. } => {
+                self.build_policy_dispatch(expression, arms)
+            }
             HirExpressionKind::Handled { body, catch } => {
                 self.build_handled(expression, body, catch)
             }
@@ -1038,6 +1041,33 @@ impl Builder {
             scrutinee_fragment.entry.unwrap_or(dispatch),
             join,
         ))
+    }
+
+    /// Compile-time `discerne P` dispatch: each arm branches independently from the dispatch
+    /// point and rejoins at the expression value.
+    fn build_policy_dispatch(
+        &mut self,
+        expression: &HirExpression,
+        arms: &[radix_hir::HirPolicyDispatchArm],
+    ) -> Result<Fragment, CfgError> {
+        let dispatch = self.cfg.add_node(
+            CfgNodeKind::Condition,
+            location(Some(expression.id), None, expression.span),
+        );
+        let mut arm_fragments = Vec::with_capacity(arms.len());
+        for arm in arms {
+            arm_fragments.push(self.build_expression(&arm.body)?);
+        }
+        let join = self.cfg.add_node(
+            CfgNodeKind::Join,
+            location(Some(expression.id), None, expression.span),
+        );
+        self.cfg.add_edge(dispatch, join, CfgEdgeKind::BranchFalse);
+        for fragment in &arm_fragments {
+            self.connect_branch(dispatch, fragment, join, CfgEdgeKind::BranchTrue);
+            self.connect_normals(fragment, join, CfgEdgeKind::Next);
+        }
+        Ok(Fragment::terminal_with_entry(dispatch, join))
     }
 
     /// A `cape`-handled body: the body runs; any allocated point inside it may conservatively
@@ -1447,6 +1477,7 @@ fn is_control_expression(expression: &HirExpression) -> bool {
             | HirExpressionKind::ForFields { .. }
             | HirExpressionKind::ForRange { .. }
             | HirExpressionKind::Match { .. }
+            | HirExpressionKind::PolicyDispatch { .. }
             | HirExpressionKind::Handled { .. }
             | HirExpressionKind::Trap(_)
             | HirExpressionKind::CallDefault { .. }

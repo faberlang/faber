@@ -32,6 +32,36 @@ pub(super) fn resolve_discerne(
     stmt: &MatchStmt,
     errors: &mut Vec<SemanticError>,
 ) {
+    // Compile-time policy dispatch (`discerne P { casu a { ... } }`): bare `via`
+    // policy parameter subject and bare domain-member patterns are validated by
+    // lowering, typecheck, and exhaustiveness rather than runtime value/variant
+    // lookup. Arm bodies still resolve in isolated block scopes.
+    let is_policy_dispatch = matches!(
+        stmt.subjects.as_slice(),
+        [subject]
+            if matches!(
+                &subject.kind,
+                radix_syntax::ExprKind::Ident(ident)
+                    if resolver
+                        .lookup(ident.name)
+                        .and_then(|def_id| resolver.get_symbol(def_id))
+                        .is_some_and(|symbol| symbol.kind == SymbolKind::PolicyParam)
+            )
+    );
+    if is_policy_dispatch {
+        resolver.enter_scope(ScopeKind::Match);
+        for arm in &stmt.arms {
+            resolver.enter_scope(ScopeKind::Block);
+            resolve_if_body(resolver, interner, &arm.body, errors);
+            resolver.exit_scope();
+        }
+        if let Some(default) = &stmt.default {
+            resolve_if_body(resolver, interner, &default.body, errors);
+        }
+        resolver.exit_scope();
+        return;
+    }
+
     for subject in &stmt.subjects {
         resolve_expr(resolver, interner, subject, errors);
     }

@@ -356,6 +356,18 @@ impl super::FaberCodegen<'_> {
                 arms,
                 exhaustive,
             } => self.write_discerne_expr(expr.id, scrutinees, arms, *exhaustive, env, writer),
+            HirExpressionKind::PolicyDispatch {
+                param,
+                arms,
+                exhaustive,
+                ..
+            } => self.write_policy_dispatch_expr(*param, arms, *exhaustive, env, writer),
+            HirExpressionKind::PolicyTest {
+                param,
+                member,
+                negated,
+                ..
+            } => self.write_policy_test_expr(*param, *member, *negated, writer),
             HirExpressionKind::Loop(block) => self.write_loop_expr(block, env, writer),
             HirExpressionKind::While(cond, block) => self.write_dum_expr(cond, block, env, writer),
             HirExpressionKind::For { .. } => self.write_itera_expr(expr, env, writer),

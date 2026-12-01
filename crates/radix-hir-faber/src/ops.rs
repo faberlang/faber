@@ -110,7 +110,7 @@ impl super::FaberCodegen<'_> {
             HirExpressionKind::Binary(op, _, _) => self.binop_precedence(*op),
             // TypeCheck (`expr est <type>`) behaves like Is (precedence 4):
             // both are relational-style checks spelled with `est`.
-            HirExpressionKind::TypeCheck { .. } => 4,
+            HirExpressionKind::TypeCheck { .. } | HirExpressionKind::PolicyTest { .. } => 4,
             // `¶` sits between comparison and bitwise-or. Sharing the
             // comparison level only adds parentheses where a comparison
             // operand is a format — still the same parse — and keeps a

@@ -2936,6 +2936,13 @@ impl Lowerer<'_> {
     /// diagnose without padding or discarding patterns. Thus even the recovered
     /// node can have unequal subject/pattern counts and is not analysis-ready.
     fn lower_discerne(&mut self, discerne_stmt: &radix_syntax::MatchStmt) -> HirStatementKind {
+        if let [subject] = discerne_stmt.subjects.as_slice()
+            && let radix_syntax::ExprKind::Ident(ident) = &subject.kind
+            && self.is_policy_param(ident.name)
+        {
+            return self.lower_policy_discerne(ident, discerne_stmt);
+        }
+
         let scrutinees = match discerne_stmt.subjects.as_slice() {
             // A subject-less `discerne` is malformed; one error scrutinee
             // keeps the node shape so arms still lower.
@@ -3010,6 +3017,111 @@ impl Lowerer<'_> {
         };
 
         HirStatementKind::Expr(expr)
+    }
+
+    /// Lower a compile-time policy dispatch (`discerne P { casu a { ... } ceterum { ... } }`).
+    ///
+    /// Arm patterns must be bare policy member identifiers, wildcards (`_`), or
+    /// `aut`/`or` combinations thereof; qualified paths, literals, and bindings are
+    /// rejected with `SEM011:policy_dispatch_pattern_invalid`. Domain membership and
+    /// exhaustiveness are verified at definition time by typecheck and `exhaustive`.
+    fn lower_policy_discerne(
+        &mut self,
+        param_ident: &radix_syntax::Ident,
+        discerne_stmt: &radix_syntax::MatchStmt,
+    ) -> HirStatementKind {
+        let mut arms = Vec::with_capacity(
+            discerne_stmt.arms.len() + usize::from(discerne_stmt.default.is_some()),
+        );
+        for arm in &discerne_stmt.arms {
+            self.current_span = arm.span;
+            self.push_scope();
+            let pattern = match arm.patterns.as_slice() {
+                [] => {
+                    self.error("discerne_casu_pattern_required");
+                    radix_hir::HirPolicyPattern::Wildcard
+                }
+                [single] => self.lower_policy_pattern(single, arm.span),
+                [first, ..] => {
+                    self.error("discerne_pattern_count");
+                    self.lower_policy_pattern(first, arm.span)
+                }
+            };
+            let block = self.lower_ergo_body(&arm.body);
+            let body = self.expr_from_block(block, arm.span);
+            arms.push(radix_hir::HirPolicyDispatchArm {
+                pattern,
+                is_default: false,
+                body,
+                span: arm.span,
+            });
+            self.pop_scope();
+        }
+        if let Some(default) = &discerne_stmt.default {
+            self.push_scope();
+            let block = self.lower_ergo_body(&default.body);
+            let body = self.expr_from_block(block, default.span);
+            arms.push(radix_hir::HirPolicyDispatchArm {
+                pattern: radix_hir::HirPolicyPattern::Wildcard,
+                is_default: true,
+                body,
+                span: default.span,
+            });
+            self.pop_scope();
+        }
+        let expr = HirExpression {
+            id: self.next_hir_id(),
+            kind: HirExpressionKind::PolicyDispatch {
+                param: param_ident.name,
+                param_span: param_ident.span,
+                arms,
+                exhaustive: discerne_stmt.exhaustive,
+            },
+            ty: None,
+            span: self.current_span,
+        };
+        HirStatementKind::Expr(expr)
+    }
+
+    fn lower_policy_pattern(
+        &mut self,
+        pattern: &radix_syntax::Pattern,
+        arm_span: Span,
+    ) -> radix_hir::HirPolicyPattern {
+        match pattern {
+            radix_syntax::Pattern::Wildcard(_) => radix_hir::HirPolicyPattern::Wildcard,
+            radix_syntax::Pattern::Ident(ident, None) => {
+                radix_hir::HirPolicyPattern::Member(ident.name)
+            }
+            radix_syntax::Pattern::Type(ty, None)
+                if matches!(
+                    &ty.kind,
+                    radix_syntax::TypeExprKind::Named(_, args) if args.is_empty()
+                ) =>
+            {
+                let radix_syntax::TypeExprKind::Named(ident, _) = &ty.kind else {
+                    return radix_hir::HirPolicyPattern::Wildcard;
+                };
+                radix_hir::HirPolicyPattern::Member(ident.name)
+            }
+            radix_syntax::Pattern::Or(alternatives) => radix_hir::HirPolicyPattern::Or(
+                alternatives
+                    .iter()
+                    .map(|alt| self.lower_policy_pattern(alt, arm_span))
+                    .collect(),
+            ),
+            _ => {
+                self.push_error(
+                    SemanticErrorKind::OperandTypesInvalid,
+                    vec![DiagnosticArg::new(
+                        "issue",
+                        "policy_dispatch_pattern_invalid",
+                    )],
+                    arm_span,
+                );
+                radix_hir::HirPolicyPattern::Wildcard
+            }
+        }
     }
 
     /// Build a `Si` expression shared by statement `si` and nested `sin si` arms.

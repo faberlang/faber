@@ -350,3 +350,195 @@ main {
         "expected axpy__f32 in HIR, got {names:?}"
     );
 }
+
+#[test]
+fn policy_dispatch_generic_kernel_specializes_and_lowers_to_mir() {
+    with_device_mir(
+        r"
+enum Layout {
+    interleaved,
+    half
+}
+
+@ public
+kernel scale_layout<size N, via Layout ∈ Layout = interleaved>(
+    tensor<f32, [N]> x,
+    mut tensor<f32, [N]> out
+) → void {
+    for from x at [i] thread lane let v {
+        let f32 factor ← Layout ≡ half ✓ 2.0 ✗ 3.0
+        match Layout {
+            case half {
+                out[[i]] ← v * factor + 1.0
+            }
+            case interleaved {
+                out[[i]] ← v * factor - 1.0
+            }
+        }
+    }
+}
+
+main {
+    let size N ← 2
+    let list<f32> xf ← [1.0, 2.0]
+    let tensor<f32, [size N]> x ← xf ↦ tensor<f32, [size N]>
+    mut tensor<f32, [size N]> out ← xf ↦ tensor<f32, [size N]>
+    scale_layout(x, mut out)
+    scale_layout<via half>(x, mut out)
+}
+",
+        |lowered| {
+            let program = lowered.validated.program();
+            let kernel_count = program
+                .functions
+                .iter()
+                .filter(|func| {
+                    lowered
+                        .device_function_metadata
+                        .get(&func.id)
+                        .is_some_and(|meta| meta.role == MirDeviceRole::Kernel)
+                })
+                .count();
+            assert_eq!(
+                kernel_count, 2,
+                "expected two specialized kernel instances (interleaved + half), got {kernel_count}"
+            );
+        },
+    );
+}
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn policy_dispatch_behavior_corpus_cases_run_on_clif_jit() {
+    use crate::Output;
+    use crate::driver::{ModuleCompileRequest, compile};
+    use std::ffi::c_void;
+    use std::sync::Mutex;
+
+    static TRAPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    extern "C" fn boundary(_: *const c_void) {}
+    extern "C" fn tokens(
+        _: *const c_void,
+        _: *const u8,
+        _: i64,
+        _: *const u8,
+        _: i64,
+        _: *const u8,
+        _: i64,
+        _: *const u8,
+        _: i64,
+    ) {
+    }
+    unsafe extern "C" fn trap(suffix: *const u8, length: i64) {
+        let text = unsafe { std::slice::from_raw_parts(suffix, length.max(0) as usize) };
+        TRAPS
+            .lock()
+            .unwrap()
+            .push(String::from_utf8_lossy(text).into_owned());
+    }
+    unsafe extern "C" fn print_int(arena: *mut Vec<i64>, _: i32, value: i64) {
+        unsafe { &mut *arena }.push(value);
+    }
+    extern "C" fn unexpected() {
+        std::process::abort()
+    }
+
+    let cases = [
+        "corpus/behavior/generic-params/policy-dispatch-both-members-and-default-en/main.fab",
+        "corpus/behavior/generic-params/policy-dispatch-predicate-and-subset-forward-en/main.fab",
+    ];
+    for case in cases {
+        let path = std::env::current_dir()
+            .expect("current package directory")
+            .join("../../")
+            .join(case);
+        let fixture = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {case}: {err}"));
+        let (front_and_src, expected) = fixture
+            .split_once("+++ text stdout\n")
+            .expect("fixture has stdout section");
+        let symbols = radix_mir_clif::abi::RUNTIME_SYMBOLS
+            .iter()
+            .map(|symbol| {
+                (
+                    symbol.name,
+                    match symbol.name {
+                        "__faber_clif_v1_call_enter" | "__faber_clif_v1_call_leave" => boundary as *const u8,
+                        "__faber_clif_v1_set_display_tokens" => tokens as *const u8,
+                        "__faber_clif_v1_print_i64" => print_int as *const u8,
+                        "__faber_clif_v1_trap" => trap as *const u8,
+                        _ => unexpected as *const u8,
+                    },
+                )
+            })
+            .collect();
+        TRAPS.lock().unwrap().clear();
+        let session = Session::new(
+            Config::default()
+                .with_target(Target::MirClif)
+                .with_dev_locale_root()
+                .with_clif_engine(crate::ClifEngine::Jit(crate::ClifRuntimeTable::new(symbols))),
+        );
+        let result = compile(&session, case, front_and_src, ModuleCompileRequest::default());
+        assert!(result.success(), "clif compile failed for {case}: {:?}", result.diagnostics);
+        let Some(Output::ClifJit(output)) = result.output else {
+            panic!("expected ClifJit output for {case}");
+        };
+        let mut printed = Vec::<i64>::new();
+        let status = unsafe { (output.program.incipit())((&raw mut printed).cast()) };
+        assert_eq!(status, 0, "non-zero status for {case}");
+        assert!(
+            TRAPS.lock().unwrap().is_empty(),
+            "unexpected traps for {case}: {:?}",
+            TRAPS.lock().unwrap()
+        );
+        let actual: Vec<String> = printed.iter().map(ToString::to_string).collect();
+        let expected_lines: Vec<String> = expected.lines().map(str::to_owned).collect();
+        assert_eq!(actual, expected_lines, "stdout mismatch for {case}");
+    }
+}
+
+#[test]
+fn policy_dispatch_reject_corpus_cases_emit_declared_diagnostics() {
+    let cases = [
+        (
+            "corpus/behavior/generic-params/rejects-policy-dispatch-non-exhaustive-en/main.fab",
+            "SEM040",
+            "missing_cases",
+        ),
+        (
+            "corpus/behavior/generic-params/rejects-policy-dispatch-foreign-member-en/main.fab",
+            "SEM011",
+            "policy_arg_outside_domain",
+        ),
+        (
+            "corpus/behavior/generic-params/rejects-policy-predicate-foreign-member-en/main.fab",
+            "SEM011",
+            "policy_arg_outside_domain",
+        ),
+    ];
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_dev_locale_root(),
+    );
+    for (case, expected_code, expected_issue) in cases {
+        let path = std::env::current_dir()
+            .expect("current package directory")
+            .join("../../")
+            .join(case);
+        let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {case}: {err}"));
+        let Err(errors) = analyze_prepared_program_name(&session, case, &source) else {
+            panic!("reject case {case} must fail analysis");
+        };
+        assert!(
+            errors.iter().any(|diag| {
+                diag.code == Some(expected_code)
+                    && diag
+                        .args
+                        .iter()
+                        .any(|arg| arg.name == "issue" && arg.value == expected_issue)
+            }),
+            "expected {expected_code}:{expected_issue} for {case}, got {errors:?}"
+        );
+    }
+}

@@ -923,7 +923,9 @@ impl HirVisitor for FactsScan<'_> {
                 walk_expr(self, expr);
                 self.loops -= 1;
             }
-            HirExpressionKind::If { .. } | HirExpressionKind::Match { .. } => {
+            HirExpressionKind::If { .. }
+            | HirExpressionKind::Match { .. }
+            | HirExpressionKind::PolicyDispatch { .. } => {
                 self.guards += 1;
                 walk_expr(self, expr);
                 self.guards -= 1;

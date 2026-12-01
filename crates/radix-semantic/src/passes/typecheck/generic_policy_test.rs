@@ -1078,3 +1078,212 @@ fn list_sort_direction_policy_rejects_invalid_foreign_wide_and_retired_keyed() {
     );
     rejects_with_issue(&la_retired, "sorted_key_retired");
 }
+
+#[test]
+fn policy_dispatch_and_predicates_compile_for_bounded_domains() {
+    let source = r"
+ordo Modus {
+    duplex,
+    dimidium,
+    recta
+}
+
+functio elige_modum<via M ∈ Modus = duplex>(numerus x) → numerus {
+    sit numerus signum ← M ≡ dimidium ✓ 1 ✗ 2
+    sit numerus delta
+    si M ≢ recta {
+        delta ← x * signum
+    } secus {
+        delta ← x
+    }
+    discerne M {
+        casu duplex { redde delta + 10 }
+        casu dimidium { redde delta + 20 }
+        ceterum { redde delta + 30 }
+    }
+}
+
+functio inline_dispatch<via D ∈ [par, impar]>(numerus x) → numerus {
+    sit numerus out
+    discerne D {
+        casu par { out ← x + 1 }
+        casu impar { out ← x - 1 }
+    }
+    redde out
+}
+
+functio wildcard_dispatch<via D ∈ [a, b, c]>(numerus x) → numerus {
+    discerne D {
+        casu a aut b { redde x + 1 }
+        casu _ { redde x }
+    }
+}
+
+incipit {
+    nota elige_modum(3)
+    nota elige_modum<via dimidium>(3)
+    nota elige_modum<via recta>(3)
+    nota inline_dispatch<via par>(4)
+    nota wildcard_dispatch<via c>(5)
+}
+";
+    let fixture = crate::test_support::analyze_source_la(source);
+    assert!(
+        fixture.result.is_ok(),
+        "expected policy dispatch and predicates to check cleanly, got {:?}",
+        fixture.result.diagnostics
+    );
+}
+
+#[test]
+fn policy_dispatch_rejects_non_exhaustive_at_definition_time() {
+    // Never called from incipit — exhaustiveness must fire at definition time.
+    let source = r"
+functio partial<via P ∈ [a, b, c]>(numerus x) → numerus {
+    discerne P {
+        casu a { redde x + 1 }
+        casu b { redde x + 2 }
+    }
+    redde x
+}
+";
+    let fixture = crate::test_support::analyze_source_la(source);
+    assert!(
+        fixture.result.diagnostics.iter().any(|d| {
+            crate::semantic_spec(d.kind).code == "SEM040" && d.issue() == Some("missing_cases")
+        }),
+        "expected SEM040:missing_cases at definition time, got {:?}",
+        fixture.result.diagnostics
+    );
+}
+
+#[test]
+fn policy_dispatch_and_predicate_reject_foreign_member_at_definition_time() {
+    let dispatch_source = r"
+functio bad_arm<via P ∈ [a, b]>(numerus x) → numerus {
+    discerne P {
+        casu a { redde x }
+        casu foreign { redde x + 1 }
+        ceterum { redde x }
+    }
+}
+";
+    let fixture = crate::test_support::analyze_source_la(dispatch_source);
+    assert!(
+        fixture.result.diagnostics.iter().any(|d| {
+            crate::semantic_spec(d.kind).code == "SEM011"
+                && d.issue() == Some("policy_arg_outside_domain")
+        }),
+        "expected SEM011:policy_arg_outside_domain for foreign arm, got {:?}",
+        fixture.result.diagnostics
+    );
+
+    let pred_eq_source = r"
+functio bad_eq<via P ∈ [a, b]>(numerus x) → numerus {
+    redde P ≡ foreign ✓ x ✗ 0
+}
+";
+    let fixture = crate::test_support::analyze_source_la(pred_eq_source);
+    assert!(
+        fixture.result.diagnostics.iter().any(|d| {
+            crate::semantic_spec(d.kind).code == "SEM011"
+                && d.issue() == Some("policy_arg_outside_domain")
+        }),
+        "expected SEM011:policy_arg_outside_domain for foreign ≡ comparand, got {:?}",
+        fixture.result.diagnostics
+    );
+
+    let pred_neq_source = r"
+functio bad_neq<via P ∈ [a, b]>(numerus x) → numerus {
+    si P ≢ foreign { redde x }
+    redde 0
+}
+";
+    let fixture = crate::test_support::analyze_source_la(pred_neq_source);
+    assert!(
+        fixture.result.diagnostics.iter().any(|d| {
+            crate::semantic_spec(d.kind).code == "SEM011"
+                && d.issue() == Some("policy_arg_outside_domain")
+        }),
+        "expected SEM011:policy_arg_outside_domain for foreign ≢ comparand, got {:?}",
+        fixture.result.diagnostics
+    );
+}
+
+#[test]
+fn policy_dispatch_and_predicate_reject_unbounded_policy_param() {
+    let dispatch_source = r"
+functio unbounded_match<via P>(numerus x) → numerus {
+    discerne P {
+        casu summa { redde x }
+        ceterum { redde 0 }
+    }
+}
+";
+    let fixture = crate::test_support::analyze_source_la(dispatch_source);
+    assert!(
+        fixture.result.diagnostics.iter().any(|d| {
+            crate::semantic_spec(d.kind).code == "SEM011"
+                && d.issue() == Some("policy_dispatch_requires_domain")
+        }),
+        "expected SEM011:policy_dispatch_requires_domain, got {:?}",
+        fixture.result.diagnostics
+    );
+
+    let pred_source = r"
+functio unbounded_test<via P>(numerus x) → numerus {
+    redde P ≡ summa ✓ x ✗ 0
+}
+";
+    let fixture = crate::test_support::analyze_source_la(pred_source);
+    assert!(
+        fixture.result.diagnostics.iter().any(|d| {
+            crate::semantic_spec(d.kind).code == "SEM011"
+                && d.issue() == Some("policy_dispatch_requires_domain")
+        }),
+        "expected SEM011:policy_dispatch_requires_domain, got {:?}",
+        fixture.result.diagnostics
+    );
+}
+
+#[test]
+fn policy_dispatch_rejects_qualified_arm_and_value_position_param() {
+    let qualified_source = r"
+ordo Modus {
+    a,
+    b
+}
+functio qualified<via P ∈ Modus>(numerus x) → numerus {
+    discerne P {
+        casu Modus.a { redde x }
+        ceterum { redde 0 }
+    }
+}
+";
+    let fixture = crate::test_support::analyze_source_la(qualified_source);
+    assert!(
+        fixture.result.diagnostics.iter().any(|d| {
+            crate::semantic_spec(d.kind).code == "SEM011"
+                && d.issue() == Some("policy_dispatch_pattern_invalid")
+        }),
+        "expected SEM011:policy_dispatch_pattern_invalid for qualified arm, got {:?}",
+        fixture.result.diagnostics
+    );
+
+    let value_pos_source = r"
+functio value_use<via P ∈ [a, b]>() → numerus {
+    sit _ v ← P
+    redde 0
+}
+";
+    let fixture = crate::test_support::analyze_source_la(value_pos_source);
+    assert!(
+        fixture
+            .result
+            .diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("name_not_value")),
+        "expected value-position refusal SEM001:name_not_value, got {:?}",
+        fixture.result.diagnostics
+    );
+}

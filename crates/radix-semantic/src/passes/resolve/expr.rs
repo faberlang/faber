@@ -128,8 +128,26 @@ pub(super) fn resolve_expr(
             record_shadowed_marker(resolver, expr.id, keyword.ident.name);
         }
         ExprKind::Binary(binary) => {
-            resolve_expr(resolver, interner, &binary.lhs, errors);
-            resolve_expr(resolver, interner, &binary.rhs, errors);
+            // `P ≡ a` / `P ≢ a` on a bare enclosing `via` policy parameter tests a
+            // bare domain member name at compile time; neither operand is a runtime
+            // value binding, so skip value resolution here and let lowering/typecheck
+            // validate the domain and member spelling.
+            let is_policy_test = matches!(
+                binary.op,
+                radix_syntax::BinOp::Eq | radix_syntax::BinOp::NotEq
+            ) && matches!(&binary.rhs.kind, ExprKind::Ident(_))
+                && matches!(
+                    &binary.lhs.kind,
+                    ExprKind::Ident(lhs_ident)
+                        if resolver
+                            .lookup(lhs_ident.name)
+                            .and_then(|def_id| resolver.get_symbol(def_id))
+                            .is_some_and(|symbol| symbol.kind == SymbolKind::PolicyParam)
+                );
+            if !is_policy_test {
+                resolve_expr(resolver, interner, &binary.lhs, errors);
+                resolve_expr(resolver, interner, &binary.rhs, errors);
+            }
         }
         ExprKind::Unary(unary) => resolve_unary_expr(resolver, interner, expr.span, unary, errors),
         ExprKind::Ternary(ternary) => {

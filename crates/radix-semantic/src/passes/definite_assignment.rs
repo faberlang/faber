@@ -28,7 +28,10 @@
 //! files, execute code, or invoke tools, and it does not invalidate initialized state after moves
 //! already checked by borrow analysis.
 
-use super::exhaustive::{collect_all_enum_variants, discerne_definitely_covered};
+use super::exhaustive::{
+    collect_all_enum_variants, combined_policy_domains, discerne_definitely_covered,
+    policy_dispatch_definitely_covered, policy_domains_from_params,
+};
 use super::method_receiver_mutation::{self, MutatingMethods};
 use super::return_path::{
     contains_rumpe_block, contains_rumpe_expr, contains_rumpe_stmt, is_literal_true,
@@ -111,6 +114,8 @@ struct DefiniteAssignmentChecker<'a> {
     errors: Vec<SemanticError>,
     /// Complete known variant lists for handler exit coverage.
     enum_variants: FxHashMap<DefId, Vec<DefId>>,
+    /// Active bounded `via` policy domains for the current function/method.
+    policy_domains: FxHashMap<radix_lexer::Symbol, Vec<radix_lexer::Symbol>>,
     /// Type table for tensor/matrix coordinate-bracket mutation classification.
     types: &'a TypeTable,
     /// Definition metadata used to name an immutable receiver in a method-call diagnostic.
@@ -134,6 +139,7 @@ impl<'a> DefiniteAssignmentChecker<'a> {
             interner,
             mutating_methods,
             enum_variants: FxHashMap::default(),
+            policy_domains: FxHashMap::default(),
             states: FxHashMap::default(),
             sponte_slots: FxHashSet::default(),
             write_once: FxHashSet::default(),
@@ -158,10 +164,14 @@ impl<'a> DefiniteAssignmentChecker<'a> {
     /// Keep each callable or constant independent; type-only items need no expression-state walk.
     fn check_item(&mut self, item: &HirItem) {
         match &item.kind {
-            HirItemKind::Function(func) => self.check_function(func),
+            HirItemKind::Function(func) => {
+                self.check_function(func, policy_domains_from_params(&func.type_params));
+            }
             HirItemKind::Struct(strukt) => {
                 for method in &strukt.methods {
-                    self.check_function(&method.func);
+                    let domains =
+                        combined_policy_domains(&strukt.type_params, &method.func.type_params);
+                    self.check_function(&method.func, domains);
                 }
             }
             HirItemKind::Constant(const_item) => {
@@ -173,11 +183,16 @@ impl<'a> DefiniteAssignmentChecker<'a> {
     }
 
     /// Seed caller-provided parameters; synthetic CLI arguments are initialized even when `sponte`.
-    fn check_function(&mut self, func: &HirFunction) {
+    fn check_function(
+        &mut self,
+        func: &HirFunction,
+        policy_domains: FxHashMap<radix_lexer::Symbol, Vec<radix_lexer::Symbol>>,
+    ) {
         if func.field_walk_template {
             return;
         }
         self.reset();
+        self.policy_domains = policy_domains;
         for param in &func.params {
             self.register_param(param);
         }
@@ -196,6 +211,7 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         self.sponte_slots.clear();
         self.write_once.clear();
         self.repointable.clear();
+        self.policy_domains.clear();
     }
 
     /// Classify a parameter's write policy and seed its initial read state.
@@ -488,7 +504,12 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         self.states = join_states(incoming, normal.clone());
         self.check_cape(catch);
         let caught = std::mem::take(&mut self.states);
-        self.states = if block_exits(&catch.body, self.types, &self.enum_variants) {
+        self.states = if block_exits(
+            &catch.body,
+            self.types,
+            &self.enum_variants,
+            &self.policy_domains,
+        ) {
             normal
         } else {
             join_states(normal, caught)
@@ -593,27 +614,30 @@ fn block_exits(
     block: &HirBlock,
     types: &TypeTable,
     variants: &FxHashMap<DefId, Vec<DefId>>,
+    policy_domains: &FxHashMap<radix_lexer::Symbol, Vec<radix_lexer::Symbol>>,
 ) -> bool {
     block.statements.iter().any(|stmt| match &stmt.kind {
         HirStatementKind::Return(_) | HirStatementKind::Break | HirStatementKind::Continue => true,
-        HirStatementKind::Expr(expr) => expr_exits(expr, types, variants),
+        HirStatementKind::Expr(expr) => expr_exits(expr, types, variants, policy_domains),
         _ => false,
     }) || block
         .expr
         .as_ref()
-        .is_some_and(|expr| expr_exits(expr, types, variants))
+        .is_some_and(|expr| expr_exits(expr, types, variants, policy_domains))
 }
 
 fn expr_exits(
     expr: &HirExpression,
     types: &TypeTable,
     variants: &FxHashMap<DefId, Vec<DefId>>,
+    policy_domains: &FxHashMap<radix_lexer::Symbol, Vec<radix_lexer::Symbol>>,
 ) -> bool {
     match &expr.kind {
         HirExpressionKind::Throw(_) | HirExpressionKind::Panic(_) => true,
-        HirExpressionKind::Block(block) => block_exits(block, types, variants),
+        HirExpressionKind::Block(block) => block_exits(block, types, variants, policy_domains),
         HirExpressionKind::Handled { body, catch } => {
-            block_exits(body, types, variants) && block_exits(&catch.body, types, variants)
+            block_exits(body, types, variants, policy_domains)
+                && block_exits(&catch.body, types, variants, policy_domains)
         }
         HirExpressionKind::If {
             then_block,
@@ -621,13 +645,13 @@ fn expr_exits(
             else_block,
             ..
         } => {
-            block_exits(then_block, types, variants)
+            block_exits(then_block, types, variants, policy_domains)
                 && then_catch
                     .as_ref()
-                    .is_none_or(|catch| block_exits(&catch.body, types, variants))
+                    .is_none_or(|catch| block_exits(&catch.body, types, variants, policy_domains))
                 && else_block
                     .as_ref()
-                    .is_some_and(|block| block_exits(block, types, variants))
+                    .is_some_and(|block| block_exits(block, types, variants, policy_domains))
         }
         HirExpressionKind::Loop(body) => match body.fac_dum_parts() {
             Some((stmts, _test, cond)) => {
@@ -649,7 +673,13 @@ fn expr_exits(
             discerne_definitely_covered(scrutinees, arms, types, variants)
                 && arms
                     .iter()
-                    .all(|arm| expr_exits(&arm.body, types, variants))
+                    .all(|arm| expr_exits(&arm.body, types, variants, policy_domains))
+        }
+        HirExpressionKind::PolicyDispatch { param, arms, .. } => {
+            policy_dispatch_definitely_covered(*param, arms, policy_domains, types)
+                && arms
+                    .iter()
+                    .all(|arm| expr_exits(&arm.body, types, variants, policy_domains))
         }
         _ => false,
     }
@@ -711,6 +741,12 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 let incoming = std::mem::take(&mut self.states);
                 self.states = self.run_branches(arms.len(), incoming, |checker, index| {
                     checker.check_casu_arm(&arms[index]);
+                });
+            }
+            HirExpressionKind::PolicyDispatch { arms, .. } => {
+                let incoming = std::mem::take(&mut self.states);
+                self.states = self.run_branches(arms.len(), incoming, |checker, index| {
+                    checker.visit_expr(&arms[index].body);
                 });
             }
             // Iteration bodies below are checked once. Their resulting state is not joined with

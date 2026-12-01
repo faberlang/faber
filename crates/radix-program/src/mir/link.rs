@@ -2285,6 +2285,20 @@ pub(super) fn rewrite_expr(
                 );
             }
         }
+        HirExpressionKind::PolicyDispatch { arms, .. } => {
+            for arm in arms {
+                rewrite_expr(
+                    unit_path,
+                    &mut arm.body,
+                    interner,
+                    targets,
+                    data_member_targets,
+                    namespaces,
+                    diagnostics,
+                );
+            }
+        }
+        HirExpressionKind::PolicyTest { .. } => {}
         HirExpressionKind::While(cond, block) => {
             rewrite_expr(
                 unit_path,

@@ -758,6 +758,19 @@ impl Lowerer<'_> {
     /// infix extrema are sugar for the canonical method twins, lowered by
     /// `lower_extremum_method_call`.
     fn lower_binarius(&mut self, bin: &BinaryExpr) -> HirExpressionKind {
+        if matches!(bin.op, radix_syntax::BinOp::Eq | radix_syntax::BinOp::NotEq)
+            && let radix_syntax::ExprKind::Ident(lhs_ident) = &bin.lhs.kind
+            && self.is_policy_param(lhs_ident.name)
+            && let radix_syntax::ExprKind::Ident(rhs_ident) = &bin.rhs.kind
+        {
+            return HirExpressionKind::PolicyTest {
+                param: lhs_ident.name,
+                member: rhs_ident.name,
+                negated: bin.op == radix_syntax::BinOp::NotEq,
+                member_span: rhs_ident.span,
+            };
+        }
+
         let lhs = lower_expr(self, &bin.lhs);
         let rhs = lower_expr(self, &bin.rhs);
 

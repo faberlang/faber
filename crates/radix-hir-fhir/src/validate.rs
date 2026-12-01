@@ -712,6 +712,12 @@ fn collect_expr_defs(
                 collect_expr_defs(&arm.body, registry);
             }
         }
+        HirExpressionKind::PolicyDispatch { arms, .. } => {
+            for arm in arms {
+                collect_expr_defs(&arm.body, registry);
+            }
+        }
+        HirExpressionKind::PolicyTest { .. } => {}
         HirExpressionKind::Loop(body) => collect_block_defs(body, registry),
         HirExpressionKind::While(cond, body) => {
             collect_expr_defs(cond, registry);
@@ -1265,6 +1271,12 @@ fn collect_hir_registry_for_hir<'a>(
                     collect_expr(&arm.body, registry);
                 }
             }
+            HirExpressionKind::PolicyDispatch { arms, .. } => {
+                for arm in arms {
+                    collect_expr(&arm.body, registry);
+                }
+            }
+            HirExpressionKind::PolicyTest { .. } => {}
             HirExpressionKind::Loop(body) => collect_block(body, registry),
             HirExpressionKind::While(cond, body) => {
                 collect_expr(cond, registry);
@@ -2689,6 +2701,17 @@ pub(crate) fn validate_referential_integrity(
                     validate_expr(&arm.body, checks)?;
                 }
             }
+            HirExpressionKind::PolicyDispatch { param, arms, .. } => {
+                checks.check_symbol(*param)?;
+                for arm in arms {
+                    validate_policy_pattern(&arm.pattern, checks)?;
+                    validate_expr(&arm.body, checks)?;
+                }
+            }
+            HirExpressionKind::PolicyTest { param, member, .. } => {
+                checks.check_symbol(*param)?;
+                checks.check_symbol(*member)?;
+            }
             HirExpressionKind::Loop(body) => {
                 validate_block(body, checks)?;
             }
@@ -2970,6 +2993,22 @@ pub(crate) fn validate_referential_integrity(
     /// expression walker and do not inspect `FloatText::text`. Pattern constructor
     /// membership is not independent evidence of a declaration, because collection
     /// accepts variant-pattern IDs into the registry.
+    fn validate_policy_pattern(
+        pat: &radix_hir::HirPolicyPattern,
+        checks: &IntegrityChecks<'_>,
+    ) -> Result<(), HirArtifactError> {
+        match pat {
+            radix_hir::HirPolicyPattern::Member(symbol) => checks.check_symbol(*symbol),
+            radix_hir::HirPolicyPattern::Wildcard => Ok(()),
+            radix_hir::HirPolicyPattern::Or(alternatives) => {
+                for alternative in alternatives {
+                    validate_policy_pattern(alternative, checks)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
     fn validate_pattern(
         pat: &radix_hir::HirPattern,
         checks: &IntegrityChecks<'_>,

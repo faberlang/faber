@@ -25,7 +25,11 @@
 
 use crate::{Primitive, Type, TypeId, TypeTable};
 use handroll::FxHashMap;
-use radix_hir::{DefId, HirExpression, HirLiteral, HirMatchArm, HirPattern};
+use radix_hir::{
+    DefId, HirExpression, HirLiteral, HirMatchArm, HirPattern, HirPolicyDispatchArm,
+    HirPolicyPattern,
+};
+use radix_lexer::Symbol;
 
 /// One whole alternative of a closed column, identified in the input definition/type arenas.
 /// Variant payloads are not represented: only catchall payload patterns are admitted.
@@ -37,6 +41,8 @@ pub(crate) enum Ctor {
     Bool(bool),
     /// A union constituent's semantic type, including the null member when present.
     Member(TypeId),
+    /// A bare member of a bounded `via` policy domain.
+    PolicyMember(Symbol),
 }
 
 /// One uncovered choice per scrutinee, in column order. `None` means an unnamed value from an open
@@ -53,6 +59,8 @@ pub(crate) enum Space {
     Bool,
     /// Complete member list of a union or nullable type.
     Union(Vec<TypeId>),
+    /// Complete bare member list of a bounded `via` policy domain.
+    Policy(Vec<Symbol>),
     /// A space not enumerated here; individual literals never exhaust it.
     Open,
     /// An enum whose variant list is not visible: only a catchall covers it,
@@ -92,6 +100,8 @@ enum Head {
     Nil,
     /// A non-bool, non-nil literal: one value of an open space.
     Value,
+    /// One bare member of a bounded `via` policy domain.
+    PolicyMember(Symbol),
 }
 
 /// Compute whether `arms` cover the product of `scrutinees` without evaluating arm bodies.
@@ -174,6 +184,50 @@ pub(crate) fn coverage(
     }
 }
 
+/// Compute whether `arms` cover every member of a bounded `via` policy domain.
+///
+/// Reuses the same [`Space::Policy`] / [`Ctor::PolicyMember`] matrix computation as
+/// ordinary enum matches. Foreign member patterns are ignored here because typechecking
+/// already diagnoses them with `policy_arg_outside_domain`.
+pub(crate) fn policy_coverage(
+    domain_members: &[Symbol],
+    arms: &[HirPolicyDispatchArm],
+    types: &TypeTable,
+) -> Coverage {
+    if arms.iter().any(|arm| arm.pattern.is_catchall()) {
+        return Coverage::Covered;
+    }
+    let mut rows = Vec::new();
+    for arm in arms {
+        collect_policy_heads(&arm.pattern, domain_members, &mut rows);
+    }
+    let spaces = [Space::Policy(domain_members.to_vec())];
+    match missing(&rows, &spaces, types) {
+        Some(witness) => Coverage::Missing(witness),
+        None => Coverage::Covered,
+    }
+}
+
+fn collect_policy_heads(
+    pattern: &HirPolicyPattern,
+    domain_members: &[Symbol],
+    rows: &mut Vec<Vec<Head>>,
+) {
+    match pattern {
+        HirPolicyPattern::Wildcard => rows.push(vec![Head::Wild]),
+        HirPolicyPattern::Member(member) => {
+            if domain_members.contains(member) {
+                rows.push(vec![Head::PolicyMember(*member)]);
+            }
+        }
+        HirPolicyPattern::Or(alternatives) => {
+            for alternative in alternatives {
+                collect_policy_heads(alternative, domain_members, rows);
+            }
+        }
+    }
+}
+
 /// Classify a typed scrutinee using enum, boolean, then union recognition, otherwise `Open`.
 ///
 /// Enum and union recognition reuse `exhaustive`'s wrapper handling. A missing enum list is
@@ -207,6 +261,9 @@ impl Space {
             Space::Enum(variants) => Some(variants.iter().copied().map(Ctor::Variant).collect()),
             Space::Bool => Some(vec![Ctor::Bool(true), Ctor::Bool(false)]),
             Space::Union(members) => Some(members.iter().copied().map(Ctor::Member).collect()),
+            Space::Policy(members) => {
+                Some(members.iter().copied().map(Ctor::PolicyMember).collect())
+            }
             Space::Open | Space::UnknownEnum | Space::Unknown => None,
         }
     }
@@ -315,6 +372,7 @@ fn covers(head: Head, ctor: Ctor, types: &TypeTable) -> bool {
         (Head::Nil, Ctor::Member(member)) => {
             matches!(types.get(member), Type::Primitive(Primitive::None))
         }
+        (Head::PolicyMember(a), Ctor::PolicyMember(b)) => a == b,
         _ => false,
     }
 }

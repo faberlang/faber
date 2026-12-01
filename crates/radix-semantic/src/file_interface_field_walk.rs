@@ -692,6 +692,8 @@ fn rewrite_template(
                 | HirExpressionKind::Block(_)
                 | HirExpressionKind::If { .. }
                 | HirExpressionKind::Match { .. }
+                | HirExpressionKind::PolicyDispatch { .. }
+                | HirExpressionKind::PolicyTest { .. }
                 | HirExpressionKind::Loop(_)
                 | HirExpressionKind::While(_, _)
                 | HirExpressionKind::Range { .. }

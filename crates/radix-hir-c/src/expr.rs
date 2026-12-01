@@ -5617,6 +5617,8 @@ pub(crate) fn construct_name(kind: &HirExpressionKind) -> &'static str {
         HirExpressionKind::Block(_) => "block expression",
         HirExpressionKind::If { .. } => "conditional",
         HirExpressionKind::Match { .. } => "discerne or switch",
+        HirExpressionKind::PolicyDispatch { .. } => "compile-time policy dispatch",
+        HirExpressionKind::PolicyTest { .. } => "compile-time policy predicate",
         HirExpressionKind::Loop(_) => "loop",
         HirExpressionKind::While(..) => "while loop",
         HirExpressionKind::For { .. } => "iteration loop",

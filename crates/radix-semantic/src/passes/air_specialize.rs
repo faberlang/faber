@@ -76,6 +76,28 @@ pub struct AirSpecializationReport {
     /// Fresh operator expression IDs and their simultaneous policy substitutions.
     /// Bindings may remain symbolic and require later compatibility validation.
     pub operator_policy_exprs: Vec<(HirId, radix_types::GenericPolicyArg)>,
+    /// Spans of compile-time policy dispatches whose concrete witness matched no arm.
+    ///
+    /// Exhaustiveness checking rejects incomplete dispatches at definition time, so a
+    /// non-empty list indicates an invalid specialization request or broken invariant;
+    /// callers must surface a structured refusal rather than lowering an untouched dispatch.
+    pub unmatched_policy_dispatches: Vec<Span>,
+}
+
+impl AirSpecializationReport {
+    /// Structured semantic refusals for any concrete policy dispatch that matched no arm.
+    pub fn unmatched_policy_dispatch_errors(&self) -> Vec<crate::SemanticError> {
+        self.unmatched_policy_dispatches
+            .iter()
+            .map(|&span| {
+                crate::SemanticError::structured(
+                    crate::SemanticErrorKind::OperandTypesInvalid,
+                    span,
+                )
+                .with_arg("issue", "policy_arg_outside_domain")
+            })
+            .collect()
+    }
 }
 
 /// A callee-owned generic binding vector requested by a package-level caller.
@@ -474,6 +496,7 @@ fn specialize_with_requests(
                 &mut ids,
                 &mut report.conversion_policy_exprs,
                 &mut report.operator_policy_exprs,
+                &mut report.unmatched_policy_dispatches,
             );
             if is_numeric_selector(selector) {
                 function.name = unique_numeric_instance_name(
@@ -587,7 +610,11 @@ fn collect_templates(
                 }
                 SpecializationSelector::NumericHost => {
                     lanes.lane_for(item.def_id) != Some(RadixLane::Air)
-                        && !function.is_kernel
+                        && (!function.is_kernel
+                            || function
+                                .type_params
+                                .iter()
+                                .any(|param| param.kind == radix_syntax::GenericParamKind::Policy))
                         && function.type_params.iter().any(|param| {
                             param.constraint.numeric_family().is_some()
                                 || param.kind == radix_syntax::GenericParamKind::Policy
@@ -1360,6 +1387,7 @@ fn substitute_function(
     ids: &mut IdAllocator,
     conversion_policy_exprs: &mut Vec<HirId>,
     operator_policy_exprs: &mut Vec<(HirId, radix_types::GenericPolicyArg)>,
+    unmatched_policy_dispatches: &mut Vec<Span>,
 ) {
     function.params.iter_mut().for_each(|param| {
         param.ty = substitute_type(
@@ -1399,6 +1427,7 @@ fn substitute_function(
         next_hir: &mut ids.next_hir_id,
         conversion_policy_exprs,
         operator_policy_exprs,
+        unmatched_policy_dispatches,
     };
     rewriter.visit_function_mut(function);
 }
@@ -1435,6 +1464,8 @@ struct InstanceRewriter<'a> {
     conversion_policy_exprs: &'a mut Vec<HirId>,
     /// Clone-local operator slots that require policy compatibility validation.
     operator_policy_exprs: &'a mut Vec<(HirId, radix_types::GenericPolicyArg)>,
+    /// Spans of concrete policy dispatches whose witness matched no arm.
+    unmatched_policy_dispatches: &'a mut Vec<Span>,
 }
 
 impl InstanceRewriter<'_> {
@@ -1540,8 +1571,157 @@ fn forwarded_policy_param(
     }
 }
 
+/// Evaluate a compile-time policy predicate (`P ≡ a`, `P ≢ a`, or boolean combinations
+/// thereof) when the active `policy_bindings` resolve the referenced `via` parameters
+/// to concrete policy members. Returns `None` for runtime expressions or symbolic params.
+fn eval_policy_predicate(
+    expr: &HirExpression,
+    bindings: &[(Symbol, radix_types::GenericPolicyArg)],
+) -> Option<bool> {
+    match &expr.kind {
+        HirExpressionKind::PolicyTest {
+            param,
+            member,
+            negated,
+            ..
+        } => match radix_types::GenericPolicyArg::Param(*param).substitute_bindings(bindings) {
+            radix_types::GenericPolicyArg::Policy(bound) => Some((bound == *member) ^ *negated),
+            radix_types::GenericPolicyArg::Param(_) | radix_types::GenericPolicyArg::Infer(_) => {
+                None
+            }
+        },
+        HirExpressionKind::Unary(radix_hir::HirUnOp::Not, inner) => {
+            eval_policy_predicate(inner, bindings).map(|value| !value)
+        }
+        HirExpressionKind::Binary(radix_hir::HirBinOp::And, lhs, rhs) => {
+            match eval_policy_predicate(lhs, bindings) {
+                Some(false) => Some(false),
+                Some(true) => eval_policy_predicate(rhs, bindings),
+                None => None,
+            }
+        }
+        HirExpressionKind::Binary(radix_hir::HirBinOp::Or, lhs, rhs) => {
+            match eval_policy_predicate(lhs, bindings) {
+                Some(true) => Some(true),
+                Some(false) => eval_policy_predicate(rhs, bindings),
+                None => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Replace `expr` with `block`, unwrapping a bare expression-only block (such as a `✓ ✗`
+/// ternary arm) directly when no statements or breakable scope surround the tail.
+fn replace_with_folded_block(expr: &mut HirExpression, block: radix_hir::HirBlock) {
+    let outer_ty = expr.ty;
+    if block.statements.is_empty()
+        && block.breakable.is_none()
+        && let Some(mut tail) = block.expr
+    {
+        if tail.ty.is_none() {
+            tail.ty = outer_ty;
+        }
+        *expr = *tail;
+    } else {
+        expr.kind = HirExpressionKind::Block(block);
+    }
+}
+
 impl HirVisitorMut for InstanceRewriter<'_> {
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+        // Fold compile-time `discerne P` before assigning IDs or walking dead arms so
+        // dropped arms never leak into specialized clones or trigger nested specialization.
+        if let HirExpressionKind::PolicyDispatch { param, arms, .. } = &expr.kind {
+            match radix_types::GenericPolicyArg::Param(*param)
+                .substitute_bindings(self.policy_bindings)
+            {
+                radix_types::GenericPolicyArg::Policy(concrete) => {
+                    if arms.iter().any(|arm| arm.pattern.matches_member(concrete)) {
+                        let outer_ty = expr.ty;
+                        if let HirExpressionKind::PolicyDispatch { arms, .. } =
+                            std::mem::replace(&mut expr.kind, HirExpressionKind::Error)
+                            && let Some(arm) = arms
+                                .into_iter()
+                                .find(|arm| arm.pattern.matches_member(concrete))
+                        {
+                            let mut chosen = arm.body;
+                            if chosen.ty.is_none() {
+                                chosen.ty = outer_ty;
+                            }
+                            *expr = chosen;
+                            self.visit_expr_mut(expr);
+                            return;
+                        }
+                    } else {
+                        // Fail closed: record a structured refusal and leave the dispatch
+                        // node intact rather than synthesizing an empty placeholder block.
+                        self.unmatched_policy_dispatches.push(expr.span);
+                    }
+                }
+                radix_types::GenericPolicyArg::Param(forwarded) => {
+                    if let HirExpressionKind::PolicyDispatch { param, .. } = &mut expr.kind {
+                        *param = forwarded;
+                    }
+                }
+                radix_types::GenericPolicyArg::Infer(_) => {}
+            }
+        }
+
+        // Fold `si P ≡ a` and `P ≡ a ✓ x ✗ y` (both lower to `HirExpressionKind::If`)
+        // to the taken branch before walking dead branches.
+        if let HirExpressionKind::If { cond, .. } = &expr.kind
+            && let Some(taken) = eval_policy_predicate(cond, self.policy_bindings)
+        {
+            let span = expr.span;
+            if let HirExpressionKind::If {
+                then_block,
+                then_catch,
+                else_block,
+                ..
+            } = std::mem::replace(&mut expr.kind, HirExpressionKind::Error)
+            {
+                if taken {
+                    if let Some(catch) = then_catch {
+                        expr.kind = HirExpressionKind::Handled {
+                            body: then_block,
+                            catch,
+                        };
+                    } else {
+                        replace_with_folded_block(expr, then_block);
+                    }
+                } else {
+                    let fallback = else_block
+                        .unwrap_or_else(|| radix_hir::HirBlock::simple(Vec::new(), None, span));
+                    replace_with_folded_block(expr, fallback);
+                }
+                self.visit_expr_mut(expr);
+                return;
+            }
+        }
+
+        // Fold standalone `P ≡ a` / `P ≢ a` predicates to boolean literals.
+        if let HirExpressionKind::PolicyTest {
+            param,
+            member,
+            negated,
+            ..
+        } = &mut expr.kind
+        {
+            match radix_types::GenericPolicyArg::Param(*param)
+                .substitute_bindings(self.policy_bindings)
+            {
+                radix_types::GenericPolicyArg::Policy(bound) => {
+                    let value = (bound == *member) ^ *negated;
+                    expr.kind = HirExpressionKind::Literal(HirLiteral::Bool(value));
+                }
+                radix_types::GenericPolicyArg::Param(forwarded) => {
+                    *param = forwarded;
+                }
+                radix_types::GenericPolicyArg::Infer(_) => {}
+            }
+        }
+
         expr.id = HirId(next_id(self.next_hir));
         if let Some(envelope) = self.integer_envelope(expr) {
             expr.ty = Some(envelope);

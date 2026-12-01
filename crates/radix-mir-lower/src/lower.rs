@@ -3700,6 +3700,12 @@ fn unsupported_expr_kind_name(kind: &HirExpressionKind) -> &'static str {
         HirExpressionKind::CallDefault { .. } => "call default before capture-boundary MIR lowering",
         HirExpressionKind::If { .. } => "si before control-flow MIR lowering",
         HirExpressionKind::Match { .. } => "discerne before switch MIR lowering",
+        HirExpressionKind::PolicyDispatch { .. } => {
+            "unspecialized compile-time policy dispatch reached MIR lowering"
+        }
+        HirExpressionKind::PolicyTest { .. } => {
+            "unspecialized compile-time policy predicate reached MIR lowering"
+        }
         HirExpressionKind::Loop(_) => "loop before control-flow MIR lowering",
         HirExpressionKind::While(_, _) => "dum before control-flow MIR lowering",
         HirExpressionKind::For { .. } => "itera before iterator MIR lowering",

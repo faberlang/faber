@@ -1087,6 +1087,10 @@ impl TypeChecker<'_> {
                 Self::hull_of(arms.iter().map(|arm| self.value_range(&arm.body, None)))
                     .or_else(leaf)
             }
+            HirExpressionKind::PolicyDispatch { arms, .. } => {
+                Self::hull_of(arms.iter().map(|arm| self.value_range(&arm.body, None)))
+                    .or_else(leaf)
+            }
             _ => leaf(),
         }
     }

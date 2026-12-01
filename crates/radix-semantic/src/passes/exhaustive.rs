@@ -22,17 +22,18 @@
 //! `radix-mir-lower/src/lower/discerne.rs`. It does not equate an admitted implicit miss with total
 //! coverage. No file I/O, process launch, or source-program execution occurs here.
 
-use super::coverage::{Coverage, Ctor, Space, Witness, coverage, space_for};
+use super::coverage::{Coverage, Ctor, Space, Witness, coverage, policy_coverage, space_for};
 use crate::locale::{LocalePack, TypeBindingKind};
 use crate::{
     Primitive, Resolver, SemanticError, SemanticErrorKind, Type, TypeId, TypeTable, WarningKind,
 };
 use handroll::{FxHashMap, FxHashSet};
-use radix_hir::visit::{HirVisitor, walk_expr};
+use radix_hir::visit::{HirVisitor, walk_expr, walk_function, walk_item};
 use radix_hir::{
-    DefId, HirExpression, HirExpressionKind, HirId, HirItemKind, HirMatchArm, HirModule, HirPattern,
+    DefId, HirExpression, HirExpressionKind, HirId, HirItemKind, HirMatchArm, HirModule,
+    HirPattern, HirPolicyDispatchArm, HirPolicyPattern, HirTypeParam, HirTypeParamDomain,
 };
-use radix_lexer::Interner;
+use radix_lexer::{Interner, Span, Symbol};
 
 /// Borrowed name sources for coverage witnesses and spelling-based literal duplicate keys.
 ///
@@ -90,6 +91,7 @@ pub fn check(
         enum_variants,
         elige_ids,
         names,
+        policy_domains: Vec::new(),
         errors: Vec::new(),
     };
     checker.visit_program(hir);
@@ -152,48 +154,119 @@ struct ExhaustiveChecker<'a> {
     elige_ids: &'a FxHashSet<HirId>,
     /// Optional spelling inputs; also needed for interned-literal duplicate keys.
     names: Option<&'a CoverageNames<'a>>,
+    /// Lexical stack of enclosing bounded `via` policy parameter domains (struct then function).
+    policy_domains: Vec<FxHashMap<Symbol, Vec<Symbol>>>,
     /// Findings in match visitation order, including warnings rather than only hard errors.
     errors: Vec<SemanticError>,
 }
 
+/// Extract bounded `via` policy domains from an enclosing generic parameter row.
+pub(crate) fn policy_domains_from_params(
+    params: &[HirTypeParam],
+) -> FxHashMap<Symbol, Vec<Symbol>> {
+    params
+        .iter()
+        .filter_map(|param| {
+            let members = match param.domain.as_ref()? {
+                HirTypeParamDomain::Named { members, .. }
+                | HirTypeParamDomain::Members(members) => members.clone(),
+            };
+            Some((param.name, members))
+        })
+        .collect()
+}
+
+/// Combine enclosing struct and function policy domains (function params shadow struct params).
+pub(crate) fn combined_policy_domains(
+    struct_params: &[HirTypeParam],
+    func_params: &[HirTypeParam],
+) -> FxHashMap<Symbol, Vec<Symbol>> {
+    let mut map = policy_domains_from_params(struct_params);
+    map.extend(policy_domains_from_params(func_params));
+    map
+}
+
+impl ExhaustiveChecker<'_> {
+    fn lookup_policy_domain(&self, param: Symbol) -> Option<Vec<Symbol>> {
+        self.policy_domains
+            .iter()
+            .rev()
+            .find_map(|layer| layer.get(&param).cloned())
+    }
+}
+
 impl HirVisitor for ExhaustiveChecker<'_> {
+    fn visit_item(&mut self, item: &radix_hir::HirItem) {
+        if let HirItemKind::Struct(strukt) = &item.kind {
+            self.policy_domains
+                .push(policy_domains_from_params(&strukt.type_params));
+            walk_item(self, item);
+            self.policy_domains.pop();
+        } else {
+            walk_item(self, item);
+        }
+    }
+
     fn visit_function(&mut self, func: &radix_hir::HirFunction) {
         if func.field_walk_template {
             return;
         }
-        radix_hir::visit::walk_function(self, func);
+        self.policy_domains
+            .push(policy_domains_from_params(&func.type_params));
+        walk_function(self, func);
+        self.policy_domains.pop();
     }
 
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if let HirExpressionKind::Match {
-            scrutinees,
-            arms,
-            exhaustive,
-        } = &expr.kind
-        {
-            // Admission and coverage are independent: a refused `omnia` shape must not hide a
-            // missing-case finding. Keep their diagnostic order stable within each match.
-            check_match(
+        match &expr.kind {
+            HirExpressionKind::Match {
                 scrutinees,
                 arms,
-                *exhaustive,
-                self.types,
-                self.names,
-                &mut self.errors,
-            );
-            let is_elige = self.elige_ids.contains(&expr.id);
-            if !is_elige {
-                check_multi_subject_closed_sets(scrutinees, self.types, &mut self.errors);
+                exhaustive,
+            } => {
+                // Admission and coverage are independent: a refused `omnia` shape must not hide a
+                // missing-case finding. Keep their diagnostic order stable within each match.
+                check_match(
+                    scrutinees,
+                    arms,
+                    *exhaustive,
+                    self.types,
+                    self.names,
+                    &mut self.errors,
+                );
+                let is_elige = self.elige_ids.contains(&expr.id);
+                if !is_elige {
+                    check_multi_subject_closed_sets(scrutinees, self.types, &mut self.errors);
+                }
+                check_coverage(
+                    scrutinees,
+                    arms,
+                    is_elige,
+                    self.types,
+                    self.enum_variants,
+                    self.names,
+                    &mut self.errors,
+                );
             }
-            check_coverage(
-                scrutinees,
+            HirExpressionKind::PolicyDispatch {
+                param,
+                param_span,
                 arms,
-                is_elige,
-                self.types,
-                self.enum_variants,
-                self.names,
-                &mut self.errors,
-            );
+                exhaustive,
+            } => {
+                if let Some(domain_members) = self.lookup_policy_domain(*param) {
+                    check_policy_dispatch(
+                        &domain_members,
+                        *param_span,
+                        arms,
+                        *exhaustive,
+                        self.types,
+                        self.names,
+                        &mut self.errors,
+                    );
+                }
+            }
+            _ => {}
         }
         walk_expr(self, expr);
     }
@@ -522,6 +595,102 @@ pub fn discerne_definitely_covered(
     )
 }
 
+/// Whether `arms` exhaustively cover every member of `param`'s bounded policy domain.
+pub(crate) fn policy_dispatch_definitely_covered(
+    param: Symbol,
+    arms: &[HirPolicyDispatchArm],
+    policy_domains: &FxHashMap<Symbol, Vec<Symbol>>,
+    types: &TypeTable,
+) -> bool {
+    if arms.iter().any(|arm| arm.pattern.is_catchall()) {
+        return true;
+    }
+    let Some(domain_members) = policy_domains.get(&param) else {
+        return false;
+    };
+    matches!(
+        policy_coverage(domain_members, arms, types),
+        Coverage::Covered
+    )
+}
+
+/// Check `omnia`, duplicate members, arm reachability, and domain coverage on `discerne P`.
+fn check_policy_dispatch(
+    domain_members: &[Symbol],
+    param_span: Span,
+    arms: &[HirPolicyDispatchArm],
+    exhaustive: bool,
+    types: &TypeTable,
+    names: Option<&CoverageNames<'_>>,
+    errors: &mut Vec<SemanticError>,
+) {
+    fn check_pattern_duplicates(
+        pattern: &HirPolicyPattern,
+        arm_span: Span,
+        covered: &mut FxHashSet<Symbol>,
+        has_catchall: &mut bool,
+        errors: &mut Vec<SemanticError>,
+    ) {
+        match pattern {
+            HirPolicyPattern::Member(member) => {
+                if !covered.insert(*member) {
+                    errors.push(
+                        SemanticError::structured(SemanticErrorKind::PatternDuplicate, arm_span)
+                            .with_arg("issue", "duplicate_variant"),
+                    );
+                }
+            }
+            HirPolicyPattern::Wildcard => {
+                *has_catchall = true;
+            }
+            HirPolicyPattern::Or(alternatives) => {
+                for alternative in alternatives {
+                    check_pattern_duplicates(alternative, arm_span, covered, has_catchall, errors);
+                }
+            }
+        }
+    }
+
+    if exhaustive {
+        for arm in arms {
+            if arm.pattern.is_catchall() {
+                errors.push(
+                    SemanticError::structured(SemanticErrorKind::OmniaForbidsCatchall, arm.span)
+                        .with_arg("issue", "catchall_arm")
+                        .with_arg("keyword", radix_lexer::KeywordId::Omnia.canonical_key()),
+                );
+            }
+        }
+    }
+
+    let mut covered = FxHashSet::default();
+    let mut has_catchall = false;
+    for arm in arms {
+        if has_catchall {
+            errors.push(
+                SemanticError::structured(SemanticErrorKind::UnreachablePattern, arm.span)
+                    .with_arg("issue", "after_catchall"),
+            );
+            continue;
+        }
+        check_pattern_duplicates(
+            &arm.pattern,
+            arm.span,
+            &mut covered,
+            &mut has_catchall,
+            errors,
+        );
+    }
+
+    if let Coverage::Missing(witness) = policy_coverage(domain_members, arms, types) {
+        errors.push(
+            SemanticError::structured(SemanticErrorKind::NonExhaustiveMatch, param_span)
+                .with_arg("issue", "missing_cases")
+                .with_arg("missing", render_witness(&witness, types, names)),
+        );
+    }
+}
+
 /// Report missing or uncomputable coverage for one match.
 ///
 /// `elige` is a value switch: without `ceterum`, a value outside its cases runs no arm. Over an
@@ -622,6 +791,9 @@ fn render_ctor(ctor: Option<Ctor>, types: &TypeTable, names: Option<&CoverageNam
         Some(Ctor::Bool(true)) => keyword("verum"),
         Some(Ctor::Bool(false)) => keyword("falsum"),
         Some(Ctor::Variant(def_id)) => def_name(def_id),
+        Some(Ctor::PolicyMember(symbol)) => names
+            .map(|names| names.interner.resolve(symbol).to_owned())
+            .unwrap_or_else(|| format!("Policy{}", symbol.0)),
         Some(Ctor::Member(member)) if type_is_nil(member, types) => nil_type_surface(names),
         Some(Ctor::Member(member)) => match names {
             Some(names) => crate::format_faber_type_for_locale(
