@@ -414,7 +414,9 @@ fn resolve_named_generic_arg_ident(
     builtin_head: Option<BuiltinTypeHead>,
     errors: &mut Vec<SemanticError>,
 ) {
-    if builtin_head.is_some_and(BuiltinTypeHead::is_resolvable_builtin_head) {
+    if builtin_head
+        .is_some_and(|head| head.is_resolvable_builtin_head() || head.is_frame_carrier_or_view())
+    {
         return;
     }
     if is_builtin_type(interner.resolve(ident.name)) {
@@ -803,6 +805,11 @@ pub(super) fn resolve_type_ident(
 }
 
 /// Resolve a nominal type head using the parser-classified built-in head when available.
+///
+/// A directional view head (`meus`/`tuus`, spelled `send`/`receive` under a localized
+/// pack) is compiler-owned but deliberately outside the plain name-availability
+/// allowlist, so it also admits here: the frame table registers the canonical Latin
+/// keys only, and the authored spelling must not be looked up as a declaration.
 fn resolve_type_ident_with_head(
     resolver: &mut Resolver,
     interner: &Interner,
@@ -810,7 +817,9 @@ fn resolve_type_ident_with_head(
     builtin_head: Option<BuiltinTypeHead>,
     errors: &mut Vec<SemanticError>,
 ) {
-    if builtin_head.is_some_and(BuiltinTypeHead::is_resolvable_builtin_head) {
+    if builtin_head
+        .is_some_and(|head| head.is_resolvable_builtin_head() || head.is_frame_carrier_or_view())
+    {
         return;
     }
 

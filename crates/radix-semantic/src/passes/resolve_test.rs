@@ -3399,3 +3399,89 @@ fn output_word_shadowed_refuses_statement_forms() {
         "output_word_shadowed",
     );
 }
+
+/// Analyze an English-surface fixture through the real semantic pipeline.
+fn analyze_english(source: &str) -> crate::test_support::AnalyzedFixture {
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    crate::test_support::analyze_source_with_config(source, config)
+}
+
+#[test]
+fn english_frame_and_directional_view_type_heads_resolve_in_annotations() {
+    // The English pack spells the conversation family `channel`, `frame`,
+    // `send`, and `receive`. The parser wall keeps those authored words and
+    // records the compiler identity on the type expression; the frame
+    // registration table itself carries only the canonical Latin keys, so name
+    // resolution must accept the classified head rather than look the authored
+    // word up as a declaration.
+    let fixture = analyze_english(
+        "fn open(channel c) → void { return }\n\
+         fn send_on(send<string> outgoing) → void { return }\n\
+         fn receive_from(receive<string> incoming) → void { return }\n\
+         fn unwrap(frame<string> envelope) → void { return }\n",
+    );
+    assert!(
+        fixture.is_ok(),
+        "localized frame heads should resolve: {:?}",
+        fixture.diagnostics
+    );
+}
+
+#[test]
+fn english_bare_directional_heads_in_generic_arguments_resolve() {
+    for head in ["send", "receive"] {
+        let source = format!("fn inspect(list<{head}> views) → void {{ return }}");
+        let fixture = analyze_english(&source);
+        assert!(fixture.is_ok(), "{head}: {:?}", fixture.diagnostics);
+    }
+}
+
+#[test]
+fn english_conversation_family_analysis_accepts_channel_frames_and_views() {
+    let fixture = analyze_english(
+        r#"
+fn count_items(channel s) → int {
+    mut int n ← 0
+    for from s.receive<string>().iterator() let item {
+        print item.data
+        n ← n + 1
+    }
+    return n
+}
+
+main {
+    let channel s ← call 'runtime:echo' ("salve")
+    let send<value> outbound ← s.send<value>()
+    outbound.sink("ping")
+    outbound.finish()
+    print count_items(s)
+    let channel second ← call 'runtime:echo' ("vale")
+    let frame<string> ∪ none first ← second.receive<string>().get()
+    print first?.data
+}
+"#,
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+}
+
+#[test]
+fn user_declared_send_type_shadows_the_directional_view_head() {
+    let mut fixture = analyze_english(
+        "class send {\n    let int code\n}\n\nfn read_code(send s) → int {\n    return s.code\n}\n",
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    let send_sym = fixture.interner.intern("send");
+    let def_id = fixture
+        .result
+        .resolver
+        .lookup_type(send_sym)
+        .expect("user class send");
+    assert!(
+        !def_id.is_builtin(),
+        "user class `send` must take precedence over built-in `send` (`meus`) head"
+    );
+}
