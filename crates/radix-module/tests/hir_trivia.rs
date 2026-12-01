@@ -574,3 +574,27 @@ fn authored_executable_blocks_carry_structural_ends() {
     let body = function_body(&lowered.hir);
     assert!(body.end.is_some(), "authored function body must carry an end");
 }
+
+// =============================================================================
+// Source inspection over the trivia fixture
+// =============================================================================
+
+/// The `faber debug hir` source path succeeds over the trivia fixture: every
+/// comment sits at a legal attachment position, so lowering produces a
+/// successful inspection payload whose `presentation` field carries the
+/// sidecar rather than `null`.
+#[test]
+fn hir_inspection_of_trivia_fixture_succeeds_with_presentation() {
+    let source = include_str!("fixtures/trivia_preservation.fab");
+    let result = radix_module::services::hir_inspection_for_source("trivia_preservation.fab", source);
+
+    assert!(result.success, "inspection failed: {:?}", result.errors);
+    assert!(result.errors.is_empty(), "inspection errors: {:?}", result.errors);
+    let payload: serde_json::Value = serde_json::from_str(&result.text).expect("inspection JSON");
+    assert_eq!(payload["success"], true);
+    assert_eq!(payload["frontmatter"]["locale"], "la");
+    let owners = payload["presentation"]["owners"]
+        .as_array()
+        .expect("presentation owners");
+    assert!(!owners.is_empty(), "expected owned trivia in the presentation sidecar");
+}
