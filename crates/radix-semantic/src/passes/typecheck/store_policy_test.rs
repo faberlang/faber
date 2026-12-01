@@ -225,7 +225,28 @@ fn plain_source_bare_and_arithmetic_stores_into_policy_destinations_typecheck() 
 #[test]
 fn word_source_destination_corpus_programs_typecheck() {
     for fixture in [
+        include_str!(
+            "../../../../../corpus/behavior/scalar-numeric-width/modular-word-mixed-integer-arithmetic/main.fab"
+        ),
+        include_str!(
+            "../../../../../corpus/behavior/scalar-numeric-width/integer-method-with-wrapping-argument/main.fab"
+        ),
+        include_str!(
+            "../../../../../corpus/behavior/scalar-numeric-width/modular-word-method-with-integer-argument/main.fab"
+        ),
+        include_str!(
+            "../../../../../corpus/behavior/saturating-word/saturating-word-mixed-family-arithmetic-1/main.fab"
+        ),
+        include_str!(
+            "../../../../../corpus/behavior/saturating-word/saturating-word-mixed-family-arithmetic-2/main.fab"
+        ),
+        include_str!(
+            "../../../../../corpus/behavior/saturating-word/saturating-word-mixed-family-arithmetic-3/main.fab"
+        ),
         include_str!("../../../../../corpus/behavior/store-policy/mixed-policy-bitwise/main.fab"),
+        include_str!(
+            "../../../../../corpus/behavior/store-policy/mixed-policy-arithmetic/main.fab"
+        ),
         include_str!("../../../../../corpus/behavior/store-policy/word-inf-arithmetic/main.fab"),
         include_str!(
             "../../../../../corpus/behavior/store-policy/plain-source-boundaries/main.fab"

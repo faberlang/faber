@@ -101,19 +101,14 @@ functio sum(exactus<u8> a, u8 b) → u8 {
 }
 
 #[test]
-fn policy_word_is_a_distinct_family_from_saturating() {
-    // The policy word names the default family, so it still refuses to mix
-    // implicitly with the other two.
-    assert_issue(
-        &latin(
-            r"
-functio mix(exactus<u8> a, saturatus<u8> b) → u8 {
+fn policy_word_mixes_with_saturating_in_host_arithmetic() {
+    assert_accepts(&latin(
+        r"
+functio mix(exactus<u8> a, saturatus<u8> b) → u16 {
     redde a + b
 }
 ",
-        ),
-        "saturating_word_family_mismatch",
-    );
+    ));
 }
 
 #[test]

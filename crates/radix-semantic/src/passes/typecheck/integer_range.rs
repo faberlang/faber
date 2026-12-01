@@ -817,7 +817,7 @@ impl TypeChecker<'_> {
     /// types, or device functions to the caller. `Some(error_type)` means a handled join
     /// failed and has emitted a diagnostic at `span` or an offending constant's span.
     ///
-    /// The `inf` join precedes bounded policy agreement; constants alone use the optional slot
+    /// The `inf` join precedes bounded range typing; constants alone use the optional slot
     /// hint, and constants beside bounded values must fit the combined 64-bit range.
     /// Other results select a width from declared ranges, capped at 64 bits rather than
     /// proving the actual expression value fits that type. Store checks remain necessary.
@@ -839,11 +839,6 @@ impl TypeChecker<'_> {
         // Unbounded integer arithmetic joins by value regardless of source policy.
         if let Some(inf) = self.inf_join(l, r) {
             return Some(inf);
-        }
-        if matches!((l, r), (Operand::Plain(_), Operand::Plain(_)))
-            && !self.word_operands_agree(lhs, rhs, span)
-        {
-            return Some(self.error_type);
         }
         if Self::both_constant(l, r) {
             return self.constant_expression_type(

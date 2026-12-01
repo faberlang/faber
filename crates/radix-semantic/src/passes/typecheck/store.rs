@@ -714,43 +714,6 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// Both operands of an arithmetic operator agree on the word family: all
-    /// word operands are one word, and a word operand never meets a trapping
-    /// integer variable. Reports and returns `false` otherwise.
-    pub(super) fn word_operands_agree(
-        &mut self,
-        lhs: &HirExpression,
-        rhs: &HirExpression,
-        span: radix_lexer::Span,
-    ) -> bool {
-        let family = |checker: &Self, expr: &HirExpression| {
-            checker
-                .word_origin(expr)
-                .and_then(|word| checker.store_int_slot(word))
-                .map(|(word, slot)| (word, slot.family))
-        };
-        let (l, r) = (family(self, lhs), family(self, rhs));
-        let issue = match (l, r) {
-            (None, None) => return true,
-            (Some((a, fa)), Some((b, fb))) if fa == fb => {
-                if a == b {
-                    return true;
-                }
-                super::ops::NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL
-            }
-            _ if [l, r]
-                .into_iter()
-                .flatten()
-                .any(|(_, f)| f == IntFamily::Saturating) =>
-            {
-                super::ops::SATURATING_WORD_FAMILY_MISMATCH
-            }
-            _ => super::ops::MODULAR_WORD_FAMILY_MISMATCH,
-        };
-        self.invalid_operand_types(issue, span);
-        false
-    }
-
     /// Whether `expr` (of type `ty`) is decimal arithmetic: its value is
     /// computed exactly by the decimal model, so a slot must round and
     /// range-check it.
