@@ -1816,3 +1816,16 @@ fn named_float_list_to_narrower_tensor_refuses() {
         "lista_to_tensor_element_mismatch",
     );
 }
+
+#[test]
+fn integer_conversion_facts_preserve_signed_width_boundaries() {
+    test_support::assert_accepts_la("functio widen(u8 x) → u16 { redde x ∷ u16 }");
+    test_support::assert_rejects_with_issue_la(
+        "functio narrow(u16 x) → u8 { redde x ∷ u8 }",
+        "numeric_ascription_requires_conversion",
+    );
+    test_support::assert_rejects_with_issue_la(
+        "functio narrow(u64 x) → i64 { redde x ∷ i64 }",
+        "numeric_ascription_requires_conversion",
+    );
+}

@@ -372,13 +372,13 @@ pub(crate) fn static_float_magnitude(source: &HirExpression) -> Option<f64> {
 enum NumericFactFamily {
     /// Trapping signed integers, ranked by width.
     SignedInt {
-        /// Width order: i8, i16, i32, i64 map to ranks 0 through 3.
-        rank: u8,
+        /// Bit width, or no proof for a symbolic width.
+        rank: Option<u8>,
     },
     /// Trapping unsigned integers; widening to signed needs a strictly higher rank.
     UnsignedInt {
-        /// Width order: u8, u16, u32, u64 map to ranks 0 through 3.
-        rank: u8,
+        /// Bit width, or no proof for a symbolic width.
+        rank: Option<u8>,
     },
     /// Unsigned wrapping words, kept separate from trapping values for `∷`.
     Modular {
@@ -423,23 +423,23 @@ impl NumericFactFamily {
             return !matches!(self, Self::Float { .. } | Self::Decimal);
         }
         let (signed_from, rank_from) = match self {
-            Self::SignedInt { rank }
+            Self::SignedInt { rank: Some(rank) }
             | Self::ModularSigned { rank }
             | Self::SaturatingSigned { rank } => (true, rank),
-            Self::UnsignedInt { rank }
+            Self::UnsignedInt { rank: Some(rank) }
             | Self::Modular { rank }
             | Self::SaturatingUnsigned { rank } => (false, rank),
             _ => return false,
         };
         match other {
-            Self::SignedInt { rank } => {
+            Self::SignedInt { rank: Some(rank) } => {
                 if signed_from {
                     rank_from <= rank
                 } else {
                     rank_from < rank
                 }
             }
-            Self::UnsignedInt { rank } => !signed_from && rank_from <= rank,
+            Self::UnsignedInt { rank: Some(rank) } => !signed_from && rank_from <= rank,
             _ => false,
         }
     }
@@ -448,8 +448,10 @@ impl NumericFactFamily {
     fn admits(self, other: Self) -> bool {
         match (self, other) {
             (Self::SignedInt { rank: a }, Self::SignedInt { rank: b })
-            | (Self::UnsignedInt { rank: a }, Self::UnsignedInt { rank: b })
-            | (Self::Modular { rank: a }, Self::Modular { rank: b })
+            | (Self::UnsignedInt { rank: a }, Self::UnsignedInt { rank: b }) => {
+                matches!((a, b), (Some(x), Some(y)) if x <= y)
+            }
+            (Self::Modular { rank: a }, Self::Modular { rank: b })
             | (Self::ModularSigned { rank: a }, Self::ModularSigned { rank: b })
             | (Self::SaturatingSigned { rank: a }, Self::SaturatingSigned { rank: b })
             | (Self::SaturatingUnsigned { rank: a }, Self::SaturatingUnsigned { rank: b }) => {
@@ -521,19 +523,19 @@ fn numeric_fact(ty: &Type) -> Option<NumericFact> {
     };
     match ty {
         Type::Primitive(Primitive::Int | Primitive::Signed) => {
-            Some(fact(NumericFactFamily::SignedInt { rank: 64 }))
+            Some(fact(NumericFactFamily::SignedInt { rank: Some(64) }))
         }
         Type::Primitive(Primitive::Unsigned) => {
-            Some(fact(NumericFactFamily::UnsignedInt { rank: 64 }))
+            Some(fact(NumericFactFamily::UnsignedInt { rank: Some(64) }))
         }
         Type::Primitive(Primitive::Float) => Some(fact(NumericFactFamily::Float { rank: Some(2) })),
         Type::SizedNumeric(_, width) => {
             let family = if width.is_unbounded() {
                 NumericFactFamily::Unbounded
             } else if let Some(rank) = signed_width_rank(*width) {
-                NumericFactFamily::SignedInt { rank }
+                NumericFactFamily::SignedInt { rank: Some(rank) }
             } else if let Some(rank) = unsigned_width_rank(*width) {
-                NumericFactFamily::UnsignedInt { rank }
+                NumericFactFamily::UnsignedInt { rank: Some(rank) }
             } else if width.is_decimal() {
                 NumericFactFamily::Decimal
             } else {
@@ -577,10 +579,10 @@ fn numeric_fact(ty: &Type) -> Option<NumericFact> {
             let family = match policy {
                 radix_types::IntPolicy::Trapping => {
                     if let Some(rank) = signed_width_rank(*width) {
-                        NumericFactFamily::SignedInt { rank }
+                        NumericFactFamily::SignedInt { rank: Some(rank) }
                     } else {
                         NumericFactFamily::UnsignedInt {
-                            rank: unsigned_width_rank(*width)?,
+                            rank: Some(unsigned_width_rank(*width)?),
                         }
                     }
                 }
@@ -616,6 +618,8 @@ fn numeric_fact(ty: &Type) -> Option<NumericFact> {
             },
             width: Some(*width),
         }),
+        Type::SymbolicSigned { .. } => Some(fact(NumericFactFamily::SignedInt { rank: None })),
+        Type::SymbolicUnsigned { .. } => Some(fact(NumericFactFamily::UnsignedInt { rank: None })),
         Type::SymbolicFloat { .. } => Some(NumericFact {
             family: NumericFactFamily::Float { rank: None },
             width: None,
@@ -3082,3 +3086,6 @@ struct CollectionConversionShape {
     /// Map value slot; `None` for every other family.
     value: Option<TypeId>,
 }
+
+#[cfg(test)]
+mod facts_test;
