@@ -288,6 +288,18 @@ impl Rep {
     }
 }
 
+/// Classify a bare host integer without admitting it to a lowering path.
+///
+/// Callers must still check that the complete path supports the selected carrier.
+fn bare_integer(primitive: Primitive) -> Option<(radix_types::IntPolicy, NumericWidth)> {
+    let width = match primitive {
+        Primitive::Int | Primitive::Signed => NumericWidth::I64,
+        Primitive::Unsigned => NumericWidth::U64,
+        _ => return None,
+    };
+    Some((radix_types::IntPolicy::Trapping, width))
+}
+
 /// Identify a read-only sized byte view (`ref list<b8, size N>`).
 ///
 /// The bounded byte array in the reference wrapper is the view's declared window; its

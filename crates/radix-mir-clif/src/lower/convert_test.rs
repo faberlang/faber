@@ -20,6 +20,28 @@ use radix_types::{
     TypeId, TypeTable,
 };
 
+#[test]
+fn bare_int_classifier_preserves_width_and_refuses_non_integers() {
+    use radix_types::IntPolicy;
+
+    for (primitive, width) in [
+        (Primitive::Int, NumericWidth::I64),
+        (Primitive::Signed, NumericWidth::I64),
+        (Primitive::Unsigned, NumericWidth::U64),
+    ] {
+        assert_eq!(
+            crate::lower::bare_integer(primitive),
+            Some((IntPolicy::Trapping, width))
+        );
+    }
+    assert_eq!(crate::lower::bare_integer(Primitive::Float), None);
+    // Classification alone must not admit either incomplete execution path.
+    let types = TypeTable::new();
+    for primitive in [Primitive::Signed, Primitive::Unsigned] {
+        assert!(rep_of(&types, MirType::semantic(types.primitive(primitive))).is_err());
+    }
+}
+
 struct Fixture {
     types: TypeTable,
 }

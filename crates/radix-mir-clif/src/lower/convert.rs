@@ -121,7 +121,10 @@ impl Num {
 /// Widths without an integer interval or with a lower bound outside `i64` are not represented.
 fn int_kind(table: &TypeTable, id: TypeId) -> Option<IntKind> {
     let (policy, width, range) = match resolve(table, id) {
-        Type::Primitive(Primitive::Int) => (IntPolicy::Trap, NumericWidth::I64, None),
+        Type::Primitive(primitive @ Primitive::Int) => {
+            let (_, width) = super::bare_integer(*primitive)?;
+            (IntPolicy::Trap, width, None)
+        }
         Type::SizedNumeric(Primitive::Int, width) => (IntPolicy::Trap, *width, None),
         Type::ModularWord(width) => (IntPolicy::Wrap, *width, None),
         Type::SaturatingWord(width) => (IntPolicy::Saturate, *width, None),
