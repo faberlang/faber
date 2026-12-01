@@ -196,13 +196,18 @@ fn tensor_slice_view_refuses_runtime_and_missing_sizes_before_lowering() {
             "SEM011:slice_view_size_required",
         ),
     ] {
-        let issues = analyzed_on(radix_target::Target::MirClif, source);
-        assert!(issues.iter().any(|i| i == expected), "{issues:?}");
-        assert!(
-            !issues
-                .iter()
-                .any(|i| i == "SEM011:tensor_slice_view_lowering_unsupported_not_yet"),
-            "{issues:?}"
-        );
+        for target in [radix_target::Target::MirClif, radix_target::Target::HirRust] {
+            let issues = analyzed_on(target, source);
+            assert!(
+                issues.iter().any(|i| i == expected),
+                "{target:?}: {issues:?}"
+            );
+            assert!(
+                !issues
+                    .iter()
+                    .any(|i| i == "SEM011:tensor_slice_view_lowering_unsupported_not_yet"),
+                "{target:?}: {issues:?}"
+            );
+        }
     }
 }

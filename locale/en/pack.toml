@@ -4499,11 +4499,11 @@ message = "rope requires two value arguments: a position and a rotary table"
 help = "pass the position and rotary table: `x.rope<{magnitudo} dim>(pos, table)`"
 
 [diagnostics.SEM011.issues.slice_view_size_required]
-message = "byte slice view requires a size generic; use `slice<size N>(off)`"
-help = "pass a compile-time size, as in `raw.slice<size 4>(0)`"
+message = "slice view requires a size generic; use `slice<size N>(off)`"
+help = "pass a compile-time size, as in `value.slice<size 4>(0)`"
 
 [diagnostics.SEM011.issues.slice_view_size_not_static]
-message = "byte slice view size must be a literal or a forwarded size parameter"
+message = "slice view size must be a literal or a forwarded size parameter"
 help = "use a literal size or a `size N` parameter; a run-time size cannot name a fixed-size view"
 
 [diagnostics.SEM011.issues.slice_view_requires_byte_list]

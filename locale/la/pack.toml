@@ -4038,11 +4038,11 @@ message = "rope duo argumenta valoris requirit: positionem et tabulam rotationis
 help = "da positionem et tabulam rotationis: `x.rope<{magnitudo} dim>(pos, table)`"
 
 [diagnostics.SEM011.issues.slice_view_size_required]
-message = "visio sectionis octetorum argumentum genericum magnitudinis postulat; scribe `sectio<magnitudo N>(off)`"
-help = "da magnitudinem tempore compilationis cognitam, exempli gratia `raw.sectio<magnitudo 4>(0)`"
+message = "visio sectionis argumentum genericum magnitudinis postulat; scribe `sectio<magnitudo N>(off)`"
+help = "da magnitudinem tempore compilationis cognitam, exempli gratia `valor.sectio<magnitudo 4>(0)`"
 
 [diagnostics.SEM011.issues.slice_view_size_not_static]
-message = "magnitudo visionis sectionis octetorum litteralis aut parametrum magnitudinis transmissum esse debet"
+message = "magnitudo visionis sectionis litteralis aut parametrum magnitudinis transmissum esse debet"
 help = "adhibe magnitudinem litteralem aut parametrum `magnitudo N`; magnitudo temporis executionis visionem fixae magnitudinis nominare non potest"
 
 [diagnostics.SEM011.issues.slice_view_requires_byte_list]
