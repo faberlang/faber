@@ -870,6 +870,23 @@ impl FunctionLower<'_, '_> {
                 self.int_carriers.is_wide_slot(Self::base_slot(destination)),
             );
         }
+        if rep == Rep::Float
+            && slot_rep == Rep::Int
+            && let Some(plan) = numeric_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            // A destination-typed rounding conversion (`let i8 a ← ⌊x⌉`) rounds here and lets
+            // `int_store` enforce the declared width and policy, so an out-of-range value traps
+            // with the store's message rather than a conversion failure.
+            let value = self.float_to_int_store(plan, conversion, value, site)?;
+            let wide = self.int_carriers.is_wide_slot(Self::base_slot(destination));
+            let stored = self.int_store(site, conversion.target_ty, value, wide, None)?;
+            self.builder.def_var(variable, stored);
+            return Ok(());
+        }
         let wide_slot = self.int_carriers.is_wide_slot(Self::base_slot(destination));
         let (value, rep) = if rep == Rep::Int && slot_rep == Rep::Dec {
             (self.decimal_operand(value, rep, true)?, Rep::Dec)

@@ -4885,6 +4885,30 @@ impl FunctionLower<'_, '_> {
         })
     }
 
+    /// A destination-typed float-to-integer store: round with the conversion's hint, then
+    /// report a value outside the declared slot through the store trap, whose message names the
+    /// slot and width exactly like an integer-sourced store. The saturated carrier is returned
+    /// for `int_store` to narrow under the target's own policy.
+    pub(super) fn float_to_int_store(
+        &mut self,
+        plan: Plan,
+        conversion: &MirConversion,
+        value: Value,
+        site: &radix_hir::HirStoreSite,
+    ) -> Lowered<Value> {
+        let Num::Int(to) = plan.target else {
+            return Err(Decline::new("float store into a non-integer slot"));
+        };
+        if !matches!(plan.source.bare_float(), Num::Float(_)) {
+            return Err(Decline::new("float store from a non-float source"));
+        }
+        let (converted, failed) = self.float_to_int(conversion, to, value)?;
+        if let Some((flag, _)) = failed {
+            self.trap_store_if(flag, converted, site, to.width, None)?;
+        }
+        Ok(converted)
+    }
+
     /// `x ↦ int via <rounding>`: round, then check the result against the
     /// target's range; NaN and infinities fail.
     fn float_to_int(

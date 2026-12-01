@@ -370,6 +370,9 @@ mod axis_residual_run_tests;
 #[cfg(test)]
 #[path = "capability_test.rs"]
 mod capability_tests;
+#[cfg(test)]
+#[path = "round_store_width_clif_test.rs"]
+mod round_store_width_clif_test;
 
 #[cfg(test)]
 #[path = "cli_record_fields_test.rs"]
