@@ -3041,3 +3041,125 @@ fn witness_ended_stores_apply_runtime_bounds_and_all_policies() {
         );
     }
 }
+
+fn run_saturating_float_int_conversion(
+    source_width: radix_types::NumericWidth,
+    constant: MirConstant,
+    target_format: radix_types::FloatFormat,
+) -> Result<Value, RunnerError> {
+    use crate::host::BufferHost;
+    use radix_lexer::Interner;
+    use radix_mir::{MirConversion, MirConversionFlavor, MirValidationContext};
+    use radix_types::{FloatPolicy, NumericWidth, Primitive, Type, TypeTable};
+
+    let mut types = TypeTable::new();
+    let source_ty = types.intern(Type::SizedNumeric(Primitive::Int, source_width));
+    let target_ty = types.intern(Type::PolicyFloat(
+        FloatPolicy::Saturating,
+        NumericWidth::FloatBits(target_format),
+    ));
+    let program = MirProgram::new();
+    let context = MirValidationContext::new(&types);
+    let interner = Interner::new();
+    let mut host = BufferHost::default();
+    let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
+    let conversion = MirConversion {
+        store: None,
+        flavor: MirConversionFlavor::Runtime,
+        source_ty: MirType::semantic(source_ty),
+        target_ty: MirType::semantic(target_ty),
+        params: Vec::new(),
+        recovery: None,
+        recovery_block: None,
+        struct_defaults: Vec::new(),
+    };
+    runner.eval_convert(
+        &conversion,
+        &[MirOperand::Constant(constant)],
+        Span::default(),
+    )
+}
+
+#[test]
+fn saturating_float_integer_conversions_clamp_both_carriers_and_round_in_domain() {
+    use radix_types::{FloatFormat, NumericWidth};
+
+    let signed_exp_only = FloatFormat::new(true, 4, 0).expect("valid float[1, 4, 0]");
+    let unsigned_exp_only = FloatFormat::new(false, 4, 0).expect("valid float[0, 4, 0]");
+    let signed_e4m3 = FloatFormat::new(true, 4, 3).expect("valid float[1, 4, 3]");
+
+    // Signed exponent-only negative and positive overflow on `Value::Int`, plus positive on `Value::UInt`.
+    assert_eq!(
+        run_saturating_float_int_conversion(
+            NumericWidth::I64,
+            MirConstant::Int(-1000),
+            signed_exp_only,
+        )
+        .expect("signed exponent-only negative overflow clamps to min_finite"),
+        Value::Float(signed_exp_only.min_finite())
+    );
+    assert_eq!(
+        run_saturating_float_int_conversion(
+            NumericWidth::I64,
+            MirConstant::Int(1000),
+            signed_exp_only,
+        )
+        .expect("signed exponent-only positive overflow clamps to max_finite"),
+        Value::Float(signed_exp_only.max_finite())
+    );
+    assert_eq!(
+        run_saturating_float_int_conversion(
+            NumericWidth::U64,
+            MirConstant::UInt(1000),
+            signed_exp_only,
+        )
+        .expect("unsigned carrier positive overflow clamps to max_finite"),
+        Value::Float(signed_exp_only.max_finite())
+    );
+    assert_eq!(
+        run_saturating_float_int_conversion(
+            NumericWidth::U64,
+            MirConstant::UInt(1000),
+            unsigned_exp_only,
+        )
+        .expect("unsigned exponent-only positive overflow clamps to max_finite"),
+        Value::Float(unsigned_exp_only.max_finite())
+    );
+
+    // Zero in exponent-only (`M = 0`) clamps to `min_positive`.
+    assert_eq!(
+        run_saturating_float_int_conversion(
+            NumericWidth::I64,
+            MirConstant::Int(0),
+            signed_exp_only,
+        )
+        .expect("signed exponent-only zero clamps to min_positive"),
+        Value::Float(signed_exp_only.min_positive())
+    );
+    assert_eq!(
+        run_saturating_float_int_conversion(
+            NumericWidth::U64,
+            MirConstant::UInt(0),
+            unsigned_exp_only,
+        )
+        .expect("unsigned exponent-only zero clamps to min_positive"),
+        Value::Float(unsigned_exp_only.min_positive())
+    );
+
+    // In-domain rounding on both carriers.
+    assert_eq!(
+        run_saturating_float_int_conversion(NumericWidth::I64, MirConstant::Int(17), signed_e4m3)
+            .expect("in-domain i64 rounds to nearest-even"),
+        Value::Float(16.0)
+    );
+    assert_eq!(
+        run_saturating_float_int_conversion(NumericWidth::I64, MirConstant::Int(-17), signed_e4m3)
+            .expect("in-domain negative i64 rounds to nearest-even"),
+        Value::Float(-16.0)
+    );
+    assert_eq!(
+        run_saturating_float_int_conversion(NumericWidth::U64, MirConstant::UInt(17), signed_e4m3)
+            .expect("in-domain u64 rounds to nearest-even"),
+        Value::Float(16.0)
+    );
+}

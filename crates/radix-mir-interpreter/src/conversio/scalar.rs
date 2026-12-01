@@ -792,10 +792,12 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         ))
     }
 
-    /// Convert to the bare float width, then apply the destination float policy.
+    /// Convert to the bare float width and apply the destination float policy.
     ///
-    /// Saturating float cells retain bare IEEE results, including infinities and NaN; they do not
-    /// clamp to a finite maximum. Trapping cells reject NaN and values that are infinite after
+    /// Saturating float cells clamp to `[min_finite, max_finite]` and reject NaN, matching
+    /// `saturating<W, W.min_finite … W.max_finite>`. The numeric value saturates before the
+    /// destination width rounds it, so a finite value the bare format cannot encode clamps
+    /// instead of becoming NaN. Trapping cells reject NaN and values that are infinite after
     /// slot-width rounding. `width` must be a supported binary float width.
     ///
     /// # Errors
@@ -814,12 +816,52 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         recovery: Option<&MirOperand>,
         span: Span,
     ) -> Result<Value, RunnerError> {
-        if policy == FloatPolicy::Saturating
-            && let Value::Float(float) = value
-        {
-            return Ok(Value::Float(crate::value::saturating_float_at_slot(
-                float, width,
-            )));
+        if policy == FloatPolicy::Saturating {
+            // Saturate the numeric value before the destination width rounds it: a bare
+            // width rounds a finite value the format cannot encode (a negative on S = 0,
+            // zero/underflow on M = 0) to NaN, which the policy would then trap instead of
+            // clamping.
+            return match value {
+                Value::Float(float) => self.saturating_policy_float(float, width, recovery, span),
+                // A byte image is decoded at the destination width (four or eight bytes)
+                // and is already a bare float value.
+                Value::Octeti(_) => {
+                    let converted = self
+                        .convert_to_fractus_from(value, source_ty, params, width, recovery, span)?;
+                    match converted {
+                        Value::Float(float) => {
+                            self.saturating_policy_float(float, width, recovery, span)
+                        }
+                        other => Ok(other),
+                    }
+                }
+                // Integer carriers of integer sources (decimal sources share the `Int`
+                // carrier but hold a scaled coefficient, so they take the generic path).
+                Value::Int(v) if decimal_source_width(self.types, source_ty).is_none() => self
+                    .saturating_policy_integer(Magnus::from_i64(v), v < 0, width, span)
+                    .map(Value::Float),
+                Value::UInt(v) if decimal_source_width(self.types, source_ty).is_none() => self
+                    .saturating_policy_integer(Magnus::from_u64(v), false, width, span)
+                    .map(Value::Float),
+                // Text, decimal, boolean and unbounded-integer sources parse to an
+                // `f64` carrier, then the saturating rounding narrows it once.
+                other => {
+                    let converted = self.convert_to_fractus_from(
+                        other,
+                        source_ty,
+                        params,
+                        NumericWidth::F64,
+                        recovery,
+                        span,
+                    )?;
+                    match converted {
+                        Value::Float(float) => {
+                            self.saturating_policy_float(float, width, recovery, span)
+                        }
+                        converted => Ok(converted),
+                    }
+                }
+            };
         }
         if policy == FloatPolicy::Trapping
             && let Value::Float(float) = value
@@ -841,14 +883,67 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 None => Err(RunnerError::internal(span, trap_text::NUMERUS_OVERFLOW)),
             };
         }
-        if policy == FloatPolicy::Saturating
-            && let Value::Float(float) = converted
-        {
-            return Ok(Value::Float(crate::value::saturating_float_at_slot(
-                float, width,
-            )));
-        }
         Ok(converted)
+    }
+
+    /// Saturate an exact integer into `width` without a lossy `f64` pre-check.
+    ///
+    /// Exact rounding (one nearest-even step straight from the integer) yields a value outside
+    /// the finite range, or NaN when the format cannot encode the result (overflow on an
+    /// exponent-only or unsigned format, a negative on `S = 0`, zero on `M = 0`); every such
+    /// case clamps toward the integer's sign, exactly as `saturating<W, min_finite … max_finite>`.
+    fn saturating_policy_integer(
+        &self,
+        value: Magnus,
+        negative: bool,
+        width: NumericWidth,
+        span: Span,
+    ) -> Result<f64, RunnerError> {
+        let format = width
+            .float_format()
+            .ok_or_else(|| RunnerError::internal(span, "float policy requires a float width"))?;
+        if !format.is_signed() && negative {
+            return Ok(format.min_finite());
+        }
+        if format.is_exponent_only() && value.is_zero() {
+            return Ok(format.min_positive());
+        }
+        let rounded = exact_integer_to_narrow_float(value, width, span)?;
+        if rounded.is_nan() || rounded.is_infinite() {
+            return Ok(if negative {
+                format.min_finite()
+            } else {
+                format.max_finite()
+            });
+        }
+        Ok(format.finite_saturating_round_f64(rounded))
+    }
+
+    /// Apply the unranged `saturating<width>` policy to an already-converted numeric value:
+    /// NaN has no ordered position and traps; every other value clamps to the finite range.
+    fn saturating_policy_float(
+        &mut self,
+        float: f64,
+        width: NumericWidth,
+        recovery: Option<&MirOperand>,
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        if float.is_nan() {
+            return match recovery {
+                Some(recovery) => self.eval_recovery(recovery, span),
+                None => Err(RunnerError::internal_with_issue(
+                    span,
+                    format!(
+                        "NaN does not fit in `saturating<{}>`",
+                        width.faber_spelling("float")
+                    ),
+                    "runner_float_store_policy",
+                )),
+            };
+        }
+        Ok(Value::Float(crate::value::saturating_float_at_slot(
+            float, width,
+        )))
     }
 
     /// Drain a conversation's inbound items and return `Value::Unit`.

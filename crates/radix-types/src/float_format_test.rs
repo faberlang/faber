@@ -195,14 +195,35 @@ fn narrow_ieee_e4m3_and_e2m1_encodings() {
     assert_eq!(e4m3.encode_f64(e4m3.decode_to_f64(0x79)), 0x79);
     // Low-bit-only f64 NaN payload narrows to a non-zero quiet NaN rather than Infinity.
     assert_eq!(e4m3.encode_f64(f64::from_bits(0x7FF0_0000_0000_0001)), 0x7C);
-    // Unranged saturating signed M >= 1 matches IEEE policy-float.fab (overflow -> ±∞).
+    // The width-precision helper keeps bare IEEE on signed M >= 1 for ranged cells.
     assert_eq!(e4m3.saturating_round_f64(1000.0), f64::INFINITY);
     assert_eq!(e4m3.saturating_round_f64(-1000.0), f64::NEG_INFINITY);
-    // Unsigned M >= 1 clamps negative values to 0.0 while keeping IEEE +∞ on positive overflow.
+    // Unranged saturating is the degenerate ranged cell: clamp to [min_finite, max_finite].
+    assert_eq!(e4m3.finite_saturating_round_f64(1000.0), 240.0);
+    assert_eq!(e4m3.finite_saturating_round_f64(-1000.0), -240.0);
+    assert_eq!(e4m3.finite_saturating_round_f64(f64::INFINITY), 240.0);
+    assert_eq!(e4m3.finite_saturating_round_f64(f64::NEG_INFINITY), -240.0);
+    assert_eq!(
+        e4m3.finite_saturating_round_f64(-0.0).to_bits(),
+        (-0.0_f64).to_bits()
+    );
+    assert!(e4m3.finite_saturating_round_f64(f64::NAN).is_nan());
+    let f32_fmt = FloatFormat::F32;
+    assert_eq!(
+        f32_fmt.finite_saturating_round_f64(1.0e300),
+        f64::from(f32::MAX)
+    );
+    assert_eq!(
+        f32_fmt.finite_saturating_round_f64(-1.0e300),
+        -f64::from(f32::MAX)
+    );
+    // Unsigned M >= 1 clamps negatives to 0.0 while keeping IEEE +∞ on positive overflow.
     let ue4m3 = FloatFormat::new(false, 4, 3).expect("valid float[0, 4, 3]");
     assert_eq!(ue4m3.saturating_round_f64(-1.0), 0.0);
     assert_eq!(ue4m3.saturating_round_f64(f64::NEG_INFINITY), 0.0);
     assert_eq!(ue4m3.saturating_round_f64(1000.0), f64::INFINITY);
+    assert_eq!(ue4m3.finite_saturating_round_f64(1000.0), 240.0);
+    assert_eq!(ue4m3.finite_saturating_round_f64(f64::INFINITY), 240.0);
 
     for x in [1000.0, f64::INFINITY] {
         assert_eq!(e4m3.finite_saturating_round_f64(x), 240.0);

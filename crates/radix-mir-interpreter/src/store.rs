@@ -327,10 +327,21 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             return None;
         };
         if policy == FloatPolicy::Saturating {
-            if let NumericWidth::FloatBits(format) = width
-                && (!format.is_signed() || format.is_exponent_only())
-            {
-                return Some(Ok(Value::Float(format.saturating_round_f64(*float))));
+            if let Some(format) = width.float_format() {
+                if float.is_nan() {
+                    let text =
+                        crate::value::display_float_at_width(*float, Some(NumericWidth::F64));
+                    let ty = format!("saturating<{}>", width.faber_spelling("float"));
+                    return Some(Err(self.store_trap_in(
+                        site,
+                        text,
+                        float.is_sign_negative(),
+                        &ty,
+                        width.is_unsigned_int(),
+                        span,
+                    )));
+                }
+                return Some(Ok(Value::Float(format.finite_saturating_round_f64(*float))));
             }
             return None;
         }

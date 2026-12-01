@@ -994,14 +994,42 @@ impl FunctionLower<'_, '_> {
                 }
                 _ => self.round_float_width(converted, width)?,
             };
-            if policy == FloatPolicy::Trapping {
-                let policy_failed = self.trapping_float_failure(converted);
-                failed = Some(match failed {
-                    Some((prev_failed, message)) => {
-                        (self.builder.ins().bor(prev_failed, policy_failed), message)
+            match policy {
+                FloatPolicy::Trapping => {
+                    let policy_failed = self.trapping_float_failure(converted);
+                    failed = Some(match failed {
+                        Some((prev_failed, message)) => {
+                            (self.builder.ins().bor(prev_failed, policy_failed), message)
+                        }
+                        None => (policy_failed, Failure::Static(trap_text::NUMERUS_OVERFLOW)),
+                    });
+                }
+                FloatPolicy::Saturating => {
+                    if let Some(format) = width.float_format() {
+                        let display = format!("saturating<{}>", width.faber_spelling("float"));
+                        let nan = self
+                            .builder
+                            .ins()
+                            .fcmp(FloatCC::Unordered, converted, converted);
+                        converted = self.clamp_ranged_float(
+                            converted,
+                            width,
+                            format.min_finite().to_bits(),
+                            format.max_finite().to_bits(),
+                            true,
+                        );
+                        let range_failure = Failure::FloatStore {
+                            value: converted,
+                            suffix: format!(" does not fit in `{display}`"),
+                        };
+                        failed = Some(match failed {
+                            Some((prev_failed, message)) => {
+                                (self.builder.ins().bor(prev_failed, nan), message)
+                            }
+                            None => (nan, range_failure),
+                        });
                     }
-                    None => (policy_failed, Failure::Static(trap_text::NUMERUS_OVERFLOW)),
-                });
+                }
             }
         }
         Ok((converted, failed))
@@ -1104,10 +1132,28 @@ impl FunctionLower<'_, '_> {
                 }
             };
         }
-        if let Type::PolicyFloat(radix_types::FloatPolicy::Trapping, width) =
+        if let Type::PolicyFloat(policy, width) =
             resolve(self.state.input.types, target_ty.semantic_id())
         {
-            self.trap_float_store_if(raw_value, stored, site, *width)?;
+            match policy {
+                radix_types::FloatPolicy::Trapping => {
+                    self.trap_float_store_if(raw_value, stored, site, *width)?;
+                }
+                radix_types::FloatPolicy::Saturating => {
+                    if let Some(format) = width.float_format() {
+                        let display = format!("saturating<{}>", width.faber_spelling("float"));
+                        let nan = self.builder.ins().fcmp(FloatCC::Unordered, stored, stored);
+                        self.trap_float_store_cond(nan, stored, site, &display)?;
+                        return Ok(self.clamp_ranged_float(
+                            stored,
+                            *width,
+                            format.min_finite().to_bits(),
+                            format.max_finite().to_bits(),
+                            true,
+                        ));
+                    }
+                }
+            }
         }
         Ok(stored)
     }

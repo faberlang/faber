@@ -65,3 +65,16 @@ fn e4m3_bitcast_roundtrip_preserves_signaling_nan_payloads() {
     assert_eq!(to_bits(from_bits(0x79, e4m3), e4m3), 0x79);
     assert_eq!(to_bits(f64::from_bits(0x7FF0_0000_0000_0001), e4m3), 0x7C);
 }
+
+#[test]
+fn ranged_saturating_round_keeps_signed_infinite_endpoints() {
+    // Ranged `saturating<F, lo … hi>` applies its explicit bounds after this
+    // width rounding, so `∞` must survive for an `∞` endpoint to keep it.
+    let e4m3 = pack(true, 4, 3);
+    assert_eq!(saturating_round(1000.0, e4m3), f64::INFINITY);
+    assert_eq!(saturating_round(-1000.0, e4m3), f64::NEG_INFINITY);
+    assert_eq!(saturating_round(f64::INFINITY, e4m3), f64::INFINITY);
+    assert_eq!(saturating_round(f64::NEG_INFINITY, e4m3), f64::NEG_INFINITY);
+    assert_eq!(saturating_round(-0.0, e4m3).to_bits(), (-0.0_f64).to_bits());
+    assert!(saturating_round(f64::NAN, e4m3).is_nan());
+}

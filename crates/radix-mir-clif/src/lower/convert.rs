@@ -3751,6 +3751,11 @@ impl FunctionLower<'_, '_> {
         }
         let source = plan.source.bare_float();
         let target = plan.target.bare_float();
+        let saturating_param_target = matches!(
+            plan.target,
+            Num::PolicyFloat(FloatPolicy::Saturating, NumericWidth::FloatBits(_))
+                | Num::RangedFloat(FloatPolicy::Saturating, NumericWidth::FloatBits(_), ..)
+        );
         let (converted, failed) = match (source, target) {
             (Num::Int(from), Num::Float(width)) => {
                 let (widened, failed) =
@@ -3834,7 +3839,15 @@ impl FunctionLower<'_, '_> {
             (Num::Text, Num::Dec) => self.decimal_in(&abi::DEC_FROM_TEXT, value)?,
             // The same width: the value lands at scale 8, or fails out of range.
             (Num::Dec, Num::Dec) => self.convert_dec_dec(value)?,
-            (Num::Dec, Num::Float(width)) => self.convert_dec_float(value, width)?,
+            (Num::Dec, Num::Float(width)) => {
+                // Saturating parameterized targets round once, downstream, after clamping.
+                let width = if saturating_param_target {
+                    NumericWidth::F64
+                } else {
+                    width
+                };
+                self.convert_dec_float(value, width)?
+            }
             (Num::Dec, Num::Int(to)) => self.convert_dec_int(conversion, value, to)?,
             (Num::Text, Num::Regex) => self.convert_text_regex(value)?,
             (Num::Text, Num::Char) => self.convert_text_char(value)?,
@@ -3844,7 +3857,13 @@ impl FunctionLower<'_, '_> {
                 let (parsed, failure) = self.convert_text_float(value)?;
                 // Parsing produces f64 first; any narrowing is a separate round trip through
                 // f32 here, rather than a parse directly into the target's format.
-                (self.round_float_width(parsed, width)?, failure)
+                // Saturating parameterized targets clamp before their single rounding
+                // downstream, so a value the bare format cannot encode does not become NaN.
+                if saturating_param_target {
+                    (parsed, failure)
+                } else {
+                    (self.round_float_width(parsed, width)?, failure)
+                }
             }
             (Num::Int(_), Num::Bool) => {
                 let zero = self.builder.ins().iconst(types::I64, 0);
@@ -3905,14 +3924,18 @@ impl FunctionLower<'_, '_> {
                 this.builder.ins().fcvt_from_sint(target, value)
             }
         };
-        let widened = if width == NumericWidth::F32 {
-            // Rounded once, nearest-even, straight from the integer.
-            let narrow = convert(self, types::F32);
-            self.builder.ins().fpromote(types::F64, narrow)
-        } else if unsigned {
-            self.builder.ins().fcvt_from_uint(types::F64, value)
-        } else {
-            convert(self, types::F64)
+        let widened = match width {
+            NumericWidth::F32 => {
+                // Rounded once, nearest-even, straight from the integer.
+                let narrow = convert(self, types::F32);
+                self.builder.ins().fpromote(types::F64, narrow)
+            }
+            NumericWidth::F16 => self.convert_int_exact_for_narrow_float(value, unsigned, 10),
+            NumericWidth::BF16 => self.convert_int_exact_for_narrow_float(value, unsigned, 7),
+            NumericWidth::FloatBits(format) => {
+                self.convert_int_exact_for_narrow_float(value, unsigned, format.mant_bits())
+            }
+            _ => convert(self, types::F64),
         };
         (widened, None)
     }

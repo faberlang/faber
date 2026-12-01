@@ -385,6 +385,83 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("param float saturating round result"))
     }
 
+    /// Convert an integer `value` (`i64` or `u64`) to `f64` with round-to-odd
+    /// conditioning so a downstream rounding to `mant_bits <= 50` never
+    /// double-rounds (e.g. `2^63 + 2^39 + 1` into 23-bit mantissa).
+    pub(super) fn convert_int_exact_for_narrow_float(
+        &mut self,
+        value: Value,
+        unsigned: bool,
+        mant_bits: u8,
+    ) -> Value {
+        if mant_bits >= 52 {
+            return if unsigned {
+                self.builder.ins().fcvt_from_uint(types::F64, value)
+            } else {
+                self.builder.ins().fcvt_from_sint(types::F64, value)
+            };
+        }
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let (neg, mag) = if unsigned {
+            let f = self.builder.ins().iconst(types::I8, 0);
+            (f, value)
+        } else {
+            let neg = self.builder.ins().icmp(IntCC::SignedLessThan, value, zero);
+            let negated = self.builder.ins().ineg(value);
+            let mag = self.builder.ins().select(neg, negated, value);
+            (neg, mag)
+        };
+        let lz = self.builder.ins().clz(mag);
+        let cond_bits = if mant_bits == 51 { 12_i64 } else { 11_i64 };
+        let needs_cond = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::UnsignedLessThan, lz, cond_bits);
+        let limit = self.builder.ins().iconst(types::I64, cond_bits);
+        let raw_shift = self.builder.ins().isub(limit, lz);
+        let shift = self.builder.ins().select(needs_cond, raw_shift, zero);
+        let one = self.builder.ins().iconst(types::I64, 1);
+        let bit_at_shift = self.builder.ins().ishl(one, shift);
+        let low_mask = self.builder.ins().iadd_imm_s(bit_at_shift, -1);
+        let low_bits = self.builder.ins().band(mag, low_mask);
+        let high_mask = self.builder.ins().bnot(low_mask);
+        let cleared = self.builder.ins().band(mag, high_mask);
+        let conditioned = if mant_bits == 51 {
+            // Ties-to-even directly to 52 bits so `fcvt_from_uint` is exact.
+            let shift_m1 = self.builder.ins().iadd_imm_s(shift, -1);
+            let half = self.builder.ins().ishl(one, shift_m1);
+            let gt_half = self
+                .builder
+                .ins()
+                .icmp(IntCC::UnsignedGreaterThan, low_bits, half);
+            let eq_half = self.builder.ins().icmp(IntCC::Equal, low_bits, half);
+            let lsb_bit = self.builder.ins().band(mag, bit_at_shift);
+            let lsb_odd = self.builder.ins().icmp_imm_u(IntCC::NotEqual, lsb_bit, 0);
+            let tie_up = self.builder.ins().band(eq_half, lsb_odd);
+            let round_up = self.builder.ins().bor(gt_half, tie_up);
+            let inc = self.builder.ins().select(round_up, bit_at_shift, zero);
+            self.builder.ins().iadd(cleared, inc)
+        } else {
+            // Round-to-odd into 53 bits: sticky bit at `shift` sits below guard bit.
+            let has_low = self.builder.ins().icmp_imm_u(IntCC::NotEqual, low_bits, 0);
+            let sticky = self.builder.ins().select(has_low, bit_at_shift, zero);
+            self.builder.ins().bor(cleared, sticky)
+        };
+        let final_mag = self.builder.ins().select(needs_cond, conditioned, mag);
+        let f_mag = self.builder.ins().fcvt_from_uint(types::F64, final_mag);
+        let f_mag = if mant_bits == 51 {
+            // Rounding `u64::MAX` up to 52 bits wraps `cleared + inc` to 0 (`2^64`).
+            let wrapped = self.builder.ins().icmp_imm_u(IntCC::Equal, final_mag, 0);
+            let carry_out = self.builder.ins().band(needs_cond, wrapped);
+            let two_64 = self.builder.ins().f64const(18_446_744_073_709_551_616.0);
+            self.builder.ins().select(carry_out, two_64, f_mag)
+        } else {
+            f_mag
+        };
+        let f_neg = self.builder.ins().fneg(f_mag);
+        self.builder.ins().select(neg, f_neg, f_mag)
+    }
+
     /// Round through the runtime's exact binary16 encoding. The binary32 carrier cannot represent
     /// binary16's smaller exponent range: masking its low thirteen significand bits alone leaves
     /// overflow finite and values below the subnormal range nonzero.

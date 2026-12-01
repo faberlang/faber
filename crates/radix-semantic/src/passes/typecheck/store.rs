@@ -1019,8 +1019,8 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// The checked float cell a type is (`trapping<W>`, or any ranged float cell of either
-    /// policy), aliases and access markers peeled. Unranged `saturating<W>` returns `None`.
+    /// The checked float cell a type is (`trapping<W>` or `saturating<W>`, or any
+    /// ranged float cell of either policy), aliases and access markers peeled.
     fn trapping_cell(&self, ty: TypeId) -> Option<TypeId> {
         let mut ty = self.resolve_inferred_type(ty);
         ty = self.types.peel_access_marker(ty).1;
@@ -1029,7 +1029,10 @@ impl TypeChecker<'_> {
         }
         matches!(
             self.types.get(ty),
-            Type::PolicyFloat(radix_types::FloatPolicy::Trapping, _) | Type::RangedFloat { .. }
+            Type::PolicyFloat(
+                radix_types::FloatPolicy::Trapping | radix_types::FloatPolicy::Saturating,
+                _
+            ) | Type::RangedFloat { .. }
         )
         .then_some(ty)
     }
@@ -1070,9 +1073,9 @@ impl TypeChecker<'_> {
     ///   policy/width, and values from the same or another range / unranged cell of the same base —
     ///   gets an implicit store node. Only an authored `↦` conversion already targeting that exact
     ///   ranged float skips an extra wrapper.
-    /// - For an unranged `trapping<W>` slot: arithmetic over `trapping<W>` operands (a bare `W`)
-    ///   gets a finiteness check at the store; a `trapping<W>` leaf stored into its own cell needs
-    ///   no node, and an unranged `saturating<W>` slot never gets a node.
+    /// - For an unranged `trapping<W>` or `saturating<W>` slot: arithmetic over a cell of the
+    ///   same width gets that cell's store check; a cell leaf stored into its own cell needs no
+    ///   node.
     fn trapping_float_store_target(
         &self,
         expr: &HirExpression,
@@ -1108,6 +1111,20 @@ impl TypeChecker<'_> {
         }
         if !self.is_plain_float(ty) {
             return None;
+        }
+        // A plain float of the cell's width lands unchecked in an unranged
+        // `saturating<W>` slot: the store clamp and NaN trap are the policy.
+        let target_plain = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(target))
+            .1;
+        if matches!(
+            self.types.get(target_plain),
+            Type::PolicyFloat(radix_types::FloatPolicy::Saturating, _)
+        ) && self.numeric_shape(ty).map(|shape| shape.width)
+            == self.numeric_shape(target).map(|shape| shape.width)
+        {
+            return Some(target);
         }
         // Arithmetic over written constants alone (`-(1.5 + 2.5)`) is typed
         // at the slot's width and has no cell of its own: the slot is its

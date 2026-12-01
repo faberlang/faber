@@ -2228,10 +2228,10 @@ range, so `100 + 100` stored into it is −56. **Shipped (float cells,
 2026-10-01):** `saturating<F>` and `trapping<F>` (la `saturatus<F>`,
 `exactus<F>`) over `f16`, `bf16`, `f32` and `f64`, each its own type. A float
 cell follows its container: the policy applies where a value lands in the cell,
-never inside an expression, and no operation traps. A bare float and
-`saturating<F>` behave alike under IEEE: an overflow gives ±infinity, NaN
-propagates, and nothing clamps to the largest finite value. Only `trapping<F>`
-errors, and only when a non-finite value is stored or converted into it.
+never inside an expression, and no operation traps. Bare float follows IEEE:
+overflow gives ±infinity, NaN propagates. `saturating<F>` is
+`saturating<F, min_finite … max_finite>`: overflow and ±infinity clamp at the
+store, NaN traps. `trapping<F>` traps on any non-finite store or conversion.
 `modulus<F>` (en `wrapping<F>`) is still rejected: a modular word takes an
 integer width. The trapping float cell is not available on device targets.
 

@@ -438,11 +438,11 @@ impl FloatFormat {
         exp == self.max_exp_field()
     }
 
-    /// Round `value` for an unranged `saturating<self>` cell.
+    /// Round `value` for a width-precision float cell before a range policy applies.
     ///
-    /// Matches Radix's unranged float-policy contract (`corpus/reference/type/trapping/policy-float.fab`):
     /// - Signed `M >= 1` (including canonical `f16`/`bf16`/`f32`/`f64`) keeps IEEE `±∞` and `NaN`
-    ///   without clamping finite overflow; finite clamping on `M >= 1` uses ranged `saturating<W, lo … hi>`.
+    ///   without clamping finite overflow; finite clamping uses [`Self::finite_saturating_round_f64`]
+    ///   or ranged `saturating<W, lo … hi>`.
     /// - Unsigned formats (`S == 0`) clamp strictly negative values (and `-∞`), which have no
     ///   non-NaN encoding in the format, to `min_finite()` (`0.0` for `M >= 1`, `2^-bias` for `M == 0`).
     /// - Exponent-only (`M == 0`), which has no zero or infinity encoding, clamps finite/infinite
@@ -482,8 +482,10 @@ impl FloatFormat {
 
     /// Round to a finite endpoint on overflow, preserving NaN for the caller to reject.
     ///
-    /// Exponent-only formats retain their existing domain rounding. This helper does not
-    /// enforce a store policy; callers must separately trap on NaN.
+    /// This is the unranged `saturating<W, W.min_finite … W.max_finite>` width rounding: signed
+    /// `M >= 1` overflow clamps to `±max_finite()`, while unsigned and exponent-only formats keep
+    /// their domain clamps from [`Self::saturating_round_f64`]. This helper does not enforce a
+    /// store policy; callers must separately trap on NaN.
     #[must_use]
     pub fn finite_saturating_round_f64(self, value: f64) -> f64 {
         let rounded = self.saturating_round_f64(value);
