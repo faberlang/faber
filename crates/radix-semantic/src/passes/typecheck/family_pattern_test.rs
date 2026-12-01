@@ -88,3 +88,24 @@ fn family_with_several_closed_set_members_reports_ambiguity() {
     );
     assert!(error.args.iter().any(|arg| arg.name == "scrutinee"));
 }
+
+#[test]
+fn mutable_family_pattern_remains_refused() {
+    let fixture = test_support::analyze_source_la(
+        r"functio probe(ratio<x: numerus> ∪ numerus input) → vacuum {
+    discerne input {
+        casu ratio varia r { tacet }
+        casu _ { tacet }
+    }
+}",
+    );
+    assert!(
+        fixture.diagnostics.iter().any(|diagnostic| {
+            diagnostic.is_error()
+                && crate::catalog_semantic::semantic_spec(diagnostic.kind).code == "SEM008"
+                && test_support::issue(diagnostic) == Some("mutable_pattern_binding")
+        }),
+        "expected mutable family binding refusal: {:?}",
+        fixture.diagnostics
+    );
+}
