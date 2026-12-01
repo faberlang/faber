@@ -784,6 +784,7 @@ fn bounded_text_bytes_and_regrouped_lists_plan_by_type() {
 fn same_width_bits_signed_and_float_lists_reinterpret_their_patterns() {
     let mut f = Fixture::new();
     let b8 = f.bits(BitsWidth::B8);
+    let b16 = f.bits(BitsWidth::B16);
     let b32 = f.bits(BitsWidth::B32);
     let b64 = f.bits(BitsWidth::B64);
     let u8_ = f.sized(Primitive::Int, NumericWidth::U8);
@@ -877,6 +878,35 @@ fn same_width_bits_signed_and_float_lists_reinterpret_their_patterns() {
             width: 64,
             kind: 0,
             capacity: 4
+        })
+    );
+    let bounded_halves = f.types.bounded_array(b16, capacity);
+    let bounded_signed_halves = f.types.bounded_array(i16_, capacity);
+    assert_eq!(
+        plan(&f, bounded_halves, bounded_signed_halves),
+        Some(Seq::BoundedReinterpret {
+            width: 16,
+            kind: 2,
+            capacity: 4
+        })
+    );
+    let bounded_bytes = f.types.bounded_array(b8, capacity);
+    assert_eq!(
+        plan(&f, bounded_bytes, bounded_signed),
+        Some(Seq::BoundedReinterpret {
+            width: 8,
+            kind: 2,
+            capacity: 4
+        })
+    );
+    let small_capacity = f.types.intern_index(radix_types::IndexExpr::Literal(2));
+    let smaller_signed = f.types.bounded_array(i8_, small_capacity);
+    assert_eq!(
+        plan(&f, bounded_bytes, smaller_signed),
+        Some(Seq::BoundedReinterpret {
+            width: 8,
+            kind: 2,
+            capacity: 2
         })
     );
     assert_eq!(

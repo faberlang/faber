@@ -1196,7 +1196,10 @@ pub(crate) fn sequence_conversion(
             match (plan, target_type) {
                 (Seq::Rewidth { from, to, kind }, Type::BoundedArray { capacity, .. })
                     if from == to
-                        && matches!(resolve(table, source), Type::Array(_))
+                        && matches!(
+                            resolve(table, source),
+                            Type::Array(_) | Type::BoundedArray { .. } | Type::BoundedBytes { .. }
+                        )
                         && matches!(
                             (source_cell(table, list_element(table, source)?)?.1, kind),
                             (0, 2 | 3) | (2 | 3, 0)
