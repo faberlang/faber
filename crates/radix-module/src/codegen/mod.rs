@@ -891,6 +891,11 @@ fn register_cross_file_defids(
                         .collect();
                     r#gen.register_external_size_params(import_item.def_id, member, external_params);
                 }
+                if let Some(params) = resolver.namespace_file_function_word_policy_params(binding, member)
+                    && !params.is_empty()
+                {
+                    r#gen.register_external_word_policy_params(import_item.def_id, member, params.to_vec());
+                }
                 if let Some((_, requirements)) =
                     resolver.namespace_file_tensor_edge_policy_requirements_canonical(binding, member)
                 {
