@@ -343,7 +343,11 @@ fn the_empty_launch_require_kernel_lowers_to_its_host_prelaunch_check() {
     let (program, _) = lower_lane_route(faber_section(REQUIRE_EMPTY_LAUNCH));
     let stage = program.stages[0].kernel().expect("a lane stage");
     assert!(!stage.assumptions.is_empty(), "the prelaunch seeds the require's predicate");
+    // A recoverable fault is a reflected throw site; a fatal fault is either
+    // the lane bounds check or an arithmetic trap. The require's throw is the
+    // former, and the prelaunch predicate prunes it, while the read's own
+    // bounds check (a fatal fault) may remain.
+    assert!(!stage.reports_site(), "the require's throw is pruned: {:#?}", stage.body);
     let body = format!("{:?}", stage.body);
-    assert!(!body.contains("Fault"), "the require's throw is pruned: {body:#?}");
     assert!(body.contains("Store"), "{body:#?}");
 }
