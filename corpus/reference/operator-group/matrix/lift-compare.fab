@@ -1,7 +1,7 @@
 +++ toml
 term = "matrix"
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "redde_stmt", "fixum_decl", "array_literal", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "comparison", "equality", "et_expr", "aut_expr", "unary_expr", "ternary", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "redde_stmt", "fixum_decl", "array_literal", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "comparison", "equality", "et_expr", "aut_expr", "unary_expr", "ternary", "expression", "literal", "importa_decl", "transfer", "scriptum_expr", "template_argument", "member_suffix"]
 category = "tensor"
 canonical = false
 summary = "Numeric comparisons lift per cell over a matrix (a bool matrix), and/or/not and the ✓ ✗ select work on bool matrices, and ≡ stays whole-value."
@@ -10,6 +10,7 @@ related = ["matrix", "vector", "tensor", "bivalens"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
 # =============================================================================
 # matrix — Comparisons per cell
 # =============================================================================
@@ -65,21 +66,21 @@ main {
     let matrix<f32, [2, 2]> a ← [[1.0, 5.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
     let matrix<f32, [2, 2]> b ← [[4.0, 5.0], [2.0, 4.0]] ↦ matrix<f32, [2, 2]>
     let matrix<bool, [2, 2]> lt ← below(a, b)
-    print lt
+    console.out ⇇ "§\n"(lt)
     let matrix<bool, [2, 2]> big ← at_least(a, 3.0)
-    print big
-    print bigger_than(3.0, a)
-    print cell_equal(a, b)
-    print cell_apart(a, b)
-    print lt and big
-    print lt or big
-    print not lt
-    print lt ✓ a ✗ b
-    print lt ✓ 9.0 ✗ a
-    print clamped(a, 3.5)
-    print a ≡ b
-    print a ≢ b
-    print a ≡ a
+    console.out ⇇ "§\n"(big)
+    console.out ⇇ "§\n"(bigger_than(3.0, a))
+    console.out ⇇ "§\n"(cell_equal(a, b))
+    console.out ⇇ "§\n"(cell_apart(a, b))
+    console.out ⇇ "§\n"(lt and big)
+    console.out ⇇ "§\n"(lt or big)
+    console.out ⇇ "§\n"(not lt)
+    console.out ⇇ "§\n"(lt ✓ a ✗ b)
+    console.out ⇇ "§\n"(lt ✓ 9.0 ✗ a)
+    console.out ⇇ "§\n"(clamped(a, 3.5))
+    console.out ⇇ "§\n"(a ≡ b)
+    console.out ⇇ "§\n"(a ≢ b)
+    console.out ⇇ "§\n"(a ≡ a)
 }
 
 +++ text stdout

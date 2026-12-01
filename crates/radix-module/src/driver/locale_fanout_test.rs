@@ -524,3 +524,38 @@ fn la_empty_marker_still_compiles() {
         result.diagnostics
     );
 }
+
+#[test]
+fn reemit_console_transitive_selective_sink() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for relative in [
+        "corpus/reference/case/sections/runtime-trap-stderr.fab",
+        "corpus/reference/case/stencil-rows/i32-store-trap-en.fab",
+        "corpus/reference/conversio/d64/conversio_uncaught.fab",
+        "corpus/reference/case/line/all-three-sections.fab",
+    ] {
+        let path = root.join(relative);
+        let source = std::fs::read_to_string(&path).unwrap();
+        let result = reemit_faber(&source_session(), &load_pack("en"), path.to_str().unwrap(), &source);
+        assert!(result.success(), "{relative}: {:?}", result.diagnostics);
+        if relative.ends_with("all-three-sections.fab") {
+            assert!(result.diagnostics.is_empty(), "{relative}: {:?}", result.diagnostics);
+        }
+    }
+}
+
+#[test]
+fn reemit_console_sink_strict_locales() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/reference/case/sections/runtime-trap-stderr.fab");
+    let source = std::fs::read_to_string(&path).unwrap();
+    for locale in ["ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+        let result = reemit_faber(&source_session(), &load_pack(locale), path.to_str().unwrap(), &source);
+        assert!(result.success(), "{locale}: {:?}", result.diagnostics);
+        assert!(result.diagnostics.is_empty(), "{locale}: {:?}", result.diagnostics);
+        let translated = result.output.unwrap().code;
+        let back = reemit_faber(&session_for(locale), &load_pack("en"), path.to_str().unwrap(), &translated);
+        assert!(back.success(), "{locale} return: {:?}", back.diagnostics);
+        assert!(back.diagnostics.is_empty(), "{locale} return: {:?}", back.diagnostics);
+    }
+}

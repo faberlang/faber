@@ -12,7 +12,7 @@ main {
     mut int total ← 0
 
     while true {
-        let string ∪ none next ← line
+        let string ∪ none next ← console.read_line()
 
         if next ≡ null {
             break

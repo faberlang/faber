@@ -8,6 +8,87 @@ schema_version = 1
 [[library_members]]
 provider = "norma"
 module_path = ["sink"]
+owner = "Collector"
+kind = "method"
+canonical = "sink"
+surface = "ghi"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sink"]
+owner = "Collector"
+kind = "method"
+canonical = "sink"
+surface = "ghi"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sink"]
+owner = "Collector"
+kind = "method"
+canonical = "flush"
+surface = "xả"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sink"]
+owner = "Collector"
+kind = "method"
+canonical = "flush"
+surface = "xả"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sink"]
+owner = "Collector"
+kind = "method"
+canonical = "to_list"
+surface = "to_list"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sink"]
+owner = "Collector"
+kind = "method"
+canonical = "to_list"
+surface = "to_list"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sink"]
+kind = "type"
+canonical = "Sink"
+surface = "Sink"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sink"]
+kind = "type"
+canonical = "Sink"
+surface = "Sink"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sink"]
+kind = "type"
+canonical = "Collector"
+surface = "Collector"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["sink"]
+kind = "type"
+canonical = "Collector"
+surface = "Collector"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sink"]
 owner = "Sink"
 kind = "method"
 canonical = "sink"

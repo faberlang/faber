@@ -1,7 +1,7 @@
 +++ toml
 term = "tensor"
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "redde_stmt", "incipit_stmt", "fixum_decl", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "equality", "comparison", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "redde_stmt", "incipit_stmt", "fixum_decl", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "equality", "comparison", "expression", "literal", "importa_decl", "transfer", "scriptum_expr", "template_argument"]
 category = "tensor"
 canonical = true
 summary = "≡, ≢, ≅, and ≇ compare whole tensors and give one yes/no; .eq() and .neq() give a per-element mask, and a mask reduces to one answer."
@@ -10,6 +10,7 @@ related = ["tensor", "reducta", "bivalens"]
 locale = "en"
 
 +++ faber
+import from "norma:console"
 # =============================================================================
 # tensor — Whole-value equality
 # =============================================================================
@@ -44,31 +45,31 @@ main {
     let tensor<f32, [4]> a ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
     let tensor<f32, [4]> same ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
     let tensor<f32, [4]> other ← [1.0, 2.0, 3.0, 5.0] ↦ tensor<f32, [4]>
-    print a ≡ same
-    print a ≡ other
-    print a ≢ other
-    print a ≢ same
+    console.out ⇇ "§\n"(a ≡ same)
+    console.out ⇇ "§\n"(a ≡ other)
+    console.out ⇇ "§\n"(a ≢ other)
+    console.out ⇇ "§\n"(a ≢ same)
     let tensor<bool, [4]> mask ← a.eq(other)
-    print mask.flatten()
+    console.out ⇇ "§\n"(mask.flatten())
     let tensor<bool, [4]> apart ← a.neq(other)
-    print apart.flatten()
-    print reduce via all from mask
-    print reduce via any from apart
-    print reduce via count from mask
+    console.out ⇇ "§\n"(apart.flatten())
+    console.out ⇇ "§\n"(reduce via all from mask)
+    console.out ⇇ "§\n"(reduce via any from apart)
+    console.out ⇇ "§\n"(reduce via count from mask)
     let tensor<f32, [4]> zeros ← [0.0, 1.0, 2.0, 3.0] ↦ tensor<f32, [4]>
     let tensor<f32, [4]> nans ← zeros ÷ zeros
-    print nans.flatten()
-    print nans ≡ nans
-    print nans ≢ nans
+    console.out ⇇ "§\n"(nans.flatten())
+    console.out ⇇ "§\n"(nans ≡ nans)
+    console.out ⇇ "§\n"(nans ≢ nans)
     let int n ← runtime_extent(2)
     let int m ← runtime_extent(3)
     let list<f32> flat_short ← [1.0, 2.0]
     let list<f32> flat_long ← [1.0, 2.0, 3.0]
     let tensor<f32, [size n]> short ← flat_short ↦ tensor<f32, [size n]>
     let tensor<f32, [size m]> long ← flat_long ↦ tensor<f32, [size m]>
-    print short ≡ long
-    print short ≢ long
-    print short ≡ short
+    console.out ⇇ "§\n"(short ≡ long)
+    console.out ⇇ "§\n"(short ≢ long)
+    console.out ⇇ "§\n"(short ≡ short)
 }
 
 +++ text stdout
