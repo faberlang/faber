@@ -547,6 +547,14 @@ fn custom_edge_views_resolve_their_callbacks_through_the_bridge() {
         assert_eq!(unsafe { tensor_whole_eq(arena, resolved, resolved) }, 1);
         assert_eq!(unsafe { tensor_whole_eq(arena, resolved, remap_only) }, 0);
 
+        // Row consumers must also release the bridge for source and affine views.
+        // SAFETY: all handles belong to this live bridge.
+        let norm = unsafe { super::tensor_rows::tensor_rows(arena, resolved, 5, 0, 0.0, 0, 0) };
+        assert_eq!(f64::from_bits(norm as u64), 14.0_f64.sqrt());
+        let normalized =
+            unsafe { super::tensor_rows::tensor_rows(arena, handle, 2, 0, 0.0, resolved, 0) };
+        assert!(matches!(read(normalized, 2), Some(Value::Float(value)) if value < 0.0));
+
         // Both reductions and copy must release bridge state before the callback reenters.
         // SAFETY: the view handle and the destination remain live during this run.
         let sum = unsafe { super::cells::tensor_sum(arena, resolved, device::DENSE_KIND_F64) };

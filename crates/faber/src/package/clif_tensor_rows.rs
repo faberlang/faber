@@ -109,21 +109,39 @@ pub(super) unsafe extern "C" fn tensor_rows(
 ) -> i64 {
     // SAFETY: the generated caller supplies its live root arena.
     let arena = unsafe { &*arena };
-    with_bridge(arena, |state| {
+    let source = with_bridge(arena, |state| {
         let roots: &[i64] = match operation {
             2 | 3 => &[handle, gamma, beta],
             4 | 6 | 7 | 8 => &[handle, gamma],
             _ => &[handle],
         };
         collect_if_due(arena, state, roots);
-        let source = lookup_tensor(arena, state, handle);
-        let source = source.borrow();
-        let shape = source.shape.clone();
-        let kind: Option<DenseKind> = source.data.kind();
-        let mut values = source
-            .logical_values()
-            .unwrap_or_else(|| trap(arena, "tensor row layout is invalid"));
-        drop(source);
+        lookup_tensor(arena, state, handle).borrow().clone()
+    });
+    let shape = source.shape.clone();
+    let kind: Option<DenseKind> = source.data.kind();
+    let mut values =
+        super::views::view_logical_values(arena, &source, "tensor row layout is invalid");
+    let read_peer = |handle| {
+        let tensor = with_bridge(arena, |state| {
+            lookup_tensor(arena, state, handle).borrow().clone()
+        });
+        (
+            tensor.shape.clone(),
+            super::views::view_logical_values(arena, &tensor, "tensor row peer layout is invalid"),
+        )
+    };
+    let gamma_values = if matches!(operation, 2 | 3 | 4 | 6 | 7 | 8) && gamma != 0 {
+        Some(read_peer(gamma))
+    } else {
+        None
+    };
+    let beta_values = if matches!(operation, 2 | 3) && beta != 0 {
+        Some(read_peer(beta))
+    } else {
+        None
+    };
+    with_bridge(arena, |state| {
         if operation == 9 {
             return sum_axis(arena, state, &shape, values, kind, axis, beta);
         }
@@ -131,7 +149,18 @@ pub(super) unsafe extern "C" fn tensor_rows(
         // no rows), so they run before the positive-dimension requirement of the row operations.
         match operation {
             5 => return norm(arena, &values),
-            6 => return gather(arena, state, &shape, &values, kind, gamma),
+            6 => {
+                return gather(
+                    arena,
+                    state,
+                    &shape,
+                    &values,
+                    kind,
+                    gamma_values
+                        .as_ref()
+                        .unwrap_or_else(|| trap(arena, "tensor gather ids missing")),
+                );
+            }
             7 | 8 => {
                 return rope(
                     arena,
@@ -139,7 +168,9 @@ pub(super) unsafe extern "C" fn tensor_rows(
                     (&shape, &values, kind),
                     operation == 8,
                     axis,
-                    gamma,
+                    gamma_values
+                        .as_ref()
+                        .unwrap_or_else(|| trap(arena, "tensor rope table missing")),
                 );
             }
             _ => {}
@@ -150,14 +181,6 @@ pub(super) unsafe extern "C" fn tensor_rows(
         let columns = usize::try_from(shape[shape.len() - 1])
             .unwrap_or_else(|_| trap(arena, "tensor row extent is invalid"));
         let rows = values.len() / columns;
-        let peer = |handle| {
-            let tensor = lookup_tensor(arena, state, handle);
-            let tensor = tensor.borrow();
-            let values = tensor
-                .logical_values()
-                .unwrap_or_else(|| trap(arena, "tensor row peer layout is invalid"));
-            (tensor.shape.clone(), values)
-        };
         // The logical read already owns an independent buffer. Reuse it for results,
         // leaving the source and its aliases untouched and avoiding a second full buffer.
         match operation {
@@ -191,18 +214,15 @@ pub(super) unsafe extern "C" fn tensor_rows(
                         "tensor normalization requires a rank-1 or rank-2 last axis",
                     );
                 }
-                let affine = |handle| {
-                    if handle == 0 {
-                        return None;
-                    }
-                    let (peer_shape, values) = peer(handle);
+                let affine = |peer: Option<(Vec<i64>, Vec<Value>)>| {
+                    let (peer_shape, values) = peer?;
                     if peer_shape != [shape[shape.len() - 1]] {
                         trap(arena, "tensor normalization affine shape mismatch");
                     }
                     Some(values)
                 };
-                let gamma = affine(gamma);
-                let beta = affine(beta);
+                let gamma = affine(gamma_values);
+                let beta = affine(beta_values);
                 if operation == 2 && gamma.is_none() {
                     trap(arena, "tensor rms_norm requires gamma");
                 }
@@ -244,7 +264,8 @@ pub(super) unsafe extern "C" fn tensor_rows(
                         "tensor crux_entropia requires rank-1 or rank-2 tensor",
                     );
                 }
-                let (target_shape, targets) = peer(gamma);
+                let (target_shape, targets) =
+                    gamma_values.unwrap_or_else(|| trap(arena, "tensor row peer missing"));
                 if target_shape != shape {
                     trap(arena, "tensor crux_entropia shape mismatch");
                 }
@@ -290,24 +311,18 @@ fn gather(
     shape: &[i64],
     table: &[Value],
     kind: Option<DenseKind>,
-    ids: i64,
+    (ids_shape, id_values): &(Vec<i64>, Vec<Value>),
 ) -> i64 {
     if shape.len() != 2 {
         trap(arena, "tensor gather requires a rank-2 table receiver");
     }
     let rows = shape[0];
     let columns = usize::try_from(shape[1]).unwrap_or(0);
-    let ids = lookup_tensor(arena, state, ids);
-    let ids = ids.borrow();
-    if ids.shape.len() != 1 {
+    if ids_shape.len() != 1 {
         trap(arena, "tensor gather ids must be a rank-1 tensor");
     }
-    let id_values = ids
-        .logical_values()
-        .unwrap_or_else(|| trap(arena, "tensor gather ids layout is invalid"));
-    drop(ids);
     let mut output = Vec::with_capacity(id_values.len() * columns);
-    for value in &id_values {
+    for value in id_values {
         let Value::Int(id) = value else {
             trap(
                 arena,
@@ -341,7 +356,7 @@ fn rope(
     (shape, values, kind): (&[i64], &[Value], Option<DenseKind>),
     half_split: bool,
     dim: i64,
-    table: i64,
+    (table_shape, entries): &(Vec<i64>, Vec<Value>),
 ) -> i64 {
     if shape.is_empty() || shape.len() > 2 {
         trap(arena, "tensor rope requires rank 1 or 2");
@@ -360,27 +375,21 @@ fn rope(
         trap(arena, "tensor rope requires non-empty tensor");
     }
     let batch = values.len() / last;
-    let table = lookup_tensor(arena, state, table);
-    let table = table.borrow();
     let half = width / 2;
     let expected = vec![
         i64::try_from(batch).unwrap_or(0),
         i64::try_from(half).unwrap_or(0),
         3,
     ];
-    if table.shape != expected {
+    if *table_shape != expected {
         trap(
             arena,
             &format!(
                 "tensor rope table shape {:?} must be {expected:?}",
-                table.shape
+                table_shape
             ),
         );
     }
-    let entries = table
-        .logical_values()
-        .unwrap_or_else(|| trap(arena, "tensor rope table layout is invalid"));
-    drop(table);
     let mut output: Vec<Value> = values.to_vec();
     for row in 0..batch {
         let base = row * last;
