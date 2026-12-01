@@ -273,16 +273,14 @@ pub(super) unsafe extern "C" fn tensor_map(
         return tensor_convert_integer(arena, handle, kind);
     }
     let output_kind = tensor_kind_from_code(arena, kind);
-    with_bridge(arena, move |state| {
+    let source = with_bridge(arena, |state| {
         collect_if_due(arena, state, &[handle]);
-        let source = lookup_tensor(arena, state, handle);
-        let (shape, values) = {
-            let source = source.borrow();
-            let values = source
-                .logical_values()
-                .unwrap_or_else(|| trap(arena, "tensor unary layout is invalid"));
-            (source.shape.clone(), values)
-        };
+        lookup_tensor(arena, state, handle).borrow().clone()
+    });
+    let shape = source.shape.clone();
+    let values =
+        super::views::view_logical_values(arena, &source, "tensor unary layout is invalid");
+    with_bridge(arena, move |state| {
         let mapped = values
             .into_iter()
             .map(|value| {

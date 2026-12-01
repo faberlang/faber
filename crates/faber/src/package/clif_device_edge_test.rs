@@ -608,6 +608,16 @@ fn custom_edge_views_resolve_their_callbacks_through_the_bridge() {
             assert_eq!(read(row_handle, index), Some(Value::Float(expected)));
         }
 
+        // Unary maps resolve lazy cells without holding the bridge across callbacks.
+        let mapped = unsafe { super::lift::tensor_map(arena, resolved, 0, device::DENSE_KIND_F64) };
+        for (index, expected) in [2.0, 3.0, 1.0].into_iter().enumerate() {
+            assert_eq!(read(mapped, index), Some(Value::Float(expected)));
+        }
+        let relu = unsafe { super::lift::tensor_map(arena, resolved, 100, device::DENSE_KIND_F64) };
+        for (index, expected) in [2.0, 3.0, 0.0].into_iter().enumerate() {
+            assert_eq!(read(relu, index), Some(Value::Float(expected)));
+        }
+
         // Narrowing a lazy integer view must not hold the bridge while remap reenters it.
         let integers = Rc::new(RefCell::new(
             TensorValue::try_contiguous_typed(
