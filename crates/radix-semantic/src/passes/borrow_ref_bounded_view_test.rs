@@ -632,6 +632,30 @@ fn bounded_view_return_requires_parameter_roots_and_ref_return() {
     }
 }
 
+/// pages is a bounded buffer like the four KINDS but has no `.length()` or
+/// index-assign, so it cannot join the shared scenario; its return-position
+/// pair gets its own test. The admit shape mirrors the pages corpus case.
+#[test]
+fn pages_ref_view_return_follows_the_parameter_root_rule() {
+    let direct = "fn id_generic<size N>(ref pages<size N> x) → ref pages<size N> {\n    return x\n}\nmain {}\n";
+    assert!(issues(direct).is_empty(), "{:?}", issues(direct));
+    let direct_unmarked =
+        "fn id_generic<size N>(ref pages<size N> x) → pages<size N> {\n    return x\n}\nmain {}\n";
+    assert!(
+        issues(direct_unmarked).contains(&"SEM054:ref_view_escape_return".to_owned()),
+        "{:?}",
+        issues(direct_unmarked)
+    );
+    let param = "fn identity(ref pages<size 4> a) → ref pages<size 4> {\n    ref pages<size 4> b ← a\n    return b\n}\nmain {}\n";
+    assert!(issues(param).is_empty(), "{:?}", issues(param));
+    let unmarked = "fn identity(ref pages<size 4> a) → pages<size 4> {\n    ref pages<size 4> b ← a\n    return b\n}\nmain {}\n";
+    assert!(
+        issues(unmarked).contains(&"SEM054:ref_view_escape_return".to_owned()),
+        "{:?}",
+        issues(unmarked)
+    );
+}
+
 #[test]
 fn bounded_view_return_reports_name_and_closure_uses_own_return_context() {
     let source = "fn make() → ref list<int, size 4> {
