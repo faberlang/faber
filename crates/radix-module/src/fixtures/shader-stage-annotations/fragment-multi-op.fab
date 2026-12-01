@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+
++++ faber
+
+import from "zqstage:stage"
+
+@ Fragment
+fn shade(vector<f32, size 3> color) → vector<f32, size 4> {
+    let f32 d ← color[0] * color[1] + 0.2
+    return [d, d, d, 1.0] ↦ vector<f32, size 4>
+}

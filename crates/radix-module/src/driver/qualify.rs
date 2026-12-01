@@ -320,6 +320,20 @@ pub fn qualify_for_target(
                 .filter(|(_, lane)| *lane == crate::driver::RadixLane::Air)
                 .map(|(def_id, _)| def_id),
         );
+        // A manifest-bound graphics stage is dispatchable device code: its body lowers for a
+        // device backend, so it keeps per-operation rounding like a kernel. The pass stays
+        // manifest-blind and the driver supplies the stage definitions. A malformed stage
+        // binding is reported by the strict re-check in WGSL output, never here, so a
+        // non-WGSL target neither fails nor depends on the contents of `wgsl.toml`.
+        #[cfg(feature = "mir-wgsl")]
+        if let Ok(stages) = crate::driver::target_bindings::wgsl_stage_bindings(
+            &config.target_bindings,
+            &unit.hir,
+            &unit.resolver,
+            &unit.interner,
+        ) {
+            device_callables.extend(stages.stages.keys().copied());
+        }
         float_widen::widen(&mut unit.hir, &mut unit.types, &unit.interner, &device_callables);
     }
     praefixum::evaluate(unit, name, body, config.defer_imported_praefixum)

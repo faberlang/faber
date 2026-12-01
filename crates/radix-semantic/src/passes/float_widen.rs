@@ -45,10 +45,12 @@ use radix_types::{MirMathFunction, NumericWidth, Primitive, Type, TypeId, TypeTa
 
 /// Rewrite narrow-float host arithmetic in `hir` to compute in `f64` and round once.
 ///
-/// `device_callables` are definitions that may also be lowered as device callables (proven
-/// eligible helpers under helper admission); their bodies keep per-operation rounding. Kernel
-/// entries, fragments and shader stages are recognized from the function flags. The caller must
-/// supply successfully typechecked HIR with its own arenas, and must not call this for
+/// `device_callables` are definitions that may also be lowered as device callables: proven
+/// eligible helpers under helper admission, AIR-lane functions, and manifest-bound graphics
+/// stages the driver resolves from the target's binding manifest. Their bodies keep
+/// per-operation rounding. This pass inspects no manifest; kernel entries are recognized from
+/// the function flags. The caller must supply successfully typechecked HIR with its own arenas,
+/// and must not call this for
 /// source-preserving targets. Only expression kinds change; ids of rewritten roots and operands
 /// are kept, and new nodes take fresh ids above the module's high-water mark. Declined trees are
 /// walked for nested trees. A second call finds only `f64`-typed arithmetic and changes nothing.
