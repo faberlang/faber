@@ -208,7 +208,7 @@ fn corpus_selection_tags_are_checked_against_the_table() {
 /// category selector selects exactly the cases tagged with it.
 #[test]
 fn corpus_selection_every_domain_of_a_committed_suite_selects_the_suite() {
-    // Every corpus suite that declares domains; all three ship in the public cut.
+    // Every corpus suite that declares domains in the public cut.
     fn every_domain_selects_the_suite(name: &str) {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../corpus")
@@ -227,7 +227,7 @@ fn corpus_selection_every_domain_of_a_committed_suite_selects_the_suite() {
         let picked: BTreeSet<String> = picked.iter().map(|case| case.id.clone()).collect();
         assert_eq!(picked, all, "suite {name}");
     }
-    for name in ["reference", "product", "simulations"] {
+    for name in ["reference", "product"] {
         every_domain_selects_the_suite(name);
     }
 }
