@@ -687,3 +687,63 @@ incipit {
 }",
     );
 }
+
+#[test]
+fn group_outer_lane_inner_composes_coordinates_but_nested_group_is_refused() {
+    struct SetGroup {
+        index: usize,
+        seen: usize,
+    }
+    impl HirVisitorMut for SetGroup {
+        fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+            if let HirExpressionKind::For {
+                filum: Some(filum), ..
+            } = &mut expr.kind
+            {
+                if self.seen == self.index {
+                    filum.mode = radix_hir::HirFilumMode::Group;
+                }
+                self.seen += 1;
+            }
+            radix_hir::visit::walk_expr_mut(self, expr);
+        }
+    }
+    let source = r"incipit {
+        varia tensor<numerus, [2]> rows ← vacua
+        varia tensor<numerus, [3]> cols ← vacua
+        varia tensor<numerus, [2, 3]> grid ← vacua
+        itera ex rows apud [i] filum lane sit row {
+            itera ex cols apud [j] filum lane sit col {
+                grid[[i, j]] ← row + col
+            }
+        }
+    }";
+    let mut fixture = analyze_source_la(source);
+    assert!(fixture.success(), "{:?}", fixture.diagnostics);
+    let hir = fixture.result.hir.as_mut().expect("analyzed HIR");
+    let mut outer = SetGroup { index: 0, seen: 0 };
+    outer.visit_program_mut(hir);
+    assert_eq!(outer.seen, 2);
+    let findings = super::thread_independence::check(
+        hir,
+        &fixture.result.types,
+        &fixture.interner,
+        Target::HirRust,
+    );
+    assert!(findings.is_empty(), "{findings:?}");
+    let mut inner = SetGroup { index: 1, seen: 0 };
+    inner.visit_program_mut(hir);
+    assert_eq!(inner.seen, 2);
+    let findings = super::thread_independence::check(
+        hir,
+        &fixture.result.types,
+        &fixture.interner,
+        Target::HirRust,
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|finding| finding.issue() == Some("filum_group_nested")),
+        "{findings:?}"
+    );
+}
