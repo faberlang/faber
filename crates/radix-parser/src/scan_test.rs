@@ -148,13 +148,15 @@ fn scan_retains_positional_operators_for_semantic_refusal() {
 
 #[test]
 fn scan_order_rejects_a_declared_policy_parameter_and_glyph() {
-    for order in ["V", "∑"] {
+    for order in ["V", "unknown", "∑"] {
         let source = format!(
             "functio t<via V>(tensor<numerus, [4]> xs) → tensor<numerus, [4]> {{ redde scan via summa ex xs apud [i] order {order} filum lane sit value {{ redde value }} }}"
         );
         let result = parse_program_la(&source);
-        assert!(
-            result.errors.iter().any(|error| {
+        let error = result
+            .errors
+            .iter()
+            .find(|error| {
                 error.kind == crate::ParseErrorKind::Expected
                     && error
                         .args
@@ -164,9 +166,11 @@ fn scan_order_rejects_a_declared_policy_parameter_and_glyph() {
                         .args
                         .iter()
                         .any(|arg| arg.name == "keyword" && arg.value == "ascendens aut descendens")
-            }),
-            "{order}: {:?}",
-            result.errors
+            })
+            .unwrap_or_else(|| panic!("{order}: {:?}", result.errors));
+        assert_eq!(
+            &source[error.span.start as usize..error.span.end as usize],
+            order
         );
     }
 }

@@ -1,0 +1,16 @@
++++ toml
+term = "conversion-via-value-value-en"
+kind = "reject"
+category = "conversion"
+grammar = ["via_clause"]
+locale = "en"
+diagnostics = ["SEM016:conversio_via_unknown_hint"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn test(i32 value) {
+    let _ result ← value ↦ i32 via value
+}
+main { }
