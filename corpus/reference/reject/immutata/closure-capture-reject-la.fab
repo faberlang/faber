@@ -1,0 +1,20 @@
++++ toml
+term = "immutata"
+kind = "reject"
+grammar = ["functio_decl", "callable_purity"]
+category = "function"
+canonical = false
+summary = "A readonly closure cannot mutate a captured binding."
+syntax = "() immutata → numerus ∴ fac { x ↑ redde x }"
+locale = "la"
+no_expected = "rejects"
+diagnostic = "SEM010:readonly_mutation_forbidden"
+
+[case.expect]
+check_only = true
+
++++ faber
+functio inspice(numerus x) → numerus {
+    sit () → numerus g ← () immutata → numerus ∴ fac { x ↑ redde x }
+    redde g()
+}

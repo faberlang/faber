@@ -1,0 +1,20 @@
++++ toml
+term = "immutata"
+kind = "reject"
+grammar = ["functio_decl", "callable_purity"]
+category = "function"
+canonical = false
+summary = "A readonly closure cannot mutate a captured binding."
+syntax = "() readonly → int ∴ do { x ↑ return x }"
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM010:readonly_mutation_forbidden"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn inspect(int x) → int {
+    let () → int g ← () readonly → int ∴ do { x ↑ return x }
+    return g()
+}
