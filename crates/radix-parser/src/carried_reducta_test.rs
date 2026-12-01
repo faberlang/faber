@@ -97,6 +97,8 @@ fn carried_reduction_head_shapes_and_stop_statement_parse() {
         "reduce range 4 carry 0 as total let i { stop }",
         "reduce ref map carry 0 as total let key { stop }",
         "reduce exclusive 4 carry 0 as total let i { stop }",
+        "reduce exclusive 4 with inclusive 3 carry 0 as total let i with j { stop }",
+        "reduce range 0 ‥ 3 with 0 … 2 carry 0 as total let i with j { stop }",
         "reduce from xs at [i] carry 0 as total let ? { if condition then stop }",
         "reduce from xs carry 0 as total { stop }",
         "reduce from xs carry 0 as total if condition { stop }",
@@ -120,6 +122,16 @@ fn carried_reduction_head_shapes_and_stop_statement_parse() {
             reduction.clauses.len(),
             if source.contains(", from") { 2 } else { 1 }
         );
+        if source.contains("with inclusive") || source.contains("with 0 … 2") {
+            assert_eq!(reduction.clauses[0].sources.len(), 2);
+            assert_eq!(reduction.bindings[0].len(), 2);
+            assert!(
+                reduction.clauses[0]
+                    .sources
+                    .iter()
+                    .all(|source| matches!(source.kind, ExprKind::Range(_)))
+            );
+        }
         assert_eq!(reduction.bindings.len(), reduction.clauses.len());
         if source.contains("if condition then stop") {
             let StmtKind::If(if_stmt) = &reduction.body.statements[0].kind else {
@@ -138,6 +150,10 @@ fn carried_reduction_head_shapes_and_stop_statement_parse() {
 fn carried_reduction_parser_refusals_have_named_issues() {
     for (source, expected) in [
         ("reduce from xs", "reducta_requires_via"),
+        (
+            "reduce range 0 ‥ 3 with range 0 … 2 carry 0 as total let i with j { stop }",
+            "reducta_requires_via",
+        ),
         (
             "reduce from xs per key carry 0 as total {}",
             "reducta_carry_group_refused",

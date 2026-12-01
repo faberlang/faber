@@ -23,14 +23,14 @@ fn aligned_implied_heads() → int {
 
 @ public
 fn aligned_explicit_heads() → int {
-    let int a ← reduce range 0 ‥ 3 with range 0 … 2 carry 0 as acc let i with j {
+    let int a ← reduce range 0 ‥ 3 with 0 … 2 carry 0 as acc let i with j {
         if j ≺ 0 {
             stop
         }
 
         return acc + i + j
     }
-    return reduce range 3 … 1 with range 2 … 0 carry a as acc let i with j {
+    return reduce range 3 … 1 with 2 … 0 carry a as acc let i with j {
         return acc + i * 10 + j
     }
 }
