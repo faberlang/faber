@@ -730,7 +730,9 @@ impl FunctionLower<'_, '_> {
                         )
                     })?;
                 let payload_rep = rep_of(self.state.input.types, payload_ty)?;
-                if !matches!(payload_rep, Rep::Int | Rep::Float | Rep::Bool) {
+                // A present optional tuple is a runtime list of cells, the same carrier a
+                // plain tuple result uses; the box keeps it under the tuple handle's list tag.
+                if !matches!(payload_rep, Rep::Int | Rep::Float | Rep::Bool | Rep::Tuple) {
                     return Err(crate::lower::decline_not_yet!(
                         "device_call_optional_scalar_result",
                         "device call optional scalar result"

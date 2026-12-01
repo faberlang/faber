@@ -3630,6 +3630,90 @@ fn optional_parameter_function_value_declines() {
     assert_eq!(error.shape, "function value with an optional parameter");
 }
 
+/// A dispatch-target callee (id 0) returning `return_ty`, plus an entry (id 1) that calls it
+/// into `destination_ty` and returns void.
+fn device_call_program(
+    types: &TypeTable,
+    destination_ty: MirType,
+    return_ty: MirType,
+) -> MirProgram {
+    let vacuum = ty(types, Primitive::Void);
+    let mut program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(None),
+        return_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let mut entry = program.functions[0].clone();
+    entry.id = MirFunctionId(1);
+    entry.locals = vec![local(0, destination_ty)];
+    entry.blocks[0].statements = vec![MirStatement {
+        kind: MirStatementKind::Call {
+            destination: Some(MirPlace::local(MirLocalId(0))),
+            callee: MirCallee::Function(MirFunctionId(0)),
+            args: Vec::new(),
+        },
+        span: sample_span(),
+    }];
+    entry.return_ty = vacuum;
+    program.functions.push(entry);
+    program
+}
+
+fn lower_device_call(
+    program: &MirProgram,
+    types: &TypeTable,
+    route: &crate::capability::DeviceRoute,
+) -> Result<Vec<u8>, crate::lower::Decline> {
+    let interner = Interner::new();
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program,
+        types,
+        interner: &interner,
+        entry: Some(MirFunctionId(1)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: Some(route),
+    };
+    lower_program(&input)
+}
+
+#[test]
+fn device_call_optional_tuple_result_crosses_the_bridge_as_a_boxed_tuple() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Int);
+    let tuple = types.intern(Type::Tuple(vec![integer, integer]));
+    let optional_tuple = MirType::semantic(types.option(tuple));
+    let program = device_call_program(&types, optional_tuple, optional_tuple);
+    let mut route = crate::capability::DeviceRoute::default();
+    route.dispatch_targets.insert(MirFunctionId(0));
+
+    let object = lower_device_call(&program, &types, &route)
+        .expect("an optional tuple result crosses the bridge as a boxed tuple cell");
+    assert!(names(&object, crate::abi::device::DEVICE_CALL.name));
+    assert!(names(&object, crate::abi::OPT_SOME.name));
+}
+
+#[test]
+fn device_call_optional_scalar_result_still_refuses_an_unlisted_payload() {
+    let mut types = TypeTable::new();
+    let text_id = types.primitive(Primitive::String);
+    let optional_text = MirType::semantic(types.option(text_id));
+    let program = device_call_program(&types, optional_text, optional_text);
+    let mut route = crate::capability::DeviceRoute::default();
+    route.dispatch_targets.insert(MirFunctionId(0));
+
+    let error = lower_device_call(&program, &types, &route)
+        .expect_err("an optional text result is not a cell the bridge boxes");
+    assert_eq!(error.shape, "device call optional scalar result");
+}
+
 #[test]
 fn decimal_tensor_cells_lower_through_the_raw_carrier() {
     // A stored d64 cell is its i64 mantissa: the element set applies the d64
