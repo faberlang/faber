@@ -249,11 +249,18 @@ fn non_sum_product_nested_reductions_remain_refused_in_term_bodies() {
 }
 
 #[test]
-fn bodyless_boolean_range_reductions_without_element_values_still_require_bodies() {
+fn range_reduction_bodyless_boolean_operators_require_bodies() {
     use crate::test_support::assert_rejects_with_issue_la;
 
     for op in ["omnia", "quilibet"] {
-        for source in ["ante 4", "ex 0 ‥ 4"] {
+        for source in [
+            "ante 4",
+            "ante -2",
+            "usque 0",
+            "usque -1",
+            "ex 0 ‥ 4",
+            "ex 3 … 0",
+        ] {
             let program = format!("incipit {{ nota reducta via {op} {source} }}");
             assert_rejects_with_issue_la(&program, "reducta_range_source_requires_body");
         }
@@ -330,7 +337,14 @@ fn range_reduction_first_preserves_unsigned_member_type() {
 fn range_reduction_first_requires_body() {
     use crate::test_support::assert_rejects_with_issue_la;
 
-    for source in ["ante 4", "usque 0", "ex 0 ‥ 4", "ex 3 … 0"] {
+    for source in [
+        "ante 4",
+        "ante -2",
+        "usque 0",
+        "usque -1",
+        "ex 0 ‥ 4",
+        "ex 3 … 0",
+    ] {
         let program = format!("incipit {{ nota reducta via prima {source} }}");
         assert_rejects_with_issue_la(&program, "reducta_range_source_requires_body");
     }
