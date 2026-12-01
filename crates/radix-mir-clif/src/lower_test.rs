@@ -5136,6 +5136,7 @@ fn custom_edge_policy_resolution_crosses_both_callback_addresses() {
     let tensor = MirType::semantic(types.intern(Type::Tensor(float, shape)));
     let floats = MirType::semantic(float);
     let coordinates = MirType::semantic(offsets);
+    let receiver = MirType::semantic(types.intern(Type::Struct(radix_hir::DefId(9))));
     let parameter = |id: u32, ty: MirType| MirParam {
         local: MirLocalId(id),
         name: None,
@@ -5212,13 +5213,19 @@ fn custom_edge_policy_resolution_crosses_both_callback_addresses() {
             is_async: false,
             is_generator: false,
         });
-        program
-            .functions
-            .push(callback(1, vec![parameter(0, coordinates)], coordinates));
+        program.functions.push(callback(
+            1,
+            vec![parameter(0, receiver), parameter(1, coordinates)],
+            coordinates,
+        ));
         if transform.is_some() {
             program.functions.push(callback(
                 2,
-                vec![parameter(0, coordinates), parameter(1, floats)],
+                vec![
+                    parameter(0, receiver),
+                    parameter(1, coordinates),
+                    parameter(2, floats),
+                ],
                 floats,
             ));
         }
@@ -5250,6 +5257,32 @@ fn custom_edge_policy_resolution_crosses_both_callback_addresses() {
             !names(&bytes, crate::abi::device::TENSOR_LIMES_BUILTIN.name),
             "a custom policy does not resolve as a built-in"
         );
+    }
+
+    // These signatures cannot be called using the bridge ABI. In particular, a missing
+    // receiver shifts every argument, and a failable callback returns an extra status.
+    for invalid in 0..4 {
+        let mut program = program_for(Some(MirFunctionId(2)));
+        match invalid {
+            0 => {
+                program.functions[1].params.remove(0);
+            }
+            1 => program.functions[1].error_ty = Some(ty(&types, Primitive::Int)),
+            2 => program.functions[1].is_generator = true,
+            _ => program.functions[2].return_ty = ty(&types, Primitive::Int),
+        }
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
+            device: Some(&route),
+        };
+        let error = lower_program(&input).expect_err("invalid callback ABI must be declined");
+        assert_eq!(error.shape, "tensor edge callback signature");
     }
 }
 

@@ -437,6 +437,44 @@ impl FunctionLower<'_, '_> {
         self.define_result(destination, Some(resolved), Rep::Tensor)
     }
 
+    /// Reject callback signatures that cannot be invoked using the edge bridge convention.
+    /// The callback remains refused by capability until the host bridge is implemented.
+    fn check_edge_callback(&self, id: MirFunctionId, transform: bool) -> Lowered<()> {
+        let function = self
+            .state
+            .input
+            .program
+            .functions
+            .iter()
+            .find(|function| function.id == id)
+            .ok_or_else(|| Decline::new("unknown tensor edge callback"))?;
+        if function.is_generator
+            || function.error_ty.is_some()
+            || self.state.closure_environment(id).is_some()
+        {
+            return Err(Decline::new("tensor edge callback signature"));
+        }
+        let signature = self.state.signature_for(function)?;
+        let params = &signature.params;
+        let returns = &signature.returns;
+        let arity = if transform { 4 } else { 3 };
+        if params.len() != arity
+            || returns.len() != 1
+            || params[0].value_type != self.state.pointer
+            || params[1].value_type != types::I64
+            || params[2].value_type != types::I64
+            || if transform {
+                !matches!(params[3].value_type, types::I64 | types::I8 | types::F64)
+                    || returns[0].value_type != params[3].value_type
+            } else {
+                returns[0].value_type != types::I64
+            }
+        {
+            return Err(Decline::new("tensor edge callback signature"));
+        }
+        Ok(())
+    }
+
     /// Resolve a pending shifted view under one user edge policy.
     ///
     /// The policy class has no instance fields, so its receiver is an empty record materialized
@@ -463,6 +501,10 @@ impl FunctionLower<'_, '_> {
         let (handle, rep) = self.scalar(receiver)?;
         if rep != Rep::Tensor {
             return Err(Decline::new("tensor edge custom resolution receiver"));
+        }
+        self.check_edge_callback(remap, false)?;
+        if let Some(transform) = transform {
+            self.check_edge_callback(transform, true)?;
         }
         let meta = self.state.input.structs;
         let name = meta
@@ -491,7 +533,7 @@ impl FunctionLower<'_, '_> {
                     .declare_func_in_func(shim, self.builder.func);
                 self.builder.ins().func_addr(pointer, reference)
             }
-            None => self.builder.ins().iconst(types::I64, 0),
+            None => self.builder.ins().iconst(pointer, 0),
         };
         let resolved = self
             .call_runtime(
