@@ -199,6 +199,44 @@ fn valor_conversio_cases_pass_on_clif_jit() {
     }
 }
 
+/// The edge-swift regression (#7769): this declaration-only check-only case once reached the
+/// swift driver entry-less and died on the no-entry trap (exit 70). It now carries an entry, so
+/// the swift route must pass as the program's own run — never through the library-shaped lower
+/// detour that rescues the runner route.
+#[cfg(feature = "hir-swift")]
+#[test]
+fn scan_via_policy_case_passes_on_swift_as_a_plain_entry_run() {
+    let suite = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["corpus", "--target", "swift", "--filter", "scan-via-policy"])
+        .arg(&suite)
+        .output()
+        .expect("run scan-via-policy case on swift");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let row = &records(&output.stdout)[0];
+    assert_eq!(
+        row["case"].as_str().unwrap_or(""),
+        "keyword/scan/scan-via-policy-en.fab",
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert_eq!(
+        row["status"],
+        "pass",
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    // The verdict came from executing the emitted program (entry present, silent run),
+    // not from the check --lower detour that rescues library-shaped refusals.
+    assert_eq!(row["phase"], "run", "{row}");
+    assert!(row.get("lower_command").is_none(), "{row}");
+    assert_eq!(row["exit"], 0, "{row}");
+}
+
 #[cfg(feature = "mir-clif")]
 #[test]
 fn corpus_runs_a_package_case_with_its_manifest_args_on_clif_jit() {
