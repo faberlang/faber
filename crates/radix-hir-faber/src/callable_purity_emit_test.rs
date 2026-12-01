@@ -258,3 +258,130 @@ fn readonly_modifier_emits_before_free_and_pure() {
         "functio compute() readonly free pure → int\n"
     );
 }
+
+#[test]
+fn interface_sizes_emit_in_order_before_methods_with_localized_keywords() {
+    struct English;
+    impl KeywordSurface for English {
+        fn keyword(&self, kind: TokenKind) -> &str {
+            match kind {
+                TokenKind::Magnitudo => "size",
+                TokenKind::Fixum => "const",
+                _ => panic!("unexpected keyword: {kind:?}"),
+            }
+        }
+        fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &str {
+            match id {
+                radix_lexer::KeywordId::Implendum => "interface",
+                radix_lexer::KeywordId::Fixum => "const",
+                radix_lexer::KeywordId::Functio => "fn",
+                _ => panic!("unexpected contextual keyword: {id:?}"),
+            }
+        }
+        fn type_surface(&self, _: TypeBindingKind) -> &str {
+            panic!("unexpected type")
+        }
+    }
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let name = interner.intern("Shape");
+    let width = interner.intern("Width");
+    let height = interner.intern("Height");
+    let method = interner.intern("draw");
+    let interface = HirInterface {
+        name,
+        type_params: vec![],
+        sizes: vec![
+            radix_hir::HirInterfaceSize {
+                def_id: DefId(2),
+                annotations: vec![],
+                name: width,
+                span: Span::new(0, 0),
+            },
+            radix_hir::HirInterfaceSize {
+                def_id: DefId(3),
+                annotations: vec![],
+                name: height,
+                span: Span::new(0, 0),
+            },
+        ],
+        methods: vec![HirInterfaceMethod {
+            def_id: DefId(1),
+            availability: vec![],
+            name: method,
+            params: vec![],
+            ret_ty: None,
+            err_ty: None,
+            posture: radix_syntax::CallablePosture::SyncFinite,
+            is_free: false,
+            is_pure: false,
+            is_readonly: false,
+            span: Span::new(0, 0),
+        }],
+    };
+    let codegen = crate::FaberCodegen::new(&types, &interner);
+    struct Reader(bool);
+    impl radix_lexer::KeywordPack for Reader {
+        fn pack_id(&self) -> &'static str {
+            if self.0 { "en" } else { "la" }
+        }
+        fn keyword_token_kind(&self, _: &str) -> Option<TokenKind> {
+            None
+        }
+        fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+            if !self.0 {
+                return None;
+            }
+            match text {
+                "interface" => Some("implendum"),
+                "const" => Some("fixum"),
+                "size" => Some("magnitudo"),
+                "fn" => Some("functio"),
+                _ => None,
+            }
+        }
+        fn type_latin_key(&self, _: &str) -> Option<&str> {
+            None
+        }
+        fn type_surfaces(&self) -> Vec<(String, String)> {
+            Vec::new()
+        }
+        fn keyword_suggestion(&self, _: &str) -> Option<String> {
+            None
+        }
+    }
+    let mut writer = CodeWriter::new();
+    codegen.generate_interface(&interface, &FxHashMap::default(), &English, &mut writer);
+    let english = writer.finish();
+    assert_eq!(
+        english,
+        "interface Shape {\n    const size Width\n    const size Height\n    fn draw()\n}\n"
+    );
+    let mut writer = CodeWriter::new();
+    codegen.generate_interface(&interface, &FxHashMap::default(), &Surface, &mut writer);
+    let latin = writer.finish();
+    assert_eq!(
+        latin,
+        "implendum Shape {\n    fixum magnitudo Width\n    fixum magnitudo Height\n    functio draw()\n}\n"
+    );
+    for (source, english) in [(&english, true), (&latin, false)] {
+        let parsed =
+            radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &Reader(english)));
+        assert!(parsed.success(), "{source}: {:?}", parsed.errors);
+        let radix_syntax::StmtKind::Interface(interface) =
+            &parsed.program.as_ref().unwrap().statements[0].kind
+        else {
+            panic!("expected interface");
+        };
+        assert_eq!(interface.sizes.len(), 2);
+        assert_eq!(
+            parsed.interner.resolve(interface.sizes[0].name.name),
+            "Width"
+        );
+        assert_eq!(
+            parsed.interner.resolve(interface.sizes[1].name.name),
+            "Height"
+        );
+        assert_eq!(interface.methods.len(), 1);
+    }
+}

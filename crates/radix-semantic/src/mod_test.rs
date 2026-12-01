@@ -833,3 +833,60 @@ fn symbolic_operator_ast_slots_lower_only_enclosing_policy_names() {
         }
     }
 }
+
+#[test]
+fn interface_size_rows_are_preserved_by_lowering() {
+    use radix_hir::HirItemKind;
+    use radix_syntax::{Ident, InterfaceSize, StmtKind};
+
+    let parsed = radix_parser::parse(crate::test_support::lex_latin(
+        "implendum Forma { functio lege() → numerus }",
+    ));
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let mut interner = parsed.interner;
+    let mut program = parsed.program.unwrap();
+    let StmtKind::Interface(interface) = &mut program.statements[0].kind else {
+        panic!("expected interface");
+    };
+    let span = interface.methods[0].span;
+    let names = [interner.intern("N"), interner.intern("M")];
+    for name in names {
+        interface.sizes.push(InterfaceSize {
+            leading_trivia: Vec::new(),
+            annotations: Vec::new(),
+            name: Ident { name, span },
+            span,
+        });
+    }
+    let mut resolver = crate::scope::Resolver::new();
+    let mut types = crate::TypeTable::new();
+    let mut lowerer = crate::lower::Lowerer::new_with_contracts(
+        &mut resolver,
+        &mut types,
+        &mut interner,
+        None,
+        None,
+        None,
+    );
+    let module = lowerer.lower_program(&program);
+    assert!(lowerer.take_errors().is_empty());
+    let interface = module
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Interface(interface) => Some(interface),
+            _ => None,
+        })
+        .expect("interface HIR");
+    assert_eq!(interface.methods.len(), 1);
+    assert_eq!(interface.sizes.len(), 2);
+    assert_eq!(
+        interface
+            .sizes
+            .iter()
+            .map(|size| size.name)
+            .collect::<Vec<_>>(),
+        names
+    );
+    assert!(interface.sizes.iter().all(|size| size.span == span));
+}

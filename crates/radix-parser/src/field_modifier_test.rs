@@ -113,6 +113,61 @@ fn issue_count(source: &str, issue: &str) -> usize {
 }
 
 #[test]
+fn interface_assoc_size_declarations_preserve_names_and_methods() {
+    let source = "implendum Forma { fixum magnitudo N functio lege() → numerus fixum magnitudo M }";
+    let parsed = parse_ok_la(source);
+    let StmtKind::Interface(interface) = &parsed.program.as_ref().unwrap().statements[0].kind
+    else {
+        panic!("expected interface");
+    };
+    assert_eq!(interface.sizes.len(), 2);
+    assert_eq!(parsed.interner.resolve(interface.sizes[0].name.name), "N");
+    assert_eq!(parsed.interner.resolve(interface.sizes[1].name.name), "M");
+    assert_eq!(interface.methods.len(), 1);
+    for size in &interface.sizes {
+        let text = &source[size.span.start as usize..size.span.end as usize];
+        assert!(text.starts_with("fixum magnitudo "), "{text}");
+    }
+}
+
+#[test]
+fn interface_assoc_size_retains_annotations_and_trivia() {
+    let source = "implendum Forma {\n    # width\n    @ publica\n    fixum magnitudo N\n    functio lege()\n}";
+    let parsed = parse_ok_la(source);
+    let StmtKind::Interface(interface) = &parsed.program.as_ref().unwrap().statements[0].kind
+    else {
+        panic!("expected interface");
+    };
+    assert_eq!(interface.sizes.len(), 1);
+    assert_eq!(interface.sizes[0].annotations.len(), 1);
+    assert!(interface.sizes[0].leading_trivia.iter().any(|trivia| matches!(
+        trivia,
+        radix_syntax::Trivia::CommentLine(comment) if parsed.interner.resolve(comment.text) == " width"
+    )));
+    assert_eq!(interface.methods.len(), 1);
+}
+
+#[test]
+fn interface_assoc_size_initializer_recovery_preserves_following_declaration() {
+    let source = "implendum Forma { fixum magnitudo N = 3 fixum magnitudo M functio lege() }";
+    let parsed = parse_program_la(source);
+    assert_eq!(parsed.errors.len(), 1);
+    assert!(has_arg(
+        &parsed.errors[0],
+        "issue",
+        "interface_assoc_size_initializer"
+    ));
+    let StmtKind::Interface(interface) = &parsed.program.as_ref().unwrap().statements[0].kind
+    else {
+        panic!("expected interface");
+    };
+    assert_eq!(interface.sizes.len(), 2);
+    assert_eq!(parsed.interner.resolve(interface.sizes[0].name.name), "N");
+    assert_eq!(parsed.interner.resolve(interface.sizes[1].name.name), "M");
+    assert_eq!(interface.methods.len(), 1);
+}
+
+#[test]
 fn interface_assoc_size_initializer_is_refused() {
     let source = "implendum Forma { fixum magnitudo N = 3 functio lege() → numerus }";
     assert_eq!(issue_count(source, "interface_assoc_size_initializer"), 1);

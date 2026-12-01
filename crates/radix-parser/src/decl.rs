@@ -2039,6 +2039,7 @@ impl Parser {
     /// interface-member := assoc-size-sig | method-sig
     /// assoc-size-sig := annotation* fixum magnitudo ident
     /// method-sig := annotation* functio ident ( params ) modifiers [posture] [arrow type]
+    /// size-decl := annotation* fixum magnitudo ident
     /// ```
     ///
     /// Interface methods deliberately reuse function parameter and modifier

@@ -82,6 +82,23 @@ fn marker_kinds(function: &radix_syntax::FuncDecl) -> Vec<Option<NumericParamKin
 }
 
 #[test]
+fn interface_assoc_size_declarations_parse_in_english() {
+    let result = parse_with_surface(
+        "interface Shape { const size N fn draw() const size M }",
+        true,
+    );
+    assert!(result.success(), "{:?}", result.errors);
+    let StmtKind::Interface(interface) = &result.program.as_ref().unwrap().statements[0].kind
+    else {
+        panic!("expected interface");
+    };
+    assert_eq!(interface.sizes.len(), 2);
+    assert_eq!(result.interner.resolve(interface.sizes[0].name.name), "N");
+    assert_eq!(result.interner.resolve(interface.sizes[1].name.name), "M");
+    assert_eq!(interface.methods.len(), 1);
+}
+
+#[test]
 fn interface_assoc_size_initializer_is_refused_in_english() {
     let result = parse_with_surface("interface Shape { const size N = 3 }", true);
     assert!(

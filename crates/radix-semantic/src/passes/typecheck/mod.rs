@@ -593,6 +593,9 @@ pub(crate) struct TypeChecker<'a> {
     /// Interface method contracts available to method lookup.
     pub interfaces: FxHashMap<DefId, FxHashMap<Symbol, InterfaceMethodInfo>>,
 
+    /// Locally declared associated size requirements, in declaration order.
+    pub interface_sizes: FxHashMap<DefId, Vec<Symbol>>,
+
     /// Declared `implet` contracts of local genus declarations in item order,
     /// with their spans, so contract resolution reports deterministically.
     pub struct_implements: Vec<(DefId, radix_lexer::Span, Vec<radix_types::ContractRef>)>,
@@ -1103,6 +1106,7 @@ impl<'a> TypeChecker<'a> {
             structs: FxHashMap::default(),
             json_structs: FxHashSet::default(),
             interfaces: FxHashMap::default(),
+            interface_sizes: FxHashMap::default(),
             struct_implements: Vec::new(),
             implemented_interfaces: FxHashMap::default(),
             implemented_contracts: FxHashMap::default(),

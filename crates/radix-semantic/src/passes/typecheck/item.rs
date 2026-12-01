@@ -353,6 +353,15 @@ impl TypeChecker<'_> {
                 }
             }
             HirItemKind::Interface(interface_item) => {
+                // Until conformance carries size requirements across modules, accepting
+                // these declarations would silently admit incomplete implementations.
+                for size in &interface_item.sizes {
+                    self.error_issue(
+                        SemanticErrorKind::TypeMismatch,
+                        "interface_assoc_size_unsupported_not_yet",
+                        size.span,
+                    );
+                }
                 self.validate_numeric_type_param_defaults(&interface_item.type_params);
                 for method in &interface_item.methods {
                     for param in &method.params {

@@ -738,6 +738,20 @@ fn tensor_type_directed_symbolic_reshape_diagnostic_rows() {
 }
 
 #[test]
+fn interface_assoc_size_temporary_refusal_has_en_and_la_rows() {
+    for locale in ["en", "la"] {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../locale/{locale}/pack.toml"));
+        let text = fs::read_to_string(path).expect("read pack");
+        let pack: toml::Table = text.parse().expect("parse pack");
+        let row =
+            &pack["diagnostics"]["SEM010"]["issues"]["interface_assoc_size_unsupported_not_yet"];
+        assert!(row["message"].as_str().is_some_and(|s| !s.is_empty()));
+        assert!(row["help"].as_str().is_some_and(|s| !s.is_empty()));
+    }
+}
+
+#[test]
 fn gpu_builtin_device_function_help_names_surviving_surfaces() {
     let args = [DiagnosticArg::new(
         "issue",

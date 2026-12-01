@@ -376,6 +376,16 @@ impl TypeChecker<'_> {
         }
 
         self.interfaces.insert(def_id, methods);
+        let mut seen = FxHashSet::default();
+        self.interface_sizes.insert(
+            def_id,
+            interface_item
+                .sizes
+                .iter()
+                .map(|size| size.name)
+                .filter(|name| seen.insert(*name))
+                .collect(),
+        );
         // Keep declaration order: contract arity uses this row's length, and
         // argument substitution zips these names with a contract reference's args.
         self.type_params_by_def.insert(

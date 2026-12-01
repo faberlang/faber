@@ -123,3 +123,54 @@ fn implements_missing_method_names_record_contract_method() {
         ],
     );
 }
+
+#[test]
+fn interface_assoc_size_is_refused_until_conformance_is_available() {
+    for source in [
+        "implendum Forma { fixum magnitudo N }",
+        "implendum Forma { fixum magnitudo N functio lege() → numerus } genus P implet Forma { functio lege() → numerus { redde 1 } }",
+    ] {
+        test_support::assert_rejects_with_issue_la(
+            source,
+            "interface_assoc_size_unsupported_not_yet",
+        );
+    }
+    test_support::assert_accepts_la("implendum Forma { functio lege() → numerus }");
+}
+
+#[test]
+fn interface_assoc_size_collection_preserves_order_and_deduplicates() {
+    use radix_hir::HirItemKind;
+    use radix_target::Target;
+
+    let parsed = radix_parser::parse(crate::test_support::lex_latin(
+        "implendum Forma { fixum magnitudo N fixum magnitudo M fixum magnitudo N }\nimplendum Vacuum { }",
+    ));
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let mut interner = parsed.interner;
+    let n = interner.intern("N");
+    let m = interner.intern("M");
+    let mut resolver = crate::scope::Resolver::new();
+    let mut types = crate::TypeTable::new();
+    let mut lowerer = crate::lower::Lowerer::new_with_contracts(
+        &mut resolver,
+        &mut types,
+        &mut interner,
+        None,
+        None,
+        None,
+    );
+    let module = lowerer.lower_program(&parsed.program.unwrap());
+    assert!(lowerer.take_errors().is_empty());
+    let ids: Vec<_> = module
+        .items
+        .iter()
+        .filter_map(|item| matches!(item.kind, HirItemKind::Interface(_)).then_some(item.def_id))
+        .collect();
+    assert_eq!(ids.len(), 2);
+    let mut checker =
+        super::TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
+    checker.collect_items(&module);
+    assert_eq!(checker.interface_sizes.get(&ids[0]), Some(&vec![n, m]));
+    assert_eq!(checker.interface_sizes.get(&ids[1]), Some(&vec![]));
+}

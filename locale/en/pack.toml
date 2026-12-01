@@ -3227,6 +3227,10 @@ help = "write the contract with its type arguments in full, e.g. Orderable<Perso
 message = "{genus}.{method} does not match {contract}: expected {expected}, found {found}"
 help = "give {method} the parameter types and postures, return type and alternate-exit type of {contract}"
 
+[diagnostics.SEM010.issues.interface_assoc_size_unsupported_not_yet]
+message = "interface associated sizes are not supported yet"
+help = "remove the associated size until conformance checking supports it"
+
 [diagnostics.SEM010.issues.implet_missing_assoc_size]
 message = "{genus} does not declare associated size {size} of {contract}"
 help = "declare const size {size} on {genus}"
