@@ -559,14 +559,15 @@ fn check_structure(
 ) -> Result<(), Box<Diagnostic>> {
     let unparsed = |side: &str, diagnostics: &[Diagnostic]| {
         Box::new(
-            Diagnostic::error(format!(
-                "canonical Faber output failed structure check: {side} could not be parsed: {}",
-                diagnostics_summary(diagnostics)
-            ))
+            Diagnostic::from_id_bridged_with_message(
+                crate::diagnostics::DiagnosticId::StructureCheckFailed,
+                format!(
+                    "canonical Faber output failed structure check: {side} could not be parsed: {}",
+                    diagnostics_summary(diagnostics)
+                ),
+            )
             .with_phase(crate::diagnostics::DiagnosticPhase::Codegen)
-            .with_code("CODEGEN006")
-            .with_file(name.to_owned())
-            .with_arg("issue", "structure_check_failed"),
+            .with_file(name.to_owned()),
         )
     };
     let expected = parse_inventory(session, name, source).map_err(|diagnostics| unparsed("source", &diagnostics))?;
@@ -597,25 +598,24 @@ fn structure_loss(name: &str, source: &str, first: &LostConstruct, all: &[LostCo
     } else {
         format!(" in suite `{}`", first.suite)
     };
-    let mut diagnostic = Diagnostic::error(String::new())
-        .with_phase(crate::diagnostics::DiagnosticPhase::Codegen)
-        .with_code("CODEGEN006")
-        .with_arg("issue", "ast_construct_dropped")
-        .with_arg("construct", first.construct.clone())
-        .with_arg("suite", first.suite.clone())
-        .with_arg("source_count", first.source_count.to_string())
-        .with_arg("output_count", first.output_count.to_string())
-        .with_arg(
-            "lost",
-            all.iter()
-                .map(|lost| {
-                    format!("{} {}", lost.suite, lost.construct)
-                        .trim()
-                        .to_owned()
-                })
-                .collect::<Vec<_>>()
-                .join(", "),
-        );
+    let mut diagnostic =
+        Diagnostic::from_id_bridged_with_message(crate::diagnostics::DiagnosticId::AstConstructDropped, String::new())
+            .with_phase(crate::diagnostics::DiagnosticPhase::Codegen)
+            .with_arg("construct", first.construct.clone())
+            .with_arg("suite", first.suite.clone())
+            .with_arg("source_count", first.source_count.to_string())
+            .with_arg("output_count", first.output_count.to_string())
+            .with_arg(
+                "lost",
+                all.iter()
+                    .map(|lost| {
+                        format!("{} {}", lost.suite, lost.construct)
+                            .trim()
+                            .to_owned()
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
     // Spans are relative to the peeled body; the line is shifted back onto the
     // physical document.
     if let Ok(peeled) = peel_raw_source(name, source) {
@@ -680,7 +680,7 @@ pub(crate) fn revalidate_emitted_output(
     let prepared = prepare_program_module_for_name(name, emitted, &revalidation_session).map_err(|diagnostic| {
         Box::new(revalidation_failure(
             name,
-            "variant_path_spelling_reanalysis_failed",
+            crate::diagnostics::DiagnosticId::VariantPathSpellingReanalysisFailed,
             format!("preparing emitted output failed: {}", diagnostic.message),
             expected_variants.len(),
             None,
@@ -698,7 +698,7 @@ pub(crate) fn revalidate_emitted_output(
         Ok(reanalysis) if reanalysis.diagnostics.iter().any(Diagnostic::is_error) => {
             return Err(Box::new(revalidation_failure(
                 name,
-                "variant_path_spelling_reanalysis_failed",
+                crate::diagnostics::DiagnosticId::VariantPathSpellingReanalysisFailed,
                 diagnostics_summary(&reanalysis.diagnostics),
                 expected_variants.len(),
                 None,
@@ -708,7 +708,7 @@ pub(crate) fn revalidate_emitted_output(
         Err(diagnostics) => {
             return Err(Box::new(revalidation_failure(
                 name,
-                "variant_path_spelling_reanalysis_failed",
+                crate::diagnostics::DiagnosticId::VariantPathSpellingReanalysisFailed,
                 diagnostics_summary(&diagnostics),
                 expected_variants.len(),
                 None,
@@ -727,7 +727,7 @@ pub(crate) fn revalidate_emitted_output(
     if actual_variants != expected_variants {
         return Err(Box::new(revalidation_failure(
             name,
-            "variant_path_spelling_multiset_diverged",
+            crate::diagnostics::DiagnosticId::VariantPathSpellingMultisetDiverged,
             "emitted variant-path spellings differ from the input",
             expected_variants.len(),
             Some(actual_variants.len()),
@@ -758,14 +758,14 @@ pub(crate) fn revalidate_emitted_output(
             .iter()
             .any(|(key, expected)| actual_types.keyed.get(key) != Some(expected));
     if keyed_diverged || actual_types.unkeyed != expected_types.unkeyed {
-        let issue = if keyed_diverged {
-            "authored_type_form_map_diverged"
+        let id = if keyed_diverged {
+            crate::diagnostics::DiagnosticId::AuthoredTypeFormMapDiverged
         } else {
-            "authored_type_form_count_diverged"
+            crate::diagnostics::DiagnosticId::AuthoredTypeFormCountDiverged
         };
         return Err(Box::new(revalidation_failure(
             name,
-            issue,
+            id,
             "emitted authored type forms differ from the input",
             expected_types.total(),
             Some(actual_types.total()),
@@ -787,14 +787,15 @@ pub(crate) fn revalidate_emitted_output(
 /// different canonical HIR fingerprint than the input, so the caller withholds output.
 /// The first difference carries a segment and excerpts, not a reconstructed source span.
 fn meaning_divergence(name: &str, difference: &super::meaning::MeaningDifference) -> Diagnostic {
-    Diagnostic::error(format!(
-        "canonical Faber output failed re-validation: the emitted program means something else; first difference in {}: expected `{}`, emitted `{}`",
-        difference.segment, difference.expected, difference.actual
-    ))
+    Diagnostic::from_id_bridged_with_message(
+        crate::diagnostics::DiagnosticId::HirMeaningDiverged,
+        format!(
+            "canonical Faber output failed re-validation: the emitted program means something else; first difference in {}: expected `{}`, emitted `{}`",
+            difference.segment, difference.expected, difference.actual
+        ),
+    )
     .with_phase(crate::diagnostics::DiagnosticPhase::Codegen)
-    .with_code("CODEGEN006")
     .with_file(name.to_owned())
-    .with_arg("issue", "hir_meaning_diverged")
     .with_arg("segment", difference.segment.clone())
     .with_arg("expected", difference.expected.clone())
     .with_arg("actual", difference.actual.clone())
@@ -1618,17 +1619,18 @@ pub(crate) fn variant_path_spelling_multiset(
 /// as on analysis failure, and omits that named argument rather than inventing a zero.
 fn revalidation_failure(
     name: &str,
-    issue: &str,
+    id: crate::diagnostics::DiagnosticId,
     detail: impl Into<String>,
     expected_count: usize,
     actual_count: Option<usize>,
 ) -> Diagnostic {
-    let mut diagnostic = Diagnostic::error(format!("canonical Faber output failed re-validation: {}", detail.into()))
-        .with_phase(crate::diagnostics::DiagnosticPhase::Codegen)
-        .with_code("CODEGEN006")
-        .with_file(name.to_owned())
-        .with_arg("issue", issue)
-        .with_arg("expected_count", expected_count.to_string());
+    let mut diagnostic = Diagnostic::from_id_bridged_with_message(
+        id,
+        format!("canonical Faber output failed re-validation: {}", detail.into()),
+    )
+    .with_phase(crate::diagnostics::DiagnosticPhase::Codegen)
+    .with_file(name.to_owned())
+    .with_arg("expected_count", expected_count.to_string());
     if let Some(actual_count) = actual_count {
         diagnostic = diagnostic.with_arg("actual_count", actual_count.to_string());
     }

@@ -290,8 +290,7 @@ pub fn run_swift(
             Ok(source) => source,
             Err(error) => {
                 let diag = radix::module::Diagnostic::io_error(&input, &error)
-                    .with_code("IO001")
-                    .with_arg("issue", "source_read_failed");
+                    .with_bridged_id(radix::module::diagnostics::DiagnosticId::SourceReadFailed);
                 crate::package::build_recipe::report_and_exit_mode(
                     std::slice::from_ref(&diag),
                     pack.as_ref(),

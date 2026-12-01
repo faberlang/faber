@@ -65,7 +65,10 @@ pub const PACKAGE_DIAGNOSTIC_CODE: &str = "PKG001";
 pub fn package_diagnostic_error(
     message: impl Into<String>,
 ) -> radix::module::diagnostics::Diagnostic {
-    radix::module::diagnostics::Diagnostic::error(message).with_code(PACKAGE_DIAGNOSTIC_CODE)
+    radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
+        radix::module::diagnostics::DiagnosticId::PackageBuildFailed,
+        message,
+    )
 }
 
 /// A package diagnostic for a feature this crate will never support (language
@@ -81,7 +84,10 @@ pub fn package_impossible(message: impl Into<String>) -> radix::module::diagnost
 /// `package_feature_not_yet` so the renderer and callers can tell a designed gap
 /// from the issue-less [`package_impossible`] refusal.
 pub fn package_not_yet(message: impl Into<String>) -> radix::module::diagnostics::Diagnostic {
-    package_diagnostic_error(message).with_arg("issue", "package_feature_not_yet")
+    radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
+        radix::module::diagnostics::DiagnosticId::PackageFeatureNotYet,
+        message,
+    )
 }
 
 #[cfg(test)]

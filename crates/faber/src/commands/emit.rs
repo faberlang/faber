@@ -431,8 +431,9 @@ pub(super) fn compile_regular_single_file_emit(
                     output: None,
                     diagnostics: vec![
                         radix::module::diagnostics::Diagnostic::io_error(Path::new(first), &error)
-                            .with_code("IO001")
-                            .with_arg("issue", "source_stage_failed"),
+                            .with_bridged_id(
+                                radix::module::diagnostics::DiagnosticId::SourceStageFailed,
+                            ),
                     ],
                 };
             }
@@ -714,12 +715,11 @@ pub(super) fn typescript_test_only_source_diagnostic(
         return None;
     }
     Some(
-        radix::module::diagnostics::Diagnostic::error(
+        radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
+            radix::module::diagnostics::DiagnosticId::TestOnlySource,
             "this file holds only a `+++ faber test` section; there is no program to build or run",
         )
-        .with_code("PKG001")
         .with_file(path.display().to_string())
-        .with_arg("issue", "test_only_source")
         .with_arg("remediation", "use_faber_test"),
     )
 }
@@ -943,9 +943,9 @@ pub(super) fn emit_through_package_analysis(
             return radix::CompileResult {
                 output: None,
                 diagnostics: vec![
-                    radix::module::diagnostics::Diagnostic::io_error(&input, &err)
-                        .with_code("IO001")
-                        .with_arg("issue", "source_read_failed"),
+                    radix::module::diagnostics::Diagnostic::io_error(&input, &err).with_bridged_id(
+                        radix::module::diagnostics::DiagnosticId::SourceReadFailed,
+                    ),
                 ],
             };
         }

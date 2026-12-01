@@ -753,6 +753,21 @@ impl Diagnostic {
         self
     }
 
+    /// Attach a [`DiagnosticId`] and populate its bridged legacy `(code, issue)` identity
+    /// on an existing diagnostic (such as one built by [`Diagnostic::io_error`]).
+    #[must_use]
+    pub fn with_bridged_id(mut self, id: DiagnosticId) -> Self {
+        let legacy = id.legacy_identity();
+        self.diagnostic_id = Some(id);
+        self.code = Some(legacy.code);
+        if let Some(issue) = legacy.issue
+            && self.issue().is_none()
+        {
+            self.args.push(DiagnosticArg::new("issue", issue));
+        }
+        self
+    }
+
     /// Return the attached central-registry [`DiagnosticId`], if any.
     #[must_use]
     pub fn diagnostic_id(&self) -> Option<DiagnosticId> {
@@ -833,6 +848,7 @@ impl Diagnostic {
     #[must_use]
     pub fn with_args(mut self, args: Vec<DiagnosticArg>) -> Self {
         self.args = args;
+        self.refine_envelope_id();
         self
     }
 
@@ -843,7 +859,39 @@ impl Diagnostic {
     #[must_use]
     pub fn with_arg(mut self, name: &'static str, value: impl Into<String>) -> Self {
         self.args.push(DiagnosticArg::new(name, value));
+        if name == "issue" {
+            self.refine_envelope_id();
+        }
         self
+    }
+
+    /// When a diagnostic starts from a base envelope [`DiagnosticId`] (`CODEGEN001`,
+    /// `PKG001`, or `INFO001`) and later receives an `"issue"` argument, refine
+    /// `diagnostic_id` to the specific registered identity (or `_not_yet` gap class).
+    fn refine_envelope_id(&mut self) {
+        if !matches!(
+            self.diagnostic_id,
+            Some(
+                DiagnosticId::CodegenSourceReemissionFailed
+                    | DiagnosticId::PackageBuildFailed
+                    | DiagnosticId::KernelSerializedOnDevice
+            )
+        ) {
+            return;
+        }
+        let Some(code) = self.code else {
+            return;
+        };
+        let Some(issue) = self.issue() else {
+            return;
+        };
+        if let Some(specific) = crate::lookup_by_legacy(code, Some(issue)) {
+            self.diagnostic_id = Some(specific);
+        } else if code == "CODEGEN001" && issue.ends_with("_not_yet") {
+            self.diagnostic_id = Some(DiagnosticId::CodegenUnsupportedNotYet);
+        } else if code == "PKG001" && issue.ends_with("_not_yet") {
+            self.diagnostic_id = Some(DiagnosticId::PackageFeatureNotYet);
+        }
     }
 
     /// Replace severity for explicit command policy, including promotion or downgrade.
@@ -1034,9 +1082,11 @@ impl Diagnostic {
     /// may attach a span or issue afterward. No backend or renderer is invoked.
     #[must_use]
     pub fn codegen_error(message: &str) -> Self {
-        Self::error(format!("code generation failed: {message}"))
-            .with_phase(DiagnosticPhase::Codegen)
-            .with_code("CODEGEN001")
+        Self::from_id_bridged_with_message(
+            DiagnosticId::CodegenSourceReemissionFailed,
+            format!("code generation failed: {message}"),
+        )
+        .with_phase(DiagnosticPhase::Codegen)
     }
 }
 

@@ -555,9 +555,9 @@ pub fn run_default_engine_or_decline(
             Ok(dir) => Some(dir),
             Err(error) => {
                 return DefaultDecline::Refused(vec![
-                    Diagnostic::io_error(input, &error)
-                        .with_code("IO001")
-                        .with_arg("issue", "source_stage_failed"),
+                    Diagnostic::io_error(input, &error).with_bridged_id(
+                        radix::module::diagnostics::DiagnosticId::SourceStageFailed,
+                    ),
                 ]);
             }
         }

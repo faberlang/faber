@@ -2528,9 +2528,8 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
         args: &[(&'static str, String)],
     ) {
-        let error_kind = SemanticErrorKind::Warning(kind);
-        let id = super::diagnostic_ids::resolve_typecheck_id(error_kind, issue);
-        let mut error = SemanticError::from_id(id, error_kind, span);
+        let mut error =
+            super::diagnostic_ids::typecheck_error(SemanticErrorKind::Warning(kind), issue, span);
         for (name, value) in args {
             error = error.with_arg(name, value.clone());
         }

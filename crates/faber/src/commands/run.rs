@@ -1730,7 +1730,8 @@ fn resolve_route_options(
             .map_or(DeviceSelection::Auto, package::DeviceChoice::selection);
         let workers = if let Some(threads) = args.threads {
             if selection != DeviceSelection::Cpu {
-                return Err(Box::new(Diagnostic::error(
+                return Err(Box::new(Diagnostic::from_id_bridged_with_message(
+                    radix::module::diagnostics::DiagnosticId::CliThreadsRequiresCpuDevice,
                     "`--threads` requires `--device cpu`",
                 )));
             }

@@ -1040,12 +1040,12 @@ pub fn library_resolve_diagnostic(file: &Path, err: LibraryResolveError) -> Diag
         // compact header. No row exists for this issue, so leave it uncoded to keep the setup
         // hint visible even without a pack. Named arguments still identify the failure.
         LibraryResolveError::LibraryHomeMissing { specifier, hint } => {
-            Diagnostic::error(format!(
-                "library import `{specifier}` needs a public library home; {hint}"
-            ))
+            Diagnostic::from_id_bridged_with_message(
+                radix_module::diagnostics::DiagnosticId::MissingLibraryHome,
+                format!("library import `{specifier}` needs a public library home; {hint}"),
+            )
             .with_phase(radix_module::diagnostics::DiagnosticPhase::Analysis)
             .with_file(file.display().to_string())
-            .with_arg("issue", "missing_library_home")
             .with_arg("specifier", specifier)
         }
         LibraryResolveError::LockedPackageMissing {

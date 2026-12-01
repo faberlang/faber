@@ -172,7 +172,7 @@ fn host_call_diagnostic(
             definition_span: None,
         },
     )
-    .with_code("SEM008")
+    .with_bridged_id(radix_module::diagnostics::DiagnosticId::KernelHostCall)
     .with_arg("callee", callee)
     .with_arg("reason", "not_a_kernel")
 }

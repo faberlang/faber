@@ -221,7 +221,10 @@ pub struct LibraryImportBinding {
 pub(crate) fn package_diagnostic_error(
     message: impl Into<String>,
 ) -> radix_module::diagnostics::Diagnostic {
-    radix_module::diagnostics::Diagnostic::error(message).with_code("PKG001")
+    radix_module::diagnostics::Diagnostic::from_id_bridged_with_message(
+        radix_module::diagnostics::DiagnosticId::PackageBuildFailed,
+        message,
+    )
 }
 
 #[cfg(test)]

@@ -67,7 +67,7 @@ pub fn forbid_contract_environment(analysis: &AnalyzedModule, consumer: &str) ->
 /// Source filename and line context are not attached here.
 fn mismatch_diagnostic(error: SpannedCodegenError) -> Box<crate::Diagnostic> {
     let mut diagnostic = crate::Diagnostic::codegen_error(&error.message)
-        .with_code("PKG001")
+        .with_bridged_id(crate::diagnostics::DiagnosticId::ContractTargetMismatch)
         .with_args(error.args);
     if let Some(span) = error.span {
         diagnostic = diagnostic.with_span(span);

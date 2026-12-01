@@ -283,16 +283,14 @@ pub fn stage_no_package_source(input: &Path, scratch: &Path) -> Result<PathBuf, 
     let source = std::fs::read_to_string(input).map_err(|err| {
         Box::new(
             Diagnostic::io_error(input, &err)
-                .with_code("IO001")
-                .with_arg("issue", "source_read_failed"),
+                .with_bridged_id(radix::module::diagnostics::DiagnosticId::SourceReadFailed),
         )
     })?;
     let source_dir = scratch.join("no-package-source");
     std::fs::create_dir_all(&source_dir).map_err(|err| {
         Box::new(
             Diagnostic::io_error(&source_dir, &err)
-                .with_code("IO001")
-                .with_arg("issue", "source_stage_failed"),
+                .with_bridged_id(radix::module::diagnostics::DiagnosticId::SourceStageFailed),
         )
     })?;
     let file_name = input
@@ -302,8 +300,7 @@ pub fn stage_no_package_source(input: &Path, scratch: &Path) -> Result<PathBuf, 
     std::fs::write(&staged, source).map_err(|err| {
         Box::new(
             Diagnostic::io_error(&staged, &err)
-                .with_code("IO001")
-                .with_arg("issue", "source_stage_failed"),
+                .with_bridged_id(radix::module::diagnostics::DiagnosticId::SourceStageFailed),
         )
     })?;
     Ok(staged)

@@ -1420,13 +1420,25 @@ fn request_for_call(call: &NamespaceGenericCall) -> bool {
 /// The shared `GAS001` diagnostic: one message, the per-failure `issue` arg,
 /// and the target module's file.
 fn missing_instance_diagnostic(path: &Path, issue: &'static str) -> Diagnostic {
-    Diagnostic::error("generic AIR call has no concrete analyzed template instance")
-        .with_phase(DiagnosticPhase::Analysis)
-        .with_code(radix_module::diagnostics::generic_air_specialization_spec().code)
-        .with_args(vec![radix_module::diagnostics::DiagnosticArg::new(
-            "issue", issue,
-        )])
-        .with_file(path.display().to_string())
+    let id = match issue {
+        "generic_air_library_import_missing" => {
+            radix_module::diagnostics::DiagnosticId::GenericAirLibraryImportMissing
+        }
+        _ => radix_module::diagnostics::DiagnosticId::GenericAirInstanceProviderMissing,
+    };
+    let mut diag = Diagnostic::from_id_bridged_with_message(
+        id,
+        "generic AIR call has no concrete analyzed template instance",
+    )
+    .with_phase(DiagnosticPhase::Analysis)
+    .with_file(path.display().to_string());
+    if diag.issue() != Some(issue) {
+        diag.args.insert(
+            0,
+            radix_module::diagnostics::DiagnosticArg::new("issue", issue),
+        );
+    }
+    diag
 }
 
 /// Rewrites namespace-call callees to their instance synthetic ids, after

@@ -815,10 +815,13 @@ fn run_package_test_unit_with_options(
 ) -> Result<ProbaReport, UnitFailure> {
     let Some((root_id, _)) = analyzed.node_by_path(unit_path) else {
         return Err(UnitFailure::Setup(vec![
-            radix::module::diagnostics::Diagnostic::error(format!(
-                "test unit is not part of the analyzed package: {}",
-                unit_path.display()
-            ))
+            radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
+                radix::module::diagnostics::DiagnosticId::TestUnitMissingFromPackage,
+                format!(
+                    "test unit is not part of the analyzed package: {}",
+                    unit_path.display()
+                ),
+            )
             .with_file(unit_path.display().to_string()),
         ]));
     };
@@ -827,10 +830,13 @@ fn run_package_test_unit_with_options(
 
     let Some(unit) = package.nodes.get(&root_id) else {
         return Err(UnitFailure::Setup(vec![
-            radix::module::diagnostics::Diagnostic::error(format!(
-                "test unit was not retained in its local package closure: {}",
-                unit_path.display()
-            ))
+            radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
+                radix::module::diagnostics::DiagnosticId::TestUnitMissingFromPackage,
+                format!(
+                    "test unit was not retained in its local package closure: {}",
+                    unit_path.display()
+                ),
+            )
             .with_file(unit_path.display().to_string()),
         ]));
     };

@@ -77,3 +77,42 @@ fn bridged_constructors_populate_typed_id_and_legacy_wire_identity() {
     assert_eq!(prose.issue(), None);
     assert_eq!(prose.display_label().as_deref(), Some("CODEGEN001"));
 }
+
+#[test]
+fn envelope_diagnostics_refine_id_when_issue_arg_attached() {
+    let exact = Diagnostic::codegen_error("go bare conversion")
+        .with_arg("issue", "go_bare_conversio_in_failable_context");
+    assert_eq!(
+        exact.diagnostic_id(),
+        Some(DiagnosticId::GoBareConversionInFailableContext)
+    );
+    assert_eq!(exact.code, Some("CODEGEN001"));
+
+    let not_yet = Diagnostic::codegen_error("python gap").with_arg("issue", "ad_not_yet");
+    assert_eq!(
+        not_yet.diagnostic_id(),
+        Some(DiagnosticId::CodegenUnsupportedNotYet)
+    );
+    assert_eq!(not_yet.issue(), Some("ad_not_yet"));
+
+    let pkg = Diagnostic::from_id_bridged_with_message(
+        DiagnosticId::PackageBuildFailed,
+        "device out of memory",
+    )
+    .with_arg("issue", "E_DEVICE_OUT_OF_MEMORY");
+    assert_eq!(pkg.diagnostic_id(), Some(DiagnosticId::DeviceOutOfMemory));
+    assert_eq!(pkg.code, Some("PKG001"));
+
+    let info = Diagnostic::from_id_bridged_with_message(
+        DiagnosticId::KernelSerializedOnDevice,
+        "kernel serialized",
+    )
+    .with_arg("issue", "single_lane");
+    assert_eq!(info.diagnostic_id(), Some(DiagnosticId::SingleLane));
+    assert_eq!(info.code, Some("INFO001"));
+
+    let io = Diagnostic::error("read failed").with_bridged_id(DiagnosticId::SourceReadFailed);
+    assert_eq!(io.diagnostic_id(), Some(DiagnosticId::SourceReadFailed));
+    assert_eq!(io.code, Some("IO001"));
+    assert_eq!(io.issue(), Some("source_read_failed"));
+}

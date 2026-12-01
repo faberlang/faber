@@ -2207,13 +2207,14 @@ fn merge_library_locale_pack_for_file(
         })
         .collect::<BTreeSet<_>>();
     radix_module::locale::merge_library_locale_packs(pack, roots).map_err(|err| {
-        crate::package_diagnostic_error(format!(
-            "failed to load library locale pack: {}",
-            radix_module::locale::format_locale_pack_load_error(&err)
-        ))
+        radix_module::diagnostics::Diagnostic::from_id_bridged_with_message(
+            radix_module::diagnostics::DiagnosticId::LibraryLocalePackLoadFailed,
+            format!(
+                "failed to load library locale pack: {}",
+                radix_module::locale::format_locale_pack_load_error(&err)
+            ),
+        )
         .with_phase(radix_module::diagnostics::DiagnosticPhase::Lex)
-        .with_code("LOCALE001")
-        .with_arg("issue", "library_locale_pack_load_failed")
         .with_file(file.path.display().to_string())
     })
 }

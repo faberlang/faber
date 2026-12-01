@@ -237,14 +237,15 @@ fn duplicate_route_diagnostic(
     });
     let first_label = first.origin.display(first_line);
     let second_label = second_origin.display(second_line);
-    let mut diagnostic = Diagnostic::error(format!(
-        "route '{}' is served by both {first_label} and {second_label}",
-        second.route
-    ))
+    let mut diagnostic = Diagnostic::from_id_bridged_with_message(
+        radix_module::diagnostics::DiagnosticId::AdRouteDuplicate,
+        format!(
+            "route '{}' is served by both {first_label} and {second_label}",
+            second.route
+        ),
+    )
     .with_phase(DiagnosticPhase::Resolve)
-    .with_code("SEM005")
     .with_semantic_kind(SemanticErrorKind::DefinitionDuplicate)
-    .with_arg("issue", "ad_route_duplicate")
     .with_arg("route", second.route.clone())
     .with_arg("first", first_label)
     .with_arg("second", second_label);

@@ -1276,12 +1276,14 @@ fn interface_error(file_label: &str, export_name: &str, err: &FileInterfaceError
     // An issue-bearing package diagnostic without a matching locale row renders as a compact
     // header. This issue has no row, so keep it uncoded to show the explanation even without a
     // pack. Named arguments retain its machine-readable identity.
-    Diagnostic::error(format!(
-        "public export `{export_name}` in `{file_label}` cannot be represented in a file interface: {err:?}"
-    ))
+    Diagnostic::from_id_bridged_with_message(
+        radix_module::diagnostics::DiagnosticId::InterfaceExportUnrepresentable,
+        format!(
+            "public export `{export_name}` in `{file_label}` cannot be represented in a file interface: {err:?}"
+        ),
+    )
     .with_phase(DiagnosticPhase::Analysis)
     .with_file(file_label.to_owned())
-    .with_arg("issue", "interface_export_unrepresentable")
     .with_arg("export", export_name.to_owned())
     .with_arg("reason", format!("{err:?}"))
 }

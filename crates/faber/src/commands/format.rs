@@ -822,18 +822,22 @@ pub(crate) fn format_single_doc_with_pack(
                 )
             };
             warnings.push(
-                radix::module::diagnostics::Diagnostic::warning(primary_message)
-                    .with_phase(radix::module::diagnostics::DiagnosticPhase::Parse)
-                    .with_code("PARSE052")
-                    .with_file(name.clone()),
+                radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
+                    radix::module::diagnostics::DiagnosticId::FormatterSectionWarning,
+                    primary_message,
+                )
+                .with_phase(radix::module::diagnostics::DiagnosticPhase::Parse)
+                .with_file(name.clone()),
             );
             for marker in unknown {
                 warnings.push(
-                    radix::module::diagnostics::Diagnostic::warning(format!(
-                        "{name}: formatter does not know section kind `{marker}`; leaving it in place"
-                    ))
+                    radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
+                        radix::module::diagnostics::DiagnosticId::FormatterSectionWarning,
+                        format!(
+                            "{name}: formatter does not know section kind `{marker}`; leaving it in place"
+                        ),
+                    )
                     .with_phase(radix::module::diagnostics::DiagnosticPhase::Parse)
-                    .with_code("PARSE052")
                     .with_file(name.clone()),
                 );
             }
@@ -898,12 +902,13 @@ pub(crate) fn format_single_doc_with_pack(
         // format_session always installs a resolved reader pack; reaching this
         // means the session invariant broke, so fail closed as a diagnostic.
         faber_cli::postprocess::print_diagnostics(
-            &[radix::module::diagnostics::Diagnostic::error(
-                "format session did not resolve a source locale pack",
-            )
-            .with_code("LOCALE003")
-            .with_arg("issue", "unresolved")
-            .with_file(name)],
+            &[
+                radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
+                    radix::module::diagnostics::DiagnosticId::Unresolved,
+                    "format session did not resolve a source locale pack",
+                )
+                .with_file(name),
+            ],
             diagnostic_mode,
             None,
         );
@@ -1081,12 +1086,11 @@ pub(super) fn format_session(
         Some(Ok(locale)) => Some(locale.to_owned()),
         Some(Err(())) if source_override.is_none() => {
             return Err(Box::new(
-                radix::module::diagnostics::Diagnostic::error(
+                radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
+                    radix::module::diagnostics::DiagnosticId::NotAString,
                     "frontmatter 'locale' key must be a string",
                 )
                 .with_phase(radix::module::diagnostics::DiagnosticPhase::Lex)
-                .with_code("LOCALE003")
-                .with_arg("issue", "not_a_string")
                 .with_file(name),
             ));
         }
@@ -1104,10 +1108,11 @@ pub(super) fn format_session(
     }
     .ok_or_else(|| {
         Box::new(
-            radix::module::diagnostics::Diagnostic::error("reader locale did not resolve")
-                .with_code("LOCALE003")
-                .with_arg("issue", "unresolved")
-                .with_file(name),
+            radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
+                radix::module::diagnostics::DiagnosticId::Unresolved,
+                "reader locale did not resolve",
+            )
+            .with_file(name),
         )
     })?;
 

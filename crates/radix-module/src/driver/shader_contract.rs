@@ -31,7 +31,7 @@
 
 use handroll::{FxHashMap, FxHashSet};
 
-use crate::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase, Span};
+use crate::diagnostics::{Diagnostic, DiagnosticPhase, Span};
 use crate::hir::visit::{HirVisitor, walk_expr};
 use crate::hir::{DefId, HirCallArg, HirExpression, HirExpressionKind, HirItemKind, HirLiteral, HirModule};
 use crate::lexer::{Interner, TokenKind};
@@ -48,17 +48,6 @@ use radix_mir::{
 /// Compiler-owned annotation family used to register resolved contract-function identities.
 /// Its argument selects a role; a matching family name alone is not a fact declaration.
 pub(crate) const SHADER_CONTRACT_ANNOTATION: &str = "shader_contract";
-
-/// Diagnostic code for malformed or unrecognized role annotations.
-const CODE_ROLE_UNKNOWN: &str = "SHADERCONTRACT001";
-/// Diagnostic code for a rejected numeric enum or scalar-layout code.
-const CODE_CODE_UNSUPPORTED: &str = "SHADERCONTRACT002";
-/// Diagnostic code for a fact argument not already represented as the required literal.
-const CODE_ARG_NON_CONSTANT: &str = "SHADERCONTRACT003";
-/// Diagnostic code shared by conflicting role declarations and duplicate fact keys.
-const CODE_FACT_CONFLICT: &str = "SHADERCONTRACT004";
-/// Diagnostic code for a recognized contract call with the wrong positional arity.
-const CODE_ARG_COUNT: &str = "SHADERCONTRACT005";
 
 /// A recognized role on the compiler-defined generic contract surface.
 ///
@@ -201,18 +190,17 @@ fn register_contract_surface(
             if let Some(existing) = surface.get(&item.def_id) {
                 if *existing != role {
                     diagnostics.push(
-                        Diagnostic::error(format!(
-                            "shader contract function carries conflicting roles '{}' and '{}'",
-                            existing.spelling(),
-                            role.spelling()
-                        ))
+                        Diagnostic::from_id_bridged_with_message(
+                            crate::diagnostics::DiagnosticId::ShaderContractFactConflict,
+                            format!(
+                                "shader contract function carries conflicting roles '{}' and '{}'",
+                                existing.spelling(),
+                                role.spelling()
+                            ),
+                        )
                         .with_phase(DiagnosticPhase::Analysis)
-                        .with_code(CODE_FACT_CONFLICT)
-                        .with_args(vec![
-                            DiagnosticArg::new("issue", "shader_contract_fact_conflict"),
-                            DiagnosticArg::new("role", role.spelling()),
-                            DiagnosticArg::new("key", "role-declaration"),
-                        ])
+                        .with_arg("role", role.spelling())
+                        .with_arg("key", "role-declaration")
                         .with_span(annotation.span)
                         .with_file(file.to_owned()),
                     );
@@ -251,16 +239,15 @@ fn role_unknown_diagnostic(annotation: &crate::hir::HirAnnotation, interner: &In
             _ => None,
         })
         .unwrap_or_else(|| "<missing>".to_owned());
-    Diagnostic::error(format!("shader contract annotation declares unknown role '{role}'"))
-        .with_phase(DiagnosticPhase::Analysis)
-        .with_code(CODE_ROLE_UNKNOWN)
-        .with_args(vec![
-            DiagnosticArg::new("issue", "shader_contract_role_unknown"),
-            DiagnosticArg::new("role", role),
-            DiagnosticArg::new("annotation", SHADER_CONTRACT_ANNOTATION),
-        ])
-        .with_span(annotation.span)
-        .with_file(file.to_owned())
+    Diagnostic::from_id_bridged_with_message(
+        crate::diagnostics::DiagnosticId::ShaderContractRoleUnknown,
+        format!("shader contract annotation declares unknown role '{role}'"),
+    )
+    .with_phase(DiagnosticPhase::Analysis)
+    .with_arg("role", role)
+    .with_arg("annotation", SHADER_CONTRACT_ANNOTATION)
+    .with_span(annotation.span)
+    .with_file(file.to_owned())
 }
 
 /// Walk the HIR and hand every `adfirma` assertion condition to the collector.
@@ -454,18 +441,17 @@ impl ContractCollector<'_> {
     /// Report the zero-based fact argument position, using the whole call as the primary span.
     fn push_non_constant_diagnostic(&mut self, role: ShaderContractRole, index: usize, span: Span) {
         self.diagnostics.push(
-            Diagnostic::error(format!(
-                "shader contract '{}' fact argument {} must be a compile-time constant",
-                role.spelling(),
-                index
-            ))
+            Diagnostic::from_id_bridged_with_message(
+                crate::diagnostics::DiagnosticId::ShaderContractArgNonConstant,
+                format!(
+                    "shader contract '{}' fact argument {} must be a compile-time constant",
+                    role.spelling(),
+                    index
+                ),
+            )
             .with_phase(DiagnosticPhase::Analysis)
-            .with_code(CODE_ARG_NON_CONSTANT)
-            .with_args(vec![
-                DiagnosticArg::new("issue", "shader_contract_arg_non_constant"),
-                DiagnosticArg::new("role", role.spelling()),
-                DiagnosticArg::new("arg_index", index.to_string()),
-            ])
+            .with_arg("role", role.spelling())
+            .with_arg("arg_index", index.to_string())
             .with_span(span)
             .with_file(self.file.to_owned()),
         );
@@ -475,32 +461,30 @@ impl ContractCollector<'_> {
     fn push_unsupported_code_diagnostic(&mut self, detail: impl Into<String>, span: Span) {
         let detail = detail.into();
         self.diagnostics.push(
-            Diagnostic::error(format!("shader contract fact rejected: unsupported code: {detail}"))
-                .with_phase(DiagnosticPhase::Analysis)
-                .with_code(CODE_CODE_UNSUPPORTED)
-                .with_args(vec![
-                    DiagnosticArg::new("issue", "shader_contract_code_unsupported"),
-                    DiagnosticArg::new("detail", detail),
-                ])
-                .with_span(span)
-                .with_file(self.file.to_owned()),
+            Diagnostic::from_id_bridged_with_message(
+                crate::diagnostics::DiagnosticId::ShaderContractCodeUnsupported,
+                format!("shader contract fact rejected: unsupported code: {detail}"),
+            )
+            .with_phase(DiagnosticPhase::Analysis)
+            .with_arg("detail", detail)
+            .with_span(span)
+            .with_file(self.file.to_owned()),
         );
     }
 
     /// Distinguish malformed call shape from non-constant arguments before any indexing occurs.
     fn push_arg_count_diagnostic(&mut self, role: ShaderContractRole, expected: usize, span: Span) {
         self.diagnostics.push(
-            Diagnostic::error(format!(
-                "shader contract '{}' fact call has the wrong argument count (expected {expected} arguments)",
-                role.spelling()
-            ))
+            Diagnostic::from_id_bridged_with_message(
+                crate::diagnostics::DiagnosticId::ShaderContractArgCount,
+                format!(
+                    "shader contract '{}' fact call has the wrong argument count (expected {expected} arguments)",
+                    role.spelling()
+                ),
+            )
             .with_phase(DiagnosticPhase::Analysis)
-            .with_code(CODE_ARG_COUNT)
-            .with_args(vec![
-                DiagnosticArg::new("issue", "shader_contract_arg_count"),
-                DiagnosticArg::new("role", role.spelling()),
-                DiagnosticArg::new("expected", expected.to_string()),
-            ])
+            .with_arg("role", role.spelling())
+            .with_arg("expected", expected.to_string())
             .with_span(span)
             .with_file(self.file.to_owned()),
         );
@@ -510,17 +494,16 @@ impl ContractCollector<'_> {
     fn push_conflict_diagnostic(&mut self, role: ShaderContractRole, key: impl Into<String>, span: Span) {
         let key: String = key.into();
         self.diagnostics.push(
-            Diagnostic::error(format!(
-                "shader contract '{}' fact conflicts with an earlier declaration (key '{key}')",
-                role.spelling()
-            ))
+            Diagnostic::from_id_bridged_with_message(
+                crate::diagnostics::DiagnosticId::ShaderContractFactConflict,
+                format!(
+                    "shader contract '{}' fact conflicts with an earlier declaration (key '{key}')",
+                    role.spelling()
+                ),
+            )
             .with_phase(DiagnosticPhase::Analysis)
-            .with_code(CODE_FACT_CONFLICT)
-            .with_args(vec![
-                DiagnosticArg::new("issue", "shader_contract_fact_conflict"),
-                DiagnosticArg::new("role", role.spelling()),
-                DiagnosticArg::new("key", key),
-            ])
+            .with_arg("role", role.spelling())
+            .with_arg("key", key)
             .with_span(span)
             .with_file(self.file.to_owned()),
         );

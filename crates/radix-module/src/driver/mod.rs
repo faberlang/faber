@@ -106,7 +106,7 @@ use crate::CompileResult;
 use crate::codegen::input::{CodegenAnalysis, CodegenProvider};
 use crate::codegen::{self, Target};
 use crate::diagnostics::DiagnosticConvert;
-use crate::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase, Edition, Severity, Span, locale_unknown_spec};
+use crate::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase, Edition, Severity, Span};
 use crate::hir::visit::{HirVisitor, walk_expr};
 use crate::hir::{
     DefId, HirExpression, HirExpressionKind, HirFunction, HirItemKind, HirModule, HirPresentation, LibraryRegistry,
@@ -521,7 +521,11 @@ pub fn compile_analyzed(session: &Session, name: &str, source: &str, analyzed: A
 fn missing_cli_program(analysis: AnalyzedModule, name: &str) -> CompileResult {
     compile_error(
         analysis,
-        codegen_diagnostic(name, "CODEGEN003", "CLI code generation requires an analyzed CLI program"),
+        codegen_diagnostic(
+            name,
+            crate::diagnostics::DiagnosticId::CliProgramRequired,
+            "CLI code generation requires an analyzed CLI program",
+        ),
     )
 }
 
@@ -696,13 +700,10 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
 fn cli_codegen_refusal(target: Target, name: &str) -> Diagnostic {
     codegen_diagnostic(
         name,
-        "CODEGEN002",
+        crate::diagnostics::DiagnosticId::CliCodegenRustOnly,
         "runnable CLI code generation is only implemented for Rust and the Go narrow slice",
     )
-    .with_args(vec![
-        DiagnosticArg::new("issue", "cli_codegen_rust_only"),
-        DiagnosticArg::new("target", target.as_str()),
-    ])
+    .with_arg("target", target.as_str())
 }
 
 /// Check the target's CLI capability and source-slice restrictions before dispatch.
@@ -721,13 +722,11 @@ fn cli_codegen_diagnostic(target: Target, name: &str, analysis: &AnalyzedModule)
             if matches!(cli_program.exit, Some(crate::cli::CliExit::Unsupported)) {
                 return Some(codegen_diagnostic(
                     name,
-                    "CODEGEN004",
+                    crate::diagnostics::DiagnosticId::CliExitExpressionUnsupported,
                     "CLI exitus code generation supports numeric literals, bindings, and args fields in Phase 03",
                 ));
             }
-            phase03_cli_codegen_gap(cli_program).map(|(issue, message)| {
-                codegen_diagnostic(name, "CODEGEN005", message).with_args(vec![DiagnosticArg::new("issue", issue)])
-            })
+            phase03_cli_codegen_gap(cli_program).map(|(id, message)| codegen_diagnostic(name, id, message))
         }
         Target::HirGo => go_cli_codegen_diagnostic(name, cli_program),
         // TypeScript lowers the narrow CLI slice inside its own emitter; a
@@ -739,7 +738,7 @@ fn cli_codegen_diagnostic(target: Target, name: &str, analysis: &AnalyzedModule)
             if matches!(cli_program.exit, Some(crate::cli::CliExit::Unsupported)) {
                 return Some(codegen_diagnostic(
                     name,
-                    "CODEGEN004",
+                    crate::diagnostics::DiagnosticId::CliExitExpressionUnsupported,
                     "CLI exitus code generation supports numeric literals, bindings, and args fields in Phase 03",
                 ));
             }
@@ -754,13 +753,10 @@ fn cli_codegen_diagnostic(target: Target, name: &str, analysis: &AnalyzedModule)
                 return Some(
                     codegen_diagnostic(
                         name,
-                        "CODEGEN004",
+                        crate::diagnostics::DiagnosticId::PyCliExitUnsupported,
                         "CLI exitus code generation supports numeric literals, bindings, and args fields in Phase 03",
                     )
-                    .with_args(vec![
-                        DiagnosticArg::new("issue", "py_cli_exit_unsupported"),
-                        DiagnosticArg::new("target", "python"),
-                    ]),
+                    .with_arg("target", "python"),
                 );
             }
             None
@@ -772,26 +768,30 @@ fn cli_codegen_diagnostic(target: Target, name: &str, analysis: &AnalyzedModule)
 /// Translate Go CLI qualification into one diagnostic, joining all rejected surfaces.
 #[cfg(feature = "hir-go")]
 fn go_cli_codegen_diagnostic(name: &str, cli_program: &crate::cli::CliProgram) -> Option<Diagnostic> {
+    use crate::diagnostics::DiagnosticId;
     match codegen::go::qualify_go_cli(Some(cli_program)) {
         codegen::go::GoCliQualification::SupportedNarrow { .. } => None,
-        codegen::go::GoCliQualification::NotCli => Some(
-            codegen_diagnostic(name, "CODEGEN003", "CLI code generation requires an analyzed CLI program")
-                .with_args(vec![DiagnosticArg::new("issue", "go_cli_missing_program")]),
-        ),
+        codegen::go::GoCliQualification::NotCli => Some(codegen_diagnostic(
+            name,
+            DiagnosticId::GoCliMissingProgram,
+            "CLI code generation requires an analyzed CLI program",
+        )),
         codegen::go::GoCliQualification::Rejected(rejections) => {
             let first = rejections.first().map_or("go_cli_unsupported", |r| r.issue);
+            let id = crate::diagnostics::lookup_by_legacy("CODEGEN002", Some(first))
+                .unwrap_or(DiagnosticId::GoCliUnsupported);
             let surfaces = rejections
                 .iter()
                 .map(|r| format!("{} ({})", r.issue, r.surface))
                 .collect::<Vec<_>>()
                 .join("; ");
-            Some(
-                codegen_diagnostic(name, "CODEGEN002", format!("Go CLI surface rejected: {surfaces}")).with_args(vec![
-                    DiagnosticArg::new("issue", first),
-                    DiagnosticArg::new("target", "go"),
-                    DiagnosticArg::new("surface", surfaces),
-                ]),
-            )
+            let mut diag = codegen_diagnostic(name, id, format!("Go CLI surface rejected: {surfaces}"))
+                .with_arg("target", "go")
+                .with_arg("surface", surfaces);
+            if diag.issue() != Some(first) {
+                diag.args.insert(0, DiagnosticArg::new("issue", first));
+            }
+            Some(diag)
         }
     }
 }
@@ -800,19 +800,20 @@ fn go_cli_codegen_diagnostic(name: &str, cli_program: &crate::cli::CliProgram) -
 #[cfg(not(feature = "hir-go"))]
 fn go_cli_codegen_diagnostic(name: &str, _cli_program: &crate::cli::CliProgram) -> Option<Diagnostic> {
     Some(
-        codegen_diagnostic(name, "CODEGEN002", "Go target is not available in this radix build").with_args(vec![
-            DiagnosticArg::new("issue", "target_unavailable"),
-            DiagnosticArg::new("target", "go"),
-            DiagnosticArg::new("feature", "hir-go"),
-        ]),
+        codegen_diagnostic(
+            name,
+            crate::diagnostics::DiagnosticId::TargetUnavailable,
+            "Go target is not available in this radix build",
+        )
+        .with_arg("target", "go")
+        .with_arg("feature", "hir-go"),
     )
 }
 
 /// Build a codegen-phase error with file identity but no source span.
-fn codegen_diagnostic(name: &str, code: &'static str, message: impl Into<String>) -> Diagnostic {
-    Diagnostic::error(message)
+fn codegen_diagnostic(name: &str, id: crate::diagnostics::DiagnosticId, message: impl Into<String>) -> Diagnostic {
+    Diagnostic::from_id_bridged_with_message(id, message)
         .with_phase(DiagnosticPhase::Codegen)
-        .with_code(code)
         .with_file(name.to_owned())
 }
 
@@ -968,7 +969,11 @@ fn compile_codegen_error(
     // refusal uses the existing catalogued lowering/package family so packs
     // can render its structured reason and shape.
     if is_evm_refusal {
-        diagnostic = diagnostic.with_code("PKG001");
+        let id = diagnostic
+            .issue()
+            .and_then(|issue| crate::diagnostics::lookup_by_legacy("PKG001", Some(issue)))
+            .unwrap_or(crate::diagnostics::DiagnosticId::EvmUnsupported);
+        diagnostic = diagnostic.with_bridged_id(id);
     }
     if let Some(span) = err.span {
         diagnostic = diagnostic.with_source_context(name, source, span);
@@ -1421,11 +1426,17 @@ pub fn partition_record_json(session: &Session, name: &str, source: &str) -> Res
         &legality,
         &mir.device_function_metadata,
     )
-    .map_err(|error| vec![codegen_diagnostic(name, "PARTITION_RECORD", error.to_string())])?;
+    .map_err(|error| {
+        vec![codegen_diagnostic(
+            name,
+            crate::diagnostics::DiagnosticId::PartitionRecordInvalid,
+            error.to_string(),
+        )]
+    })?;
     serde_json::to_string_pretty(&record).map_err(|error| {
         vec![codegen_diagnostic(
             name,
-            "PARTITION_RECORD_SERIALIZE",
+            crate::diagnostics::DiagnosticId::PartitionRecordSerializeFailed,
             error.to_string(),
         )]
     })
@@ -1935,7 +1946,7 @@ fn wasm_text_codegen_error(error: crate::mir::MirWasmTextProbeError) -> codegen:
 /// Analysis can describe more CLI types than the generator accepts. Keep the
 /// gate here so unsupported contracts fail with CLI diagnostics before emission;
 /// rest operands additionally permit lists of text or numbers.
-fn phase03_cli_codegen_gap(program: &crate::cli::CliProgram) -> Option<(&'static str, String)> {
+fn phase03_cli_codegen_gap(program: &crate::cli::CliProgram) -> Option<(crate::diagnostics::DiagnosticId, String)> {
     for option in program
         .global_options
         .iter()
@@ -1949,7 +1960,7 @@ fn phase03_cli_codegen_gap(program: &crate::cli::CliProgram) -> Option<(&'static
     {
         if !is_cli_scalar_type(&option.ty) {
             return Some((
-                "cli_phase03_option_type_unsupported",
+                crate::diagnostics::DiagnosticId::CliPhase03OptionTypeUnsupported,
                 format!(
                     "Phase 03 Rust CLI code generation does not support option '{}' with type {:?}",
                     option.binding, option.ty
@@ -1974,7 +1985,7 @@ fn phase03_cli_codegen_gap(program: &crate::cli::CliProgram) -> Option<(&'static
             operand.rest && matches!(operand.ty, crate::cli::CliType::ListaTextus | crate::cli::CliType::ListaNumerus);
         if !supported_scalar && !supported_rest_list {
             return Some((
-                "cli_phase03_operand_type_unsupported",
+                crate::diagnostics::DiagnosticId::CliPhase03OperandTypeUnsupported,
                 format!(
                     "Phase 03 Rust CLI code generation does not support operand '{}' with type {:?}",
                     operand.binding, operand.ty
@@ -2738,14 +2749,13 @@ fn source_reads_as_other_locale_diagnostic(
 ) -> Option<Diagnostic> {
     let detected = detect_other_locale(config, body, baseline)?;
     Some(
-        Diagnostic::warning(format!("source has no declared locale and its keywords read as '{detected}'"))
-            .with_phase(DiagnosticPhase::Tool)
-            .with_code("LOCALE002")
-            .with_args(vec![
-                DiagnosticArg::new("issue", "source_reads_as_other_locale"),
-                DiagnosticArg::new("detected", detected),
-            ])
-            .with_file(name.to_owned()),
+        Diagnostic::from_id_bridged_with_message(
+            crate::diagnostics::DiagnosticId::SourceReadsAsOtherLocale,
+            format!("source has no declared locale and its keywords read as '{detected}'"),
+        )
+        .with_phase(DiagnosticPhase::Tool)
+        .with_arg("detected", detected)
+        .with_file(name.to_owned()),
     )
 }
 
@@ -2983,11 +2993,12 @@ pub(crate) fn resolve_frontmatter_locale_pack(config: &Config, locale_id: &str) 
     // Reject empty locale ids
     if locale_id.is_empty() {
         return Err(Box::new(
-            Diagnostic::error("frontmatter declares an empty locale")
-                .with_phase(DiagnosticPhase::Lex)
-                .with_code(locale_unknown_spec().code)
-                .with_arg("locale_id", locale_id)
-                .with_arg("issue", "invalid_id"),
+            Diagnostic::from_id_bridged_with_message(
+                crate::diagnostics::DiagnosticId::InvalidId,
+                "frontmatter declares an empty locale",
+            )
+            .with_phase(DiagnosticPhase::Lex)
+            .with_arg("locale_id", locale_id),
         ));
     }
 
@@ -2997,13 +3008,14 @@ pub(crate) fn resolve_frontmatter_locale_pack(config: &Config, locale_id: &str) 
     // /etc/pack.toml instead of <stdlib>/reader/etc/pack.toml.
     if locale_id.contains('/') || locale_id.contains('\\') || locale_id == "." || locale_id == ".." {
         return Err(Box::new(
-            Diagnostic::error(format!(
-                "frontmatter locale '{locale_id}' is not a valid locale identifier; locale ids must be simple directory names"
-            ))
+            Diagnostic::from_id_bridged_with_message(
+                crate::diagnostics::DiagnosticId::InvalidId,
+                format!(
+                    "frontmatter locale '{locale_id}' is not a valid locale identifier; locale ids must be simple directory names"
+                ),
+            )
             .with_phase(DiagnosticPhase::Lex)
-            .with_code(locale_unknown_spec().code)
-            .with_arg("locale_id", locale_id)
-            .with_arg("issue", "invalid_id"),
+            .with_arg("locale_id", locale_id),
         ));
     }
 
@@ -3024,13 +3036,12 @@ pub(crate) fn resolve_frontmatter_locale_pack(config: &Config, locale_id: &str) 
 
     let Some(root) = root else {
         return Err(Box::new(
-            Diagnostic::error(format!(
-                "frontmatter declares locale '{locale_id}' but no language-pack root is configured"
-            ))
+            Diagnostic::from_id_bridged_with_message(
+                crate::diagnostics::DiagnosticId::NoRoot,
+                format!("frontmatter declares locale '{locale_id}' but no language-pack root is configured"),
+            )
             .with_phase(DiagnosticPhase::Lex)
-            .with_code(locale_unknown_spec().code)
-            .with_arg("locale_id", locale_id)
-            .with_arg("issue", "no_root"),
+            .with_arg("locale_id", locale_id),
         ));
     };
     load_frontmatter_pack_from_root(root, locale_id)
@@ -3077,13 +3088,12 @@ fn load_frontmatter_pack_from_root(root: &std::path::Path, locale_id: &str) -> R
         && !canonical_pack_path.starts_with(&canonical_root)
     {
         return Err(Box::new(
-            Diagnostic::error(format!(
-                "frontmatter locale '{locale_id}' resolves outside the language-pack root"
-            ))
+            Diagnostic::from_id_bridged_with_message(
+                crate::diagnostics::DiagnosticId::OutsideRoot,
+                format!("frontmatter locale '{locale_id}' resolves outside the language-pack root"),
+            )
             .with_phase(DiagnosticPhase::Lex)
-            .with_code(locale_unknown_spec().code)
-            .with_arg("locale_id", locale_id)
-            .with_arg("issue", "outside_root"),
+            .with_arg("locale_id", locale_id),
         ));
     }
 
@@ -3125,12 +3135,13 @@ fn load_frontmatter_pack_from_root(root: &std::path::Path, locale_id: &str) -> R
 /// pack could not be loaded from any source.
 fn frontmatter_locale_load_failed(locale_id: &str, detail: String) -> Box<Diagnostic> {
     Box::new(
-        Diagnostic::error(format!("unknown reader locale '{locale_id}' in frontmatter: {detail}"))
-            .with_phase(DiagnosticPhase::Lex)
-            .with_code(locale_unknown_spec().code)
-            .with_arg("locale_id", locale_id)
-            .with_arg("issue", "load_failed")
-            .with_arg("detail", detail),
+        Diagnostic::from_id_bridged_with_message(
+            crate::diagnostics::DiagnosticId::LoadFailed,
+            format!("unknown reader locale '{locale_id}' in frontmatter: {detail}"),
+        )
+        .with_phase(DiagnosticPhase::Lex)
+        .with_arg("locale_id", locale_id)
+        .with_arg("detail", detail),
     )
 }
 
@@ -3179,13 +3190,14 @@ pub(crate) fn resolve_peeled_edition(
         Some(Err(())) => {
             let accepted = Edition::accepted_names();
             diagnostics.push(
-                Diagnostic::error(format!("frontmatter 'edition' key must be a string; use one of: {accepted}"))
-                    .with_phase(DiagnosticPhase::Tool)
-                    .with_code("PKG001")
-                    .with_file(name.to_owned())
-                    .with_arg("issue", "package_edition_unsupported")
-                    .with_arg("edition", "<non-string>")
-                    .with_arg("accepted", accepted),
+                Diagnostic::from_id_bridged_with_message(
+                    crate::diagnostics::DiagnosticId::PackageEditionUnsupported,
+                    format!("frontmatter 'edition' key must be a string; use one of: {accepted}"),
+                )
+                .with_phase(DiagnosticPhase::Tool)
+                .with_file(name.to_owned())
+                .with_arg("edition", "<non-string>")
+                .with_arg("accepted", accepted),
             );
             return Err(());
         }
@@ -3196,13 +3208,12 @@ pub(crate) fn resolve_peeled_edition(
             } else {
                 let accepted = Edition::accepted_names();
                 diagnostics.push(
-                    Diagnostic::error(format!(
-                        "frontmatter edition '{trimmed}' is not supported; use one of: {accepted}"
-                    ))
+                    Diagnostic::from_id_bridged_with_message(
+                        crate::diagnostics::DiagnosticId::PackageEditionUnsupported,
+                        format!("frontmatter edition '{trimmed}' is not supported; use one of: {accepted}"),
+                    )
                     .with_phase(DiagnosticPhase::Tool)
-                    .with_code("PKG001")
                     .with_file(name.to_owned())
-                    .with_arg("issue", "package_edition_unsupported")
                     .with_arg("edition", trimmed.to_owned())
                     .with_arg("accepted", accepted),
                 );
@@ -3245,10 +3256,11 @@ pub(crate) fn resolve_peeled_lex_pack(
     {
         Some(Err(())) => {
             diagnostics.push(
-                Diagnostic::error("frontmatter 'locale' key must be a string")
-                    .with_phase(DiagnosticPhase::Lex)
-                    .with_code(locale_unknown_spec().code)
-                    .with_arg("issue", "not_a_string"),
+                Diagnostic::from_id_bridged_with_message(
+                    crate::diagnostics::DiagnosticId::NotAString,
+                    "frontmatter 'locale' key must be a string",
+                )
+                .with_phase(DiagnosticPhase::Lex),
             );
             Err(())
         }
@@ -3353,11 +3365,12 @@ fn parse_frontend_source_deferring_locale<'a>(
     let parser::ParseResult { program, interner, .. } = parse_result;
     let Some(program) = program else {
         diagnostics.push(
-            Diagnostic::error(MISSING_PARSE_PROGRAM_MESSAGE)
-                .with_phase(DiagnosticPhase::Parse)
-                .with_code("INTERNAL001")
-                .with_args(vec![DiagnosticArg::new("issue", "parse_result_missing_program")])
-                .with_file(name.to_owned()),
+            Diagnostic::from_id_bridged_with_message(
+                crate::diagnostics::DiagnosticId::ParseResultMissingProgram,
+                MISSING_PARSE_PROGRAM_MESSAGE,
+            )
+            .with_phase(DiagnosticPhase::Parse)
+            .with_file(name.to_owned()),
         );
         return Err(());
     };
@@ -3709,7 +3722,6 @@ fn rust_kept_item_reaches_omit(hir: &HirModule, omit: &handroll::FxHashSet<DefId
 }
 
 /// Stable analysis issue for an orphaned generic `@ nucleum` annotation.
-const NUCLEUM_ORPHAN_ISSUE: &str = "nucleum_orphaned_annotation";
 
 /// Canonical annotation family behind `@ nucleum` / `@ kernel`.
 const NUCLEUM_FAMILY: &str = "nucleum";
@@ -3786,18 +3798,17 @@ fn nucleum_orphan_diagnostics(
             .find(|annotation| unit.interner.resolve(annotation.family) == NUCLEUM_FAMILY)
             .map_or(definition_span, |annotation| annotation.span);
         diagnostics.push(
-            Diagnostic::error(format!(
-                "@ nucleum function `{function_name}` is size-generic but has no same-unit caller \
-                 and is not exported: the annotation is orphaned (no entry reaches it)"
-            ))
+            Diagnostic::from_id_bridged_with_message(
+                crate::diagnostics::DiagnosticId::KernelOrphanedAnnotation,
+                format!(
+                    "@ nucleum function `{function_name}` is size-generic but has no same-unit caller \
+                     and is not exported: the annotation is orphaned (no entry reaches it)"
+                ),
+            )
             .with_phase(DiagnosticPhase::Analysis)
-            .with_code("ADM001")
-            .with_args(vec![
-                DiagnosticArg::new("issue", NUCLEUM_ORPHAN_ISSUE),
-                DiagnosticArg::new("function", function_name),
-                DiagnosticArg::new("definition_start", definition_span.start.to_string()),
-                DiagnosticArg::new("definition_end", definition_span.end.to_string()),
-            ])
+            .with_arg("function", function_name)
+            .with_arg("definition_start", definition_span.start.to_string())
+            .with_arg("definition_end", definition_span.end.to_string())
             .with_file(name.to_owned())
             .with_span(annotation_span)
             .with_source_context(name, source, annotation_span)
@@ -3849,21 +3860,23 @@ fn analyzed_unit_from_semantic(
 ) -> Result<AnalyzedModule, ()> {
     let Some(hir) = semantic_result.hir else {
         diagnostics.push(
-            Diagnostic::error(MISSING_SEMANTIC_HIR_MESSAGE)
-                .with_phase(DiagnosticPhase::Lower)
-                .with_code("INTERNAL001")
-                .with_args(vec![DiagnosticArg::new("issue", "semantic_result_missing_hir")])
-                .with_file(name.to_owned()),
+            Diagnostic::from_id_bridged_with_message(
+                crate::diagnostics::DiagnosticId::SemanticResultMissingHir,
+                MISSING_SEMANTIC_HIR_MESSAGE,
+            )
+            .with_phase(DiagnosticPhase::Lower)
+            .with_file(name.to_owned()),
         );
         return Err(());
     };
     let Some(access_facts) = semantic_result.access_facts else {
         diagnostics.push(
-            Diagnostic::error("semantic analysis did not produce access facts")
-                .with_phase(DiagnosticPhase::Analysis)
-                .with_code("INTERNAL001")
-                .with_args(vec![DiagnosticArg::new("issue", "semantic_result_missing_access_facts")])
-                .with_file(name.to_owned()),
+            Diagnostic::from_id_bridged_with_message(
+                crate::diagnostics::DiagnosticId::SemanticResultMissingAccessFacts,
+                "semantic analysis did not produce access facts",
+            )
+            .with_phase(DiagnosticPhase::Analysis)
+            .with_file(name.to_owned()),
         );
         return Err(());
     };
@@ -3891,10 +3904,12 @@ fn analyzed_unit_from_semantic(
         Ok(application) => application,
         Err(err) => {
             diagnostics.push(
-                Diagnostic::error(err.to_string())
-                    .with_phase(DiagnosticPhase::Analysis)
-                    .with_file(name.to_owned())
-                    .with_args(vec![DiagnosticArg::new("issue", "analyzed_application_incomplete")]),
+                Diagnostic::from_id_bridged_with_message(
+                    crate::diagnostics::DiagnosticId::AnalyzedApplicationIncomplete,
+                    err.to_string(),
+                )
+                .with_phase(DiagnosticPhase::Analysis)
+                .with_file(name.to_owned()),
             );
             return Err(());
         }
@@ -4018,7 +4033,7 @@ fn collect_radix_lane_target_errors(lanes: &RadixLaneMetadata, target: Target, f
 /// feature is enabled or that lowering/emission supports the whole module.
 fn radix_lane_target_error(lane: RadixLane, target: Target, file: &str) -> Option<Diagnostic> {
     let target_name = target.as_str();
-    let (message, issue, lane_name) = match (lane, target) {
+    let (message, lane_name) = match (lane, target) {
         (
             RadixLane::Air,
             Target::HirRust | Target::HirFaber | Target::HirTypeScript | Target::HirGo | Target::HirSwift,
@@ -4026,7 +4041,6 @@ fn radix_lane_target_error(lane: RadixLane, target: Target, file: &str) -> Optio
             format!(
                 "@ radix lane \"air\" requires a MIR-backed target; target '{target_name}' is currently HIR-direct"
             ),
-            "lane_requires_mir_backed_target",
             "air",
         )),
         (
@@ -4036,22 +4050,20 @@ fn radix_lane_target_error(lane: RadixLane, target: Target, file: &str) -> Optio
             format!(
                 "@ radix lane \"mir\" requires a MIR-backed target; target '{target_name}' is currently HIR-direct"
             ),
-            "lane_requires_mir_backed_target",
             "mir",
         )),
         _ => None,
     }?;
 
     Some(
-        Diagnostic::error(message)
-            .with_phase(DiagnosticPhase::Analysis)
-            .with_code("TARGETLANE001")
-            .with_args(vec![
-                DiagnosticArg::new("issue", issue),
-                DiagnosticArg::new("lane", lane_name),
-                DiagnosticArg::new("target", target_name),
-            ])
-            .with_file(file.to_owned()),
+        Diagnostic::from_id_bridged_with_message(
+            crate::diagnostics::DiagnosticId::LaneRequiresMirBackedTarget,
+            message,
+        )
+        .with_phase(DiagnosticPhase::Analysis)
+        .with_arg("lane", lane_name)
+        .with_arg("target", target_name)
+        .with_file(file.to_owned()),
     )
 }
 

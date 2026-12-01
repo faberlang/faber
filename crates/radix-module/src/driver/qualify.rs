@@ -136,14 +136,15 @@ pub fn qualify_for_target(
             .into_iter()
             .map(|(namespace, member, found)| {
                 let callee = format!("{}.{}", unit.interner.resolve(namespace), unit.interner.resolve(member));
-                Diagnostic::error(format!(
-                    "compiled device body {callee} uses {} mode; this build uses {}",
-                    found.as_str(),
-                    config.device_mode.as_str(),
-                ))
-                .with_code("SEM008")
+                Diagnostic::from_id_bridged_with_message(
+                    crate::diagnostics::DiagnosticId::KernelFragmentEffectLowering,
+                    format!(
+                        "compiled device body {callee} uses {} mode; this build uses {}",
+                        found.as_str(),
+                        config.device_mode.as_str(),
+                    ),
+                )
                 .with_file(name.to_owned())
-                .with_arg("issue", "nucleum_fragment_effect")
                 .with_arg("reason", "incompatible_body_mode")
                 .with_arg("callee", callee)
                 .with_arg("expected_mode", config.device_mode.as_str())

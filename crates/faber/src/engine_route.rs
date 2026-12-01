@@ -17,7 +17,7 @@
 
 use std::sync::OnceLock;
 
-use radix::module::diagnostics::{Diagnostic, DiagnosticPhase, Severity};
+use radix::module::diagnostics::{Diagnostic, DiagnosticPhase};
 use radix::module::locale::LocalePack;
 
 use crate::exit_status;
@@ -143,15 +143,12 @@ pub fn one_line(text: &str) -> String {
 #[must_use]
 pub fn host_interpreter_diagnostic(reason: &HostFallback) -> Diagnostic {
     let detail = reason.detail();
-    refusal(
-        Diagnostic::new(
-            Severity::Error,
-            format!(
-                "refusing to run on the MIR interpreter: {detail}; pass `--device interpreter` to run on the interpreter"
-            ),
-        )
-        .with_code(HOST_INTERPRETER_CODE),
-    )
+    refusal(Diagnostic::from_id_bridged_with_message(
+        radix::module::diagnostics::DiagnosticId::EngineRefused,
+        format!(
+            "refusing to run on the MIR interpreter: {detail}; pass `--device interpreter` to run on the interpreter"
+        ),
+    ))
     .with_arg("detail", detail)
 }
 
@@ -159,22 +156,18 @@ pub fn host_interpreter_diagnostic(reason: &HostFallback) -> Diagnostic {
 #[must_use]
 pub fn lane_interpreter_diagnostic(kernel: &str, detail: &str) -> Diagnostic {
     let detail = one_line(detail);
-    refusal(
-        Diagnostic::new(
-            Severity::Error,
-            format!("refusing to run kernel `{kernel}` on the interpreted lane engine: {detail}"),
-        )
-        .with_code(LANE_INTERPRETER_CODE),
-    )
+    refusal(Diagnostic::from_id_bridged_with_message(
+        radix::module::diagnostics::DiagnosticId::EngineRefused002,
+        format!("refusing to run kernel `{kernel}` on the interpreted lane engine: {detail}"),
+    ))
     .with_arg("kernel", kernel.to_owned())
     .with_arg("detail", detail)
 }
 
-/// Tag a refusal with its issue and the unavailable exit class.
+/// Tag a refusal with its phase and the unavailable exit class.
 fn refusal(diagnostic: Diagnostic) -> Diagnostic {
     diagnostic
         .with_phase(DiagnosticPhase::Tool)
-        .with_arg("issue", REFUSED_ISSUE)
         .with_arg(exit_status::CLASS_ARG, exit_status::CLASS_UNAVAILABLE)
 }
 

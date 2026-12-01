@@ -142,31 +142,28 @@ fn read_input_source(input: &[String]) -> Result<(String, String), crate::Diagno
     if input.is_empty() || input[0] == "-" {
         let mut source = String::new();
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut source).map_err(|err| {
-            crate::Diagnostic::error(format!("failed to read stdin: {err}"))
-                .with_phase(crate::diagnostics::DiagnosticPhase::Io)
-                .with_code("IO001")
-                .with_arg("issue", "stdin_read_failed")
+            crate::Diagnostic::from_id_bridged_with_message(
+                crate::diagnostics::DiagnosticId::StdinReadFailed,
+                format!("failed to read stdin: {err}"),
+            )
+            .with_phase(crate::diagnostics::DiagnosticPhase::Io)
         })?;
         return Ok(("<stdin>".to_owned(), source));
     }
     let path = PathBuf::from(&input[0]);
     let source = std::fs::read_to_string(&path).map_err(|err| {
-        crate::Diagnostic::io_error(&path, &err)
-            .with_code("IO001")
-            .with_arg("issue", "source_read_failed")
+        crate::Diagnostic::io_error(&path, &err).with_bridged_id(crate::diagnostics::DiagnosticId::SourceReadFailed)
     })?;
     Ok((input[0].clone(), source))
 }
 
 /// Report a tool-policy refusal with no output, keeping the issue stable for diagnostic consumers.
-fn package_reject(message: &str, issue: &str) -> crate::CompileResult {
+fn package_reject(message: &str, id: crate::diagnostics::DiagnosticId) -> crate::CompileResult {
     crate::CompileResult {
         output: None,
         diagnostics: vec![
-            crate::Diagnostic::error(message.to_owned())
-                .with_phase(crate::diagnostics::DiagnosticPhase::Tool)
-                .with_code("TOOL002")
-                .with_arg("issue", issue),
+            crate::Diagnostic::from_id_bridged_with_message(id, message.to_owned())
+                .with_phase(crate::diagnostics::DiagnosticPhase::Tool),
         ],
     }
 }
@@ -399,7 +396,10 @@ fn compile_cli_input_with_locale_pack_inner(
 ) -> crate::CompileResult {
     if input.is_empty() || input[0] == "-" {
         if package {
-            return package_reject("package compilation requires a path input", "package_requires_path_input");
+            return package_reject(
+                "package compilation requires a path input",
+                crate::diagnostics::DiagnosticId::PackageRequiresPathInput,
+            );
         }
 
         let (name, source) = match read_input_source(input) {
@@ -520,7 +520,7 @@ fn compile_cli_path_with_locale_pack_inner(
     if package || should_treat_as_package(path) {
         return package_reject(
             "package compilation is owned by the `faber` tool; rerun with `faber build` or `faber emit`",
-            "package_compilation_owned_by_faber",
+            crate::diagnostics::DiagnosticId::PackageCompilationOwnedByFaber,
         );
     }
 
@@ -531,8 +531,7 @@ fn compile_cli_path_with_locale_pack_inner(
                 output: None,
                 diagnostics: vec![
                     crate::Diagnostic::io_error(path, &err)
-                        .with_code("IO001")
-                        .with_arg("issue", "source_read_failed"),
+                        .with_bridged_id(crate::diagnostics::DiagnosticId::SourceReadFailed),
                 ],
             };
         }
@@ -765,15 +764,16 @@ pub(crate) struct ImportResolveFailure {
 /// Target parsing is a discovery probe that discards detailed diagnostics. The stable issue and
 /// binding/path arguments preserve the actionable import site through the driver's diagnostic API.
 fn import_site_parse_failure_diagnostic(consumer: &Path, failure: &ImportSiteFailure) -> crate::Diagnostic {
-    crate::Diagnostic::error(format!(
-        "imported library `{}` from `{}` did not parse: {}",
-        failure.binding,
-        failure.import_path,
-        failure.target_path.display()
-    ))
+    crate::Diagnostic::from_id_bridged_with_message(
+        crate::diagnostics::DiagnosticId::ImportedLibraryParseFailure,
+        format!(
+            "imported library `{}` from `{}` did not parse: {}",
+            failure.binding,
+            failure.import_path,
+            failure.target_path.display()
+        ),
+    )
     .with_phase(crate::diagnostics::DiagnosticPhase::Parse)
-    .with_code("IMP001")
-    .with_arg("issue", "imported_library_parse_failure")
     .with_arg("binding", failure.binding.as_str())
     .with_arg("import_path", failure.import_path.as_str())
     .with_file(consumer.display().to_string())
@@ -781,14 +781,15 @@ fn import_site_parse_failure_diagnostic(consumer: &Path, failure: &ImportSiteFai
 
 /// Render a provider resolution failure as `PKG001`, retaining its structured underlying issue.
 fn import_resolve_failure_diagnostic(consumer: &Path, failure: &ImportResolveFailure) -> crate::Diagnostic {
-    crate::Diagnostic::error(format!(
-        "unknown library module `{}` for provider `{}`: {}",
-        failure.import_path, failure.provider, failure.message
-    ))
+    crate::Diagnostic::from_id_bridged_with_message(
+        crate::diagnostics::DiagnosticId::UnknownLibraryModule,
+        format!(
+            "unknown library module `{}` for provider `{}`: {}",
+            failure.import_path, failure.provider, failure.message
+        ),
+    )
     .with_phase(crate::diagnostics::DiagnosticPhase::Analysis)
-    .with_code("PKG001")
     .with_file(consumer.display().to_string())
-    .with_arg("issue", "unknown_library_module")
     .with_arg("specifier", failure.import_path.clone())
     .with_arg("provider", failure.provider.clone())
     .with_arg("cause_issue", failure.cause_issue)
@@ -935,13 +936,14 @@ fn prepare_program_module_with_bindings(
     if let Some(pack) = pack.as_mut() {
         crate::locale::merge_library_locale_packs(pack, &import.library_package_roots).map_err(|err| {
             Box::new(
-                crate::Diagnostic::error(format!(
-                    "failed to load library locale pack: {}",
-                    crate::locale::format_locale_pack_load_error(&err)
-                ))
+                crate::Diagnostic::from_id_bridged_with_message(
+                    crate::diagnostics::DiagnosticId::LibraryLocalePackLoadFailed,
+                    format!(
+                        "failed to load library locale pack: {}",
+                        crate::locale::format_locale_pack_load_error(&err)
+                    ),
+                )
                 .with_phase(crate::diagnostics::DiagnosticPhase::Lex)
-                .with_code("LOCALE001")
-                .with_arg("issue", "library_locale_pack_load_failed")
                 .with_file(path.display().to_string()),
             )
         })?;
@@ -2155,10 +2157,11 @@ pub(crate) fn frontmatter_locale_pack_from_frontmatter(
     match frontmatter.locale_result() {
         None => Ok(None),
         Some(Err(())) => Err(Box::new(
-            crate::Diagnostic::error("frontmatter 'locale' key must be a string")
-                .with_phase(crate::diagnostics::DiagnosticPhase::Lex)
-                .with_code(crate::diagnostics::locale_unknown_spec().code)
-                .with_arg("issue", "not_a_string"),
+            crate::Diagnostic::from_id_bridged_with_message(
+                crate::diagnostics::DiagnosticId::NotAString,
+                "frontmatter 'locale' key must be a string",
+            )
+            .with_phase(crate::diagnostics::DiagnosticPhase::Lex),
         )),
         Some(Ok(locale_id)) => crate::driver::resolve_frontmatter_locale_pack(config, locale_id).map(Some),
     }

@@ -14,7 +14,7 @@
 
 use radix::hir::HirItemKind;
 use radix::module::AnalyzedModule;
-use radix::module::diagnostics::{Diagnostic, DiagnosticPhase, Severity};
+use radix::module::diagnostics::{Diagnostic, DiagnosticPhase};
 use radix::module::semantic::passes::kernel_eligibility::EligibilityReason;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -114,16 +114,17 @@ impl EligibilityRow {
             "function `{}`: device eligibility {}; reasons [{}]; dependencies [{}]",
             self.callable.name, self.status, reasons, dependencies
         );
-        let mut diagnostic = Diagnostic::new(Severity::Info, message)
-            .with_phase(DiagnosticPhase::Analysis)
-            .with_code("INFO001")
-            .with_file(self.file.clone())
-            .with_arg("issue", "device_eligibility")
-            .with_arg("function", self.callable.name.clone())
-            .with_arg("function_id", self.callable.id.to_string())
-            .with_arg("status", self.status.clone())
-            .with_arg("reasons", reasons)
-            .with_arg("dependencies", dependencies);
+        let mut diagnostic = Diagnostic::from_id_bridged_with_message(
+            radix::module::diagnostics::DiagnosticId::DeviceEligibility,
+            message,
+        )
+        .with_phase(DiagnosticPhase::Analysis)
+        .with_file(self.file.clone())
+        .with_arg("function", self.callable.name.clone())
+        .with_arg("function_id", self.callable.id.to_string())
+        .with_arg("status", self.status.clone())
+        .with_arg("reasons", reasons)
+        .with_arg("dependencies", dependencies);
         diagnostic.span = self.span.map(|span| radix::module::lexer::Span {
             start: span.start,
             end: span.end,

@@ -2062,12 +2062,11 @@ fn print_region_report(
         // analysis already reads every kernel as the default tier.
         for kernel in &analysis.kernel_requirements.kernels {
             let message = format!("kernel {}: {} tier", kernel.name, kernel.tier.label());
-            let mut row = radix::module::diagnostics::Diagnostic::new(
-                radix::module::diagnostics::Severity::Info,
+            let mut row = radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
+                radix::module::diagnostics::DiagnosticId::KernelSerializedOnDevice,
                 message,
             )
-            .with_phase(radix::module::diagnostics::DiagnosticPhase::Codegen)
-            .with_code("INFO001");
+            .with_phase(radix::module::diagnostics::DiagnosticPhase::Codegen);
             row.file = node.path.display().to_string();
             rows.push(row);
         }
@@ -2111,12 +2110,11 @@ fn print_region_report(
                 facts.other_launches,
                 region.host_syncs,
             );
-            let mut row = radix::module::diagnostics::Diagnostic::new(
-                radix::module::diagnostics::Severity::Info,
+            let mut row = radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
+                radix::module::diagnostics::DiagnosticId::KernelSerializedOnDevice,
                 message,
             )
-            .with_phase(radix::module::diagnostics::DiagnosticPhase::Codegen)
-            .with_code("INFO001");
+            .with_phase(radix::module::diagnostics::DiagnosticPhase::Codegen);
             row.file = node.path.display().to_string();
             rows.push(row);
         }

@@ -364,16 +364,14 @@ fn check_source_deferring_locale(
             && let Err(err) = crate::locale::merge_library_locale_packs(pack, &contract.library_package_roots)
         {
             diagnostics.push(
-                crate::diagnostics::Diagnostic::error(format!(
-                    "failed to load library locale pack: {}",
-                    crate::locale::format_locale_pack_load_error(&err)
-                ))
+                crate::diagnostics::Diagnostic::from_id_bridged_with_message(
+                    crate::diagnostics::DiagnosticId::LibraryLocalePackLoadFailed,
+                    format!(
+                        "failed to load library locale pack: {}",
+                        crate::locale::format_locale_pack_load_error(&err)
+                    ),
+                )
                 .with_phase(crate::diagnostics::DiagnosticPhase::Lex)
-                .with_code("LOCALE001")
-                .with_args(vec![crate::diagnostics::DiagnosticArg::new(
-                    "issue",
-                    "library_locale_pack_load_failed",
-                )])
                 .with_file(name.to_owned()),
             );
             return CheckDiagnosticsResult { diagnostics, success: false };
@@ -491,14 +489,12 @@ fn parsed_check_program(
     let crate::parser::ParseResult { program, interner, .. } = parse_result;
     let Some(program) = program else {
         diagnostics.push(
-            crate::diagnostics::Diagnostic::error(MISSING_PARSE_PROGRAM_MESSAGE)
-                .with_phase(crate::diagnostics::DiagnosticPhase::Parse)
-                .with_code("INTERNAL001")
-                .with_args(vec![crate::diagnostics::DiagnosticArg::new(
-                    "issue",
-                    "parse_result_missing_program",
-                )])
-                .with_file(name.to_owned()),
+            crate::diagnostics::Diagnostic::from_id_bridged_with_message(
+                crate::diagnostics::DiagnosticId::ParseResultMissingProgram,
+                MISSING_PARSE_PROGRAM_MESSAGE,
+            )
+            .with_phase(crate::diagnostics::DiagnosticPhase::Parse)
+            .with_file(name.to_owned()),
         );
         return None;
     };
@@ -555,13 +551,12 @@ fn push_permissive_downgrade_diagnostic(
     downgraded: usize,
 ) {
     diagnostics.push(
-        crate::diagnostics::Diagnostic::warning(PERMISSIVE_DOWNGRADE_MESSAGE)
-            .with_phase(crate::diagnostics::DiagnosticPhase::Tool)
-            .with_code("TOOL001")
-            .with_args(vec![
-                crate::diagnostics::DiagnosticArg::new("issue", "permissive_semantic_errors_downgraded"),
-                crate::diagnostics::DiagnosticArg::new("count", downgraded.to_string()),
-            ])
-            .with_file(name.to_owned()),
+        crate::diagnostics::Diagnostic::from_id_bridged_with_message(
+            crate::diagnostics::DiagnosticId::PermissiveSemanticErrorsDowngraded,
+            PERMISSIVE_DOWNGRADE_MESSAGE,
+        )
+        .with_phase(crate::diagnostics::DiagnosticPhase::Tool)
+        .with_arg("count", downgraded.to_string())
+        .with_file(name.to_owned()),
     );
 }

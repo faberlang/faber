@@ -94,17 +94,19 @@ pub struct SourceSectionRange {
 /// the error; pass matching labels to avoid attributing one document's failure to another.
 #[must_use]
 pub fn source_load_diagnostic(file: &str, error: &SourceLoadError) -> Diagnostic {
-    let diagnostic = Diagnostic::error(error.to_string())
-        .with_phase(DiagnosticPhase::Parse)
-        .with_code("PARSE052")
-        .with_file(file.to_owned());
     let SourceLoadError::Frontmatter(_, split) = error else {
-        return diagnostic
-            .with_arg("issue", "invalid_frontmatter")
-            .with_help("the +++ toml header must contain valid TOML");
+        return Diagnostic::from_id_bridged_with_message(
+            crate::diagnostics::DiagnosticId::InvalidFrontmatter,
+            error.to_string(),
+        )
+        .with_phase(DiagnosticPhase::Parse)
+        .with_file(file.to_owned())
+        .with_help("the +++ toml header must contain valid TOML");
     };
-    let mut diagnostic = diagnostic
-        .with_arg("issue", split.issue())
+    let id = frontmatter_error_diagnostic_id(split);
+    let mut diagnostic = Diagnostic::from_id_bridged_with_message(id, error.to_string())
+        .with_phase(DiagnosticPhase::Parse)
+        .with_file(file.to_owned())
         .with_help(split.help());
     for (name, value) in split.facts() {
         diagnostic = diagnostic.with_arg(name, value);
@@ -113,18 +115,44 @@ pub fn source_load_diagnostic(file: &str, error: &SourceLoadError) -> Diagnostic
     diagnostic
 }
 
+fn frontmatter_error_diagnostic_id(error: &FrontmatterError) -> crate::diagnostics::DiagnosticId {
+    use crate::diagnostics::DiagnosticId;
+    match error {
+        FrontmatterError::ByteOrderMark => DiagnosticId::ByteOrderMark,
+        FrontmatterError::UnterminatedLegacyHeader => DiagnosticId::UnterminatedLegacyHeader,
+        FrontmatterError::SourceTooLarge => DiagnosticId::SourceTooLarge,
+        FrontmatterError::MalformedMarker { .. } => DiagnosticId::MalformedSectionMarker,
+        FrontmatterError::UnknownFormat { .. } => DiagnosticId::UnknownSectionFormat,
+        FrontmatterError::UnknownName { .. } => DiagnosticId::UnknownSectionName,
+        FrontmatterError::DuplicateSection { .. } => DiagnosticId::DuplicateSection,
+        FrontmatterError::TomlNotFirstLine { .. } => DiagnosticId::TomlNotFirstLine,
+        FrontmatterError::StrayBareMarker { .. } => DiagnosticId::StrayBareMarker,
+        FrontmatterError::MarkerInsideLegacyHeader { .. } => DiagnosticId::MarkerInsideLegacyHeader,
+        FrontmatterError::TomlClosedByBareMarker { .. } => DiagnosticId::TomlClosedByBareMarker,
+        FrontmatterError::MissingProgram => DiagnosticId::MissingFaberSection,
+        FrontmatterError::EmptyProgram { .. } => DiagnosticId::EmptyFaberSection,
+        FrontmatterError::EmptyTest { .. } => DiagnosticId::EmptyFaberTestSection,
+        FrontmatterError::Base64HashMissing { .. } => DiagnosticId::Base64HashMissing,
+        FrontmatterError::Base64HashMismatch { .. } => DiagnosticId::Base64HashMismatch,
+        FrontmatterError::InvalidBase64 { .. } => DiagnosticId::InvalidBase64,
+    }
+}
+
 /// Section warnings as parse-phase `PARSE052` warning diagnostics for `file`, each with its issue,
 /// physical line and help. They never stop compilation.
 #[must_use]
 pub fn section_warning_diagnostics(file: &str, warnings: &[SectionWarning]) -> Vec<Diagnostic> {
+    use crate::diagnostics::DiagnosticId;
     warnings
         .iter()
         .map(|warning| {
-            let mut diagnostic = Diagnostic::warning(format!("{file}: {warning}"))
+            let id = match warning {
+                SectionWarning::Base64OverCap { .. } => DiagnosticId::Base64SectionOverCap,
+                SectionWarning::Base64LineTooLong { .. } => DiagnosticId::Base64LineTooLong,
+            };
+            let mut diagnostic = Diagnostic::from_id_bridged_with_message(id, format!("{file}: {warning}"))
                 .with_phase(DiagnosticPhase::Parse)
-                .with_code("PARSE052")
                 .with_file(file.to_owned())
-                .with_arg("issue", warning.issue())
                 .with_help(warning.help());
             diagnostic.line = u32::try_from(warning.line()).ok();
             diagnostic

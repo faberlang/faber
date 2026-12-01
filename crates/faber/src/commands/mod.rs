@@ -854,12 +854,11 @@ pub(crate) fn resolve_cli_edition(
         .ok_or_else(|| {
             let accepted = radix::diagnostics::Edition::accepted_names();
             Box::new(
-                radix::diagnostics::Diagnostic::error(format!(
-                    "--edition '{trimmed}' is not supported; use one of: {accepted}"
-                ))
+                radix::diagnostics::Diagnostic::from_id_bridged_with_message(
+                    radix::diagnostics::DiagnosticId::PackageEditionUnsupported,
+                    format!("--edition '{trimmed}' is not supported; use one of: {accepted}"),
+                )
                 .with_phase(radix::diagnostics::DiagnosticPhase::Tool)
-                .with_code("PKG001")
-                .with_arg("issue", "package_edition_unsupported")
                 .with_arg("edition", trimmed.to_owned())
                 .with_arg("accepted", accepted),
             )
@@ -1229,8 +1228,9 @@ fn check_target_refusals_with_routing(
                 Ok(source) => source,
                 Err(error) => {
                     let diag = radix::module::diagnostics::Diagnostic::io_error(input_path, &error)
-                        .with_code("IO001")
-                        .with_arg("issue", "source_read_failed");
+                        .with_bridged_id(
+                            radix::module::diagnostics::DiagnosticId::SourceReadFailed,
+                        );
                     package::fail_with_diagnostic(&diag);
                 }
             };
@@ -1376,12 +1376,13 @@ fn refuse_test_only_source(name: &str, source: &str) {
     if radix::module::driver::split_frontmatter(source).is_ok_and(|split| split.is_test_only()) {
         // A structured refusal: the `PKG001:test_only_source` identity is the
         // oracle corpus reject cases and `faber explain` read.
-        let diagnostic = radix::module::diagnostics::Diagnostic::error(format!(
-            "{name}: this file holds only a `+++ faber test` section; there is no program to check, build, or run"
-        ))
-        .with_code("PKG001")
+        let diagnostic = radix::module::diagnostics::Diagnostic::from_id_bridged_with_message(
+            radix::module::diagnostics::DiagnosticId::TestOnlySource,
+            format!(
+                "{name}: this file holds only a `+++ faber test` section; there is no program to check, build, or run"
+            ),
+        )
         .with_file(name.to_owned())
-        .with_arg("issue", "test_only_source")
         .with_arg("remediation", "use_faber_test")
         .with_help("run its tests with `faber test`");
         faber_cli::postprocess::print_diagnostics(
