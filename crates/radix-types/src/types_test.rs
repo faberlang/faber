@@ -74,6 +74,43 @@ fn concrete_parameterized_integer_interns_and_checks_extents() {
 }
 
 #[test]
+fn concrete_parameterized_integer_matches_all_shorthand_widths() {
+    use crate::WidthLowerIssue;
+
+    let mut types = TypeTable::new();
+    for signed in [true, false] {
+        for bits in 0..=65 {
+            let index = types.intern_index(IndexExpr::Literal(bits));
+            let expected_width = match (signed, bits) {
+                (true, 2..=64) => Some(match bits {
+                    8 => NumericWidth::I8,
+                    16 => NumericWidth::I16,
+                    32 => NumericWidth::I32,
+                    64 => NumericWidth::I64,
+                    _ => NumericWidth::SignedBits(bits as u8),
+                }),
+                (false, 1..=64) => Some(match bits {
+                    8 => NumericWidth::U8,
+                    16 => NumericWidth::U16,
+                    32 => NumericWidth::U32,
+                    64 => NumericWidth::U64,
+                    _ => NumericWidth::UnsignedBits(bits as u8),
+                }),
+                _ => None,
+            };
+            let expected = expected_width
+                .map(|width| Some(types.sized_numeric(Primitive::Int, width)))
+                .ok_or(WidthLowerIssue::ParamIntInvalidWidth);
+            assert_eq!(
+                types.concrete_parameterized_integer(index, signed),
+                expected,
+                "bits={bits}, signed={signed}"
+            );
+        }
+    }
+}
+
+#[test]
 fn snapshot_remaps_type_and_index_parameter_symbols_in_place() {
     let mut types = TypeTable::new();
     let type_param = types.intern(Type::Param(radix_lexer::Symbol(10)));
