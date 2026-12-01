@@ -2064,15 +2064,15 @@ impl Parser {
             if self.check_keyword_ident(TokenKind::Fixum)
                 && self.keyword_ident_at(1) == Some(TokenKind::Magnitudo)
                 && matches!(self.peek_at(2).kind, TokenKind::Ident(_))
-                && self.peek_at(3).kind == TokenKind::Eq
+                && matches!(self.peek_at(3).kind, TokenKind::Eq | TokenKind::Assign)
             {
                 self.advance(); // const
                 self.advance(); // size
                 self.advance(); // name
-                let eq_span = self.current_span();
-                self.advance(); // =
+                let initializer_span = self.current_span();
+                self.advance(); // initializer operator
                 self.errors.push(
-                    ParseError::structured(ParseErrorKind::DeclarationInvalid, eq_span)
+                    ParseError::structured(ParseErrorKind::DeclarationInvalid, initializer_span)
                         .with_arg("issue", "interface_assoc_size_initializer"),
                 );
                 self.parse_expression()?;

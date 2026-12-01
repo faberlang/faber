@@ -207,3 +207,17 @@ fn sponte_on_generic_typed_fields_is_accepted() {
         .collect();
     assert_eq!(sponte_flags, vec![true, true, true]);
 }
+
+#[test]
+fn interface_assoc_size_arrow_initializer_is_refused() {
+    let source = "implendum Forma { fixum magnitudo N ← 3 functio lege() → numerus }";
+    let parsed = parse_program_la(source);
+    assert_eq!(issue_count(source, "interface_assoc_size_initializer"), 1);
+    assert_eq!(parsed.errors.len(), 1);
+    let StmtKind::Interface(interface) = &parsed.program.as_ref().unwrap().statements[0].kind
+    else {
+        panic!("expected interface");
+    };
+    assert_eq!(interface.methods.len(), 1);
+    assert!(interface.sizes.is_empty());
+}
