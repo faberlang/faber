@@ -76,10 +76,21 @@ pub fn lookup_localized_constructor_intrinsic(
     lookup_constructor(receiver, canonical)
 }
 
+/// Resolve a reader-written conversion policy without validating its conversion.
+/// Input must already be NFKC-normalized, as for [`LocalePack::keyword_latin_key`].
+#[must_use]
+pub fn conversion_policy_word(
+    pack: &LocalePack,
+    word: &str,
+) -> Option<radix_syntax::ConversionPolicy> {
+    let id = lookup_keyword_spec(pack.keyword_latin_key(word)?)?.id;
+    radix_syntax::ConversionPolicy::from_keyword_id(id)
+}
+
 /// Resolve a reader-written reduction policy to its HIR operator.
 ///
 /// This only resolves the word; the caller must check slot and operand compatibility.
-/// The input is NFKC-normalized, as for [`LocalePack::keyword_latin_key`].
+/// Input must already be NFKC-normalized, as for [`LocalePack::keyword_latin_key`].
 #[must_use]
 pub fn reduction_policy_word(pack: &LocalePack, word: &str) -> Option<radix_hir::HirReductionOp> {
     use radix_hir::HirReductionOp as Op;

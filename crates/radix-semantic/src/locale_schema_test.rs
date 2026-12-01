@@ -256,6 +256,50 @@ render_ebnf = false
 }
 
 #[test]
+fn specialized_conversion_policy_words_resolve_in_the_reader_locale() {
+    use super::conversion_policy_word;
+    use radix_syntax::ConversionPolicy as Policy;
+
+    let en = LocalePack::from_toml_str(include_str!("../../../locale/en/pack.toml")).unwrap();
+    let la = LocalePack::from_toml_str(include_str!("../../../locale/la/pack.toml")).unwrap();
+    for (word, policy) in [
+        ("le", Policy::Le),
+        ("be", Policy::Be),
+        ("hex", Policy::Hex),
+        ("bin", Policy::Bin),
+        ("oct", Policy::Oct),
+        ("code", Policy::Code),
+        ("floor", Policy::Floor),
+        ("ceil", Policy::Ceil),
+        ("trunc", Policy::Trunc),
+        ("half_even", Policy::HalfEven),
+    ] {
+        assert_eq!(conversion_policy_word(&en, word), Some(policy));
+        assert_eq!(conversion_policy_word(&la, word), Some(policy));
+    }
+    for pack in [&en, &la] {
+        for word in ["unknown", "Bits", "∑", "Floor"] {
+            assert_eq!(conversion_policy_word(pack, word), None, "{word}");
+        }
+    }
+    assert_eq!(conversion_policy_word(&en, "sum"), None);
+    assert_eq!(conversion_policy_word(&la, "summa"), None);
+
+    // A pack can spell a conversion keyword differently from its registry key.
+    let localized = include_str!("../../../locale/en/pack.toml").replacen(
+        "floor = \"floor\"\nceil =",
+        "floor = \"downward\"\nceil =",
+        1,
+    );
+    let localized = LocalePack::from_toml_str(&localized).unwrap();
+    assert_eq!(
+        conversion_policy_word(&localized, "downward"),
+        Some(Policy::Floor)
+    );
+    assert_eq!(conversion_policy_word(&localized, "floor"), None);
+}
+
+#[test]
 fn specialized_policy_words_resolve_in_the_reader_locale() {
     use super::{reduction_policy_word, sort_policy_word};
     use radix_hir::{HirReductionOp as Op, HirSortDirection as Direction};
