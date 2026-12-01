@@ -45,7 +45,7 @@ const ERASED_IDS: &[&str] = &["HirSourceAnchorId"];
 /// Debug tokens. Keep the list explicit: each entry broadens accepted equality.
 const ALIAS_NORMALIZATIONS: &[(&str, &str)] = &[
     // Canonical re-emission spells the output operation as `nota` rather than `scribe`.
-    ("Scribe(Scribe, ", "Scribe(Nota, "),
+    ("Output(Write, ", "Output(Print, "),
     // After anchor IDs and spans are erased, structural block-end markers
     // carry only presentation information and need not agree with `None`.
     ("Some(HirBlockEnd { id: _, span: _ })", "None"),

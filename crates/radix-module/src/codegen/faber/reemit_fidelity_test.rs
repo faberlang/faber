@@ -1772,6 +1772,32 @@ fn canonical_revalidation_accepts_layout_only_changes() {
         .expect("layout, trivia, and redundant parentheses do not change meaning");
 }
 
+/// Canonical re-emission spells the `scribe` output alias as `nota`, so the
+/// meaning fingerprint must treat the two output kinds as the same operation.
+#[test]
+fn canonical_revalidation_accepts_scribe_spelled_as_nota() {
+    let source = "incipit {\n    scribe 1\n}\n";
+    let latin = crate::locale::latin_locale_pack();
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_locale_pack(latin.clone()),
+    );
+    let prepared = prepare_program_module_for_name("scribe.fab", source, &session).expect("prepare scribe source");
+    let analysis = analyze_source(
+        &prepared.session,
+        "scribe.fab",
+        source,
+        AnalyzeRequest { cli_program: None, contract: prepared.contract },
+    )
+    .expect("analyze scribe source");
+    let emitted = "incipit {\n    nota 1\n}\n";
+    let reemitted = emit_once(source);
+    assert!(reemitted.contains("nota 1"), "{reemitted}");
+    crate::driver::faber_format::compile::revalidate_emitted_output(&session, "scribe.fab", emitted, &analysis, &latin)
+        .expect("`scribe` and `nota` are the same output operation");
+}
+
 /// Both passes include the unmodified D8.9 HIR meaning proof.
 fn emit_closure_body_twice(source: &str, locale: &str) -> String {
     let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale))

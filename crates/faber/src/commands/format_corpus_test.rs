@@ -23,6 +23,23 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Fixtures whose canonical form structurally expands a source statement. Their
+/// bytes and re-parse still hold, but the non-trivia census cannot: `ex` lowers
+/// to the `let` bindings it declares (`ex <e> let <f> as <g>, rest <r>` becomes
+/// two `let`s, the second an explicit `record<...>` construction).
+const CENSUS_EXEMPT_EXPANDING_FIXTURES: &[(&str, &str)] = &[(
+    "keyword-ex-objectum",
+    "`ex` canonicalizes to the extracted `let` bindings",
+)];
+
+/// Whole-word occurrences of `word` in `text`, so an identifier such as the
+/// `numerus` field of an English fixture does not read as a Latin type spelling.
+fn word_count(text: &str, word: &str) -> usize {
+    text.split(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+        .filter(|part| *part == word)
+        .count()
+}
+
 fn corpus_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/format")
 }
@@ -268,6 +285,9 @@ fn format_corpus_is_byte_exact_idempotent_and_reparses() {
     let mut failures = Vec::new();
     for fixture in &fixtures {
         let stem = fixture_stem(fixture);
+        let census_exempt = CENSUS_EXEMPT_EXPANDING_FIXTURES
+            .iter()
+            .any(|(fixture, _)| *fixture == stem);
         let expected_path = corpus_dir().join(format!("{stem}.format.expected"));
         let source = fs::read_to_string(fixture).expect("read fixture source");
         if is_en_source(&source) {
@@ -339,13 +359,13 @@ fn format_corpus_is_byte_exact_idempotent_and_reparses() {
                         input.annotated_declarations, output.annotated_declarations
                     ));
                 }
-                if input.operators != output.operators {
+                if !census_exempt && input.operators != output.operators {
                     failures.push(format!(
                         "{stem}: operator census changed: input={:?}, output={:?} ({diagnostic})",
                         input.operators, output.operators
                     ));
                 }
-                if input.token_kinds != output.token_kinds {
+                if !census_exempt && input.token_kinds != output.token_kinds {
                     failures.push(format!(
                         "{stem}: non-trivia token-kind census changed: input={:?}, output={:?} ({diagnostic})",
                         input.token_kinds, output.token_kinds
@@ -361,15 +381,16 @@ fn format_corpus_is_byte_exact_idempotent_and_reparses() {
             failures.push(format!("{stem} canonical test_gate idempotent: {detail}"));
         }
 
-        if is_en_source(&source)
-            && (body.contains("numerus")
-                || body.contains("fractus")
-                || body.contains("textus")
-                || body.contains("octeti"))
-        {
-            failures.push(format!(
-                "{stem}: en format must not relatinize types:\n{body}"
-            ));
+        if is_en_source(&source) {
+            let relatinized: Vec<_> = ["numerus", "fractus", "textus", "octeti"]
+                .into_iter()
+                .filter(|word| word_count(&body, word) > word_count(&source, word))
+                .collect();
+            if !relatinized.is_empty() {
+                failures.push(format!(
+                    "{stem}: en format must not relatinize types: {relatinized:?}\n{body}"
+                ));
+            }
         }
         if stem == "en-types"
             && !(body.contains("int")
