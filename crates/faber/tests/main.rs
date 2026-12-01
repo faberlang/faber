@@ -16,6 +16,7 @@ mod cmd_hir_load_fhir_test;
 mod compile_time_local_run_test;
 mod complex_endian_io_corpus_test;
 mod complexity_budget_test;
+mod corpus_product_applied_size_test;
 mod corpus_sexp_traps_test;
 mod cpu_admission_forms_test;
 mod cpu_lane_kir_test;
