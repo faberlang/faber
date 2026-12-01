@@ -680,6 +680,28 @@ fn lockstep_covers_negative_zero_and_inclusive_zero_bounds() {
     assert_eq!(run_c(empty_negative), "9\n");
 }
 
+/// Even an empty implied range validates its written stride at entry.
+#[test]
+fn lockstep_empty_implied_range_rejects_nonpositive_step() {
+    for head in [
+        "exclusive 0 step -2 with exclusive 0",
+        "inclusive -1 with inclusive -1 step -2",
+    ] {
+        let source = crate::test_support::inline(&format!(
+            "main {{ for {head} let i with j {{ print i, j }} }}"
+        ));
+        let code = crate::test_support::program("empty-lockstep-step.fab", &source);
+        let run = crate::test_support::run_c_output(&code);
+        assert!(!run.status.success(), "{head}");
+        assert!(
+            String::from_utf8_lossy(&run.stderr).contains("range step must be positive"),
+            "{head}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert!(run.stdout.is_empty(), "{head}");
+    }
+}
+
 /// Stepped ranges align by member index rather than by their numeric values.
 #[test]
 fn lockstep_stepped_implied_and_descending_ranges() {
