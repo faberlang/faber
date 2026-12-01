@@ -2097,6 +2097,13 @@ impl DenseCell {
         self.write(|storage| storage.write_le_bytes(range, bytes))
     }
 
+    /// Write little-endian packed words with the same validation and padding normalization as
+    /// [`DenseStorage::packed_write_word_bytes_le`]. Bulk writes do not increment `element_stores`.
+    #[must_use]
+    pub fn packed_write_word_bytes_le(&self, word_start: usize, bytes: &[u8]) -> bool {
+        self.write(|storage| storage.packed_write_word_bytes_le(word_start, bytes))
+    }
+
     /// Ruled `[re, im]` layout of packed complex storage ([`DenseStorage::complex_layout`]);
     /// `None` for every other variant.
     pub fn complex_layout(&self) -> Option<crate::complex_abi::ComplexAbiLayout> {

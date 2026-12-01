@@ -6,7 +6,7 @@
 //! sign-extension, out-of-range store rejection, trailing-padding zeroing,
 //! `b32`/`b8` (`le|be`) round-trips, and zero-extent shapes.
 
-use crate::dense::{DenseKind, DenseStorage};
+use crate::dense::{DenseCell, DenseKind, DenseStorage};
 use crate::tensor_build::decode_packed_tensor;
 use crate::value::{TensorValue, Value};
 
@@ -365,6 +365,24 @@ fn element_list_constructor_validates_count_and_ranges() {
     let values: Vec<Value> = (0..8).map(|index| Value::Int(index)).collect();
     let storage = DenseStorage::packed_from_values(4, false, &dims, values.clone()).unwrap();
     assert_eq!(storage.to_packed_values().unwrap(), values);
+}
+
+#[test]
+fn packed_cell_word_write_bytes_le_validates_and_normalizes() {
+    let cell = DenseCell::new(DenseStorage::packed_zeros(6, false, &[2_u64, 5]).unwrap());
+    assert!(cell.packed_write_word_bytes_le(0, &[0x78, 0x56, 0x34, 0x12, 0xff, 0xff, 0xff, 0xff]));
+    assert_eq!(
+        cell.with_words_b32(|words| words.to_vec()),
+        Some(vec![0x1234_5678, 0x3fff_ffff])
+    );
+    assert!(!cell.packed_write_word_bytes_le(1, &[1, 2, 3]));
+    assert!(!cell.packed_write_word_bytes_le(usize::MAX, &[1, 2, 3, 4]));
+    assert_eq!(
+        cell.with_words_b32(|words| words.to_vec()),
+        Some(vec![0x1234_5678, 0x3fff_ffff])
+    );
+    let ordinary = DenseCell::new(DenseStorage::F32(vec![1.0]));
+    assert!(!ordinary.packed_write_word_bytes_le(0, &[]));
 }
 
 #[test]
