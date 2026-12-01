@@ -4,21 +4,22 @@ kind = "existing-home"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "expression", "literal", "nota_stmt"]
 category = "list"
 canonical = false
-summary = "Ordering and value equality lift per element on numeric lists: lista<bool> from two lists or a list and a scalar."
-syntax = "<numeric-list> (≺ | ≻ | ≼ | ≽ | ≅ | ≇) <numeric-list> | <numeric-list> (≺ | ≻ | ≼ | ≽ | ≅ | ≇) <scalar> | <scalar> (≺ | ≻ | ≼ | ≽ | ≅ | ≇) <numeric-list>"
+summary = "Ordering lifts per element on numeric lists; equality compares whole lists."
+syntax = "<numeric-list> (≺ | ≻ | ≼ | ≽) <numeric-list> | <numeric-list> (≺ | ≻ | ≼ | ≽) <scalar> | <scalar> (≺ | ≻ | ≼ | ≽) <numeric-list> | <numeric-list> (≅ | ≇) <numeric-list>"
 related = ["≺", "≻", "≼", "≽", "≅", "≇", "≡"]
 locale = "la"
 
 +++ faber
 # =============================================================================
-# Numeric lista comparisons — ordering and value equality lift per element.
+# Numeric lista comparisons — ordering lifts; equality compares whole lists.
 # =============================================================================
 #
 # What this teaches:
-#   • `≺ ≻ ≼ ≽ ≅ ≇` apply per element between two numeric lists, or between a
+#   • `≺ ≻ ≼ ≽` apply per element between two numeric lists, or between a
 #     list and a scalar on either side, and give a list of bool
 #   • two lists are paired by position and must have equal length
-#   • `≡` and `≢` are not lifted: they compare whole lists and give one bool
+#   • `≅`, `≇`, `≡` and `≢` compare whole lists and give one bool
+#   • tensor equality masks use `.eq` and `.neq`; reduce masks for one answer
 #   • a list of bool is a mask, never a truth value; `reduce via all` or
 #     `reduce via any` gives a single answer
 #
@@ -52,8 +53,8 @@ incipit {
 [falsum, verum, falsum]
 [verum, falsum, verum]
 [falsum, verum, verum]
-[falsum, falsum, verum]
-[verum, verum, falsum]
+falsum
+verum
 [verum, falsum, verum]
 [falsum, verum, verum]
 [falsum, verum, verum]
