@@ -35,6 +35,17 @@ main {
     print bounded_widened
     let list<int, size 2> too_small ← source ↦ list<int, size 2> ⊥ [9]
     print too_small
+    let list<f64> wide ← [9007199254740992.0]
+    let list<i64> signed_wide ← wide ↦ list<i64>
+    print signed_wide
+    let list<u64> unsigned_wide ← wide ↦ list<u64>
+    print unsigned_wide
+    let list<f64> overflow ← [18446744073709551616.0]
+    let list<u64> unsigned_fallback ← overflow ↦ list<u64> ⊥ [7]
+    print unsigned_fallback
+    let list<f64> negative ← [-1.0]
+    let list<u64> negative_fallback ← negative ↦ list<u64> ⊥ [8]
+    print negative_fallback
 }
 
 +++ text stdout
@@ -48,3 +59,7 @@ main {
 [1, -2, 127]
 [1, -2, 127]
 [9]
+[9007199254740992]
+[9007199254740992]
+[7]
+[8]
