@@ -40,6 +40,22 @@ fn char_classification_receiver_is_isolated_and_methods_are_zero_arity_booleans(
 }
 
 #[test]
+fn prefill_constructor_signature_is_not_a_value_method() {
+    let rows = super::CONSTRUCTOR_INTRINSICS;
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert_eq!(row.receiver, IntrinsicReceiver::List);
+    assert_eq!(row.faber_name, "praeimple");
+    assert_eq!(
+        row.params,
+        &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::Inner]
+    );
+    assert_eq!(row.return_kind, IntrinsicReturnKind::ArrayInner);
+    assert!(lookup_method_named(IntrinsicReceiver::List, "praeimple").is_none());
+    assert!(lookup_method_named(IntrinsicReceiver::List, "appende").is_some());
+}
+
+#[test]
 fn registry_rows_are_unique_per_receiver_name_generic_arity_and_value_arity() {
     let mut seen = std::collections::HashSet::new();
     for entry in INTRINSICS {

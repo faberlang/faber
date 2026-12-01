@@ -577,6 +577,24 @@ impl CatalogGenericParam {
     }
 }
 
+/// Signature metadata for a type-receiver constructor, separate from value methods.
+/// `Inner` is inferred from the value argument rather than from a receiver.
+#[derive(Debug, Clone, Copy)]
+pub struct ConstructorIntrinsic {
+    pub receiver: IntrinsicReceiver,
+    pub faber_name: &'static str,
+    pub params: &'static [IntrinsicParamKind],
+    pub return_kind: IntrinsicReturnKind,
+}
+
+/// Constructor signatures are not part of value-method lookup or lowering.
+pub static CONSTRUCTOR_INTRINSICS: &[ConstructorIntrinsic] = &[ConstructorIntrinsic {
+    receiver: IntrinsicReceiver::List,
+    faber_name: "praeimple",
+    params: &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::Inner],
+    return_kind: IntrinsicReturnKind::ArrayInner,
+}];
+
 /// One compiler-owned receiver signature and its checking/lowering policy.
 ///
 /// Catalog rows have `arg_count == params.len()`, ordered generic declarations, and a unique
