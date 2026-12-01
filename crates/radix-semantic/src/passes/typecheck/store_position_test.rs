@@ -126,6 +126,27 @@ fn word_ring_keeps_dynamic_shift_counts_exact() {
         result.types.get(ty),
         Type::SizedNumeric(Primitive::Int, NumericWidth::U16)
     ));
+    // The count's own width need not match the word: the shifted value stays in
+    // the destination ring, so an oversized count shifts every bit out there
+    // instead of trapping in exact integer arithmetic.
+    let shift_ty = collector
+        .binary_ops
+        .iter()
+        .find_map(|(op, ty)| (*op == HirBinOp::Shl).then_some(*ty).flatten())
+        .expect("left shift has a type");
+    assert!(matches!(
+        result.types.get(shift_ty),
+        Type::ModularWord(NumericWidth::U8)
+    ));
+}
+
+#[test]
+fn word_ring_left_shift_still_rejects_a_negative_constant_count() {
+    // The wider exact count is admitted; a negative constant count is not.
+    assert_issue(
+        "incipit {\nsit modulus<u8> one ← 1\nsit modulus<u8> r ← one ⇐ -1\nnota r\n}\n",
+        "shift_count_negative",
+    );
 }
 
 #[test]

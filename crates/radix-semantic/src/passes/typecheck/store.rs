@@ -946,6 +946,30 @@ impl TypeChecker<'_> {
         })
     }
 
+    /// The destination word of a ring left shift whose value is already that
+    /// word. The count stays exact at its own width — the exact sum of two
+    /// word operands can exceed the word — so it need not match the word, and
+    /// the shifted result reduces in the word like every other ring operator.
+    /// A right shift's value can observe bits that reduction dropped, so it is
+    /// never a ring shift.
+    pub(super) fn word_ring_shift(
+        &self,
+        op: radix_hir::HirBinOp,
+        first: &HirExpression,
+        lhs_ty: TypeId,
+        rhs_ty: TypeId,
+    ) -> Option<TypeId> {
+        if op != radix_hir::HirBinOp::Shl {
+            return None;
+        }
+        let &word = self.store_state.word_ring.get(&first.id)?;
+        if !self.types.equals(self.resolve_inferred_type(lhs_ty), word) {
+            return None;
+        }
+        let count = self.resolve_inferred_type(rhs_ty);
+        self.store_int_slot(count).is_some().then_some(word)
+    }
+
     /// The `wrapping` or `saturating` slot an integer value lands in: a
     /// different integer type is reduced or clamped into the destination slot,
     /// whatever policy the source carried.

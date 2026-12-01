@@ -568,6 +568,7 @@ impl TypeChecker<'_> {
             return result;
         }
         self.bitwise_range_type(op, lhs, rhs, lhs_ty, rhs_ty, expected, lhs.span)
+            .or_else(|| self.word_ring_shift(op, lhs, lhs_ty, rhs_ty))
             .unwrap_or_else(|| self.integer_bin(lhs_ty, rhs_ty, lhs.span))
     }
 

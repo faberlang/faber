@@ -371,6 +371,9 @@ mod axis_residual_run_tests;
 #[path = "capability_test.rs"]
 mod capability_tests;
 #[cfg(test)]
+#[path = "plain_wide_wrapping_multiply_clif_test.rs"]
+mod plain_wide_wrapping_multiply_clif_test;
+#[cfg(test)]
 #[path = "round_store_width_clif_test.rs"]
 mod round_store_width_clif_test;
 
