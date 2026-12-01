@@ -388,6 +388,7 @@ fn grid_store_route_refuses_carried_fields_through_the_fallback_and_specializes_
         let mut builder = fixture.bound_builder();
         builder.device.lane = Some(LaneRegion {
             id: reduction.id,
+            mode: radix_hir::HirFilumMode::Lane,
             lane: MirLocalId(100),
             coordinate_locals: None,
             source_local: None,
@@ -412,6 +413,7 @@ fn grid_store_route_refuses_carried_fields_through_the_fallback_and_specializes_
     let mut builder = fixture.bound_builder();
     builder.device.lane = Some(LaneRegion {
         id: reduction.id,
+        mode: radix_hir::HirFilumMode::Lane,
         lane: MirLocalId(100),
         coordinate_locals: None,
         source_local: None,
@@ -437,6 +439,7 @@ fn grid_store_route_refuses_carried_fields_through_the_fallback_and_specializes_
     let mut builder = fixture.bound_builder();
     builder.device.lane = Some(LaneRegion {
         id: reduction.id,
+        mode: radix_hir::HirFilumMode::Lane,
         lane: MirLocalId(100),
         coordinate_locals: None,
         source_local: None,
@@ -745,6 +748,7 @@ fn grid_reduction_lockstep_is_not_dropped_by_conversion_routes() {
         let mut builder = fixture.bound_builder();
         builder.device.lane = Some(LaneRegion {
             id: reduction.id,
+            mode: radix_hir::HirFilumMode::Lane,
             lane: MirLocalId(100),
             coordinate_locals: None,
             source_local: None,
@@ -839,4 +843,87 @@ fn a_rank2_arg_extremum_takes_the_launch_grid_form_with_its_coordinate_tuple() {
     let mut untyped = typed_reduction(HirReductionOp::ArgMax, optional_coordinates, tensor2);
     untyped.ty = None;
     assert!(builder.returned_reduction_has_no_grid_form(&untyped, true, LaneFormRole::Launch));
+}
+
+#[test]
+fn lane_region_preserves_authored_mode_and_refuses_group_lowering() {
+    let fixture = GridReductionFixture::new();
+    let span = Span::default();
+    for mode in [radix_hir::HirFilumMode::Lane, radix_hir::HirFilumMode::Group] {
+        let iter = HirExpression {
+            id: HirId(21),
+            kind: HirExpressionKind::Path(fixture.source_def),
+            ty: Some(fixture.tensor_ty),
+            span,
+        };
+        let body = HirBlock::simple(Vec::new(), None, span);
+        let loop_expr = HirExpression {
+            id: HirId(22),
+            kind: HirExpressionKind::For {
+                mode: HirForMode::From,
+                coordinates: vec![(fixture.coordinate_def, Symbol(3))],
+                filum: Some(radix_hir::HirFilum { mode, domain: 0 }),
+                binding: DefId(92),
+                binding_name: Symbol(4),
+                binding_ty: Some(fixture.result_ty),
+                iter: Box::new(iter),
+                body,
+                mutable: false,
+            },
+            ty: None,
+            span,
+        };
+        let block = HirBlock::simple(
+            vec![HirStatement { id: HirId(23), kind: HirStatementKind::Expr(loop_expr.clone()), span }],
+            None,
+            span,
+        );
+        let mut builder = fixture.bound_builder();
+        builder.device.role = Some(radix_mir::MirDeviceRole::Kernel);
+        builder.prepare_lane_region(&block, LaneFormRole::Launch);
+        assert_eq!(builder.device.lane.expect("selected region").mode, mode);
+        if mode == radix_hir::HirFilumMode::Group {
+            let HirExpressionKind::For { coordinates, binding, binding_name, iter, body, .. } = &loop_expr.kind else {
+                unreachable!()
+            };
+            assert!(
+                builder
+                    .lower_itera_expr(
+                        HirForMode::From,
+                        coordinates,
+                        *binding,
+                        *binding_name,
+                        false,
+                        iter,
+                        body,
+                        &loop_expr
+                    )
+                    .is_none()
+            );
+            assert_eq!(builder.errors.len(), 1);
+            assert_eq!(
+                builder.errors[0].issue,
+                "unsupported_mir_lowering_thread_group_loop_lowering_not_yet"
+            );
+        }
+    }
+}
+
+#[test]
+fn lane_region_reduction_retains_lane_mode() {
+    let fixture = GridReductionFixture::new();
+    let reduction = fixture.reduction(Vec::new(), None);
+    let block = HirBlock::simple(
+        vec![HirStatement { id: HirId(23), kind: HirStatementKind::Expr(reduction), span: Span::default() }],
+        None,
+        Span::default(),
+    );
+    let mut builder = fixture.bound_builder();
+    builder.device.role = Some(radix_mir::MirDeviceRole::Kernel);
+    builder.prepare_lane_region(&block, LaneFormRole::Launch);
+    assert_eq!(
+        builder.device.lane.expect("selected reduction").mode,
+        radix_hir::HirFilumMode::Lane
+    );
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
 }

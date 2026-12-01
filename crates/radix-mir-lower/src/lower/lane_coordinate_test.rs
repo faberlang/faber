@@ -29,6 +29,7 @@ fn call_argument_materializes_the_typed_view_of_an_admitted_lane_coordinate() {
     builder.switch_to(block);
     builder.device.lane = Some(LaneRegion {
         id: HirId(9),
+        mode: radix_hir::HirFilumMode::Lane,
         lane: MirLocalId(100),
         coordinate_locals: Some((coordinate_local, MirLocalId(coordinate_local.0 + 1))),
         source_local: None,
@@ -80,6 +81,7 @@ fn lane_coordinate_adapter_preserves_ranged_and_witness_ranged_i32_views() {
     builder.switch_to(block);
     builder.device.lane = Some(LaneRegion {
         id: HirId(10),
+        mode: radix_hir::HirFilumMode::Lane,
         lane: MirLocalId(100),
         coordinate_locals: Some((coordinate_local, MirLocalId(coordinate_local.0 + 1))),
         source_local: None,

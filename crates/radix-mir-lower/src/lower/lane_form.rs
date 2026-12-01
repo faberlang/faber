@@ -137,6 +137,8 @@ pub(super) struct LaneRegion {
     /// Match nodes, not spans: nested/sibling loops can share a span. A span key could incorrectly
     /// select an inner ordinary loop and lower it a second time over the enclosing lane ID.
     pub id: HirId,
+    /// Authored thread mode; reductions use lane mode.
+    pub mode: radix_hir::HirFilumMode,
     /// Function-local parameter holding the global invocation ID in lane mode and semantic `u32`.
     pub lane: MirLocalId,
     /// Half-open function-local ID range of materialized program-visible coordinate binders.
@@ -200,13 +202,17 @@ impl FunctionBuilder<'_> {
             }
         };
         let first = selection.expression;
+        let mode = match &first.kind {
+            HirExpressionKind::For { filum: Some(filum), .. } => filum.mode,
+            _ => radix_hir::HirFilumMode::Lane,
+        };
         let returned_reduction = Self::returned_ungrouped_reduction(body, first);
         if self.returned_reduction_has_no_grid_form(first, returned_reduction, role) {
             return;
         }
         // A lane loop that is a matrix product lowers as the whole-tensor product, which
         // launches its own grid.
-        if self.contraction(first).is_some() {
+        if mode == radix_hir::HirFilumMode::Lane && self.contraction(first).is_some() {
             return;
         }
         // The lane id is the 32-bit global invocation id the device launches.
@@ -223,6 +229,7 @@ impl FunctionBuilder<'_> {
         // be lowered for the callers that cannot use that grid.
         self.device.lane = Some(LaneRegion {
             id: first.id,
+            mode,
             lane,
             coordinate_locals: None,
             source_local: None,
@@ -533,6 +540,11 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         let region = self.device.lane?;
+        if region.mode == radix_hir::HirFilumMode::Group {
+            self.errors
+                .push(MirError::not_yet(expr.span, "thread group loop lowering"));
+            return None;
+        }
         let span = expr.span;
         let iter_ty = iter.ty?;
         let CollectionIteraKind::Shaped { element, rank, literal, matrix: false } =
