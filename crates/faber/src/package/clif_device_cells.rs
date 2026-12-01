@@ -1213,6 +1213,33 @@ pub(super) unsafe extern "C" fn tensor_pin(arena: *const Arena, handle: i64) {
     });
 }
 
+/// Resolve one logical ordinal for a read, preserving a custom edge policy's failure identity.
+///
+/// An ordinary tensor keeps the `value_at` fast path. A resolved custom policy runs inside the
+/// read, so its remap/transform failure is a runner error rather than an absent cell; the bridge
+/// ends the run through the interpreter's diagnostic identity instead of reporting a bad index.
+pub(super) fn bridge_read(arena: &Arena, tensor: &TensorValue, ordinal: usize) -> Option<Value> {
+    use radix_mir_values::tensor_edge::{TensorEdgeResolution, custom_edge_error};
+    use radix_mir_values::value::TensorEdgeOp;
+    let custom = tensor.edge_ops.iter().any(|operation| {
+        matches!(
+            operation,
+            TensorEdgeOp::Shift { descriptor, .. }
+                if matches!(descriptor.resolution, TensorEdgeResolution::Custom(_))
+        )
+    });
+    if !custom {
+        return tensor.value_at(ordinal);
+    }
+    let coordinates = tensor.logical_coordinates(ordinal)?;
+    match tensor.resolve_edge_coordinate(&coordinates) {
+        Ok(value) => value,
+        Err(error) => with_bridge(arena, |state| {
+            fail_run(arena, state, &custom_edge_error(error, Span::default()))
+        }),
+    }
+}
+
 /// Read one element by coordinate list; the bits carry the element's own value
 /// form and the static call-site type selects the decode.
 ///
@@ -1228,19 +1255,18 @@ pub(super) unsafe extern "C" fn tensor_get(
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
     let index = shape_from_list(arena, index, ERR_ACCIPE_INVALID_INDEX);
-    with_bridge(arena, move |state| {
-        let tensor = lookup_tensor(arena, state, handle);
-        let borrow = tensor.borrow();
-        let Some(offset) = tensor_flat_offset(&borrow.shape, &index) else {
-            trap(arena, ERR_ACCIPE_INVALID_INDEX);
-        };
-        match borrow.value_at(offset) {
-            Some(value) => value_cell(arena, state, &value).1,
-            None => match borrow.take_residency_error() {
-                Some(error) => fail_run(arena, state, &error),
-                None => trap(arena, ERR_ACCIPE_INVALID_INDEX),
-            },
-        }
+    let tensor = with_bridge(arena, |state| lookup_tensor(arena, state, handle));
+    let snapshot = tensor.borrow().clone();
+    let Some(offset) = tensor_flat_offset(&snapshot.shape, &index) else {
+        trap(arena, ERR_ACCIPE_INVALID_INDEX);
+    };
+    let value = bridge_read(arena, &snapshot, offset);
+    with_bridge(arena, |state| match value {
+        Some(value) => value_cell(arena, state, &value).1,
+        None => match snapshot.take_residency_error() {
+            Some(error) => fail_run(arena, state, &error),
+            None => trap(arena, ERR_ACCIPE_INVALID_INDEX),
+        },
     })
 }
 
@@ -1255,24 +1281,22 @@ pub(super) unsafe extern "C" fn tensor_get_rank1(
 ) -> i64 {
     // SAFETY: generated code passes its live root arena.
     let arena = unsafe { &*arena };
-    with_bridge(arena, |state| {
-        let tensor = lookup_tensor(arena, state, handle);
-        let tensor = tensor.borrow();
-        let [extent] = tensor.shape.as_slice() else {
-            trap(arena, ERR_ACCIPE_INVALID_INDEX);
-        };
-        if index < 0 || index >= *extent {
-            trap(arena, ERR_ACCIPE_INVALID_INDEX);
-        }
-        let index =
-            usize::try_from(index).unwrap_or_else(|_| trap(arena, ERR_ACCIPE_INVALID_INDEX));
-        match tensor.value_at(index) {
-            Some(value) => value_cell(arena, state, &value).1,
-            None => match tensor.take_residency_error() {
-                Some(error) => fail_run(arena, state, &error),
-                None => trap(arena, ERR_ACCIPE_INVALID_INDEX),
-            },
-        }
+    let tensor = with_bridge(arena, |state| lookup_tensor(arena, state, handle));
+    let snapshot = tensor.borrow().clone();
+    let [extent] = snapshot.shape.as_slice() else {
+        trap(arena, ERR_ACCIPE_INVALID_INDEX);
+    };
+    if index < 0 || index >= *extent {
+        trap(arena, ERR_ACCIPE_INVALID_INDEX);
+    }
+    let index = usize::try_from(index).unwrap_or_else(|_| trap(arena, ERR_ACCIPE_INVALID_INDEX));
+    let value = bridge_read(arena, &snapshot, index);
+    with_bridge(arena, |state| match value {
+        Some(value) => value_cell(arena, state, &value).1,
+        None => match snapshot.take_residency_error() {
+            Some(error) => fail_run(arena, state, &error),
+            None => trap(arena, ERR_ACCIPE_INVALID_INDEX),
+        },
     })
 }
 
@@ -1287,16 +1311,15 @@ pub(super) unsafe extern "C" fn tensor_index(arena: *const Arena, handle: i64, i
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
     let index = usize::try_from(index).unwrap_or_else(|_| trap(arena, ERR_INDEX_OUT_OF_BOUNDS));
-    with_bridge(arena, |state| {
-        let tensor = lookup_tensor(arena, state, handle);
-        let borrow = tensor.borrow();
-        match borrow.value_at(index) {
-            Some(value) => value_cell(arena, state, &value).1,
-            None => match borrow.take_residency_error() {
-                Some(error) => fail_run(arena, state, &error),
-                None => trap(arena, ERR_INDEX_OUT_OF_BOUNDS),
-            },
-        }
+    let tensor = with_bridge(arena, |state| lookup_tensor(arena, state, handle));
+    let snapshot = tensor.borrow().clone();
+    let value = bridge_read(arena, &snapshot, index);
+    with_bridge(arena, |state| match value {
+        Some(value) => value_cell(arena, state, &value).1,
+        None => match snapshot.take_residency_error() {
+            Some(error) => fail_run(arena, state, &error),
+            None => trap(arena, ERR_INDEX_OUT_OF_BOUNDS),
+        },
     })
 }
 
@@ -1315,17 +1338,15 @@ pub(super) unsafe extern "C" fn tensor_get_opt(
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
     let index = shape_from_list(arena, index, ERR_ACCIPE_INVALID_INDEX);
-    with_bridge(arena, move |state| {
-        let tensor = lookup_tensor(arena, state, handle);
-        let value = {
-            let borrow = tensor.borrow();
-            let Some(offset) = tensor_flat_offset(&borrow.shape, &index) else {
-                return 0;
-            };
-            borrow.value_at(offset)
-        };
+    let tensor = with_bridge(arena, |state| lookup_tensor(arena, state, handle));
+    let snapshot = tensor.borrow().clone();
+    let Some(offset) = tensor_flat_offset(&snapshot.shape, &index) else {
+        return 0;
+    };
+    let value = bridge_read(arena, &snapshot, offset);
+    with_bridge(arena, |state| {
         let Some(value) = value else {
-            if let Some(error) = tensor.borrow().take_residency_error() {
+            if let Some(error) = snapshot.take_residency_error() {
                 fail_run(arena, state, &error);
             }
             return 0;

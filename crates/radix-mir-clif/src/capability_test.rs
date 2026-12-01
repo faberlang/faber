@@ -760,17 +760,19 @@ fn clif_object_transpose_refuses_instead_of_copying_a_shared_view() {
 }
 
 #[test]
-fn clif_route_admits_builtin_edge_policies_and_refuses_custom_by_name() {
+fn clif_route_admits_builtin_and_refuses_custom_edge_policies() {
     let mut types = TypeTable::new();
     let element = types.primitive(Primitive::Float);
     let integer = types.primitive(Primitive::Int);
     let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
     let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
     let tensor = MirType::semantic(types.intern(Type::Tensor(element, shape)));
+    let text = types.primitive(Primitive::String);
+    let text_tensor = MirType::semantic(types.intern(Type::Tensor(text, shape)));
     let offsets = MirType::semantic(types.array(integer));
     let vacuum = ty(&types, Primitive::Void);
     let route = crate::capability::DeviceRoute::default();
-    let classify = |policy: MirEdgePolicy, object: bool| {
+    let classify = |policy: MirEdgePolicy, object: bool, tensor| {
         let program = single_function(FunctionShape {
             params: Vec::new(),
             locals: vec![local(0, tensor), local(1, tensor), local(2, offsets)],
@@ -807,34 +809,37 @@ fn clif_route_admits_builtin_edge_policies_and_refuses_custom_by_name() {
         MirBuiltinEdgePolicy::Reflect,
         MirBuiltinEdgePolicy::Wrap,
     ] {
-        let verdict = classify(MirEdgePolicy::Builtin(policy), false);
-        assert!(
-            verdict.is_capable(),
-            "the bridge resolves {policy:?}: {verdict:?}"
-        );
+        for tensor in [tensor, text_tensor] {
+            let verdict = classify(MirEdgePolicy::Builtin(policy), false, tensor);
+            assert!(
+                verdict.is_capable(),
+                "the bridge resolves {policy:?}: {verdict:?}"
+            );
+        }
     }
-    // WHY: custom shims have typed signatures, but the bridge receives only their addresses;
-    // it also holds a mutable bridge borrow while reading a view, so a callback that enters
-    // the bridge would reborrow it. Keep the named refusal until both constraints are handled.
+    // Both custom forms must be refused before any view consumer can invoke a callback.
     for transform in [None, Some(MirFunctionId(1))] {
         let policy = MirEdgePolicy::Custom {
             policy_def: radix_hir::DefId(7),
             remap: MirFunctionId(0),
             transform,
         };
-        let verdict = classify(policy.clone(), false);
-        assert_eq!(verdict.gaps().len(), 1);
-        assert_eq!(verdict.gaps()[0].shape(), "tensor edge custom policy");
-        assert_eq!(verdict.gaps()[0].slug(), SLUG_CLIF_POLICY);
-
-        // The object runtime must retain this named refusal when the JIT bridge gains callbacks.
-        let object_verdict = classify(policy, true);
-        assert_eq!(object_verdict.gaps().len(), 1);
-        assert_eq!(
-            object_verdict.gaps()[0].shape(),
-            "tensor edge custom policy"
-        );
-        assert_eq!(object_verdict.gaps()[0].slug(), SLUG_CLIF_POLICY);
+        for tensor in [tensor, text_tensor] {
+            let verdict = classify(policy.clone(), false, tensor);
+            assert_eq!(verdict.gaps().len(), 1);
+            assert_eq!(
+                verdict.gaps()[0].shape(),
+                "tensor edge custom policy (view consumers unavailable on clif jit)"
+            );
+            assert_eq!(verdict.gaps()[0].slug(), SLUG_CLIF_POLICY);
+            let verdict = classify(policy.clone(), true, tensor);
+            assert_eq!(verdict.gaps().len(), 1);
+            assert_eq!(
+                verdict.gaps()[0].shape(),
+                "tensor edge custom policy (unavailable on clif object runtime)"
+            );
+            assert_eq!(verdict.gaps()[0].slug(), SLUG_CLIF_POLICY);
+        }
     }
 }
 

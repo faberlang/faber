@@ -97,8 +97,8 @@ use lift::{
 };
 use views::{
     duplicate_tensor_value, reshape_tensor_view, slice_tensor_view, tensor_duplicate,
-    tensor_expand, tensor_extent, tensor_limes_builtin, tensor_materialize, tensor_mean,
-    tensor_reshape, tensor_shape, tensor_shape_check, tensor_shape_size, tensor_shift,
+    tensor_expand, tensor_extent, tensor_limes_builtin, tensor_limes_custom, tensor_materialize,
+    tensor_mean, tensor_reshape, tensor_shape, tensor_shape_check, tensor_shape_size, tensor_shift,
     tensor_slice, tensor_slice_nd, tensor_transpose, tensor_whole_eq,
 };
 
@@ -2105,6 +2105,10 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (
             device::TENSOR_LIMES_BUILTIN.name,
             tensor_limes_builtin as *const u8,
+        ),
+        (
+            device::TENSOR_LIMES_CUSTOM.name,
+            tensor_limes_custom as *const u8,
         ),
         (device::TENSOR_TRANSPOSE.name, tensor_transpose as *const u8),
         (device::TENSOR_MEAN.name, tensor_mean as *const u8),

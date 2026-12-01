@@ -395,3 +395,165 @@ fn test_partitions_propagate_to_admitted_cpu_session() {
     assert_eq!(two.partition_count, 2);
     assert!(two.deterministic_kernels);
 }
+
+#[test]
+fn custom_edge_views_resolve_their_callbacks_through_the_bridge() {
+    use radix_mir_values::tensor_edge::{
+        CustomEdgePolicyError, CustomEdgeValueError, custom_edge_error,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static REMAPS: AtomicUsize = AtomicUsize::new(0);
+    static TRANSFORMS: AtomicUsize = AtomicUsize::new(0);
+    /// The policy's `remap`: a displaced coordinate past the axis maps to axis zero.
+    unsafe extern "C" fn remap(arena: *const Arena, _env: i64, receiver: i64, _coord: i64) -> i64 {
+        REMAPS.fetch_add(1, Ordering::Relaxed);
+        // SAFETY: receiver is the live source tensor handle for this test.
+        let bits = unsafe { super::cells::tensor_index(arena, receiver, 0) };
+        assert_eq!(f64::from_bits(bits as u64), 1.0);
+        // SAFETY: generated code passes its live root arena.
+        let arena = unsafe { &*arena };
+        let list = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
+        // SAFETY: fresh live list handle.
+        unsafe { push_cell(arena, list, abi::TAG_INT as i32, 0) };
+        list as i64
+    }
+    /// The policy's `transform`: negate the selected cell.
+    unsafe extern "C" fn transform(
+        _arena: *const Arena,
+        _env: i64,
+        _receiver: i64,
+        _coord: i64,
+        value: f64,
+    ) -> f64 {
+        TRANSFORMS.fetch_add(1, Ordering::Relaxed);
+        -value
+    }
+    /// A remap that returns a coordinate outside its axis.
+    unsafe extern "C" fn refused(
+        arena: *const Arena,
+        _env: i64,
+        _receiver: i64,
+        _coord: i64,
+    ) -> i64 {
+        // SAFETY: generated code passes its live root arena.
+        let arena = unsafe { &*arena };
+        let list = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
+        // SAFETY: fresh live list handle.
+        unsafe { push_cell(arena, list, abi::TAG_INT as i32, 7) };
+        list as i64
+    }
+
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live root arena.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-edge-custom-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let cells = [1.0, 2.0, 3.0].map(Value::Float);
+        let source = Rc::new(RefCell::new(
+            TensorValue::try_contiguous_typed(
+                radix_mir_values::dense::DenseStorage::Values(cells.to_vec()),
+                vec![3],
+            )
+            .expect("typed tensor"),
+        ));
+        let handle = with_bridge(arena, |state| tensor_handle(state, &source));
+        let shift_list = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        // SAFETY: fresh live list handle; the cell is in range.
+        unsafe { push_cell(arena, shift_list, abi::TAG_INT as i32, 1) };
+        // SAFETY: the tensor handle and the fresh list are live for this run.
+        let shifted = unsafe { tensor_shift(arena, handle, shift_list) };
+        // SAFETY: the shifted view is live, `remap` is this image's callback, and the transform
+        // address is its second stage.
+        let resolved = unsafe {
+            tensor_limes_custom(
+                arena,
+                shifted,
+                handle,
+                remap as *const u8,
+                transform as *const u8,
+            )
+        };
+        let read = |tensor: i64, index: usize| {
+            let tensor = with_bridge(arena, |state| lookup_tensor(arena, state, tensor));
+            let snapshot = tensor.borrow().clone();
+            super::cells::bridge_read(arena, &snapshot, index)
+        };
+
+        // Shifted by one, read through the custom policy: two in-bounds cells bypass both
+        // callbacks and the last one remaps to cell zero and is negated.
+        assert_eq!(read(resolved, 0), Some(Value::Float(2.0)));
+        assert_eq!(read(resolved, 1), Some(Value::Float(3.0)));
+        assert_eq!(REMAPS.load(Ordering::Relaxed), 0);
+        assert_eq!(TRANSFORMS.load(Ordering::Relaxed), 0);
+        // SAFETY: resolved is a live view and index 2 is in bounds.
+        let bits = unsafe { super::cells::tensor_index(arena, resolved, 2) };
+        assert_eq!(f64::from_bits(bits as u64), -1.0);
+        assert_eq!(REMAPS.load(Ordering::Relaxed), 1);
+        assert_eq!(TRANSFORMS.load(Ordering::Relaxed), 1);
+
+        // A policy that declares only `remap` keeps the selected cell unchanged: no transform
+        // shim travels with the view.
+        let shift_list = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        // SAFETY: fresh live list handle; the cell is in range.
+        unsafe { push_cell(arena, shift_list, abi::TAG_INT as i32, 1) };
+        // SAFETY: a second shifted view of the same source is live for this run.
+        let remap_only_shift = unsafe { tensor_shift(arena, handle, shift_list) };
+        // SAFETY: the shifted view is live and the transform is deliberately absent.
+        let remap_only = unsafe {
+            tensor_limes_custom(
+                arena,
+                remap_only_shift,
+                handle,
+                remap as *const u8,
+                std::ptr::null(),
+            )
+        };
+        assert_eq!(read(remap_only, 2), Some(Value::Float(1.0)));
+        assert_eq!(REMAPS.load(Ordering::Relaxed), 2);
+        assert_eq!(TRANSFORMS.load(Ordering::Relaxed), 1);
+
+        // A remap that leaves its axis is a policy-mapping failure, not an optional hole: the
+        // bridge's read keeps the runner's identity for it.
+        let shift_list = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        // SAFETY: fresh live list handle; the cell is in range.
+        unsafe { push_cell(arena, shift_list, abi::TAG_INT as i32, 1) };
+        // SAFETY: a second shifted view of the same source is live for this run.
+        let refused_shift = unsafe { tensor_shift(arena, handle, shift_list) };
+        // SAFETY: as above.
+        let refused_view = unsafe {
+            tensor_limes_custom(
+                arena,
+                refused_shift,
+                0,
+                refused as *const u8,
+                std::ptr::null(),
+            )
+        };
+        let error = with_bridge(arena, |state| {
+            let tensor = lookup_tensor(arena, state, refused_view);
+            let tensor = tensor.borrow();
+            tensor
+                .resolve_edge_coordinate(&[2])
+                .expect_err("an out-of-bounds remap refuses the read")
+        });
+        let expected = custom_edge_error(
+            CustomEdgeValueError::Policy(CustomEdgePolicyError::MappedCoordinateOutOfBounds),
+            radix::module::lexer::Span::default(),
+        );
+        let actual = custom_edge_error(error, radix::module::lexer::Span::default());
+        assert_eq!(actual.issue, expected.issue);
+        assert_eq!(actual.code, expected.code);
+
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime ABI and does not retain its arena.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}

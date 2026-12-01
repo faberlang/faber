@@ -1,6 +1,10 @@
 //! Bridge tensor views for the CLIF-JIT host: deep copies, reshapes, slices, shape checks.
 
 use super::*;
+use radix_mir_values::RunnerError;
+use radix_mir_values::tensor_edge::{
+    CustomEdgeCallbacks, CustomEdgeOracle, RunnerCustomEdgePolicy,
+};
 
 pub(super) fn duplicate_tensor_value(
     source: &Tensor,
@@ -190,6 +194,157 @@ pub(super) unsafe extern "C" fn tensor_limes_builtin(
         let source = lookup_tensor(arena, state, handle);
         let mut view = source.borrow().clone();
         if !view.resolve_edge_shift(TensorEdgeResolution::Builtin(policy)) {
+            trap(arena, ERR_TENSOR_EDGE_NOT_SHIFTED);
+        }
+        tensor_handle(state, &Rc::new(RefCell::new(view)))
+    })
+}
+
+/// One resolved custom edge policy whose callbacks are generated-code shims.
+///
+/// The bridge only owns the two code pointers, the empty policy receiver and the run arena; the
+/// mapping semantics stay in `radix_mir_values::tensor_edge`, the same helpers the interpreter
+/// applies. An in-bounds read never calls back, matching the runner's descriptor contract.
+struct JitEdgeCallbacks {
+    arena: *const Arena,
+    receiver: i64,
+    remap: *const u8,
+    transform: *const u8,
+}
+
+impl JitEdgeCallbacks {
+    /// Build the `i64` coordinate list a callback shim takes as its argument.
+    fn coordinate_list(&self, coordinates: &[i64]) -> i64 {
+        // SAFETY: the arena is the run's live root arena for this read.
+        let arena = unsafe { &*self.arena };
+        // SAFETY: the runtime owns the fresh list storage.
+        let list = unsafe { faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena) };
+        for coordinate in coordinates {
+            // SAFETY: `list` is live for the call.
+            unsafe { push_cell(arena, list, abi::TAG_INT as i32, *coordinate) };
+        }
+        list as i64
+    }
+}
+
+impl CustomEdgeOracle for JitEdgeCallbacks {
+    fn remap(&self, displaced: &[i64]) -> Result<Vec<i64>, RunnerError> {
+        let coordinate = self.coordinate_list(displaced);
+        // SAFETY: the shim address is the function-value adapter the lowering emitted for this
+        // callback; the arena is live and the coordinate list is a live handle.
+        let remap: unsafe extern "C" fn(*const Arena, i64, i64, i64) -> i64 =
+            unsafe { std::mem::transmute(self.remap) };
+        // SAFETY: the shim takes the arena, one unused environment word, the policy receiver and
+        // the coordinate list.
+        let mapped = unsafe { remap(self.arena, 0, self.receiver, coordinate) };
+        if mapped == 0 {
+            return Err(RunnerError::internal(
+                Span::default(),
+                "tensor edge remap returned no coordinate",
+            ));
+        }
+        // SAFETY: the shim returned a live list of coordinate cells.
+        let cells = unsafe { list_cells(&*self.arena, mapped as *mut List) };
+        let mut coordinates = Vec::with_capacity(cells.len());
+        for (tag, bits) in cells {
+            if tag != abi::TAG_INT as i32 {
+                return Err(RunnerError::internal(
+                    Span::default(),
+                    "tensor edge remap returned a non-integer coordinate",
+                ));
+            }
+            coordinates.push(bits);
+        }
+        Ok(coordinates)
+    }
+
+    fn transform(&self, displaced: &[i64], value: Value) -> Result<Value, RunnerError> {
+        // A policy that implements only `remap` declares no value transform; the runner's
+        // descriptor contract then keeps the selected cell unchanged.
+        if self.transform.is_null() {
+            return Ok(value);
+        }
+        let coordinate = self.coordinate_list(displaced);
+        // Every numeric element kind crosses the host ABI as its widened carrier (`i64` integer,
+        // `f64` float); booleans keep their byte carrier.
+        let result = match value {
+            // SAFETY: see `Self::remap`; the shim's last parameter and result are the element.
+            Value::Float(bits) => {
+                let transform: unsafe extern "C" fn(*const Arena, i64, i64, i64, f64) -> f64 =
+                    unsafe { std::mem::transmute(self.transform) };
+                // SAFETY: live arena, receiver, coordinate list and element.
+                Value::Float(unsafe { transform(self.arena, 0, self.receiver, coordinate, bits) })
+            }
+            Value::Int(bits) => {
+                let transform: unsafe extern "C" fn(*const Arena, i64, i64, i64, i64) -> i64 =
+                    unsafe { std::mem::transmute(self.transform) };
+                // SAFETY: live arena, receiver, coordinate list and element.
+                Value::Int(unsafe { transform(self.arena, 0, self.receiver, coordinate, bits) })
+            }
+            Value::UInt(bits) => {
+                let transform: unsafe extern "C" fn(*const Arena, i64, i64, i64, i64) -> i64 =
+                    unsafe { std::mem::transmute(self.transform) };
+                let wide = i64::from_ne_bytes(bits.to_ne_bytes());
+                // SAFETY: live arena, receiver, coordinate list and element.
+                let mapped = unsafe { transform(self.arena, 0, self.receiver, coordinate, wide) };
+                Value::UInt(u64::from_ne_bytes(mapped.to_ne_bytes()))
+            }
+            Value::Bool(set) => {
+                let transform: unsafe extern "C" fn(*const Arena, i64, i64, i64, i8) -> i8 =
+                    unsafe { std::mem::transmute(self.transform) };
+                // SAFETY: live arena, receiver, coordinate list and element.
+                Value::Bool(unsafe {
+                    transform(self.arena, 0, self.receiver, coordinate, i8::from(set)) != 0
+                })
+            }
+            other => {
+                return Err(RunnerError::internal(
+                    Span::default(),
+                    format!("tensor edge transform carrier {other:?}"),
+                ));
+            }
+        };
+        Ok(result)
+    }
+}
+
+/// Resolve the newest unresolved shift under one custom edge policy.
+///
+/// `receiver` is the empty policy record each callback takes first; `remap` and `transform` are
+/// the callback shims' code pointers, with zero meaning the policy declares no value transform.
+/// The view stays lazy: the bridge keeps the callbacks and resolves each out-of-bounds read
+/// through the runner's own descriptor helpers, so an in-bounds read never reenters generated
+/// code.
+///
+/// # Safety
+///
+/// The arena and tensor handle are live for the call, and both code pointers are callback shims
+/// of this image or zero.
+pub(super) unsafe extern "C" fn tensor_limes_custom(
+    arena: *const Arena,
+    handle: i64,
+    receiver: i64,
+    remap: *const u8,
+    transform: *const u8,
+) -> i64 {
+    // SAFETY: generated code passes its live root arena.
+    let arena = unsafe { &*arena };
+    if remap.is_null() {
+        trap(arena, ERR_TENSOR_EDGE_POLICY_INVALID);
+    }
+    let callbacks = CustomEdgeCallbacks::new(Rc::new(JitEdgeCallbacks {
+        arena: arena as *const Arena,
+        receiver,
+        remap,
+        transform,
+    }));
+    with_bridge(arena, |state| {
+        collect_if_due(arena, state, &[handle]);
+        let source = lookup_tensor(arena, state, handle);
+        let mut view = source.borrow().clone();
+        if !view.resolve_edge_shift(TensorEdgeResolution::Custom(RunnerCustomEdgePolicy::Host(
+            callbacks,
+        ))) {
             trap(arena, ERR_TENSOR_EDGE_NOT_SHIFTED);
         }
         tensor_handle(state, &Rc::new(RefCell::new(view)))

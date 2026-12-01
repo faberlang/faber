@@ -439,10 +439,12 @@ impl FunctionLower<'_, '_> {
 
     /// Resolve a pending shifted view under one user edge policy.
     ///
-    /// Each callback travels as the address of its function-value shim, which takes the run arena,
-    /// one unused environment word, the policy receiver and the callback arguments. The bridge
-    /// keeps both addresses with the resolved view; a policy without a value transform passes a
-    /// zero code pointer instead of a second shim.
+    /// The policy class has no instance fields, so its receiver is an empty record materialized
+    /// here and passed to both callbacks as their first argument. Each callback travels as the
+    /// address of its function-value shim, which takes the run arena, one unused environment word,
+    /// the policy receiver and the callback arguments. The bridge keeps both addresses with the
+    /// resolved view; a policy without a value transform passes a zero code pointer instead of a
+    /// second shim.
     ///
     /// # Errors
     ///
@@ -450,6 +452,7 @@ impl FunctionLower<'_, '_> {
     pub(in crate::lower) fn tensor_limes_custom(
         &mut self,
         destination: Option<&MirPlace>,
+        policy_def: radix_hir::DefId,
         remap: MirFunctionId,
         transform: Option<MirFunctionId>,
         args: &[MirOperand],
@@ -461,6 +464,17 @@ impl FunctionLower<'_, '_> {
         if rep != Rep::Tensor {
             return Err(Decline::new("tensor edge custom resolution receiver"));
         }
+        let meta = self.state.input.structs;
+        let name = meta
+            .names
+            .get(&policy_def)
+            .cloned()
+            .unwrap_or_else(|| format!("def{}", policy_def.0));
+        let name = self.text_literal(name.as_bytes())?;
+        let variant = self.builder.ins().iconst(types::I32, 0);
+        let receiver = self
+            .call_runtime(&abi::RECORD_NEW, &[name, variant])?
+            .ok_or_else(|| Decline::new("tensor edge policy receiver"))?;
         let pointer = self.state.pointer;
         let remap = self.state.value_shim(remap)?;
         let remap = self
@@ -482,7 +496,7 @@ impl FunctionLower<'_, '_> {
         let resolved = self
             .call_runtime(
                 &abi::device::TENSOR_LIMES_CUSTOM,
-                &[handle, remap, transform],
+                &[handle, receiver, remap, transform],
             )?
             .ok_or_else(|| Decline::new("tensor edge custom resolution result"))?;
         self.define_result(destination, Some(resolved), Rep::Tensor)

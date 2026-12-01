@@ -2011,6 +2011,22 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
+        // Custom callbacks can reenter the bridge. Some view consumers still hold bridge state
+        // while reading and discard callback errors, so refuse these policies until all reads
+        // preserve failures and release the state before invoking generated code.
+        if matches!(
+            &call.intrinsic,
+            MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Custom { .. })
+        ) {
+            let shape = if self.object_runtime {
+                "tensor edge custom policy (unavailable on clif object runtime)"
+            } else {
+                "tensor edge custom policy (view consumers unavailable on clif jit)"
+            };
+            self.record(Gap::Policy(shape.to_owned()));
+            radix_mir::visit::walk_runtime_call(self, call);
+            return;
+        }
         if self.object_runtime
             && matches!(
                 call.intrinsic,
@@ -2020,19 +2036,6 @@ impl MirVisitor for ClifCapability<'_> {
             self.record(Gap::Policy(
                 "tensor transpose view (unavailable on clif object runtime)".to_owned(),
             ));
-            radix_mir::visit::walk_runtime_call(self, call);
-            return;
-        }
-        // A user edge policy invokes compiler-visible MIR callbacks from inside a coordinate read.
-        // The lowering emits both callback shim addresses, but the host bridge does not serve
-        // them yet, so a custom resolution stays a named refusal instead of running with a
-        // silently different mapping. Built-in policies resolve in the bridge from the same
-        // descriptor helpers the interpreter uses.
-        if matches!(
-            &call.intrinsic,
-            MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Custom { .. })
-        ) {
-            self.record(Gap::Policy("tensor edge custom policy".to_owned()));
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
@@ -2110,6 +2113,9 @@ impl MirVisitor for ClifCapability<'_> {
             ) || matches!(
                 &call.intrinsic,
                 MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Builtin(_))
+            ) || matches!(
+                &call.intrinsic,
+                MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Custom { .. })
             ) || matches!(
                 &call.intrinsic,
                 MirIntrinsic::Collection(MirCollectionOp::TensorMath(

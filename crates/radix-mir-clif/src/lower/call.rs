@@ -1696,8 +1696,12 @@ impl FunctionLower<'_, '_> {
                 self.tensor_limes_builtin(destination, *policy, &call.args)
             }
             MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Custom {
-                remap, transform, ..
-            }) => self.tensor_limes_custom(destination, *remap, *transform, &call.args),
+                policy_def,
+                remap,
+                transform,
+            }) => {
+                self.tensor_limes_custom(destination, *policy_def, *remap, *transform, &call.args)
+            }
             MirIntrinsic::TensorLift(op @ (MirLiftOp::WholeEq | MirLiftOp::WholeNotEq)) => {
                 self.tensor_whole_eq(destination, *op, &call.args)
             }

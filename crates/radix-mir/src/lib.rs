@@ -45,6 +45,8 @@ pub mod class_param;
 /// Collection-op statement classification shared with `radix-kir-lower`.
 pub mod collection_ops;
 pub mod collection_recipe_ops;
+/// Structured control-flow shape recognizers.
+pub mod control;
 pub mod cost_analysis;
 pub mod device;
 pub mod device_copy_into;
@@ -95,6 +97,8 @@ pub mod vector_expand;
 pub mod visit;
 pub mod wrapping_store;
 
+#[cfg(test)]
+mod control_test;
 #[cfg(test)]
 mod device_copy_into_test;
 #[cfg(test)]
