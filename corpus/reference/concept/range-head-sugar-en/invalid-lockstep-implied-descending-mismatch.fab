@@ -5,7 +5,7 @@ kind = "reject"
 category = "loop"
 grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
 canonical = false
-summary = "An empty implied range does not match an explicit descending range of length three."
+summary = "A two-member implied range does not match an explicit descending range of length three."
 syntax = "for exclusive <end> with <start> ‥ <end> let <i> with <j> { ... }"
 related = ["for", "exclusive", "range"]
 diagnostics = ["SEM010:itera_lockstep_length_mismatch"]
@@ -15,7 +15,7 @@ check_only = true
 
 +++ faber
 main {
-    for exclusive -3 with 0 ‥ -3 let i with j {
+    for exclusive 2 with 0 ‥ -3 let i with j {
         print i, j
     }
 }

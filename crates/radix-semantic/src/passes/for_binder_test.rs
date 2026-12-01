@@ -464,11 +464,15 @@ functio inclusive_zero() → vacuum {
 functio dynamic_steps(numerus n, numerus m, numerus stride) → vacuum {
     itera ante n per stride cum usque m per stride sit x cum y { nota x, y }
 }
+functio empty_implied_unequal() → vacuum {
+    itera ante -1 cum usque 0 sit x cum y { nota x, y }
+    itera ante 0 cum ante 2 sit x cum y { nota x, y }
+}
 "#,
     );
     assert_issue_kind(
         r#"functio mismatch() → vacuum {
-    itera ante -1 cum usque 0 sit x cum y { nota x, y }
+    itera ante 2 cum ante 3 sit x cum y { nota x, y }
 }"#,
         crate::SemanticErrorKind::TypeMismatch,
         "itera_lockstep_length_mismatch",
@@ -736,12 +740,15 @@ functio empty() → vacuum {
 functio descending() → vacuum {
     itera ab 3‥0 cum ante 3 sit i cum j { nota i, j }
 }
+functio empty_implied_mismatch() → vacuum {
+    itera ab 0‥-3 cum ante -3 sit i cum j { nota i, j }
+}
 ",
     );
     test_support::assert_rejects_with_issue_la(
         r"
 functio unequal() → vacuum {
-    itera ab 0‥-3 cum ante -3 sit i cum j { nota i, j }
+    itera ab 0‥-3 cum ante 2 sit i cum j { nota i, j }
 }
 ",
         "itera_lockstep_length_mismatch",

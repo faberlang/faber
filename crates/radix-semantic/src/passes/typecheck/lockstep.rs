@@ -213,10 +213,33 @@ pub(super) fn check_lockstep_expr(
         }
     }
 
+    // A provably empty implied range makes the whole aligned walk a no-op, so
+    // unequal lengths never reach a member count worth refusing. Only an
+    // all-range head lowers that no-op; mixed carriers keep their length law.
+    let empty_implied = sources.iter().all(|source| match &source.kind {
+        HirExpressionKind::Range {
+            start, end, step, ..
+        } => {
+            super::integer_range::const_int_value(start).is_some()
+                && super::integer_range::const_int_value(end).is_some()
+                && step
+                    .as_deref()
+                    .is_none_or(|step| super::integer_range::const_int_value(step).is_some())
+        }
+        _ => false,
+    }) && sources.iter().any(|source| {
+        matches!(
+            source.kind,
+            HirExpressionKind::Range {
+                implied_start: true,
+                ..
+            }
+        ) && range_length(source) == Some(0)
+    });
     // Known mismatches are rejected; unknown implied-zero lengths require a runtime guard.
     // A mismatch among exact witnesses is more informative than an unrelated
     // unknown source length, so report it once and do not add `unproven` too.
-    if all_length_sources && sources.len() > 1 && !tensor_shapes_proven {
+    if all_length_sources && sources.len() > 1 && !tensor_shapes_proven && !empty_implied {
         let expected_length = lengths.iter().flatten().copied().next();
         if let Some(expected) = expected_length
             && let Some(actual) = lengths.iter().flatten().find(|actual| **actual != expected)

@@ -2924,7 +2924,6 @@ fn implied_lockstep_ranges_walk_aligned_members() {
     // lengths walk one shared index, so the body runs `count` times.
     for (first, second, count) in [
         ((0, HirRangeKind::Inclusive), (1, HirRangeKind::Exclusive), 1),
-        ((-3, HirRangeKind::Exclusive), (-3, HirRangeKind::Exclusive), 0),
         ((5, HirRangeKind::Exclusive), (5, HirRangeKind::Exclusive), 5),
     ] {
         let mut types = TypeTable::new();
@@ -2984,7 +2983,10 @@ fn implied_lockstep_ranges_walk_aligned_members() {
 }
 
 #[test]
-fn implied_lockstep_ranges_with_unequal_literal_lengths_refuse() {
+fn implied_lockstep_with_an_empty_axis_is_a_no_op() {
+    // Any provably empty implied axis walks no shared member, so unequal
+    // literal lengths never pair mismatched elements (the ruling's zero-run
+    // guarantee) and no admission branch is emitted.
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Int);
     let interval = types.intervallum(numerus);
@@ -2995,6 +2997,29 @@ fn implied_lockstep_ranges_with_unequal_literal_lengths_refuse() {
     let sources = [
         implied_lockstep_source(9, HirRangeKind::Exclusive, HirId(3), numerus, interval),
         implied_lockstep_source(0, HirRangeKind::Exclusive, HirId(4), numerus, interval),
+    ];
+    let body = HirBlock::simple(Vec::new(), None, Span::default());
+    let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
+    let result =
+        builder.lower_itera_lockstep_expr(&sources, &[], &[(BINDER, ITEM), (DefId(32), Symbol(8))], &body, &expr);
+    assert!(result.is_some(), "an empty implied axis admits the aligned head");
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+    assert_eq!(builder.blocks.len(), 1, "the no-op walk adds no loop block");
+    assert!(builder.blocks[entry.0 as usize].statements.is_empty(), "no member is bound");
+}
+
+#[test]
+fn implied_lockstep_ranges_with_unequal_literal_lengths_refuse() {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Int);
+    let interval = types.intervallum(numerus);
+    let vacuum = types.primitive(Primitive::Void);
+    let mut builder = FunctionBuilder::new(&types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let sources = [
+        implied_lockstep_source(9, HirRangeKind::Exclusive, HirId(3), numerus, interval),
+        implied_lockstep_source(2, HirRangeKind::Exclusive, HirId(4), numerus, interval),
     ];
     let body = HirBlock::simple(Vec::new(), None, Span::default());
     let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };

@@ -1,0 +1,52 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
+canonical = false
+summary = "An empty implied range makes an unequal-length lockstep walk a clean no-op."
+syntax = "for exclusive <end> with <end> let <i> with <j> { ... }"
+related = ["for", "exclusive", "inclusive", "range"]
+
++++ faber
+main {
+    print "empty implied with exclusive"
+
+    for exclusive 0 with exclusive 2 let i with j {
+        print i, j
+    }
+
+    print "empty implied with inclusive"
+
+    for inclusive -1 with inclusive 6 let i with j {
+        print i, j
+    }
+
+    print "empty implied with explicit descending"
+
+    for exclusive -3 with 0 ‥ -3 let i with j {
+        print i, j
+    }
+
+    print "empty implied with inclusive zero member"
+
+    for exclusive 0 with inclusive 0 let i with j {
+        print i, j
+    }
+
+    print "nonempty aligned still walks"
+
+    for exclusive 2 with inclusive 1 let i with j {
+        print i, j
+    }
+}
+
++++ text stdout
+empty implied with exclusive
+empty implied with inclusive
+empty implied with explicit descending
+empty implied with inclusive zero member
+nonempty aligned still walks
+0 0
+1 1

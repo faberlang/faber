@@ -1194,6 +1194,7 @@ impl FunctionBuilder<'_> {
                 start,
                 stride,
                 authored,
+                implied: *implied_start,
                 ascending: *implied_start || start_value <= end_value,
                 length,
             });
@@ -1216,6 +1217,16 @@ impl FunctionBuilder<'_> {
             self.terminate_current(MirTerminatorKind::Unreachable, span);
             let after_trap = self.fresh_block(span);
             self.switch_to(after_trap);
+            return Some(MirOperand::Constant(MirConstant::Unit));
+        }
+
+        // A provably empty implied range walks no member at all, so unequal
+        // lengths never pair mismatched elements: the head is a clean no-op
+        // after the entry stride trap above.
+        if axes
+            .iter()
+            .any(|axis| axis.implied && axis.length == Some(0))
+        {
             return Some(MirOperand::Constant(MirConstant::Unit));
         }
 
@@ -1817,6 +1828,7 @@ struct LockstepRangeAxis {
     start: i64,
     stride: i64,
     authored: bool,
+    implied: bool,
     ascending: bool,
     length: Option<u64>,
 }
