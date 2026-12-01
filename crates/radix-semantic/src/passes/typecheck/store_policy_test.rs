@@ -292,6 +292,12 @@ fn plain_u32_product_into_wrapping_u8_uses_wrapping_store() {
 fn word_source_destination_corpus_programs_typecheck() {
     for fixture in [
         include_str!(
+            "../../../../../corpus/behavior/scalar-numeric-width/modular-word-accepts-integer-to-wrapping-assignment/main.fab"
+        ),
+        include_str!(
+            "../../../../../corpus/behavior/scalar-numeric-width/modular-word-accepts-wrapping-to-integer-assignment/main.fab"
+        ),
+        include_str!(
             "../../../../../corpus/behavior/scalar-numeric-width/modular-word-mixed-integer-arithmetic/main.fab"
         ),
         include_str!(
