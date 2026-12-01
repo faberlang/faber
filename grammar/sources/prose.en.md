@@ -1032,7 +1032,8 @@ formatting pads `‥` and `…` with spaces on both sides in type positions; the
 parser continues to accept the earlier tight spelling.
 
 - **The width stays explicit.** The representation, the ABI and the kernel index
-  envelope are the width's; the range refines inside it and must fit it. Both
+  envelope are the width's; the range refines inside it, and a literal range must
+  fit it while a run-time size end is intersected with it at the store. Both
   ends are always written (`0 …` alone is `PARSE040 range_bound_required`).
   `‥` is half-open (`0 ‥ 8` holds `0` through `7`) and `…` is inclusive (`0 … 7`).
   `∞` and `-∞` mean no bound on that side (`saturating<i32, -∞ ‥ 8>`); `∞` stays
@@ -1041,8 +1042,8 @@ parser continues to accept the earlier tight spelling.
   `saturating<int, 0 ‥ E>`), and host `apud` coordinate binders over tensor and
   matrix axes with definite extents are typed as `trapping<int, 0 ‥ E>`. Unsigned
   widths need a low end of at least 0;
-  signed widths take negative ends (`-2 ‥ 3`). A range the width cannot hold, an
-  empty range, or a float, decimal or `inf` width are named `SEM008` refusals. A named
+  signed widths take negative ends (`-2 ‥ 3`). A literal range the width cannot hold,
+  a literal empty range, or a float, decimal or `inf` width are named `SEM008` refusals. A named
   range end may take one `+ NATURAL` or `- NATURAL` offset, optionally following
   `size` (`A + 2`, `size B - 1`); arbitrary expressions are not bounds. A named
   end resolves to a static size (`const size N = 8`) at module or block scope, or
