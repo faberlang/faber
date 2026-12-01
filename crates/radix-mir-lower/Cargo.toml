@@ -37,3 +37,4 @@ radix-types = { path = "../radix-types" }
 # shared MIR interpreter, the same oracle the lazy-cursor corpus uses.
 radix-mir-interpreter = { path = "../radix-mir-interpreter" }
 radix-parser = { path = "../radix-parser" }
+radix-mir-clif = { path = "../radix-mir-clif" }

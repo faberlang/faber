@@ -51,6 +51,15 @@ fn lower_case(source: &str, locale: &str) {
     };
     let lowered = lower_analyzed_unit(view, MirLoweringOptions::default())
         .unwrap_or_else(|errors| panic!("aligned range lockstep MIR failed: {errors:?}"));
+    let capability = radix_mir_clif::capability::classify_with_interner(
+        lowered.validated.program(),
+        &analysis.types,
+        &parsed.interner,
+    );
+    assert!(
+        matches!(capability, radix_types::vocabulary::Lowerability::Capable),
+        "CLIF capability: {capability:?}"
+    );
     assert!(
         lowered
             .validated
@@ -93,4 +102,15 @@ fn range_head_sugar_latin_lowers_through_the_pipeline() {
         .map(|(body, _)| body)
         .expect("Faber source section");
     lower_case(body, "la");
+}
+
+#[test]
+fn range_head_sugar_lockstep_control_flow_reaches_clif_capability() {
+    let source = include_str!("../../../../corpus/reference/concept/range-head-sugar-en/mir-implied-lockstep.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .and_then(|(_, body)| body.split_once("\n+++ "))
+        .map(|(body, _)| body)
+        .expect("Faber source section");
+    lower_case(body, "en");
 }

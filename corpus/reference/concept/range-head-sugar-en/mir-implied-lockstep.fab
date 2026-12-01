@@ -62,11 +62,11 @@ main {
     print "continue and break"
 
     for exclusive 5 with 5 ‥ 0 let i with j {
-        if i == 1 {
+        if i ≡ 1 {
             continue
         }
 
-        if i == 3 {
+        if i ≡ 3 {
             break
         }
 
