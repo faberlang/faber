@@ -4,8 +4,8 @@ kind = "reject"
 grammar = ["reducta_expr", "reducta_op", "reducta_source", "reducta_body"]
 category = "reduction"
 summary = "A lockstep reduction with unequal shapes is refused before lowering."
-syntax = "reducta via <op> ex <tensor> et <tensor> sit x et y { redde term }"
-related = ["reducta", "et", "sit"]
+syntax = "reducta via <op> ex <tensor> cum <tensor> sit x cum y { redde term }"
+related = ["reducta", "cum", "sit"]
 locale = "la"
 diagnostics = ["SEM010:reducta_lockstep_shape_unproven"]
 
@@ -15,5 +15,5 @@ check_only = true
 +++ faber
 
 functio total(tensor<numerus, [4]> a, tensor<numerus, [5]> b) → numerus {
-    redde reducta via summa ex a et b sit x et y { redde x * y }
+    redde reducta via summa ex a cum b sit x cum y { redde x * y }
 }
