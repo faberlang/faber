@@ -130,6 +130,10 @@ fn u64_with_signed_bitwise_operand_rejects() {
             &format!("functio f(u64 a, i32 b) {{\n    sit _ r ← a {op} b\n}}\n"),
             "u64_signed_arithmetic_requires_conversion",
         );
+        test_support::assert_analysis_rejects_with_issue_la(
+            &format!("functio f(modulus<u64> a, i32 b) {{\n    sit _ r ← a {op} b\n}}\n"),
+            "u64_signed_arithmetic_requires_conversion",
+        );
     }
 }
 
