@@ -4,27 +4,31 @@ kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "functio_decl", "generic_params", "policy_param_list", "policy_param", "generic_policy_domain", "generic_policy_default", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "block_stmt", "redde_stmt", "incipit_stmt", "expression", "literal", "nota_stmt"]
 category = "generic"
 canonical = false
-summary = "A scoped `via P ∈ [...]` policy domain parses but is refused by name until its member and subset lowering lands."
-syntax = "fn tag<via P ∈ [par, impar] = par>(int x) → int — rejected"
+summary = "A scoped `via P ∈ [...]` policy domain is accepted; listing the same policy member twice is refused with SEM011:policy_domain_duplicate_member."
+syntax = "fn tag<via P ∈ [par, impar, par] = par>(int x) → int — rejected; list each member once"
 related = ["policy-param", "generic"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:generic_policy_domain_unsupported"
+diagnostic = "SEM011:policy_domain_duplicate_member"
 
 [case.expect]
 check_only = true
 
 +++ faber
 # =============================================================================
-# via P ∈ [par, impar] — a scoped policy domain
+# policy-domain — a member listed twice is refused
 # =============================================================================
-# The ruled domain spelling is parsed and held in the syntax tree. Member
-# resolution, the domain/default agreement, the call-site membership check and
-# the forwarding subset check are not lowered yet, so the declaration is
-# refused by name instead of silently widening the parameter to every policy
-# word.
+# What this teaches:
+#   • `via P ∈ [par, impar]` scopes a policy parameter to the listed members,
+#     and a default (`= par`) must be one of them.
+#   • The domain is a set of policy words: writing the same member twice is
+#     refused with SEM011:policy_domain_duplicate_member.
+#
+# Common mistakes:
+#   • Repeating a member while widening a list: write `[par, impar, tertius]`,
+#     never `[par, impar, par]`.
 
-fn tag<via P ∈ [par, impar] = par>(int x) → int {
+fn tag<via P ∈ [par, impar, par] = par>(int x) → int {
     return x
 }
 
