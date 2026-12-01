@@ -26,6 +26,7 @@ impl KeywordPack for LoopHeadEnPack {
             "at" => Some("apud"),
             "ref" => Some("de"),
             "exclusive" => Some("ante"),
+            "inclusive" => Some("usque"),
             "if" => Some("si"),
             "via" => Some("via"),
             _ => None,
@@ -693,6 +694,35 @@ fn parser_accepts_fixed_de_single_source() {
         panic!("expected itera");
     };
     assert_eq!(stmt.clauses.len(), 1);
+}
+
+#[test]
+fn range_clauses_precede_binders_in_both_locales() {
+    for result in [
+        parse_ok_la("itera ante 2, usque 1 sit i, j { tacet }"),
+        parse_ok_en("for exclusive 2, inclusive 1 let i, j { }"),
+    ] {
+        let StmtKind::For(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
+            panic!("expected loop");
+        };
+        assert_eq!(stmt.clauses.len(), 2);
+    }
+
+    let latin = parse_program_la("itera ante 2 sit i, usque 1 sit j { tacet }");
+    let english = parse(lex_with_locale_pack(
+        "for exclusive 2 let i, inclusive 1 let j { }",
+        &LoopHeadEnPack,
+    ));
+    for result in [latin, english] {
+        assert!(
+            result.errors.iter().any(|error| {
+                error.kind == ParseErrorKind::BlockAbsent
+                    && argument(error, "issue") == Some("block_absent")
+            }),
+            "expected PARSE022:block_absent, got {:?}",
+            result.errors
+        );
+    }
 }
 
 #[test]
