@@ -2779,14 +2779,25 @@ fn target_bound_import_exemplars_format_without_a_target() {
 ///
 /// The `corpus/format` fixtures pin the canonical bytes, but the `liber`
 /// fixture is a widened document rather than the cited exemplar, so drive the
-/// reference files themselves through the formatter entry point. A full
-/// document with no error diagnostic is what the issue's `faber format` item
-/// requires; formatting that output again must leave it unchanged.
+/// reference files themselves through the formatter entry point and compare
+/// each result with its independently pinned golden
+/// (`reference-liber.format.expected` pins the cited exemplar, not the widened
+/// fixture; the objectum golden is the one the re-emission fidelity test
+/// already checks). A full document with no error diagnostic is what the
+/// issue's `faber format` item requires; a stable truncation or any other
+/// drift must fail the golden byte-compare, and formatting that output again
+/// must leave it unchanged.
 #[test]
 fn cited_objectum_and_liber_exemplars_format_with_full_output() {
-    for example in [
-        "reference/keyword/ex/objectum.fab",
-        "reference/modifier/liber/liber.fab",
+    for (example, golden) in [
+        (
+            "reference/keyword/ex/objectum.fab",
+            "format/keyword-ex-objectum.format.expected",
+        ),
+        (
+            "reference/modifier/liber/liber.fab",
+            "format/reference-liber.format.expected",
+        ),
     ] {
         let path = example_path(example);
         let source = fs::read_to_string(&path).expect("read exemplar");
@@ -2828,6 +2839,14 @@ fn cited_objectum_and_liber_exemplars_format_with_full_output() {
             Ok(other) => panic!("{example}: expected full output, got {other:?}"),
             Err(status) => panic!("{example}: cited exemplar refused with status {status}"),
         };
+        // Anchor the first output to the pinned canonical bytes rather than
+        // only to a second formatting pass: a stable truncation or any other
+        // drift must fail here, not survive a self-comparison.
+        let expected = fs::read_to_string(example_path(golden)).expect("read format golden");
+        assert_eq!(
+            formatted, expected,
+            "{example}: format must return the pinned canonical document"
+        );
 
         let canonical_path = path.with_file_name("canonical.fab");
         let again = match super::format::format_single_doc_with_pack(
