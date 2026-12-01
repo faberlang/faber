@@ -107,6 +107,51 @@ fn concrete_parameterized_integer_checks_symbolic_and_overflowing_expressions() 
 }
 
 #[test]
+fn concrete_parameterized_integer_expression_division_and_nonstatic_nesting() {
+    use crate::WidthLowerIssue;
+
+    let mut types = TypeTable::new();
+    let sixteen = types.intern_index(IndexExpr::Literal(16));
+    let eight = types.intern_index(IndexExpr::Divide {
+        numerator: sixteen,
+        divisor: 2,
+    });
+    let seventeen = types.intern_index(IndexExpr::Literal(17));
+    let fractional = types.intern_index(IndexExpr::Divide {
+        numerator: seventeen,
+        divisor: 2,
+    });
+    let negative = types.intern_index(IndexExpr::Affine {
+        base: sixteen,
+        offset: -17,
+    });
+    let runtime = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarParameter {
+        parameter: 0,
+    }));
+    let nested_runtime = types.intern_index(IndexExpr::Divide {
+        numerator: runtime,
+        divisor: 2,
+    });
+    for (signed, width) in [(true, NumericWidth::I8), (false, NumericWidth::U8)] {
+        let expected = types.sized_numeric(Primitive::Int, width);
+        assert_eq!(
+            types.concrete_parameterized_integer(eight, signed),
+            Ok(Some(expected))
+        );
+        for invalid in [fractional, negative] {
+            assert_eq!(
+                types.concrete_parameterized_integer(invalid, signed),
+                Err(WidthLowerIssue::ParamIntInvalidWidth)
+            );
+        }
+        assert_eq!(
+            types.concrete_parameterized_integer(nested_runtime, signed),
+            Err(WidthLowerIssue::ParamIntExtentNotStatic)
+        );
+    }
+}
+
+#[test]
 fn concrete_parameterized_integer_matches_all_shorthand_widths() {
     use crate::WidthLowerIssue;
 
