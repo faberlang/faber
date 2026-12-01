@@ -221,3 +221,36 @@ fn runtime_extent_axis_lowers_the_runtime_shape_operand_on_the_list_source_path(
         "a declared run-time extent must keep the TensorShapeSize read on the lista-source path"
     );
 }
+
+#[test]
+fn byte_list_runtime_scalar_extent_is_lowered_as_the_shape_axis() {
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    types.ensure_array(int);
+    let byte = types.bits(radix_types::BitsWidth::B8);
+    let bytes = types.array(byte);
+    let float = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let binding = DefId(42);
+    let axis = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(binding)));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![axis]));
+    let target = types.tensor_with_shape(float, shape);
+    let mut builder = FunctionBuilder::new(&types);
+    builder.add_test_binding(binding, MirType::semantic(int), false);
+    let expected = MirOperand::Place(MirPlace::local(builder.bindings[&binding].local));
+    let block = builder.fresh_block(Span::default());
+    builder.switch_to(block);
+    assert!(builder.is_octeti_runtime_extent_tensor(bytes, target));
+    builder
+        .lower_octeti_tensor_shape(MirOperand::Constant(MirConstant::Int(0)), target, Span::default())
+        .expect("shape");
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+    let statements = &builder.blocks[block.0 as usize].statements;
+    assert!(
+        statements.iter().any(|statement| matches!(&statement.kind,
+            MirStatementKind::Construct { aggregate, .. }
+                if matches!(&aggregate.fields, MirAggregateFields::Ordered(fields)
+                    if matches!(fields.as_slice(), [MirAggregateItem::Operand(axis)] if *axis == expected))
+        )),
+        "shape must contain the runtime extent, not the byte count"
+    );
+}
