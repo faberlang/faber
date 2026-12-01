@@ -853,6 +853,7 @@ fn resolver_snapshot_orders_import_state_independently_of_insertion_order() {
             (LexSymbol(3), vec![LexSymbol(9), LexSymbol(1)]),
         ];
         let interface = FileInterfaceSnapshot {
+            shader_contract_roles: Vec::new(),
             eligibility_contracts: vec![
                 (
                     LexSymbol(20),
@@ -1196,6 +1197,7 @@ fn resolver_snapshot_round_trips_imported_json_opt_in() {
         file_interfaces: vec![(
             LexSymbol(0),
             FileInterfaceSnapshot {
+                shader_contract_roles: Vec::new(),
                 eligibility_contracts: Vec::new(),
                 device_contracts: Vec::new(),
                 exports: vec![(
@@ -1267,6 +1269,7 @@ fn resolver_snapshot_round_trips_unimplemented_gates_for_functions_and_methods()
         file_interfaces: vec![(
             namespace,
             FileInterfaceSnapshot {
+                shader_contract_roles: Vec::new(),
                 eligibility_contracts: Vec::new(),
                 device_contracts: Vec::new(),
                 exports: vec![
@@ -1372,6 +1375,7 @@ fn resolver_snapshot_round_trips_const_values() {
         file_interfaces: vec![(
             namespace,
             FileInterfaceSnapshot {
+                shader_contract_roles: Vec::new(),
                 eligibility_contracts: Vec::new(),
                 device_contracts: Vec::new(),
                 exports: members
@@ -1448,6 +1452,7 @@ fn resolver_snapshot_round_trips_const_members_and_canonical_exports() {
         file_interfaces: vec![(
             namespace,
             FileInterfaceSnapshot {
+                shader_contract_roles: Vec::new(),
                 eligibility_contracts: Vec::new(),
                 device_contracts: Vec::new(),
                 exports: vec![
@@ -1523,6 +1528,7 @@ fn resolver_snapshot_round_trips_struct_field_initializers() {
         file_interfaces: vec![(
             namespace,
             FileInterfaceSnapshot {
+                shader_contract_roles: Vec::new(),
                 eligibility_contracts: Vec::new(),
                 device_contracts: Vec::new(),
                 exports: vec![(
@@ -1911,6 +1917,7 @@ fn resolver_snapshot_round_trips_complete_library_identity() {
     snapshot.file_interfaces.push((
         namespace,
         FileInterfaceSnapshot {
+            shader_contract_roles: Vec::new(),
             eligibility_contracts: Vec::new(),
             device_contracts: Vec::new(),
             exports: Vec::new(),
@@ -1955,6 +1962,7 @@ fn resolver_snapshots_preserve_compiled_device_mode_and_portable_source() {
         snapshot.file_interfaces.push((
             LexSymbol(2),
             FileInterfaceSnapshot {
+                shader_contract_roles: Vec::new(),
                 field_walk_templates: Vec::new(),
                 air_callables: Vec::new(),
                 identity: None,
@@ -2017,6 +2025,7 @@ fn ordinary_eligibility_contract_survives_resolver_snapshot() {
     snapshot.file_interfaces.push((
         LexSymbol(2),
         FileInterfaceSnapshot {
+            shader_contract_roles: Vec::new(),
             field_walk_templates: Vec::new(),
             air_callables: Vec::new(),
             identity: None,
@@ -2079,6 +2088,7 @@ fn imported_constant_text_payloads_are_interned_raw() {
             comparable_type_params: Default::default(),
             function_param_names: Default::default(),
             unbound_size_params: Default::default(),
+            shader_contract_roles: Default::default(),
         },
     )]);
     let mut interner = Interner::new();

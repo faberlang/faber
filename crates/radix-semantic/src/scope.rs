@@ -394,6 +394,9 @@ pub struct ImportedFileInterface {
     function_param_names: FxHashMap<LexSymbol, Vec<LexSymbol>>,
     /// Precomputed TypeScript runtime size parameters for exported generic functions.
     unbound_size_params: FxHashMap<LexSymbol, Vec<(usize, LexSymbol, bool)>>,
+    /// `@ shader_contract "<role>"` roles of exported functions, keyed by consumer-visible
+    /// member spelling (or its canonical projection).
+    shader_contract_roles: FxHashMap<LexSymbol, String>,
 }
 
 impl ImportedFileInterface {
@@ -420,6 +423,7 @@ impl ImportedFileInterface {
             comparable_functions: FxHashMap::default(),
             function_param_names: FxHashMap::default(),
             unbound_size_params: FxHashMap::default(),
+            shader_contract_roles: FxHashMap::default(),
         }
     }
 }
@@ -2757,6 +2761,8 @@ impl Resolver {
                 let unavailable = iface.unavailable;
                 let const_values = iface.const_values;
                 let const_members: FxHashSet<LexSymbol> = iface.const_members.into_iter().collect();
+                let shader_contract_roles: FxHashMap<LexSymbol, String> =
+                    iface.shader_contract_roles.into_iter().collect();
                 let canonical_exports: FxHashMap<LexSymbol, LexSymbol> =
                     iface.canonical_exports.into_iter().collect();
                 let identity = iface.identity.map(|identity| {
@@ -2869,6 +2875,7 @@ impl Resolver {
                         comparable_functions: FxHashMap::default(),
                         function_param_names: FxHashMap::default(),
                         unbound_size_params: FxHashMap::default(),
+                        shader_contract_roles,
                         canonical_exports,
                         strict_members: false,
                         identity,
@@ -2931,6 +2938,10 @@ impl Resolver {
         resolver.imported_interfaces.file_interfaces = file_interfaces;
         resolver.imported_nominals = imported_nominals;
         resolver.declarations.conversion_rows = conversion_rows;
+        resolver.selective_imports.shader_contract_roles = snapshot
+            .selective_shader_contract_roles
+            .into_iter()
+            .collect();
         for (enum_def, enum_ty, variants, shared_fields) in imported_enums {
             if resolver
                 .imported_interfaces
@@ -3180,6 +3191,12 @@ impl Resolver {
                 field_walk_templates.sort_by_key(|member| member.0);
                 let mut air_callables: Vec<_> = imported.air_callables.iter().copied().collect();
                 air_callables.sort_by_key(|member| member.0);
+                let mut shader_contract_roles: Vec<_> = imported
+                    .shader_contract_roles
+                    .iter()
+                    .map(|(&member, role)| (member, role.clone()))
+                    .collect();
+                shader_contract_roles.sort_by_key(|(member, _)| member.0);
                 (
                     ns,
                     FileInterfaceSnapshot {
@@ -3193,6 +3210,7 @@ impl Resolver {
                         field_walk_templates,
                         air_callables,
                         identity,
+                        shader_contract_roles,
                     },
                 )
             })
@@ -3263,7 +3281,16 @@ impl Resolver {
             .collect();
         module_bindings.sort_by_key(|(def_id, _)| def_id.0);
 
+        let mut selective_shader_contract_roles: Vec<_> = self
+            .selective_imports
+            .shader_contract_roles
+            .iter()
+            .map(|(id, role)| (*id, role.clone()))
+            .collect();
+        selective_shader_contract_roles.sort_by_key(|(id, _)| id.0);
+
         ResolverSnapshot {
+            selective_shader_contract_roles,
             namespace_exports,
             file_interfaces,
             used_namespaces,

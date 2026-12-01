@@ -142,6 +142,7 @@ fn minimal_test_artifact() -> HirArtifact {
             ambiguous_imported_nominal_types: Vec::new(),
             conversion_rows: Vec::new(),
             module_bindings: Vec::new(),
+            selective_shader_contract_roles: Vec::new(),
         },
         libraries: LibraryRegistry::default(),
         function_facts: FunctionFactTableWire { entries: Vec::new(), entry: None },

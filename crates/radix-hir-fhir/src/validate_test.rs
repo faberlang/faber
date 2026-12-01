@@ -46,6 +46,7 @@ fn file_interface_identity_rejects_empty_provider_and_module_path() {
         artifact.resolver.file_interfaces.push((
             Symbol(0),
             FileInterfaceSnapshot {
+                shader_contract_roles: Vec::new(),
                 eligibility_contracts: Vec::new(),
                 device_contracts: Vec::new(),
                 exports: Vec::new(),
@@ -1953,6 +1954,7 @@ fn function_export_dangling_generic_param_name_fails_closed() {
         file_interfaces: vec![(
             Symbol(0),
             FileInterfaceSnapshot {
+                shader_contract_roles: Vec::new(),
                 eligibility_contracts: Vec::new(),
                 device_contracts: Vec::new(),
                 exports: vec![(
@@ -1989,6 +1991,7 @@ fn function_export_dangling_generic_param_name_fails_closed() {
         ambiguous_imported_nominal_types: Vec::new(),
         conversion_rows: Vec::new(),
         module_bindings: Vec::new(),
+        selective_shader_contract_roles: Vec::new(),
     };
 
     let bytes = encode(&artifact).expect("encode artifact");
@@ -2019,6 +2022,7 @@ fn function_export_valid_generic_param_name_loads() {
         file_interfaces: vec![(
             Symbol(0),
             FileInterfaceSnapshot {
+                shader_contract_roles: Vec::new(),
                 eligibility_contracts: Vec::new(),
                 device_contracts: Vec::new(),
                 exports: vec![(
@@ -2055,6 +2059,7 @@ fn function_export_valid_generic_param_name_loads() {
         ambiguous_imported_nominal_types: Vec::new(),
         conversion_rows: Vec::new(),
         module_bindings: Vec::new(),
+        selective_shader_contract_roles: Vec::new(),
     };
 
     let bytes = encode(&artifact).expect("encode artifact");
@@ -2653,6 +2658,7 @@ fn artifact_with_compiled_device_contract(
     artifact.resolver.file_interfaces.push((
         Symbol(0),
         FileInterfaceSnapshot {
+            shader_contract_roles: Vec::new(),
             identity: None,
             const_members: Vec::new(),
             canonical_exports: Vec::new(),
@@ -3019,6 +3025,7 @@ fn policy_domain_descriptor_symbols_validate_on_decode() {
                 artifact.resolver.file_interfaces.push((
                     Symbol(0),
                     FileInterfaceSnapshot {
+                        shader_contract_roles: Vec::new(),
                         eligibility_contracts: Vec::new(),
                         device_contracts: Vec::new(),
                         exports: vec![(Symbol(1), FileExportSnapshot::Function(sig))],
@@ -3085,6 +3092,7 @@ fn policy_domain_method_descriptor_symbols_validate_on_decode() {
         artifact.resolver.file_interfaces.push((
             Symbol(0),
             FileInterfaceSnapshot {
+                shader_contract_roles: Vec::new(),
                 eligibility_contracts: Vec::new(),
                 device_contracts: Vec::new(),
                 exports: vec![(

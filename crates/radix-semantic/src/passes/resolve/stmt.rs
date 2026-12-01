@@ -749,6 +749,9 @@ fn bind_selective_function_import(
     if resolver.namespace_file_is_air(path, exported) {
         resolver.bind_selective_air_callable(def_id, path, exported);
     }
+    if let Some(role) = resolver.namespace_file_shader_contract_role_canonical(path, exported) {
+        resolver.bind_selective_shader_contract_role(def_id, role.to_owned());
+    }
 }
 
 /// Resolve a statement sequence in a fresh block, restoring the enclosing scope.

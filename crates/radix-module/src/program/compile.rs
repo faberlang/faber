@@ -1411,6 +1411,27 @@ fn func_annotations_mark_air_lane(annotations: &[Annotation], interner: &crate::
     })
 }
 
+/// Read the first `@ shader_contract "<role>"` role string from a function's syntax annotations.
+///
+/// Unknown or malformed annotation shapes contribute nothing; semantic analysis owns rejection of
+/// unknown role spellings on the defining unit.
+fn shader_contract_role_from_annotations(
+    annotations: &[Annotation],
+    interner: &crate::lexer::Interner,
+) -> Option<String> {
+    annotations
+        .iter()
+        .find_map(|annotation| match &annotation.kind {
+            AnnotationKind::Statement(stmt) if stmt.family == Some(crate::syntax::AnnotationFamily::ShaderContract) => {
+                match stmt.args.first().map(|token| &token.kind) {
+                    Some(crate::lexer::TokenKind::String(symbol)) => Some(interner.resolve(*symbol).to_owned()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+}
+
 /// Enrich function exports with analyzed tensor edge-policy requirements, or remove unsafe exports.
 ///
 /// The syntax surface must exist before recursive analysis, so the provider's semantic table is
@@ -2713,6 +2734,11 @@ fn file_interface_for_program_with_access_markers(
             }
             if func_annotations_mark_air_lane(&stmt.annotations, interner) {
                 interface.air_callables.insert(export.name.clone());
+            }
+            if let Some(role) = shader_contract_role_from_annotations(&stmt.annotations, interner) {
+                interface
+                    .shader_contract_roles
+                    .insert(export.name.clone(), role);
             }
         }
         interface.insert(export);

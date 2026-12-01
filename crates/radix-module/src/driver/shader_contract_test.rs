@@ -184,6 +184,7 @@ adfirma bound_resource_binding_matches(1, 2, "tex") mori "tex binding"
         &analysis.hir,
         &analysis.types,
         &analysis.interner,
+        &analysis.resolver,
         "shader_contract.fab",
         &mut diagnostics,
     );

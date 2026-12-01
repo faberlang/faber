@@ -3784,6 +3784,9 @@ pub(crate) fn validate_referential_integrity(
         for sym in &resolver.used_namespaces {
             checks.check_symbol(*sym)?;
         }
+        for (def_id, _) in &resolver.selective_shader_contract_roles {
+            checks.check_def(*def_id)?;
+        }
         for (def_id, sym) in &resolver.module_bindings {
             checks.check_def(*def_id)?;
             checks.check_symbol(*sym)?;

@@ -117,6 +117,10 @@ pub struct FileInterfaceSnapshot {
     /// Stable library identity, or `None` if the exporter recorded none. Matching member names
     /// alone do not establish library identity.
     pub identity: Option<InterfaceLibraryIdentityWire>,
+    /// Exporter-declared `@ shader_contract` roles keyed by consumer-visible function symbol.
+    /// Empty means no imported shader-contract roles are carried.
+    #[serde(default)]
+    pub shader_contract_roles: Vec<(Symbol, String)>,
 }
 
 /// Stable library coordinates retained independently of local import spellings.
@@ -396,6 +400,9 @@ pub struct ResolverSnapshot {
     /// Sorted `(module definition, local namespace symbol)` rows connecting qualified reads to
     /// their file interfaces.
     pub module_bindings: Vec<(DefId, Symbol)>,
+
+    /// Selective import identities and their shader-contract roles.
+    pub selective_shader_contract_roles: Vec<(DefId, String)>,
 }
 
 /// Structural classification of a persisted command-line surface.
@@ -915,9 +922,10 @@ pub struct FunctionProvenanceTableWire {
 /// generic parameters, parameterized sort directions and reduction operators, and
 /// English names for the syntax enums embedded in HIR declarations and imports,
 /// including numeric JSON literal variants, authored readonly callable qualifiers,
-/// the authored thread mode alongside each loop domain, and interface associated size
-/// rows (`HirInterface::sizes`).
-pub const SCHEMA_VERSION: u32 = 112;
+/// the authored thread mode alongside each loop domain, interface associated size
+/// rows (`HirInterface::sizes`), and the shader-contract roles carried by file
+/// interfaces and selective import bindings.
+pub const SCHEMA_VERSION: u32 = 113;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

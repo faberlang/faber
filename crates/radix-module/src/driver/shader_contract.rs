@@ -1,10 +1,12 @@
 //! Ingest identity-resolved shader contract assertions into graphics source facts.
 //!
-//! The driver supplies analyzed HIR, its type arena/interner, a diagnostic file label, and a
-//! mutable diagnostic list. Top-level functions annotated `shader_contract` register a role by
-//! `DefId`. Only a direct `Path` call that is the whole condition of an `Adfirma` expression
-//! can contribute a fact. Aliases/member spellings alone do not establish contract identity;
-//! namespace/member calls and indirect callees are ignored by this collector.
+//! The driver supplies analyzed HIR, its type arena/interner, resolver, a diagnostic file label,
+//! and a mutable diagnostic list. Top-level functions annotated `shader_contract` register a role
+//! by `DefId`; selectively imported roles register by their consumer binding `DefId`. Only a call
+//! that is the whole condition of an `Adfirma` expression can contribute a fact. Aliases/member
+//! spellings alone do not establish contract identity: a namespace member call is recognized only
+//! when its receiver resolves to a module whose file interface records the role, and indirect
+//! callees are ignored by this collector.
 //!
 //! This is a structural HIR walk, not execution or reachability analysis. It visits assertions
 //! in all walked bodies, including code that may not execute; declarations come from assertion
@@ -33,7 +35,7 @@ use crate::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase, Span};
 use crate::hir::visit::{HirVisitor, walk_expr};
 use crate::hir::{DefId, HirCallArg, HirExpression, HirExpressionKind, HirItemKind, HirLiteral, HirModule};
 use crate::lexer::{Interner, TokenKind};
-use crate::semantic::{Primitive, TypeTable};
+use crate::semantic::{Primitive, Resolver, SymbolKind, TypeTable};
 
 use radix_mir::{
     ContractProvenance, MirAbiError, MirDepthStencilState, MirScalarLayout, MirStencilFaceState, MirType,
@@ -130,9 +132,10 @@ pub(crate) struct ShaderContractFacts {
 /// Collect shader-contract facts from the analyzed unit.
 ///
 /// The contract surface is registered from `@ shader_contract "<role>"`
-/// annotations on functions declared in the unit; contract calls are
-/// recognized by the resolved callee `DefId`, never by spelling. HIR IDs, symbols, and types
-/// must belong to the same analysis. Existing diagnostics remain, with new analysis errors
+/// annotations on functions declared in the unit or imported through a file interface; contract
+/// calls are recognized by the resolved callee `DefId` or, for namespace member calls, the
+/// resolver's module binding and canonical member role, never by spelling alone. HIR IDs, symbols,
+/// and types must belong to the same analysis. Existing diagnostics remain, with new analysis errors
 /// appended under `file`; malformed recognized facts are skipped, not defaulted. Ordinary
 /// assertions and non-direct calls produce no facts. Neither HIR nor the arenas are mutated.
 ///
@@ -145,6 +148,7 @@ pub(crate) fn collect_shader_contract_facts(
     hir: &HirModule,
     types: &TypeTable,
     interner: &Interner,
+    resolver: &Resolver,
     file: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> ShaderContractFacts {
@@ -154,6 +158,7 @@ pub(crate) fn collect_shader_contract_facts(
     let mut collector = ContractCollector {
         types,
         interner,
+        resolver,
         surface: &surface,
         facts: ShaderContractFacts::default(),
         diagnostics,
@@ -298,6 +303,8 @@ struct ContractCollector<'a> {
     types: &'a TypeTable,
     /// Symbol namespace for annotations and string-literal payloads in the walked HIR.
     interner: &'a Interner,
+    /// Consumer resolver used to recognize imported selective bindings and namespace members.
+    resolver: &'a Resolver,
     /// First accepted role for each annotated top-level function definition.
     surface: &'a FxHashMap<DefId, ShaderContractRole>,
     /// Accepted rows only; rejected declarations never append placeholder rows.
@@ -315,24 +322,75 @@ impl ContractCollector<'_> {
     /// registered contract-role function are contract facts; every other
     /// assertion is an ordinary program assertion and produces no facts.
     fn ingest_assertion(&mut self, cond: &HirExpression) {
-        let HirExpressionKind::Call(callee, _, args, _) = &cond.kind else {
+        match &cond.kind {
+            HirExpressionKind::Call(callee, _, args, _) => match &callee.kind {
+                HirExpressionKind::Path(def_id) => {
+                    if let Some(&role) = self.surface.get(def_id) {
+                        self.ingest_contract_call(role, Some(*def_id), args, cond.span);
+                    } else if let Some(role) = self
+                        .resolver
+                        .selective_shader_contract_role(*def_id)
+                        .and_then(ShaderContractRole::from_spelling)
+                    {
+                        // A selectively imported role function keeps its binding `DefId`; its
+                        // exporter-declared role travels through the installed file interface.
+                        self.ingest_contract_call(role, Some(*def_id), args, cond.span);
+                    }
+                }
+                HirExpressionKind::Field(object, member) => {
+                    self.ingest_namespace_member_call(object, *member, args, cond.span);
+                }
+                _ => {
+                    // Indirect callees are ordinary assertions here, not contract facts.
+                }
+            },
+            HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
+                self.ingest_namespace_member_call(receiver, *method, args, cond.span);
+            }
+            _ => {}
+        }
+    }
+
+    /// Recognize `module.member(...)` when the receiver resolves to a namespace module.
+    ///
+    /// The module's file interface supplies the role by canonical member identity, so a shadowing
+    /// local receiver never inherits an imported role. Member facts carry no callee `DefId`
+    /// because namespace exports are not lowered to consumer definitions.
+    fn ingest_namespace_member_call(
+        &mut self,
+        object: &HirExpression,
+        member: crate::lexer::Symbol,
+        args: &[HirCallArg],
+        span: Span,
+    ) {
+        let HirExpressionKind::Path(module_def) = &object.kind else {
             return;
         };
-        let HirExpressionKind::Path(def_id) = &callee.kind else {
-            // Non-`Path` callees (member/namespace calls, indirect callees) are
-            // not resolvable to a contract identity in the driver. They are
-            // ordinary assertions here, not contract facts.
+        let Some(symbol) = self.resolver.get_symbol(*module_def) else {
             return;
         };
-        let Some(&role) = self.surface.get(def_id) else {
+        if symbol.kind != SymbolKind::Module {
+            return;
+        }
+        let Some(role) = self
+            .resolver
+            .namespace_file_shader_contract_role_canonical(symbol.name, member)
+            .and_then(ShaderContractRole::from_spelling)
+        else {
             return;
         };
-        self.ingest_contract_call(role, *def_id, args, cond.span);
+        self.ingest_contract_call(role, None, args, span);
     }
 
     /// Dispatch only after assertion shape and registered identity have been established.
     /// Each role owns its exact arity check before indexing positional arguments.
-    fn ingest_contract_call(&mut self, role: ShaderContractRole, callee: DefId, args: &[HirCallArg], span: Span) {
+    fn ingest_contract_call(
+        &mut self,
+        role: ShaderContractRole,
+        callee: Option<DefId>,
+        args: &[HirCallArg],
+        span: Span,
+    ) {
         match role {
             ShaderContractRole::VertexLayout => self.ingest_vertex_layout(callee, args, span),
             ShaderContractRole::Varying => self.ingest_varying(callee, args, span),
@@ -344,8 +402,8 @@ impl ContractCollector<'_> {
     }
 
     /// Record the declaration identity and call site rather than inventing backend provenance.
-    fn provenance(callee: DefId, span: Span) -> ContractProvenance {
-        ContractProvenance { source: Some(callee), span }
+    fn provenance(callee: Option<DefId>, span: Span) -> ContractProvenance {
+        ContractProvenance { source: callee, span }
     }
 
     /// Read an already-folded unsigned integer literal, diagnosing any other HIR shape.
@@ -472,7 +530,7 @@ impl ContractCollector<'_> {
     /// `geo` and `index` are outside the reflection fact and are not read or literal-checked.
     /// Format, step, and IO use MIR code tables; offsets and strides retain their `u64` units.
     /// No offset/stride alignment or extent relation is established by accepting the row.
-    fn ingest_vertex_layout(&mut self, callee: DefId, args: &[HirCallArg], span: Span) {
+    fn ingest_vertex_layout(&mut self, callee: Option<DefId>, args: &[HirCallArg], span: Span) {
         let role = ShaderContractRole::VertexLayout;
         if args.len() != 9 {
             self.push_arg_count_diagnostic(role, 9, span);
@@ -532,7 +590,7 @@ impl ContractCollector<'_> {
 
     /// Ingest `(source_name, location, format, interpolation, io)` with explicit stage-IO role.
     /// Source names do not infer roles; all enum-like fields pass through shared MIR code tables.
-    fn ingest_varying(&mut self, callee: DefId, args: &[HirCallArg], span: Span) {
+    fn ingest_varying(&mut self, callee: Option<DefId>, args: &[HirCallArg], span: Span) {
         let role = ShaderContractRole::Varying;
         if args.len() != 5 {
             self.push_arg_count_diagnostic(role, 5, span);
@@ -582,7 +640,7 @@ impl ContractCollector<'_> {
 
     /// Ingest `(location, format, io)` without synthesizing a semantic name.
     /// Location uniqueness is local to fragment outputs, not shared with inputs or varyings.
-    fn ingest_fragment_output(&mut self, callee: DefId, args: &[HirCallArg], span: Span) {
+    fn ingest_fragment_output(&mut self, callee: Option<DefId>, args: &[HirCallArg], span: Span) {
         let role = ShaderContractRole::FragmentOutput;
         if args.len() != 3 {
             self.push_arg_count_diagnostic(role, 3, span);
@@ -623,7 +681,7 @@ impl ContractCollector<'_> {
     /// Depth comparison zero means no depth attachment; otherwise any nonzero depth-write
     /// integer enables writes. Stencil faces are disabled and masks are filled with all bits.
     /// Exactly one color format is recorded; zero vertex count is not rejected here.
-    fn ingest_pipeline(&mut self, callee: DefId, args: &[HirCallArg], span: Span) {
+    fn ingest_pipeline(&mut self, callee: Option<DefId>, args: &[HirCallArg], span: Span) {
         let role = ShaderContractRole::Pipeline;
         if args.len() != 5 {
             self.push_arg_count_diagnostic(role, 5, span);
@@ -685,7 +743,7 @@ impl ContractCollector<'_> {
 
     /// Ingest `(group, binding, source_name)` without guessing resource kind or layout.
     /// Shares slot uniqueness with fully specified resources even when names differ.
-    fn ingest_bound_resource_binding(&mut self, callee: DefId, args: &[HirCallArg], span: Span) {
+    fn ingest_bound_resource_binding(&mut self, callee: Option<DefId>, args: &[HirCallArg], span: Span) {
         let role = ShaderContractRole::BoundResourceBinding;
         if args.len() != 3 {
             self.push_arg_count_diagnostic(role, 3, span);
@@ -719,7 +777,7 @@ impl ContractCollector<'_> {
     /// Ingest `(group, binding, kind, role, access, element_count, layout, source_name, io)`.
     /// Layout determines physical byte width and semantic primitive family independently;
     /// element count remains `u64`, and no buffer extent or binding-limit validation occurs here.
-    fn ingest_resource_binding(&mut self, callee: DefId, args: &[HirCallArg], span: Span) {
+    fn ingest_resource_binding(&mut self, callee: Option<DefId>, args: &[HirCallArg], span: Span) {
         let role = ShaderContractRole::ResourceBinding;
         if args.len() != 9 {
             self.push_arg_count_diagnostic(role, 9, span);

@@ -3761,7 +3761,8 @@ fn analyzed_unit_from_semantic(
 
     let fields = application.into_driver_fields();
     #[cfg(feature = "mir-core")]
-    let graphics_source = collect_graphics_source_facts(&fields.hir, &fields.types, &interner, name, diagnostics);
+    let graphics_source =
+        collect_graphics_source_facts(&fields.hir, &fields.types, &interner, &fields.resolver, name, diagnostics);
     Ok(AnalyzedModule {
         analysis_stamp: fields.stamp,
         interner,
@@ -3814,7 +3815,14 @@ pub(crate) fn rebuild_graphics_source_facts(
     name: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> GraphicsSourceFacts {
-    collect_graphics_source_facts(&analysis.hir, &analysis.types, &analysis.interner, name, diagnostics)
+    collect_graphics_source_facts(
+        &analysis.hir,
+        &analysis.types,
+        &analysis.interner,
+        &analysis.resolver,
+        name,
+        diagnostics,
+    )
 }
 
 /// Collect stage summaries and identity-resolved contract rows, appending contract diagnostics.
@@ -3823,10 +3831,11 @@ fn collect_graphics_source_facts(
     hir: &HirModule,
     types: &semantic::TypeTable,
     interner: &Interner,
+    resolver: &semantic::Resolver,
     name: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> GraphicsSourceFacts {
-    let contract = shader_contract::collect_shader_contract_facts(hir, types, interner, name, diagnostics);
+    let contract = shader_contract::collect_shader_contract_facts(hir, types, interner, resolver, name, diagnostics);
     GraphicsSourceFacts {
         shader_vertex_attributes: contract.vertex_attributes,
         shader_varyings: contract.varyings,

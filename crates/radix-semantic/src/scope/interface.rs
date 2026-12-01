@@ -784,6 +784,11 @@ impl Resolver {
                 .unbound_size_params
                 .insert(member_sym, params.clone());
         }
+        if let Some(role) = interface.shader_contract_roles.get(member) {
+            imported
+                .shader_contract_roles
+                .insert(member_sym, role.clone());
+        }
         if let Some(gates) = interface.unavailable.get(member) {
             imported.unavailable.insert(member_sym, gates.clone());
         }
@@ -1484,6 +1489,25 @@ impl Resolver {
     #[must_use]
     pub fn selective_air_callable(&self, binding: DefId) -> Option<(LexSymbol, LexSymbol)> {
         self.selective_imports.air_callables.get(&binding).copied()
+    }
+
+    /// Record a selectively imported function's exporter-declared `@ shader_contract` role.
+    pub fn bind_selective_shader_contract_role(&mut self, binding: DefId, role: String) {
+        self.selective_imports
+            .shader_contract_roles
+            .insert(binding, role);
+    }
+
+    /// `@ shader_contract` role of the function a selective import binding names.
+    ///
+    /// The role is exporter metadata, not a validated contract signature. `None` means no role was
+    /// recorded for this binding.
+    #[must_use]
+    pub fn selective_shader_contract_role(&self, binding: DefId) -> Option<&str> {
+        self.selective_imports
+            .shader_contract_roles
+            .get(&binding)
+            .map(String::as_str)
     }
 
     /// Record that a selective import binding names an imported type export.
@@ -2799,6 +2823,30 @@ impl Resolver {
                     .and_then(|primary| interface.function_param_names.get(primary))
             })
             .map(Vec::as_slice)
+    }
+
+    /// `@ shader_contract` role of an imported function, keyed by its post-HIR canonical name.
+    ///
+    /// Returns the exporter's role string (not validated here) or `None` for a missing namespace,
+    /// member, or recorded role. Callers recognize the function by its resolved identity; spelling
+    /// alone does not establish a contract role.
+    #[must_use]
+    pub fn namespace_file_shader_contract_role_canonical(
+        &self,
+        namespace: LexSymbol,
+        member: LexSymbol,
+    ) -> Option<&str> {
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
+        interface
+            .shader_contract_roles
+            .get(&member)
+            .or_else(|| {
+                interface
+                    .canonical_exports
+                    .get(&member)
+                    .and_then(|primary| interface.shader_contract_roles.get(primary))
+            })
+            .map(String::as_str)
     }
 
     #[must_use]

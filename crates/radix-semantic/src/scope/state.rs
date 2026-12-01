@@ -835,6 +835,7 @@ pub(super) struct SelectiveImportIndex {
     pub(super) types: FxHashMap<DefId, (LexSymbol, LexSymbol)>,
     pub(super) field_walk_templates: FxHashMap<DefId, (LexSymbol, LexSymbol)>,
     pub(super) air_callables: FxHashMap<DefId, (LexSymbol, LexSymbol)>,
+    pub(super) shader_contract_roles: FxHashMap<DefId, String>,
     pub(super) unavailable_bindings: FxHashMap<DefId, Vec<InterfaceUnavailable>>,
 }
 

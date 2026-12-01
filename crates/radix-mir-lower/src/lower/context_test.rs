@@ -100,6 +100,7 @@ fn import_unit(hir_name: &str, hir_alias: Option<&str>, binding: &str, decoy: bo
             comparable_type_params: Default::default(),
             function_param_names: Default::default(),
             unbound_size_params: Default::default(),
+            shader_contract_roles: Default::default(),
         },
     )]);
     resolver
@@ -183,6 +184,7 @@ fn selective_constant_is_recorded_under_its_import_binding() {
             comparable_type_params: Default::default(),
             function_param_names: Default::default(),
             unbound_size_params: Default::default(),
+            shader_contract_roles: Default::default(),
         },
     )]);
     resolver

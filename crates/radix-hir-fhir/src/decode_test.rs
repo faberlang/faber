@@ -205,6 +205,7 @@ fn decode_accepts_imported_nominal_def_living_in_type_table() {
         file_interfaces: vec![(
             Symbol(0),
             FileInterfaceSnapshot {
+                shader_contract_roles: Vec::new(),
                 eligibility_contracts: Vec::new(),
                 device_contracts: Vec::new(),
                 exports: vec![(
@@ -237,6 +238,7 @@ fn decode_accepts_imported_nominal_def_living_in_type_table() {
         ambiguous_imported_nominal_types: Vec::new(),
         conversion_rows: Vec::new(),
         module_bindings: Vec::new(),
+        selective_shader_contract_roles: Vec::new(),
     };
     let bytes = encode(&artifact).expect("encode artifact");
     let decoded = decode(&bytes).expect("imported nominal def in type table must load");
@@ -271,6 +273,7 @@ fn decode_rejects_imported_method_with_dangling_signature_type() {
         file_interfaces: vec![(
             Symbol(0),
             FileInterfaceSnapshot {
+                shader_contract_roles: Vec::new(),
                 eligibility_contracts: Vec::new(),
                 device_contracts: Vec::new(),
                 exports: vec![(
@@ -316,6 +319,7 @@ fn decode_rejects_imported_method_with_dangling_signature_type() {
         ambiguous_imported_nominal_types: Vec::new(),
         conversion_rows: Vec::new(),
         module_bindings: Vec::new(),
+        selective_shader_contract_roles: Vec::new(),
     };
 
     let bytes = encode(&artifact).expect("encode malformed imported method artifact");
@@ -366,6 +370,7 @@ fn decode_round_trips_registry_conversion_rows() {
             },
         ],
         module_bindings: Vec::new(),
+        selective_shader_contract_roles: Vec::new(),
     };
 
     let bytes = encode(&artifact).expect("encode artifact");
@@ -413,6 +418,7 @@ fn decode_rejects_registry_row_with_dangling_fn_def() {
             builtin: false,
         }],
         module_bindings: Vec::new(),
+        selective_shader_contract_roles: Vec::new(),
     };
 
     let bytes = encode(&artifact).expect("encode artifact");
@@ -450,6 +456,7 @@ fn decode_rejects_nominal_def_with_no_def_site() {
         ambiguous_imported_nominal_types: Vec::new(),
         conversion_rows: Vec::new(),
         module_bindings: Vec::new(),
+        selective_shader_contract_roles: Vec::new(),
     };
     let bytes = encode(&artifact).expect("encode artifact");
     match decode(&bytes) {
