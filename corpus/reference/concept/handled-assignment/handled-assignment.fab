@@ -75,6 +75,40 @@ fn conditional(bool condition) → int {
     return value
 }
 
+fn loop_exits() → int {
+    mut int count ← 0
+    mut int total ← 0
+
+    while count ≺ 2 {
+        count ← count + 1
+        let int value
+
+        do {
+            value ← parse(count ≡ 1)
+        }
+        catch err {
+            continue
+        }
+
+        total ← total + value
+    }
+
+    while true {
+        let int value
+
+        do {
+            value ← parse(true)
+        }
+        catch err {
+            break
+        }
+
+        total ← total + value
+    }
+
+    return total
+}
+
 fn exit_paths() → int ⇥ string {
     do {
         return 7
@@ -94,6 +128,7 @@ main {
     print recover(true)
     print conditional(true)
     print conditional(false)
+    print loop_exits()
 }
 
 +++ text stdout
@@ -106,3 +141,4 @@ main {
 3
 4
 6
+5
