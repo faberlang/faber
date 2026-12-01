@@ -2736,7 +2736,7 @@ impl Parser {
                 // An entry keyword opens the following statement; `main async` and `main args x`
                 // must not read `main` as the binding because a posture or clause word follows.
                 && !matches!(self.keyword_ident_at(0), Some(TokenKind::Incipit))
-                && !self.check_keyword_ident(TokenKind::Functio)
+                && !self.at_declaration_head()
                 && (explicit_visibility || !self.import_binding_continues_expression())
                 && (explicit_visibility || !matches!(self.peek().kind, TokenKind::Tag))
             {
@@ -2995,6 +2995,37 @@ impl Parser {
             && (self.keyword_ident_at(1) == Some(TokenKind::Ex)
                 || self.peek_at(1).kind == TokenKind::LBrace
                 || self.at_import_target_slot(1))
+    }
+
+    /// Whether the current word opens a declaration rather than naming a bare import binding.
+    ///
+    /// These heads are keyword identities spelled as identifiers, so the bare binding slot would
+    /// otherwise accept one as its name. A following declaration name that claims a token-bearing
+    /// keyword (`kernel at …`, `class at …`, `mut at ← …`) also makes the continuation lookahead
+    /// read the pair as a following declaration, leaving the head word and destroying the
+    /// declaration's remainder. Keyword-named sugar bindings remain expressible through the
+    /// canonical `sit`-marked form. `importa` is excluded separately by
+    /// [`Self::at_following_import_decl`].
+    fn at_declaration_head(&self) -> bool {
+        matches!(
+            self.current_keyword_ident(),
+            Some(
+                TokenKind::Discretio
+                    | TokenKind::Fixum
+                    | TokenKind::Varia
+                    | TokenKind::De
+                    | TokenKind::Functio
+                    | TokenKind::Nucleum
+                    | TokenKind::Genus
+                    | TokenKind::Implendum
+                    | TokenKind::Ordo
+                    | TokenKind::Sit
+                    | TokenKind::Typus
+                    | TokenKind::Schema
+                    | TokenKind::Proba
+                    | TokenKind::Probandum
+            )
+        )
     }
 
     /// Whether a token may occupy an import binding name slot.

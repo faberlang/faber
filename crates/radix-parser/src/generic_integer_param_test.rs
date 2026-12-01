@@ -3,7 +3,10 @@
 
 use crate::{ParseErrorKind, ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
-use radix_syntax::{GenericParamDefault, GenericParamKind, NumericParamKind, StmtKind};
+use radix_syntax::{
+    AstMutability, BindingPattern, GenericParamDefault, GenericParamKind, NumericParamKind,
+    StmtKind,
+};
 
 struct IntegerParamPack {
     english: bool,
@@ -28,6 +31,9 @@ impl KeywordPack for IntegerParamPack {
             "from" => Some("ex"),
             "at" => Some("apud"),
             "kernel" => Some("nucleum"),
+            "class" => Some("genus"),
+            "mut" => Some("varia"),
+            "public" => Some("publica"),
             "return" => Some("redde"),
             "size" => Some("magnitudo"),
             "const" => Some("fixum"),
@@ -156,6 +162,108 @@ fn import_before_nongeneric_function_preserves_declaration() {
     let result = parse_with_surface("import from \"norma:console\"\nfn at() {}", true);
     assert!(result.success(), "parse errors: {:?}", result.errors);
     assert_eq!(result.program.as_ref().unwrap().statements.len(), 2);
+    assert_eq!(
+        result.interner.resolve(only_function(&result, 1).name.name),
+        "at"
+    );
+}
+
+/// Assert the import a nonempty prefix wrote was bound by inference, not by swallowing the head
+/// word of the declaration that follows it.
+fn assert_inferred_import(result: &ParseResult, index: usize) {
+    if index == 0 {
+        return;
+    }
+    let StmtKind::Import(import) =
+        &result.program.as_ref().expect("parsed program").statements[0].kind
+    else {
+        panic!("expected an import statement");
+    };
+    assert!(
+        matches!(
+            import.kind,
+            radix_syntax::ImportKind::Named { inferred: true, .. }
+        ),
+        "the import must infer its binding, not take the declaration head: {:?}",
+        import.kind
+    );
+}
+
+#[test]
+fn import_before_generic_kernel_preserves_declaration() {
+    let signature = "kernel at<unsigned U>(list<int> xs, U i) → int { return xs[i] }";
+    for prefix in ["", "import from \"norma:console\"\n"] {
+        let result = parse_with_surface(&format!("{prefix}{signature}"), true);
+        assert!(result.success(), "parse errors: {:?}", result.errors);
+        let index = usize::from(!prefix.is_empty());
+        assert_eq!(result.program.as_ref().unwrap().statements.len(), index + 1);
+        assert_inferred_import(&result, index);
+        let kernel = only_function(&result, index);
+        assert!(kernel.kernel_head);
+        assert_eq!(result.interner.resolve(kernel.name.name), "at");
+        assert_eq!(marker_kinds(kernel), vec![Some(NumericParamKind::Unsigned)]);
+    }
+}
+
+#[test]
+fn import_before_keyword_named_class_preserves_declaration() {
+    for prefix in ["", "import from \"norma:console\"\n"] {
+        let result = parse_with_surface(&format!("{prefix}class at {{ }}"), true);
+        assert!(result.success(), "parse errors: {:?}", result.errors);
+        let index = usize::from(!prefix.is_empty());
+        assert_eq!(result.program.as_ref().unwrap().statements.len(), index + 1);
+        assert_inferred_import(&result, index);
+        let stmt = &result.program.as_ref().unwrap().statements[index];
+        let StmtKind::Class(class) = &stmt.kind else {
+            panic!("expected a class declaration");
+        };
+        assert_eq!(result.interner.resolve(class.name.name), "at");
+    }
+}
+
+#[test]
+fn import_before_keyword_named_mut_preserves_declaration() {
+    for prefix in ["", "import from \"norma:console\"\n"] {
+        let result = parse_with_surface(&format!("{prefix}mut at value ← 3"), true);
+        assert!(result.success(), "parse errors: {:?}", result.errors);
+        let index = usize::from(!prefix.is_empty());
+        assert_eq!(result.program.as_ref().unwrap().statements.len(), index + 1);
+        assert_inferred_import(&result, index);
+        let stmt = &result.program.as_ref().unwrap().statements[index];
+        let StmtKind::Var(decl) = &stmt.kind else {
+            panic!("expected a mutable declaration");
+        };
+        assert_eq!(decl.mutability, AstMutability::Mutable);
+        let BindingPattern::Ident(name) = &decl.binding else {
+            panic!("expected a named binding");
+        };
+        assert_eq!(result.interner.resolve(name.name), "value");
+    }
+}
+
+#[test]
+fn public_import_before_generic_kernel_preserves_declaration() {
+    // Explicit visibility bypasses the continuation lookahead, so the head exclusion has to be
+    // unconditional for this shape too.
+    let result = parse_with_surface(
+        "import from \"norma:console\" public\n\
+         kernel at<unsigned U>(list<int> xs, U i) → int { return xs[i] }",
+        true,
+    );
+    assert!(result.success(), "parse errors: {:?}", result.errors);
+    let program = result.program.as_ref().expect("parsed program");
+    assert_eq!(program.statements.len(), 2);
+    let StmtKind::Import(import) = &program.statements[0].kind else {
+        panic!("expected an import statement");
+    };
+    assert!(
+        matches!(
+            import.kind,
+            radix_syntax::ImportKind::Named { inferred: true, .. }
+        ),
+        "the import must infer its binding, not take the kernel head: {:?}",
+        import.kind
+    );
     assert_eq!(
         result.interner.resolve(only_function(&result, 1).name.name),
         "at"
