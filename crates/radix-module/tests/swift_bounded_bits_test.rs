@@ -50,6 +50,14 @@ fn bounded_list_reinterpretation_corpus_emits() {
 #[ignore = "toolchain test: spawns swiftc; run with scripta/toolchain-tests"]
 fn bounded_list_reinterpretation_corpus_runs() {
     use std::process::Command;
+    if !Command::new("swiftc")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+    {
+        eprintln!("swiftc not available; skipping Swift bounded-bits corpus execution");
+        return;
+    }
     for (code, expected) in emitted_cases() {
         let dir = tempfile::tempdir().unwrap();
         let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/swift/Sources/FaberRuntime");
