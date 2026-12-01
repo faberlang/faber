@@ -82,6 +82,14 @@ fn sort_head_requires_via_direction_and_source_word() {
 }
 
 #[test]
+fn sort_via_rejects_claimed_non_direction_keyword() {
+    assert_parse_error_issue_la(
+        "functio t(lista<numerus> xs) → lista<numerus> { ordinata via ex ex xs }",
+        "sort_unknown_direction",
+    );
+}
+
+#[test]
 fn itera_binder_is_not_claimed_as_a_sort_body() {
     // The bare sort source is refused (`itera_source_sort_reduce_unbound`,
     // need); the loop still parses, and the binder stays the loop's.

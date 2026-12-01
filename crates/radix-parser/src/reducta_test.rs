@@ -120,6 +120,14 @@ fn reduction_head_requires_via_and_known_operator() {
 }
 
 #[test]
+fn reduction_via_rejects_claimed_non_operator_keyword() {
+    assert_parse_error_issue_la(
+        "functio t(tensor<numerus, [4]> xs) → numerus { reducta via ex ex xs }",
+        "reducta_unknown_operator",
+    );
+}
+
+#[test]
 fn reduction_node_owns_optional_clauses_and_body() {
     let result = parse_ok_la(
         "functio t(tensor<numerus, [8]> xs) → numerus { reducta via summa ex xs apud [i] pro i sit x { redde x } }",
