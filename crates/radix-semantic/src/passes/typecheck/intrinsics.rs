@@ -24,7 +24,9 @@
 //! non-error return type here, gates analyzed HIR consumers.
 
 use super::TypeChecker;
-use crate::tensor_type_directed::{complete_tensor_type, is_tensor_type};
+use crate::tensor_type_directed::{
+    complete_tensor_type, count_term, is_tensor_type, normalized_type,
+};
 use crate::{
     FuncSig, GenericParamDescriptor, IndexExpr, IndexId, NumericWidth, ParamType, Primitive,
     SemanticErrorKind, SemanticGenericParamDefault, SemanticParamMode, Type, TypeId,
@@ -2367,15 +2369,17 @@ fn resolve_return_type(
 /// Validate a generic tensor target and return its normalized tensor type.
 ///
 /// `result` and `receiver_ty` must belong to the checker's arena. `result` must
-/// resolve to a tensor with statically evaluable natural dimensions fitting i64;
-/// otherwise emits `tensor_type_arg_incomplete` and returns `error_type`. When
+/// resolve to a tensor with statically evaluable natural dimensions fitting i64,
+/// or to a symbolic reshape with identical normalized nonzero count terms;
+/// otherwise emits a diagnostic and returns `error_type`. When
 /// `receiver_ty` resolves directly to a tensor, its element must equal the target
-/// element. If both complete shapes have representable element counts, unequal
-/// counts are diagnosed. Nonstatic or overflowing counts are not compared here.
+/// element. Complete shapes with unequal representable counts are diagnosed;
+/// symbolic count terms must match, while unknown runtime shapes retain their
+/// existing runtime obligation.
 ///
 /// Namespace constructors pass a non-tensor dummy receiver to skip receiver
-/// checks. Success interns the target's element/shape carrier; it does not prove
-/// a dynamic reshape has the right runtime element count.
+/// checks. Success interns the target's element/shape carrier. Runtime-shaped
+/// receivers with a concrete target retain their existing reshape obligation.
 pub(super) fn validate_generic_typus_tensor(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -2388,11 +2392,40 @@ pub(super) fn validate_generic_typus_tensor(
         return checker.error_type;
     }
     let Some(complete) = complete_tensor_type(resolved, checker.types) else {
+        let recv = checker.resolve_inferred_type(receiver_ty);
+        if let (Type::Tensor(target_elem, target_shape), Type::Tensor(recv_elem, recv_shape)) = (
+            normalized_type(resolved, checker.types),
+            normalized_type(recv, checker.types),
+        ) {
+            let (target_elem, target_shape, recv_elem, recv_shape) =
+                (*target_elem, *target_shape, *recv_elem, *recv_shape);
+            if !checker.types.equals(recv_elem, target_elem) {
+                checker.error_issue(
+                    SemanticErrorKind::TypeMismatch,
+                    ISSUE_TENSOR_FORMATA_ELEMENT_TYPE_MISMATCH,
+                    span,
+                );
+                return checker.error_type;
+            }
+            if let Some(target_count) = count_term(target_shape, checker.types) {
+                let recv_count = count_term(recv_shape, checker.types);
+                // A zero product loses its symbolic factors during normalization; it
+                // cannot establish that every target extent has a runtime witness.
+                if target_count.coefficient != 0
+                    && i64::try_from(target_count.coefficient).is_ok()
+                    && recv_count.as_ref() == Some(&target_count)
+                {
+                    return checker.types.tensor_with_shape(target_elem, target_shape);
+                }
+                checker.invalid_operand_types("tensor_formata_unproven_symbolic_reshape", span);
+                return checker.error_type;
+            }
+        }
         checker.invalid_operand_types(ISSUE_TENSOR_TYPE_ARG_INCOMPLETE, span);
         return checker.error_type;
     };
     let recv = checker.resolve_inferred_type(receiver_ty);
-    if let Type::Tensor(elem, _) = checker.types.get(recv)
+    if let Type::Tensor(elem, _) = normalized_type(recv, checker.types)
         && !checker.types.equals(*elem, complete.elem)
     {
         checker.error_issue(
@@ -2414,6 +2447,19 @@ pub(super) fn validate_generic_typus_tensor(
             ISSUE_TENSOR_FORMATA_ELEMENT_COUNT_MISMATCH,
             span,
         );
+        return checker.error_type;
+    }
+    // A declared symbolic receiver needs a count proof even when the target is literal.
+    // Runtime/unknown receivers retain the existing runtime reshape obligation.
+    if complete_tensor_type(recv, checker.types).is_none()
+        && let Type::Tensor(_, recv_shape) = normalized_type(recv, checker.types)
+        && let (Some(recv_count), Some(target_count)) = (
+            count_term(*recv_shape, checker.types),
+            count_term(complete.shape, checker.types),
+        )
+        && recv_count != target_count
+    {
+        checker.invalid_operand_types("tensor_formata_unproven_symbolic_reshape", span);
         return checker.error_type;
     }
     checker

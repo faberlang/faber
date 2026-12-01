@@ -159,3 +159,46 @@ fn tensor_type_directed_count_terms_normalize_and_refuse_unknowns() {
     let invalid = types.intern_index(IndexExpr::Tuple(vec![zero, unknown]));
     assert_eq!(count_term(invalid, &types), None);
 }
+
+#[test]
+fn tensor_type_directed_symbolic_formata_requires_matching_counts() {
+    accepts(
+        r"
+functio reshape_one<magnitudo D>(tf32[D] data) → tensor<f32, [1, D]> {
+    redde data.formata<tensor<f32, [1, D]>>()
+}
+",
+    );
+    rejects_with_issue(
+        r"
+functio bad<magnitudo D, magnitudo E>(tf32[D] data) → tf32[E] {
+    redde data.formata<tf32[E]>()
+}
+",
+        "tensor_formata_unproven_symbolic_reshape",
+    );
+    rejects_with_issue(
+        r"
+functio bad<magnitudo D>(tf32[D] data) → tf32[4] {
+    redde data.formata<tf32[4]>()
+}
+",
+        "tensor_formata_unproven_symbolic_reshape",
+    );
+    rejects_with_issue(
+        r"
+functio bad<magnitudo D, magnitudo E>(tf32[0, D] data) → tf32[0, E] {
+    redde data.formata<tf32[0, E]>()
+}
+",
+        "tensor_formata_unproven_symbolic_reshape",
+    );
+    rejects_with_issue(
+        r"
+functio bad<magnitudo D>(tf32[D] data) → tensor<numerus, [1, D]> {
+    redde data.formata<tensor<numerus, [1, D]>>()
+}
+",
+        "tensor_formata_element_type_mismatch",
+    );
+}

@@ -53,7 +53,7 @@ pub const TENSOR_FORMA_VALUE_ARGS_MSG: &str =
 
 /// Borrow the carrier after alias and single access-marker peeling, without inference
 /// substitution. Any alias exposed by normalization is followed before returning the payload.
-fn normalized_type(ty: TypeId, types: &TypeTable) -> &Type {
+pub(crate) fn normalized_type(ty: TypeId, types: &TypeTable) -> &Type {
     // Peel aliases and the declared access marker (`ref`/`mut`/`own`/`copy`)
     // so a copy-marked tensor local still normalizes to its tensor payload.
     let (_, payload) = types.peel_access_marker(ty);

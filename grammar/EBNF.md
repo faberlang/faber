@@ -2603,6 +2603,8 @@ Construct multi-dimensional tensors via `structa` / `↦`, or build the typed ze
 
 Tensor index/shape intrinsic slots (`accipe`, `ponde`, `reshape`, `crea`, `structa`) accept integer lists that fit the canonical `lista<numerus>` / `&[i64]` runtime boundary at call sites (e.g. `lista<u32>` for GPU thread ids; not `lista<u64>`). This is a structural exception scoped to those slots — it does not widen the signed↔unsigned numeric lattice (see Index vector parameter policy in `tensor-intrinsics.md`).
 
+A tensor's `formata<tf32[1, D]>()` (en `view`) takes a tensor type, also writable as `formata<tensor<f32, [1, D]>>()`, and preserves its element type and count. For symbolic axes, the host checker currently accepts identical nonzero normalized products of literals and size parameters with an `i64`-representable literal coefficient, such as `[D]` and `[1, D]`; it folds literals, drops factors of one, and compares parameter factors regardless of order. An unproven symbolic count is `SEM011:tensor_formata_unproven_symbolic_reshape`. The Rust emitter still refuses symbolic targets.
+
 Value unions use inline `T ∪ U` (nullable: `T ∪ nihil`). The standalone `∪` hole infers a multi-member union; `_` infers a single inhabitant. Tagged unions use `discretio`.
 `copia.unio()` is a set method, not a type constructor.
 
