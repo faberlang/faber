@@ -4,6 +4,16 @@ use crate::Value;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// Check a source count before allocating a prefilled list.
+///
+/// A negative or unrepresentable count returns `None` so the caller can take its
+/// runtime trap path without converting a negative integer to a large allocation.
+pub fn checked_prefill_list(count: i64, value: Value) -> Option<Value> {
+    usize::try_from(count)
+        .ok()
+        .map(|count| prefill_list(count, value))
+}
+
 /// Build a list by cloning the supplied value for each element.
 ///
 /// The caller must check that the source count is nonnegative and representable before

@@ -1,6 +1,23 @@
 use super::*;
 
 #[test]
+fn checked_prefill_list_rejects_negative_and_accepts_zero_and_positive() {
+    assert!(checked_prefill_list(-1, Value::Int(7)).is_none());
+    assert!(checked_prefill_list(i64::MIN, Value::Int(7)).is_none());
+    let Some(Value::Array(empty)) = checked_prefill_list(0, Value::Int(7)) else {
+        panic!("expected empty list");
+    };
+    assert!(empty.borrow().is_empty());
+    let Some(Value::Array(filled)) = checked_prefill_list(2, Value::Int(7)) else {
+        panic!("expected list");
+    };
+    assert!(matches!(
+        filled.borrow().as_slice(),
+        [Value::Int(7), Value::Int(7)]
+    ));
+}
+
+#[test]
 fn prefill_list_preserves_shared_values_and_has_fresh_outer_storage() {
     let shared = Rc::new(RefCell::new(vec![Value::Int(1)]));
     let Value::Array(filled) = prefill_list(3, Value::Array(Rc::clone(&shared))) else {
