@@ -234,7 +234,7 @@ impl Lowerer<'_> {
             TypeExprKind::Vector(elem, figura) => self.lower_vector_type(elem, figura),
             TypeExprKind::Matrix(elem, figura) => self.lower_matrix_type(elem, figura),
             TypeExprKind::Sparse(elem, figura) => self.lower_sparsa_type(elem, figura),
-            TypeExprKind::ParamInt { .. } => self.types.intern(Type::Error),
+            TypeExprKind::ParamInt { signed, width } => self.lower_param_int_type(*signed, width),
             TypeExprKind::ParamFloat { sign, exp, mant } => {
                 self.lower_param_float_type(sign.as_deref(), exp, mant)
             }
@@ -274,6 +274,26 @@ impl Lowerer<'_> {
         }
 
         ty_id
+    }
+
+    /// Lower concrete integer extents; resolution still refuses this syntax until
+    /// symbolic integer types and their downstream consumers are implemented.
+    fn lower_param_int_type(&mut self, signed: bool, width: &ShapeExpr) -> TypeId {
+        let width = match self.lower_figura_expr(width) {
+            Ok(id) => id,
+            Err(msg) => {
+                self.error(msg);
+                return self.types.intern(Type::Error);
+            }
+        };
+        match crate::passes::resolve::validate_param_int_indices(width, signed, self.types) {
+            Ok(Some(ty)) => ty,
+            Ok(None) => self.types.intern(Type::Error),
+            Err(issue) => {
+                self.error(issue);
+                self.types.intern(Type::Error)
+            }
+        }
     }
 
     /// Lower a parameterized binary float `float[E, M]` or `float[S, E, M]`.
@@ -2467,3 +2487,7 @@ impl Lowerer<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "param_int_test.rs"]
+mod param_int_tests;

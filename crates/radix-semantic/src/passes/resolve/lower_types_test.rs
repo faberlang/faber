@@ -137,7 +137,12 @@ fn lower_param_int_declaration_types() {
 
 #[test]
 fn param_int_declarations_remain_refused_by_pipeline() {
-    for source in ["type Small = signed[8]", "type Small = unsigned[4]"] {
+    for source in [
+        "type Small = signed[8]",
+        "type Small = unsigned[4]",
+        "fn use_width(signed[8] value) {}",
+        "fn use_width(unsigned[4] value) {}",
+    ] {
         let mut config = crate::PassConfig::base();
         config.locale_pack = Some(
             crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(

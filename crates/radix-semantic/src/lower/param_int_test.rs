@@ -1,0 +1,53 @@
+use super::*;
+use crate::{Resolver, TypeTable};
+use radix_lexer::{Interner, Span};
+use radix_types::NumericWidth;
+
+#[test]
+fn concrete_param_int_hir_lowering_and_refusals() {
+    let mut resolver = Resolver::new();
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let mut lowerer =
+        Lowerer::new_with_contracts(&mut resolver, &mut types, &mut interner, None, None, None);
+    let expr = |signed, width| TypeExpr {
+        nullable: false,
+        mode: None,
+        kind: TypeExprKind::ParamInt {
+            signed,
+            width: Box::new(width),
+        },
+        builtin_head: None,
+        span: Span::new(0, 1),
+        form: radix_syntax::TypeFormLevel::LONG,
+        iuncta_label: None,
+    };
+    for (signed, bits, expected) in [
+        (true, 2, NumericWidth::SignedBits(2)),
+        (false, 1, NumericWidth::UnsignedBits(1)),
+        (true, 64, NumericWidth::I64),
+        (false, 64, NumericWidth::U64),
+    ] {
+        let ty = lowerer.lower_type(&expr(signed, ShapeExpr::Literal(bits)));
+        assert_eq!(
+            lowerer.types.get(ty),
+            &Type::SizedNumeric(Primitive::Int, expected)
+        );
+    }
+    for (signed, width, issue) in [
+        (true, ShapeExpr::Literal(1), "param_int_invalid_width"),
+        (false, ShapeExpr::Literal(65), "param_int_invalid_width"),
+        (false, ShapeExpr::Infer, "param_int_extent_not_static"),
+    ] {
+        let ty = lowerer.lower_type(&expr(signed, width));
+        assert_eq!(lowerer.types.get(ty), &Type::Error);
+        let errors = lowerer.take_errors();
+        assert_eq!(errors.len(), 1);
+        assert!(
+            errors[0]
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == issue)
+        );
+    }
+}

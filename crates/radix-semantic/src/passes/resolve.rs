@@ -72,7 +72,7 @@ use radix_lexer::Interner;
 use radix_syntax::{Program, StmtKind, TypeParam};
 
 pub(crate) use expr::est_target_variant;
-pub(crate) use lower_types::validate_param_float_indices;
+pub(crate) use lower_types::{validate_param_float_indices, validate_param_int_indices};
 pub(crate) use named_types::{intervallum_step_index, is_integer_intervallum_bound};
 #[cfg(test)]
 pub(super) use suggestions::semantic_name_suggestion;
