@@ -643,6 +643,52 @@ fn custom_edge_views_resolve_their_callbacks_through_the_bridge() {
                 std::ptr::null(),
             )
         };
+        // Binary maps resolve both operands without holding the bridge across callbacks.
+        let hypot = unsafe {
+            super::lift::tensor_map2(arena, resolved, remap_only, 1, device::DENSE_KIND_F64)
+        };
+        for (index, expected) in [8.0_f64.sqrt(), 18.0_f64.sqrt(), 2.0_f64.sqrt()]
+            .into_iter()
+            .enumerate()
+        {
+            let Some(Value::Float(actual)) = read(hypot, index) else {
+                panic!("hypot result is not a float");
+            };
+            assert!(actual.is_finite() && (actual - expected).abs() < 1e-12);
+        }
+        // Both the mantissa and exponent can be callback-backed views.
+        let scaled = unsafe {
+            super::lift::tensor_ldexp_tensor(
+                arena,
+                resolved,
+                integer_view,
+                0,
+                device::DENSE_KIND_F64,
+            )
+        };
+        for (index, expected) in [64.0, 192.0, -16.0].into_iter().enumerate() {
+            assert_eq!(read(scaled, index), Some(Value::Float(expected)));
+        }
+        let scaled = unsafe {
+            super::lift::tensor_ldexp_scalar(arena, resolved, 1, 0, device::DENSE_KIND_F64)
+        };
+        assert_eq!(read(scaled, 2), Some(Value::Float(-2.0)));
+        let converted =
+            unsafe { super::lift::tensor_map(arena, integer_view, 104, device::TENSOR_KIND_I8) };
+        let narrowed = unsafe {
+            super::lift::tensor_narrow_checked(arena, integer_view, device::TENSOR_KIND_I8)
+        };
+        for (index, expected) in [5, 6, 4].into_iter().enumerate() {
+            assert_eq!(read(converted, index), Some(Value::Int(expected)));
+            assert_eq!(read(narrowed, index), Some(Value::Int(expected)));
+        }
+
+        // Checked narrowing still reports a negative cell that cannot fit in u8.
+        let rejected =
+            unsafe { super::lift::tensor_narrow_checked(arena, resolved, device::DENSE_KIND_U8) };
+        assert_eq!(rejected, 0);
+        assert_ne!(unsafe { super::lift::tensor_narrow_failure(arena) }, 0);
+
         let suffix = b" overflow";
         let stored = unsafe {
             super::lift::tensor_store(

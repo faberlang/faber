@@ -397,26 +397,20 @@ pub(super) unsafe extern "C" fn tensor_map2(
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
     let output_kind = tensor_kind_from_code(arena, kind);
-    with_bridge(arena, move |state| {
+    let (left, right) = with_bridge(arena, |state| {
         collect_if_due(arena, state, &[left_handle, right_handle]);
-        let left = lookup_tensor(arena, state, left_handle);
-        let right = lookup_tensor(arena, state, right_handle);
-        let (shape, ys) = {
-            let left = left.borrow();
-            let values = left
-                .logical_values()
-                .unwrap_or_else(|| trap(arena, "tensor binary layout is invalid"));
-            (left.shape.clone(), values)
-        };
-        let xs = {
-            let right = right.borrow();
-            if right.shape != shape {
-                trap(arena, "tensor binary operand shapes differ");
-            }
-            right
-                .logical_values()
-                .unwrap_or_else(|| trap(arena, "tensor binary layout is invalid"))
-        };
+        (
+            lookup_tensor(arena, state, left_handle).borrow().clone(),
+            lookup_tensor(arena, state, right_handle).borrow().clone(),
+        )
+    });
+    let shape = left.shape.clone();
+    let ys = super::views::view_logical_values(arena, &left, "tensor binary layout is invalid");
+    if right.shape != shape {
+        trap(arena, "tensor binary operand shapes differ");
+    }
+    let xs = super::views::view_logical_values(arena, &right, "tensor binary layout is invalid");
+    with_bridge(arena, move |state| {
         let mapped = ys
             .into_iter()
             .zip(xs)
@@ -504,16 +498,13 @@ pub(super) unsafe extern "C" fn tensor_ldexp_scalar(
     } else {
         i128::from(k_bits)
     };
-    with_bridge(arena, move |state| {
+    let left = with_bridge(arena, |state| {
         collect_if_due(arena, state, &[left_handle]);
-        let left = lookup_tensor(arena, state, left_handle);
-        let (shape, xs) = {
-            let left = left.borrow();
-            let values = left
-                .logical_values()
-                .unwrap_or_else(|| trap(arena, "tensor ldexp layout is invalid"));
-            (left.shape.clone(), values)
-        };
+        lookup_tensor(arena, state, left_handle).borrow().clone()
+    });
+    let shape = left.shape.clone();
+    let xs = super::views::view_logical_values(arena, &left, "tensor ldexp layout is invalid");
+    with_bridge(arena, move |state| {
         let mapped = xs
             .into_iter()
             .map(|x| {
@@ -539,26 +530,21 @@ pub(super) unsafe extern "C" fn tensor_ldexp_tensor(
     let arena = unsafe { &*arena };
     let format = float_format_from_bridge_kind(kind)
         .unwrap_or_else(|| trap(arena, "tensor ldexp element kind"));
-    with_bridge(arena, move |state| {
+    let (left, right) = with_bridge(arena, |state| {
         collect_if_due(arena, state, &[left_handle, right_handle]);
-        let left = lookup_tensor(arena, state, left_handle);
-        let right = lookup_tensor(arena, state, right_handle);
-        let (shape, xs) = {
-            let left = left.borrow();
-            let values = left
-                .logical_values()
-                .unwrap_or_else(|| trap(arena, "tensor ldexp layout is invalid"));
-            (left.shape.clone(), values)
-        };
-        let ks = {
-            let right = right.borrow();
-            if right.shape != shape {
-                trap(arena, "tensor ldexp operand shapes differ");
-            }
-            right
-                .logical_values()
-                .unwrap_or_else(|| trap(arena, "tensor ldexp exponent layout is invalid"))
-        };
+        (
+            lookup_tensor(arena, state, left_handle).borrow().clone(),
+            lookup_tensor(arena, state, right_handle).borrow().clone(),
+        )
+    });
+    let shape = left.shape.clone();
+    let xs = super::views::view_logical_values(arena, &left, "tensor ldexp layout is invalid");
+    if right.shape != shape {
+        trap(arena, "tensor ldexp operand shapes differ");
+    }
+    let ks =
+        super::views::view_logical_values(arena, &right, "tensor ldexp exponent layout is invalid");
+    with_bridge(arena, move |state| {
         let mapped = xs
             .into_iter()
             .zip(ks)
@@ -656,16 +642,14 @@ fn tensor_convert_integer(arena: &Arena, handle: i64, code: i64) -> i64 {
         .integer_range()
         .unwrap_or_else(|| trap(arena, "integer tensor conversion kind"));
     let output_kind = kind_from_code(arena, code);
-    with_bridge(arena, move |state| {
+    let source = with_bridge(arena, |state| {
         collect_if_due(arena, state, &[handle]);
-        let source = lookup_tensor(arena, state, handle);
-        let (shape, values) = {
-            let source = source.borrow();
-            let values = source
-                .logical_values()
-                .unwrap_or_else(|| trap(arena, "tensor unary layout is invalid"));
-            (source.shape.clone(), values)
-        };
+        lookup_tensor(arena, state, handle).borrow().clone()
+    });
+    let shape = source.shape.clone();
+    let values =
+        super::views::view_logical_values(arena, &source, "tensor unary layout is invalid");
+    with_bridge(arena, move |state| {
         let converted = values
             .into_iter()
             .map(|value| {
@@ -713,16 +697,14 @@ pub(super) unsafe extern "C" fn tensor_narrow_checked(
         .integer_range()
         .unwrap_or_else(|| trap(arena, "integer tensor conversion kind"));
     let output_kind = kind_from_code(arena, code);
-    with_bridge(arena, move |state| {
+    let source = with_bridge(arena, |state| {
         collect_if_due(arena, state, &[handle]);
-        let source = lookup_tensor(arena, state, handle);
-        let (shape, values) = {
-            let source = source.borrow();
-            let values = source
-                .logical_values()
-                .unwrap_or_else(|| trap(arena, "tensor unary layout is invalid"));
-            (source.shape.clone(), values)
-        };
+        lookup_tensor(arena, state, handle).borrow().clone()
+    });
+    let shape = source.shape.clone();
+    let values =
+        super::views::view_logical_values(arena, &source, "tensor unary layout is invalid");
+    with_bridge(arena, move |state| {
         let mut converted = Vec::with_capacity(values.len());
         for value in values {
             match convert_integer_cell(value, width, low, high) {
