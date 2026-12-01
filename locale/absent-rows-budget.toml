@@ -136,10 +136,11 @@
 # (message + help each); en/la carry them, translated packs budget the absent translation.
 # 2026-12-01: +6 each to reconcile remaining absent rows measured in the live packs.
 # 2026-12-01: +2 each for SEM014 cannot_infer_size_param message and help.
+# +2 each for SEM008.issues.filum_group_reduction_mode (message and help).
 [budget]
-ar = 1081
-hi = 1082
-"th-TH" = 1082
-vi = 1083
-"zh-Hans" = 1088
-"zh-Hant" = 1090
+ar = 1083
+hi = 1084
+"th-TH" = 1084
+vi = 1085
+"zh-Hans" = 1090
+"zh-Hant" = 1092

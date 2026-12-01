@@ -408,3 +408,72 @@ fn euler_runtime_keeps_output_call_refusal() {
         fixture.result.diagnostics
     );
 }
+
+// The parser still refuses `group`; mutate only the parsed directive to exercise
+// the semantic building block until the complete group front end is connected.
+#[test]
+fn filum_group_reduction_mode_lowering_guard() {
+    use radix_syntax::{ExprKind, IfBody, StmtKind};
+    for (head, is_scan) in [
+        (
+            "reducta via summa ex [1, 2] apud [i] filum lane sit s { redde s }",
+            false,
+        ),
+        (
+            "scan via summa ex [1, 2] apud [i] filum lane sit s { redde s }",
+            true,
+        ),
+    ] {
+        for word in ["group", "lane"] {
+            let source = format!("incipit {{ redde {head} }}");
+            let mut parsed = radix_parser::parse(crate::test_support::lex_latin(&source));
+            assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+            let mut program = parsed.program.take().unwrap();
+            let StmtKind::Entry(entry) = &mut program.statements[0].kind else {
+                panic!("entry")
+            };
+            let IfBody::Block(block) = &mut entry.body else {
+                panic!("block")
+            };
+            let StmtKind::Return(ret) = &mut block.statements[0].kind else {
+                panic!("return")
+            };
+            let expr = ret.value.as_mut().unwrap();
+            let directive = match &mut expr.kind {
+                ExprKind::Reduce(reduce) if !is_scan => reduce.filum.as_mut().unwrap(),
+                ExprKind::Scan(scan) if is_scan => &mut scan.filum,
+                _ => panic!("unexpected expression"),
+            };
+            directive.name = parsed.interner.intern(word);
+            let span = directive.span;
+            let mut resolver = crate::scope::Resolver::new();
+            let mut types = crate::TypeTable::new();
+            let mut lowerer = crate::lower::Lowerer::new_with_contracts(
+                &mut resolver,
+                &mut types,
+                &mut parsed.interner,
+                None,
+                None,
+                None,
+            );
+            lowerer.lower_program(&program);
+            let errors = lowerer.take_errors();
+            let found: Vec<_> = errors
+                .iter()
+                .filter(|e| {
+                    e.args
+                        .iter()
+                        .any(|a| a.name == "issue" && a.value == "filum_group_reduction_mode")
+                })
+                .collect();
+            assert_eq!(
+                found.len(),
+                usize::from(word == "group"),
+                "{head}: {errors:?}"
+            );
+            if let Some(error) = found.first() {
+                assert_eq!(error.span, span);
+            }
+        }
+    }
+}

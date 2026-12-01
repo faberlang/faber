@@ -1700,6 +1700,10 @@ help = "break the cycle between the constant initializers"
 message = "lowering error"
 help = "fix the AST construct for lowering"
 
+[diagnostics.SEM008.issues.filum_group_reduction_mode]
+message = "`filum group` in reductionibus et scan nondum licet"
+help = "in reductione vel scan utere `filum lane`"
+
 [diagnostics.SEM008.issues.param_int_extent_not_static]
 message = "latitudo integri parametrici statica esse debet"
 help = "literali integro aut parametro generico magnitudinis utere"

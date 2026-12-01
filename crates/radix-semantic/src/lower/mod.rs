@@ -1144,6 +1144,16 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// Reject the reserved group directive on reductions and scans before lowering.
+    pub(super) fn refuse_group_reduction(&mut self, directive: &radix_syntax::Ident) {
+        if self.interner.resolve(directive.name) == "group" {
+            self.error_with_args_at(
+                vec![DiagnosticArg::new("issue", "filum_group_reduction_mode")],
+                directive.span,
+            );
+        }
+    }
+
     /// Record a recoverable lowering diagnostic at the current source span.
     pub(super) fn error(&mut self, issue: &'static str) {
         self.error_with_args(vec![DiagnosticArg::new("issue", issue)]);

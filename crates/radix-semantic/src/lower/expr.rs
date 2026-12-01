@@ -292,6 +292,9 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
 /// grouping, or body stays `None`, and no coordinates yields an empty list;
 /// typecheck determines which combinations are valid for the chosen operator.
 fn lower_reducta(lowerer: &mut Lowerer, reduction: &radix_syntax::ReduceExpr) -> HirExpressionKind {
+    if let Some(directive) = &reduction.filum {
+        lowerer.refuse_group_reduction(directive);
+    }
     let source = Box::new(lower_expr(lowerer, &reduction.source));
     let lockstep_sources = reduction
         .lockstep
@@ -447,6 +450,7 @@ fn lower_scan(
     scan: &radix_syntax::ScanExpr,
     scan_id: radix_hir::HirId,
 ) -> HirExpressionKind {
+    lowerer.refuse_group_reduction(&scan.filum);
     let source = Box::new(lower_expr(lowerer, &scan.source));
     lowerer.push_scope();
     let coordinates = scan
