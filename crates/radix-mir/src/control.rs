@@ -209,11 +209,7 @@ struct IndexedKernelTerminals {
 
 /// Read output and index from the last two parameters; reject fewer than three, without ABI checks.
 fn indexed_kernel_terminals(function: &MirFunction) -> Option<IndexedKernelTerminals> {
-    let params = function.params.as_slice();
-    if params.len() < 3 {
-        return None;
-    }
-    let [.., output, index] = params else {
+    let [_, .., output, index] = function.params.as_slice() else {
         return None;
     };
     Some(IndexedKernelTerminals {
@@ -437,9 +433,7 @@ fn branch_arm_assigns_local(block: &MirBlock, local: MirLocalId, join: super::Mi
                 assigned_join_local = true;
             }
             MirStatementKind::Assign { place, .. }
-                if !assigned_join_local
-                    && matches!(place.base, MirPlaceBase::Temp(_))
-                    && place.projections.is_empty() => {}
+                if !assigned_join_local && is_temp_place(place) => {}
             _ => return false,
         }
     }
