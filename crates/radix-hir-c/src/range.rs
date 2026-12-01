@@ -253,9 +253,10 @@ impl Emitter<'_> {
     /// All source expressions are held before exact lengths are computed; mismatches trap
     /// before the indexed body. Each range step is checked while its axis is prepared, before
     /// emptiness can skip the walk. A missing binding is used for bodyless folds; the primary
-    /// value is always supplied to the callback. Only range companions are admitted here
-    /// (never list/tensor Cartesian products). A statement walk (`statement`) declares list
-    /// companions at their own element class, while a reduction fold keeps integer companions.
+    /// value is always supplied to the callback. Companions may be ranges, lists, or integer
+    /// tensors; they share one index rather than forming a Cartesian product. A statement walk
+    /// (`statement`) declares list companions at their own element class, while a reduction fold
+    /// keeps integer companions.
     fn range_lockstep_walk(
         &mut self,
         out: &mut String,

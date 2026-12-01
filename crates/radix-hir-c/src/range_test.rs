@@ -269,11 +269,10 @@ fn presentation_free_first_empty_range_evaluates_and_checks_step() {
     }
 }
 
-// Surface analysis refuses range lockstep, and guarded heads have no accepted
-// spelling at all, so the heads below are built directly: range-bearing ones by
-// rewriting an accepted nested walk (the binders keep their analyzed names),
-// shape violations from bare HIR. Direct emitter tests check the output at
-// the refusal boundary rather than relying on generation discarding it.
+// Malformed heads have no accepted spelling, and unequal or dynamic lengths
+// may be rejected by analysis. Build those heads directly or rewrite an accepted
+// nested walk to exercise the emitter's checks independently. Direct emitter
+// tests inspect output at the refusal boundary.
 fn construct_of(error: &CodegenError) -> String {
     error
         .args
@@ -681,6 +680,25 @@ fn lockstep_explicit_descending_ranges_keep_direction() {
 fn lockstep_range_with_text_list_companion_binds_text() {
     let source = "main {\n for exclusive 2 with [\"a\", \"b\"] let i with j { print j }\n}";
     assert_eq!(run_c(source), "a\nb\n");
+}
+
+/// A range-led mixed head executes; the reverse mixed mode is refused by analysis.
+#[test]
+fn lockstep_range_and_list_companions_follow_authored_order() {
+    let source = "main {\n for exclusive 2 with [10, 20] let i with j { print i, j }\n}";
+    assert_eq!(run_c(source), "0 10\n1 20\n");
+    let reverse = crate::test_support::inline(
+        "main {\n for from [10, 20] with exclusive 2 let i with j { print i, j }\n}",
+    );
+    let result = crate::test_support::compile_c("mixed-lockstep.fab", &reverse);
+    assert!(result.output.is_none());
+    assert!(result.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code == Some("SEM008")
+            && diagnostic
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "itera_lockstep_mixed_source_modes")
+    }));
 }
 
 /// `continue` and `break` inside a range lockstep walk target the walk.
