@@ -425,20 +425,25 @@ fn overlapping_mut_arguments_of_a_method_call_are_a_borrow_error() {
 
 #[test]
 fn overlapping_mut_arguments_through_the_receiver_are_declined_by_the_pass() {
-    // The borrow rule compares the argument places: `out` and `s.data` are
-    // different places to it, though `s` holds `out`. Only the thread pass maps
-    // the receiver's field to the storage it holds, so it is the sole owner of
-    // this spelling.
+    // The borrow rule resolves the argument places through the receiver's
+    // field storage (`s.data` holds `out`), so it rejects this call too; the
+    // thread pass still declines it on its own. Both are present and the second
+    // owner is not leaned on.
     let source = kernel(OVER_OUT, "s.both(varia out, varia s.data, i)");
     let result = analyze_source_la(&source);
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(
-        errors.iter().all(|d| d
-            .issue()
-            .is_none_or(|issue| !issue.contains("borrow_conflict"))),
-        "the borrow rule is silent here: {errors:?}"
+        errors
+            .iter()
+            .any(|d| d.issue() == Some("mutable_borrow_conflict")),
+        "{errors:?}"
     );
-    rejected(&source, "overlapping_call_arguments");
+    assert!(
+        errors
+            .iter()
+            .any(|d| has_reason(d, "overlapping_call_arguments")),
+        "{errors:?}"
+    );
     // Two distinct tensors are fine.
     accepted(&format!(
         r"{STENCIL}

@@ -214,3 +214,43 @@ functio bump(in numerus n) → vacuum {
         "{decls}incipit {{\n    varia Cap c ← Cap {{ x = 1, y = 2, xs = [3], ys = [4] }}\n    bump(in c.y)\n    bump(in c.ys[0])\n}}"
     ));
 }
+
+#[test]
+fn overlapping_mut_arguments_through_a_literal_field_are_rejected() {
+    let decls = "\
+genus Cap {
+    varia numerus y
+    varia numerus w
+}
+
+functio duo(in numerus a, in numerus b) → vacuum {
+    a ← b
+}
+
+functio pair(varia Cap c, in numerus n) → vacuum {
+    c.y ← n
+}
+";
+    // A literal-initialized field aliases nothing, but two mutable arguments
+    // naming that one field still overlap on the record and stay rejected.
+    test_support::assert_rejects_with_args_la(
+        &format!(
+            "{decls}incipit {{\n    varia Cap c ← Cap {{ y = 2, w = 3 }}\n    duo(in c.y, in c.y)\n}}"
+        ),
+        &[
+            DiagnosticArg::new("issue", "mutable_borrow_conflict"),
+            DiagnosticArg::new("name", "c"),
+        ],
+    );
+    test_support::assert_accepts_la(&format!(
+        "{decls}incipit {{\n    varia Cap c ← Cap {{ y = 2, w = 3 }}\n    duo(in c.y, in c.w)\n}}"
+    ));
+    // Borrowing the whole record and a field initialized by a literal still
+    // overlaps.
+    test_support::assert_rejects_with_issue_la(
+        &format!(
+            "{decls}incipit {{\n    varia Cap c ← Cap {{ y = 2, w = 3 }}\n    pair(varia c, in c.y)\n}}"
+        ),
+        "mutable_borrow_conflict",
+    );
+}

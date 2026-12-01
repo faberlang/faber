@@ -292,9 +292,15 @@ impl BorrowChecker<'_> {
     }
 
     /// Recognize known-fresh record-field RHS shapes that carry no aliasing places.
+    ///
+    /// A literal is fresh by construction: it names no binding, so a field
+    /// initialized with one aliases nothing and must not fall through to
+    /// `Unknown`, which would expand the field to its record root and make a
+    /// single `in c.y` argument borrow both the field and its own root.
     fn fresh_record_value_places(&self, value: &HirExpression) -> Option<Vec<PlaceKey>> {
         match &value.kind {
-            HirExpressionKind::Struct(..)
+            HirExpressionKind::Literal(_)
+            | HirExpressionKind::Struct(..)
             | HirExpressionKind::Ascribe { .. }
             | HirExpressionKind::Array(_)
             | HirExpressionKind::Tuple(_, _)
