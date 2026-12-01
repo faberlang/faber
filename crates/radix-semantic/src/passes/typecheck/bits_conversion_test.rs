@@ -125,3 +125,35 @@ fn conversio_unclaimed_hint_refusals_match_assignment() {
         }
     }
 }
+
+#[test]
+fn conversion_via_rejects_unclaimed_and_non_policy_names() {
+    for hint in ["Unknown", "T", "value", "V"] {
+        for body in [
+            format!("sit _ result ← value ↦ i32 via {hint}"),
+            format!("varia i32 result ← 0\n result ↤ value via {hint}"),
+        ] {
+            let source = format!(
+                "functio other<via V>() {{ }}\nfunctio test<T>(i32 value) {{ {body} }}\nincipit {{ }}"
+            );
+            let fixture = test_support::analyze_source_la(&source);
+            let error = fixture
+                .result
+                .diagnostics
+                .iter()
+                .find(|error| error.issue() == Some("conversio_via_unknown_hint"))
+                .expect("unclaimed conversion hint must be rejected");
+            assert_eq!(error.kind, crate::SemanticErrorKind::ConversionInvalid);
+            assert_eq!(
+                &source[error.span.start as usize..error.span.end as usize],
+                hint
+            );
+            assert!(
+                error
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "hint" && arg.value == hint)
+            );
+        }
+    }
+}
