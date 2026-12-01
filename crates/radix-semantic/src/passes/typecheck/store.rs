@@ -237,7 +237,16 @@ impl TypeChecker<'_> {
                     .into_iter()
                     .find_map(|tail| root(checker, tail)),
                 HirExpressionKind::Binary(radix_hir::HirBinOp::Coalesce, left, right) => {
-                    root(checker, left).or_else(|| root(checker, right))
+                    let none_only = left.ty.is_some_and(|ty| {
+                        checker.types.equals(
+                            checker.resolve_inferred_type(ty),
+                            checker.types.primitive(Primitive::None),
+                        )
+                    });
+                    (!none_only)
+                        .then(|| root(checker, left))
+                        .flatten()
+                        .or_else(|| root(checker, right))
                 }
                 // Only intrinsic reads of existing elements preserve a named source;
                 // ordinary calls and removal methods produce fresh values.

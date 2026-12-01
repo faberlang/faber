@@ -518,6 +518,50 @@ fn bounded_coalesced_named_read_requires_marker() {
 }
 
 #[test]
+fn none_only_coalesce_fresh_calls_are_accepted_in_bind_and_assignment() {
+    let result = analyze(
+        "fn make() → list<int, size 4> { return [3] }\nmain {\n    let none missing ← null\n    let list<int, size 4> a ← missing coalesce make()\n    mut list<int, size 4> b ← [1]\n    b ← missing coalesce make()\n    print a[0] + b[0]\n}\n",
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(crate::SemanticError::is_error),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn coalesce_named_fallback_and_optional_are_rejected_in_bind_and_assignment() {
+    let result = analyze(
+        "fn make() → list<int, size 4> { return [3] }\nmain {\n    let none missing ← null\n    let list<int, size 4> fallback ← [1]\n    let list<int, size 4> ∪ none optional ← null\n    let list<int, size 4> a ← missing coalesce fallback\n    let list<int, size 4> b ← optional coalesce make()\n    mut list<int, size 4> c ← [2]\n    c ← missing coalesce fallback\n    c ← optional coalesce make()\n}\n",
+    );
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 4, "{:?}", result.diagnostics);
+    assert!(
+        errors
+            .iter()
+            .all(|d| issue(d) == Some("explicit_value_needs_marker")
+                && crate::semantic_spec(d.kind).code == "SEM067"),
+        "{errors:?}"
+    );
+    let mut names: Vec<_> = errors
+        .iter()
+        .map(|d| {
+            d.args
+                .iter()
+                .find(|arg| arg.name == "name")
+                .unwrap()
+                .value
+                .as_str()
+        })
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["fallback", "fallback", "optional", "optional"]);
+}
+
+#[test]
 fn scalar_container_reads_and_fresh_coalesce_are_accepted() {
     let result = analyze(
         "fn make() → list<int, size 4> { return [3] }\nmain {\n    let list<int> values ← [1]\n    let int a ← values.first() coalesce 2\n    let list<int, size 4> ∪ none missing ← null\n    let list<int, size 4> b ← copy missing coalesce make()\n    print a + b[0]\n}\n",
