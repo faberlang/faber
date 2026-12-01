@@ -6,6 +6,61 @@ use std::collections::BTreeSet;
 const CODEGEN_DIAGNOSTIC_CODE: &str = "CODEGEN001";
 
 #[test]
+fn constructor_intrinsic_locale_rows_are_separate_from_value_methods() {
+    use radix_intrinsics::IntrinsicReceiver;
+
+    for (source, spelling) in [
+        (include_str!("../../../locale/en/pack.toml"), "prefill"),
+        (include_str!("../../../locale/la/pack.toml"), "praeimple"),
+    ] {
+        let pack = LocalePack::from_toml_str(source).expect("valid locale pack");
+        assert_eq!(pack.intrinsic_surface("praeimple"), spelling);
+        assert_eq!(
+            pack.constructor_intrinsic_canonical(IntrinsicReceiver::List, spelling),
+            Some("praeimple")
+        );
+        assert_eq!(
+            pack.constructor_intrinsic_canonical(IntrinsicReceiver::Tensor, spelling),
+            None
+        );
+        assert_eq!(
+            pack.intrinsic_canonical(IntrinsicReceiver::List, spelling),
+            None
+        );
+    }
+}
+
+#[test]
+fn constructor_intrinsic_locale_aliases_are_family_scoped() {
+    use radix_intrinsics::IntrinsicReceiver;
+
+    let pack = LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "test"
+[intrinsics]
+praeimple = { canonical = "prefill", aliases = ["fill"] }
+[llm]
+system_prompt_snippet = "prompt"
+exemplars = ["example"]
+"#,
+    )
+    .expect("constructor row is recognized");
+    assert_eq!(
+        pack.constructor_intrinsic_canonical(IntrinsicReceiver::List, "fill"),
+        Some("praeimple")
+    );
+    assert_eq!(
+        pack.constructor_intrinsic_canonical(IntrinsicReceiver::List, "praeimple"),
+        None
+    );
+    assert_eq!(
+        pack.constructor_intrinsic_canonical(IntrinsicReceiver::List, "append"),
+        None
+    );
+}
+
+#[test]
 fn latin_scaffold_includes_uncatalogued_codegen_envelope() {
     let pack = latin_locale_pack();
     let codegen = &pack.diagnostics[CODEGEN_DIAGNOSTIC_CODE];

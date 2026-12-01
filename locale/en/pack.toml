@@ -349,6 +349,7 @@ exhauri = "drain"
 apud = "at"
 addita = "added"
 appende = "append"
+praeimple = "prefill"
 # LSR-W0 argmax/argmin method twins — index or nihil on empty, never −1.
 argmaxima = "argmax"
 argminima = "argmin"

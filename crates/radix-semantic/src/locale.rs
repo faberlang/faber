@@ -42,7 +42,8 @@ use crate::{
 };
 use radix_diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase};
 use radix_intrinsics::{
-    INTRINSICS, IntrinsicReceiver, SERMO_VIEW_METHODS, STAGED_INDEXED_ROWS, SermoViewKind,
+    CONSTRUCTOR_INTRINSICS, INTRINSICS, IntrinsicReceiver, SERMO_VIEW_METHODS, STAGED_INDEXED_ROWS,
+    SermoViewKind,
 };
 use radix_lexer::{
     KeywordGroupSpec, KeywordSpec, TokenKind, keyword_group_specs, keyword_specs,
@@ -638,6 +639,24 @@ impl LocalePack {
             .map(String::as_str)
     }
 
+    /// Resolve a type-receiver constructor spelling without admitting a value method.
+    /// Only explicit locale rows are considered; callers decide identity fallback.
+    #[must_use]
+    pub fn constructor_intrinsic_canonical(
+        &self,
+        receiver: IntrinsicReceiver,
+        surface: &str,
+    ) -> Option<&str> {
+        CONSTRUCTOR_INTRINSICS.iter().find_map(|entry| {
+            if entry.receiver != receiver {
+                return None;
+            }
+            let binding = self.intrinsics.get(entry.faber_name)?;
+            (binding.canonical == surface || binding.aliases.iter().any(|alias| alias == surface))
+                .then_some(entry.faber_name)
+        })
+    }
+
     /// Resolve one localized view-method spelling to its canonical name on a
     /// directional sermo view (`t.get()` → `accipe` on a `tuus`).
     ///
@@ -981,7 +1000,8 @@ fn build_type_binding_by_spelling(
 /// Build the canonical intrinsic name → localized surface cache.
 ///
 /// Keys borrow the static intrinsic registry (`&'static str` from
-/// `INTRINSICS` and the staged indexed rows), mirroring `build_keyword_surfaces`. Pack rows whose
+/// `INTRINSICS`, staged indexed rows, constructors, and view methods), mirroring
+/// `build_keyword_surfaces`. Pack rows whose
 /// canonical key the registry does not own are skipped here and reported as
 /// [`LocalePackIssue::UnknownIntrinsic`] at validation. Repeated registry rows
 /// for one canonical name (same family, different arity, e.g. `laminatio`)
@@ -991,6 +1011,11 @@ fn build_intrinsic_surfaces(
 ) -> HashMap<&'static str, String> {
     let mut surfaces = HashMap::new();
     for entry in INTRINSICS.iter().chain(STAGED_INDEXED_ROWS) {
+        if let Some(binding) = intrinsics.get(entry.faber_name) {
+            surfaces.insert(entry.faber_name, binding.canonical.clone());
+        }
+    }
+    for entry in CONSTRUCTOR_INTRINSICS {
         if let Some(binding) = intrinsics.get(entry.faber_name) {
             surfaces.insert(entry.faber_name, binding.canonical.clone());
         }
@@ -2649,9 +2674,12 @@ fn validate_library_members(pack: &LocalePack, issues: &mut Vec<LocalePackIssue>
 ///
 /// One canonical can have several registry rows, so repeated spellings for that
 /// same canonical are allowed. View-method keys count as known, but their separate
-/// view-scoped reverse cache is not collision-checked here.
+/// view-scoped reverse cache is not collision-checked here. Constructor names are checked
+/// separately from value methods because they have type receivers.
 fn validate_intrinsics(pack: &LocalePack, issues: &mut Vec<LocalePackIssue>) {
     let mut surfaces_by_family: HashMap<IntrinsicReceiver, BTreeMap<String, String>> =
+        HashMap::new();
+    let mut constructors_by_family: HashMap<IntrinsicReceiver, BTreeMap<String, String>> =
         HashMap::new();
     for (key, binding) in &pack.intrinsics {
         let mut registered = false;
@@ -2661,6 +2689,23 @@ fn validate_intrinsics(pack: &LocalePack, issues: &mut Vec<LocalePackIssue>) {
             }
             registered = true;
             let scope = surfaces_by_family.entry(entry.receiver).or_default();
+            for surface in std::iter::once(&binding.canonical).chain(binding.aliases.iter()) {
+                if let Some(previous) = scope.insert(surface.clone(), key.clone())
+                    && &previous != key
+                {
+                    issues.push(LocalePackIssue::DuplicateIntrinsicSurface {
+                        receiver: entry.receiver,
+                        surface: surface.clone(),
+                    });
+                }
+            }
+        }
+        for entry in CONSTRUCTOR_INTRINSICS {
+            if entry.faber_name != key {
+                continue;
+            }
+            registered = true;
+            let scope = constructors_by_family.entry(entry.receiver).or_default();
             for surface in std::iter::once(&binding.canonical).chain(binding.aliases.iter()) {
                 if let Some(previous) = scope.insert(surface.clone(), key.clone())
                     && &previous != key

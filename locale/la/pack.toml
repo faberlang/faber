@@ -283,6 +283,9 @@ erratum = "erratum"
 meus = "meus"
 tuus = "tuus"
 
+[intrinsics]
+praeimple = "praeimple"
+
 [diagnostics.LOCALE002]
 message = "reader locale '{pack}' saw keyword-like spelling '{spelling}'"
 help = "use '{suggestion}' if you meant that keyword; '{spelling}' is a valid name as written"

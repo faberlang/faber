@@ -56,6 +56,29 @@ fn prefill_constructor_signature_is_not_a_value_method() {
 }
 
 #[test]
+fn constructor_lookup_is_separate_from_value_methods() {
+    let row =
+        super::lookup_constructor(IntrinsicReceiver::List, "praeimple").expect("list constructor");
+    assert_eq!(
+        row.params,
+        &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::Inner]
+    );
+    assert_eq!(row.return_kind, IntrinsicReturnKind::ArrayInner);
+    assert!(super::lookup_constructor(IntrinsicReceiver::List, "appende").is_none());
+    assert!(super::lookup_constructor(IntrinsicReceiver::Tensor, "praeimple").is_none());
+    assert!(super::lookup_constructor(IntrinsicReceiver::List, "prefill").is_none());
+    assert!(lookup_method_named(IntrinsicReceiver::List, "praeimple").is_none());
+}
+
+#[test]
+fn constructor_names_are_unique_per_receiver() {
+    let mut seen = HashSet::new();
+    for row in super::CONSTRUCTOR_INTRINSICS {
+        assert!(seen.insert((row.receiver, row.faber_name)));
+    }
+}
+
+#[test]
 fn registry_rows_are_unique_per_receiver_name_generic_arity_and_value_arity() {
     let mut seen = std::collections::HashSet::new();
     for entry in INTRINSICS {

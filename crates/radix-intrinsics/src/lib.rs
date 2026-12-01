@@ -132,6 +132,22 @@ fn first_bucket_row<'a, T>(
         .find(|entry| keep(entry))
 }
 
+/// Find a unique type-receiver constructor by family and canonical name.
+///
+/// Arity is deliberately not part of lookup so callers can report an arity error.
+/// This only returns signature metadata; it does not admit or lower a call.
+#[must_use]
+pub fn lookup_constructor(
+    receiver: IntrinsicReceiver,
+    name: &str,
+) -> Option<&'static ConstructorIntrinsic> {
+    let mut matches = CONSTRUCTOR_INTRINSICS
+        .iter()
+        .filter(|row| row.receiver == receiver && row.faber_name == name);
+    let row = matches.next()?;
+    matches.next().is_none().then_some(row)
+}
+
 /// Find the unique method row matching a receiver family, canonical name, and value arity.
 ///
 /// `arg_count` excludes the receiver and generics. Generic declarations do not participate in
