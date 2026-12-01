@@ -211,6 +211,7 @@ intrinsic_ids! {
     Softmax => "softmax",
     SoftmaxCausal => "softmax_causal",
     Space => "space",
+    Rsqrt => "rsqrt",
     Sqrt => "sqrt",
     Store => "store",
     Subseteq => "subseteq",
@@ -1450,6 +1451,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // wrappers so a consumer can distinguish scalar evaluation from elementwise lifting.
     // Scalar absolute value already belongs to the shared Numeric family.
     intrinsic!(Float, "sqrt", 0, &[], SameAsReceiver, scalar_math Sqrt),
+    intrinsic!(Float, "rsqrt", 0, &[], SameAsReceiver, scalar_math Rsqrt),
     intrinsic!(Float, "cbrt", 0, &[], SameAsReceiver, scalar_math Cbrt),
     intrinsic!(Float, "exp", 0, &[], SameAsReceiver, scalar_math Exp),
     intrinsic!(Float, "ln", 0, &[], SameAsReceiver, scalar_math Ln),
@@ -1724,6 +1726,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // also permits integer elements, while the transcendental functions require floats.
     intrinsic!(Tensor, "abs", 0, &[], SameAsReceiver, math Abs),
     intrinsic!(Tensor, "sqrt", 0, &[], SameAsReceiver, math Sqrt),
+    intrinsic!(Tensor, "rsqrt", 0, &[], SameAsReceiver, math Rsqrt),
     intrinsic!(Tensor, "cbrt", 0, &[], SameAsReceiver, math Cbrt),
     intrinsic!(Tensor, "exp", 0, &[], SameAsReceiver, math Exp),
     intrinsic!(Tensor, "ln", 0, &[], SameAsReceiver, math Ln),
@@ -2087,6 +2090,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // classification, so `abs` also takes integer cells.
     intrinsic!(Matrix, "abs", 0, &[], SameAsReceiver, register_math Abs),
     intrinsic!(Matrix, "sqrt", 0, &[], SameAsReceiver, register_math Sqrt),
+    intrinsic!(Matrix, "rsqrt", 0, &[], SameAsReceiver, register_math Rsqrt),
     intrinsic!(Matrix, "cbrt", 0, &[], SameAsReceiver, register_math Cbrt),
     intrinsic!(Matrix, "exp", 0, &[], SameAsReceiver, register_math Exp),
     intrinsic!(Matrix, "ln", 0, &[], SameAsReceiver, register_math Ln),
@@ -2209,6 +2213,7 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // assembles the result vector. `MirMathFunction` owns float-only classification.
     intrinsic!(Vector, "abs", 0, &[], SameAsReceiver, register_math Abs),
     intrinsic!(Vector, "sqrt", 0, &[], SameAsReceiver, register_math Sqrt),
+    intrinsic!(Vector, "rsqrt", 0, &[], SameAsReceiver, register_math Rsqrt),
     intrinsic!(Vector, "cbrt", 0, &[], SameAsReceiver, register_math Cbrt),
     intrinsic!(Vector, "exp", 0, &[], SameAsReceiver, register_math Exp),
     intrinsic!(Vector, "ln", 0, &[], SameAsReceiver, register_math Ln),

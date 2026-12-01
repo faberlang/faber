@@ -276,6 +276,9 @@ abi_string_family! {
         // Float operands and results use the f64 carrier; an f32 result is rounded in the emitter.
         SYMBOL_SCALAR_MATH_ABS = "__faber_rt_v1_scalar_math_abs",
         SYMBOL_SCALAR_MATH_SQRT = "__faber_rt_v1_scalar_math_sqrt",
+        // Scalar `rsqrt` is emitted inline as `1 / sqrt`, so no host import is
+        // called; the symbol keeps the v1 name table one entry per function.
+        SYMBOL_SCALAR_MATH_RSQRT = "__faber_rt_v1_scalar_math_rsqrt",
         SYMBOL_SCALAR_MATH_CBRT = "__faber_rt_v1_scalar_math_cbrt",
         SYMBOL_SCALAR_MATH_EXP = "__faber_rt_v1_scalar_math_exp",
         SYMBOL_SCALAR_MATH_LN = "__faber_rt_v1_scalar_math_ln",

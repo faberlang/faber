@@ -239,6 +239,11 @@ impl FunctionLower<'_, '_> {
         let computed = match function {
             MirMathFunction::Abs => self.builder.ins().fabs(number),
             MirMathFunction::Sqrt => self.builder.ins().sqrt(number),
+            MirMathFunction::Rsqrt => {
+                let root = self.builder.ins().sqrt(number);
+                let one = self.builder.ins().f64const(1.0);
+                self.builder.ins().fdiv(one, root)
+            }
             // The direct libm imports drop the arena argument a host
             // runtime call takes; the kernel imports the same names.
             MirMathFunction::Exp => self.call_libm_unary("exp", number)?,

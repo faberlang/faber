@@ -2383,6 +2383,31 @@ fn run_math_image(
     cell
 }
 
+#[test]
+fn scalar_rsqrt_uses_reciprocal_root_and_preserves_signed_zero() {
+    let types = TypeTable::new();
+    let interner = Interner::new();
+    let structs = crate::StructMeta::default();
+    let float = MirType::semantic(types.primitive(Primitive::Float));
+    for (input, expected) in [
+        (4.0, 0.5_f64),
+        (0.0, f64::INFINITY),
+        (-0.0, f64::NEG_INFINITY),
+    ] {
+        let [tag, bits] = run_math_image(
+            &types,
+            &interner,
+            &structs,
+            &math_value_program(float, input, MathCompute::Scalar(MirMathFunction::Rsqrt)),
+        );
+        assert_eq!(tag, crate::abi::TAG_FLOAT);
+        assert_eq!(
+            f64::from_bits(bits.cast_unsigned()).to_bits(),
+            expected.to_bits()
+        );
+    }
+}
+
 /// The 13 libm-backed scalar math functions and the unary exp/log construct
 /// call libm directly and must stay bit-identical to the runtime's
 /// `__faber_clif_v1_math_f64` arms on the value grid: signed zeros, subnormals,

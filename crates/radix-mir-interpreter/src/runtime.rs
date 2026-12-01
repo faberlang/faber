@@ -2537,6 +2537,7 @@ fn apply_math_function(function: MirMathFunction, value: f64) -> f64 {
         MirMathFunction::Log2 => value.log2(),
         MirMathFunction::Expm1 => value.exp_m1(),
         MirMathFunction::Log1p => value.ln_1p(),
+        MirMathFunction::Rsqrt => 1.0 / value.sqrt(),
     }
 }
 

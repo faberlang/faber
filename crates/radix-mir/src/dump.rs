@@ -787,6 +787,7 @@ fn tensor_math_dump_name(function: radix_types::MirMathFunction) -> &'static str
         MirMathFunction::Log2 => "tensor_math_log2",
         MirMathFunction::Expm1 => "tensor_math_expm1",
         MirMathFunction::Log1p => "tensor_math_log1p",
+        MirMathFunction::Rsqrt => "tensor_math_rsqrt",
     }
 }
 
@@ -816,6 +817,7 @@ fn scalar_math_dump_name(function: radix_types::MirMathFunction) -> &'static str
         MirMathFunction::Log2 => "scalar_math_log2",
         MirMathFunction::Expm1 => "scalar_math_expm1",
         MirMathFunction::Log1p => "scalar_math_log1p",
+        MirMathFunction::Rsqrt => "scalar_math_rsqrt",
     }
 }
 

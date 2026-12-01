@@ -502,6 +502,11 @@ impl KernelLowerer<'_, '_> {
         let routine = match function {
             MirMathFunction::Abs => return self.builder.ins().fabs(value),
             MirMathFunction::Sqrt => return self.builder.ins().sqrt(value),
+            MirMathFunction::Rsqrt => {
+                let root = self.builder.ins().sqrt(value);
+                let one = self.builder.ins().f64const(1.0);
+                return self.builder.ins().fdiv(one, root);
+            }
             MirMathFunction::Cbrt => libm.cbrt,
             MirMathFunction::Exp => libm.exp,
             MirMathFunction::Ln => libm.ln,

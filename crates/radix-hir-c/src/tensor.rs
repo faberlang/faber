@@ -1411,6 +1411,9 @@ impl Emitter<'_> {
                     )
                     .with_effect(tensor.effect));
                 }
+                if function == radix_types::MirMathFunction::Rsqrt {
+                    return Err(not_yet("tensor rsqrt element family"));
+                }
                 let name = crate::float::libm_name(function);
                 self.support.need(Helper::TensorMath(elem.family(), name));
                 let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));

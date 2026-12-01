@@ -2486,6 +2486,11 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                         let computed = match function {
                             MirMathFunction::Abs => self.builder.ins().fabs(wide),
                             MirMathFunction::Sqrt => self.builder.ins().sqrt(wide),
+                            MirMathFunction::Rsqrt => {
+                                let root = self.builder.ins().sqrt(wide);
+                                let one = self.builder.ins().f64const(1.0);
+                                self.builder.ins().fdiv(one, root)
+                            }
                             MirMathFunction::Cbrt => self.libm_unary(self.libm.cbrt, wide),
                             MirMathFunction::Exp => self.libm_unary(self.libm.exp, wide),
                             MirMathFunction::Ln => self.libm_unary(self.libm.ln, wide),

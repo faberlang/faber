@@ -756,6 +756,9 @@ pub(super) fn tensor_unary_op_code(op: MirCollectionOp) -> Option<i64> {
         MirCollectionOp::TensorMath(function) => Some(match function {
             MirMathFunction::Abs => 0,
             MirMathFunction::Sqrt => 1,
+            // The device bridge has no reciprocal-square-root opcode; the call
+            // falls through to the unbridged elementwise path instead.
+            MirMathFunction::Rsqrt => return None,
             MirMathFunction::Cbrt => 2,
             MirMathFunction::Exp => 3,
             MirMathFunction::Ln => 4,

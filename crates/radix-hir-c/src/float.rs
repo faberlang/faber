@@ -95,6 +95,10 @@ pub(crate) fn libm_name(function: MirMathFunction) -> &'static str {
         MirMathFunction::Log2 => "log2",
         MirMathFunction::Expm1 => "expm1",
         MirMathFunction::Log1p => "log1p",
+        // Reciprocal square root has no portable libm entry point; callers
+        // compose `1.0 / sqrt(x)` instead. The bare name must stay a real
+        // function for the exhaustive match and is never emitted alone.
+        MirMathFunction::Rsqrt => "sqrt",
     }
 }
 
@@ -361,6 +365,11 @@ impl Emitter<'_> {
             format!("{base}f({})", receiver.text)
         } else {
             format!("{base}({})", receiver.text)
+        };
+        let call = if function == MirMathFunction::Rsqrt {
+            format!("(1.0 / {call})")
+        } else {
+            call
         };
         Operand::new(call, float_value).with_effect(receiver.effect)
     }
