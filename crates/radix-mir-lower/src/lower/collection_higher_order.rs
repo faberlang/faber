@@ -887,9 +887,11 @@ impl FunctionBuilder<'_> {
     pub(super) fn lower_sort_by_key(
         &mut self,
         receiver: &HirExpression,
+        generic_args: &[TypeId],
         closure: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        let descending = self.resolve_list_sort_descending(receiver, generic_args, expr.span)?;
         // WHY: a local bound by `← copy` (or `own`/`ref`/`mut`) carries its
         // access marker on the type; the carrier is the payload under it.
         let receiver_ty = self.method_receiver_payload_id(receiver.ty?);
@@ -921,13 +923,31 @@ impl FunctionBuilder<'_> {
         let key_fn = self.lower_closure_function(closure, MirType::semantic(key_ty))?;
         let collection_ty = MirType::semantic(receiver_ty);
         let (place, ty) = self.lower_assignment_place_with_fallback(receiver, collection_ty)?;
-        let keys = self.lower_transform_over(&place, key_fn, TransformKind::Map, key_lista_ty, expr.span)?;
-        let sorted = self.runtime_call_value(
-            MirIntrinsic::Collection(MirCollectionOp::SortByKeys),
-            vec![MirOperand::Place(place.clone()), keys],
-            ty,
-            expr.span,
-        );
+        let sorted = if descending {
+            let reversed = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Reverse),
+                vec![MirOperand::Place(place.clone())],
+                ty,
+                expr.span,
+            );
+            let terms = self.materialize_operand_place(reversed, ty, expr.span);
+            let keys = self.lower_transform_over(&terms, key_fn, TransformKind::Map, key_lista_ty, expr.span)?;
+            let asc = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::SortByKeys),
+                vec![MirOperand::Place(terms), keys],
+                ty,
+                expr.span,
+            );
+            self.runtime_call_value(MirIntrinsic::Collection(MirCollectionOp::Reverse), vec![asc], ty, expr.span)
+        } else {
+            let keys = self.lower_transform_over(&place, key_fn, TransformKind::Map, key_lista_ty, expr.span)?;
+            self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::SortByKeys),
+                vec![MirOperand::Place(place.clone()), keys],
+                ty,
+                expr.span,
+            )
+        };
         self.assign(place, sorted, ty, expr.span);
         Some(MirOperand::Constant(MirConstant::Unit))
     }

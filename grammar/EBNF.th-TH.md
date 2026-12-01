@@ -3755,11 +3755,19 @@ surfaces are not Norma declarations.
 
 `ตัวแรก` and `ultima` are ordinary method names, not transform keywords.
 
-`ordina(key)` sorts a `lista` in place by a key selector. The zero-argument
-forms `ordina()` / `เรียง()` sort by the element's natural order; `เรียง()`
-returns a new list and leaves the receiver untouched. These sorts are **stable**.
-The key selector's result must be a number or `textus`; other key types are
-rejected. `เรียง(key)` is retired (`SEM011:sorted_key_retired`); use the
+`ordina[<ผ่านทาง น้อยไปมาก | มากไปน้อย>](key)` (en `.sort[<via asc | desc>](key)`)
+sorts a `lista` in place by a key selector. The zero-argument forms
+`ordina[<ผ่านทาง น้อยไปมาก | มากไปน้อย>]()` and `เรียง[<ผ่านทาง น้อยไปมาก | มากไปน้อย>]()`
+(en `.sort()` / `.sorted()`) sort by the element's natural order; `เรียง`
+returns a new list and leaves the receiver untouched. The direction policy
+generic defaults to `น้อยไปมาก` (en `asc`), accepts only the active pack's
+direction words (no glyph sugar; invalid words report
+`SEM011:ordina_policy_invalid`), and forwards through an enclosing `<ผ่านทาง Dir>`
+policy parameter whose domain is a subset of those direction words. These sorts
+are **stable** in both directions, and coexist with the allocating
+`เรียง ผ่านทาง น้อยไปมาก | มากไปน้อย ออก xs` expression. The key selector's
+result must be a number or `textus`; other key types are rejected.
+`เรียง[<ผ่านทาง ...>](key)` is retired (`SEM011:sorted_key_retired`); use the
 keyed `เรียง ผ่านทาง น้อยไปมาก ออก xs กำหนด x { คืน key }` expression for a copy.
 
 `ออก` is used for iteration (`วน ออก items กำหนด x`) and imports (`นำเข้า ออก "path"`).

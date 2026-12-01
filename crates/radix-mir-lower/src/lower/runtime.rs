@@ -632,8 +632,8 @@ impl FunctionBuilder<'_> {
         if let Some(lowered) = self.lower_complex_method(receiver, &method_name, args, expr) {
             return Some(lowered);
         }
-        if let Some(lowered) = self.lower_lista_ordina(receiver, &method_name, args, expr) {
-            return Some(lowered);
+        if let Some(lowered) = self.lower_lista_ordina(receiver, &method_name, generic_args, args, expr) {
+            return lowered.ok();
         }
         if method_name == "sigmoid" && args.is_empty() {
             return self.lower_sigmoid(receiver, expr);
@@ -688,7 +688,7 @@ impl FunctionBuilder<'_> {
                         self.lower_cumulata(receiver, closure, initial, expr)
                     }
                     radix_intrinsics::IntrinsicMirKind::HigherOrderSortBy => {
-                        self.lower_sort_by_key(receiver, closure, expr)
+                        self.lower_sort_by_key(receiver, generic_args, closure, expr)
                     }
                     _ => None,
                 };
@@ -736,6 +736,29 @@ impl FunctionBuilder<'_> {
             lowered_receiver = self.adapt_lane_coordinate_operand(lowered_receiver, receiver);
         }
         let expr_ty = self.expr_ty(expr)?;
+        if op == MirCollectionOp::Sort {
+            let descending = self.resolve_list_sort_descending(receiver, generic_args, expr.span)?;
+            if descending {
+                let reversed = self.runtime_call_value(
+                    MirIntrinsic::Collection(MirCollectionOp::Reverse),
+                    vec![lowered_receiver],
+                    expr_ty,
+                    expr.span,
+                );
+                let sorted = self.runtime_call_value(
+                    MirIntrinsic::Collection(MirCollectionOp::Sort),
+                    vec![reversed],
+                    expr_ty,
+                    expr.span,
+                );
+                return Some(self.runtime_call_value(
+                    MirIntrinsic::Collection(MirCollectionOp::Reverse),
+                    vec![sorted],
+                    expr_ty,
+                    expr.span,
+                ));
+            }
+        }
         if matches!(op, MirCollectionOp::Minimum | MirCollectionOp::Maximum) {
             lowered_receiver = self.lift_extremum_operand_to_call_width(lowered_receiver, receiver, expr_ty);
         }
@@ -1476,6 +1499,77 @@ impl FunctionBuilder<'_> {
             .call_resolved_generic_row(None, span)
             .and_then(|row| row.policy_argument(interner, parameter))
         {
+            return match policy {
+                radix_types::GenericPolicyArg::Policy(symbol) => Ok(interner.resolve(symbol).to_owned()),
+                radix_types::GenericPolicyArg::Param(symbol) => Err(Some(symbol)),
+                radix_types::GenericPolicyArg::Infer(_) => Err(None),
+            };
+        }
+        Ok(fallback.to_owned())
+    }
+
+    /// Resolve whether a list `ordina` / `ordinata` call sorts descending.
+    ///
+    /// Specialized clones carry their substituted canonical policy word directly in
+    /// `generic_args` even when multiple clones share the template's source span.
+    /// Direct calls fall back to the recorded `resolved_generic_calls` witness keyed
+    /// by `receiver.span` (then `span`), failing closed if a forwarded parameter was
+    /// not specialized.
+    pub(super) fn resolve_list_sort_descending(
+        &mut self,
+        receiver: &HirExpression,
+        generic_args: &[TypeId],
+        span: Span,
+    ) -> Option<bool> {
+        if let Some(interner) = self.context.interner {
+            for &ty in generic_args {
+                if let Type::Param(symbol) = self.types.get(ty)
+                    && let Some(word) = radix_types::parse_explicit_policy(interner.resolve(*symbol))
+                {
+                    match radix_lexer::KeywordId::from_canonical_key(word) {
+                        Some(radix_lexer::KeywordId::Ascendens) => return Some(false),
+                        Some(radix_lexer::KeywordId::Descendens) => return Some(true),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let default_asc = radix_lexer::KeywordId::Ascendens.canonical_key();
+        match self.resolved_catalog_policy_word_for_method(receiver.span, span, "direction", default_asc) {
+            Ok(word) => match radix_lexer::KeywordId::from_canonical_key(&word) {
+                Some(radix_lexer::KeywordId::Ascendens) => Some(false),
+                Some(radix_lexer::KeywordId::Descendens) => Some(true),
+                _ => {
+                    self.errors
+                        .push(MirError::not_yet(span, format!("unknown list sort direction policy `{word}`")));
+                    None
+                }
+            },
+            Err(parameter) => {
+                let parameter = self.unresolved_catalog_policy_operand(parameter);
+                self.errors.push(MirError::not_yet(
+                    span,
+                    format!("forwarded list sort direction policy `{parameter}` is not specialized yet"),
+                ));
+                None
+            }
+        }
+    }
+
+    fn resolved_catalog_policy_word_for_method(
+        &self,
+        receiver_span: Span,
+        call_span: Span,
+        parameter: &str,
+        fallback: &str,
+    ) -> Result<String, Option<Symbol>> {
+        let Some(interner) = self.context.interner else {
+            return Ok(fallback.to_owned());
+        };
+        let row = self
+            .call_resolved_generic_row(None, receiver_span)
+            .or_else(|| self.call_resolved_generic_row(None, call_span));
+        if let Some(policy) = row.and_then(|row| row.policy_argument(interner, parameter)) {
             return match policy {
                 radix_types::GenericPolicyArg::Policy(symbol) => Ok(interner.resolve(symbol).to_owned()),
                 radix_types::GenericPolicyArg::Param(symbol) => Err(Some(symbol)),

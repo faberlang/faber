@@ -2386,15 +2386,12 @@ impl TypeChecker<'_> {
                                 GenericWitness::Policy(policy),
                             )
                         } else {
-                            let default = match param.default {
+                            let (policy, default_is_canonical) = match param.default {
                                 Some(SemanticGenericParamDefault::PolicyName(member)) => {
-                                    Some(radix_types::GenericPolicyArg::Policy(member))
+                                    (radix_types::GenericPolicyArg::Policy(member), false)
                                 }
-                                Some(SemanticGenericParamDefault::Policy(policy)) => Some(policy),
-                                _ => None,
-                            };
-                            let Some(policy) = default else {
-                                return None;
+                                Some(SemanticGenericParamDefault::Policy(policy)) => (policy, true),
+                                _ => return None,
                             };
                             if let radix_types::GenericPolicyArg::Policy(member) = policy {
                                 if let Some(domain) = &param.domain {
@@ -2407,15 +2404,17 @@ impl TypeChecker<'_> {
                                         return None;
                                     }
                                 } else {
+                                    // Catalog defaults carry canonical Latin keys, while authored
+                                    // `PolicyName` defaults stay sealed to the active reader pack.
+                                    let pack = (!default_is_canonical)
+                                        .then_some(self.config.locale_pack)
+                                        .flatten();
                                     let invalid = self
                                         .interner
                                         .map(|interner| interner.resolve(member).to_owned())
                                         .filter(|name| {
                                             !name.is_empty()
-                                                && !is_valid_concrete_policy_name(
-                                                    name,
-                                                    self.config.locale_pack,
-                                                )
+                                                && !is_valid_concrete_policy_name(name, pack)
                                         });
                                     if let Some(name) = invalid {
                                         self.invalid_operand_types_with_args(
@@ -2435,6 +2434,7 @@ impl TypeChecker<'_> {
                     }
                 }
             };
+            let witness = self.canonicalize_direction_policy_witness(witness);
             bindings.push(ResolvedGenericBinding {
                 name: param.name,
                 source,
@@ -2442,6 +2442,29 @@ impl TypeChecker<'_> {
             });
         }
         Some(bindings)
+    }
+
+    /// Normalize locale-spelled sort direction policy words (`asc`/`desc` etc.) to
+    /// their canonical Latin keys (`ascendens`/`descendens`) in recorded generic
+    /// witnesses so specialization and lowering never depend on the reader pack.
+    fn canonicalize_direction_policy_witness(&self, witness: GenericWitness) -> GenericWitness {
+        let GenericWitness::Policy(radix_types::GenericPolicyArg::Policy(sym)) = witness else {
+            return witness;
+        };
+        let (Some(pack), Some(interner)) = (self.config.locale_pack, self.interner) else {
+            return witness;
+        };
+        let word = interner.resolve(sym);
+        if let Some(canonical) = pack.keyword_latin_key(word)
+            && matches!(
+                radix_lexer::KeywordId::from_canonical_key(canonical),
+                Some(radix_lexer::KeywordId::Ascendens | radix_lexer::KeywordId::Descendens)
+            )
+            && let Some(canonical_sym) = interner.lookup(canonical)
+        {
+            return GenericWitness::Policy(radix_types::GenericPolicyArg::Policy(canonical_sym));
+        }
+        witness
     }
 
     /// Witness for an explicitly bound parameter, read back from the binding

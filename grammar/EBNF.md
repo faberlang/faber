@@ -3755,11 +3755,19 @@ surfaces are not Norma declarations.
 
 `prima` and `ultima` are ordinary method names, not transform keywords.
 
-`ordina(key)` sorts a `lista` in place by a key selector. The zero-argument
-forms `ordina()` / `ordinata()` sort by the element's natural order; `ordinata()`
-returns a new list and leaves the receiver untouched. These sorts are **stable**.
-The key selector's result must be a number or `textus`; other key types are
-rejected. `ordinata(key)` is retired (`SEM011:sorted_key_retired`); use the
+`ordina[<via ascendens | descendens>](key)` (en `.sort[<via asc | desc>](key)`)
+sorts a `lista` in place by a key selector. The zero-argument forms
+`ordina[<via ascendens | descendens>]()` and `ordinata[<via ascendens | descendens>]()`
+(en `.sort()` / `.sorted()`) sort by the element's natural order; `ordinata`
+returns a new list and leaves the receiver untouched. The direction policy
+generic defaults to `ascendens` (en `asc`), accepts only the active pack's
+direction words (no glyph sugar; invalid words report
+`SEM011:ordina_policy_invalid`), and forwards through an enclosing `<via Dir>`
+policy parameter whose domain is a subset of those direction words. These sorts
+are **stable** in both directions, and coexist with the allocating
+`ordinata via ascendens | descendens ex xs` expression. The key selector's
+result must be a number or `textus`; other key types are rejected.
+`ordinata[<via ...>](key)` is retired (`SEM011:sorted_key_retired`); use the
 keyed `ordinata via ascendens ex xs sit x { redde key }` expression for a copy.
 
 `ex` is used for iteration (`itera ex items sit x`) and imports (`importa ex "path"`).

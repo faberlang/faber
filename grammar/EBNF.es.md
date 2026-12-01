@@ -3755,11 +3755,19 @@ surfaces are not Norma declarations.
 
 `primero` and `ultima` are ordinary method names, not transform keywords.
 
-`ordina(key)` sorts a `lista` in place by a key selector. The zero-argument
-forms `ordina()` / `ordenar()` sort by the element's natural order; `ordenar()`
-returns a new list and leaves the receiver untouched. These sorts are **stable**.
-The key selector's result must be a number or `textus`; other key types are
-rejected. `ordenar(key)` is retired (`SEM011:sorted_key_retired`); use the
+`ordina[<vía ascendente | descendente>](key)` (en `.sort[<via asc | desc>](key)`)
+sorts a `lista` in place by a key selector. The zero-argument forms
+`ordina[<vía ascendente | descendente>]()` and `ordenar[<vía ascendente | descendente>]()`
+(en `.sort()` / `.sorted()`) sort by the element's natural order; `ordenar`
+returns a new list and leaves the receiver untouched. The direction policy
+generic defaults to `ascendente` (en `asc`), accepts only the active pack's
+direction words (no glyph sugar; invalid words report
+`SEM011:ordina_policy_invalid`), and forwards through an enclosing `<vía Dir>`
+policy parameter whose domain is a subset of those direction words. These sorts
+are **stable** in both directions, and coexist with the allocating
+`ordenar vía ascendente | descendente desde xs` expression. The key selector's
+result must be a number or `textus`; other key types are rejected.
+`ordenar[<vía ...>](key)` is retired (`SEM011:sorted_key_retired`); use the
 keyed `ordenar vía ascendente desde xs sea x { devolver key }` expression for a copy.
 
 `desde` is used for iteration (`iterar desde items sea x`) and imports (`importar desde "path"`).

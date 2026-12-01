@@ -893,6 +893,13 @@ const ATTENTION_UNCACHED: MethodIntrinsic = MethodIntrinsic {
     retired_issue: None,
 };
 
+const LIST_SORT_DIRECTION_WORDS: &[&str] = &["ascendens", "descendens"];
+const LIST_SORT_DIRECTION_GENERIC: &[CatalogGenericParam] = &[CatalogGenericParam::via_words(
+    "direction",
+    LIST_SORT_DIRECTION_WORDS[0],
+    LIST_SORT_DIRECTION_WORDS,
+)];
+
 /// Staged attention signatures. These are not in `INTRINSICS`: source lookup must
 /// remain closed until attention typechecking and lowering are connected. The checker
 /// must refine the element and index recipes to f32 and i32, respectively.
@@ -1013,24 +1020,40 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         Bool,
         HigherOrderAll
     ),
-    intrinsic!(List, "ordina", 0, &[], Void, CodegenOnly),
-    intrinsic!(
-        List,
-        "ordina",
-        1,
-        &[IntrinsicParamKind::Mapper],
-        Void,
-        HigherOrderSortBy
-    ),
-    intrinsic!(List, "ordinata", 0, &[], ArrayInner, collection Sort),
-    intrinsic!(
-        List,
-        "ordinata",
-        1,
-        &[IntrinsicParamKind::Mapper],
-        ArrayInner,
-        HigherOrderSortBy
-    ),
+    MethodIntrinsic {
+        generic: LIST_SORT_DIRECTION_GENERIC,
+        valid_via_words: LIST_SORT_DIRECTION_WORDS,
+        ..intrinsic!(List, "ordina", 0, &[], Void, CodegenOnly)
+    },
+    MethodIntrinsic {
+        generic: LIST_SORT_DIRECTION_GENERIC,
+        valid_via_words: LIST_SORT_DIRECTION_WORDS,
+        ..intrinsic!(
+            List,
+            "ordina",
+            1,
+            &[IntrinsicParamKind::Mapper],
+            Void,
+            HigherOrderSortBy
+        )
+    },
+    MethodIntrinsic {
+        generic: LIST_SORT_DIRECTION_GENERIC,
+        valid_via_words: LIST_SORT_DIRECTION_WORDS,
+        ..intrinsic!(List, "ordinata", 0, &[], ArrayInner, collection Sort)
+    },
+    MethodIntrinsic {
+        generic: LIST_SORT_DIRECTION_GENERIC,
+        valid_via_words: LIST_SORT_DIRECTION_WORDS,
+        ..intrinsic!(
+            List,
+            "ordinata",
+            1,
+            &[IntrinsicParamKind::Mapper],
+            ArrayInner,
+            HigherOrderSortBy
+        )
+    },
     // Taking too many elements is a recoverable bounds failure, not an implicit clamp.
     // The explicit policy override is needed even though Take is a shared collection op.
     MethodIntrinsic {

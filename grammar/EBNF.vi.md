@@ -3755,11 +3755,19 @@ surfaces are not Norma declarations.
 
 `đầu_tiên` and `ultima` are ordinary method names, not transform keywords.
 
-`ordina(key)` sorts a `lista` in place by a key selector. The zero-argument
-forms `ordina()` / `sắp_xếp()` sort by the element's natural order; `sắp_xếp()`
-returns a new list and leaves the receiver untouched. These sorts are **stable**.
-The key selector's result must be a number or `textus`; other key types are
-rejected. `sắp_xếp(key)` is retired (`SEM011:sorted_key_retired`); use the
+`ordina[<thông_qua tăng_dần | giảm_dần>](key)` (en `.sort[<via asc | desc>](key)`)
+sorts a `lista` in place by a key selector. The zero-argument forms
+`ordina[<thông_qua tăng_dần | giảm_dần>]()` and `sắp_xếp[<thông_qua tăng_dần | giảm_dần>]()`
+(en `.sort()` / `.sorted()`) sort by the element's natural order; `sắp_xếp`
+returns a new list and leaves the receiver untouched. The direction policy
+generic defaults to `tăng_dần` (en `asc`), accepts only the active pack's
+direction words (no glyph sugar; invalid words report
+`SEM011:ordina_policy_invalid`), and forwards through an enclosing `<thông_qua Dir>`
+policy parameter whose domain is a subset of those direction words. These sorts
+are **stable** in both directions, and coexist with the allocating
+`sắp_xếp thông_qua tăng_dần | giảm_dần từ xs` expression. The key selector's
+result must be a number or `textus`; other key types are rejected.
+`sắp_xếp[<thông_qua ...>](key)` is retired (`SEM011:sorted_key_retired`); use the
 keyed `sắp_xếp thông_qua tăng_dần từ xs đặt x { trả key }` expression for a copy.
 
 `từ` is used for iteration (`lặp từ items đặt x`) and imports (`nhập từ "path"`).

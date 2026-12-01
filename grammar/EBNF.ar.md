@@ -3755,11 +3755,19 @@ surfaces are not Norma declarations.
 
 `الأول` and `ultima` are ordinary method names, not transform keywords.
 
-`ordina(key)` sorts a `lista` in place by a key selector. The zero-argument
-forms `ordina()` / `رتب()` sort by the element's natural order; `رتب()`
-returns a new list and leaves the receiver untouched. These sorts are **stable**.
-The key selector's result must be a number or `textus`; other key types are
-rejected. `رتب(key)` is retired (`SEM011:sorted_key_retired`); use the
+`ordina[<عبر تصاعدي | تنازلي>](key)` (en `.sort[<via asc | desc>](key)`)
+sorts a `lista` in place by a key selector. The zero-argument forms
+`ordina[<عبر تصاعدي | تنازلي>]()` and `رتب[<عبر تصاعدي | تنازلي>]()`
+(en `.sort()` / `.sorted()`) sort by the element's natural order; `رتب`
+returns a new list and leaves the receiver untouched. The direction policy
+generic defaults to `تصاعدي` (en `asc`), accepts only the active pack's
+direction words (no glyph sugar; invalid words report
+`SEM011:ordina_policy_invalid`), and forwards through an enclosing `<عبر Dir>`
+policy parameter whose domain is a subset of those direction words. These sorts
+are **stable** in both directions, and coexist with the allocating
+`رتب عبر تصاعدي | تنازلي من xs` expression. The key selector's
+result must be a number or `textus`; other key types are rejected.
+`رتب[<عبر ...>](key)` is retired (`SEM011:sorted_key_retired`); use the
 keyed `رتب عبر تصاعدي من xs ليكن x { أعد key }` expression for a copy.
 
 `من` is used for iteration (`كرر من items ليكن x`) and imports (`استورد من "path"`).

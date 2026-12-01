@@ -50,6 +50,8 @@ const ISSUE_NUMERIC_LIST_ELEMENTS_REQUIRED: &str = "numeric_lista_elements_requi
 /// list/byte receiver is admitted; bounded and length-ranged lists are refused.
 const ISSUE_EXTEND_REQUIRES_PLAIN_LIST: &str = "extend_requires_plain_list";
 const ISSUE_ORDINA_KEY_NOT_ORDERED: &str = "ordina_key_not_ordered";
+/// Invalid `<via ...>` policy word on `list<T>.sort()` / `list<T>.sorted()`.
+const ISSUE_ORDINA_POLICY_INVALID: &str = "ordina_policy_invalid";
 /// Keyed copy-sort methods are rejected in favor of the sort expression.
 const ISSUE_SORTED_KEY_RETIRED: &str = "sorted_key_retired";
 const ISSUE_TENSOR_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED: &str =
@@ -634,6 +636,96 @@ fn reject_tensor_policy_args(
     false
 }
 
+/// Canonicalize a written policy word through the active reader locale pack.
+///
+/// Sealed packs authorize only their own localized spellings (`asc`/`desc` in `en`,
+/// `ascendens`/`descendens` in `la`); absent packs use canonical Latin keys directly.
+fn canonical_policy_word<'a>(
+    word: &'a str,
+    locale_pack: Option<&'a crate::locale::LocalePack>,
+) -> Option<&'a str> {
+    match locale_pack {
+        Some(pack) => pack.keyword_latin_key(word),
+        None => Some(word),
+    }
+}
+
+/// Validate explicit `<via Word>` arguments on list sort rows (`ordina`, `ordinata`).
+///
+/// Accepts the active pack's spellings of `ascendens` / `descendens` or a forwarded
+/// enclosing `<via Dir>` parameter whose domain canonicalizes to a subset of those
+/// direction words. Non-policy generic parameters (`T`, `size N`) and holes (`via _`)
+/// fall through to the shared generic binder for sort/hole diagnostics.
+fn reject_sort_policy_args(
+    checker: &mut TypeChecker<'_>,
+    entry: &MethodIntrinsic,
+    explicit_type_args: &[TypeId],
+    args: &mut [HirCallArg],
+    span: radix_lexer::Span,
+) -> bool {
+    let Some(interner) = checker.interner else {
+        return false;
+    };
+    for &ty in explicit_type_args {
+        let Type::Param(symbol) = checker.types.get(ty) else {
+            continue;
+        };
+        let spelling = interner.resolve(*symbol);
+        let Some(word) = radix_types::parse_explicit_policy(spelling) else {
+            continue;
+        };
+        // Holes are bound as inference witnesses and refused at call finalization.
+        if word == "_" {
+            continue;
+        }
+        if let Some(operand) = interner.lookup(word) {
+            // Non-policy enclosing parameters fall through so `check_instantiated_call`
+            // reports the shared `generic_type_arg_sort` diagnostic.
+            if matches!(
+                checker.fn_scope.generics.enclosing_kind(operand),
+                Some(radix_syntax::GenericParamKind::Type | radix_syntax::GenericParamKind::Size)
+            ) {
+                continue;
+            }
+            if checker.is_policy_param_symbol(operand) {
+                let subset = checker
+                    .fn_scope
+                    .generics
+                    .policy_domains
+                    .get(&operand)
+                    .is_some_and(|domain| {
+                        !domain.members.is_empty()
+                            && domain.members.iter().all(|member| {
+                                canonical_policy_word(
+                                    interner.resolve(*member),
+                                    checker.config.locale_pack,
+                                )
+                                .is_some_and(|canonical| entry.admits_via_word(canonical))
+                            })
+                    });
+                if !subset {
+                    checker.invalid_operand_types_with_args(
+                        "policy_domain_not_subset",
+                        span,
+                        &[("policy", word.to_owned())],
+                    );
+                    checker.typecheck_call_arg_exprs(args);
+                    return true;
+                }
+                continue;
+            }
+        }
+        let admitted = canonical_policy_word(word, checker.config.locale_pack)
+            .is_some_and(|canonical| entry.admits_via_word(canonical));
+        if !admitted {
+            checker.invalid_operand_types(ISSUE_ORDINA_POLICY_INVALID, span);
+            checker.typecheck_call_arg_exprs(args);
+            return true;
+        }
+    }
+    false
+}
+
 /// Check a compiler-owned method after ordinary receiver expression checking.
 ///
 /// Receiver and argument IDs/types and `name` belong to this analysis. The receiver
@@ -793,6 +885,15 @@ pub(super) fn check_intrinsic_method_call(
         IntrinsicId::from_canonical_key(entry.faber_name),
         Some(IntrinsicId::Rope) | Some(IntrinsicId::Softmax)
     ) && reject_tensor_policy_args(checker, entry, explicit_type_args, args, span)
+    {
+        return Some(checker.error_type);
+    }
+    if matches!(entry.receiver, IntrinsicReceiver::List)
+        && matches!(
+            IntrinsicId::from_canonical_key(entry.faber_name),
+            Some(IntrinsicId::Sort) | Some(IntrinsicId::Sorted)
+        )
+        && reject_sort_policy_args(checker, entry, explicit_type_args, args, span)
     {
         return Some(checker.error_type);
     }
@@ -1057,7 +1158,14 @@ pub(super) fn check_intrinsic_method_call(
     }
 
     if matches!(entry.mir_kind, IntrinsicMirKind::HigherOrderSortBy) {
-        return Some(check_sort_by_key(checker, entry, ctx.inner, args, span));
+        return Some(check_sort_by_key(
+            checker,
+            entry,
+            ctx.inner,
+            explicit_type_args,
+            args,
+            span,
+        ));
     }
 
     if matches!(entry.receiver, IntrinsicReceiver::List)
@@ -1645,6 +1753,7 @@ fn check_sort_by_key(
     checker: &mut TypeChecker<'_>,
     entry: &MethodIntrinsic,
     inner: Option<TypeId>,
+    explicit_type_args: &[TypeId],
     args: &mut [HirCallArg],
     span: radix_lexer::Span,
 ) -> TypeId {
@@ -1654,13 +1763,40 @@ fn check_sort_by_key(
     let key = checker.fresh_infer();
     let key_fn = checker.types.function(simple_sig(vec![inner], key));
     let vacuum = checker.vacuum_type();
-    checker.check_call_args(&simple_sig(vec![key_fn], vacuum), args, span);
+    let ret = if matches!(entry.return_kind, IntrinsicReturnKind::Void) {
+        vacuum
+    } else {
+        checker.types.array(inner)
+    };
+    let sig = FuncSig {
+        type_params: interned_catalog_generics(checker, entry.generic),
+        params: vec![ParamType {
+            ty: key_fn,
+            mode: SemanticParamMode::Owned,
+            optional: false,
+            sponte: false,
+        }],
+        ret,
+        err: None,
+        is_async: false,
+        is_generator: false,
+        is_free: false,
+        is_pure: false,
+        is_readonly: false,
+    };
+    let result = checker.check_instantiated_call(&sig, explicit_type_args, args, span, None);
     if !matches!(entry.return_kind, IntrinsicReturnKind::Void) {
+        if result == checker.error_type {
+            return checker.error_type;
+        }
         // Preserve the historical result shape only for error recovery; the
         // diagnostic prevents this retired form from becoming analyzed output.
         checker.invalid_operand_types(ISSUE_SORTED_KEY_RETIRED, span);
         // The result stays the copy's `lista` so the refusal does not cascade.
-        return checker.types.array(inner);
+        return ret;
+    }
+    if result == checker.error_type {
+        return checker.error_type;
     }
     let key = checker.resolve_inferred_type(key);
     if key != checker.error_type && !checker.is_numeric(key) && !checker.is_text(key) {

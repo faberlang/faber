@@ -697,14 +697,16 @@ impl FunctionBuilder<'_> {
     /// Replace an addressable plain list with its sorted result for zero-argument `ordina`.
     ///
     /// Access markers are peeled for dispatch. Other receivers/methods/arities return `None`; the
-    /// successful operation stores back to the receiver and yields unit.
+    /// successful operation stores back to the receiver and yields unit. Descending sorts reverse
+    /// before and after the stable ascending sort so equal elements keep source order.
     pub(super) fn lower_lista_ordina(
         &mut self,
         receiver: &HirExpression,
         method_name: &str,
+        generic_args: &[TypeId],
         args: &[HirCallArg],
         expr: &HirExpression,
-    ) -> Option<MirOperand> {
+    ) -> Option<Result<MirOperand, ()>> {
         if method_name != "ordina" || !args.is_empty() {
             return None;
         }
@@ -713,16 +715,35 @@ impl FunctionBuilder<'_> {
             return None;
         }
 
-        let collection_ty = self.expr_ty(receiver)?;
-        let (place, ty) = self.lower_assignment_place_with_fallback(receiver, collection_ty)?;
-        let sorted = self.runtime_call_value(
-            MirIntrinsic::Collection(MirCollectionOp::Sort),
-            vec![MirOperand::Place(place.clone())],
-            ty,
-            expr.span,
-        );
+        let Some(descending) = self.resolve_list_sort_descending(receiver, generic_args, expr.span) else {
+            return Some(Err(()));
+        };
+        let Some(collection_ty) = self.expr_ty(receiver) else {
+            return Some(Err(()));
+        };
+        let Some((place, ty)) = self.lower_assignment_place_with_fallback(receiver, collection_ty) else {
+            return Some(Err(()));
+        };
+        let sorted = if descending {
+            let reversed = self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Reverse),
+                vec![MirOperand::Place(place.clone())],
+                ty,
+                expr.span,
+            );
+            let sorted =
+                self.runtime_call_value(MirIntrinsic::Collection(MirCollectionOp::Sort), vec![reversed], ty, expr.span);
+            self.runtime_call_value(MirIntrinsic::Collection(MirCollectionOp::Reverse), vec![sorted], ty, expr.span)
+        } else {
+            self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Sort),
+                vec![MirOperand::Place(place.clone())],
+                ty,
+                expr.span,
+            )
+        };
         self.assign(place, sorted, ty, expr.span);
-        Some(MirOperand::Constant(MirConstant::Unit))
+        Some(Ok(MirOperand::Constant(MirConstant::Unit)))
     }
 }
 

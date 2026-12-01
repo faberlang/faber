@@ -936,3 +936,145 @@ fn via_infer_call_checks_arguments_before_refusal() {
         fixture.result.diagnostics
     );
 }
+
+fn en_pass_config() -> crate::PassConfig {
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack"),
+    );
+    config
+}
+
+#[test]
+fn list_sort_direction_policy_admits_concrete_default_and_forwarded_in_en_and_la() {
+    let en = crate::test_support::analyze_source_with_config(
+        r#"class Item {
+    mut int key
+}
+
+fn forward_all<via Dir ∈ [asc, desc]>(mut list<int> xs, mut list<Item> items) → list<int> {
+    xs.sort<via Dir>()
+    items.sort<via Dir>(Item item ∴ item.key)
+    return xs.sorted<via Dir>()
+}
+
+main {
+    mut list<int> xs ← [3, 1, 2]
+    xs.sort()
+    xs.sort<via asc>()
+    xs.sort<via desc>()
+    let list<int> a ← xs.sorted()
+    let list<int> b ← xs.sorted<via asc>()
+    let list<int> c ← xs.sorted<via desc>()
+    mut list<Item> items ← [Item { key = 2 }, Item { key = 1 }]
+    items.sort(Item item ∴ item.key)
+    items.sort<via asc>(Item item ∴ item.key)
+    items.sort<via desc>(Item item ∴ item.key)
+    let list<int> d ← forward_all<via desc>(mut xs, mut items)
+    let int ? ← a.length() + b.length() + c.length() + d.length()
+}"#,
+        en_pass_config(),
+    );
+    accepts(&en);
+    // All direct sort method rows must record canonical Latin direction witnesses.
+    let directions: Vec<&str> = en
+        .result
+        .types
+        .resolved_generic_calls
+        .iter()
+        .filter_map(|row| row.policy_argument(&en.interner, "direction"))
+        .filter_map(|arg| match arg {
+            GenericPolicyArg::Policy(sym) => Some(en.interner.resolve(sym)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        directions,
+        vec![
+            "ascendens",
+            "ascendens",
+            "descendens",
+            "ascendens",
+            "ascendens",
+            "descendens",
+            "ascendens",
+            "ascendens",
+            "descendens",
+        ]
+    );
+
+    let la = crate::test_support::analyze_source_la(
+        r#"functio ordo<via Dir ∈ [ascendens, descendens]>(varia lista<numerus> xs) → lista<numerus> {
+    xs.ordina<via Dir>()
+    redde xs.ordinata<via Dir>()
+}
+
+incipit {
+    varia lista<numerus> xs ← [3, 1, 2]
+    xs.ordina<via descendens>()
+    sit lista<numerus> ys ← ordo<via descendens>(in xs)
+    sit numerus ? ← ys.longitudo()
+}"#,
+    );
+    accepts(&la);
+}
+
+#[test]
+fn list_sort_direction_policy_rejects_invalid_foreign_wide_and_retired_keyed() {
+    for (source, expected_issue) in [
+        (
+            "main { mut list<int> xs ← [1, 2]\n xs.sort<via full>() }",
+            "ordina_policy_invalid",
+        ),
+        (
+            "main { let list<int> xs ← [1, 2]\n let list<int> ys ← xs.sorted<via bogus>() }",
+            "ordina_policy_invalid",
+        ),
+        (
+            "main { mut list<int> xs ← [1, 2]\n xs.sort<via descendens>() }",
+            "ordina_policy_invalid",
+        ),
+        (
+            "main { mut list<int> xs ← [1, 2]\n xs.sort<via asc, via desc>() }",
+            "wrong_number_of_type_arguments",
+        ),
+        (
+            "main { mut list<int> xs ← [1, 2]\n xs.sort<via _>() }",
+            "policy_hole_unsolved",
+        ),
+        (
+            "main { mut list<int> xs ← [1, 2]\n xs.sort<_>() }",
+            "policy_hole_requires_via",
+        ),
+        (
+            "fn f<via Dir>(mut list<int> xs) { xs.sort<via Dir>() }\nmain {}",
+            "policy_domain_not_subset",
+        ),
+        (
+            "fn f<via Dir ∈ [asc, full]>(mut list<int> xs) { xs.sort<via Dir>() }\nmain {}",
+            "policy_domain_not_subset",
+        ),
+        (
+            "class Item { mut int key }\nmain { let list<Item> xs ← [Item { key = 1 }]\n let list<Item> ys ← xs.sorted<via desc>(Item x ∴ x.key) }",
+            "sorted_key_retired",
+        ),
+        (
+            "class Item { mut int key }\nmain { let list<Item> xs ← [Item { key = 1 }]\n let list<Item> ys ← xs.sorted<via full>(Item x ∴ x.key) }",
+            "ordina_policy_invalid",
+        ),
+    ] {
+        let fixture = crate::test_support::analyze_source_with_config(source, en_pass_config());
+        rejects_with_issue(&fixture, expected_issue);
+    }
+
+    let la_foreign = crate::test_support::analyze_source_la(
+        "incipit { varia lista<numerus> xs ← [1, 2]\n xs.ordina<via desc>() }",
+    );
+    rejects_with_issue(&la_foreign, "ordina_policy_invalid");
+
+    let la_retired = crate::test_support::analyze_source_la(
+        "genus Item { varia numerus clavis }\nincipit { sit lista<Item> xs ← [Item { clavis = 1 }]\n sit lista<Item> ys ← xs.ordinata<via descendens>(Item x ∴ x.clavis) }",
+    );
+    rejects_with_issue(&la_retired, "sorted_key_retired");
+}

@@ -2652,6 +2652,124 @@ incipit {
 }
 
 #[test]
+fn lowers_list_sort_direction_policy_and_forwarded_clones() {
+    let en_pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("English locale pack");
+    let source = r#"
+class Item {
+    mut int key
+}
+
+fn order_copy<via Dir ∈ [asc, desc]>(list<int> xs) → list<int> {
+    return xs.sorted<via Dir>()
+}
+
+fn order_in_place<via Dir ∈ [asc, desc]>(mut list<int> xs) {
+    xs.sort<via Dir>()
+}
+
+main {
+    mut list<int> xs ← [3, 1, 2]
+    xs.sort<via desc>()
+    let list<int> ys ← xs.sorted<via desc>()
+    mut list<Item> items ← [Item { key = 2 }, Item { key = 1 }]
+    items.sort<via desc>(Item item ∴ item.key)
+    let list<int> fwd_asc ← order_copy<via asc>(xs)
+    let list<int> fwd_desc ← order_copy<via desc>(xs)
+    order_in_place<via desc>(mut xs)
+    print ys.length(), fwd_asc.length(), fwd_desc.length()
+}
+"#;
+    let config = Config::default()
+        .with_target(Target::MirClif)
+        .with_resolved_locale_pack(en_pack);
+    let session = Session::new(config.clone());
+    let mut unit = crate::driver::analyze_source(&session, "sort_policy.fab", source, AnalyzeRequest::default())
+        .expect("analysis succeeds");
+    crate::driver::qualify_for_target(&mut unit, &config, "sort_policy.fab", source)
+        .expect("qualification specializes forwarded policy clones");
+    let specialized_names: Vec<String> = unit
+        .hir
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            crate::hir::HirItemKind::Function(func) => Some(unit.interner.resolve(func.name).to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        specialized_names
+            .iter()
+            .any(|name| name == "order_copy__ascendens"),
+        "ascending specialized clone missing: {specialized_names:?}"
+    );
+    assert!(
+        specialized_names
+            .iter()
+            .any(|name| name == "order_copy__descendens"),
+        "descending specialized clone missing: {specialized_names:?}"
+    );
+    assert!(
+        specialized_names
+            .iter()
+            .any(|name| name == "order_in_place__descendens"),
+        "in-place descending specialized clone missing: {specialized_names:?}"
+    );
+    let dump = dump_analyzed_unit(unit.application_view()).expect("MIR lowering succeeds");
+    assert!(
+        dump.contains("runtime collection reverse"),
+        "descending sort must bracket with reverse:\n{dump}"
+    );
+    assert!(
+        dump.contains("runtime collection sort_by_keys"),
+        "keyed descending sort must use sort_by_keys:\n{dump}"
+    );
+}
+
+#[test]
+fn executes_list_sort_direction_policy_corpus_cases_on_mir_runner() {
+    let en_pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("English locale pack");
+    let la_pack = crate::locale::latin_locale_pack();
+    for (name, pack, fixture) in [
+        (
+            "sort-method-direction-policy",
+            en_pack.clone(),
+            include_str!("../../../../corpus/behavior/ordina-key/sort-method-direction-policy/main.fab"),
+        ),
+        (
+            "sort-method-direction-policy-la",
+            la_pack.clone(),
+            include_str!("../../../../corpus/behavior/ordina-key/sort-method-direction-policy-la/main.fab"),
+        ),
+        (
+            "sort-method-direction-policy-forward",
+            en_pack,
+            include_str!("../../../../corpus/behavior/ordina-key/sort-method-direction-policy-forward/main.fab"),
+        ),
+        (
+            "sort-method-direction-policy-forward-la",
+            la_pack,
+            include_str!("../../../../corpus/behavior/ordina-key/sort-method-direction-policy-forward-la/main.fab"),
+        ),
+    ] {
+        let (_, rest) = fixture.split_once("+++ faber\n").expect("faber section");
+        let (source, expected) = rest
+            .split_once("\n+++ text stdout\n")
+            .expect("stdout section");
+        let expected_lines: Vec<&str> = expected.lines().collect();
+        let config = Config::default()
+            .with_target(Target::MirClif)
+            .with_resolved_locale_pack(pack);
+        let session = Session::new(config);
+        let mut host = crate::mir::BufferHost::default();
+        crate::mir::run_source(&session, name, source, &mut host)
+            .unwrap_or_else(|error| panic!("{name} must run cleanly: {error:?}"));
+        assert_eq!(host.stdout_lines, expected_lines, "stdout mismatch for {name}");
+    }
+}
+
+#[test]
 fn lowers_list_copy_view_methods() {
     let dump = dump_source(
         r"

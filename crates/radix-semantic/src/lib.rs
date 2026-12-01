@@ -1482,6 +1482,9 @@ fn intern_catalog_generic_names(interner: &mut Interner) {
                 interner.intern(word);
             }
         }
+        for word in entry.valid_via_words {
+            interner.intern(word);
+        }
     }
     for entry in radix_intrinsics::NAMESPACE_INTRINSICS {
         for param in entry.generic {

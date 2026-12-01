@@ -3755,11 +3755,19 @@ surfaces are not Norma declarations.
 
 `第一個` and `ultima` are ordinary method names, not transform keywords.
 
-`ordina(key)` sorts a `lista` in place by a key selector. The zero-argument
-forms `ordina()` / `排序()` sort by the element's natural order; `排序()`
-returns a new list and leaves the receiver untouched. These sorts are **stable**.
-The key selector's result must be a number or `textus`; other key types are
-rejected. `排序(key)` is retired (`SEM011:sorted_key_retired`); use the
+`ordina[<經由 升序 | 降序>](key)` (en `.sort[<via asc | desc>](key)`)
+sorts a `lista` in place by a key selector. The zero-argument forms
+`ordina[<經由 升序 | 降序>]()` and `排序[<經由 升序 | 降序>]()`
+(en `.sort()` / `.sorted()`) sort by the element's natural order; `排序`
+returns a new list and leaves the receiver untouched. The direction policy
+generic defaults to `升序` (en `asc`), accepts only the active pack's
+direction words (no glyph sugar; invalid words report
+`SEM011:ordina_policy_invalid`), and forwards through an enclosing `<經由 Dir>`
+policy parameter whose domain is a subset of those direction words. These sorts
+are **stable** in both directions, and coexist with the allocating
+`排序 經由 升序 | 降序 取自 xs` expression. The key selector's
+result must be a number or `textus`; other key types are rejected.
+`排序[<經由 ...>](key)` is retired (`SEM011:sorted_key_retired`); use the
 keyed `排序 經由 升序 取自 xs 設為 x { 傳回 key }` expression for a copy.
 
 `取自` is used for iteration (`遍歷 取自 items 設為 x`) and imports (`匯入 取自 "path"`).

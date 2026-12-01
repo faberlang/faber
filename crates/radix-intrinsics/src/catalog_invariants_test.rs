@@ -171,7 +171,7 @@ fn empty_generic_rows_reject_angle_brackets_and_declared_rows_are_explicit() {
                 IntrinsicReceiver::List | IntrinsicReceiver::Tensor,
                 "sectio",
                 1
-            )
+            ) | (IntrinsicReceiver::List, "ordina" | "ordinata", 0 | 1)
         ) {
             continue;
         }
@@ -261,6 +261,31 @@ fn catalog_row_policy_words_are_isolated_metadata() {
     assert!(plain.admits_via_word("causal"));
     assert_eq!(rope.generic_arity(), 2);
     assert_eq!(softmax.generic_arity(), 1);
+}
+
+#[test]
+fn list_sort_rows_declare_optional_direction_policy() {
+    for (name, arity) in [
+        ("ordina", 0),
+        ("ordina", 1),
+        ("ordinata", 0),
+        ("ordinata", 1),
+    ] {
+        let row = lookup_method_generic(IntrinsicReceiver::List, name, 1, arity)
+            .unwrap_or_else(|| panic!("expected generic list sort row {name}/{arity}"));
+        assert_eq!(row.generic_arity(), 1);
+        assert_eq!(row.generic[0].name, "direction");
+        assert_eq!(row.generic[0].sort, GenericParamSort::Policy);
+        assert_eq!(
+            row.generic[0].default,
+            Some(crate::CatalogGenericDefault::PolicyWord("ascendens"))
+        );
+        assert_eq!(row.valid_via_words, &["ascendens", "descendens"]);
+        assert!(row.admits_via_word("ascendens"));
+        assert!(row.admits_via_word("descendens"));
+        assert!(!row.admits_via_word("full"));
+        assert!(lookup_method_generic(IntrinsicReceiver::List, name, 0, arity).is_none());
+    }
 }
 
 #[test]
