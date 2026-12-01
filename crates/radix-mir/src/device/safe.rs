@@ -997,7 +997,7 @@ impl<'a> DeviceSafeClassifier<'a> {
                 // row's leaf.
                 first_field_projection(&place.projections).is_some_and(|name| {
                     layout.fields.iter().any(|candidate| {
-                        candidate.name == name && is_narrow_field_element(candidate)
+                        candidate.name == name && is_narrow_view_element(candidate.element)
                     })
                 })
             }
@@ -1301,18 +1301,6 @@ impl<'a> DeviceSafeClassifier<'a> {
         None
     }
 
-    /// Whether a parameter place reads an admitted named field chain: the chain walk
-    /// must end on a real field, and parameters take no index or lane projections and
-    /// no whole-parameter reads.
-    fn parameter_field_chain_admitted(
-        &self,
-        root_fields: &[MirStructField],
-        projections: &[MirProjection],
-    ) -> bool {
-        self.parameter_chain_leaf(root_fields, projections)
-            .is_some()
-    }
-
     /// Apply parameter-specific projection rules before the generic device projection set. Cached
     /// structs and records permit named field-chain reads that walk nested record layouts;
     /// record views permit an index plus field and optional index/lane suffix. Lane field places
@@ -1381,7 +1369,8 @@ impl<'a> DeviceSafeClassifier<'a> {
         layout: &MirStructLayout,
         projections: &[MirProjection],
     ) -> Option<&'static str> {
-        (!self.parameter_field_chain_admitted(&layout.fields, projections))
+        self.parameter_chain_leaf(&layout.fields, projections)
+            .is_none()
             .then_some(SHAPE_GENUS_PARAM_PROJECTION)
     }
 
@@ -2053,11 +2042,6 @@ fn is_narrow_view_element(element: MirDeviceViewElement) -> bool {
             MirScalarLayout::F16 | MirScalarLayout::I8 | MirScalarLayout::U8
         )
     )
-}
-
-/// Whether a struct-field element is a narrow scalar carrier (`f16`, `i8`, `u8`).
-fn is_narrow_field_element(field: &MirStructField) -> bool {
-    is_narrow_view_element(field.element)
 }
 
 /// Scalar element set for explicit register vectors, distinct from standalone scalar admission.
