@@ -26,8 +26,7 @@ fn stride() → int {
 
 main {
     print reduce via sum exclusive bound() step stride() let i {
-        print "body"
-        return i + 1
+        return 1 / (i - i)
     }
 }
 
