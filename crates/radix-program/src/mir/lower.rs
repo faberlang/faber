@@ -2520,42 +2520,26 @@ pub(super) fn lower_unit_with_air_imports<'a>(
     let bundle = super::air_backward::prepare_with_imports(&mut unit.analysis, imported_air)
         .map_err(|message| vec![mir_lowering_diag(&unit.path, message)])?;
 
-    let result = if unit.analysis.cli_program.is_some() {
+    let mut options = radix_mir_lower::lower::MirLoweringOptions {
+        kernel_lowering,
+        infer_kernel_helpers,
+        imported_function_params: std::sync::Arc::new(
+            imported_function_params
+                .iter()
+                .map(|(def, params)| (*def, params.clone()))
+                .collect(),
+        ),
+        ..Default::default()
+    };
+    if unit.analysis.cli_program.is_some() {
         let fields = cli_entry_records
             .get(&unit.path)
             .cloned()
             .unwrap_or_default();
-        lower_analyzed_unit(
-            unit.analysis.application_view(),
-            radix_mir_lower::lower::MirLoweringOptions {
-                cli_parsed_record_fields_by_type: std::sync::Arc::new(fields.into_iter().collect()),
-                kernel_lowering,
-                infer_kernel_helpers,
-                imported_function_params: std::sync::Arc::new(
-                    imported_function_params
-                        .iter()
-                        .map(|(def, params)| (*def, params.clone()))
-                        .collect(),
-                ),
-                ..Default::default()
-            },
-        )
-    } else {
-        lower_analyzed_unit(
-            unit.analysis.application_view(),
-            radix_mir_lower::lower::MirLoweringOptions {
-                kernel_lowering,
-                infer_kernel_helpers,
-                imported_function_params: std::sync::Arc::new(
-                    imported_function_params
-                        .iter()
-                        .map(|(def, params)| (*def, params.clone()))
-                        .collect(),
-                ),
-                ..Default::default()
-            },
-        )
-    };
+        options.cli_parsed_record_fields_by_type =
+            std::sync::Arc::new(fields.into_iter().collect());
+    }
+    let result = lower_analyzed_unit(unit.analysis.application_view(), options);
     let mut lowered = result.map_err(|errors| {
         errors
             .into_iter()
