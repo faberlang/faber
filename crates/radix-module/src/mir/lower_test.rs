@@ -55,6 +55,47 @@ fn dump_source(source: &str) -> String {
 }
 
 #[test]
+fn list_sum_checked_store_clif_object_has_wide_trap() {
+    for (fixture, suffix) in [
+        (
+            include_str!("../../../../corpus/behavior/lista/a-list-sum-at-the-cap-is-a-checked-store/main.fab"),
+            " does not fit in `i64` (declaration of `s`)",
+        ),
+        (
+            include_str!("../../../../corpus/behavior/lista/a-list-sum-overflow-at-assignment/main.fab"),
+            " does not fit in `i64` (assignment to `s`)",
+        ),
+    ] {
+        let source = fixture
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split_once("\n+++ text stderr")
+            .unwrap()
+            .0;
+        let session = Session::new(la_config().with_target(Target::MirClif));
+        let result = crate::driver::compile(&session, "test.fab", source, ModuleCompileRequest::default());
+        assert!(result.success(), "{:?}", result.diagnostics);
+        let Some(crate::Output::ClifObject(object)) = result.output else {
+            panic!("no object")
+        };
+        for name in [
+            "__faber_clif_v1_list_sum_wide",
+            "__faber_clif_v1_trap_store_wide",
+            suffix,
+        ] {
+            assert!(
+                object
+                    .bytes
+                    .windows(name.len())
+                    .any(|w| w == name.as_bytes()),
+                "missing {name}"
+            );
+        }
+    }
+}
+
+#[test]
 fn air_rank1_tensor_iteration_lowers_and_compiles_for_clif() {
     let source = r#"
 @ radix { lane = "air" }
