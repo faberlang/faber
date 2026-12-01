@@ -30,8 +30,6 @@ use radix_syntax::{
 };
 
 /// Stable issue argument for the redundant-public-member warning, independent of rendering.
-const ISSUE_REDUNDANT_MEMBER_PUBLICA: &str = "redundant_member_publica";
-
 /// Canonical visibility marker recognized by the file-namespace model.
 ///
 /// The same markers describe declarations and members, but defaults and access
@@ -135,17 +133,20 @@ fn push_protecta_diagnostics(
     for annotation in annotations {
         if is_protecta(annotation, interner) {
             errors.push(
-                SemanticError::structured(SemanticErrorKind::AnnotationInvalid, annotation.span)
-                    .with_arg("issue", "protecta_reserved")
-                    .with_arg("annotation", AnnotationFamily::Protected.at_label())
-                    .with_arg(
-                        AnnotationFamily::Public.canonical_name(),
-                        AnnotationFamily::Public.at_label(),
-                    )
-                    .with_arg(
-                        AnnotationFamily::Private.canonical_name(),
-                        AnnotationFamily::Private.at_label(),
-                    ),
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::ProtectedReserved,
+                    SemanticErrorKind::AnnotationInvalid,
+                    annotation.span,
+                )
+                .with_arg("annotation", AnnotationFamily::Protected.at_label())
+                .with_arg(
+                    AnnotationFamily::Public.canonical_name(),
+                    AnnotationFamily::Public.at_label(),
+                )
+                .with_arg(
+                    AnnotationFamily::Private.canonical_name(),
+                    AnnotationFamily::Private.at_label(),
+                ),
             );
         }
     }
@@ -173,10 +174,13 @@ fn check_declaration_visibility(
         let (first, _) = tiers[0];
         let (second, span) = tiers[1];
         errors.push(
-            SemanticError::structured(SemanticErrorKind::ConflictingVisibility, span)
-                .with_arg("issue", "conflicting_visibility")
-                .with_arg("first", tier_spelling(first))
-                .with_arg("second", tier_spelling(second)),
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::ConflictingVisibility,
+                SemanticErrorKind::ConflictingVisibility,
+                span,
+            )
+            .with_arg("first", tier_spelling(first))
+            .with_arg("second", tier_spelling(second)),
         );
     }
 }
@@ -199,11 +203,11 @@ fn check_genus_member_annotations(
     for annotation in annotations {
         if visibility_tier(annotation, interner) == Some(VisibilityTier::Publica) {
             errors.push(
-                SemanticError::structured(
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::RedundantMemberPublic,
                     SemanticErrorKind::Warning(WarningKind::RedundantMemberVisibility),
                     annotation.span,
                 )
-                .with_arg("issue", ISSUE_REDUNDANT_MEMBER_PUBLICA)
                 .with_arg("annotation", tier_spelling(VisibilityTier::Publica)),
             );
         }

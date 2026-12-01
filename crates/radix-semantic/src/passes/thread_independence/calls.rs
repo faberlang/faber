@@ -53,8 +53,9 @@ use radix_lexer::{Interner, Symbol};
 /// this bound does not prescribe a backend's inlining policy.
 pub(super) const MAX_INLINE_DEPTH: usize = 8;
 
-/// The issue a reduction term reports: the thread issue is about loops.
-const REDUCTION_EFFECT_ISSUE: &str = "reducta_body_effect";
+/// The diagnostic ID a reduction term reports: the thread issue is about loops.
+const REDUCTION_EFFECT_ISSUE: radix_diagnostics::DiagnosticId =
+    radix_diagnostics::DiagnosticId::ReductionBodyEffect;
 
 /// What an instance-method callee takes from its receiver.
 pub(super) struct Receiver {
@@ -576,7 +577,7 @@ impl<'a> BodyProof<'a> {
         types: &'a TypeTable,
         interner: &'a Interner,
         numeric_params: &'a FxHashMap<Symbol, radix_syntax::NumericParamKind>,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
     ) -> Self {
         Self {
             aliases,
@@ -1080,9 +1081,12 @@ impl ReductionTerms<'_> {
                     .any(|s| !is_owned_root(owned, s.root))
             {
                 proof.errors.push(
-                    SemanticError::structured(SemanticErrorKind::TypeMismatch, access.span)
-                        .with_arg("issue", REDUCTION_EFFECT_ISSUE)
-                        .with_arg("reason", "captured_mut_host"),
+                    SemanticError::from_id(
+                        REDUCTION_EFFECT_ISSUE,
+                        SemanticErrorKind::TypeMismatch,
+                        access.span,
+                    )
+                    .with_arg("reason", "captured_mut_host"),
                 );
             }
         }
@@ -1203,9 +1207,12 @@ struct CarriedPurity<'a, 'e> {
 impl CarriedPurity<'_, '_> {
     fn report(&mut self, span: radix_lexer::Span, reason: &'static str) {
         self.errors.push(
-            SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
-                .with_arg("issue", REDUCTION_EFFECT_ISSUE)
-                .with_arg("reason", reason),
+            SemanticError::from_id(
+                REDUCTION_EFFECT_ISSUE,
+                SemanticErrorKind::TypeMismatch,
+                span,
+            )
+            .with_arg("reason", reason),
         );
     }
 

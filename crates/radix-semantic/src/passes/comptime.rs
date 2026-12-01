@@ -47,13 +47,8 @@ use radix_types::{AppliedArg, TypeId, TypeParamConstraint};
 use std::borrow::Cow;
 use std::collections::VecDeque;
 
-// Stable issue arguments identify the failed rule independently of diagnostic locale.
-const ISSUE_FORBIDDEN: &str = "praefixum_forbidden";
-const ISSUE_CYCLE: &str = "constant_cycle";
-const ISSUE_CAPTURES_LOCAL: &str = "praefixum_captures_local";
 /// Canonical receiver spelling used in capture diagnostics, independent of the reader's locale.
 const RECEIVER_NAME: &str = "ego";
-const ISSUE_TYPE_PARAMETER: &str = "praefixum_type_parameter";
 
 /// Initializer storage category, used to locate a site for later literal substitution.
 ///
@@ -336,20 +331,26 @@ pub fn check(hir: &HirModule, types: &TypeTable, interner: &Interner) -> Vec<Sem
                     .map(|name| interner.resolve(*name).to_owned()),
             );
             errors.push(
-                SemanticError::structured(SemanticErrorKind::PraefixumInvalid, violation.span)
-                    .with_arg("issue", ISSUE_FORBIDDEN)
-                    .with_arg("name", interner.resolve(site.name))
-                    .with_arg("effect", violation.effect)
-                    .with_arg("chain", chain.join(" → ")),
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::ComptimeForbidden,
+                    SemanticErrorKind::PraefixumInvalid,
+                    violation.span,
+                )
+                .with_arg("name", interner.resolve(site.name))
+                .with_arg("effect", violation.effect)
+                .with_arg("chain", chain.join(" → ")),
             );
         }
     }
     errors.extend(standalone_errors(hir, types, interner, &scan));
     if let Err(cycle) = graph.order(&sites) {
         errors.push(
-            SemanticError::structured(SemanticErrorKind::CircularDependency, cycle.span)
-                .with_arg("issue", ISSUE_CYCLE)
-                .with_arg("name", interner.resolve(cycle.name)),
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::ConstantCycle,
+                SemanticErrorKind::CircularDependency,
+                cycle.span,
+            )
+            .with_arg("name", interner.resolve(cycle.name)),
         );
     }
     errors
@@ -464,18 +465,24 @@ fn standalone_errors(
             && let Some(captured) = captured_name(&walk, root, interner)
         {
             errors.push(
-                SemanticError::structured(SemanticErrorKind::PraefixumInvalid, init.span)
-                    .with_arg("issue", ISSUE_CAPTURES_LOCAL)
-                    .with_arg("name", name)
-                    .with_arg("captured", captured),
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::ComptimeCapturesLocal,
+                    SemanticErrorKind::PraefixumInvalid,
+                    init.span,
+                )
+                .with_arg("name", name)
+                .with_arg("captured", captured),
             );
         }
         if let Some(param) = walk.param {
             errors.push(
-                SemanticError::structured(SemanticErrorKind::PraefixumInvalid, init.span)
-                    .with_arg("issue", ISSUE_TYPE_PARAMETER)
-                    .with_arg("name", name)
-                    .with_arg("param", interner.resolve(param)),
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::ComptimeTypeParameter,
+                    SemanticErrorKind::PraefixumInvalid,
+                    init.span,
+                )
+                .with_arg("name", name)
+                .with_arg("param", interner.resolve(param)),
             );
         }
     };

@@ -24,15 +24,18 @@ use radix_hir::{
 };
 use radix_lexer::{Interner, Span};
 
+use radix_diagnostics::DiagnosticId;
+
 /// Issue name for cross-module numeric-generic calls that have no package specialization route.
 pub const ISSUE_CROSS_MODULE_UNSPECIALIZED: &str = "numeric_param_cross_module_unspecialized";
-/// Same issue the concrete store rule reports for a constant outside its slot.
-const ISSUE_STORE_CONSTANT_OUT_OF_RANGE: &str = "store_constant_out_of_range";
+/// Same diagnostic ID the concrete store rule reports for a constant outside its slot.
+const ISSUE_STORE_CONSTANT_OUT_OF_RANGE: DiagnosticId = DiagnosticId::StoreConstantOutOfRange;
 /// Concrete bits refusals re-applied to `bits B` instances (same identities as `typecheck::bits`).
-const ISSUE_BITS_LITERAL_OUT_OF_RANGE: &str = "bits_literal_out_of_range";
-const ISSUE_BITS_CONVERSION_WIDTH_MISMATCH: &str = "bits_conversion_width_mismatch";
-const ISSUE_BITS_VIA_CLAUSE_REQUIRED: &str = "bits_via_clause_required";
-const ISSUE_BITS_VIA_CLAUSE_NOT_ALLOWED: &str = "bits_via_clause_not_allowed";
+const ISSUE_BITS_LITERAL_OUT_OF_RANGE: DiagnosticId = DiagnosticId::BitsLiteralOutOfRange;
+const ISSUE_BITS_CONVERSION_WIDTH_MISMATCH: DiagnosticId =
+    DiagnosticId::BitsConversionWidthMismatch;
+const ISSUE_BITS_VIA_CLAUSE_REQUIRED: DiagnosticId = DiagnosticId::BitsViaClauseRequired;
+const ISSUE_BITS_VIA_CLAUSE_NOT_ALLOWED: DiagnosticId = DiagnosticId::BitsViaClauseNotAllowed;
 
 /// Bit width of a fixed binary scalar (`bN`, `iN`, `uN`, `fN`); `None` for anything else.
 fn fixed_bit_width(types: &TypeTable, ty: radix_types::TypeId) -> Option<u32> {
@@ -181,9 +184,8 @@ struct InstanceConstantStoreChecker<'a> {
 }
 
 impl InstanceConstantStoreChecker<'_> {
-    fn push(&mut self, kind: SemanticErrorKind, issue: &'static str, span: Span) {
-        self.errors
-            .push(SemanticError::structured(kind, span).with_arg("issue", issue));
+    fn push(&mut self, kind: SemanticErrorKind, id: DiagnosticId, span: Span) {
+        self.errors.push(SemanticError::from_id(id, kind, span));
     }
 
     /// A written integer typed by a concrete `bN` must fit its unsigned width (the
@@ -550,15 +552,27 @@ impl InstanceConstantStoreChecker<'_> {
             Type::Complex(component) => {
                 if let Err(issue) = radix_types::validate_complex_component(self.types, *component)
                 {
-                    let issue_name =
-                        crate::passes::typecheck::complex::complex_component_issue_name(issue);
+                    let id = match issue {
+                        radix_types::ComplexComponentIssue::UnsignedFloat => {
+                            DiagnosticId::ComplexComponentUnsignedFloat
+                        }
+                        radix_types::ComplexComponentIssue::ExponentOnlyFloat => {
+                            DiagnosticId::ComplexComponentExponentOnlyFloat
+                        }
+                        radix_types::ComplexComponentIssue::PolicyFloat => {
+                            DiagnosticId::ComplexComponentPolicyFloat
+                        }
+                        radix_types::ComplexComponentIssue::NotBinaryFloat => {
+                            DiagnosticId::ComplexComponentNotBinaryFloat
+                        }
+                    };
                     let duplicate = self.errors.iter().any(|existing| {
                         existing.kind == SemanticErrorKind::LoweringError
                             && existing.span == span
-                            && existing.issue() == Some(issue_name)
+                            && existing.diagnostic_id == Some(id)
                     });
                     if !duplicate {
-                        self.push(SemanticErrorKind::LoweringError, issue_name, span);
+                        self.push(SemanticErrorKind::LoweringError, id, span);
                     }
                 }
             }
@@ -639,10 +653,13 @@ impl HirVisitor for InstanceConstantStoreChecker<'_> {
             && !(lo..=hi).contains(&value)
         {
             self.errors.push(
-                SemanticError::structured(SemanticErrorKind::TypeMismatch, source.span)
-                    .with_arg("issue", ISSUE_STORE_CONSTANT_OUT_OF_RANGE)
-                    .with_arg("value", value.to_string())
-                    .with_arg("slot", width.faber_marker()),
+                SemanticError::from_id(
+                    ISSUE_STORE_CONSTANT_OUT_OF_RANGE,
+                    SemanticErrorKind::TypeMismatch,
+                    source.span,
+                )
+                .with_arg("value", value.to_string())
+                .with_arg("slot", width.faber_marker()),
             );
         }
         walk_expr(self, expr);
@@ -729,9 +746,12 @@ impl CrossModuleNumericCallChecker<'_> {
 
     fn push_error(&mut self, span: Span, callee: String) {
         self.errors.push(
-            SemanticError::structured(SemanticErrorKind::OperandTypesInvalid, span)
-                .with_arg("issue", ISSUE_CROSS_MODULE_UNSPECIALIZED)
-                .with_arg("callee", callee),
+            SemanticError::from_id(
+                DiagnosticId::NumericParamCrossModuleUnspecialized,
+                SemanticErrorKind::OperandTypesInvalid,
+                span,
+            )
+            .with_arg("callee", callee),
         );
     }
 }

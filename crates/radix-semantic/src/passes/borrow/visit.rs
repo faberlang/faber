@@ -9,12 +9,10 @@
 use super::state::{BindingFlags, BorrowKind, Rebind};
 use super::views::{captured_view, closure_captures_tensor_view};
 use super::{
-    BorrowChecker, ISSUE_BOUNDED_BUFFER_CAPTURE, ISSUE_TENSOR_VIEW_ESCAPE,
-    ISSUE_TENSOR_VIEW_READ_ONLY, own_arg,
+    BorrowChecker, ISSUE_ASSIGN_TO_DE_PARAMETER, ISSUE_BOUNDED_BUFFER_CAPTURE,
+    ISSUE_TENSOR_VIEW_ESCAPE, ISSUE_TENSOR_VIEW_READ_ONLY, own_arg,
 };
-use crate::{
-    ISSUE_ASSIGN_TO_DE_PARAMETER, SemanticError, SemanticErrorKind, Type, TypeId, TypeTable,
-};
+use crate::{SemanticError, SemanticErrorKind, Type, TypeId, TypeTable};
 use handroll::FxHashSet;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
@@ -472,9 +470,12 @@ impl BorrowChecker<'_> {
                 .def_spelling(def_id)
                 .unwrap_or_else(|| "<view>".to_owned());
             self.errors.push(
-                SemanticError::structured(SemanticErrorKind::LifetimeMismatch, span)
-                    .with_arg("issue", "ref_view_escape_closure")
-                    .with_arg("name", name),
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::RefViewEscapeClosure,
+                    SemanticErrorKind::LifetimeMismatch,
+                    span,
+                )
+                .with_arg("name", name),
             );
         }
         self.check_bounded_buffer_captures(body, span);
@@ -509,9 +510,11 @@ impl BorrowChecker<'_> {
         let mut captures: Vec<DefId> = finder.captures.into_iter().collect();
         captures.sort_by_key(|def_id| def_id.0);
         for def_id in captures {
-            let mut error =
-                SemanticError::structured(SemanticErrorKind::BoundedBufferCapture, span)
-                    .with_arg("issue", ISSUE_BOUNDED_BUFFER_CAPTURE);
+            let mut error = SemanticError::from_id(
+                ISSUE_BOUNDED_BUFFER_CAPTURE,
+                SemanticErrorKind::BoundedBufferCapture,
+                span,
+            );
             if let Some(name) = self.def_spelling(def_id) {
                 error = error.with_arg("name", name);
             }

@@ -26,14 +26,16 @@ use radix_hir::{
 };
 use radix_lexer::Interner;
 
-const ISSUE_CALL_ARG: &str = "live_tuus_cursor_call_arg";
-const ISSUE_RETURN: &str = "live_tuus_cursor_return";
-const ISSUE_STRUCT: &str = "live_tuus_cursor_struct";
-const ISSUE_REASSIGN: &str = "live_tuus_cursor_reassign";
-const ISSUE_COPY: &str = "live_tuus_cursor_copy";
-const ISSUE_CONVERSION: &str = "live_tuus_cursor_conversio";
-const ISSUE_DIRECT_INITIALIZER: &str = "live_tuus_cursor_direct_initializer";
-const ISSUE_VALUE: &str = "live_tuus_cursor_value";
+use radix_diagnostics::DiagnosticId;
+
+const ISSUE_CALL_ARG: DiagnosticId = DiagnosticId::LiveTuusCursorCallArg;
+const ISSUE_RETURN: DiagnosticId = DiagnosticId::LiveTuusCursorReturn;
+const ISSUE_STRUCT: DiagnosticId = DiagnosticId::LiveTuusCursorStruct;
+const ISSUE_REASSIGN: DiagnosticId = DiagnosticId::LiveTuusCursorReassign;
+const ISSUE_COPY: DiagnosticId = DiagnosticId::LiveTuusCursorCopy;
+const ISSUE_CONVERSION: DiagnosticId = DiagnosticId::LiveTuusCursorConversion;
+const ISSUE_DIRECT_INITIALIZER: DiagnosticId = DiagnosticId::LiveTuusCursorDirectInitializer;
+const ISSUE_VALUE: DiagnosticId = DiagnosticId::LiveTuusCursorValue;
 
 /// Reject unsupported uses of direct `tuus.cursor()` calls and their bound locals.
 ///
@@ -172,7 +174,7 @@ impl LiveTuusCursorEscapeChecker<'_> {
     }
 
     /// Unclassified direct-call uses get the direct-initializer refusal identity.
-    fn issue_for_tuus_cursor_escape(context: EscapeContext) -> &'static str {
+    fn issue_for_tuus_cursor_escape(context: EscapeContext) -> DiagnosticId {
         match context {
             EscapeContext::CallArg => ISSUE_CALL_ARG,
             EscapeContext::Return => ISSUE_RETURN,
@@ -183,7 +185,7 @@ impl LiveTuusCursorEscapeChecker<'_> {
     }
 
     /// Bound paths distinguish copying/storage contexts from ordinary value extraction.
-    fn issue_for_bound_cursor_escape(context: EscapeContext) -> &'static str {
+    fn issue_for_bound_cursor_escape(context: EscapeContext) -> DiagnosticId {
         match context {
             EscapeContext::CallArg => ISSUE_CALL_ARG,
             EscapeContext::Return => ISSUE_RETURN,
@@ -195,11 +197,12 @@ impl LiveTuusCursorEscapeChecker<'_> {
     }
 
     /// Keep one structured finding per witness; callers may receive overlapping spans.
-    fn error(&mut self, issue: &str, span: radix_lexer::Span) {
-        self.errors.push(
-            SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
-                .with_arg("issue", issue),
-        );
+    fn error(&mut self, id: DiagnosticId, span: radix_lexer::Span) {
+        self.errors.push(SemanticError::from_id(
+            id,
+            SemanticErrorKind::TypeMismatch,
+            span,
+        ));
     }
 }
 

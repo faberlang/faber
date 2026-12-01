@@ -16,10 +16,6 @@ use radix_syntax::{MatchStmt, Pattern, PatternBind, TypeExprKind};
 use super::expr::{resolve_expr, resolve_variant_ident};
 use super::stmt::{define_symbol, parent_variant_names, resolve_if_body, subject_member_set};
 use super::suggestions::{edit_distance, name_suggestion_distance_threshold, name_suggestion_key};
-use super::{
-    ISSUE_DISCERNE_ARM_NOT_MEMBER, ISSUE_DISCERNE_LITERAL_ARM_NOT_IN_CLOSED_SET,
-    ISSUE_NAME_NOT_VARIANT, ISSUE_UNKNOWN_VARIANT, ISSUE_VARIANT_AMBIGUOUS,
-};
 
 /// Resolve subjects before creating the match and per-arm binding scopes.
 ///
@@ -89,9 +85,12 @@ pub(super) fn resolve_discerne(
 /// localized prose; boolean and absent literals are handled separately by the caller.
 fn push_closed_set_refusal(span: radix_lexer::Span, errors: &mut Vec<SemanticError>) {
     errors.push(
-        SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
-            .with_arg("issue", ISSUE_DISCERNE_LITERAL_ARM_NOT_IN_CLOSED_SET)
-            .with_arg("pattern", "literal"),
+        SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::MatchLiteralArmNotInClosedSet,
+            SemanticErrorKind::TypeMismatch,
+            span,
+        )
+        .with_arg("pattern", "literal"),
     );
 }
 
@@ -219,9 +218,12 @@ fn arm_not_member_error(
     members: &[String],
 ) -> SemanticError {
     let spelling = interner.resolve(ident.name);
-    let error = SemanticError::structured(SemanticErrorKind::TypeMismatch, ident.span)
-        .with_arg("issue", ISSUE_DISCERNE_ARM_NOT_MEMBER)
-        .with_arg("name", spelling.to_owned());
+    let error = SemanticError::from_id(
+        radix_diagnostics::DiagnosticId::MatchArmNotMember,
+        SemanticErrorKind::TypeMismatch,
+        ident.span,
+    )
+    .with_arg("name", spelling.to_owned());
     with_member_suggestion(error, interner, ident, members)
 }
 
@@ -236,8 +238,11 @@ pub(super) fn elige_case_not_member_error(
     ident: &radix_syntax::Ident,
     members: &[String],
 ) -> SemanticError {
-    let error = SemanticError::structured(SemanticErrorKind::VariableUndefined, ident.span)
-        .with_arg("issue", ISSUE_UNKNOWN_VARIANT);
+    let error = SemanticError::from_id(
+        radix_diagnostics::DiagnosticId::UnknownVariant,
+        SemanticErrorKind::VariableUndefined,
+        ident.span,
+    );
     with_member_suggestion(error, interner, ident, members)
 }
 
@@ -309,10 +314,11 @@ fn resolve_ident_pattern(
     match resolver.lookup_variant_bare(ident.name) {
         BareVariantLookup::Single(_) => {}
         BareVariantLookup::Ambiguous { .. } => {
-            errors.push(
-                SemanticError::structured(SemanticErrorKind::VariableUndefined, ident.span)
-                    .with_arg("issue", ISSUE_VARIANT_AMBIGUOUS),
-            );
+            errors.push(SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::VariantAmbiguous,
+                SemanticErrorKind::VariableUndefined,
+                ident.span,
+            ));
         }
         BareVariantLookup::None => {
             let names_type = resolver.lookup_type(ident.name).is_some()
@@ -387,10 +393,11 @@ pub(super) fn resolve_deep_qualified_variant_path(
     match resolver.qualified_variant_path(&symbols) {
         QualifiedVariantPathLookup::Variant(_) => {}
         QualifiedVariantPathLookup::UnknownVariant | QualifiedVariantPathLookup::NotQualified => {
-            errors.push(
-                SemanticError::structured(SemanticErrorKind::VariableUndefined, last.span)
-                    .with_arg("issue", ISSUE_UNKNOWN_VARIANT),
-            );
+            errors.push(SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::UnknownVariant,
+                SemanticErrorKind::VariableUndefined,
+                last.span,
+            ));
         }
     }
 }
@@ -436,10 +443,11 @@ pub(super) fn resolve_variant_path_without_enum_parent(
     match resolver.qualified_variant_path(&symbols) {
         QualifiedVariantPathLookup::Variant(_) => {}
         QualifiedVariantPathLookup::UnknownVariant => {
-            errors.push(
-                SemanticError::structured(SemanticErrorKind::VariableUndefined, last.span)
-                    .with_arg("issue", ISSUE_UNKNOWN_VARIANT),
-            );
+            errors.push(SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::UnknownVariant,
+                SemanticErrorKind::VariableUndefined,
+                last.span,
+            ));
         }
         QualifiedVariantPathLookup::NotQualified => {
             // A two-segment path naming an imported type (`geo.Circle`) is a
@@ -471,23 +479,26 @@ pub(super) fn report_non_variant_suffix(
 ) {
     match resolver.lookup(suffix.name) {
         Some(_) => {
-            errors.push(
-                SemanticError::structured(SemanticErrorKind::VariableUndefined, suffix.span)
-                    .with_arg("issue", ISSUE_NAME_NOT_VARIANT),
-            );
+            errors.push(SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::NameNotVariant,
+                SemanticErrorKind::VariableUndefined,
+                suffix.span,
+            ));
         }
         None => match resolver.lookup_variant_bare(suffix.name) {
             BareVariantLookup::Ambiguous { .. } => {
-                errors.push(
-                    SemanticError::structured(SemanticErrorKind::VariableUndefined, suffix.span)
-                        .with_arg("issue", ISSUE_VARIANT_AMBIGUOUS),
-                );
+                errors.push(SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::VariantAmbiguous,
+                    SemanticErrorKind::VariableUndefined,
+                    suffix.span,
+                ));
             }
             BareVariantLookup::Single(_) | BareVariantLookup::None => {
-                errors.push(
-                    SemanticError::structured(SemanticErrorKind::VariableUndefined, suffix.span)
-                        .with_arg("issue", ISSUE_UNKNOWN_VARIANT),
-                );
+                errors.push(SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::UnknownVariant,
+                    SemanticErrorKind::VariableUndefined,
+                    suffix.span,
+                ));
             }
         },
     }

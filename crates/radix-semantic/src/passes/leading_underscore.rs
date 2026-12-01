@@ -24,7 +24,8 @@ use radix_syntax::{
     Param, Pattern, PatternBind, Program, Stmt, StmtKind, Visitor, walk_expr, walk_stmt,
 };
 
-const ISSUE_LEADING_UNDERSCORE: &str = "leading_underscore";
+const ISSUE_LEADING_UNDERSCORE: radix_diagnostics::DiagnosticId =
+    radix_diagnostics::DiagnosticId::LeadingUnderscore;
 
 /// Declaration category carried by the structured warning's `kind` argument.
 ///
@@ -110,11 +111,11 @@ impl Checker<'_> {
         let name = self.interner.resolve(ident.name);
         if has_leading_underscore(name) {
             self.warnings.push(
-                SemanticError::structured(
+                SemanticError::from_id(
+                    ISSUE_LEADING_UNDERSCORE,
                     SemanticErrorKind::Warning(WarningKind::LeadingUnderscore),
                     ident.span,
                 )
-                .with_arg("issue", ISSUE_LEADING_UNDERSCORE)
                 .with_arg("name", name)
                 .with_arg("kind", kind.spelling()),
             );

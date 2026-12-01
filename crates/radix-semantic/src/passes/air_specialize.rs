@@ -90,11 +90,11 @@ impl AirSpecializationReport {
         self.unmatched_policy_dispatches
             .iter()
             .map(|&span| {
-                crate::SemanticError::structured(
+                crate::SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::PolicyArgOutsideDomain,
                     crate::SemanticErrorKind::OperandTypesInvalid,
                     span,
                 )
-                .with_arg("issue", "policy_arg_outside_domain")
             })
             .collect()
     }

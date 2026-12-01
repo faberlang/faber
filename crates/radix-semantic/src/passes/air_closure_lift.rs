@@ -321,14 +321,17 @@ impl<'a> LiftVisitor<'a> {
             .iter()
             .map(|capture| format!("{:?}", capture.span))
             .collect::<Vec<_>>();
-        SemanticError::structured(SemanticErrorKind::AirPurityViolation, closure_span)
-            .with_arg("issue", "closure_capture")
-            .with_arg("lane", "air")
-            .with_arg("capture", names.join(", "))
-            .with_arg("capture_name", names.join(", "))
-            .with_arg("captures", names.join(", "))
-            .with_arg("capture_span", spans.join(", "))
-            .with_arg("capture_spans", spans.join(", "))
+        SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::ClosureCapture,
+            SemanticErrorKind::AirPurityViolation,
+            closure_span,
+        )
+        .with_arg("lane", "air")
+        .with_arg("capture", names.join(", "))
+        .with_arg("capture_name", names.join(", "))
+        .with_arg("captures", names.join(", "))
+        .with_arg("capture_span", spans.join(", "))
+        .with_arg("capture_spans", spans.join(", "))
     }
 
     /// Missing definition names are recoverable for diagnostics; do not perform textual lookup.

@@ -46,15 +46,18 @@ pub fn is_contract_annotation(annotation: &Annotation, _interner: &Interner) -> 
 }
 
 /// Keep profile refusals in the annotation diagnostic category with machine-readable reasons.
-fn error(span: Span, issue: &str, reason: &str) -> SemanticError {
-    SemanticError::structured(SemanticErrorKind::AnnotationInvalid, span)
-        .with_arg("issue", issue)
+fn error(span: Span, id: radix_diagnostics::DiagnosticId, reason: &str) -> SemanticError {
+    SemanticError::from_id(id, SemanticErrorKind::AnnotationInvalid, span)
         .with_arg("reason", reason)
 }
 
 /// A valid form the experimental EVM contract profile does not admit yet.
 fn not_yet(span: Span, reason: &str) -> SemanticError {
-    error(span, "evm_contract_unsupported_not_yet", reason)
+    error(
+        span,
+        radix_diagnostics::DiagnosticId::EvmContractUnsupportedNotYet,
+        reason,
+    )
 }
 
 /// Check marker placement and EVM payload on the top-level statements of a parsed program.
@@ -84,7 +87,7 @@ pub fn validate_syntax(program: &Program, interner: &Interner) -> Vec<SemanticEr
             if !matches!(stmt.kind, StmtKind::Class(_)) {
                 errors.push(error(
                     annotation.span,
-                    "contract_annotation_invalid",
+                    radix_diagnostics::DiagnosticId::ContractAnnotationInvalid,
                     "class_required",
                 ));
                 continue;
@@ -98,7 +101,7 @@ pub fn validate_syntax(program: &Program, interner: &Interner) -> Vec<SemanticEr
             let AnnotationKind::Braced(braced) = &annotation.kind else {
                 errors.push(error(
                     annotation.span,
-                    "contract_annotation_invalid",
+                    radix_diagnostics::DiagnosticId::ContractAnnotationInvalid,
                     "target_payload_required",
                 ));
                 continue;
@@ -112,7 +115,7 @@ pub fn validate_syntax(program: &Program, interner: &Interner) -> Vec<SemanticEr
             if !valid {
                 errors.push(error(
                     annotation.span,
-                    "contract_annotation_invalid",
+                    radix_diagnostics::DiagnosticId::ContractAnnotationInvalid,
                     "evm_target_payload_required",
                 ));
             }
@@ -152,7 +155,7 @@ fn reject_non_class_annotation(
     if is_contract_annotation(annotation, interner) {
         errors.push(error(
             annotation.span,
-            "contract_annotation_invalid",
+            radix_diagnostics::DiagnosticId::ContractAnnotationInvalid,
             "class_required",
         ));
     }

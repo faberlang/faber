@@ -79,7 +79,6 @@ pub(super) use suggestions::semantic_name_suggestion;
 
 // Diagnostic issue keys are machine-readable identities, not rendered messages. Keep
 // phase-specific error kinds and named arguments at the reporting sites below.
-const ISSUE_DUPLICATE_DEFINITION: &str = "duplicate_definition";
 const ISSUE_EMPTY_QUALIFIED_TYPE_PATH: &str = "empty_qualified_type_path";
 const ISSUE_EMPTY_UNION_TYPE: &str = "empty_union_type";
 const ISSUE_EMPTY_INTERSECTION_TYPE: &str = "empty_intersection_type";
@@ -100,7 +99,6 @@ const ISSUE_MATRIX_MISSING_FIGURA: &str = "matrix_missing_figura";
 const ISSUE_MATRIX_SHAPE_TWO_DIM: &str = "matrix_shape_two_dim";
 const ISSUE_MISSING_TYPE_ALIAS_SYMBOL: &str = "missing_type_alias_symbol";
 const ISSUE_MISSING_TYPE_SYMBOL_INFO: &str = "missing_type_symbol_info";
-const ISSUE_NAME_NOT_VARIANT: &str = "name_not_variant";
 const ISSUE_NAME_NOT_TYPE: &str = "name_not_type";
 const ISSUE_PRECISION_MARKER_PARAMS: &str = "precision_marker_params";
 const ISSUE_PRECISION_MARKER_SHAPE: &str = "precision_marker_shape";
@@ -117,10 +115,6 @@ const ISSUE_SERMO_ARITY: &str = "sermo_arity";
 const ISSUE_SERMO_MISSING_BUILTIN: &str = "sermo_missing_builtin";
 const ISSUE_SCRINIUM_MISSING_BUILTIN: &str = "scrinium_missing_builtin";
 const ISSUE_SERIES_PARAMS: &str = "series_params";
-const ISSUE_SCHEMA_DUPLICATE_VISIBLE: &str = "schema_duplicate_visible";
-const ISSUE_SCHEMA_DUPLICATE_SOURCE: &str = "schema_duplicate_source";
-const ISSUE_SCHEMA_UNKNOWN_TYPE: &str = "schema_unknown_type";
-const ISSUE_SCHEMA_NESTED_COLUMN: &str = "schema_nested_column";
 const ISSUE_SPARSA_ELEMENT_NON_NUMERIC: &str = "sparsa_element_non_numeric";
 const ISSUE_SPARSA_INCOMPLETE: &str = "sparsa_incomplete";
 const ISSUE_SPARSA_MISSING_FIGURA: &str = "sparsa_missing_figura";
@@ -128,25 +122,14 @@ const ISSUE_TENSOR_INCOMPLETE: &str = "tensor_incomplete";
 const ISSUE_TENSOR_MISSING_FIGURA: &str = "tensor_missing_figura";
 const ISSUE_TYPE_ALIAS_CYCLE: &str = "type_alias_cycle";
 const ISSUE_TYPE_NAME_NOT_TYPE: &str = "type_name_not_type";
-const ISSUE_VARIANT_AMBIGUOUS: &str = "variant_ambiguous";
-const ISSUE_DISCERNE_LITERAL_ARM_NOT_IN_CLOSED_SET: &str = "discerne_literal_arm_not_in_closed_set";
-const ISSUE_DISCERNE_ARM_NOT_MEMBER: &str = "discerne_arm_not_member";
 const ISSUE_UNION_ONLY_NIHIL: &str = "union_only_nihil";
-/// `x est V` where `V` names a value rather than a type-test target.
-const ISSUE_EST_VALUE_RHS: &str = "est_value_rhs";
 const ISSUE_UNKNOWN_TYPE_LOWERING: &str = "unknown_type_lowering_error";
-const ISSUE_NAME_NOT_VALUE: &str = "name_not_value";
 const ISSUE_OUTPUT_WORD_SHADOWED: &str = "output_word_shadowed";
 const ISSUE_MATH_WORD_SHADOWED: &str = "math_word_shadowed";
-const ISSUE_NAMESPACE_MISSING_EXPORT: &str = "namespace_missing_export";
-const ISSUE_SCRIBE_CALLEE: &str = "scribe_callee";
-const ISSUE_SELECTIVE_IMPORT_MISSING_MEMBER: &str = "selective_import_missing_member";
-const ISSUE_UNKNOWN_IDENTIFIER: &str = "unknown_identifier";
 const ISSUE_UNKNOWN_NAMESPACE: &str = "unknown_namespace";
 const ISSUE_UNKNOWN_QUALIFIED_TYPE: &str = "unknown_qualified_type";
 const ISSUE_UNKNOWN_TYPE_NAME: &str = "unknown_type_name";
 const ISSUE_UNKNOWN_TYPE: &str = "unknown_type";
-const ISSUE_UNKNOWN_VARIANT: &str = "unknown_variant";
 const ISSUE_VECTOR_INCOMPLETE: &str = "vector_incomplete";
 const ISSUE_VECTOR_MISSING_WIDTH: &str = "vector_missing_width";
 const ISSUE_VECTOR_WIDTH_SINGLE_DIM: &str = "vector_width_single_dim";
@@ -311,9 +294,36 @@ fn unknown_type_name_error(name: &str, span: radix_lexer::Span) -> SemanticError
     undefined_type_error(issue, span)
 }
 
-/// Build a type-namespace diagnostic with a stable issue argument.
+/// Build a type-namespace diagnostic with its central-registry [`DiagnosticId`].
 fn undefined_type_error(issue: &'static str, span: radix_lexer::Span) -> SemanticError {
-    SemanticError::structured(SemanticErrorKind::TypeUndefined, span).with_arg("issue", issue)
+    use radix_diagnostics::DiagnosticId;
+    let id = match issue {
+        "bounded_capacity_not_natural" => DiagnosticId::ResolveBoundedCapacityNotNatural,
+        "figura_type_param_in_index" => DiagnosticId::ResolveShapeTypeParamInIndex,
+        "figura_unknown_index" => DiagnosticId::SemanticShapeUnknownIndex,
+        "invalid_precision_marker" => DiagnosticId::SemanticInvalidPrecisionMarker,
+        "name_not_type" => DiagnosticId::NameNotType,
+        "precision_marker_params" => DiagnosticId::PrecisionMarkerParams,
+        "precision_marker_shape" => DiagnosticId::SemanticPrecisionMarkerShape,
+        "qualified_type_middle_not_namespace" => {
+            DiagnosticId::SemanticQualifiedTypeMiddleNotNamespace
+        }
+        "qualified_type_not_exported" => DiagnosticId::SemanticQualifiedTypeNotExported,
+        "qualified_type_prefix_not_namespace" => {
+            DiagnosticId::SemanticQualifiedTypePrefixNotNamespace
+        }
+        WidthLowerIssue::REMOVED_DECIMAL_WIDTH => DiagnosticId::SemanticRemovedDecimalWidthD32,
+        "schema_unknown_type" => DiagnosticId::SchemaUnknownType,
+        "unknown_namespace" => DiagnosticId::SemanticUnknownNamespace,
+        "unknown_qualified_type" => DiagnosticId::UnknownQualifiedType,
+        "unknown_type" => DiagnosticId::UnknownType,
+        WidthLowerIssue::WIDTH_MARKER_PARAMS => DiagnosticId::SemanticWidthMarkerParams,
+        _ => {
+            debug_assert!(false, "unregistered resolve SEM002 issue: {issue}");
+            DiagnosticId::UnknownType
+        }
+    };
+    SemanticError::from_id(id, SemanticErrorKind::TypeUndefined, span)
 }
 
 /// Translate a precision-parser failure into this pass's type diagnostic keys.
@@ -328,14 +338,172 @@ fn instans_precision_marker_error(
     undefined_type_error(issue, span)
 }
 
-/// Build a shape/kind mismatch diagnostic without rendering localized text.
+/// Build a shape/kind mismatch diagnostic with its central-registry [`DiagnosticId`].
 fn type_mismatch_error(issue: &'static str, span: radix_lexer::Span) -> SemanticError {
-    SemanticError::structured(SemanticErrorKind::TypeMismatch, span).with_arg("issue", issue)
+    use radix_diagnostics::DiagnosticId;
+    let id = match issue {
+        "atomic_arity" => DiagnosticId::SemanticAtomicArity010,
+        "atomic_element" => DiagnosticId::SemanticAtomicElement010,
+        "atomic_incomplete" => DiagnosticId::SemanticAtomicIncomplete010,
+        "figura_not_index_param" => DiagnosticId::SemanticShapeNotIndexParam010,
+        "matrix_incomplete" => DiagnosticId::SemanticMatrixIncomplete010,
+        "matrix_missing_figura" => DiagnosticId::SemanticMatrixMissingShape010,
+        "matrix_shape_two_dim" => DiagnosticId::SemanticMatrixShapeTwoDim010,
+        "sparsa_incomplete" => DiagnosticId::SemanticSparsaIncomplete010,
+        "sparsa_missing_figura" => DiagnosticId::SemanticSparsaMissingShape010,
+        "tensor_incomplete" => DiagnosticId::SemanticTensorIncomplete010,
+        "tensor_missing_figura" => DiagnosticId::SemanticTensorMissingShape010,
+        "vector_incomplete" => DiagnosticId::VectorIncomplete,
+        "vector_missing_width" => DiagnosticId::VectorMissingWidth,
+        _ => {
+            debug_assert!(false, "unregistered resolve SEM010 issue: {issue}");
+            DiagnosticId::SemanticTensorIncomplete010
+        }
+    };
+    SemanticError::from_id(id, SemanticErrorKind::TypeMismatch, span)
+}
+
+/// Map a resolve/type-lowering SEM008 issue key onto its central-registry [`DiagnosticId`].
+fn lowering_diagnostic_id(issue: &'static str) -> radix_diagnostics::DiagnosticId {
+    use radix_diagnostics::DiagnosticId;
+    match issue {
+        "ascii_format_hint_not_capacity" => DiagnosticId::SemanticAsciiFormatHintNotCapacity,
+        "atomic_arity" => DiagnosticId::SemanticAtomicArity,
+        "atomic_element" => DiagnosticId::SemanticAtomicElement,
+        "atomic_incomplete" => DiagnosticId::SemanticAtomicIncomplete,
+        "bounded_capacity_not_natural" => DiagnosticId::BoundedCapacityNotNatural,
+        "capacity_hole_requires_size" => DiagnosticId::CapacityHoleRequiresSize,
+        WidthLowerIssue::CAPACITY_NEEDS_SIZE => DiagnosticId::CapacityNeedsSize,
+        "complex_arity" => DiagnosticId::ComplexArity,
+        "complex_component_exponent_only_float" => DiagnosticId::ComplexComponentExponentOnlyFloat,
+        "complex_component_not_binary_float" => DiagnosticId::ComplexComponentNotBinaryFloat,
+        "complex_component_policy_float" => DiagnosticId::ComplexComponentPolicyFloat,
+        "complex_component_unsigned_float" => DiagnosticId::ComplexComponentUnsignedFloat,
+        "copia_arity" => DiagnosticId::CopiaArity,
+        "cursor_arity" => DiagnosticId::CursorArity,
+        "empty_intersection_type" => DiagnosticId::EmptyIntersectionType,
+        "empty_qualified_type_path" => DiagnosticId::EmptyQualifiedTypePath,
+        "empty_union_type" => DiagnosticId::EmptyUnionType,
+        "figura_arithmetic_invalid" => DiagnosticId::ShapeArithmeticInvalid,
+        "figura_not_index_param" => DiagnosticId::SemanticShapeNotIndexParam,
+        "figura_type_param_in_index" => DiagnosticId::ShapeTypeParamInIndex,
+        "figura_unknown_index" => DiagnosticId::SemanticShapeUnknownIndex008,
+        "generic_policy_argument_in_type_position" => {
+            DiagnosticId::GenericPolicyArgumentInTypePosition
+        }
+        "generic_size_argument_in_type_position" => DiagnosticId::GenericSizeArgumentInTypePosition,
+        "instans_precision_params" => DiagnosticId::InstansPrecisionParams,
+        "intersection_primitive_operand" => DiagnosticId::IntersectionPrimitiveOperand,
+        "intervallum_arity" => DiagnosticId::IntervalArity,
+        "intervallum_bound" => DiagnosticId::IntervalBound,
+        "intervallum_step_bound_not_integer" => DiagnosticId::IntervalStepBoundNotInteger,
+        "intervallum_step_must_be_constant" => DiagnosticId::IntervalStepMustBeConstant,
+        "invalid_precision_marker" => DiagnosticId::SemanticInvalidPrecisionMarker008,
+        "iuncta_type_arg_shape" => DiagnosticId::TupleTypeArgShape,
+        "iuncta_union_type_arg_unsupported" => DiagnosticId::TupleUnionTypeArgUnsupported,
+        WidthLowerIssue::LIST_COUNT_NEEDS_SIZE => DiagnosticId::ListCountNeedsSize,
+        "lista_arity" => DiagnosticId::ListArity,
+        "matrix_incomplete" => DiagnosticId::SemanticMatrixIncomplete,
+        "matrix_missing_figura" => DiagnosticId::SemanticMatrixMissingShape,
+        "matrix_shape_two_dim" => DiagnosticId::SemanticMatrixShapeTwoDim,
+        "missing_type_alias_symbol" => DiagnosticId::MissingTypeAliasSymbol,
+        "missing_type_symbol_info" => DiagnosticId::MissingTypeSymbolInfo,
+        WidthLowerIssue::MODULAR_WORD_UNSIGNED_WIDTH_REQUIRED => {
+            DiagnosticId::ModularWordUnsignedWidthRequired
+        }
+        WidthLowerIssue::MODULAR_WORD_WIDTH_REQUIRED => DiagnosticId::ModularWordWidthRequired,
+        WidthLowerIssue::MODULAR_WORD_WIDTH_SHAPE => DiagnosticId::ModularWordWidthShape,
+        WidthLowerIssue::PARAM_FLOAT_EXTENT_NOT_STATIC => DiagnosticId::ParamFloatExtentNotStatic,
+        WidthLowerIssue::PARAM_FLOAT_INVALID_FORMAT => DiagnosticId::ParamFloatInvalidFormat,
+        WidthLowerIssue::PARAM_INT_EXTENT_NOT_STATIC => DiagnosticId::ParamIntExtentNotStatic,
+        WidthLowerIssue::PARAM_INT_INVALID_WIDTH => DiagnosticId::ParamIntInvalidWidth,
+        "policy_hole_in_signature" => DiagnosticId::PolicyHoleInSignature,
+        "precision_marker_shape" => DiagnosticId::SemanticPrecisionMarkerShape008,
+        "primitive_params" => DiagnosticId::PrimitiveParams,
+        "promissum_arity" => DiagnosticId::PromiseArity,
+        "qualified_type_middle_not_namespace" => {
+            DiagnosticId::SemanticQualifiedTypeMiddleNotNamespace008
+        }
+        "qualified_type_not_exported" => DiagnosticId::SemanticQualifiedTypeNotExported008,
+        "qualified_type_prefix_not_namespace" => {
+            DiagnosticId::SemanticQualifiedTypePrefixNotNamespace008
+        }
+        "queue_arity" => DiagnosticId::QueueArity,
+        WidthLowerIssue::RANGED_LIST_BOUND_NEGATIVE => DiagnosticId::RangedListBoundNegative,
+        WidthLowerIssue::RANGED_LIST_BOUND_NOT_CONSTANT => DiagnosticId::RangedListBoundNotConstant,
+        WidthLowerIssue::RANGED_LIST_POLICY_WORD => DiagnosticId::RangedListPolicyWord,
+        WidthLowerIssue::RANGED_LIST_EMPTY => DiagnosticId::RangedListRangeEmpty,
+        WidthLowerIssue::RANGED_ARITY => DiagnosticId::RangedPolicyArity,
+        WidthLowerIssue::RANGED_BOUND_NOT_CONSTANT => DiagnosticId::RangedPolicyBoundNotConstant,
+        WidthLowerIssue::RANGED_BOUND_VALUE_NAME => DiagnosticId::RangedPolicyBoundValueName,
+        WidthLowerIssue::RANGED_FLOAT_BOUND_ON_INTEGER => {
+            DiagnosticId::RangedPolicyFloatBoundIntegerWidth
+        }
+        WidthLowerIssue::RANGED_EMPTY => DiagnosticId::RangedPolicyRangeEmpty,
+        WidthLowerIssue::RANGED_OUTSIDE_WIDTH => DiagnosticId::RangedPolicyRangeOutsideWidth,
+        WidthLowerIssue::RANGED_UNSIGNED_NEGATIVE => {
+            DiagnosticId::RangedPolicyUnsignedNegativeBound
+        }
+        WidthLowerIssue::RANGED_WIDTH_UNSUPPORTED => DiagnosticId::RangedPolicyWidthUnsupported,
+        WidthLowerIssue::RANGED_POLICY_WORD_REQUIRED => DiagnosticId::RangedPolicyWordRequired,
+        WidthLowerIssue::REMOVED_DECIMAL_WIDTH => DiagnosticId::SemanticRemovedDecimalWidthD32008,
+        WidthLowerIssue::SATURATING_WORD_WIDTH_REQUIRED => {
+            DiagnosticId::SaturatingWordWidthRequired
+        }
+        WidthLowerIssue::SATURATING_WORD_WIDTH_SHAPE => DiagnosticId::SaturatingWordWidthShape,
+        "schema_nested_column" => DiagnosticId::SchemaNestedColumn,
+        "scrinium_arity" => DiagnosticId::ScriniumArity,
+        "scrinium_missing_builtin" => DiagnosticId::ScriniumMissingBuiltin,
+        "series_params" => DiagnosticId::SeriesParams,
+        "sermo_arity" => DiagnosticId::StreamArity,
+        "sermo_missing_builtin" => DiagnosticId::StreamMissingBuiltin,
+        "size_lift_negative" => DiagnosticId::LowerSizeLiftNegative,
+        "sparsa_element_non_numeric" => DiagnosticId::SparsaElementNotNumeric,
+        "sparsa_incomplete" => DiagnosticId::SemanticSparsaIncomplete,
+        "sparsa_missing_figura" => DiagnosticId::SemanticSparsaMissingShape,
+        "stack_arity" => DiagnosticId::StackArity,
+        "tabula_arity" => DiagnosticId::MapArity,
+        "tabulae_arity" => DiagnosticId::TabulaeArity,
+        crate::numeric_width::TENSOR_ELEMENT_UNBOUNDED_ISSUE => {
+            DiagnosticId::TensorElementUnbounded
+        }
+        "tensor_incomplete" => DiagnosticId::SemanticTensorIncomplete,
+        "tensor_missing_figura" => DiagnosticId::SemanticTensorMissingShape,
+        WidthLowerIssue::TRAPPING_WORD_WIDTH_REQUIRED => DiagnosticId::TrappingWordWidthRequired,
+        WidthLowerIssue::TRAPPING_WORD_WIDTH_SHAPE => DiagnosticId::TrappingWordWidthShape,
+        "type_alias_cycle" => DiagnosticId::LowerTypeAliasCycle,
+        "type_name_not_type" => DiagnosticId::TypeNameNotType,
+        "union_only_nihil" => DiagnosticId::UnionOnlyNone,
+        "unknown_namespace" => DiagnosticId::SemanticUnknownNamespace008,
+        "unknown_type_lowering_error" => DiagnosticId::UnknownTypeLoweringError,
+        "unknown_type_name" => DiagnosticId::UnknownTypeName,
+        "unknown_variant" => DiagnosticId::LowerUnknownVariant,
+        WidthLowerIssue::UNSUPPORTED_MODULAR_WORD_WIDTH => {
+            DiagnosticId::UnsupportedModularWordWidth
+        }
+        WidthLowerIssue::UNSUPPORTED_SATURATING_WORD_WIDTH => {
+            DiagnosticId::UnsupportedSaturatingWordWidth
+        }
+        WidthLowerIssue::UNSUPPORTED_TRAPPING_WORD_WIDTH => {
+            DiagnosticId::UnsupportedTrappingWordWidth
+        }
+        WidthLowerIssue::VECTOR_WIDTH_NEEDS_SIZE => DiagnosticId::VectorWidthNeedsSize,
+        "vector_width_single_dim" => DiagnosticId::VectorWidthSingleDim,
+        WidthLowerIssue::WIDTH_MARKER_PARAMS => DiagnosticId::SemanticWidthMarkerParams008,
+        _ => {
+            debug_assert!(false, "unregistered resolve SEM008 issue: {issue}");
+            DiagnosticId::UnknownTypeLoweringError
+        }
+    }
 }
 
 /// Build a declaration-type lowering diagnostic at the caller's source anchor.
 fn lowering_error(issue: &'static str, span: radix_lexer::Span) -> SemanticError {
-    SemanticError::structured(SemanticErrorKind::LoweringError, span).with_arg("issue", issue)
+    SemanticError::from_id(
+        lowering_diagnostic_id(issue),
+        SemanticErrorKind::LoweringError,
+        span,
+    )
 }
 
 /// Preserve the collection-specific arity issue under the lowering-error kind.

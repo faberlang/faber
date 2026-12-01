@@ -74,9 +74,9 @@ pub fn ad_route_is_reserved(route: &str) -> bool {
             .is_some_and(|prefix| prefix == RESERVED_AD_ROUTE_PREFIX)
 }
 
-/// Construct a placement/shape diagnostic with a stable issue key rather than localized prose.
-fn invalid(span: Span, issue: &'static str) -> SemanticError {
-    SemanticError::structured(SemanticErrorKind::AnnotationInvalid, span).with_arg("issue", issue)
+/// Construct a placement/shape diagnostic with a central-registry diagnostic ID.
+fn invalid(span: Span, id: radix_diagnostics::DiagnosticId) -> SemanticError {
+    SemanticError::from_id(id, SemanticErrorKind::AnnotationInvalid, span)
 }
 
 /// Preserve annotation order and spans while selecting parsed route symbols.
@@ -165,7 +165,7 @@ fn reject_misplaced(annotations: &[Annotation], errors: &mut Vec<SemanticError>)
     for (annotation, _) in ad_annotations(annotations) {
         errors.push(invalid(
             annotation.span,
-            "answer_handler_not_top_level_functio",
+            radix_diagnostics::DiagnosticId::AnswerHandlerNotTopLevelFunction,
         ));
     }
 }
@@ -192,22 +192,38 @@ fn check_handler(
     };
     let span = first.span;
     for (extra, _) in ads.iter().skip(1) {
-        errors.push(invalid(extra.span, "answer_handler_multiple_routes"));
+        errors.push(invalid(
+            extra.span,
+            radix_diagnostics::DiagnosticId::AnswerHandlerMultipleRoutes,
+        ));
     }
     if !func.type_params.is_empty() {
-        errors.push(invalid(span, "answer_handler_generic"));
+        errors.push(invalid(
+            span,
+            radix_diagnostics::DiagnosticId::AnswerHandlerGeneric,
+        ));
     }
     if all().any(|a| matches!(a.kind, AnnotationKind::Kernel(_))) {
-        errors.push(invalid(span, "answer_handler_kernel"));
+        errors.push(invalid(
+            span,
+            radix_diagnostics::DiagnosticId::AnswerHandlerKernel,
+        ));
     }
     if all().any(|a| annotation_named(a, interner, "externa")) {
-        errors.push(invalid(span, "answer_handler_externa"));
+        errors.push(invalid(
+            span,
+            radix_diagnostics::DiagnosticId::AnswerHandlerExtern,
+        ));
     } else if func.body.is_none() {
-        errors.push(invalid(span, "answer_handler_bodyless"));
+        errors.push(invalid(
+            span,
+            radix_diagnostics::DiagnosticId::AnswerHandlerBodyless,
+        ));
     }
     if func.params.len() > 1 {
         errors.push(
-            invalid(span, "answer_handler_arity").with_arg("count", func.params.len().to_string()),
+            invalid(span, radix_diagnostics::DiagnosticId::AnswerHandlerArity)
+                .with_arg("count", func.params.len().to_string()),
         );
     }
 
@@ -215,21 +231,30 @@ fn check_handler(
     // handler-shape errors above still allow this first route to reserve its in-file name.
     let route = interner.resolve(route_sym);
     if !ad_route_shape_is_valid(route) {
-        errors.push(invalid(span, "answer_route_shape").with_arg("route", route));
+        errors.push(
+            invalid(span, radix_diagnostics::DiagnosticId::AnswerRouteShape)
+                .with_arg("route", route),
+        );
         return;
     }
     if ad_route_is_reserved(route) {
-        errors.push(invalid(span, "answer_route_reserved").with_arg("route", route));
+        errors.push(
+            invalid(span, radix_diagnostics::DiagnosticId::AnswerRouteReserved)
+                .with_arg("route", route),
+        );
         return;
     }
     let handler = interner.resolve(func.name.name).to_owned();
     if let Some(first_handler) = served.get(route) {
         errors.push(
-            SemanticError::structured(SemanticErrorKind::DefinitionDuplicate, span)
-                .with_arg("issue", "ad_route_duplicate")
-                .with_arg("route", route)
-                .with_arg("first", first_handler.clone())
-                .with_arg("second", handler),
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::AdRouteDuplicate,
+                SemanticErrorKind::DefinitionDuplicate,
+                span,
+            )
+            .with_arg("route", route)
+            .with_arg("first", first_handler.clone())
+            .with_arg("second", handler),
         );
         return;
     }

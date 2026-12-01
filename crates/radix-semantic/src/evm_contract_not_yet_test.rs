@@ -11,11 +11,19 @@ fn evm_profile_not_yet_issue_carries_the_not_yet_suffix() {
     for (refusal, suffixed) in [
         (not_yet(span, "fields"), true),
         (
-            error(span, "evm_contract_unsupported", "multiple_contracts"),
+            error(
+                span,
+                radix_diagnostics::DiagnosticId::EvmContractUnsupported,
+                "multiple_contracts",
+            ),
             false,
         ),
         (
-            error(span, "contract_annotation_invalid", "class_required"),
+            error(
+                span,
+                radix_diagnostics::DiagnosticId::ContractAnnotationInvalid,
+                "class_required",
+            ),
             false,
         ),
     ] {

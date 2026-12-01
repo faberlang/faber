@@ -47,13 +47,15 @@ use radix_hir::{
 };
 use radix_lexer::{Interner, Symbol};
 
-// Issue strings distinguish assignment discipline from typecheck's lvalue/type errors.
-const ISSUE_IMMUTABLE_SECOND_ASSIGNMENT: &str = "immutable_second_assignment";
+use radix_diagnostics::DiagnosticId;
+
+// Central-registry diagnostic IDs distinguish assignment discipline from typecheck's lvalue/type errors.
+const ISSUE_IMMUTABLE_SECOND_ASSIGNMENT: DiagnosticId = DiagnosticId::ImmutableSecondAssignment;
 /// The left side of `⇇` is rooted in a binding classified as write-once.
-const ISSUE_COPY_INTO_TARGET_IMMUTABLE: &str = "copy_into_target_immutable";
-const ISSUE_MUTATING_METHOD_ON_IMMUTABLE: &str =
-    "imperativus_operator_method_requires_varia_receiver";
-const ISSUE_POSSIBLY_UNINITIALIZED: &str = "possibly_uninitialized";
+const ISSUE_COPY_INTO_TARGET_IMMUTABLE: DiagnosticId = DiagnosticId::CopyIntoTargetImmutable;
+const ISSUE_MUTATING_METHOD_ON_IMMUTABLE: DiagnosticId =
+    DiagnosticId::ImperativusOperatorMethodRequiresMutReceiver;
+const ISSUE_POSSIBLY_UNINITIALIZED: DiagnosticId = DiagnosticId::PossiblyUninitialized;
 
 /// Check tracked reads, deferred initialization, and immutable writes in a typed module.
 ///
@@ -329,7 +331,7 @@ impl<'a> DefiniteAssignmentChecker<'a> {
             if !repoint {
                 self.error(
                     SemanticErrorKind::AssignToImmutableBorrow,
-                    crate::types::ISSUE_ASSIGN_TO_DE_PARAMETER,
+                    DiagnosticId::AssignToFromParameter,
                     span,
                 );
             }
@@ -382,10 +384,13 @@ impl<'a> DefiniteAssignmentChecker<'a> {
             .map_or("value", |symbol| self.interner.resolve(symbol.name))
             .to_owned();
         self.errors.push(
-            SemanticError::structured(SemanticErrorKind::ImmutableAssignment, span)
-                .with_arg("issue", ISSUE_MUTATING_METHOD_ON_IMMUTABLE)
-                .with_arg("binding", binding)
-                .with_arg("method", self.interner.resolve(method)),
+            SemanticError::from_id(
+                ISSUE_MUTATING_METHOD_ON_IMMUTABLE,
+                SemanticErrorKind::ImmutableAssignment,
+                span,
+            )
+            .with_arg("binding", binding)
+            .with_arg("method", self.interner.resolve(method)),
         );
     }
 
@@ -548,10 +553,9 @@ impl<'a> DefiniteAssignmentChecker<'a> {
         }
     }
 
-    /// Retain a stable issue and source span; user-facing message rendering is downstream.
-    fn error(&mut self, kind: SemanticErrorKind, issue: &str, span: radix_lexer::Span) {
-        self.errors
-            .push(SemanticError::structured(kind, span).with_arg("issue", issue));
+    /// Retain a stable diagnostic ID and source span; user-facing message rendering is downstream.
+    fn error(&mut self, kind: SemanticErrorKind, id: DiagnosticId, span: radix_lexer::Span) {
+        self.errors.push(SemanticError::from_id(id, kind, span));
     }
 
     /// Run `branch_count` independent branches, each starting from `incoming`,

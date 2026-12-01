@@ -37,41 +37,43 @@ use radix_syntax::{
 };
 use radix_types::{BuiltinTypeHead, Primitive};
 
-// Issue names are machine-readable facts consumed by the semantic catalog and locale templates.
-// Keep them separate from prose so diagnostic matching does not depend on the selected language.
-const ISSUE_ALIAS_COLLIDES_WITH_PATH: &str = "alias_collides_with_path";
-const ISSUE_CLI_ON_NON_INCIPIT: &str = "cli_on_non_incipit";
-const ISSUE_COMMAND_GLOBAL_SURFACE: &str = "command_global_surface";
-const ISSUE_COMMAND_PARAMS_UNSUPPORTED: &str = "command_params_unsupported";
-const ISSUE_DUPLICATE_BINDING: &str = "duplicate_binding";
-const ISSUE_DUPLICATE_CLI_ENTRY: &str = "duplicate_cli_entry";
-const ISSUE_DUPLICATE_COMMAND_ALIAS: &str = "duplicate_command_alias";
-const ISSUE_DUPLICATE_COMMAND_PATH: &str = "duplicate_command_path";
-const ISSUE_DUPLICATE_LONG_FLAG: &str = "duplicate_long_flag";
-const ISSUE_DUPLICATE_REST_OPERAND: &str = "duplicate_rest_operand";
-const ISSUE_DUPLICATE_SHORT_FLAG: &str = "duplicate_short_flag";
-const ISSUE_GLOBAL_OPERAND_PLACEMENT: &str = "global_operand_placement";
-const ISSUE_GLOBAL_OPTION_PLACEMENT: &str = "global_option_placement";
-const ISSUE_IMPERIUM_ON_NON_FUNC: &str = "imperium_on_non_func";
-const ISSUE_INVALID_COMMAND_ALIAS: &str = "invalid_command_alias";
-const ISSUE_INVALID_COMMAND_PATH: &str = "invalid_command_path";
-const ISSUE_INVALID_LONG_FLAG: &str = "invalid_long_flag";
-const ISSUE_INVALID_SHORT_FLAG: &str = "invalid_short_flag";
-const ISSUE_LIST_ELEMENT_NOT_NAMED: &str = "list_element_not_named";
-const ISSUE_LOCAL_OPERAND_GLOBAL_COLLISION: &str = "local_operand_global_collision";
-const ISSUE_LOCAL_OPTION_GLOBAL_COLLISION: &str = "local_option_global_collision";
-const ISSUE_MISSING_ENTRY_ARGUMENT: &str = "missing_entry_argument";
-const ISSUE_MISSING_OPTION_FLAG: &str = "missing_option_flag";
-const ISSUE_MOUNTED_MODULE_ROOT_CLI: &str = "mounted_module_root_cli";
-const ISSUE_NESTED_MODULE_MOUNT: &str = "nested_module_mount";
-const ISSUE_OPERAND_AFTER_REST: &str = "operand_after_rest";
-const ISSUE_ORPHAN_CLI_SURFACE: &str = "orphan_cli_surface";
-const ISSUE_REST_NOT_FINAL: &str = "rest_not_final";
-const ISSUE_SUBCOMMAND_LOCAL_SURFACE: &str = "subcommand_local_surface";
-const ISSUE_SUBCOMMAND_ROOT_BODY: &str = "subcommand_root_body";
-const ISSUE_UNSUPPORTED_LIST_ELEMENT_TYPE: &str = "unsupported_list_element_type";
-const ISSUE_UNSUPPORTED_TYPE: &str = "unsupported_type";
-const ISSUE_UNSUPPORTED_TYPE_SHAPE: &str = "unsupported_type_shape";
+use radix_diagnostics::DiagnosticId;
+
+// Central-registry diagnostic IDs for SEM009 (CliValidation).
+const ISSUE_ALIAS_COLLIDES_WITH_PATH: DiagnosticId = DiagnosticId::AliasCollidesWithPath;
+const ISSUE_CLI_ON_NON_INCIPIT: DiagnosticId = DiagnosticId::CliOnNotMain;
+const ISSUE_COMMAND_GLOBAL_SURFACE: DiagnosticId = DiagnosticId::CommandGlobalSurface;
+const ISSUE_COMMAND_PARAMS_UNSUPPORTED: DiagnosticId = DiagnosticId::CommandParamsUnsupported;
+const ISSUE_DUPLICATE_BINDING: DiagnosticId = DiagnosticId::DuplicateBinding;
+const ISSUE_DUPLICATE_CLI_ENTRY: DiagnosticId = DiagnosticId::DuplicateCliEntry;
+const ISSUE_DUPLICATE_COMMAND_ALIAS: DiagnosticId = DiagnosticId::DuplicateCommandAlias;
+const ISSUE_DUPLICATE_COMMAND_PATH: DiagnosticId = DiagnosticId::DuplicateCommandPath;
+const ISSUE_DUPLICATE_LONG_FLAG: DiagnosticId = DiagnosticId::DuplicateLongFlag;
+const ISSUE_DUPLICATE_REST_OPERAND: DiagnosticId = DiagnosticId::DuplicateRestOperand;
+const ISSUE_DUPLICATE_SHORT_FLAG: DiagnosticId = DiagnosticId::DuplicateShortFlag;
+const ISSUE_GLOBAL_OPERAND_PLACEMENT: DiagnosticId = DiagnosticId::GlobalOperandPlacement;
+const ISSUE_GLOBAL_OPTION_PLACEMENT: DiagnosticId = DiagnosticId::GlobalOptionPlacement;
+const ISSUE_IMPERIUM_ON_NON_FUNC: DiagnosticId = DiagnosticId::ImperiumOnNotFunc;
+const ISSUE_INVALID_COMMAND_ALIAS: DiagnosticId = DiagnosticId::InvalidCommandAlias;
+const ISSUE_INVALID_COMMAND_PATH: DiagnosticId = DiagnosticId::InvalidCommandPath;
+const ISSUE_INVALID_LONG_FLAG: DiagnosticId = DiagnosticId::InvalidLongFlag;
+const ISSUE_INVALID_SHORT_FLAG: DiagnosticId = DiagnosticId::InvalidShortFlag;
+const ISSUE_LIST_ELEMENT_NOT_NAMED: DiagnosticId = DiagnosticId::ListElementNotNamed;
+const ISSUE_LOCAL_OPERAND_GLOBAL_COLLISION: DiagnosticId =
+    DiagnosticId::LocalOperandGlobalCollision;
+const ISSUE_LOCAL_OPTION_GLOBAL_COLLISION: DiagnosticId = DiagnosticId::LocalOptionGlobalCollision;
+const ISSUE_MISSING_ENTRY_ARGUMENT: DiagnosticId = DiagnosticId::MissingEntryArgument;
+const ISSUE_MISSING_OPTION_FLAG: DiagnosticId = DiagnosticId::MissingOptionFlag;
+const ISSUE_MOUNTED_MODULE_ROOT_CLI: DiagnosticId = DiagnosticId::MountedModuleRootCli;
+const ISSUE_NESTED_MODULE_MOUNT: DiagnosticId = DiagnosticId::NestedModuleMount;
+const ISSUE_OPERAND_AFTER_REST: DiagnosticId = DiagnosticId::OperandAfterRest;
+const ISSUE_ORPHAN_CLI_SURFACE: DiagnosticId = DiagnosticId::OrphanCliSurface;
+const ISSUE_REST_NOT_FINAL: DiagnosticId = DiagnosticId::RestNotFinal;
+const ISSUE_SUBCOMMAND_LOCAL_SURFACE: DiagnosticId = DiagnosticId::SubcommandLocalSurface;
+const ISSUE_SUBCOMMAND_ROOT_BODY: DiagnosticId = DiagnosticId::SubcommandRootBody;
+const ISSUE_UNSUPPORTED_LIST_ELEMENT_TYPE: DiagnosticId = DiagnosticId::UnsupportedListElementType;
+const ISSUE_UNSUPPORTED_TYPE: DiagnosticId = DiagnosticId::UnsupportedType;
+const ISSUE_UNSUPPORTED_TYPE_SHAPE: DiagnosticId = DiagnosticId::UnsupportedTypeShape;
 
 /// Structural CLI role found by an analysis entry point, independent of validation success.
 ///
@@ -1522,21 +1524,20 @@ impl CliBuilder<'_> {
         self.interner.resolve(symbol).to_owned()
     }
 
-    /// Attach a named issue even when no additional diagnostic facts are needed.
-    fn error(&mut self, span: Span, issue: &'static str) {
-        self.error_with(span, issue, []);
+    /// Attach a named diagnostic ID even when no additional diagnostic facts are needed.
+    fn error(&mut self, span: Span, id: DiagnosticId) {
+        self.error_with(span, id, []);
     }
 
-    /// Centralize CLI diagnostic category and issue facts; prose selection belongs to later
+    /// Centralize CLI diagnostic category and identity; prose selection belongs to later
     /// rendering.
     fn error_with<const N: usize>(
         &mut self,
         span: Span,
-        issue: &'static str,
+        id: DiagnosticId,
         args: [(&'static str, String); N],
     ) {
-        let mut err = SemanticError::structured(SemanticErrorKind::CliValidation, span)
-            .with_arg("issue", issue);
+        let mut err = SemanticError::from_id(id, SemanticErrorKind::CliValidation, span);
         for (name, value) in args {
             err = err.with_arg(name, value);
         }
@@ -1547,7 +1548,7 @@ impl CliBuilder<'_> {
     fn malformed_annotation(&mut self, error: BracedAnnotationError) {
         self.error_with(
             error.span,
-            "malformed_annotation",
+            DiagnosticId::MalformedAnnotation,
             [
                 ("annotation", error.annotation_label()),
                 ("field", error.field_name().to_owned()),

@@ -24,6 +24,7 @@
 use super::air_tensor_intrinsics::is_allowed_tensor_intrinsic;
 use super::typecheck::integer_range::const_int_value;
 use crate::{RadixLane, RadixLaneMetadata, SemanticError, SemanticErrorKind, TypeTable};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::HirBinOp;
 use radix_hir::{
     DefId, HirBlock, HirCallArg, HirCatch, HirExpression, HirExpressionKind, HirFunction,
@@ -123,9 +124,9 @@ struct AirPurityChecker<'a> {
 }
 
 /// Unsupported heap-backed integer representation, including the wrappers visited below.
-const ISSUE_AIR_UNBOUNDED_INTEGER: &str = "air_unbounded_integer";
+const ISSUE_AIR_UNBOUNDED_INTEGER: DiagnosticId = DiagnosticId::AirUnboundedInteger;
 /// Open-ended ranged list: AIR admission requires a finite maximum size.
-const ISSUE_AIR_UNBOUNDED_LIST_SIZE: &str = "air_unbounded_list_size";
+const ISSUE_AIR_UNBOUNDED_LIST_SIZE: DiagnosticId = DiagnosticId::AirUnboundedListSize;
 
 /// Lexical throw policy; this is not a control-flow or exception-reachability analysis.
 #[derive(Clone, Copy)]
@@ -163,31 +164,31 @@ impl AirPurityChecker<'_> {
     /// not replace typechecking or recursively expand nominal aggregate definitions.
     fn check_air_function(&mut self, function: &HirFunction, def_id: DefId, span: Span) {
         if function.is_async {
-            self.reject(span, "async_function");
+            self.reject(span, DiagnosticId::AsyncFunction);
         }
         if function.is_generator {
-            self.reject(span, "generator_function");
+            self.reject(span, DiagnosticId::GeneratorFunction);
         }
         // A backward-annotated device function needs AIR for its generated derivative,
         // while the device representation still supplies the forward implementation.
         // Plain kernels/fragments have no such AIR role and remain outside this subset.
         if (function.is_kernel) && self.lanes.backward_for(def_id).is_none() {
-            self.reject(span, "kernel_device_function");
+            self.reject(span, DiagnosticId::KernelDeviceFunction);
         }
         if function.cli_args.is_some() {
-            self.reject(span, "cli_mounted_function");
+            self.reject(span, DiagnosticId::CliMountedFunction);
         }
 
         for param in &function.params {
             if param.default.is_some() {
-                self.reject(param.span, "defaulted_parameter");
+                self.reject(param.span, DiagnosticId::DefaultedParameter);
             }
             self.check_unbounded_type(Some(param.ty), param.span);
         }
         self.check_unbounded_type(function.ret_ty, span);
 
         let Some(body) = &function.body else {
-            self.reject(span, "missing_body");
+            self.reject(span, DiagnosticId::MissingBody);
             return;
         };
         self.check_block(body);
@@ -201,7 +202,7 @@ impl AirPurityChecker<'_> {
         if block.breakable.is_some()
             && !matches!(self.handler_regions.last(), Some(HandlerRegion::Try))
         {
-            self.reject(block.span, "breakable_block");
+            self.reject(block.span, DiagnosticId::BreakableBlock);
         }
         for stmt in &block.statements {
             self.check_stmt(stmt);
@@ -233,7 +234,7 @@ impl AirPurityChecker<'_> {
                 let is_region_throw = matches!(expr.kind, HirExpressionKind::Throw(_))
                     && !self.handler_regions.is_empty();
                 if !is_control_expr_statement(expr) && !is_region_throw {
-                    self.reject(stmt.span, "expression_statement");
+                    self.reject(stmt.span, DiagnosticId::ExpressionStatement);
                 }
                 self.check_expr(expr);
             }
@@ -243,11 +244,11 @@ impl AirPurityChecker<'_> {
             | HirStatementKind::ReduceNext(_)
             | HirStatementKind::ReduceStop
             | HirStatementKind::UnsupportedReduceStop => {
-                self.reject(stmt.span, "loop_control");
+                self.reject(stmt.span, DiagnosticId::LoopControl);
             }
-            HirStatementKind::Pass => self.reject(stmt.span, "tacet"),
+            HirStatementKind::Pass => self.reject(stmt.span, DiagnosticId::Pass),
             HirStatementKind::IncDec(_) => {
-                self.reject(stmt.span, "inc_dec_mutation");
+                self.reject(stmt.span, DiagnosticId::IncDecMutation);
             }
             HirStatementKind::Guard(custodi) => {
                 for clause in &custodi.clauses {
@@ -261,15 +262,15 @@ impl AirPurityChecker<'_> {
     /// Require an immutable, eagerly initialized binding rather than a runtime-provided slot.
     fn check_local(&mut self, local: &HirLocal, span: Span) {
         if local.mutable {
-            self.reject(span, "mutable_varia");
+            self.reject(span, DiagnosticId::MutableMut);
         }
         if local.runtime_provided {
-            self.reject(span, "runtime_provided_binding");
+            self.reject(span, DiagnosticId::RuntimeProvidedBinding);
         }
         self.check_unbounded_type(local.ty, span);
         match &local.init {
             Some(init) => self.check_expr(init),
-            None => self.reject(span, "deferred_local_init"),
+            None => self.reject(span, DiagnosticId::DeferredLocalInit),
         }
     }
 
@@ -288,13 +289,13 @@ impl AirPurityChecker<'_> {
             }
             HirExpressionKind::Binary(op, lhs, rhs) => {
                 if self.integer_op_unproven(*op, lhs, rhs) {
-                    self.reject(expr.span, "air_integer_range_unproven");
+                    self.reject(expr.span, DiagnosticId::AirIntegerRangeUnproven);
                 }
                 self.check_expr(lhs);
                 self.check_expr(rhs);
             }
             HirExpressionKind::Assign(lhs, rhs) => {
-                self.reject(expr.span, "assignment_mutation");
+                self.reject(expr.span, DiagnosticId::AssignmentMutation);
                 self.check_expr(lhs);
                 self.check_expr(rhs);
             }
@@ -306,7 +307,7 @@ impl AirPurityChecker<'_> {
                 recovery,
                 ..
             } => {
-                self.reject(expr.span, "assignment_mutation");
+                self.reject(expr.span, DiagnosticId::AssignmentMutation);
                 self.check_expr(target);
                 self.check_expr(source);
                 if let Some(recovery) = recovery {
@@ -317,14 +318,14 @@ impl AirPurityChecker<'_> {
             // `target ⇇ value` copies into storage the target already names:
             // a mutation of the target place, rejected exactly like `←`.
             HirExpressionKind::CopyInto { target, value } => {
-                self.reject(expr.span, "assignment_mutation");
+                self.reject(expr.span, DiagnosticId::AssignmentMutation);
                 self.check_expr(target);
                 self.check_expr(value);
             }
             // `sink ⇇ item` writes through the sink, the same mutation of a
             // place that `←` is; reject it exactly like `⇇`.
             HirExpressionKind::SinkInto { sink, item } => {
-                self.reject(expr.span, "assignment_mutation");
+                self.reject(expr.span, DiagnosticId::AssignmentMutation);
                 self.check_expr(sink);
                 self.check_expr(item);
             }
@@ -334,7 +335,10 @@ impl AirPurityChecker<'_> {
             } => {
                 // Gradient requests have no admitted representation in this gate. Refuse
                 // them explicitly rather than inferring support from the inner AIR call.
-                self.reject(expr.span, "gradient_expression_unsupported");
+                self.reject(
+                    expr.span,
+                    DiagnosticId::SemanticGradientExpressionUnsupported059,
+                );
                 self.check_expr(call);
                 for selector in selected_arguments {
                     self.check_expr(selector);
@@ -349,7 +353,7 @@ impl AirPurityChecker<'_> {
                 self.check_expr(index);
             }
             HirExpressionKind::OptionalChain(object, _) | HirExpressionKind::NonNull(object, _) => {
-                self.reject(expr.span, "optional_null_chain");
+                self.reject(expr.span, DiagnosticId::OptionalNullChain);
                 self.check_expr(object);
             }
             HirExpressionKind::Marked { expr: inner, .. } => self.check_expr(inner),
@@ -391,11 +395,11 @@ impl AirPurityChecker<'_> {
             }
             HirExpressionKind::PolicyTest { .. } => {}
             HirExpressionKind::Loop(block) => {
-                self.reject(expr.span, "loop");
+                self.reject(expr.span, DiagnosticId::Loop);
                 self.check_block(block);
             }
             HirExpressionKind::While(cond, block) => {
-                self.reject(expr.span, "dum_loop");
+                self.reject(expr.span, DiagnosticId::WhileLoop);
                 self.check_expr(cond);
                 self.check_block(block);
             }
@@ -404,12 +408,12 @@ impl AirPurityChecker<'_> {
                 body: block,
                 ..
             } => {
-                self.reject(expr.span, "itera_loop");
+                self.reject(expr.span, DiagnosticId::ForLoopLoop);
                 self.check_expr(source);
                 self.check_block(block);
             }
             HirExpressionKind::ForLockstep { sources, body, .. } => {
-                self.reject(expr.span, "itera_loop");
+                self.reject(expr.span, DiagnosticId::ForLoopLoop);
                 for source in sources {
                     self.check_expr(source);
                 }
@@ -422,7 +426,7 @@ impl AirPurityChecker<'_> {
                 ..
             } => {
                 // Same fail-closed stance as the other itera loops.
-                self.reject(expr.span, "itera_loop");
+                self.reject(expr.span, DiagnosticId::ForLoopLoop);
                 self.check_expr(source);
                 self.check_block(authored_body);
                 for step in steps {
@@ -433,7 +437,7 @@ impl AirPurityChecker<'_> {
                 // Same AIR fail-closed stance as the other itera loops: the
                 // product is rejected as a loop effect while its ranges and
                 // body still walk for nested purity facts.
-                self.reject(expr.span, "itera_loop");
+                self.reject(expr.span, DiagnosticId::ForLoopLoop);
                 for range in ranges {
                     self.check_expr(range);
                 }
@@ -453,11 +457,11 @@ impl AirPurityChecker<'_> {
                 // their own refusal causes. Admission here does not promise a reverse
                 // differentiation rule for the accepted reduction.
                 if *op != radix_hir::HirReductionOp::First {
-                    self.reject(expr.span, "reducta_expression_unsupported");
+                    self.reject(expr.span, DiagnosticId::ReductionExpressionUnsupported);
                 } else if !super::air_unroll::first_source_is_bounded(source, self.types) {
                     self.reject_with_arg(
                         expr.span,
-                        "reducta_first_unbounded_source",
+                        DiagnosticId::ReductionFirstUnboundedSource,
                         "causa",
                         "not_bounded",
                     );
@@ -477,12 +481,12 @@ impl AirPurityChecker<'_> {
                 }
             }
             HirExpressionKind::CarriedReduction { init, walk, .. } => {
-                self.reject(expr.span, "unapproved_effect");
+                self.reject(expr.span, DiagnosticId::UnapprovedEffect);
                 self.check_expr(init);
                 self.check_expr(walk);
             }
             HirExpressionKind::CarriedReduce { init, nest, .. } => {
-                self.reject(expr.span, "unapproved_effect");
+                self.reject(expr.span, DiagnosticId::UnapprovedEffect);
                 self.check_expr(init);
                 self.check_expr(nest);
             }
@@ -492,7 +496,7 @@ impl AirPurityChecker<'_> {
                 body,
                 ..
             } => {
-                self.reject(expr.span, "unapproved_effect");
+                self.reject(expr.span, DiagnosticId::UnapprovedEffect);
                 self.check_expr(source);
                 if let Some(group) = group {
                     self.check_expr(group);
@@ -500,7 +504,7 @@ impl AirPurityChecker<'_> {
                 self.check_block(body);
             }
             HirExpressionKind::Sort { source, body, .. } => {
-                self.reject(expr.span, "sort_expression_unsupported");
+                self.reject(expr.span, DiagnosticId::SortExpressionUnsupported);
                 self.check_expr(source);
                 if let Some(body) = body {
                     self.check_block(body);
@@ -541,21 +545,21 @@ impl AirPurityChecker<'_> {
                 }
             }
             HirExpressionKind::Output(_, elements) => {
-                self.reject(expr.span, "diagnostic_output");
+                self.reject(expr.span, DiagnosticId::DiagnosticOutput);
                 for element in elements {
                     self.check_expr(element);
                 }
             }
-            HirExpressionKind::ReadLine(_) => self.reject(expr.span, "input_read"),
+            HirExpressionKind::ReadLine(_) => self.reject(expr.span, DiagnosticId::InputRead),
             HirExpressionKind::Assert(cond, message) => {
-                self.reject(expr.span, "runtime_assertion");
+                self.reject(expr.span, DiagnosticId::RuntimeAssertion);
                 self.check_expr(cond);
                 if let Some(message) = message {
                     self.check_expr(message);
                 }
             }
             HirExpressionKind::Panic(message) => {
-                self.reject(expr.span, "mori");
+                self.reject(expr.span, DiagnosticId::Panic);
                 self.check_expr(message);
             }
             HirExpressionKind::Throw(value) => {
@@ -563,8 +567,10 @@ impl AirPurityChecker<'_> {
                 // rethrow back into its own try region merely because an outer try exists.
                 match self.handler_regions.last() {
                     Some(HandlerRegion::Try) => {}
-                    Some(HandlerRegion::Catch) => self.reject(expr.span, "rethrow_in_recovery"),
-                    None => self.reject(expr.span, "iace"),
+                    Some(HandlerRegion::Catch) => {
+                        self.reject(expr.span, DiagnosticId::RethrowInRecovery)
+                    }
+                    None => self.reject(expr.span, DiagnosticId::Throw),
                 }
                 self.check_expr(value);
             }
@@ -589,7 +595,7 @@ impl AirPurityChecker<'_> {
                 // Callback lifting has already replaced eligible capture-free combines.
                 // Any literal remaining here is outside that callback position or was
                 // not eligible, so general closure support must not be inferred.
-                self.reject(expr.span, "closure");
+                self.reject(expr.span, DiagnosticId::Closure);
                 for param in params {
                     if let Some(default) = &param.default {
                         self.check_expr(default);
@@ -601,7 +607,7 @@ impl AirPurityChecker<'_> {
             | HirExpressionKind::ReturnAwait(value)
             | HirExpressionKind::Await(value)
             | HirExpressionKind::Yield(value) => {
-                self.reject(expr.span, "cede/await/yield");
+                self.reject(expr.span, DiagnosticId::AirSuspendYield);
                 self.check_expr(value);
             }
             HirExpressionKind::Ascribe {
@@ -634,9 +640,9 @@ impl AirPurityChecker<'_> {
                 // it still refuses by name.
                 if recovery.is_none() && !self.const_numeric_conversio(source, target) {
                     let issue = if implicit.is_some() {
-                        "air_store_not_proven"
+                        DiagnosticId::AirStoreNotProven
                     } else {
-                        "runtime_conversion"
+                        DiagnosticId::RuntimeConversion
                     };
                     self.reject(expr.span, issue);
                 }
@@ -650,17 +656,17 @@ impl AirPurityChecker<'_> {
                 }
             }
             HirExpressionKind::Ref(_, operand) | HirExpressionKind::Deref(operand) => {
-                self.reject(expr.span, "reference_place_op");
+                self.reject(expr.span, DiagnosticId::ReferencePlaceOp);
                 self.check_expr(operand);
             }
             HirExpressionKind::Route { opener, .. } => {
-                self.reject(expr.span, "expression_ad");
+                self.reject(expr.span, DiagnosticId::ExpressionAd);
                 if let Some(opener) = opener {
                     self.check_expr(opener);
                 }
             }
             HirExpressionKind::TypeCheck { expr: inner, .. } => {
-                self.reject(expr.span, "runtime_variant_check");
+                self.reject(expr.span, DiagnosticId::RuntimeVariantCheck);
                 self.check_expr(inner);
             }
             HirExpressionKind::Comptime(inner) | HirExpressionKind::Format { value: inner, .. } => {
@@ -675,7 +681,7 @@ impl AirPurityChecker<'_> {
     /// but its arguments are, so this helper is not a general callee-expression visitor.
     fn check_call(&mut self, callee: &HirExpression, args: &[HirCallArg], span: Span) {
         if !is_air_callable_expr(callee, self.lanes, self.resolver) {
-            self.reject(span, "non_air_call");
+            self.reject(span, DiagnosticId::NotAirCall);
         }
         self.check_call_args(args);
     }
@@ -691,16 +697,16 @@ impl AirPurityChecker<'_> {
     ) {
         if let Some(is_air) = namespace_method_air_status(receiver, method, self.resolver) {
             if !is_air {
-                self.reject(span, "non_air_call");
+                self.reject(span, DiagnosticId::NotAirCall);
             }
             self.check_call_args(args);
             return;
         }
         let method = self.interner.resolve(method).to_owned();
         if !is_allowed_tensor_intrinsic(&method) {
-            self.reject_with_arg(span, "method_call", "method", &method);
+            self.reject_with_arg(span, DiagnosticId::MethodCall, "method", &method);
         } else if !self.is_typed_tensor_receiver(receiver) {
-            self.reject_with_arg(span, "tensor_method_receiver", "method", &method);
+            self.reject_with_arg(span, DiagnosticId::TensorMethodReceiver, "method", &method);
         }
         if super::air_closure_lift::is_higher_order_method(&method) {
             self.check_higher_order_combine(args);
@@ -724,7 +730,7 @@ impl AirPurityChecker<'_> {
             HirExpressionKind::Path(_) | HirExpressionKind::Field(_, _)
         ) && !is_air_callable_expr(&combine.expr, self.lanes, self.resolver)
         {
-            self.reject(combine.span, "non_air_call");
+            self.reject(combine.span, DiagnosticId::NotAirCall);
         }
     }
 
@@ -732,10 +738,10 @@ impl AirPurityChecker<'_> {
     fn check_call_args(&mut self, args: &[HirCallArg]) {
         for arg in args {
             if arg.name.is_some() {
-                self.reject(arg.span, "named_call_arg");
+                self.reject(arg.span, DiagnosticId::NamedCallArg);
             }
             if arg.spread {
-                self.reject(arg.span, "spread_call_arg");
+                self.reject(arg.span, DiagnosticId::SpreadCallArg);
             }
             self.check_expr(&arg.expr);
         }
@@ -762,7 +768,7 @@ impl AirPurityChecker<'_> {
             && let Some(outer) = outer_ty
             && self.normal_exit_type(&cape.body) != Some(outer)
         {
-            self.reject(cape.span, "recovery_type_mismatch");
+            self.reject(cape.span, DiagnosticId::RecoveryTypeMismatch);
         }
         self.handler_regions.push(HandlerRegion::Catch);
         self.check_block(&cape.body);
@@ -952,11 +958,10 @@ impl AirPurityChecker<'_> {
         }
     }
 
-    /// Append a stable issue/lane diagnostic without interrupting the enclosing walk.
-    fn reject(&mut self, span: Span, issue: &'static str) {
+    /// Append a stable diagnostic without interrupting the enclosing walk.
+    fn reject(&mut self, span: Span, id: DiagnosticId) {
         self.errors.push(
-            SemanticError::structured(SemanticErrorKind::AirPurityViolation, span)
-                .with_arg("issue", issue)
+            SemanticError::from_id(id, SemanticErrorKind::AirPurityViolation, span)
                 .with_arg("lane", "air"),
         );
     }
@@ -965,13 +970,12 @@ impl AirPurityChecker<'_> {
     fn reject_with_arg(
         &mut self,
         span: Span,
-        issue: &'static str,
+        id: DiagnosticId,
         name: &'static str,
         value: impl Into<String>,
     ) {
         self.errors.push(
-            SemanticError::structured(SemanticErrorKind::AirPurityViolation, span)
-                .with_arg("issue", issue)
+            SemanticError::from_id(id, SemanticErrorKind::AirPurityViolation, span)
                 .with_arg("lane", "air")
                 .with_arg(name, value),
         );

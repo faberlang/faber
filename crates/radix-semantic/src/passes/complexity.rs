@@ -22,9 +22,6 @@ use radix_hir::{
 };
 use radix_lexer::{Interner, Span};
 
-// Stable diagnostic issue used alongside the warning kind and named score/budget arguments.
-const ISSUE_COMPLEXITY_BUDGET_EXCEEDED: &str = "complexity_budget_exceeded";
-
 /// Default advisory budget for an ordinary declared function.
 ///
 /// A score of twelve is allowed; a larger score warns. The coordinator uses this value when no
@@ -156,11 +153,11 @@ pub fn complexity(
                 budget
             };
             if score > applicable {
-                let mut finding = SemanticError::structured(
+                let mut finding = SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::ComplexityBudgetExceeded,
                     SemanticErrorKind::Warning(WarningKind::ComplexityBudgetExceeded),
                     span,
                 )
-                .with_arg("issue", ISSUE_COMPLEXITY_BUDGET_EXCEEDED)
                 .with_arg("function", interner.resolve(func.name))
                 .with_arg("score", score.to_string())
                 .with_arg("budget", applicable.to_string());

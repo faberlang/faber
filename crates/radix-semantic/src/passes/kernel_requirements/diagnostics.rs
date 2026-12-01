@@ -52,11 +52,11 @@ pub fn performance_warnings(
             continue;
         }
         warnings.push(
-            SemanticError::structured(
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::NarrowingAnnotationGuard,
                 SemanticErrorKind::Warning(WarningKind::NarrowingAnnotationGuard),
                 guard.span,
             )
-            .with_arg("issue", "narrowing_annotation_guard")
             .with_arg("width", guard.declared.faber_marker())
             .with_arg("natural", guard.natural.faber_marker()),
         );
@@ -93,7 +93,7 @@ fn authored_kernel(hir: &HirModule, def_id: DefId) -> bool {
 #[must_use]
 pub fn language_errors(report: &KernelRequirementsReport) -> Vec<SemanticError> {
     let mut errors = Vec::new();
-    let mut seen: FxHashSet<(&'static str, u32, u32)> = FxHashSet::default();
+    let mut seen: FxHashSet<(radix_diagnostics::DiagnosticId, u32, u32)> = FxHashSet::default();
     let rows = report
         .kernels
         .iter()
@@ -109,12 +109,14 @@ pub fn language_errors(report: &KernelRequirementsReport) -> Vec<SemanticError> 
             let Some(diagnostic) = language_failure(failure, &row.widths) else {
                 continue;
             };
-            if !seen.insert((diagnostic.issue, diagnostic.span.start, diagnostic.span.end)) {
+            if !seen.insert((diagnostic.id, diagnostic.span.start, diagnostic.span.end)) {
                 continue;
             }
-            let mut error =
-                SemanticError::structured(SemanticErrorKind::LoweringError, diagnostic.span)
-                    .with_arg("issue", diagnostic.issue);
+            let mut error = SemanticError::from_id(
+                diagnostic.id,
+                SemanticErrorKind::LoweringError,
+                diagnostic.span,
+            );
             for (name, value) in diagnostic.args {
                 error = error.with_arg(name, value);
             }
@@ -126,8 +128,8 @@ pub fn language_errors(report: &KernelRequirementsReport) -> Vec<SemanticError> 
 
 /// One language-rule diagnostic row before conversion to `SemanticError`.
 struct LanguageDiagnostic {
-    /// Stable issue identity, also used in diagnostic deduplication.
-    issue: &'static str,
+    /// Stable diagnostic identity, also used in diagnostic deduplication.
+    id: radix_diagnostics::DiagnosticId,
     /// Source byte range reported to the caller.
     span: Span,
     /// Named rendering inputs; empty means the issue requires no extra data.
@@ -145,19 +147,19 @@ fn language_failure(
     match failure {
         KernelRequirementFailure::IntermediateOutOfRange { span, range } => {
             Some(LanguageDiagnostic {
-                issue: ISSUE_WIDE_INTERMEDIATE,
+                id: radix_diagnostics::DiagnosticId::KernelWideIntermediate,
                 span: *span,
                 args: vec![("extent", extent_label(range))],
             })
         }
         KernelRequirementFailure::UnsupportedIntegerRange { span } => Some(LanguageDiagnostic {
-            issue: ISSUE_EXTENT_UNPROVEN,
+            id: radix_diagnostics::DiagnosticId::KernelExtentUnproven,
             span: *span,
             args: vec![("extent", "unknown".to_string())],
         }),
         KernelRequirementFailure::StoreOutOfRange { span, .. } => {
             store_width(*span, widths).map(|width| LanguageDiagnostic {
-                issue: ISSUE_TRAPPING_STORE,
+                id: radix_diagnostics::DiagnosticId::KernelTrappingStore,
                 span: *span,
                 args: vec![("width", width.faber_marker().to_string())],
             })

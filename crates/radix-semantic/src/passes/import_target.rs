@@ -46,18 +46,21 @@ pub fn mismatch(
         return None;
     }
     Some(
-        SemanticError::structured(SemanticErrorKind::UnavailableDeclaration, span)
-            .with_arg("issue", "import_target_bound")
-            .with_arg("target", word.to_owned())
-            .with_arg("specifier", interner.resolve(import.path).to_owned())
-            .with_arg(
-                "build",
-                if build == Target::MirStepper {
-                    "interpreter".to_owned()
-                } else {
-                    build.as_str().to_owned()
-                },
-            ),
+        SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::ImportTargetBound,
+            SemanticErrorKind::UnavailableDeclaration,
+            span,
+        )
+        .with_arg("target", word.to_owned())
+        .with_arg("specifier", interner.resolve(import.path).to_owned())
+        .with_arg(
+            "build",
+            if build == Target::MirStepper {
+                "interpreter".to_owned()
+            } else {
+                build.as_str().to_owned()
+            },
+        ),
     )
 }
 

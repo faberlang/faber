@@ -50,6 +50,18 @@ impl InsereRejection {
             Self::NoSourceRoot => "insere_no_source_root",
         }
     }
+
+    /// Central-registry diagnostic identity for this SEM061 rejection.
+    #[must_use]
+    pub const fn diagnostic_id(self) -> radix_diagnostics::DiagnosticId {
+        match self {
+            Self::AbsolutePath => radix_diagnostics::DiagnosticId::EmbedPathAbsolute,
+            Self::EscapesPackage => radix_diagnostics::DiagnosticId::EmbedPathEscapesPackage,
+            Self::Missing => radix_diagnostics::DiagnosticId::EmbedFileMissing,
+            Self::Unreadable => radix_diagnostics::DiagnosticId::EmbedFileUnreadable,
+            Self::NoSourceRoot => radix_diagnostics::DiagnosticId::EmbedNoSourceRoot,
+        }
+    }
 }
 
 /// Owned driver answer for one authored embed path.

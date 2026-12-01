@@ -15,15 +15,12 @@ use radix_syntax::{
     ExprKind, IfBody, IfStmt, Program, Stmt, StmtKind, TypeExpr, TypeExprKind,
 };
 
+use super::ISSUE_OUTPUT_WORD_SHADOWED;
 use super::expr::{
     builtin_word_shadow_error, is_enum_iteration_source, member_segments, resolve_expr,
 };
 use super::pattern::{elige_case_not_member_error, resolve_discerne};
 use super::type_expr::{resolve_conversion_target_type, resolve_type_expr, resolve_type_ident};
-use super::{
-    ISSUE_DUPLICATE_DEFINITION, ISSUE_OUTPUT_WORD_SHADOWED, ISSUE_SELECTIVE_IMPORT_MISSING_MEMBER,
-    ISSUE_UNKNOWN_VARIANT,
-};
 
 /// Resolve one statement in the current lexical environment, accumulating errors.
 ///
@@ -146,10 +143,11 @@ fn resolve_size_decl(
         && unary.op == radix_syntax::UnOp::Neg
         && matches!(unary.operand.kind, ExprKind::Literal(..))
     {
-        errors.push(
-            SemanticError::structured(SemanticErrorKind::ConversionInvalid, decl.init.span)
-                .with_arg("issue", "size_lift_negative"),
-        );
+        errors.push(SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::SizeLiftNegative,
+            SemanticErrorKind::ConversionInvalid,
+            decl.init.span,
+        ));
     }
     if interner.resolve(decl.name.name) != "?"
         && !matches!(resolver.current().kind, ScopeKind::Global)
@@ -440,10 +438,11 @@ fn resolve_expr_stmt(
             BareVariantLookup::None
         )
     {
-        errors.push(
-            SemanticError::structured(SemanticErrorKind::TypeMismatch, ident.span)
-                .with_arg("issue", "reducta_stop_outside_carried"),
-        );
+        errors.push(SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::ReductionStopOutsideCarried,
+            SemanticErrorKind::TypeMismatch,
+            ident.span,
+        ));
     } else {
         resolve_expr(resolver, interner, &expr.expr, errors);
     }
@@ -524,11 +523,11 @@ fn resolve_redde_stmt(
 ) {
     if !resolver.in_function() {
         errors.push(
-            SemanticError::structured(
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::ReturnOutsideFunction,
                 SemanticErrorKind::ReturnOutsideFunction,
                 stmt.value.as_ref().map_or(stmt_span, |value| value.span),
             )
-            .with_arg("issue", "return_outside_function")
             .with_arg("keyword", "redde")
             .with_arg("context", "function"),
         );
@@ -546,10 +545,13 @@ fn resolve_rumpe_stmt(
 ) {
     if !resolver.in_breakable() {
         errors.push(
-            SemanticError::structured(SemanticErrorKind::BreakOutsideBreakable, stmt.span)
-                .with_arg("issue", "break_outside_breakable")
-                .with_arg("keyword", "rumpe")
-                .with_arg("context", "breakable block"),
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::BreakOutsideBreakable,
+                SemanticErrorKind::BreakOutsideBreakable,
+                stmt.span,
+            )
+            .with_arg("keyword", "rumpe")
+            .with_arg("context", "breakable block"),
         );
     }
 }
@@ -562,10 +564,13 @@ fn resolve_perge_stmt(
 ) {
     if !resolver.in_loop() {
         errors.push(
-            SemanticError::structured(SemanticErrorKind::ContinueOutsideLoop, stmt.span)
-                .with_arg("issue", "continue_outside_loop")
-                .with_arg("keyword", "perge")
-                .with_arg("context", "loop"),
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::ContinueOutsideLoop,
+                SemanticErrorKind::ContinueOutsideLoop,
+                stmt.span,
+            )
+            .with_arg("keyword", "perge")
+            .with_arg("context", "loop"),
         );
     }
 }
@@ -716,10 +721,13 @@ fn resolve_selective_import_member(
         resolver.bind_selective_type_import(def_id, path, exported);
     } else {
         errors.push(
-            SemanticError::structured(SemanticErrorKind::ImportAbsent, member.span)
-                .with_arg("issue", ISSUE_SELECTIVE_IMPORT_MISSING_MEMBER)
-                .with_arg("member", interner.resolve(exported))
-                .with_arg("path", interner.resolve(path)),
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::SelectiveImportMissingMember,
+                SemanticErrorKind::ImportAbsent,
+                member.span,
+            )
+            .with_arg("member", interner.resolve(exported))
+            .with_arg("path", interner.resolve(path)),
         );
     }
 }
@@ -1097,10 +1105,11 @@ fn resolve_elige_case_value(
                 QualifiedVariantPathLookup::Variant(_) => return,
                 QualifiedVariantPathLookup::UnknownVariant
                 | QualifiedVariantPathLookup::NotQualified => {
-                    errors.push(
-                        SemanticError::structured(SemanticErrorKind::VariableUndefined, last_span)
-                            .with_arg("issue", ISSUE_UNKNOWN_VARIANT),
-                    );
+                    errors.push(SemanticError::from_id(
+                        radix_diagnostics::DiagnosticId::UnknownVariant,
+                        SemanticErrorKind::VariableUndefined,
+                        last_span,
+                    ));
                     return;
                 }
             }
@@ -1325,10 +1334,11 @@ pub(super) fn define_symbol(
     };
 
     if resolver.define(symbol).is_err() {
-        errors.push(
-            SemanticError::structured(SemanticErrorKind::DefinitionDuplicate, span)
-                .with_arg("issue", ISSUE_DUPLICATE_DEFINITION),
-        );
+        errors.push(SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::DuplicateDefinition,
+            SemanticErrorKind::DefinitionDuplicate,
+            span,
+        ));
     }
 }
 

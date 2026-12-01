@@ -80,10 +80,11 @@ pub fn collect(
                         SymbolKind::Local,
                     );
                 } else {
-                    errors.push(
-                        SemanticError::structured(SemanticErrorKind::LoweringError, stmt.span)
-                            .with_arg("issue", "top_level_identifier_binding"),
-                    );
+                    errors.push(SemanticError::from_id(
+                        radix_diagnostics::DiagnosticId::TopLevelIdentifierBinding,
+                        SemanticErrorKind::LoweringError,
+                        stmt.span,
+                    ));
                 }
             }
             StmtKind::SizeDecl(decl) if decl.is_static => {
@@ -191,13 +192,11 @@ pub fn collect(
                     let binding = alias.as_ref().unwrap_or(name);
                     let is_default = *inferred && alias.is_none();
                     if default_import_name_collides(&import_bindings, binding.name, is_default) {
-                        errors.push(
-                            SemanticError::structured(
-                                SemanticErrorKind::DefinitionDuplicate,
-                                binding.span,
-                            )
-                            .with_arg("issue", "default_import_name_collision"),
-                        );
+                        errors.push(SemanticError::from_id(
+                            radix_diagnostics::DiagnosticId::DefaultImportNameCollision,
+                            SemanticErrorKind::DefinitionDuplicate,
+                            binding.span,
+                        ));
                         continue;
                     }
                     import_bindings.push((binding.name, is_default));
@@ -211,13 +210,11 @@ pub fn collect(
                 }
                 radix_syntax::ImportKind::Wildcard { alias } => {
                     if default_import_name_collides(&import_bindings, alias.name, false) {
-                        errors.push(
-                            SemanticError::structured(
-                                SemanticErrorKind::DefinitionDuplicate,
-                                alias.span,
-                            )
-                            .with_arg("issue", "default_import_name_collision"),
-                        );
+                        errors.push(SemanticError::from_id(
+                            radix_diagnostics::DiagnosticId::DefaultImportNameCollision,
+                            SemanticErrorKind::DefinitionDuplicate,
+                            alias.span,
+                        ));
                         continue;
                     }
                     import_bindings.push((alias.name, false));
@@ -231,13 +228,11 @@ pub fn collect(
                     for member in members {
                         let binding = member.alias.as_ref().unwrap_or(&member.name);
                         if bound.contains(&binding.name) {
-                            errors.push(
-                                SemanticError::structured(
-                                    SemanticErrorKind::DefinitionDuplicate,
-                                    binding.span,
-                                )
-                                .with_arg("issue", "selective_import_duplicate_alias"),
-                            );
+                            errors.push(SemanticError::from_id(
+                                radix_diagnostics::DiagnosticId::SelectiveImportDuplicateAlias,
+                                SemanticErrorKind::DefinitionDuplicate,
+                                binding.span,
+                            ));
                             continue;
                         }
                         bound.push(binding.name);
@@ -303,10 +298,11 @@ fn define_import_symbol(
         // may replace it (`bind_name_in_current_scope` allows Module over a
         // type-kind entry). Any other collision still fails closed.
         if !existing_kind.is_some_and(SymbolKind::is_type) && inferred {
-            errors.push(
-                SemanticError::structured(SemanticErrorKind::DefinitionDuplicate, span)
-                    .with_arg("issue", "inferred_import_name_collision"),
-            );
+            errors.push(SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::InferredImportNameCollision,
+                SemanticErrorKind::DefinitionDuplicate,
+                span,
+            ));
             return;
         }
     }
@@ -347,8 +343,9 @@ fn define_symbol(
 
 /// Raise SEM005 for a duplicate top-level or variant definition name.
 fn duplicate_definition_error(errors: &mut Vec<SemanticError>, span: radix_lexer::Span) {
-    errors.push(
-        SemanticError::structured(SemanticErrorKind::DefinitionDuplicate, span)
-            .with_arg("issue", "duplicate_definition"),
-    );
+    errors.push(SemanticError::from_id(
+        radix_diagnostics::DiagnosticId::DuplicateDefinition,
+        SemanticErrorKind::DefinitionDuplicate,
+        span,
+    ));
 }

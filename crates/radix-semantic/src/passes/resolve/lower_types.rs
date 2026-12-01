@@ -26,11 +26,10 @@ use super::{
     ISSUE_INTERSECTION_PRIMITIVE_OPERAND, ISSUE_INVALID_PRECISION_MARKER,
     ISSUE_MATRIX_SHAPE_TWO_DIM, ISSUE_MISSING_TYPE_ALIAS_SYMBOL, ISSUE_PRECISION_MARKER_SHAPE,
     ISSUE_QUALIFIED_TYPE_MIDDLE_NOT_NAMESPACE, ISSUE_QUALIFIED_TYPE_NOT_EXPORTED,
-    ISSUE_QUALIFIED_TYPE_PREFIX_NOT_NAMESPACE, ISSUE_SCHEMA_DUPLICATE_SOURCE,
-    ISSUE_SCHEMA_DUPLICATE_VISIBLE, ISSUE_SCHEMA_NESTED_COLUMN, ISSUE_SCHEMA_UNKNOWN_TYPE,
-    ISSUE_SPARSA_ELEMENT_NON_NUMERIC, ISSUE_TYPE_ALIAS_CYCLE, ISSUE_UNION_ONLY_NIHIL,
-    ISSUE_UNKNOWN_NAMESPACE, ISSUE_UNKNOWN_QUALIFIED_TYPE, ISSUE_UNKNOWN_TYPE_LOWERING,
-    ISSUE_VECTOR_WIDTH_SINGLE_DIM, lowering_collection_arity_error, lowering_error,
+    ISSUE_QUALIFIED_TYPE_PREFIX_NOT_NAMESPACE, ISSUE_SPARSA_ELEMENT_NON_NUMERIC,
+    ISSUE_TYPE_ALIAS_CYCLE, ISSUE_UNION_ONLY_NIHIL, ISSUE_UNKNOWN_NAMESPACE,
+    ISSUE_UNKNOWN_QUALIFIED_TYPE, ISSUE_UNKNOWN_TYPE_LOWERING, ISSUE_VECTOR_WIDTH_SINGLE_DIM,
+    lowering_collection_arity_error, lowering_error,
 };
 
 /// A borrowed top-level alias body paired with the definition reserved by collection.
@@ -174,15 +173,27 @@ fn record_type_lowering_error(
         TypeLowerError::Issue(issue) => errors.push(lowering_error(issue, span)),
         TypeLowerError::IssueAt(issue, span) => errors.push(lowering_error(issue, *span)),
         TypeLowerError::IssueWithArg { issue, name, value } => errors.push(
-            SemanticError::structured(SemanticErrorKind::LoweringError, span)
-                .with_arg("issue", *issue)
-                .with_arg(name, *value),
+            SemanticError::from_id(
+                super::lowering_diagnostic_id(issue),
+                SemanticErrorKind::LoweringError,
+                span,
+            )
+            .with_arg(name, *value),
         ),
-        TypeLowerError::CountRange { issue, count } => errors.push(
-            SemanticError::structured(SemanticErrorKind::OperandTypesInvalid, span)
-                .with_arg("issue", *issue)
-                .with_arg("count", count.to_string()),
-        ),
+        TypeLowerError::CountRange { issue, count } => {
+            let id = match *issue {
+                "words_count_out_of_range" => radix_diagnostics::DiagnosticId::WordsCountOutOfRange,
+                "pages_count_out_of_range" => radix_diagnostics::DiagnosticId::PagesCountOutOfRange,
+                _ => {
+                    debug_assert!(false, "unregistered count range issue: {issue}");
+                    radix_diagnostics::DiagnosticId::WordsCountOutOfRange
+                }
+            };
+            errors.push(
+                SemanticError::from_id(id, SemanticErrorKind::OperandTypesInvalid, span)
+                    .with_arg("count", count.to_string()),
+            );
+        }
         TypeLowerError::CollectionArity(collection) => {
             errors.push(lowering_collection_arity_error(*collection, span));
         }
@@ -223,10 +234,11 @@ pub(super) fn resolve_alias_types(
 
         if !progress {
             for alias in next_pending {
-                errors.push(
-                    SemanticError::structured(SemanticErrorKind::CircularDependency, alias.ty.span)
-                        .with_arg("issue", ISSUE_TYPE_ALIAS_CYCLE),
-                );
+                errors.push(SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::TypeAliasCycle,
+                    SemanticErrorKind::CircularDependency,
+                    alias.ty.span,
+                ));
             }
             break;
         }
@@ -347,9 +359,12 @@ fn resolve_schema_column(
 ) -> SchemaColumnDef {
     if !seen.visible.insert(column.name.name) {
         errors.push(
-            SemanticError::structured(SemanticErrorKind::DefinitionDuplicate, column.span)
-                .with_arg("issue", ISSUE_SCHEMA_DUPLICATE_VISIBLE)
-                .with_arg("column", interner.resolve(column.name.name)),
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::SchemaDuplicateVisible,
+                SemanticErrorKind::DefinitionDuplicate,
+                column.span,
+            )
+            .with_arg("column", interner.resolve(column.name.name)),
         );
     }
 
@@ -361,10 +376,13 @@ fn resolve_schema_column(
         .map_or(column.name.name, |alias| alias.name);
     if !seen.source.insert(source) {
         errors.push(
-            SemanticError::structured(SemanticErrorKind::DefinitionDuplicate, column.span)
-                .with_arg("issue", ISSUE_SCHEMA_DUPLICATE_SOURCE)
-                .with_arg("column", interner.resolve(column.name.name))
-                .with_arg("source", interner.resolve(source)),
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::SchemaDuplicateSource,
+                SemanticErrorKind::DefinitionDuplicate,
+                column.span,
+            )
+            .with_arg("column", interner.resolve(column.name.name))
+            .with_arg("source", interner.resolve(source)),
         );
     }
 
@@ -386,9 +404,12 @@ fn resolve_schema_column(
             | TypeLowerError::CollectionArity(_),
         ) => {
             errors.push(
-                SemanticError::structured(SemanticErrorKind::TypeUndefined, column.ty.span)
-                    .with_arg("issue", ISSUE_SCHEMA_UNKNOWN_TYPE)
-                    .with_arg("column", interner.resolve(column.name.name)),
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::SchemaUnknownType,
+                    SemanticErrorKind::TypeUndefined,
+                    column.ty.span,
+                )
+                .with_arg("column", interner.resolve(column.name.name)),
             );
             types.intern(Type::Error)
         }
@@ -396,9 +417,12 @@ fn resolve_schema_column(
 
     if is_schema_type(types, ty, resolver) {
         errors.push(
-            SemanticError::structured(SemanticErrorKind::LoweringError, column.span)
-                .with_arg("issue", ISSUE_SCHEMA_NESTED_COLUMN)
-                .with_arg("column", interner.resolve(column.name.name)),
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::SchemaNestedColumn,
+                SemanticErrorKind::LoweringError,
+                column.span,
+            )
+            .with_arg("column", interner.resolve(column.name.name)),
         );
     }
 

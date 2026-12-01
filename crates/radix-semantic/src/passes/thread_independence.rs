@@ -56,10 +56,13 @@ use radix_intrinsics::{IntrinsicReceiver, IntrinsicReturnKind};
 use radix_lexer::{Interner, Span, Symbol};
 use radix_target::Target;
 
-/// Default diagnostic issue for a lane whose independence cannot be established.
-const ISSUE: &str = "filum_independence_unproven";
+use radix_diagnostics::DiagnosticId;
+
+/// Default diagnostic ID for a lane whose independence cannot be established.
+const ISSUE: DiagnosticId = DiagnosticId::LaneIndependenceUnproven;
 /// A correctly placed lane return remains unavailable until lowering supports it.
-const ISSUE_RETURN_THREAD_LOWERING_PENDING: &str = "return_thread_lowering_pending";
+const ISSUE_RETURN_THREAD_LOWERING_PENDING: DiagnosticId =
+    DiagnosticId::ReturnThreadLoweringPending;
 
 /// One view operation, retained in construction order and undone by `mapped` at an access.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1653,8 +1656,8 @@ struct BodyProof<'a> {
     suppress_reads: bool,
     /// Depth of range-loop bounds around the cursor.
     bound_depth: usize,
-    /// Issue named by a decline: this pass's, or a reduction body's.
-    issue: &'static str,
+    /// Diagnostic ID named by a decline: this pass's, or a reduction body's.
+    issue: DiagnosticId,
     /// Arguments of an inlined call are not visited (a reduction body's
     /// own checks already own them).
     skip_arguments: bool,
@@ -2731,10 +2734,8 @@ fn prove(
 
 /// The one diagnostic shape of this pass: a structured type mismatch naming
 /// the issue and the reason. The issue is this pass's, or a reduction body's.
-fn issue(issue: &'static str, span: Span, reason: &str) -> SemanticError {
-    SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
-        .with_arg("issue", issue)
-        .with_arg("reason", reason)
+fn issue(id: DiagnosticId, span: Span, reason: &str) -> SemanticError {
+    SemanticError::from_id(id, SemanticErrorKind::TypeMismatch, span).with_arg("reason", reason)
 }
 
 /// Find outer `filum` loops under one alias scope. `prove` handles the whole nested lane chain,
@@ -2899,12 +2900,13 @@ struct ThreadReturns {
 }
 
 impl ThreadReturns {
-    /// Placement failures have dedicated issue names and need no independence-proof reason.
-    fn refuse(&mut self, issue: &'static str, stmt: &HirStatement) {
-        self.errors.push(
-            SemanticError::structured(SemanticErrorKind::TypeMismatch, stmt.span)
-                .with_arg("issue", issue),
-        );
+    /// Placement failures have dedicated diagnostic IDs and need no independence-proof reason.
+    fn refuse(&mut self, id: DiagnosticId, stmt: &HirStatement) {
+        self.errors.push(SemanticError::from_id(
+            id,
+            SemanticErrorKind::TypeMismatch,
+            stmt.span,
+        ));
     }
 }
 
@@ -2992,7 +2994,7 @@ impl HirVisitor for ThreadReturns {
     fn visit_stmt(&mut self, stmt: &HirStatement) {
         if let HirStatementKind::ReturnThread(value) = &stmt.kind {
             if value.is_some() {
-                self.refuse("return_thread_with_value", stmt);
+                self.refuse(DiagnosticId::ReturnThreadWithValue, stmt);
             } else {
                 match self.lane_nested_depths.last() {
                     Some(depth) if *depth == self.nested_body_depth => {
@@ -3000,8 +3002,8 @@ impl HirVisitor for ThreadReturns {
                             self.refuse(ISSUE_RETURN_THREAD_LOWERING_PENDING, stmt);
                         }
                     }
-                    Some(_) => self.refuse("return_thread_in_nested_body", stmt),
-                    None => self.refuse("return_thread_outside_lane", stmt),
+                    Some(_) => self.refuse(DiagnosticId::ReturnThreadInNestedBody, stmt),
+                    None => self.refuse(DiagnosticId::ReturnThreadOutsideLane, stmt),
                 }
             }
         }
@@ -3059,8 +3061,11 @@ impl HirVisitor for NestedGroups {
                 && filum.mode == radix_hir::HirFilumMode::Group
                 && self.reported_domains.insert(filum.domain)
             {
-                self.errors
-                    .push(issue("filum_group_nested", expr.span, "nested_group"));
+                self.errors.push(issue(
+                    DiagnosticId::LaneGroupNested,
+                    expr.span,
+                    "nested_group",
+                ));
             }
             self.depth += 1;
         }

@@ -80,18 +80,24 @@ pub fn validate_kernel_imports(
             // visibility is refused: the glob may only bind a local alias.
             if matches!(decl.visibility, Visibility::Public) {
                 errors.push(
-                    SemanticError::structured(SemanticErrorKind::ImportAbsent, decl.span)
-                        .with_arg("issue", "kernel_glob_reexport")
-                        .with_arg("path", "faber:*"),
+                    SemanticError::from_id(
+                        radix_diagnostics::DiagnosticId::KernelGlobReexport,
+                        SemanticErrorKind::ImportAbsent,
+                        decl.span,
+                    )
+                    .with_arg("path", "faber:*"),
                 );
             }
             // Only a named alias can carry the expansion; the wildcard and
             // selective spellings have no single binding to expand into.
             if !matches!(decl.kind, ImportKind::Named { .. }) {
                 errors.push(
-                    SemanticError::structured(SemanticErrorKind::ImportAbsent, decl.span)
-                        .with_arg("issue", "kernel_glob_named_alias")
-                        .with_arg("path", "faber:*"),
+                    SemanticError::from_id(
+                        radix_diagnostics::DiagnosticId::SemanticKernelGlobNamedAlias,
+                        SemanticErrorKind::ImportAbsent,
+                        decl.span,
+                    )
+                    .with_arg("path", "faber:*"),
                 );
             }
             continue;
@@ -102,17 +108,19 @@ pub fn validate_kernel_imports(
                 // Unreachable here (the path was filtered to the `faber:`
                 // prefix above); the arm keeps the match total.
                 KernelResolveError::NotKernelPath => continue,
-                KernelResolveError::InvalidPath { reason, .. } => {
-                    SemanticError::structured(SemanticErrorKind::ImportAbsent, decl.span)
-                        .with_arg("issue", "kernel_invalid_path")
-                        .with_arg("path", path)
-                        .with_arg("reason", reason)
-                }
-                KernelResolveError::UnknownModule { name } => {
-                    SemanticError::structured(SemanticErrorKind::ImportAbsent, decl.span)
-                        .with_arg("issue", "kernel_unknown_module")
-                        .with_arg("module", name)
-                }
+                KernelResolveError::InvalidPath { reason, .. } => SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::KernelInvalidPath,
+                    SemanticErrorKind::ImportAbsent,
+                    decl.span,
+                )
+                .with_arg("path", path)
+                .with_arg("reason", reason),
+                KernelResolveError::UnknownModule { name } => SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::SemanticKernelUnknownModule,
+                    SemanticErrorKind::ImportAbsent,
+                    decl.span,
+                )
+                .with_arg("module", name),
             };
             errors.push(diagnostic);
         }

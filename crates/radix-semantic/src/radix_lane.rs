@@ -352,7 +352,7 @@ pub fn collect(
                 if backward.is_some() && lane != Some(RadixLane::Air) {
                     errors.push(radix_backward_error(
                         stmt.span,
-                        "conflicting_backward_without_air",
+                        radix_diagnostics::DiagnosticId::ConflictingBackwardWithoutAir,
                     ));
                 }
 
@@ -482,9 +482,12 @@ pub(crate) fn collect_lane_from_annotations(
             LaneParse::Parsed(parsed) => {
                 if let Some(existing) = lane {
                     errors.push(
-                        radix_lane_error(annotation.span, "conflicting_lane")
-                            .with_arg("existing", existing.as_str())
-                            .with_arg("parsed", parsed.as_str()),
+                        radix_lane_error(
+                            annotation.span,
+                            radix_diagnostics::DiagnosticId::ConflictingLane,
+                        )
+                        .with_arg("existing", existing.as_str())
+                        .with_arg("parsed", parsed.as_str()),
                     );
                 } else {
                     lane = Some(parsed);
@@ -520,8 +523,11 @@ fn reject_unsupported_radix_annotations(
     for annotation in annotations {
         if is_radix_lane_annotation(annotation, interner) {
             errors.push(
-                radix_lane_error(annotation.span, "unsupported_placement")
-                    .with_arg("placement", placement),
+                radix_lane_error(
+                    annotation.span,
+                    radix_diagnostics::DiagnosticId::UnsupportedPlacement,
+                )
+                .with_arg("placement", placement),
             );
         }
     }
@@ -609,14 +615,14 @@ fn radix_lane_statement(
     let Some(directive) = stmt.args.first() else {
         return StmtLaneParse::Error(radix_annotation_error(
             annotation_span,
-            "missing_directive",
+            radix_diagnostics::DiagnosticId::MissingDirective,
             "@ radix",
         ));
     };
     let TokenKind::Ident(symbol) = directive.kind else {
         return StmtLaneParse::Error(radix_annotation_error(
             directive.span,
-            "unknown_directive",
+            radix_diagnostics::DiagnosticId::UnknownDirective,
             "@ radix",
         ));
     };
@@ -627,17 +633,26 @@ fn radix_lane_statement(
         return StmtLaneParse::Skip;
     }
     let Some(value) = stmt.args.get(1) else {
-        return StmtLaneParse::Error(radix_lane_error(annotation_span, "missing_lane_value"));
+        return StmtLaneParse::Error(radix_lane_error(
+            annotation_span,
+            radix_diagnostics::DiagnosticId::MissingLaneValue,
+        ));
     };
     if stmt.args.len() > 2 {
-        return StmtLaneParse::Error(radix_lane_error(value.span, "non_string_lane_value"));
+        return StmtLaneParse::Error(radix_lane_error(
+            value.span,
+            radix_diagnostics::DiagnosticId::NotStringLaneValue,
+        ));
     }
     match value.kind {
         TokenKind::String(lane) => StmtLaneParse::Parsed(radix_syntax::RadixLaneView {
             lane,
             span: value.span,
         }),
-        _ => StmtLaneParse::Error(radix_lane_error(value.span, "non_string_lane_value")),
+        _ => StmtLaneParse::Error(radix_lane_error(
+            value.span,
+            radix_diagnostics::DiagnosticId::NotStringLaneValue,
+        )),
     }
 }
 
@@ -669,23 +684,42 @@ fn parse_radix_lane_value(
         "air" => Ok(RadixLane::Air),
         "mir" => Ok(RadixLane::Mir),
         "hir-direct" => Ok(RadixLane::HirDirect),
-        other => Err(radix_lane_error(span, "unknown_lane").with_arg("lane", other)),
+        other => Err(
+            radix_lane_error(span, radix_diagnostics::DiagnosticId::UnknownLane)
+                .with_arg("lane", other),
+        ),
     }
 }
 
 /// Give a lane failure its annotation-family argument while preserving the selected source span.
-fn radix_lane_error(span: Span, issue: &'static str) -> SemanticError {
-    radix_annotation_error(span, issue, "@ radix lane")
+fn radix_lane_error(span: Span, id: radix_diagnostics::DiagnosticId) -> SemanticError {
+    radix_annotation_error(span, id, "@ radix lane")
 }
 
 /// Give a backward failure the same structured diagnostic shape as other radix metadata.
-fn radix_backward_error(span: Span, issue: &'static str) -> SemanticError {
-    radix_annotation_error(span, issue, "@ radix backward")
+fn radix_backward_error(span: Span, id: radix_diagnostics::DiagnosticId) -> SemanticError {
+    radix_annotation_error(span, id, "@ radix backward")
 }
 
-/// Preserve the strict syntax view's span, issue, and annotation label in a semantic diagnostic.
+/// Preserve the strict syntax view's span, diagnostic ID, and annotation label in a semantic diagnostic.
 fn invalid_annotation_error(error: InvalidAnnotationView) -> SemanticError {
-    radix_annotation_error(error.span, error.issue, error.annotation)
+    let id = match error.issue {
+        "non_string_lane_value" => radix_diagnostics::DiagnosticId::NotStringLaneValue,
+        "missing_directive" => radix_diagnostics::DiagnosticId::MissingDirective,
+        "missing_type_param" => radix_diagnostics::DiagnosticId::MissingTypeParam,
+        "non_identifier_type_param" => radix_diagnostics::DiagnosticId::NotIdentifierTypeParam,
+        "empty_radix_typus_domain" => radix_diagnostics::DiagnosticId::SemanticEmptyRadixTypeDomain,
+        "non_type_allowed" => radix_diagnostics::DiagnosticId::NotTypeAllowed,
+        _ => {
+            debug_assert!(
+                false,
+                "unregistered InvalidAnnotationView issue: {}",
+                error.issue
+            );
+            radix_diagnostics::DiagnosticId::UnknownDirective
+        }
+    };
+    radix_annotation_error(error.span, id, error.annotation)
 }
 
 /// Construct an unrendered `AnnotationInvalid` diagnostic with named catalog arguments.
@@ -694,11 +728,10 @@ fn invalid_annotation_error(error: InvalidAnnotationView) -> SemanticError {
 /// helper neither formats localized prose nor emits the diagnostic itself.
 fn radix_annotation_error(
     span: Span,
-    issue: &'static str,
+    id: radix_diagnostics::DiagnosticId,
     annotation: &'static str,
 ) -> SemanticError {
-    SemanticError::structured(SemanticErrorKind::AnnotationInvalid, span)
-        .with_arg("issue", issue)
+    SemanticError::from_id(id, SemanticErrorKind::AnnotationInvalid, span)
         .with_arg("annotation", annotation)
         .with_arg(
             "radix_typus_braced",
@@ -730,7 +763,7 @@ pub(crate) fn collect_backward_from_annotations(
                 if backward.is_some() {
                     errors.push(radix_backward_error(
                         annotation.span,
-                        "conflicting_backward",
+                        radix_diagnostics::DiagnosticId::ConflictingBackward,
                     ));
                 } else {
                     backward = Some(parsed);
@@ -757,30 +790,10 @@ enum BackwardParse {
 }
 
 /// Classify statement annotations, treating other families/directives as non-error skips.
-///
-/// The statement parser reports those cases as structured errors; inspect its issue argument
-/// to distinguish them from a malformed backward request. Other syntax carriers are skipped.
 fn backward_from_annotation(annotation: &Annotation, interner: &Interner) -> BackwardParse {
     match &annotation.kind {
         AnnotationKind::Statement(stmt) => {
-            match radix_backward_statement(annotation.span, stmt, interner) {
-                Ok(parsed) => BackwardParse::Parsed(parsed),
-                Err(error) => {
-                    // Family/directive mismatches are classification signals, not backward
-                    // payload errors: other parsers still need to inspect those annotations.
-                    // Use named issue arguments rather than localized diagnostic prose.
-                    let is_skip = error.args.iter().any(|arg| {
-                        arg.name == "issue"
-                            && (arg.value == "unknown_directive"
-                                || arg.value == "unknown_annotation_family")
-                    });
-                    if is_skip {
-                        BackwardParse::Skip
-                    } else {
-                        BackwardParse::Error(error)
-                    }
-                }
-            }
+            radix_backward_statement(annotation.span, stmt, interner)
         }
         // Braced and other annotation forms are not valid for backward.
         _ => BackwardParse::Skip,
@@ -790,46 +803,51 @@ fn backward_from_annotation(annotation: &Annotation, interner: &Interner) -> Bac
 /// Parse the `radix` family with exactly two argument tokens: `backward` and a string name.
 ///
 /// Successful records request companion allocation and default to all tensor parameters.
-/// No parameter-selection syntax is parsed here. `unknown_annotation_family` and
-/// `unknown_directive` errors are classification signals consumed as skips by the caller;
-/// missing directives, missing names, extra arguments, and non-string names remain errors.
+/// No parameter-selection syntax is parsed here. Non-radix families and non-backward
+/// directives are returned as `Skip`; missing directives, missing names, extra arguments,
+/// and non-string names remain errors.
 fn radix_backward_statement(
     annotation_span: Span,
     stmt: &radix_syntax::AnnotationStmt,
     interner: &Interner,
-) -> Result<RadixBackward, SemanticError> {
+) -> BackwardParse {
     if stmt.family != Some(radix_syntax::AnnotationFamily::Radix) {
-        return Err(radix_annotation_error(
-            annotation_span,
-            "unknown_annotation_family",
-            "@ radix",
-        ));
+        return BackwardParse::Skip;
     }
     let Some(directive) = stmt.args.first() else {
-        return Err(radix_backward_error(annotation_span, "missing_directive"));
+        return BackwardParse::Error(radix_backward_error(
+            annotation_span,
+            radix_diagnostics::DiagnosticId::MissingDirective,
+        ));
     };
     let TokenKind::Ident(symbol) = directive.kind else {
-        return Err(radix_backward_error(directive.span, "unknown_directive"));
+        return BackwardParse::Skip;
     };
     if interner.resolve(symbol) != "backward" {
-        return Err(radix_backward_error(directive.span, "unknown_directive"));
+        return BackwardParse::Skip;
     }
     let Some(value) = stmt.args.get(1) else {
-        return Err(radix_backward_error(
+        return BackwardParse::Error(radix_backward_error(
             annotation_span,
-            "missing_backward_name",
+            radix_diagnostics::DiagnosticId::MissingBackwardName,
         ));
     };
     if stmt.args.len() > 2 {
-        return Err(radix_backward_error(value.span, "extra_backward_args"));
+        return BackwardParse::Error(radix_backward_error(
+            value.span,
+            radix_diagnostics::DiagnosticId::ExtraBackwardArgs,
+        ));
     }
     match value.kind {
-        TokenKind::String(name) => Ok(RadixBackward {
+        TokenKind::String(name) => BackwardParse::Parsed(RadixBackward {
             companion_name: name,
             companion_def_id: DefId::INVALID,
             selected_params: None,
         }),
-        _ => Err(radix_backward_error(value.span, "non_string_backward_name")),
+        _ => BackwardParse::Error(radix_backward_error(
+            value.span,
+            radix_diagnostics::DiagnosticId::NotStringBackwardName,
+        )),
     }
 }
 
@@ -846,8 +864,11 @@ fn reject_unsupported_radix_backward_annotations(
     for annotation in annotations {
         if is_radix_backward_annotation(annotation, interner) {
             errors.push(
-                radix_backward_error(annotation.span, "unsupported_placement")
-                    .with_arg("placement", placement),
+                radix_backward_error(
+                    annotation.span,
+                    radix_diagnostics::DiagnosticId::UnsupportedPlacement,
+                )
+                .with_arg("placement", placement),
             );
         }
     }
@@ -897,7 +918,7 @@ fn validate_radix_directives_for_annotations(
         }
         errors.push(radix_annotation_error(
             directive.span,
-            "unknown_directive",
+            radix_diagnostics::DiagnosticId::UnknownDirective,
             "@ radix",
         ));
     }

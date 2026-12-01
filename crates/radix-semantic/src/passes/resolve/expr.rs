@@ -13,6 +13,7 @@ use radix_hir::DefId;
 use radix_lexer::Interner;
 use radix_syntax::{ClosureBody, ConversionTarget, Expr, ExprKind, TypeExpr, TypeExprKind};
 
+use super::ISSUE_MATH_WORD_SHADOWED;
 use super::pattern::{resolve_deep_qualified_variant_path, resolve_two_segment_variant_path};
 use super::stmt::{
     define_symbol, fac_scope_kind, record_iuncta_labels_for_name, resolve_block,
@@ -20,10 +21,6 @@ use super::stmt::{
 };
 use super::suggestions::undefined_identifier_error;
 use super::type_expr::{is_builtin_type, resolve_conversion_target_type, resolve_type_expr};
-use super::{
-    ISSUE_EST_VALUE_RHS, ISSUE_MATH_WORD_SHADOWED, ISSUE_NAME_NOT_VALUE, ISSUE_NAME_NOT_VARIANT,
-    ISSUE_NAMESPACE_MISSING_EXPORT, ISSUE_UNKNOWN_VARIANT, ISSUE_VARIANT_AMBIGUOUS,
-};
 
 /// Collect the identifier segments of a nested member chain
 /// (`a.b.c` → `[a, b, c]`). Returns `None` when any step is not a plain
@@ -94,10 +91,17 @@ pub(super) fn builtin_word_shadow_error(
         SymbolKind::Variant => "variant",
         _ => "variable",
     };
+    let id = match issue {
+        super::ISSUE_OUTPUT_WORD_SHADOWED => radix_diagnostics::DiagnosticId::OutputWordShadowed,
+        super::ISSUE_MATH_WORD_SHADOWED => radix_diagnostics::DiagnosticId::MathWordShadowed,
+        _ => {
+            debug_assert!(false, "unregistered builtin shadow issue: {issue}");
+            radix_diagnostics::DiagnosticId::OutputWordShadowed
+        }
+    };
     let word = interner.resolve(word_symbol);
     Some(
-        SemanticError::structured(SemanticErrorKind::VariableUndefined, span)
-            .with_arg("issue", issue)
+        SemanticError::from_id(id, SemanticErrorKind::VariableUndefined, span)
             .with_arg("word", word)
             .with_arg("binding", interner.resolve(symbol.name))
             .with_arg("binding_kind", binding_kind)
@@ -263,10 +267,11 @@ fn resolve_ident_expr(
         match resolver.lookup_variant_bare(ident.name) {
             BareVariantLookup::Single(_) => {}
             BareVariantLookup::Ambiguous { .. } => {
-                errors.push(
-                    SemanticError::structured(SemanticErrorKind::VariableUndefined, ident.span)
-                        .with_arg("issue", ISSUE_VARIANT_AMBIGUOUS),
-                );
+                errors.push(SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::VariantAmbiguous,
+                    SemanticErrorKind::VariableUndefined,
+                    ident.span,
+                ));
             }
             BareVariantLookup::None => {
                 errors.push(undefined_identifier_error(resolver, interner, ident));
@@ -282,10 +287,11 @@ fn resolve_ident_expr(
         && !symbol.kind.is_value_name()
         && symbol.kind != SymbolKind::IndexParam
     {
-        errors.push(
-            SemanticError::structured(SemanticErrorKind::VariableUndefined, ident.span)
-                .with_arg("issue", ISSUE_NAME_NOT_VALUE),
-        );
+        errors.push(SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::NameNotValue,
+            SemanticErrorKind::VariableUndefined,
+            ident.span,
+        ));
     }
 }
 
@@ -479,10 +485,11 @@ fn resolve_reducta_expr(
     }
     // Lockstep conversion preludes are not supported yet.
     for tail in reducta.lockstep_binding_conversions.iter().flatten() {
-        errors.push(
-            SemanticError::structured(SemanticErrorKind::TypeMismatch, tail.span)
-                .with_arg("issue", "reducta_binder_conversio_unsupported"),
-        );
+        errors.push(SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::ReductionBinderConversionUnsupported,
+            SemanticErrorKind::TypeMismatch,
+            tail.span,
+        ));
     }
     let mutable = reducta.mutability == radix_syntax::AstMutability::Mutable;
     // The `filum` word is a directive, not a binding: it defines no
@@ -821,10 +828,11 @@ fn check_est_named_value_target(
         resolver.lookup_variant_bare(name.name),
         BareVariantLookup::Ambiguous { .. }
     ) {
-        errors.push(
-            SemanticError::structured(SemanticErrorKind::VariableUndefined, name.span)
-                .with_arg("issue", ISSUE_VARIANT_AMBIGUOUS),
-        );
+        errors.push(SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::VariantAmbiguous,
+            SemanticErrorKind::VariableUndefined,
+            name.span,
+        ));
         return true;
     }
     false
@@ -857,8 +865,11 @@ fn check_est_qualified_value_target(
 
 /// Construct the type-test diagnostic for a value used as the right-hand target.
 fn est_value_rhs_error(span: radix_lexer::Span) -> SemanticError {
-    SemanticError::structured(SemanticErrorKind::OperandTypesInvalid, span)
-        .with_arg("issue", ISSUE_EST_VALUE_RHS)
+    SemanticError::from_id(
+        radix_diagnostics::DiagnosticId::IsValueRhs,
+        SemanticErrorKind::OperandTypesInvalid,
+        span,
+    )
 }
 
 /// Resolve a member expression.
@@ -918,9 +929,12 @@ fn resolve_member_expr(
         && !resolver.namespace_member_surface_valid(symbol.name, expr.member.name)
     {
         errors.push(
-            SemanticError::structured(SemanticErrorKind::MemberUndefined, expr.member.span)
-                .with_arg("issue", ISSUE_NAMESPACE_MISSING_EXPORT)
-                .with_arg("member", interner.resolve(expr.member.name).to_owned()),
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::NamespaceMissingExport,
+                SemanticErrorKind::MemberUndefined,
+                expr.member.span,
+            )
+            .with_arg("member", interner.resolve(expr.member.name).to_owned()),
         );
     }
 }
@@ -961,38 +975,43 @@ fn resolve_enum_variant_member(
         resolver.lookup_variant_bare(variant_ident.name),
         BareVariantLookup::Ambiguous { .. }
     ) {
-        errors.push(
-            SemanticError::structured(SemanticErrorKind::VariableUndefined, variant_ident.span)
-                .with_arg("issue", ISSUE_VARIANT_AMBIGUOUS),
-        );
+        errors.push(SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::VariantAmbiguous,
+            SemanticErrorKind::VariableUndefined,
+            variant_ident.span,
+        ));
         return true;
     }
 
     let Some(variant_def) = resolver.lookup(variant_ident.name) else {
-        errors.push(
-            SemanticError::structured(SemanticErrorKind::VariableUndefined, variant_ident.span)
-                .with_arg("issue", ISSUE_UNKNOWN_VARIANT),
-        );
+        errors.push(SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::UnknownVariant,
+            SemanticErrorKind::VariableUndefined,
+            variant_ident.span,
+        ));
         return true;
     };
     let Some(variant_symbol) = resolver.get_symbol(variant_def) else {
-        errors.push(
-            SemanticError::structured(SemanticErrorKind::VariableUndefined, variant_ident.span)
-                .with_arg("issue", ISSUE_UNKNOWN_VARIANT),
-        );
+        errors.push(SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::UnknownVariant,
+            SemanticErrorKind::VariableUndefined,
+            variant_ident.span,
+        ));
         return true;
     };
     if variant_symbol.kind != SymbolKind::Variant {
-        errors.push(
-            SemanticError::structured(SemanticErrorKind::VariableUndefined, variant_ident.span)
-                .with_arg("issue", ISSUE_NAME_NOT_VARIANT),
-        );
+        errors.push(SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::NameNotVariant,
+            SemanticErrorKind::VariableUndefined,
+            variant_ident.span,
+        ));
         return true;
     }
-    errors.push(
-        SemanticError::structured(SemanticErrorKind::VariableUndefined, variant_ident.span)
-            .with_arg("issue", ISSUE_UNKNOWN_VARIANT),
-    );
+    errors.push(SemanticError::from_id(
+        radix_diagnostics::DiagnosticId::UnknownVariant,
+        SemanticErrorKind::VariableUndefined,
+        variant_ident.span,
+    ));
     true
 }
 
@@ -1043,33 +1062,37 @@ pub(super) fn resolve_variant_ident(
         match resolver.lookup_variant_bare(ident.name) {
             BareVariantLookup::Single(_) => return,
             BareVariantLookup::Ambiguous { .. } => {
-                errors.push(
-                    SemanticError::structured(SemanticErrorKind::VariableUndefined, ident.span)
-                        .with_arg("issue", ISSUE_VARIANT_AMBIGUOUS),
-                );
+                errors.push(SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::VariantAmbiguous,
+                    SemanticErrorKind::VariableUndefined,
+                    ident.span,
+                ));
                 return;
             }
             BareVariantLookup::None => {}
         }
-        errors.push(
-            SemanticError::structured(SemanticErrorKind::VariableUndefined, ident.span)
-                .with_arg("issue", ISSUE_UNKNOWN_VARIANT),
-        );
+        errors.push(SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::UnknownVariant,
+            SemanticErrorKind::VariableUndefined,
+            ident.span,
+        ));
         return;
     };
 
     let Some(symbol) = resolver.get_symbol(def_id) else {
-        errors.push(
-            SemanticError::structured(SemanticErrorKind::VariableUndefined, ident.span)
-                .with_arg("issue", ISSUE_UNKNOWN_VARIANT),
-        );
+        errors.push(SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::UnknownVariant,
+            SemanticErrorKind::VariableUndefined,
+            ident.span,
+        ));
         return;
     };
 
     if symbol.kind != SymbolKind::Variant {
-        errors.push(
-            SemanticError::structured(SemanticErrorKind::VariableUndefined, ident.span)
-                .with_arg("issue", ISSUE_NAME_NOT_VARIANT),
-        );
+        errors.push(SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::NameNotVariant,
+            SemanticErrorKind::VariableUndefined,
+            ident.span,
+        ));
     }
 }

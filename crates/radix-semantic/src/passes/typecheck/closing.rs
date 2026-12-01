@@ -39,10 +39,12 @@ use crate::{SemanticError, SemanticErrorKind, WarningKind};
 
 /// `@ radix contract "closing"` on an implendum whose shape is not
 /// `Name { close() → bivalens ⇥ textus }`.
-const ISSUE_CLOSING_CONTRACT_SHAPE: &str = "radix_contract_closing_shape";
+const ISSUE_CLOSING_CONTRACT_SHAPE: radix_diagnostics::DiagnosticId =
+    radix_diagnostics::DiagnosticId::RadixContractClosingShape;
 
 /// A second implendum claims the closing role in one unit.
-const ISSUE_CLOSING_CONTRACT_DUPLICATE: &str = "radix_contract_duplicate";
+const ISSUE_CLOSING_CONTRACT_DUPLICATE: radix_diagnostics::DiagnosticId =
+    radix_diagnostics::DiagnosticId::RadixContractDuplicate;
 
 /// A field of a type on a reference cycle can hold a closable value.
 pub(crate) const ISSUE_CLOSABLE_IN_CYCLE: &str = "closable_in_cycle";

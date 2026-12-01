@@ -41,25 +41,27 @@ use radix_types::{BuiltinTypeHead, CollectionKind, Primitive};
 /// Compiler-owned seed that marks a genus as an annotation contract.
 const FAMILY_ANNOTATIO: &str = AnnotationFamily::Annotation.canonical_name();
 
-// Structured `issue` args for SEM018 (InvalidAnnotation). Keep stable; catalog
-// templates key on these. Diagnostic tests assert the pair, never prose.
-const ISSUE_MISPLACED: &str = "annotatio_misplaced";
-const ISSUE_UNKNOWN_TARGET: &str = "annotatio_unknown_target";
-const ISSUE_INVALID_FIELD_TYPE: &str = "annotatio_invalid_field_type";
-const ISSUE_UNKNOWN_CONTRACT: &str = "annotatio_unknown_contract";
-const ISSUE_NOT_A_CONTRACT: &str = "annotatio_not_a_contract";
-const ISSUE_UNKNOWN_FIELD: &str = "annotatio_unknown_field";
-const ISSUE_DUPLICATE_FIELD: &str = "annotatio_duplicate_field";
-const ISSUE_MISSING_FIELD: &str = "annotatio_missing_field";
-const ISSUE_INVALID_PAYLOAD: &str = "annotatio_invalid_payload";
-const ISSUE_INVALID_ATTACHMENT: &str = "annotatio_invalid_attachment";
-const ISSUE_METHOD_UNSUPPORTED: &str = "annotatio_method_unsupported";
-const ISSUE_INVALID_MARKER: &str = "annotatio_invalid_marker";
-const ISSUE_DUPLICATE_MARKER: &str = "annotatio_duplicate_marker";
-const ISSUE_COMMUNE_ON_NON_UNION: &str = "commune_on_non_union";
-const ISSUE_DUPLICATE_COMMUNE_FIELD: &str = "duplicate_commune_field";
-const ISSUE_VARIANT_REDECLARES_COMMUNE: &str = "union_variant_redeclares_shared_field";
-const ISSUE_CONVERSION_MISPLACED: &str = "union_conversio_misplaced";
+use radix_diagnostics::DiagnosticId;
+
+// Central-registry diagnostic IDs for SEM018 (AnnotationInvalid) and SEM005 (DefinitionDuplicate).
+const ISSUE_MISPLACED: DiagnosticId = DiagnosticId::AnnotatioMisplaced;
+const ISSUE_UNKNOWN_TARGET: DiagnosticId = DiagnosticId::SemanticAnnotatioUnknownTarget;
+const ISSUE_INVALID_FIELD_TYPE: DiagnosticId = DiagnosticId::AnnotatioInvalidFieldType;
+const ISSUE_UNKNOWN_CONTRACT: DiagnosticId = DiagnosticId::AnnotatioUnknownContract;
+const ISSUE_NOT_A_CONTRACT: DiagnosticId = DiagnosticId::AnnotatioNotAContract;
+const ISSUE_UNKNOWN_FIELD: DiagnosticId = DiagnosticId::AnnotatioUnknownField;
+const ISSUE_DUPLICATE_FIELD: DiagnosticId = DiagnosticId::AnnotatioDuplicateField;
+const ISSUE_MISSING_FIELD: DiagnosticId = DiagnosticId::AnnotatioMissingField;
+const ISSUE_INVALID_PAYLOAD: DiagnosticId = DiagnosticId::AnnotatioInvalidPayload;
+const ISSUE_INVALID_ATTACHMENT: DiagnosticId = DiagnosticId::AnnotatioInvalidAttachment;
+const ISSUE_METHOD_UNSUPPORTED: DiagnosticId = DiagnosticId::AnnotatioMethodUnsupported;
+const ISSUE_INVALID_MARKER: DiagnosticId = DiagnosticId::AnnotatioInvalidMarker;
+const ISSUE_DUPLICATE_MARKER: DiagnosticId = DiagnosticId::AnnotatioDuplicateMarker;
+const ISSUE_COMMUNE_ON_NON_UNION: DiagnosticId = DiagnosticId::CommuneOnNotUnion;
+const ISSUE_DUPLICATE_COMMUNE_FIELD: DiagnosticId = DiagnosticId::DuplicateCommuneField;
+const ISSUE_VARIANT_REDECLARES_COMMUNE: DiagnosticId =
+    DiagnosticId::UnionVariantRedeclaresSharedField;
+const ISSUE_CONVERSION_MISPLACED: DiagnosticId = DiagnosticId::UnionConversionMisplaced;
 
 /// Declaration-site categories accepted by user-defined annotation contracts.
 ///
@@ -149,11 +151,10 @@ impl ContractFieldType {
     }
 }
 
-fn invalid_annotation(span: Span, issue: &'static str) -> SemanticError {
+fn invalid_annotation(span: Span, id: DiagnosticId) -> SemanticError {
     // One constructor so every annotation diagnostic carries the SEM018 kind
-    // plus a stable `issue` arg; the per-check constants above are the
-    // vocabulary callers may use.
-    SemanticError::structured(SemanticErrorKind::AnnotationInvalid, span).with_arg("issue", issue)
+    // and its central-registry DiagnosticId.
+    SemanticError::from_id(id, SemanticErrorKind::AnnotationInvalid, span)
 }
 
 fn application_key(span: Span) -> (u32, u32) {
@@ -889,25 +890,21 @@ fn reject_commune_field_uniqueness(stmt: &Stmt, errors: &mut Vec<SemanticError>)
     let mut seen = FxHashSet::default();
     for field in &union.shared_fields {
         if !seen.insert(field.field.name.name) {
-            errors.push(
-                SemanticError::structured(
-                    SemanticErrorKind::DefinitionDuplicate,
-                    field.field.name.span,
-                )
-                .with_arg("issue", ISSUE_DUPLICATE_COMMUNE_FIELD),
-            );
+            errors.push(SemanticError::from_id(
+                ISSUE_DUPLICATE_COMMUNE_FIELD,
+                SemanticErrorKind::DefinitionDuplicate,
+                field.field.name.span,
+            ));
         }
     }
     for variant in &union.variants {
         for field in &variant.fields {
             if seen.contains(&field.name.name) {
-                errors.push(
-                    SemanticError::structured(
-                        SemanticErrorKind::DefinitionDuplicate,
-                        field.name.span,
-                    )
-                    .with_arg("issue", ISSUE_VARIANT_REDECLARES_COMMUNE),
-                );
+                errors.push(SemanticError::from_id(
+                    ISSUE_VARIANT_REDECLARES_COMMUNE,
+                    SemanticErrorKind::DefinitionDuplicate,
+                    field.name.span,
+                ));
             }
         }
     }
@@ -1303,7 +1300,7 @@ fn payload_value(
     value: &AnnotationFieldValue,
     schema: &AnnotationContractField,
     interner: &Interner,
-) -> Result<ContractPayloadValue, &'static str> {
+) -> Result<ContractPayloadValue, DiagnosticId> {
     match value {
         AnnotationFieldValue::Type(_) => Err(ISSUE_INVALID_PAYLOAD),
         AnnotationFieldValue::Expr(expr) => match &expr.kind {

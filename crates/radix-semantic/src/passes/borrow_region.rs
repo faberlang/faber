@@ -48,10 +48,13 @@ pub const ISSUE_REGION_FACTS_NOT_BUILT: &str = "region_facts_not_built";
 /// The returned error owns those diagnostic arguments. This helper does not emit or store it.
 #[must_use]
 pub fn region_facts_unavailable_error(construct: &str, span: Span) -> crate::SemanticError {
-    crate::SemanticError::structured(radix_diagnostics::SemanticErrorKind::LoweringError, span)
-        .with_arg("issue", ISSUE_REGION_FACTS_NOT_BUILT)
-        .with_arg("construct", construct)
-        .with_arg("context", "borrow-region inference")
+    crate::SemanticError::from_id(
+        radix_diagnostics::DiagnosticId::RegionFactsNotBuilt,
+        radix_diagnostics::SemanticErrorKind::LoweringError,
+        span,
+    )
+    .with_arg("construct", construct)
+    .with_arg("context", "borrow-region inference")
 }
 
 /// Map one engine failure to its fail-closed outcome: the named diagnostic

@@ -31,13 +31,17 @@ use radix_hir::{
 use radix_intrinsics::{is_mutating_receiver, lookup_method_for_type_id};
 use radix_lexer::{Interner, Span, Symbol};
 
-const ISSUE_PURE_ASYNC_FORBIDDEN: &str = "pure_async_forbidden";
-const ISSUE_PURE_HOST_EFFECT_FORBIDDEN: &str = "pure_host_effect_forbidden";
-const ISSUE_PURE_IMPURE_CALL_FORBIDDEN: &str = "pure_impure_call_forbidden";
-const ISSUE_PURE_CAPTURE_MUTATION_FORBIDDEN: &str = "pure_capture_mutation_forbidden";
-const ISSUE_READONLY_MUTATION_FORBIDDEN: &str = "readonly_mutation_forbidden";
-const ISSUE_READONLY_MUT_PARAM_FORBIDDEN: &str = "readonly_mut_param_forbidden";
-const ISSUE_FREE_CLOSURE_CAPTURE_FORBIDDEN: &str = "free_closure_capture_forbidden";
+use radix_diagnostics::DiagnosticId;
+
+const ISSUE_PURE_ASYNC_FORBIDDEN: DiagnosticId = DiagnosticId::PureAsyncForbidden;
+const ISSUE_PURE_HOST_EFFECT_FORBIDDEN: DiagnosticId = DiagnosticId::PureHostEffectForbidden;
+const ISSUE_PURE_IMPURE_CALL_FORBIDDEN: DiagnosticId = DiagnosticId::PureImpureCallForbidden;
+const ISSUE_PURE_CAPTURE_MUTATION_FORBIDDEN: DiagnosticId =
+    DiagnosticId::PureCaptureMutationForbidden;
+const ISSUE_READONLY_MUTATION_FORBIDDEN: DiagnosticId = DiagnosticId::ReadonlyMutationForbidden;
+const ISSUE_READONLY_MUT_PARAM_FORBIDDEN: DiagnosticId = DiagnosticId::ReadonlyMutParamForbidden;
+const ISSUE_FREE_CLOSURE_CAPTURE_FORBIDDEN: DiagnosticId =
+    DiagnosticId::FreeClosureCaptureForbidden;
 
 /// Check all functions, struct methods, interface methods, and nested closures in
 /// `hir` for `liber` (`free`) capture-freedom and `purus` (`pure`) effect-freedom.
@@ -291,11 +295,12 @@ impl PurityChecker<'_> {
         }
     }
 
-    fn report(&mut self, issue: &'static str, span: Span) {
-        self.diagnostics.push(
-            SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
-                .with_arg("issue", issue),
-        );
+    fn report(&mut self, id: DiagnosticId, span: Span) {
+        self.diagnostics.push(SemanticError::from_id(
+            id,
+            SemanticErrorKind::TypeMismatch,
+            span,
+        ));
     }
 
     fn func_sig_from_type(&self, mut ty: TypeId) -> Option<&radix_types::FuncSig> {

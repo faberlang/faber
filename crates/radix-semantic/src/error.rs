@@ -62,6 +62,11 @@ impl SemanticError {
     /// facts while carrying the typed `diagnostic_id`.
     #[must_use]
     pub fn from_id(id: DiagnosticId, kind: SemanticErrorKind, span: Span) -> Self {
+        debug_assert_eq!(
+            crate::semantic_spec(kind).code,
+            id.legacy_identity().code,
+            "DiagnosticId::{id:?} legacy code does not match SemanticErrorKind::{kind:?}",
+        );
         let mut args = Vec::new();
         if let Some(issue) = id.legacy_identity().issue {
             args.push(DiagnosticArg::new("issue", issue));

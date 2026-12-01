@@ -244,10 +244,11 @@ impl HirVisitor for ClosureReturnPathVisitor<'_> {
                         &domains,
                         ExitMode::Carried,
                     ) {
-                        self.errors.push(
-                            SemanticError::structured(SemanticErrorKind::ReturnAbsent, expr.span)
-                                .with_arg("issue", "reducta_carry_fallthrough"),
-                        );
+                        self.errors.push(SemanticError::from_id(
+                            radix_diagnostics::DiagnosticId::ReductionCarryFallthrough,
+                            SemanticErrorKind::ReturnAbsent,
+                            expr.span,
+                        ));
                     }
                 }
             }
@@ -298,10 +299,11 @@ fn carried_reduce_body(mut expr: &HirExpression, levels: usize) -> Option<&HirBl
 
 /// Use the same diagnostic facts for declarations and closures.
 fn push_missing_return(errors: &mut Vec<SemanticError>, span: radix_lexer::Span) {
-    errors.push(
-        SemanticError::structured(SemanticErrorKind::ReturnAbsent, span)
-            .with_arg("issue", "control_flow_fallthrough"),
-    );
+    errors.push(SemanticError::from_id(
+        radix_diagnostics::DiagnosticId::ControlFlowFallthrough,
+        SemanticErrorKind::ReturnAbsent,
+        span,
+    ));
 }
 
 /// Recognize the lowered block, handled-block, and loop closure body forms.

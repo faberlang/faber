@@ -289,9 +289,12 @@ fn check_multi_subject_closed_sets(
     for (position, subject) in scrutinees.iter().enumerate() {
         if subject.ty.is_some_and(|ty| is_value_subject(ty, types)) {
             errors.push(
-                SemanticError::structured(SemanticErrorKind::TypeMismatch, subject.span)
-                    .with_arg("issue", "discerne_subject_not_in_closed_set")
-                    .with_arg("position", (position + 1).to_string()),
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::MatchSubjectNotInClosedSet,
+                    SemanticErrorKind::TypeMismatch,
+                    subject.span,
+                )
+                .with_arg("position", (position + 1).to_string()),
             );
         }
     }
@@ -376,10 +379,11 @@ fn check_match(
 
     for arm in arms {
         if has_catchall {
-            errors.push(
-                SemanticError::structured(SemanticErrorKind::UnreachablePattern, arm.span)
-                    .with_arg("issue", "after_catchall"),
-            );
+            errors.push(SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::AfterCatchall,
+                SemanticErrorKind::UnreachablePattern,
+                arm.span,
+            ));
             continue;
         }
 
@@ -392,10 +396,11 @@ fn check_match(
         for pattern in arm.patterns.iter().flat_map(pattern_alternatives) {
             if let Some(def_id) = pattern_variant_id(pattern) {
                 if !covered.insert(def_id) {
-                    errors.push(
-                        SemanticError::structured(SemanticErrorKind::PatternDuplicate, arm.span)
-                            .with_arg("issue", "duplicate_variant"),
-                    );
+                    errors.push(SemanticError::from_id(
+                        radix_diagnostics::DiagnosticId::DuplicateVariant,
+                        SemanticErrorKind::PatternDuplicate,
+                        arm.span,
+                    ));
                 }
             } else if let Some(member) = pattern_type_id(pattern) {
                 if covered_members
@@ -403,10 +408,11 @@ fn check_match(
                     .copied()
                     .any(|covered| types.equals(covered, member))
                 {
-                    errors.push(
-                        SemanticError::structured(SemanticErrorKind::PatternDuplicate, arm.span)
-                            .with_arg("issue", "duplicate_type_pattern"),
-                    );
+                    errors.push(SemanticError::from_id(
+                        radix_diagnostics::DiagnosticId::DuplicateTypePattern,
+                        SemanticErrorKind::PatternDuplicate,
+                        arm.span,
+                    ));
                 } else {
                     covered_members.push(member);
                 }
@@ -418,9 +424,12 @@ fn check_match(
             } else if let Some((key, spelling)) = literal_pattern_value(pattern, names) {
                 if !covered_literals.insert(key) {
                     errors.push(
-                        SemanticError::structured(SemanticErrorKind::PatternDuplicate, arm.span)
-                            .with_arg("issue", "duplicate_literal")
-                            .with_arg("value", spelling),
+                        SemanticError::from_id(
+                            radix_diagnostics::DiagnosticId::DuplicateLiteral,
+                            SemanticErrorKind::PatternDuplicate,
+                            arm.span,
+                        )
+                        .with_arg("value", spelling),
                     );
                 }
             } else if is_catchall_pattern(pattern) {
@@ -440,11 +449,11 @@ fn check_match(
         && let Some(span) = catchall_span
     {
         errors.push(
-            SemanticError::structured(
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::WildcardAbsorbsNull,
                 SemanticErrorKind::Warning(WarningKind::WildcardAbsorbsNull),
                 span,
             )
-            .with_arg("issue", "wildcard_absorbs_null")
             .with_arg("casu", "casu"),
         );
     }
@@ -464,9 +473,12 @@ fn check_omnia_contract(
 ) -> bool {
     if scrutinees.len() != 1 {
         errors.push(
-            SemanticError::structured(SemanticErrorKind::OmniaRequiresEnum, scrutinees[0].span)
-                .with_arg("issue", "single_enum_scrutinee")
-                .with_arg("keyword", "omnia"),
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::SingleEnumScrutinee,
+                SemanticErrorKind::OmniaRequiresEnum,
+                scrutinees[0].span,
+            )
+            .with_arg("keyword", "omnia"),
         );
         return true;
     }
@@ -479,9 +491,12 @@ fn check_omnia_contract(
         // diagnostic; otherwise the type exists but is not an enum.
         if scrutinees[0].ty.is_some() {
             errors.push(
-                SemanticError::structured(SemanticErrorKind::OmniaRequiresEnum, scrutinees[0].span)
-                    .with_arg("issue", "enum_scrutinee")
-                    .with_arg("keyword", "omnia"),
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::EnumScrutinee,
+                    SemanticErrorKind::OmniaRequiresEnum,
+                    scrutinees[0].span,
+                )
+                .with_arg("keyword", "omnia"),
             );
         }
         return true;
@@ -493,9 +508,12 @@ fn check_omnia_contract(
     for arm in arms {
         if !arm.patterns.is_empty() && arm.patterns.iter().any(is_catchall_pattern) {
             errors.push(
-                SemanticError::structured(SemanticErrorKind::OmniaForbidsCatchall, arm.span)
-                    .with_arg("issue", "catchall_arm")
-                    .with_arg("keyword", "omnia"),
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::CatchallArm,
+                    SemanticErrorKind::OmniaForbidsCatchall,
+                    arm.span,
+                )
+                .with_arg("keyword", "omnia"),
             );
         }
     }
@@ -634,10 +652,11 @@ fn check_policy_dispatch(
         match pattern {
             HirPolicyPattern::Member(member) => {
                 if !covered.insert(*member) {
-                    errors.push(
-                        SemanticError::structured(SemanticErrorKind::PatternDuplicate, arm_span)
-                            .with_arg("issue", "duplicate_variant"),
-                    );
+                    errors.push(SemanticError::from_id(
+                        radix_diagnostics::DiagnosticId::DuplicateVariant,
+                        SemanticErrorKind::PatternDuplicate,
+                        arm_span,
+                    ));
                 }
             }
             HirPolicyPattern::Wildcard => {
@@ -655,9 +674,12 @@ fn check_policy_dispatch(
         for arm in arms {
             if arm.pattern.is_catchall() {
                 errors.push(
-                    SemanticError::structured(SemanticErrorKind::OmniaForbidsCatchall, arm.span)
-                        .with_arg("issue", "catchall_arm")
-                        .with_arg("keyword", radix_lexer::KeywordId::Omnia.canonical_key()),
+                    SemanticError::from_id(
+                        radix_diagnostics::DiagnosticId::CatchallArm,
+                        SemanticErrorKind::OmniaForbidsCatchall,
+                        arm.span,
+                    )
+                    .with_arg("keyword", radix_lexer::KeywordId::Omnia.canonical_key()),
                 );
             }
         }
@@ -667,10 +689,11 @@ fn check_policy_dispatch(
     let mut has_catchall = false;
     for arm in arms {
         if has_catchall {
-            errors.push(
-                SemanticError::structured(SemanticErrorKind::UnreachablePattern, arm.span)
-                    .with_arg("issue", "after_catchall"),
-            );
+            errors.push(SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::AfterCatchall,
+                SemanticErrorKind::UnreachablePattern,
+                arm.span,
+            ));
             continue;
         }
         check_pattern_duplicates(
@@ -684,9 +707,12 @@ fn check_policy_dispatch(
 
     if let Coverage::Missing(witness) = policy_coverage(domain_members, arms, types) {
         errors.push(
-            SemanticError::structured(SemanticErrorKind::NonExhaustiveMatch, param_span)
-                .with_arg("issue", "missing_cases")
-                .with_arg("missing", render_witness(&witness, types, names)),
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::MissingCases,
+                SemanticErrorKind::NonExhaustiveMatch,
+                param_span,
+            )
+            .with_arg("missing", render_witness(&witness, types, names)),
         );
     }
 }
@@ -715,26 +741,23 @@ fn check_coverage(
     };
     match coverage(scrutinees, arms, types, enum_variants) {
         Coverage::Covered | Coverage::Skipped => {}
-        Coverage::Unchecked => errors.push(
-            SemanticError::structured(
-                SemanticErrorKind::Warning(WarningKind::CoverageUnchecked),
-                first.span,
-            )
-            .with_arg("issue", "coverage_unchecked"),
-        ),
+        Coverage::Unchecked => errors.push(SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::CoverageUnchecked,
+            SemanticErrorKind::Warning(WarningKind::CoverageUnchecked),
+            first.span,
+        )),
         Coverage::Missing(witness) if is_elige && witness.iter().all(Option::is_none) => {}
         Coverage::Missing(witness) => {
-            let issue = match (scrutinees, witness.first()) {
+            let id = match (scrutinees, witness.first()) {
                 ([only], _) => match only.ty.map(|ty| space_for(ty, types, enum_variants)) {
-                    Some(Space::Enum(_)) => "missing_variants",
-                    Some(Space::Union(_)) => "missing_union_members",
-                    _ => "missing_cases",
+                    Some(Space::Enum(_)) => radix_diagnostics::DiagnosticId::MissingVariants,
+                    Some(Space::Union(_)) => radix_diagnostics::DiagnosticId::MissingUnionMembers,
+                    _ => radix_diagnostics::DiagnosticId::MissingCases,
                 },
-                _ => "missing_cases",
+                _ => radix_diagnostics::DiagnosticId::MissingCases,
             };
             errors.push(
-                SemanticError::structured(SemanticErrorKind::NonExhaustiveMatch, first.span)
-                    .with_arg("issue", issue)
+                SemanticError::from_id(id, SemanticErrorKind::NonExhaustiveMatch, first.span)
                     .with_arg("missing", render_witness(&witness, types, names)),
             );
         }

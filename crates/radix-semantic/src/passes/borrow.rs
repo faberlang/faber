@@ -88,10 +88,11 @@ use super::borrow_region::RegionFacts;
 
 use crate::scope::ImportedFileInterfaceMethod;
 use crate::{
-    AccessMarker, ISSUE_MUT_LOCAL, ParamType, Resolver, SUGGESTION_COPY, SemanticError,
-    SemanticErrorKind, SemanticParamMode, Type, TypeId, TypeTable, WarningKind,
+    AccessMarker, ParamType, Resolver, SUGGESTION_COPY, SemanticError, SemanticErrorKind,
+    SemanticParamMode, Type, TypeId, TypeTable, WarningKind,
 };
 use handroll::{FxHashMap, FxHashSet};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
     DefId, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirItem, HirItemKind,
@@ -99,36 +100,41 @@ use radix_hir::{
 };
 use radix_lexer::{Interner, Span, Symbol};
 
-// Stable issue keys keep diagnostic identity independent of rendering locale.
-// Warning keys share this namespace because warnings use the same result list.
-const ISSUE_BORROW_OF_MOVED: &str = "borrow_of_moved";
-const ISSUE_CANNOT_MOVE_WHILE_BORROWED: &str = "cannot_move_while_borrowed";
-const ISSUE_DE_TO_IN_OR_EX_POSITION: &str = "de_to_in_or_ex_position";
-const ISSUE_MUTABLE_BORROW_CONFLICT: &str = "mutable_borrow_conflict";
-const ISSUE_SHARED_BORROW_CONFLICT: &str = "shared_borrow_conflict";
-const ISSUE_UNUSED_OWN_PARAMETER: &str = "unused_own_parameter";
-const ISSUE_UNUSED_MUT_PARAMETER: &str = "unused_mut_parameter";
-const ISSUE_USE_AFTER_MOVE: &str = "use_after_move";
-const ISSUE_USE_WHILE_MUTABLY_BORROWED: &str = "use_while_mutably_borrowed";
-const ISSUE_WRITE_WHILE_BORROWED: &str = "write_while_borrowed";
-const ISSUE_TENSOR_VIEW_ESCAPE: &str = "tensor_view_escape";
-const ISSUE_BOUNDED_BUFFER_CAPTURE: &str = "bounded_buffer_capture";
-const ISSUE_TENSOR_VIEW_READ_ONLY: &str = "tensor_view_read_only";
+// Central-registry diagnostic IDs for borrow/mode checking and its warning lints.
+const ISSUE_BORROW_OF_MOVED: DiagnosticId = DiagnosticId::SemanticBorrowOfMoved051;
+const ISSUE_CANNOT_MOVE_WHILE_BORROWED: DiagnosticId = DiagnosticId::CannotMoveWhileBorrowed;
+const ISSUE_DE_TO_IN_OR_EX_POSITION: DiagnosticId = DiagnosticId::FromToInOrOwnPosition;
+const ISSUE_MUTABLE_BORROW_CONFLICT: DiagnosticId = DiagnosticId::MutableBorrowConflict;
+const ISSUE_SHARED_BORROW_CONFLICT: DiagnosticId = DiagnosticId::SharedBorrowConflict;
+const ISSUE_UNUSED_OWN_PARAMETER: DiagnosticId = DiagnosticId::UnusedOwnParameter;
+const ISSUE_UNUSED_MUT_PARAMETER: DiagnosticId = DiagnosticId::UnusedMutParameter;
+const ISSUE_USE_AFTER_MOVE: DiagnosticId = DiagnosticId::SemanticUseAfterMove050;
+const ISSUE_USE_WHILE_MUTABLY_BORROWED: DiagnosticId = DiagnosticId::UseWhileMutablyBorrowed;
+const ISSUE_WRITE_WHILE_BORROWED: DiagnosticId = DiagnosticId::WriteWhileBorrowed;
+const ISSUE_TENSOR_VIEW_ESCAPE: DiagnosticId = DiagnosticId::TensorViewEscape;
+const ISSUE_BOUNDED_BUFFER_CAPTURE: DiagnosticId = DiagnosticId::BoundedBufferCapture;
+const ISSUE_TENSOR_VIEW_READ_ONLY: DiagnosticId = DiagnosticId::TensorViewReadOnly;
 /// The left side of `⇇` is a view, which is never writable storage.
-const ISSUE_COPY_INTO_TARGET_VIEW: &str = "copy_into_target_view";
+const ISSUE_COPY_INTO_TARGET_VIEW: DiagnosticId = DiagnosticId::CopyIntoTargetView;
 /// The left side of `⇇` is not a named storage place.
-const ISSUE_COPY_INTO_TARGET_NOT_STORAGE: &str = "copy_into_target_not_storage";
+const ISSUE_COPY_INTO_TARGET_NOT_STORAGE: DiagnosticId = DiagnosticId::CopyIntoTargetNotStorage;
 /// The right side of `⇇` reads the storage the left side writes.
-const ISSUE_COPY_INTO_ALIAS: &str = "copy_into_alias";
+const ISSUE_COPY_INTO_ALIAS: DiagnosticId = DiagnosticId::CopyIntoAlias;
 /// A whole tensor is rebound into a `mut` tensor parameter by `←` inside a kernel.
-const ISSUE_MUT_TENSOR_PARAM_REBIND: &str = "mut_tensor_param_rebind";
-const ISSUE_ASSIGN_TO_NONMUT_TENSOR_PARAM: &str = "assign_to_nonmut_tensor_param";
-const ISSUE_IMMUTABLE_SECOND_ASSIGNMENT: &str = "immutable_second_assignment";
-const ISSUE_MUT_ARGUMENT_NOT_WRITABLE: &str = "mut_argument_not_writable";
+const ISSUE_MUT_TENSOR_PARAM_REBIND: DiagnosticId = DiagnosticId::MutTensorParamRebind;
+const ISSUE_ASSIGN_TO_NONMUT_TENSOR_PARAM: DiagnosticId = DiagnosticId::AssignToNonmutTensorParam;
+const ISSUE_IMMUTABLE_SECOND_ASSIGNMENT: DiagnosticId = DiagnosticId::ImmutableSecondAssignment;
+const ISSUE_MUT_ARGUMENT_NOT_WRITABLE: DiagnosticId = DiagnosticId::MutArgumentNotWritable;
 /// A writable kernel argument overlaps another argument of the same call.
-const ISSUE_KERNEL_ARGUMENT_OVERLAP: &str = "kernel_argument_overlap";
-const ISSUE_MUTATING_METHOD_ON_IMMUTABLE: &str =
-    "imperativus_operator_method_requires_varia_receiver";
+const ISSUE_KERNEL_ARGUMENT_OVERLAP: DiagnosticId = DiagnosticId::KernelArgumentOverlap;
+const ISSUE_MUTATING_METHOD_ON_IMMUTABLE: DiagnosticId =
+    DiagnosticId::ImperativusOperatorMethodRequiresMutReceiver;
+const ISSUE_MUT_LOCAL: DiagnosticId = DiagnosticId::MutLocal;
+const ISSUE_ASSIGN_THROUGH_REF: DiagnosticId = DiagnosticId::AssignThroughRef;
+const ISSUE_ASSIGN_TO_DE_PARAMETER: DiagnosticId = DiagnosticId::AssignToFromParameter;
+const ISSUE_MUT_INTO_OWN: DiagnosticId = DiagnosticId::MutIntoOwn;
+const ISSUE_REF_TO_MUT_OR_OWN_POSITION: DiagnosticId = DiagnosticId::RefToMutOrOwnPosition;
+const ISSUE_UNMARKED_INTO_OWN: DiagnosticId = DiagnosticId::UnmarkedIntoOwn;
 
 /// Check declared access rules without the legacy Rust lifetime approximation.
 ///
@@ -801,9 +807,12 @@ impl<'a> BorrowChecker<'a> {
                     .def_spelling(view)
                     .unwrap_or_else(|| "<view>".to_owned());
                 self.errors.push(
-                    SemanticError::structured(SemanticErrorKind::LifetimeMismatch, value.span)
-                        .with_arg("issue", "ref_view_escape_return")
-                        .with_arg("name", name),
+                    SemanticError::from_id(
+                        DiagnosticId::RefViewEscapeReturn,
+                        SemanticErrorKind::LifetimeMismatch,
+                        value.span,
+                    )
+                    .with_arg("name", name),
                 );
             }
             return;
@@ -840,9 +849,11 @@ impl<'a> BorrowChecker<'a> {
 
     fn report_bounded_named_place(&mut self, value: &HirExpression, source: DefId) {
         if value.ty.is_some_and(|ty| self.types.is_explicit_value(ty)) {
-            let mut error =
-                SemanticError::structured(SemanticErrorKind::BoundedBufferCapture, value.span)
-                    .with_arg("issue", "bounded_buffer_named_place");
+            let mut error = SemanticError::from_id(
+                DiagnosticId::BoundedBufferNamedPlace,
+                SemanticErrorKind::BoundedBufferCapture,
+                value.span,
+            );
             if let Some(name) = self.def_spelling(source) {
                 error = error.with_arg("name", name);
             }
@@ -1046,9 +1057,12 @@ impl<'a> BorrowChecker<'a> {
 
     /// An in-place method call through a non-`mut` aggregate alias.
     fn nonmut_agg_method_error(&mut self, origin: DefId, method: Symbol, span: Span) {
-        let mut error = SemanticError::structured(SemanticErrorKind::ImmutableAssignment, span)
-            .with_arg("issue", ISSUE_MUTATING_METHOD_ON_IMMUTABLE)
-            .with_arg("binding", self.def_spelling(origin).unwrap_or_default());
+        let mut error = SemanticError::from_id(
+            ISSUE_MUTATING_METHOD_ON_IMMUTABLE,
+            SemanticErrorKind::ImmutableAssignment,
+            span,
+        )
+        .with_arg("binding", self.def_spelling(origin).unwrap_or_default());
         if let Some(name) = self.interner.strings().get(method.0 as usize) {
             error = error.with_arg("method", name.clone());
         }
@@ -1057,8 +1071,11 @@ impl<'a> BorrowChecker<'a> {
 
     /// A write through a tensor parameter that is not marked `mut`.
     fn nonmut_tensor_write_error(&mut self, def_id: DefId, span: Span) {
-        let mut error = SemanticError::structured(SemanticErrorKind::AssignToImmutableBorrow, span)
-            .with_arg("issue", ISSUE_ASSIGN_TO_NONMUT_TENSOR_PARAM);
+        let mut error = SemanticError::from_id(
+            ISSUE_ASSIGN_TO_NONMUT_TENSOR_PARAM,
+            SemanticErrorKind::AssignToImmutableBorrow,
+            span,
+        );
         if let Some(spelling) = self.def_spelling(def_id) {
             error = error.with_arg("name", spelling);
         }
@@ -1066,37 +1083,32 @@ impl<'a> BorrowChecker<'a> {
     }
 
     /// A borrow conflict on `def_id`: the diagnostic names the place whose borrow is live.
-    fn conflict(&mut self, issue: &str, def_id: DefId, span: Span) {
-        let mut error = SemanticError::structured(SemanticErrorKind::MutableBorrowConflict, span)
-            .with_arg("issue", issue);
+    fn conflict(&mut self, id: DiagnosticId, def_id: DefId, span: Span) {
+        let mut error = SemanticError::from_id(id, SemanticErrorKind::MutableBorrowConflict, span);
         if let Some(spelling) = self.def_spelling(def_id) {
             error = error.with_arg("name", spelling);
         }
         self.errors.push(error);
     }
 
-    /// Append a structured finding with a stable issue key.
-    fn error(&mut self, kind: SemanticErrorKind, issue: &str, span: Span) {
-        self.errors
-            .push(SemanticError::structured(kind, span).with_arg("issue", issue));
+    /// Append a structured finding with a stable diagnostic ID.
+    fn error(&mut self, kind: SemanticErrorKind, id: DiagnosticId, span: Span) {
+        self.errors.push(SemanticError::from_id(id, kind, span));
     }
 
     /// Keep a discouraged mutable local traversable while reporting a warning.
     fn warn_mut_local(&mut self, span: Span) {
-        self.errors.push(
-            SemanticError::structured(
-                SemanticErrorKind::Warning(WarningKind::DiscouragedMutLocal),
-                span,
-            )
-            .with_arg("issue", ISSUE_MUT_LOCAL),
-        );
+        self.errors.push(SemanticError::from_id(
+            ISSUE_MUT_LOCAL,
+            SemanticErrorKind::Warning(WarningKind::DiscouragedMutLocal),
+            span,
+        ));
     }
 
     /// Diagnose an acquisition whose source remained live, with a `copy` suggestion.
-    fn error_own_bind(&mut self, issue: &str, span: Span) {
+    fn error_own_bind(&mut self, id: DiagnosticId, span: Span) {
         self.errors.push(
-            SemanticError::structured(SemanticErrorKind::ModeMismatch, span)
-                .with_arg("issue", issue)
+            SemanticError::from_id(id, SemanticErrorKind::ModeMismatch, span)
                 .with_arg("suggestion", SUGGESTION_COPY),
         );
     }
@@ -1110,13 +1122,11 @@ impl<'a> BorrowChecker<'a> {
                         && !usage.facts.contains(ParamUsageFacts::PASSED_IN_OR_EX)
                         && !usage.facts.contains(ParamUsageFacts::SHARED_INTO_VAR)
                     {
-                        self.errors.push(
-                            SemanticError::structured(
-                                SemanticErrorKind::Warning(WarningKind::UnusedMutRefParam),
-                                usage.span,
-                            )
-                            .with_arg("issue", ISSUE_UNUSED_MUT_PARAMETER),
-                        );
+                        self.errors.push(SemanticError::from_id(
+                            ISSUE_UNUSED_MUT_PARAMETER,
+                            SemanticErrorKind::Warning(WarningKind::UnusedMutRefParam),
+                            usage.span,
+                        ));
                     }
                 }
                 Some(AccessMarker::Own) => {
@@ -1125,13 +1135,11 @@ impl<'a> BorrowChecker<'a> {
                         && !usage.facts.contains(ParamUsageFacts::MOVED)
                         && !usage.facts.contains(ParamUsageFacts::MUTATED)
                     {
-                        self.errors.push(
-                            SemanticError::structured(
-                                SemanticErrorKind::Warning(WarningKind::UnusedMoveParam),
-                                usage.span,
-                            )
-                            .with_arg("issue", ISSUE_UNUSED_OWN_PARAMETER),
-                        );
+                        self.errors.push(SemanticError::from_id(
+                            ISSUE_UNUSED_OWN_PARAMETER,
+                            SemanticErrorKind::Warning(WarningKind::UnusedMoveParam),
+                            usage.span,
+                        ));
                     }
                 }
                 Some(AccessMarker::Ref | AccessMarker::Copy) | None => {}

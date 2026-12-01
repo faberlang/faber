@@ -108,7 +108,15 @@ pub fn violation_issue(tier: Option<VisibilityTier>, seam: ImportSeam) -> Option
 /// copies these arguments into an owned error and neither emits nor stores it.
 #[must_use]
 pub fn diagnostic(span: Span, issue: &'static str, name: &str) -> SemanticError {
-    SemanticError::structured(SemanticErrorKind::ImportAbsent, span)
-        .with_arg("issue", issue)
-        .with_arg("name", name)
+    let id = match issue {
+        ISSUE_IMPORT_MODULE_PRIVATE => radix_diagnostics::DiagnosticId::ImportModulePrivate,
+        ISSUE_IMPORT_INTERNA_CROSS_PACKAGE => {
+            radix_diagnostics::DiagnosticId::ImportInternalCrossPackage
+        }
+        _ => {
+            debug_assert!(false, "unregistered import_seam issue: {issue}");
+            radix_diagnostics::DiagnosticId::ImportModulePrivate
+        }
+    };
+    SemanticError::from_id(id, SemanticErrorKind::ImportAbsent, span).with_arg("name", name)
 }

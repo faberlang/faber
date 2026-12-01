@@ -244,8 +244,19 @@ impl Sink {
         span: Span,
         args: &[(&'static str, &str)],
     ) {
-        let mut warning = SemanticError::structured(SemanticErrorKind::Warning(kind), span)
-            .with_arg("issue", issue);
+        let id = match issue {
+            ISSUE_POSITIONAL_LANE_PARAM => {
+                radix_diagnostics::DiagnosticId::WarnPositionalLaneParam032
+            }
+            super::batch_sync::ISSUE_BATCH_HOST_SYNC => {
+                radix_diagnostics::DiagnosticId::WarnBatchHostSync038
+            }
+            _ => {
+                debug_assert!(false, "unregistered kernel legality warning issue: {issue}");
+                radix_diagnostics::DiagnosticId::WarnPositionalLaneParam032
+            }
+        };
+        let mut warning = SemanticError::from_id(id, SemanticErrorKind::Warning(kind), span);
         for (name, value) in args {
             warning = warning.with_arg(name, *value);
         }
@@ -268,8 +279,56 @@ impl Sink {
         if !self.seen.insert(key) {
             return;
         }
-        let mut error = SemanticError::structured(SemanticErrorKind::LoweringError, span)
-            .with_arg("issue", issue);
+        let id = match issue {
+            ISSUE_HOST_EFFECT => radix_diagnostics::DiagnosticId::KernelHostEffect,
+            ISSUE_ASYNC => radix_diagnostics::DiagnosticId::KernelAsync,
+            ISSUE_HOST_TYPE => radix_diagnostics::DiagnosticId::KernelHostType,
+            ISSUE_KERNEL_INT => radix_diagnostics::DiagnosticId::KernelIntNotAllowed,
+            ISSUE_SATURATING_FLOAT_NOT_BUILT => {
+                radix_diagnostics::DiagnosticId::KernelSaturatingFloatNotBuilt
+            }
+            ISSUE_RANGED_FLOAT_NOT_BUILT => {
+                radix_diagnostics::DiagnosticId::KernelRangedPolicyNotBuilt
+            }
+            ISSUE_UNBOUNDED_LIST_SIZE => radix_diagnostics::DiagnosticId::KernelUnboundedListSize,
+            ISSUE_WORKGROUP => radix_diagnostics::DiagnosticId::KernelWorkgroup,
+            ISSUE_HOST_CALL => radix_diagnostics::DiagnosticId::KernelHostCall,
+            ISSUE_PRIVATE_HOST_CALL => radix_diagnostics::DiagnosticId::KernelPrivateHostCall,
+            ISSUE_RECOVERY => radix_diagnostics::DiagnosticId::KernelRecovery,
+            ISSUE_TYPED_ERROR_CHANNEL => radix_diagnostics::DiagnosticId::KernelTypedErrorChannel,
+            ISSUE_RAW_LANE_ID => radix_diagnostics::DiagnosticId::KernelRawLaneId,
+            ISSUE_RAW_LANE_ID_PARAM => radix_diagnostics::DiagnosticId::KernelRawLaneIdParam,
+            ISSUE_PACKED_TENSOR_WRITE => {
+                radix_diagnostics::DiagnosticId::KernelPackedTensorWriteUnsupported
+            }
+            ISSUE_UNBOUNDED_LOOP => radix_diagnostics::DiagnosticId::KernelUnboundedLoop,
+            "nucleum_policy_callback_missing" => {
+                radix_diagnostics::DiagnosticId::KernelPolicyCallbackMissing
+            }
+            super::device_region::ISSUE_MACHINA_NESTED => {
+                radix_diagnostics::DiagnosticId::DoDeviceNested
+            }
+            super::device_region::ISSUE_EXIT_CROSSES_BOUNDARY => {
+                radix_diagnostics::DiagnosticId::KernelBlockExitCrossesBoundary
+            }
+            super::device_region::ISSUE_LANE_LOOP_NOT_BUILT => {
+                radix_diagnostics::DiagnosticId::KernelRegionLaneLoopNotBuilt
+            }
+            super::device_region::ISSUE_ALLOC_NOT_BUILT => {
+                radix_diagnostics::DiagnosticId::KernelRegionAllocNotBuilt
+            }
+            super::device_region::ISSUE_LOOP_CONTROL_NOT_BUILT => {
+                radix_diagnostics::DiagnosticId::KernelLoopControlNotBuilt
+            }
+            super::device_region::ISSUE_DEVICE_READ_NOT_BUILT => {
+                radix_diagnostics::DiagnosticId::KernelRegionDeviceReadNotBuilt
+            }
+            _ => {
+                debug_assert!(false, "unregistered kernel legality issue: {issue}");
+                radix_diagnostics::DiagnosticId::KernelHostEffect
+            }
+        };
+        let mut error = SemanticError::from_id(id, SemanticErrorKind::LoweringError, span);
         for (name, value) in args {
             error = error.with_arg(name, *value);
         }

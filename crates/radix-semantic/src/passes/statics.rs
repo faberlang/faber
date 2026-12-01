@@ -43,16 +43,18 @@ use radix_hir::{
 use radix_lexer::{Interner, Span, Symbol};
 use radix_types::{Primitive, TypeId};
 
+use radix_diagnostics::DiagnosticId;
+
 /// An ordinary top-level store cannot become implicit module runtime state.
-const ISSUE_TOP_LEVEL_BINDING: &str = "top_level_binding";
+const ISSUE_TOP_LEVEL_BINDING: DiagnosticId = DiagnosticId::TopLevelBinding;
 /// The initializer uses a form, operand domain, or dependency not admitted here.
-const ISSUE_NOT_CONSTANT: &str = "constant_initializer_not_constant";
+const ISSUE_NOT_CONSTANT: DiagnosticId = DiagnosticId::ConstantInitializerNotConstant;
 /// A local constant dependency revisits an active evaluation.
-const ISSUE_CYCLE: &str = "constant_cycle";
+const ISSUE_CYCLE: DiagnosticId = DiagnosticId::ConstantCycle;
 /// Arithmetic, a shift count, or a declared integer store exceeds its bounds.
-const ISSUE_OVERFLOW: &str = "constant_arithmetic_overflow";
+const ISSUE_OVERFLOW: DiagnosticId = DiagnosticId::ConstantArithmeticOverflow;
 /// Integer division or remainder has a zero divisor; floats use finite checks.
-const ISSUE_DIVISION_BY_ZERO: &str = "constant_division_by_zero";
+const ISSUE_DIVISION_BY_ZERO: DiagnosticId = DiagnosticId::ConstantDivisionByZero;
 
 /// Diagnose top-level constant items that lack the compile-time `statica` marker.
 ///
@@ -72,9 +74,12 @@ pub fn reject_top_level_bindings(hir: &HirModule, interner: &Interner) -> Vec<Se
         .iter()
         .filter_map(|item| match &item.kind {
             HirItemKind::Constant(konst) if konst.statica.is_none() => Some(
-                SemanticError::structured(SemanticErrorKind::TopLevelBindingForbidden, item.span)
-                    .with_arg("issue", ISSUE_TOP_LEVEL_BINDING)
-                    .with_arg("name", interner.resolve(konst.name)),
+                SemanticError::from_id(
+                    ISSUE_TOP_LEVEL_BINDING,
+                    SemanticErrorKind::TopLevelBindingForbidden,
+                    item.span,
+                )
+                .with_arg("name", interner.resolve(konst.name)),
             ),
             _ => None,
         })
@@ -280,8 +285,7 @@ fn fold_inner(
                 SemanticErrorKind::StaticInitializerInvalid
             };
             errors.push(
-                SemanticError::structured(kind, fault.span)
-                    .with_arg("issue", fault.issue)
+                SemanticError::from_id(fault.issue, kind, fault.span)
                     .with_arg("name", interner.resolve(name)),
             );
         }
@@ -321,11 +325,11 @@ fn fold_inner(
 
 /// Marker issue: a static failed because a static it references failed.
 /// The referenced static carries the diagnostic; this one stays quiet.
-const ISSUE_DEPENDENCY: &str = "constant_dependency";
+const ISSUE_DEPENDENCY: DiagnosticId = DiagnosticId::ConstantDependency;
 
 /// Quiet marker for a `Praefixum` initializer. The driver evaluates it through
 /// MIR after analysis and refolds; dependents stay quiet until that happens.
-const ISSUE_DEFERRED: &str = "constant_deferred";
+const ISSUE_DEFERRED: DiagnosticId = DiagnosticId::ConstantDeferred;
 
 /// Evaluation domain: materializable scalars plus admitted opaque values.
 /// `Opaque` is success without a scalar payload, not failed or deferred analysis.
@@ -350,15 +354,15 @@ enum Value {
 /// Internal failure transported until the owning constant supplies its name.
 #[derive(Debug, Clone, Copy)]
 struct Fault {
-    /// Diagnostic issue, or a quiet dependency/deferred marker.
-    issue: &'static str,
+    /// Diagnostic ID, or a quiet dependency/deferred marker.
+    issue: DiagnosticId,
     /// Offending expression; a cycle may initially use the empty span at zero.
     span: Span,
 }
 
 impl Fault {
-    /// Attach an issue to its expression without emitting a diagnostic yet.
-    fn at(issue: &'static str, span: Span) -> Self {
+    /// Attach a diagnostic ID to its expression without emitting a diagnostic yet.
+    fn at(issue: DiagnosticId, span: Span) -> Self {
         Self { issue, span }
     }
 }

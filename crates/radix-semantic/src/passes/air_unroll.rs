@@ -2480,10 +2480,13 @@ fn int_literal(value: i64, ids: &mut IdGen) -> HirExpressionKind {
 
 /// Construct the shared structured loop refusal; localization is left to diagnostic rendering.
 fn decline(span: Span, causa: &str) -> SemanticError {
-    SemanticError::structured(SemanticErrorKind::AirPurityViolation, span)
-        .with_arg("issue", "itera_loop")
-        .with_arg("lane", "air")
-        .with_arg("causa", causa)
+    SemanticError::from_id(
+        radix_diagnostics::DiagnosticId::ForLoopLoop,
+        SemanticErrorKind::AirPurityViolation,
+        span,
+    )
+    .with_arg("lane", "air")
+    .with_arg("causa", causa)
 }
 
 /// Function-wide syntactic evidence for caller-supplied mask operands.

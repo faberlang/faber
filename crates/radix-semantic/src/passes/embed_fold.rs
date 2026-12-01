@@ -26,11 +26,13 @@ use radix_hir::{HirExpression, HirExpressionKind, HirLiteral, HirModule};
 use radix_lexer::{Interner, Symbol};
 use radix_types::{Primitive, Type, TypeId, TypeTable};
 
-/// Issue of an embed whose slot is neither `textus` nor `octeti` (nor a
+/// Diagnostic ID of an embed whose slot is neither `textus` nor `octeti` (nor a
 /// `lista<b8>` equivalent): no other type names file contents.
-const ISSUE_TYPE_REQUIRED: &str = "insere_type_required";
-/// Issue of an embed into a `textus` slot whose bytes are not valid UTF-8.
-const ISSUE_INVALID_UTF8: &str = "insere_invalid_utf8";
+const ISSUE_TYPE_REQUIRED: radix_diagnostics::DiagnosticId =
+    radix_diagnostics::DiagnosticId::EmbedTypeRequired;
+/// Diagnostic ID of an embed into a `textus` slot whose bytes are not valid UTF-8.
+const ISSUE_INVALID_UTF8: radix_diagnostics::DiagnosticId =
+    radix_diagnostics::DiagnosticId::EmbedInvalidUtf8;
 
 /// Replace every embed in `hir` with its file's literal, returning the
 /// rejections found on the way.
@@ -98,12 +100,12 @@ impl Fold<'_> {
         &mut self,
         path: Symbol,
         ty: Option<TypeId>,
-    ) -> Result<HirLiteral, &'static str> {
+    ) -> Result<HirLiteral, radix_diagnostics::DiagnosticId> {
         let primitive = ty.and_then(|ty| self.slot_primitive(ty));
         let authored = self.interner.resolve(path).to_owned();
         let bytes = match self.files.get(&authored) {
             InsereSource::Bytes(bytes) => bytes,
-            InsereSource::Rejected(rejection) => return Err(rejection.issue()),
+            InsereSource::Rejected(rejection) => return Err(rejection.diagnostic_id()),
         };
         match primitive {
             Some(Primitive::String) => {
@@ -144,11 +146,15 @@ impl Fold<'_> {
     }
 
     /// Record one SEM061 rejection for the embed at `path`.
-    fn reject(&mut self, issue: &'static str, path: Symbol, span: radix_lexer::Span) {
+    fn reject(
+        &mut self,
+        id: radix_diagnostics::DiagnosticId,
+        path: Symbol,
+        span: radix_lexer::Span,
+    ) {
         let path = self.interner.resolve(path).to_owned();
         self.errors.push(
-            SemanticError::structured(SemanticErrorKind::InsereInvalid, span)
-                .with_arg("issue", issue)
+            SemanticError::from_id(id, SemanticErrorKind::InsereInvalid, span)
                 .with_arg("path", path),
         );
     }

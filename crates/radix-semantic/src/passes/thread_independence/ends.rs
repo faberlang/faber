@@ -23,12 +23,6 @@ use crate::{SemanticError, SemanticErrorKind};
 use radix_hir::visit::{HirVisitor, walk_block, walk_expr, walk_stmt};
 use radix_hir::{HirBlock, HirExpression, HirExpressionKind, HirStatement, HirStatementKind};
 
-/// Issue of a `rumpe` that would end the `filum` loop, not just this lane.
-pub(super) const BREAK_ISSUE: &str = "break_in_thread_body";
-/// Issue of a `redde` inside a lane body: it would return from the enclosing
-/// function, whose value no single lane may produce.
-pub(super) const RETURN_ISSUE: &str = "return_in_thread_body";
-
 /// What a `rumpe` at this point would leave.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Target {
@@ -63,12 +57,13 @@ impl Ends {
         }
     }
 
-    /// Record one refusal: the exit statement `stmt` with issue `issue`.
-    fn refuse(&mut self, issue: &'static str, stmt: &HirStatement) {
-        self.errors.push(
-            SemanticError::structured(SemanticErrorKind::TypeMismatch, stmt.span)
-                .with_arg("issue", issue),
-        );
+    /// Record one refusal: the exit statement `stmt` with diagnostic ID `id`.
+    fn refuse(&mut self, id: radix_diagnostics::DiagnosticId, stmt: &HirStatement) {
+        self.errors.push(SemanticError::from_id(
+            id,
+            SemanticErrorKind::TypeMismatch,
+            stmt.span,
+        ));
     }
 }
 
@@ -93,11 +88,13 @@ impl HirVisitor for Ends {
             HirStatementKind::Break if self.targets.last() == Some(&Target::Thread) => {
                 // Only while the thread body is the innermost exit scope:
                 // deeper scopes take the `_` arm and stay legal.
-                self.refuse(BREAK_ISSUE, stmt);
+                self.refuse(radix_diagnostics::DiagnosticId::BreakInThreadBody, stmt);
             }
             // `redde` produces the enclosing function's value; a lane cannot
             // do that for the other lanes, so every nesting depth refuses it.
-            HirStatementKind::Return(_) => self.refuse(RETURN_ISSUE, stmt),
+            HirStatementKind::Return(_) => {
+                self.refuse(radix_diagnostics::DiagnosticId::ReturnInThreadBody, stmt);
+            }
             _ => {}
         }
         walk_stmt(self, stmt);

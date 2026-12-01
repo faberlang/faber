@@ -41,10 +41,12 @@ use crate::radix_contract::{ORDERING_METHOD, RadixContractRole, contract_error, 
 
 /// `@ radix contract "ordering"` on an implendum whose shape is not
 /// `Name<T> { compare(T other) → numerus }`.
-const ISSUE_ORDERING_CONTRACT_SHAPE: &str = "radix_contract_ordering_shape";
+const ISSUE_ORDERING_CONTRACT_SHAPE: radix_diagnostics::DiagnosticId =
+    radix_diagnostics::DiagnosticId::RadixContractOrderingShape;
 
 /// A second implendum claims the ordering role in one unit.
-const ISSUE_ORDERING_CONTRACT_DUPLICATE: &str = "radix_contract_duplicate";
+const ISSUE_ORDERING_CONTRACT_DUPLICATE: radix_diagnostics::DiagnosticId =
+    radix_diagnostics::DiagnosticId::RadixContractDuplicate;
 
 /// Contract-ordered glyph operands differ in type.
 const ISSUE_ORDERING_OPERAND_MISMATCH: &str = "ordering_operands_differ";

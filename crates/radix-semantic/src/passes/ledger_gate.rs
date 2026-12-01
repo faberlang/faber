@@ -22,8 +22,6 @@ use radix_hir::{
 };
 
 /// Shared issue identity for every operation refused by this gate.
-const ISSUE: &str = "ledger_operation_not_implemented";
-
 /// Find unsupported ledger operations in typed or partially typed `hir`.
 ///
 /// Supply the same `TypeTable` used to typecheck this tree, with valid IDs and
@@ -170,10 +168,11 @@ impl HirVisitor for Gate<'_> {
             && Self::constructs(init)
             && !Self::literal_or_empty(init)
         {
-            self.errors.push(
-                SemanticError::structured(SemanticErrorKind::TypeMismatch, init.span)
-                    .with_arg("issue", ISSUE),
-            );
+            self.errors.push(SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::LedgerOperationNotImplemented,
+                SemanticErrorKind::TypeMismatch,
+                init.span,
+            ));
             // This initializer already has a named refusal; descending would
             // add less useful nested findings inside the same rejected value.
             return;
@@ -183,10 +182,11 @@ impl HirVisitor for Gate<'_> {
 
     fn visit_expr(&mut self, expr: &HirExpression) {
         if self.operates_on_ledger(expr) {
-            self.errors.push(
-                SemanticError::structured(SemanticErrorKind::TypeMismatch, expr.span)
-                    .with_arg("issue", ISSUE),
-            );
+            self.errors.push(SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::LedgerOperationNotImplemented,
+                SemanticErrorKind::TypeMismatch,
+                expr.span,
+            ));
             return;
         }
         walk_expr(self, expr);

@@ -34,20 +34,25 @@ use radix_hir::{
     DefId, HirArgMarker, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirStatementKind,
 };
 
+use radix_diagnostics::DiagnosticId;
+
 /// Issue for a rooted projection passed as `own` instead of a whole binding.
-pub(super) const ISSUE_OWN_ARG_NOT_LOCAL_BINDING: &str = "own_argument_not_local_binding";
+pub(super) const ISSUE_OWN_ARG_NOT_LOCAL_BINDING: DiagnosticId =
+    DiagnosticId::OwnArgumentNotLocalBinding;
 /// Issue for giving away a parameter whose unmarked mode does not grant ownership.
-pub(super) const ISSUE_OWN_ARG_UNMARKED_PARAMETER: &str = "own_argument_unmarked_parameter";
+pub(super) const ISSUE_OWN_ARG_UNMARKED_PARAMETER: DiagnosticId =
+    DiagnosticId::OwnArgumentUnmarkedParameter;
 /// Issue for consuming a module constant through a call argument.
-pub(super) const ISSUE_OWN_ARG_MODULE_CONSTANT: &str = "own_argument_module_constant";
+pub(super) const ISSUE_OWN_ARG_MODULE_CONSTANT: DiagnosticId =
+    DiagnosticId::OwnArgumentModuleConstant;
 /// Issue for consuming an iteration binding rather than an independently owned local.
-pub(super) const ISSUE_OWN_ARG_LOOP_BINDER: &str = "own_argument_loop_binder";
+pub(super) const ISSUE_OWN_ARG_LOOP_BINDER: DiagnosticId = DiagnosticId::OwnArgumentLoopBinder;
 /// Deferred unmarked-transfer error, reported at the argument rather than the later use.
-const ISSUE_USE_AFTER_OWN: &str = "use_after_own";
+const ISSUE_USE_AFTER_OWN: DiagnosticId = DiagnosticId::UseAfterOwn;
 /// Repeated consumption of an outer binding left dead at the end of a loop body.
-const ISSUE_MOVED_IN_LOOP: &str = "moved_in_loop";
+const ISSUE_MOVED_IN_LOOP: DiagnosticId = DiagnosticId::MovedInLoop;
 /// Direct closure call whose recorded captures include a dead binding.
-const ISSUE_MOVED_NAME_CAPTURED: &str = "moved_name_captured_by_closure";
+const ISSUE_MOVED_NAME_CAPTURED: DiagnosticId = DiagnosticId::MovedNameCapturedByClosure;
 
 /// Additional definition-keyed facts for `own` arguments in one borrow-checker run.
 ///
@@ -60,8 +65,8 @@ const ISSUE_MOVED_NAME_CAPTURED: &str = "moved_name_captured_by_closure";
 pub(super) struct OwnArgState {
     /// Module-level constants, indexed before body traversal and retained across body resets.
     module_consts: FxHashSet<DefId>,
-    /// Bindings that may not be passed as `own`, with the issue naming why.
-    unpassable: FxHashMap<DefId, &'static str>,
+    /// Bindings that may not be passed as `own`, with the diagnostic ID naming why.
+    unpassable: FxHashMap<DefId, DiagnosticId>,
     /// Unmarked locals given away by `own`; a later use rejects the call. Repeated transfers
     /// replace the stored span after checking the previous pending transfer as a use.
     pending: FxHashMap<DefId, radix_lexer::Span>,
@@ -203,8 +208,7 @@ impl BorrowChecker<'_> {
     pub(super) fn note_live_own_arg(&mut self, def_id: DefId) {
         if let Some(span) = self.own.pending.remove(&def_id) {
             self.errors.push(
-                SemanticError::structured(SemanticErrorKind::UseAfterMove, span)
-                    .with_arg("issue", ISSUE_USE_AFTER_OWN)
+                SemanticError::from_id(ISSUE_USE_AFTER_OWN, SemanticErrorKind::UseAfterMove, span)
                     .with_arg("suggestion", SUGGESTION_COPY),
             );
         }

@@ -6,16 +6,17 @@
 
 use super::state::{BindingFlags, BorrowKind, ParamUsageFacts, PlaceKey};
 use super::{
-    BorrowChecker, ISSUE_BORROW_OF_MOVED, ISSUE_CANNOT_MOVE_WHILE_BORROWED, ISSUE_COPY_INTO_ALIAS,
-    ISSUE_COPY_INTO_TARGET_NOT_STORAGE, ISSUE_COPY_INTO_TARGET_VIEW, ISSUE_DE_TO_IN_OR_EX_POSITION,
-    ISSUE_KERNEL_ARGUMENT_OVERLAP, ISSUE_MUT_ARGUMENT_NOT_WRITABLE, ISSUE_MUT_TENSOR_PARAM_REBIND,
-    ISSUE_MUTABLE_BORROW_CONFLICT, ISSUE_SHARED_BORROW_CONFLICT, ISSUE_TENSOR_VIEW_READ_ONLY,
-    ISSUE_USE_AFTER_MOVE, ISSUE_USE_WHILE_MUTABLY_BORROWED, ISSUE_WRITE_WHILE_BORROWED, own_arg,
+    BorrowChecker, ISSUE_ASSIGN_THROUGH_REF, ISSUE_ASSIGN_TO_DE_PARAMETER, ISSUE_BORROW_OF_MOVED,
+    ISSUE_CANNOT_MOVE_WHILE_BORROWED, ISSUE_COPY_INTO_ALIAS, ISSUE_COPY_INTO_TARGET_NOT_STORAGE,
+    ISSUE_COPY_INTO_TARGET_VIEW, ISSUE_DE_TO_IN_OR_EX_POSITION, ISSUE_KERNEL_ARGUMENT_OVERLAP,
+    ISSUE_MUT_ARGUMENT_NOT_WRITABLE, ISSUE_MUT_INTO_OWN, ISSUE_MUT_TENSOR_PARAM_REBIND,
+    ISSUE_MUTABLE_BORROW_CONFLICT, ISSUE_REF_TO_MUT_OR_OWN_POSITION, ISSUE_SHARED_BORROW_CONFLICT,
+    ISSUE_TENSOR_VIEW_READ_ONLY, ISSUE_UNMARKED_INTO_OWN, ISSUE_USE_AFTER_MOVE,
+    ISSUE_USE_WHILE_MUTABLY_BORROWED, ISSUE_WRITE_WHILE_BORROWED, own_arg,
 };
 use crate::{
-    FuncSig, ISSUE_ASSIGN_THROUGH_REF, ISSUE_ASSIGN_TO_DE_PARAMETER, ISSUE_MUT_INTO_OWN,
-    ISSUE_REF_TO_MUT_OR_OWN_POSITION, ISSUE_UNMARKED_INTO_OWN, ParamType, SemanticError,
-    SemanticErrorKind, SemanticParamMode, Type, TypeId, TypeTable,
+    FuncSig, ParamType, SemanticError, SemanticErrorKind, SemanticParamMode, Type, TypeId,
+    TypeTable,
 };
 use handroll::FxHashSet;
 use radix_hir::visit::HirVisitor;
@@ -384,10 +385,13 @@ impl BorrowChecker<'_> {
         position: usize,
         overlap: usize,
     ) {
-        let mut error = SemanticError::structured(SemanticErrorKind::ModeMismatch, arg.span)
-            .with_arg("issue", ISSUE_KERNEL_ARGUMENT_OVERLAP)
-            .with_arg("position", (position + 1).to_string())
-            .with_arg("overlap", (overlap + 1).to_string());
+        let mut error = SemanticError::from_id(
+            ISSUE_KERNEL_ARGUMENT_OVERLAP,
+            SemanticErrorKind::ModeMismatch,
+            arg.span,
+        )
+        .with_arg("position", (position + 1).to_string())
+        .with_arg("overlap", (overlap + 1).to_string());
         if let Some(spelling) = Self::root_def_id(arg).and_then(|root| self.def_spelling(root)) {
             error = error.with_arg("binding", spelling);
         }
@@ -594,9 +598,12 @@ impl BorrowChecker<'_> {
         } else {
             None
         };
-        let mut error = SemanticError::structured(SemanticErrorKind::ImmutableAssignment, arg.span)
-            .with_arg("issue", ISSUE_MUT_ARGUMENT_NOT_WRITABLE)
-            .with_arg("position", (position + 1).to_string());
+        let mut error = SemanticError::from_id(
+            ISSUE_MUT_ARGUMENT_NOT_WRITABLE,
+            SemanticErrorKind::ImmutableAssignment,
+            arg.span,
+        )
+        .with_arg("position", (position + 1).to_string());
         if let Some(spelling) = origin.and_then(|root| self.def_spelling(root)) {
             error = error.with_arg("binding", spelling);
         }

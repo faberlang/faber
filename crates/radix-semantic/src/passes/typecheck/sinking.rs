@@ -28,10 +28,12 @@ use crate::radix_contract::{
 
 /// `@ radix contract "sinking"` on an implendum whose shape is not
 /// `Name<T> { sink(T) → vacuum ⇥ E; flush() → vacuum ⇥ E }`.
-const ISSUE_SINKING_CONTRACT_SHAPE: &str = "radix_contract_sinking_shape";
+const ISSUE_SINKING_CONTRACT_SHAPE: radix_diagnostics::DiagnosticId =
+    radix_diagnostics::DiagnosticId::RadixContractSinkingShape;
 
 /// A second implendum claims the sinking role in one unit.
-const ISSUE_SINKING_CONTRACT_DUPLICATE: &str = "radix_contract_duplicate";
+const ISSUE_SINKING_CONTRACT_DUPLICATE: radix_diagnostics::DiagnosticId =
+    radix_diagnostics::DiagnosticId::RadixContractDuplicate;
 
 impl TypeChecker<'_> {
     /// Validate and claim a local interface already selected by its sinking annotation.

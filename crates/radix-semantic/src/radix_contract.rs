@@ -142,18 +142,25 @@ fn role_from_stmt(
     // An extra token invalidates the whole directive, not just a suffix to ignore. Use the
     // annotation span for arity because no single payload token accounts for that failure.
     if stmt.args.len() != 2 {
-        return Some(Err(contract_error(span, "radix_contract_role_missing")));
+        return Some(Err(contract_error(
+            span,
+            radix_diagnostics::DiagnosticId::RadixContractRoleMissing,
+        )));
     }
     let value = &stmt.args[1];
     let TokenKind::String(role) = value.kind else {
         return Some(Err(contract_error(
             value.span,
-            "radix_contract_role_missing",
+            radix_diagnostics::DiagnosticId::RadixContractRoleMissing,
         )));
     };
     let role_text = interner.resolve(role);
     Some(RadixContractRole::parse(role_text).ok_or_else(|| {
-        contract_error(value.span, "radix_contract_unknown_role").with_arg("role", role_text)
+        contract_error(
+            value.span,
+            radix_diagnostics::DiagnosticId::RadixContractUnknownRole,
+        )
+        .with_arg("role", role_text)
     }))
 }
 
@@ -221,15 +228,17 @@ pub(crate) fn validate_declaration(
             None => {}
             Some(Err(error)) => errors.push(error),
             Some(Ok(_)) if on_implendum => {}
-            Some(Ok(_)) => errors.push(contract_error(annotation.span, "radix_contract_placement")),
+            Some(Ok(_)) => errors.push(contract_error(
+                annotation.span,
+                radix_diagnostics::DiagnosticId::RadixContractPlacement,
+            )),
         }
     }
 }
 
-/// Construct a structured annotation error with the caller's issue and span.
+/// Construct a structured annotation error with the caller's diagnostic ID and span.
 /// The shared annotation argument keeps AST and typecheck failures in one family.
-pub(crate) fn contract_error(span: Span, issue: &'static str) -> SemanticError {
-    SemanticError::structured(SemanticErrorKind::AnnotationInvalid, span)
-        .with_arg("issue", issue)
+pub(crate) fn contract_error(span: Span, id: radix_diagnostics::DiagnosticId) -> SemanticError {
+    SemanticError::from_id(id, SemanticErrorKind::AnnotationInvalid, span)
         .with_arg("annotation", "@ radix contract")
 }

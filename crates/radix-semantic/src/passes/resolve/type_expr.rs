@@ -512,10 +512,11 @@ fn resolve_lift_extent(
     match extent {
         radix_syntax::LiftExtent::Infer | radix_syntax::LiftExtent::Literal(_) => {}
         radix_syntax::LiftExtent::Negative { span, .. } => {
-            errors.push(
-                SemanticError::structured(SemanticErrorKind::ConversionInvalid, *span)
-                    .with_arg("issue", "size_lift_negative"),
-            );
+            errors.push(SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::SizeLiftNegative,
+                SemanticErrorKind::ConversionInvalid,
+                *span,
+            ));
         }
         radix_syntax::LiftExtent::Name(ident) => {
             resolve_figura_expr(

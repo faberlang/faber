@@ -40,20 +40,23 @@ use radix_lexer::{Interner, Span};
 use radix_types::{IndexExpr, RuntimeExtentId};
 use std::collections::{BTreeMap, BTreeSet};
 
-const ISSUE_EMPTY_MARKER_SHADOWING: &str = "empty_marker_shadowing";
-const ISSUE_EXPLICIT_IGNOTUM_ANNOTATION: &str = "explicit_ignotum_annotation";
-const ISSUE_PREFER_GUILLEMET_FOR_QUOTE: &str = "prefer_guillemet_for_quote";
-const ISSUE_PREFER_STRING_TEMPLATE: &str = "prefer_string_template";
-const ISSUE_SHADOWED_VARIABLE: &str = "shadowed_variable";
-const ISSUE_UNNECESSARY_CAST: &str = "unnecessary_cast";
-const ISSUE_UNNECESSARY_VARIA: &str = "unnecessary_varia";
-const ISSUE_UNREACHABLE_CODE: &str = "unreachable_code";
-const ISSUE_UNUSED_BINDING: &str = "unused_binding";
-const ISSUE_UNUSED_FUNCTION: &str = "unused_function";
-const ISSUE_UNUSED_IMPORT: &str = "unused_import";
-const ISSUE_UNUSED_VARIABLE: &str = "unused_variable";
-const ISSUE_VALUE_LITERAL_SHADOWING: &str = "value_literal_shadowing";
-const ISSUE_BUILTIN_WORD_SHADOWED: &str = "builtin_word_shadowed";
+use radix_diagnostics::DiagnosticId;
+
+const ISSUE_EMPTY_MARKER_SHADOWING: DiagnosticId = DiagnosticId::WarnEmptyMarkerShadowing021;
+const ISSUE_EXPLICIT_IGNOTUM_ANNOTATION: DiagnosticId =
+    DiagnosticId::WarnExplicitUnknownAnnotation010;
+const ISSUE_PREFER_GUILLEMET_FOR_QUOTE: DiagnosticId = DiagnosticId::PreferGuillemetForQuote;
+const ISSUE_PREFER_STRING_TEMPLATE: DiagnosticId = DiagnosticId::WarnPreferStringTemplate018;
+const ISSUE_SHADOWED_VARIABLE: DiagnosticId = DiagnosticId::ShadowedVariable;
+const ISSUE_UNNECESSARY_CAST: DiagnosticId = DiagnosticId::WarnUnnecessaryCast005;
+const ISSUE_UNNECESSARY_VARIA: DiagnosticId = DiagnosticId::WarnUnnecessaryMut013;
+const ISSUE_UNREACHABLE_CODE: DiagnosticId = DiagnosticId::WarnUnreachableCode004;
+const ISSUE_UNUSED_BINDING: DiagnosticId = DiagnosticId::UnusedBinding;
+const ISSUE_UNUSED_FUNCTION: DiagnosticId = DiagnosticId::WarnUnusedFunction003;
+const ISSUE_UNUSED_IMPORT: DiagnosticId = DiagnosticId::WarnUnusedImport002;
+const ISSUE_UNUSED_VARIABLE: DiagnosticId = DiagnosticId::WarnUnusedVariable001;
+const ISSUE_VALUE_LITERAL_SHADOWING: DiagnosticId = DiagnosticId::ValueLiteralShadowing;
+const ISSUE_BUILTIN_WORD_SHADOWED: DiagnosticId = DiagnosticId::BuiltinWordShadowed;
 
 /// Latin registry keys of the value-literal keywords a binding may shadow.
 /// `nihil` is the transitional alias of the `nulla` null literal.
@@ -161,9 +164,8 @@ pub(crate) fn lint_with_context(
     // Convert warnings to findings (with warning kind). They are non-fatal by
     // kind; fatality is decided downstream via `SemanticError::is_error`.
     errors.extend(ctx.warnings.into_iter().map(
-        |(kind, issue, span, suggestion): (WarningKind, &'static str, Span, Option<String>)| {
-            let error = SemanticError::structured(SemanticErrorKind::Warning(kind), span)
-                .with_arg("issue", issue);
+        |(kind, id, span, suggestion): (WarningKind, DiagnosticId, Span, Option<String>)| {
+            let error = SemanticError::from_id(id, SemanticErrorKind::Warning(kind), span);
             match suggestion {
                 Some(text) => error.with_arg("suggestion", text),
                 None => error,
@@ -221,7 +223,7 @@ struct LintContext<'a> {
     /// Companion spellings for names, literals, and canonical intrinsic lookup.
     interner: &'a Interner,
     /// Kind, issue, source span, and optional approximate source suggestion.
-    warnings: Vec<(WarningKind, &'static str, Span, Option<String>)>,
+    warnings: Vec<(WarningKind, DiagnosticId, Span, Option<String>)>,
     /// Already-built findings, including the warning-kind value-literal case.
     errors: Vec<SemanticError>,
     /// Observed path, namespace, conversion-route, and type-extent references.
@@ -795,11 +797,11 @@ impl<'a> LintContext<'a> {
             ));
         } else if self.value_literal_spellings.contains(spelling) {
             self.errors.push(
-                SemanticError::structured(
+                SemanticError::from_id(
+                    ISSUE_VALUE_LITERAL_SHADOWING,
                     SemanticErrorKind::Warning(WarningKind::EmptyMarkerShadowing),
                     span,
                 )
-                .with_arg("issue", ISSUE_VALUE_LITERAL_SHADOWING)
                 .with_arg("keyword", spelling.clone()),
             );
         } else {
@@ -819,11 +821,11 @@ impl<'a> LintContext<'a> {
                 BuiltinWord::Output(_) => ("console", "print"),
             };
             self.errors.push(
-                SemanticError::structured(
+                SemanticError::from_id(
+                    ISSUE_BUILTIN_WORD_SHADOWED,
                     SemanticErrorKind::Warning(WarningKind::EmptyMarkerShadowing),
                     span,
                 )
-                .with_arg("issue", ISSUE_BUILTIN_WORD_SHADOWED)
                 .with_arg("word", spelling.clone())
                 .with_arg(form, target),
             );
@@ -836,10 +838,11 @@ impl<'a> LintContext<'a> {
         for scope in self.scope.iter().rev() {
             if let Some(existing) = scope.get(&name) {
                 if existing != &def_id {
-                    self.errors.push(
-                        SemanticError::structured(SemanticErrorKind::ShadowedVariable, span)
-                            .with_arg("issue", ISSUE_SHADOWED_VARIABLE),
-                    );
+                    self.errors.push(SemanticError::from_id(
+                        ISSUE_SHADOWED_VARIABLE,
+                        SemanticErrorKind::ShadowedVariable,
+                        span,
+                    ));
                 }
                 break;
             }
