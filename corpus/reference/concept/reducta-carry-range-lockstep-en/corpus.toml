@@ -1,0 +1,5 @@
+# The exemplar directory as its own suite root, so
+# `faber corpus corpus/reference/concept/reducta-carry-range-lockstep-en --target clif-jit`
+# runs the exemplar instead of refusing the directory as one bare package.
+version = 1
+cases_dir = "."

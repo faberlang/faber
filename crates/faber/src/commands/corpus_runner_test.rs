@@ -1656,6 +1656,50 @@ fn manifest_backed_euler_suites_discover_named_cases() {
 }
 
 #[test]
+fn lockstep_carried_reduction_exemplar_directories_are_their_own_suites() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference");
+    for locale in ["en", "la"] {
+        let name = format!("reducta-carry-range-lockstep-{locale}");
+        let dir = root.join("concept").join(&name);
+        assert!(
+            dir.join("corpus.toml").is_file(),
+            "{locale}: the exemplar directory is its own suite root"
+        );
+        let loaded = super::load_suite(&dir, "clif-jit")
+            .unwrap_or_else(|error| panic!("{locale} exemplar suite: {error}"));
+        assert_eq!(loaded.cases.len(), 1, "{locale}: exactly the exemplar");
+        let case = &loaded.cases[0];
+        let source = format!("{name}.fab");
+        assert_eq!(case.id, source);
+        assert!(
+            case.input.ends_with(source.as_str()),
+            "{locale}: the case input is the exemplar file, not its directory: {}",
+            case.input.display()
+        );
+        assert!(matches!(case.target.outcome, Outcome::Pass));
+        let expect = case
+            .expect
+            .as_ref()
+            .expect("the exemplar declares its [case.expect]");
+        assert!(
+            expect.check_only,
+            "{locale}: the declaration-only exemplar lowers instead of running"
+        );
+    }
+    // A nested suite manifest must not hide either exemplar from the parent reference walk.
+    let mut walked = Vec::new();
+    super::find_cases(&root, &mut walked).unwrap_or_else(|error| panic!("reference walk: {error}"));
+    for locale in ["en", "la"] {
+        let name = format!("reducta-carry-range-lockstep-{locale}");
+        let file = format!("concept/{name}/{name}.fab");
+        assert!(
+            walked.iter().any(|path| path.ends_with(&file)),
+            "reference walk still discovers {file}"
+        );
+    }
+}
+
+#[test]
 fn lazy_cursor_suite_discovers_generator_cases() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior");
     let suite = super::load_suite(&root.join("lazy-cursor"), "clif-jit")
