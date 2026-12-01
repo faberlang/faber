@@ -274,6 +274,26 @@ pub fn assert_parse_error_issue_la(source: &str, issue: &str) {
     assert_result_has_issue(&parse_program_la(source), issue);
 }
 
+/// Require one Latin-pack parse diagnostic with both an exact category and an exact `issue`.
+///
+/// The category selects the stable `PARSE` code, so this pins the identity a corpus
+/// fixture declares instead of only its issue name. Additional diagnostics are allowed.
+///
+/// # Panics
+///
+/// Panics if no single diagnostic has both the requested kind and the requested issue.
+pub fn assert_parse_error_kind_and_issue_la(source: &str, kind: ParseErrorKind, issue: &str) {
+    let result = parse_program_la(source);
+    assert!(
+        result
+            .errors
+            .iter()
+            .any(|err| err.kind == kind && has_arg(err, "issue", issue)),
+        "expected parse error {kind:?} with issue {issue:?}, got {:?}",
+        result.errors
+    );
+}
+
 /// Assert stable issue identity, allowing diagnostic order and other arguments to vary.
 fn assert_result_has_issue(result: &ParseResult, issue: &str) {
     assert!(

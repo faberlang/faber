@@ -4,7 +4,7 @@ kind = "reject"
 category = "conversion"
 grammar = ["via_clause"]
 locale = "la"
-diagnostics = ["PARSE001:conversio_via_missing_hint"]
+diagnostics = ["PARSE030:conversio_via_missing_hint"]
 
 [case.expect]
 check_only = true

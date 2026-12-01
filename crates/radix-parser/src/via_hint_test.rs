@@ -5,8 +5,10 @@
 //! default, chains left to right, and `via` stays an ordinary identifier
 //! everywhere the clause cannot start (it is contextual, never reserved).
 
-use crate::test_support::{assert_parse_error_issue_la, parse_ok_la};
-use crate::{ParseResult, parse};
+use crate::test_support::{
+    assert_parse_error_issue_la, assert_parse_error_kind_and_issue_la, parse_ok_la,
+};
+use crate::{ParseErrorKind, ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{ConversionExpr, ConversionPolicy, Expr, ExprKind, Literal, StmtKind};
 
@@ -337,33 +339,62 @@ fn conversion_via_stays_attached_around_generic_calls() {
 #[test]
 fn scalar_conversion_via_rejects_operator_glyph() {
     for source in ["sit _ x ← value ↦ i32 via ∑", "x ↤ value via ∑"] {
-        assert_parse_error_issue_la(source, "conversio_via_missing_hint");
+        assert_parse_error_kind_and_issue_la(
+            source,
+            ParseErrorKind::ExpressionInvalid,
+            "conversio_via_missing_hint",
+        );
     }
 }
 
 #[test]
 fn via_glyph_reference_rejections_keep_named_diagnostics() {
-    for (fixture, issue) in [
+    for fixture in [
+        include_str!("../../../corpus/reference/reject/conversion-via-glyph-value-en/main.fab"),
+        include_str!("../../../corpus/reference/reject/conversion-via-glyph-assign-en/main.fab"),
+    ] {
+        let (header, _) = fixture.split_once("+++ faber").expect("faber body");
+        let code = "PARSE030";
+        let issue = "conversio_via_missing_hint";
+        assert!(
+            header.contains(&format!("diagnostics = [\"{code}:{issue}\"]")),
+            "fixture header must declare {code}:{issue}"
+        );
+    }
+
+    for (fixture, code, kind, issue) in [
         (
             include_str!("../../../corpus/reference/reject/reduce-via-glyph-la/main.fab"),
+            "PARSE001",
+            ParseErrorKind::Expected,
             "reducta_unknown_operator",
         ),
         (
             include_str!("../../../corpus/reference/reject/sort-via-glyph-la/main.fab"),
+            "PARSE001",
+            ParseErrorKind::Expected,
             "sort_unknown_direction",
         ),
         (
             include_str!("../../../corpus/reference/reject/conversion-via-glyph-value-la/main.fab"),
+            "PARSE030",
+            ParseErrorKind::ExpressionInvalid,
             "conversio_via_missing_hint",
         ),
         (
             include_str!(
                 "../../../corpus/reference/reject/conversion-via-glyph-assign-la/main.fab"
             ),
+            "PARSE030",
+            ParseErrorKind::ExpressionInvalid,
             "conversio_via_missing_hint",
         ),
     ] {
-        let (_, source) = fixture.split_once("+++ faber").expect("faber body");
-        assert_parse_error_issue_la(source, issue);
+        let (header, source) = fixture.split_once("+++ faber").expect("faber body");
+        assert!(
+            header.contains(&format!("diagnostics = [\"{code}:{issue}\"]")),
+            "fixture header must declare {code}:{issue}"
+        );
+        assert_parse_error_kind_and_issue_la(source, kind, issue);
     }
 }
