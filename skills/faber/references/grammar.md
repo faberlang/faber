@@ -344,15 +344,19 @@ The copy-into rules, each a named diagnostic:
   `do … catch` do not carry or catch it.
 - The target is writable tensor storage: a `mut` parameter, a `mut` local, a field of a writable
   root; never a `let` or `const` (`copy_into_target_immutable`), a view
-  (`copy_into_target_view`, future question), or a scalar/list/matrix/vector
-  (`copy_into_target_not_tensor`; a value type is written by `←`).
+  (`copy_into_target_view`), or a scalar/list/matrix/vector
+  (`copy_into_target_not_tensor`; a value type is written by `←`). Contiguous
+  leading-axis tensor indices, sized tensor slices, and `view<_>()` of writable
+  storage are ruled as targets but not yet admitted; strided views and
+  two-argument slices remain rejected. Same-root windows alias. A value-position
+  `view<_>()` remains fresh.
 - The value may be a view but must not alias the target
   (`copy_into_alias`, `←` aliases count).
 - There is no value use (`copy_into_value_used`), for either pair.
 - There is no chain (`a ⇇ b ⇇ c` is `PARSE030
   copy_into_chain`), for either pair.
 - A whole-tensor `←` into a host `mut` tensor parameter is an ordinary rebind (`corpus/reference/operator/transfer/copy-into-rebind-host.fab`). Inside a kernel a `mut` tensor parameter is device storage and cannot be rebound whole (`SEM057 mut_tensor_param_rebind`, help names `⇇`); use `⇇` to write its existing storage (`corpus/reference/reject/transfer/copy-into-rebind-reject.fab`).
-- A `⇇` target is a place (tensor storage or a `Sink<T>` value), never a call; program output is `print` (la `nota`).
+- A `⇇` target is currently a place (tensor storage or a `Sink<T>` value); the ruled contiguous-window targets above are not yet admitted. Program output is `print` (la `nota`).
 
 Execution paths: the MIR interpreter, Cranelift JIT, Rust (`Tensor::write_values`), and Metal/WGSL
 kernels (the value is computed straight into the output buffer) carry it. TypeScript and Python
