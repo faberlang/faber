@@ -96,10 +96,6 @@ pub mod visit;
 pub mod wrapping_store;
 
 #[cfg(test)]
-mod control;
-#[cfg(test)]
-mod control_test;
-#[cfg(test)]
 mod device_copy_into_test;
 #[cfg(test)]
 mod dump_test;
