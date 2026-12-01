@@ -254,6 +254,44 @@ impl ThrowChannel {
     }
 }
 
+/// Validated whole-tensor shift-view carrier slots for one active device function.
+///
+/// Populated only when `kernel_shift_view::whole_tensor_shift_views` validates
+/// every shift view in the function as a single-block whole-tensor elementwise
+/// view; empty for every other function.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct WholeTensorShiftSlots {
+    /// Dedicated constant offset-list and element slots (`Construct Array [dy, dx]`
+    /// and negated constant temps like `-1`) read only by their validated `TensorShift`.
+    pub(super) offset_storage: Vec<MirSlot>,
+    /// Destination slots of validated `TensorShift` calls.
+    pub(super) shifted_slots: Vec<MirSlot>,
+    /// Destination slots of validated `TensorEdgePolicy` (`clamp`/`wrap`) calls.
+    pub(super) view_slots: Vec<MirSlot>,
+}
+
+impl WholeTensorShiftSlots {
+    /// Whether `place` is an unprojected dedicated shift offset-storage slot.
+    pub(super) fn is_offset_storage_place(&self, place: &MirPlace) -> bool {
+        place.projections.is_empty() && self.offset_storage.contains(&place_base_slot(&place.base))
+    }
+
+    /// Whether `destination` is an unprojected validated `TensorShift` destination.
+    pub(super) fn is_shifted_destination(&self, destination: Option<&MirPlace>) -> bool {
+        destination.is_some_and(|place| {
+            place.projections.is_empty()
+                && self.shifted_slots.contains(&place_base_slot(&place.base))
+        })
+    }
+
+    /// Whether `destination` is an unprojected validated `TensorEdgePolicy` destination.
+    pub(super) fn is_view_destination(&self, destination: Option<&MirPlace>) -> bool {
+        destination.is_some_and(|place| {
+            place.projections.is_empty() && self.view_slots.contains(&place_base_slot(&place.base))
+        })
+    }
+}
+
 /// Non-runtime carrier exemptions computed once per selected device function before walking its
 /// declarations and statements.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -266,6 +304,8 @@ pub(super) struct SlotExemptions<A> {
     pub(super) dead_const_copies: DeadConstCopySlots,
     /// Proven constant index/get carriers for literal-indexed tensor accesses, when complete.
     pub(super) literal_indexed_access: Option<A>,
+    /// Validated whole-tensor shift-view carriers, when the body passes `whole_tensor_shift_views`.
+    pub(super) shift_views: WholeTensorShiftSlots,
     /// Constant-text error channel state and recognized throw payload slots.
     pub(super) throw_channel: ThrowChannel,
 }
@@ -292,6 +332,14 @@ impl<A> SlotExemptions<A> {
             .contains(&MirPlaceBase::Local(local))
             || self.dead_fold_artifacts.locals.contains(&local)
             || self.dead_const_copies.locals.contains(&local)
+            || self
+                .shift_views
+                .offset_storage
+                .contains(&MirSlot::Local(local))
+            || self
+                .shift_views
+                .shifted_slots
+                .contains(&MirSlot::Local(local))
             || self.is_throw_slot(&MirPlaceBase::Local(local))
             || self
                 .literal_indexed_access
@@ -309,6 +357,14 @@ impl<A> SlotExemptions<A> {
         self.result_aggregation.contains(&MirPlaceBase::Temp(temp))
             || self.dead_fold_artifacts.temps.contains(&temp)
             || self.dead_const_copies.temps.contains(&temp)
+            || self
+                .shift_views
+                .offset_storage
+                .contains(&MirSlot::Temp(temp))
+            || self
+                .shift_views
+                .shifted_slots
+                .contains(&MirSlot::Temp(temp))
             || self.is_throw_slot(&MirPlaceBase::Temp(temp))
             || self
                 .literal_indexed_access

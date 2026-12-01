@@ -1173,23 +1173,23 @@ fn collect_elementwise_runtime_reads(
     validation: &MirValidationContext<'_>,
     reads: &mut Vec<(MirLocalId, Option<Symbol>, u32)>,
 ) {
+    let aliases = ParameterAliases::new(function);
     for statement in function.blocks.iter().flat_map(|block| &block.statements) {
         let Some(op) = crate::collection_ops::statement_collection_op(statement) else {
             continue;
         };
-        if !matches!(
-            op,
+        let operand_count = match op {
             MirCollectionOp::TensorAdd
-                | MirCollectionOp::TensorSub
-                | MirCollectionOp::TensorMul
-                | MirCollectionOp::TensorDiv
-        ) {
-            continue;
-        }
+            | MirCollectionOp::TensorSub
+            | MirCollectionOp::TensorMul
+            | MirCollectionOp::TensorDiv => 2,
+            MirCollectionOp::TensorShift => 1,
+            _ => continue,
+        };
         let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
             continue;
         };
-        for operand in call.args.iter().take(2) {
+        for operand in call.args.iter().take(operand_count) {
             let MirOperand::Place(place) = operand else {
                 continue;
             };
@@ -1199,7 +1199,11 @@ fn collect_elementwise_runtime_reads(
             let MirPlaceBase::Local(local) = place.base else {
                 continue;
             };
-            let Some(ty) = crate::local_ty::local_ty(function, local) else {
+            let resolved = aliases.resolve(local);
+            if !function.params.iter().any(|param| param.local == resolved) {
+                continue;
+            }
+            let Some(ty) = crate::local_ty::local_ty(function, resolved) else {
                 continue;
             };
             let Ok(dims) = crate::tensor_type::tensor_dims(ty, validation) else {
@@ -1209,7 +1213,7 @@ fn collect_elementwise_runtime_reads(
                 if matches!(dim, crate::tensor_type::Dim::Runtime)
                     && let Ok(axis) = u32::try_from(axis)
                 {
-                    reads.push((local, None, axis));
+                    reads.push((resolved, None, axis));
                 }
             }
         }

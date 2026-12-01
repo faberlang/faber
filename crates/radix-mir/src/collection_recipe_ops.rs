@@ -47,6 +47,10 @@ pub fn is_elementwise_collection_op(op: MirCollectionOp) -> bool {
             // Explicit static expansion is a reindexed tensor expression.
             // Fusion remains a typed barrier until its planner represents reindexing.
             | MirCollectionOp::TensorExpand
+            // Whole-tensor shift views (`src.shift([...]).edge<clamp|wrap>()`) are
+            // validated by `kernel_shift_view` and lowered per-lane on the device
+            // elementwise path; `elementwise_plan` retains a typed barrier.
+            | MirCollectionOp::TensorShift
             | MirCollectionOp::TensorRelu
             | MirCollectionOp::TensorGelu
             // Only math functions with elementwise emitter support are plannable.

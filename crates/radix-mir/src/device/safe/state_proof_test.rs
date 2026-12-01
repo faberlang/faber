@@ -18,7 +18,7 @@ use std::collections::{BTreeSet, VecDeque};
 use super::{
     ClassifierMachine, DeviceFunctionScope, ExecutionForm, FunctionHeaderFacts, LaneParam,
     LaneParamTable, NarrowSlots, ScopeTransitionError, SlotExemptions, TensorEntryPolicy,
-    TerminatorEdgeDecision, TerminatorEdgeKind, ThrowChannel,
+    TerminatorEdgeDecision, TerminatorEdgeKind, ThrowChannel, WholeTensorShiftSlots,
 };
 use crate::device::result_aggregation::ResultAggregationSlots;
 use crate::device::safe::dead_artifact::FoldArtifactSlots;
@@ -68,6 +68,7 @@ fn build_scope(preset: ScopePreset) -> DeviceFunctionScope<u8, u8, SmallLiteralP
         dead_fold_artifacts: FoldArtifactSlots::default(),
         dead_const_copies: DeadConstCopySlots::default(),
         literal_indexed_access: None,
+        shift_views: WholeTensorShiftSlots::default(),
         throw_channel: ThrowChannel::Disallowed,
     };
     let mut narrow_slots = NarrowSlots::default();

@@ -33,7 +33,7 @@ use dead_const_copy::{dead_non_kernel_scalar_const_slots, is_non_kernel_scalar_l
 use state::{
     ClassifierMachine, DeviceFunctionScope, ExecutionForm, FunctionHeaderFacts, LaneParam,
     LaneParamTable, NarrowSlots, SlotExemptions, TensorEntryPolicy, TerminatorEdgeDecision,
-    TerminatorEdgeKind, ThrowChannel, place_base_slot,
+    TerminatorEdgeKind, ThrowChannel, WholeTensorShiftSlots, place_base_slot,
 };
 
 use super::roles::MirDeviceContext;
@@ -533,6 +533,20 @@ impl<'a> DeviceSafeClassifier<'a> {
             },
             None => ThrowChannel::Disallowed,
         };
+        let mut shift_views = WholeTensorShiftSlots::default();
+        if let Ok(Some(views)) =
+            crate::kernel_shift_view::whole_tensor_shift_views(function, self.validation)
+        {
+            for view in views {
+                for slot in view.offset_storage {
+                    shift_views.offset_storage.push(place_base_slot(&slot));
+                }
+                shift_views
+                    .shifted_slots
+                    .push(place_base_slot(&view.shifted));
+                shift_views.view_slots.push(place_base_slot(&view.result));
+            }
+        }
         SlotExemptions {
             result_aggregation:
                 crate::device::result_aggregation::multi_output_result_aggregation_slots(
@@ -542,6 +556,7 @@ impl<'a> DeviceSafeClassifier<'a> {
             dead_fold_artifacts: dead_fold_artifact_slots(function, self.types()),
             dead_const_copies: dead_non_kernel_scalar_const_slots(function, self.layouts()),
             literal_indexed_access: LiteralIndexedAccessPlan::for_function(function, self.types()),
+            shift_views,
             throw_channel,
         }
     }
@@ -1591,6 +1606,34 @@ fn classify_runtime_call_statement(
         crate::visit::walk_stmt(classifier, stmt);
         return;
     }
+    if matches!(
+        call.intrinsic,
+        MirIntrinsic::Collection(MirCollectionOp::TensorShift)
+    ) && classifier.machine.active_scope().is_some_and(|scope| {
+        scope
+            .exemptions
+            .shift_views
+            .is_shifted_destination(destination)
+    }) {
+        if let Some(dest) = destination {
+            classifier.visit_place(dest);
+        }
+        if let Some(receiver) = call.args.first() {
+            classifier.visit_operand(receiver);
+        }
+        return;
+    }
+    if matches!(call.intrinsic, MirIntrinsic::TensorEdgePolicy(_))
+        && classifier.machine.active_scope().is_some_and(|scope| {
+            scope
+                .exemptions
+                .shift_views
+                .is_view_destination(destination)
+        })
+    {
+        crate::visit::walk_stmt(classifier, stmt);
+        return;
+    }
     if has_literal_plan
         && matches!(
             call.intrinsic,
@@ -1730,11 +1773,16 @@ fn classify_assign_statement(
     let is_dead_fold = is_fold_artifact_type(classifier.types(), value.ty)
         && scope.exemptions.dead_fold_artifacts.contains(&place.base);
     let is_throw = place.projections.is_empty() && scope.exemptions.is_throw_slot(&place.base);
+    let is_shift_offset = scope.exemptions.shift_views.is_offset_storage_place(place);
     // Fold artifacts include the temp-to-local copies left after shape folding. Avoid classifying
     // an unread artifact as a runtime aggregate, while retaining the destination projection check.
     // The MIR producer remains in place: only its classification traversal changes. Target planning
     // still has to recognize the artifact in the unchanged body.
-    if is_dead_fold || is_throw || classifier.is_dead_non_kernel_scalar_const_copy(place, value) {
+    if is_dead_fold
+        || is_throw
+        || is_shift_offset
+        || classifier.is_dead_non_kernel_scalar_const_copy(place, value)
+    {
         classifier.visit_place(place);
     } else {
         crate::visit::walk_stmt(classifier, stmt);
@@ -1761,7 +1809,12 @@ fn classify_construct_statement(
         .literal_indexed_access
         .as_ref()
         .is_some_and(|plan| plan.is_index_slot(destination));
-    if literal_index {
+    if literal_index
+        || scope
+            .exemptions
+            .shift_views
+            .is_offset_storage_place(destination)
+    {
         classifier.visit_place(destination);
         return;
     }

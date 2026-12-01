@@ -19,19 +19,26 @@
 //!   non-negative terms only.
 //!
 //! The base read is then always in range, so the only index that can fault
-//! is the view index itself. The pass therefore requires that index to be
-//! proven in range of the view (the lane's own coordinate, as a stencil reads
-//! it); any other view index is refused by name rather than read without its
-//! check. Kernels allow less, never mean something different: `edge<reflect>`,
-//! a custom policy, a fill (`coalesce`) and any use of the view other than an
-//! element read or an extent are refused by name.
+//! is the view index itself. For indexed reads in a lane kernel, the pass
+//! requires that index to be proven in range of the view (the lane's own
+//! coordinate, as a stencil reads it); any other view index is refused by
+//! name rather than read without its check. For a single-block whole-tensor
+//! elementwise kernel (`dst ⇇ expr`), every result lane is in range by
+//! launch geometry, so validated `clamp`/`wrap` views consumed only by
+//! whole-tensor elementwise operations stay intact for elementwise KIR
+//! lowering (`lane/tensor.rs`) to emit the same per-lane shifted reads.
+//! Kernels allow less, never mean something different: `edge<reflect>`, a
+//! custom policy, a fill (`coalesce`), non-constant offsets, non-parameter
+//! bases and any other whole-view use (recipe ops, lane-kernel whole reads,
+//! multi-block bodies) are refused by name.
 //!
 //! Boundary: the pass borrows one device-resident `MirFunction` plus the
 //! validation context (type table and index-guard facts) and returns a
 //! rewritten clone; the input function is never mutated, and a kernel with
 //! no `shift` comes back as `Ok(None)` so the caller keeps its input. Every
-//! refusal is a fail-closed `ShapeFoldError` of kind
-//! `NotDeviceMaterializable` naming the refused form — never a silent
+//! refusal is a fail-closed `ShiftViewError` (converting to `ShapeFoldError`
+//! of kind `NotDeviceMaterializable`) carrying a structured
+//! `ShiftViewErrorKind` and naming the refused form — never a silent
 //! host-side fallback or a partial rewrite. The pass allocates memory and
 //! reads nothing else: no files, no diagnostics, no target probes.
 //!
@@ -44,10 +51,10 @@ use crate::abi::{LaneIndexProof, ParameterAliases};
 use crate::shape_fold_error::{ShapeFoldError, ShapeFoldKind};
 use crate::{
     MirAggregateFields, MirAggregateItem, MirBinOp, MirBuiltinEdgePolicy, MirCollectionOp,
-    MirConstant, MirEdgePolicy, MirFunction, MirIntrinsic, MirLocalId, MirOperand, MirPlace,
-    MirPlaceBase, MirProjection, MirRuntimeCall, MirStatement, MirStatementKind, MirTemp,
-    MirTempId, MirTerminatorKind, MirType, MirValidationContext, MirValue, MirValueId,
-    MirValueKind, visit::MirVisitor,
+    MirConstant, MirEdgePolicy, MirFunction, MirIntrinsic, MirLiftOp, MirLocalId, MirOperand,
+    MirParamMode, MirPlace, MirPlaceBase, MirProjection, MirRuntimeCall, MirStatement,
+    MirStatementKind, MirTemp, MirTempId, MirTerminatorKind, MirType, MirUnOp,
+    MirValidationContext, MirValue, MirValueId, MirValueKind, visit::MirVisitor,
 };
 use radix_lexer::Span;
 use radix_types::{IndexExpr, Type};
@@ -81,20 +88,90 @@ pub const ERR_SHIFT_VIEW_SHAPE: &str =
 /// The largest offset magnitude a device index carries (32-bit signed).
 const DEVICE_INDEX_MAX: u64 = 0x7fff_ffff;
 
-/// A refusal: the `detail` message with the offending `what` (a view name or
-/// form) appended in parentheses.
-fn refuse(detail: &str, what: impl std::fmt::Display) -> ShapeFoldError {
-    ShapeFoldError {
-        kind: ShapeFoldKind::NotDeviceMaterializable,
-        message: format!("{detail} ({what})"),
+/// Machine-matchable refusal reason for a device kernel shift view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShiftViewErrorKind {
+    /// `edge<reflect>` or a custom edge policy has no device index-arithmetic form.
+    UnsupportedPolicy,
+    /// A `shift` is not bounded by a single `edge<P>` call (for example `coalesce`).
+    UnboundedShift,
+    /// A shift view is used outside element reads, extents, or whole-tensor elementwise ops.
+    UnsupportedUse,
+    /// An indexed shift-view read lacks an in-range lane index proof.
+    UnprovenIndex,
+    /// A shift lacks a tensor parameter base, constant rank-matching offsets, or device-range wrap offsets.
+    InvalidShape,
+}
+
+impl ShiftViewErrorKind {
+    /// Fixed refusal detail text for this reason.
+    #[must_use]
+    pub const fn detail(self) -> &'static str {
+        match self {
+            Self::UnsupportedPolicy => ERR_SHIFT_VIEW_POLICY,
+            Self::UnboundedShift => ERR_SHIFT_VIEW_UNBOUNDED,
+            Self::UnsupportedUse => ERR_SHIFT_VIEW_USE,
+            Self::UnprovenIndex => ERR_SHIFT_VIEW_INDEX,
+            Self::InvalidShape => ERR_SHIFT_VIEW_SHAPE,
+        }
     }
 }
 
-/// The edge policy of a resolvable view.
+/// Owned refusal returned when a device kernel shift view cannot be lowered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShiftViewError {
+    /// Stable refusal reason.
+    pub kind: ShiftViewErrorKind,
+    /// Human-readable cause naming the refused form.
+    pub message: String,
+}
+
+impl std::fmt::Display for ShiftViewError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ShiftViewError {}
+
+impl From<ShiftViewError> for ShapeFoldError {
+    fn from(error: ShiftViewError) -> Self {
+        Self::new(ShapeFoldKind::NotDeviceMaterializable, error.message)
+    }
+}
+
+/// A refusal: the structured `kind` and its detail text with the offending
+/// `what` (a view name or form) appended in parentheses.
+fn refuse(kind: ShiftViewErrorKind, what: impl std::fmt::Display) -> ShiftViewError {
+    ShiftViewError {
+        kind,
+        message: format!("{} ({what})", kind.detail()),
+    }
+}
+
+/// The edge policy of a device-lowerable shift view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Edge {
+pub enum ShiftViewEdge {
     Clamp,
     Wrap,
+}
+
+/// One validated shift view of a single-block whole-tensor elementwise kernel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WholeTensorShiftView {
+    /// The tensor parameter the view reads.
+    pub base: MirLocalId,
+    /// The constant offset of each axis.
+    pub offsets: Vec<i64>,
+    /// Clamp or wrap — the two policies with an index-arithmetic form.
+    pub edge: ShiftViewEdge,
+    /// Destination slot of the `TensorEdgePolicy` call.
+    pub result: MirPlaceBase,
+    /// Destination slot of the `TensorShift` call.
+    pub shifted: MirPlaceBase,
+    /// Dedicated offset-list and constant-element slots (each read only by
+    /// this shift view's offset list / `TensorShift` call).
+    pub offset_storage: Vec<MirPlaceBase>,
 }
 
 /// One resolvable shift view of a kernel.
@@ -104,8 +181,10 @@ struct ShiftView {
     /// The constant offset of each axis.
     offsets: Vec<i64>,
     /// Clamp or wrap — the two policies with an index-arithmetic form.
-    edge: Edge,
-    /// Every local and temp naming the view (the edge result and its copies).
+    edge: ShiftViewEdge,
+    /// Destination slot of the `TensorEdgePolicy` call.
+    result: Key,
+    /// Every non-parameter local and temp naming the view (the edge result and its copies).
     names: BTreeSet<Key>,
     /// The shift result (read only by the edge call).
     shifted: Key,
@@ -125,6 +204,13 @@ impl Key {
         match base {
             MirPlaceBase::Local(local) => Self::Local(local.0),
             MirPlaceBase::Temp(temp) => Self::Temp(temp.0),
+        }
+    }
+
+    fn to_place_base(self) -> MirPlaceBase {
+        match self {
+            Self::Local(local) => MirPlaceBase::Local(MirLocalId(local)),
+            Self::Temp(temp) => MirPlaceBase::Temp(MirTempId(temp)),
         }
     }
 
@@ -199,23 +285,82 @@ fn statements(function: &MirFunction) -> impl Iterator<Item = &MirStatement> {
     function.blocks.iter().flat_map(|block| &block.statements)
 }
 
-/// Resolve the shift views of one device kernel onto their base parameters.
+/// Analyze the validated shift views of a single-block whole-tensor elementwise
+/// kernel.
 ///
-/// A kernel without a `shift` is returned unchanged (`Ok(None)`); the input
-/// function is borrowed, never mutated.
+/// A kernel without any `TensorShift` returns `Ok(None)`. A single-block
+/// whole-tensor elementwise kernel whose shift views are all valid (`clamp` or
+/// `wrap`, tensor parameter base, constant rank-matching offsets) and consumed
+/// only by whole-tensor elementwise operations returns `Ok(Some(views))`.
 ///
 /// # Errors
-/// Returns a [`ShapeFoldError`] naming the refused form: an unsupported edge
-/// policy, an unbounded shift, a non-parameter base or non-constant offsets,
-/// a use other than an element read or extent, or a view read at an index
-/// not proven in range of the view.
-pub fn resolve_kernel_shift_views(
+/// Returns a [`ShiftViewError`] naming the refused form for any invalid shift
+/// view (unsupported edge policy, unbounded shift, non-parameter base,
+/// non-constant offsets, wrong rank) or non-elementwise / disallowed use.
+pub fn whole_tensor_shift_views(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
-) -> Result<Option<MirFunction>, ShapeFoldError> {
+) -> Result<Option<Vec<WholeTensorShiftView>>, ShiftViewError> {
     let views = find_views(function, validation)?;
     if views.is_empty() {
         return Ok(None);
+    }
+    if !is_whole_tensor_elementwise_shift_kernel(function, &views) {
+        return Err(refuse(
+            ShiftViewErrorKind::UnsupportedUse,
+            view_name(function, &views[0]),
+        ));
+    }
+    Ok(Some(
+        views
+            .into_iter()
+            .map(|view| {
+                let offset_storage = view
+                    .offset_storage
+                    .into_iter()
+                    .filter(|key| reference_count(function, &BTreeSet::from([*key])) == 2)
+                    .map(Key::to_place_base)
+                    .collect();
+                WholeTensorShiftView {
+                    base: view.base,
+                    offsets: view.offsets,
+                    edge: view.edge,
+                    result: view.result.to_place_base(),
+                    shifted: view.shifted.to_place_base(),
+                    offset_storage,
+                }
+            })
+            .collect(),
+    ))
+}
+
+/// Resolve the shift views of one device kernel onto their base parameters.
+///
+/// A kernel without a `shift` is returned unchanged (`Ok(None)`); the input
+/// function is borrowed, never mutated. A single-block whole-tensor elementwise
+/// kernel whose views are all valid whole-tensor reads keeps its shift-view
+/// definitions (retargeting any view `TensorExtent` reads onto the base) so
+/// elementwise KIR lowering emits per-lane shifted reads directly.
+///
+/// # Errors
+/// Returns a [`ShiftViewError`] naming the refused form: an unsupported edge
+/// policy, an unbounded shift, a non-parameter base or non-constant offsets,
+/// a use other than an element read, extent, or whole-tensor elementwise
+/// operand, or a view read at an index not proven in range of the view.
+pub fn resolve_kernel_shift_views(
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+) -> Result<Option<MirFunction>, ShiftViewError> {
+    let views = find_views(function, validation)?;
+    if views.is_empty() {
+        return Ok(None);
+    }
+    if is_whole_tensor_elementwise_shift_kernel(function, &views) {
+        let mut resolved = function.clone();
+        for view in &views {
+            retarget_extents(&mut resolved, view);
+        }
+        return Ok((resolved != *function).then_some(resolved));
     }
     let mut resolved = function.clone();
     for view in &views {
@@ -236,7 +381,10 @@ pub fn resolve_kernel_shift_views(
                 .as_ref()
                 .is_some_and(|proof| proof.index_guards(view.base, &index, false).is_empty());
             if !proven {
-                return Err(refuse(ERR_SHIFT_VIEW_INDEX, view_name(function, view)));
+                return Err(refuse(
+                    ShiftViewErrorKind::UnprovenIndex,
+                    view_name(function, view),
+                ));
             }
             if let Some(axes) = proof
                 .as_ref()
@@ -272,7 +420,10 @@ pub fn resolve_kernel_shift_views(
         let mut names = view.names.clone();
         names.insert(view.shifted);
         if reference_count(&resolved, &names) != 0 {
-            return Err(refuse(ERR_SHIFT_VIEW_USE, view_name(function, view)));
+            return Err(refuse(
+                ShiftViewErrorKind::UnsupportedUse,
+                view_name(function, view),
+            ));
         }
     }
     Ok(Some(resolved))
@@ -294,7 +445,7 @@ fn view_name(function: &MirFunction, view: &ShiftView) -> String {
 fn find_views(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
-) -> Result<Vec<ShiftView>, ShapeFoldError> {
+) -> Result<Vec<ShiftView>, ShiftViewError> {
     let mut views = Vec::new();
     for statement in statements(function) {
         let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
@@ -303,17 +454,21 @@ fn find_views(
         if call.intrinsic != MirIntrinsic::Collection(MirCollectionOp::TensorShift) {
             continue;
         }
-        let shifted = destination_key(statement)
-            .ok_or_else(|| refuse(ERR_SHIFT_VIEW_USE, "shift result is not stored"))?;
+        let shifted = destination_key(statement).ok_or_else(|| {
+            refuse(
+                ShiftViewErrorKind::UnsupportedUse,
+                "shift result is not stored",
+            )
+        })?;
         let (base, offsets, offset_storage) = shift_operands(function, validation, call)?;
         let (edge, view) = limes_of(function, shifted, &offsets)?;
-        if edge == Edge::Wrap
+        if edge == ShiftViewEdge::Wrap
             && offsets
                 .iter()
                 .any(|offset| offset.unsigned_abs() > DEVICE_INDEX_MAX)
         {
             return Err(refuse(
-                ERR_SHIFT_VIEW_SHAPE,
+                ShiftViewErrorKind::InvalidShape,
                 "a wrap offset exceeds the device index range",
             ));
         }
@@ -326,7 +481,7 @@ fn find_views(
                 .count();
             if writes != 1 {
                 return Err(refuse(
-                    ERR_SHIFT_VIEW_USE,
+                    ShiftViewErrorKind::UnsupportedUse,
                     "a view binding is written again",
                 ));
             }
@@ -335,6 +490,7 @@ fn find_views(
             base,
             offsets,
             edge,
+            result: view,
             names,
             shifted,
             offset_storage,
@@ -348,16 +504,24 @@ fn shift_operands(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
     call: &MirRuntimeCall,
-) -> Result<(MirLocalId, Vec<i64>, Vec<Key>), ShapeFoldError> {
+) -> Result<(MirLocalId, Vec<i64>, Vec<Key>), ShiftViewError> {
     let [base, offsets] = call.args.as_slice() else {
-        return Err(refuse(ERR_SHIFT_VIEW_SHAPE, "shift arity"));
+        return Err(refuse(ShiftViewErrorKind::InvalidShape, "shift arity"));
     };
     let base = match Key::of_operand(base) {
         Some(Key::Local(local)) => ParameterAliases::new(function).resolve(MirLocalId(local)),
-        _ => return Err(refuse(ERR_SHIFT_VIEW_SHAPE, "base is not a parameter")),
+        _ => {
+            return Err(refuse(
+                ShiftViewErrorKind::InvalidShape,
+                "base is not a parameter",
+            ));
+        }
     };
     let Some(param) = function.params.iter().find(|param| param.local == base) else {
-        return Err(refuse(ERR_SHIFT_VIEW_SHAPE, "base is not a parameter"));
+        return Err(refuse(
+            ShiftViewErrorKind::InvalidShape,
+            "base is not a parameter",
+        ));
     };
     let list = Key::of_operand(offsets);
     let items = list
@@ -376,7 +540,12 @@ fn shift_operands(
             MirAggregateFields::Ordered(items) => Some(items),
             _ => None,
         })
-        .ok_or_else(|| refuse(ERR_SHIFT_VIEW_SHAPE, "offsets are not a list literal"))?;
+        .ok_or_else(|| {
+            refuse(
+                ShiftViewErrorKind::InvalidShape,
+                "offsets are not a list literal",
+            )
+        })?;
     let mut storage: Vec<Key> = list.into_iter().collect();
     let offsets = items
         .iter()
@@ -390,10 +559,15 @@ fn shift_operands(
             MirAggregateItem::Spread(_) => None,
         })
         .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| refuse(ERR_SHIFT_VIEW_SHAPE, "offsets are not constants"))?;
+        .ok_or_else(|| {
+            refuse(
+                ShiftViewErrorKind::InvalidShape,
+                "offsets are not constants",
+            )
+        })?;
     if tensor_rank(param.ty, validation) != Some(offsets.len()) {
         return Err(refuse(
-            ERR_SHIFT_VIEW_SHAPE,
+            ShiftViewErrorKind::InvalidShape,
             "offsets do not match the rank",
         ));
     }
@@ -443,12 +617,172 @@ fn tensor_rank(ty: MirType, validation: &MirValidationContext<'_>) -> Option<usi
     }
 }
 
+/// Whether `function` is a single-block whole-tensor elementwise body whose
+/// shift views are consumed only as unprojected whole-tensor elementwise
+/// operands (or whole-tensor copies/returns), with no lane parameter, no
+/// recipe ops, and no indexed view reads.
+fn is_whole_tensor_elementwise_shift_kernel(function: &MirFunction, views: &[ShiftView]) -> bool {
+    if function
+        .params
+        .iter()
+        .any(|param| param.mode == MirParamMode::Lane)
+    {
+        return false;
+    }
+    let [block] = function.blocks.as_slice() else {
+        return false;
+    };
+    if !matches!(block.terminator.kind, MirTerminatorKind::Return(_)) {
+        return false;
+    }
+    for statement in &block.statements {
+        if let MirStatementKind::RuntimeCall { call, .. } = &statement.kind {
+            match &call.intrinsic {
+                MirIntrinsic::Collection(op) if crate::collection_recipe_ops::is_recipe_op(*op) => {
+                    return false;
+                }
+                MirIntrinsic::ThreadReduce(_) | MirIntrinsic::Scan(_) => return false,
+                _ => {}
+            }
+        }
+    }
+    if views
+        .iter()
+        .any(|view| !view_read_indexes(function, view).is_empty())
+    {
+        return false;
+    }
+    let all_view_names: BTreeSet<Key> = views
+        .iter()
+        .flat_map(|view| view.names.iter().copied())
+        .collect();
+    for statement in &block.statements {
+        if !statement_references_any(statement, &all_view_names) {
+            continue;
+        }
+        if destination_key(statement).is_some_and(|dest| all_view_names.contains(&dest)) {
+            continue;
+        }
+        if !is_whole_tensor_view_consumer(statement, &all_view_names) {
+            return false;
+        }
+    }
+    if let MirTerminatorKind::Return(Some(operand)) = &block.terminator.kind
+        && operand_references_any(operand, &all_view_names)
+        && Key::of_operand(operand).is_none()
+    {
+        return false;
+    }
+    true
+}
+
+/// Whether `statement` references any key in `names` (anywhere in operands or places).
+fn statement_references_any(statement: &MirStatement, names: &BTreeSet<Key>) -> bool {
+    let mut refs = References { names, count: 0 };
+    refs.visit_stmt(statement);
+    refs.count > 0
+}
+
+/// Whether `operand` references any key in `names`.
+fn operand_references_any(operand: &MirOperand, names: &BTreeSet<Key>) -> bool {
+    let mut refs = References { names, count: 0 };
+    refs.visit_operand(operand);
+    refs.count > 0
+}
+
+/// Whether `statement` references any key in `names` through a non-empty place projection.
+fn statement_has_projected_view_use(statement: &MirStatement, names: &BTreeSet<Key>) -> bool {
+    struct Projected<'a> {
+        names: &'a BTreeSet<Key>,
+        found: bool,
+    }
+    impl MirVisitor for Projected<'_> {
+        fn visit_place(&mut self, place: &MirPlace) {
+            if self.names.contains(&Key::of(&place.base)) && !place.projections.is_empty() {
+                self.found = true;
+            }
+            crate::visit::walk_place(self, place);
+        }
+    }
+    let mut projected = Projected {
+        names,
+        found: false,
+    };
+    projected.visit_stmt(statement);
+    projected.found
+}
+
+/// Whether `statement` is an admitted whole-tensor elementwise consumer of
+/// shift-view operands (all view uses unprojected, destination unprojected).
+fn is_whole_tensor_view_consumer(statement: &MirStatement, view_names: &BTreeSet<Key>) -> bool {
+    if statement_has_projected_view_use(statement, view_names) {
+        return false;
+    }
+    match &statement.kind {
+        MirStatementKind::Assign { place, value } => {
+            if !place.projections.is_empty() {
+                return false;
+            }
+            match &value.kind {
+                MirValueKind::Operand(_) | MirValueKind::TensorExtent { .. } => true,
+                MirValueKind::Unary { op, .. } => {
+                    *op == MirUnOp::Neg
+                        || crate::collection_recipe_ops::is_admitted_tensor_unary(*op)
+                }
+                MirValueKind::Binary { op, .. } => matches!(
+                    op,
+                    MirBinOp::Add
+                        | MirBinOp::Sub
+                        | MirBinOp::Mul
+                        | MirBinOp::Div
+                        | MirBinOp::BitAnd
+                        | MirBinOp::BitOr
+                        | MirBinOp::BitXor
+                        | MirBinOp::Shl
+                        | MirBinOp::Shr
+                ),
+                _ => false,
+            }
+        }
+        MirStatementKind::RuntimeCall {
+            destination: Some(destination),
+            call,
+        } => {
+            if !destination.projections.is_empty() {
+                return false;
+            }
+            match &call.intrinsic {
+                MirIntrinsic::TensorLift(op) => *op != MirLiftOp::Coalesce,
+                MirIntrinsic::Collection(op) => {
+                    (crate::collection_recipe_ops::is_elementwise_collection_op(*op)
+                        && !matches!(
+                            op,
+                            MirCollectionOp::TensorExpand | MirCollectionOp::TensorShift
+                        ))
+                        || matches!(
+                            op,
+                            MirCollectionOp::TensorMath(_)
+                                | MirCollectionOp::TensorMath2(_)
+                                | MirCollectionOp::TensorLdexp
+                        )
+                }
+                _ => false,
+            }
+        }
+        MirStatementKind::RuntimeCall {
+            destination: None, ..
+        }
+        | MirStatementKind::Call { .. }
+        | MirStatementKind::Construct { .. } => false,
+    }
+}
+
 /// The edge policy and result of the one edge call that bounds `shifted`.
 fn limes_of(
     function: &MirFunction,
     shifted: Key,
     offsets: &[i64],
-) -> Result<(Edge, Key), ShapeFoldError> {
+) -> Result<(ShiftViewEdge, Key), ShiftViewError> {
     let mut found = None;
     for statement in statements(function) {
         let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
@@ -461,32 +795,48 @@ fn limes_of(
             continue;
         }
         let edge = match policy {
-            MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Clamp) => Edge::Clamp,
-            MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Wrap) => Edge::Wrap,
+            MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Clamp) => ShiftViewEdge::Clamp,
+            MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Wrap) => ShiftViewEdge::Wrap,
             MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Reflect) => {
-                return Err(refuse(ERR_SHIFT_VIEW_POLICY, "reflect policy"));
+                return Err(refuse(
+                    ShiftViewErrorKind::UnsupportedPolicy,
+                    "reflect policy",
+                ));
             }
             MirEdgePolicy::Custom { .. } => {
-                return Err(refuse(ERR_SHIFT_VIEW_POLICY, "custom edge policy"));
+                return Err(refuse(
+                    ShiftViewErrorKind::UnsupportedPolicy,
+                    "custom edge policy",
+                ));
             }
         };
-        let view = destination_key(statement)
-            .ok_or_else(|| refuse(ERR_SHIFT_VIEW_USE, "edge result is not stored"))?;
+        let view = destination_key(statement).ok_or_else(|| {
+            refuse(
+                ShiftViewErrorKind::UnsupportedUse,
+                "edge result is not stored",
+            )
+        })?;
         found = Some((edge, view));
     }
-    let found =
-        found.ok_or_else(|| refuse(ERR_SHIFT_VIEW_UNBOUNDED, format!("shift {offsets:?}")))?;
+    let found = found.ok_or_else(|| {
+        refuse(
+            ShiftViewErrorKind::UnboundedShift,
+            format!("shift {offsets:?}"),
+        )
+    })?;
     // The shift result is written once and read only by its limes call.
     if reference_count(function, &BTreeSet::from([shifted])) != 2 {
         return Err(refuse(
-            ERR_SHIFT_VIEW_UNBOUNDED,
+            ShiftViewErrorKind::UnboundedShift,
             format!("shift {offsets:?}"),
         ));
     }
     Ok(found)
 }
 
-/// The view's result and every whole-value copy of it.
+/// The view's result and every non-parameter whole-value copy of it.
+/// Writes into a function parameter (such as `dst = view` from `dst ⇇ view`)
+/// are output stores, not dead view aliases.
 fn view_names(function: &MirFunction, view: Key) -> BTreeSet<Key> {
     let mut names = BTreeSet::from([view]);
     loop {
@@ -494,6 +844,8 @@ fn view_names(function: &MirFunction, view: Key) -> BTreeSet<Key> {
         for statement in statements(function) {
             if let MirStatementKind::Assign { place, value } = &statement.kind
                 && place.projections.is_empty()
+                && !matches!(place.base, MirPlaceBase::Local(local)
+                    if function.params.iter().any(|param| param.local == local))
                 && let MirValueKind::Operand(source) = &value.kind
                 && Key::of_operand(source).is_some_and(|key| names.contains(&key))
             {
@@ -749,7 +1101,7 @@ impl Rewriter {
     fn moved_coordinate(
         &mut self,
         out: &mut Vec<MirStatement>,
-        edge: Edge,
+        edge: ShiftViewEdge,
         coordinate: MirOperand,
         extent: &MirOperand,
         offset: i64,
@@ -765,7 +1117,7 @@ impl Rewriter {
         let magnitude = offset.unsigned_abs().min(DEVICE_INDEX_MAX);
         let magnitude = self.constant(out, ty, i64::try_from(magnitude).unwrap_or(i64::MAX), span);
         match edge {
-            Edge::Clamp if offset > 0 => {
+            ShiftViewEdge::Clamp if offset > 0 => {
                 // `min(c + min(s, e - 1), e - 1)`: equal to `min(c + s, e - 1)`
                 // and never past `2e - 2`, so the sum cannot overflow.
                 let one = self.constant(out, ty, 1, span);
@@ -781,7 +1133,7 @@ impl Rewriter {
                 let moved = self.binary(out, ty, MirBinOp::Add, coordinate, step, span);
                 self.extremum(out, ty, MirCollectionOp::Minimum, moved, last, span)
             }
-            Edge::Clamp => {
+            ShiftViewEdge::Clamp => {
                 let floor = self.extremum(
                     out,
                     ty,
@@ -792,7 +1144,7 @@ impl Rewriter {
                 );
                 self.binary(out, ty, MirBinOp::Sub, floor, magnitude, span)
             }
-            Edge::Wrap => {
+            ShiftViewEdge::Wrap => {
                 // `s mod e` from non-negative terms: `|s| % e` for `s > 0`,
                 // `e - |s| % e` for `s < 0` (at most `e`, so the sum stays
                 // below `2e` and one `% e` lands it in range).
@@ -813,7 +1165,7 @@ impl Rewriter {
         &mut self,
         function: &mut MirFunction,
         view: &ShiftView,
-    ) -> Result<(), ShapeFoldError> {
+    ) -> Result<(), ShiftViewError> {
         let types = OperandTypes::new(function);
         for block in &mut function.blocks {
             let mut statements = Vec::with_capacity(block.statements.len());
@@ -847,7 +1199,7 @@ impl Rewriter {
         view: &ShiftView,
         types: &OperandTypes,
         span: Span,
-    ) -> Result<(), ShapeFoldError> {
+    ) -> Result<(), ShiftViewError> {
         let MirOperand::Place(place) = operand else {
             return Ok(());
         };
@@ -857,11 +1209,17 @@ impl Rewriter {
         let Some(MirProjection::Index(index) | MirProjection::ProvenIndex(index)) =
             place.projections.first()
         else {
-            return Err(refuse(ERR_SHIFT_VIEW_USE, "whole-view read"));
+            return Err(refuse(
+                ShiftViewErrorKind::UnsupportedUse,
+                "whole-view read",
+            ));
         };
-        let ty = types
-            .of(index)
-            .ok_or_else(|| refuse(ERR_SHIFT_VIEW_USE, "view index has no integer type"))?;
+        let ty = types.of(index).ok_or_else(|| {
+            refuse(
+                ShiftViewErrorKind::UnsupportedUse,
+                "view index has no integer type",
+            )
+        })?;
         let index = index.clone();
         let base_index = self.base_index(out, view, &index, ty, span);
         place.base = MirPlaceBase::Local(view.base);
@@ -947,3 +1305,7 @@ fn terminator_operands(kind: &mut MirTerminatorKind) -> Vec<&mut MirOperand> {
         _ => Vec::new(),
     }
 }
+
+#[cfg(test)]
+#[path = "kernel_shift_view_test.rs"]
+mod tests;
