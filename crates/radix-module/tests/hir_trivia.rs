@@ -116,7 +116,11 @@ fn struct_item(hir: &HirModule) -> &radix_module::hir::HirStruct {
 fn comment_before_block_statement_attaches_to_statement_owner() {
     let source = "functio f() → vacuum {\n  # before statement\n  nota \"hi\"\n}\n";
     let (lowered, errors, interner) = lower_source(source);
-    assert!(errors.is_empty(), "lower failed: {errors:?}");
+    assert_eq!(errors.len(), 1, "diagnostics: {errors:?}");
+    assert!(matches!(
+        errors[0].kind,
+        radix_module::semantic::SemanticErrorKind::Warning(radix_module::semantic::WarningKind::IoFormDeprecated)
+    ));
     let presentation = &lowered.presentation;
 
     let owners: Vec<_> = presentation
@@ -262,7 +266,11 @@ fn comment_before_interface_method_attaches_to_member_owner() {
 fn comment_before_explicit_entry_attaches_to_entry_owner() {
     let source = "# before entry\nincipit {\n  nota 1\n}\n";
     let (lowered, errors, interner) = lower_source(source);
-    assert!(errors.is_empty(), "lower failed: {errors:?}");
+    assert_eq!(errors.len(), 1, "diagnostics: {errors:?}");
+    assert!(matches!(
+        errors[0].kind,
+        radix_module::semantic::SemanticErrorKind::Warning(radix_module::semantic::WarningKind::IoFormDeprecated)
+    ));
     let presentation = &lowered.presentation;
 
     let owners: Vec<_> = presentation
@@ -291,7 +299,11 @@ fn comment_before_explicit_entry_attaches_to_entry_owner() {
 fn comment_before_block_close_attaches_to_block_end_owner() {
     let source = "functio f() → vacuum {\n  nota 1\n  # before close\n}\n";
     let (lowered, errors, interner) = lower_source(source);
-    assert!(errors.is_empty(), "lower failed: {errors:?}");
+    assert_eq!(errors.len(), 1, "diagnostics: {errors:?}");
+    assert!(matches!(
+        errors[0].kind,
+        radix_module::semantic::SemanticErrorKind::Warning(radix_module::semantic::WarningKind::IoFormDeprecated)
+    ));
     let presentation = &lowered.presentation;
 
     // The authored function body owns exactly one structural end, recorded
@@ -352,7 +364,11 @@ fn synthesized_entry_block_carries_no_structural_end() {
     // compiler synthesizes; it must not impersonate an authored boundary.
     let source = "nota 42\n";
     let (lowered, errors, _) = lower_source(source);
-    assert!(errors.is_empty(), "lower failed: {errors:?}");
+    assert_eq!(errors.len(), 1, "diagnostics: {errors:?}");
+    assert!(matches!(
+        errors[0].kind,
+        radix_module::semantic::SemanticErrorKind::Warning(radix_module::semantic::WarningKind::IoFormDeprecated)
+    ));
     let presentation = &lowered.presentation;
 
     assert_eq!(presentation.trivia.block_ends.len(), 0, "{:?}", presentation.trivia.block_ends);
@@ -489,7 +505,11 @@ fn partitioning_preserves_attachments() {
     // partitioning.
     let source = "# item comment\nfunctio f() → vacuum { }\n# stmt comment\nnota 42\n";
     let (lowered, errors, interner) = lower_source(source);
-    assert!(errors.is_empty(), "lower failed: {errors:?}");
+    assert_eq!(errors.len(), 1, "diagnostics: {errors:?}");
+    assert!(matches!(
+        errors[0].kind,
+        radix_module::semantic::SemanticErrorKind::Warning(radix_module::semantic::WarningKind::IoFormDeprecated)
+    ));
     let presentation = &lowered.presentation;
 
     let item_comments: Vec<Vec<String>> = presentation
@@ -516,7 +536,11 @@ fn nested_control_flow_blocks_retain_their_end_comments() {
     let source =
         "functio f(numerus n) → vacuum {\n  si n ≺ 0 {\n    nota \"neg\"\n    # inner end\n  }\n  # outer end\n}\n";
     let (lowered, errors, interner) = lower_source(source);
-    assert!(errors.is_empty(), "lower failed: {errors:?}");
+    assert_eq!(errors.len(), 1, "diagnostics: {errors:?}");
+    assert!(matches!(
+        errors[0].kind,
+        radix_module::semantic::SemanticErrorKind::Warning(radix_module::semantic::WarningKind::IoFormDeprecated)
+    ));
     let presentation = &lowered.presentation;
 
     // Function body + `si` then-block each own a structural end.

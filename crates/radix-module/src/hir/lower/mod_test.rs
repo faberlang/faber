@@ -1434,7 +1434,12 @@ functio dispatch(numerus x) → vacuum {
 }
 ";
 
-    let (lowered, _, _) = lower_source(source);
+    let (lowered, errors, _, _) = lower_source_result(source);
+    assert_eq!(errors.len(), 1, "diagnostics: {errors:?}");
+    assert!(errors.iter().all(|error| matches!(
+        error.kind,
+        crate::semantic::SemanticErrorKind::Warning(crate::semantic::WarningKind::IoFormDeprecated)
+    )));
     let HirItemKind::Function(function) = &lowered.hir.items[0].kind else {
         panic!("expected function");
     };
@@ -1459,7 +1464,12 @@ functio traverse() → vacuum {
 }
 ";
 
-    let (lowered, _, _) = lower_source(source);
+    let (lowered, errors, _, _) = lower_source_result(source);
+    assert_eq!(errors.len(), 2, "diagnostics: {errors:?}");
+    assert!(errors.iter().all(|error| matches!(
+        error.kind,
+        crate::semantic::SemanticErrorKind::Warning(crate::semantic::WarningKind::IoFormDeprecated)
+    )));
     let HirItemKind::Function(function) = &lowered.hir.items[0].kind else {
         panic!("expected function");
     };
@@ -1603,7 +1613,7 @@ incipit {
 
 #[test]
 fn shadowed_read_lowers_to_name_load() {
-    let (lowered, _, _) = lower_source(
+    let (lowered, errors, _, _) = lower_source_result(
         r#"
 incipit {
   sit textus lege ← "data"
@@ -1611,6 +1621,11 @@ incipit {
 }
 "#,
     );
+    assert_eq!(errors.len(), 1, "diagnostics: {errors:?}");
+    assert!(errors.iter().all(|error| matches!(
+        error.kind,
+        crate::semantic::SemanticErrorKind::Warning(crate::semantic::WarningKind::IoFormDeprecated)
+    )));
     let stmts = entry_statements(&lowered);
     let HirStatementKind::Local(local) = &stmts[0].kind else {
         panic!("expected local");
@@ -1682,7 +1697,7 @@ fn bound_empty_lowers_to_name_load() {
     // Vacua claim is only a fallback. A live same-named value binding wins
     // in bare expression position, matching the semantic pin
     // bound_vacua_is_the_value_beside_a_same_named_binding.
-    let (lowered, _, _) = lower_source(
+    let (lowered, errors, _, _) = lower_source_result(
         r#"
 incipit {
   sit textus vacua ← "empty"
@@ -1690,6 +1705,11 @@ incipit {
 }
 "#,
     );
+    assert_eq!(errors.len(), 1, "diagnostics: {errors:?}");
+    assert!(errors.iter().all(|error| matches!(
+        error.kind,
+        crate::semantic::SemanticErrorKind::Warning(crate::semantic::WarningKind::IoFormDeprecated)
+    )));
     let stmts = entry_statements(&lowered);
     let HirStatementKind::Local(local) = &stmts[0].kind else {
         panic!("expected local");

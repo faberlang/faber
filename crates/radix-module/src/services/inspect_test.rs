@@ -32,6 +32,30 @@ fn hir_inspection_honors_frontmatter_locale() {
     let payload = json(&result.text);
     assert_eq!(payload["frontmatter"]["locale"], "en");
     assert_eq!(payload["items"], 1);
+    assert_eq!(payload["success"], true);
+    assert!(payload["presentation"]["owners"].is_array());
+    assert_eq!(payload["errors"][0]["message"], "SEM008.io_form_deprecated");
+}
+
+#[test]
+fn hir_inspection_lowering_error_remains_unsuccessful_with_warning() {
+    let source = "+++\nlocale = \"la\"\n+++\nfunctio f() → vacuum {\n  nota 1\n  # orphaned\n  sit [a, b]\n}\n";
+    let result = hir_inspection_for_source("la.fab", source);
+    assert!(!result.text.is_empty(), "outer errors: {:?}", result.errors);
+    let payload = json(&result.text);
+    assert!(!result.success);
+    assert_eq!(payload["success"], false);
+    let errors = payload["errors"].as_array().expect("diagnostics");
+    assert!(
+        errors
+            .iter()
+            .any(|d| d["message"] == "SEM008.io_form_deprecated")
+    );
+    assert!(errors.iter().any(|d| {
+        d["message"]
+            .as_str()
+            .is_some_and(|s| s.contains("comment_without_owner"))
+    }));
 }
 
 #[test]
@@ -92,7 +116,13 @@ fn hir_inspection_resolves_imported_library_types() {
     assert!(result.success, "errors: {:?}\n{}", result.errors, result.text);
     let payload = json(&result.text);
     assert_eq!(payload["success"], true);
-    assert!(payload["errors"].as_array().expect("errors").is_empty());
+    let diagnostics = payload["errors"].as_array().expect("errors");
+    assert!(!diagnostics.is_empty());
+    assert!(
+        diagnostics
+            .iter()
+            .all(|d| d["message"] == "SEM008.io_form_deprecated")
+    );
     assert!(payload["items"].as_u64().expect("items") > 0);
 }
 

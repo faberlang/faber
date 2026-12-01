@@ -333,7 +333,7 @@ fn write_parse_ast_json(out: &mut String, program: &crate::syntax::Program, inte
 /// Uses default reader configuration. Existing file names enable program-layer
 /// import discovery; synthetic names keep an empty contract. Parse, collection,
 /// import-installation, and resolution failures return outer error lines without
-/// JSON. Lowering errors remain in the payload with `success == false`.
+/// JSON. Lowering diagnostics remain in the payload; errors make `success` false.
 #[must_use]
 pub fn hir_inspection_for_source(name: &str, source: &str) -> SourceInspection {
     hir_inspection_for_source_with_config(name, source, &crate::driver::Config::default())
@@ -394,9 +394,15 @@ pub fn hir_inspection_for_source_with_config(
     });
     SourceInspection {
         text: hir_inspection_json(&source_file, &lowered.hir, Some(&lowered.presentation), &interner, &errors),
-        success: errors.is_empty(),
+        success: hir_lowering_succeeded(&errors),
         errors: Vec::new(),
     }
+}
+
+fn hir_lowering_succeeded(diagnostics: &[crate::hir::LowerError]) -> bool {
+    diagnostics
+        .iter()
+        .all(|diagnostic| matches!(diagnostic.kind, crate::semantic::SemanticErrorKind::Warning(_)))
 }
 
 /// Format an already-loaded HIR module as an inspection summary without validating it.
@@ -408,7 +414,7 @@ pub fn hir_inspection_for_source_with_config(
 /// subset, not function bodies, expression types, or a serializable artifact.
 ///
 /// `errors` are lowering diagnostics from that run. The JSON success flag is
-/// exactly `errors.is_empty()`, not evidence of typecheck or target acceptance.
+/// false only for error diagnostics, not evidence of typecheck or target acceptance.
 /// An empty HIR item list is a valid summary, including for entry-only modules;
 /// the entry block itself is not dumped. No arena or ID coherence is checked.
 ///
@@ -432,7 +438,7 @@ pub fn hir_inspection_json(
         frontmatter_json(source_file.frontmatter.as_ref())
     )
     .ok();
-    writeln!(out, "  \"success\": {},", errors.is_empty()).ok();
+    writeln!(out, "  \"success\": {},", hir_lowering_succeeded(errors)).ok();
     writeln!(out, "  \"items\": {},", hir.items.len()).ok();
     match presentation {
         Some(presentation) => {
