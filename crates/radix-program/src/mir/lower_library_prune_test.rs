@@ -316,3 +316,38 @@ fn reference_scan_collects_option_chain_call_targets() {
     assert_eq!(scan.definitions, vec![DefId(77)]);
     assert!(scan.functions.is_empty());
 }
+
+#[test]
+fn norma_crypto_policy_library_templates_prune_before_mir_lowering() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/norma/pure/crypto-hmac");
+    crate::mir::with_interpreted_lowered_package_mir(
+        &radix_module::driver::Config::default()
+            .with_target(radix_module::codegen::Target::MirClif),
+        &dir.join("src/main.fab"),
+        &crate::test_support::test_mir_seams(),
+        |lowered| {
+            let names: Vec<String> = lowered
+                .validated
+                .program()
+                .functions
+                .iter()
+                .filter_map(|f| f.name.map(|name| lowered.interner.resolve(name).to_owned()))
+                .collect();
+            for expected in [
+                "hmac__sha256",
+                "hmac__sha384",
+                "hmac__sha512",
+                "digest__sha256",
+                "digest__sha384",
+                "digest__sha512",
+            ] {
+                assert!(
+                    names.iter().any(|name| name == expected),
+                    "missing specialized {expected}: {names:?}"
+                );
+            }
+        },
+    )
+    .expect("norma:crypto library policy templates prune cleanly before MIR lowering");
+}

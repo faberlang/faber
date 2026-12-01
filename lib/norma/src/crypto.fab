@@ -11,13 +11,13 @@ locale = "en"
 # and imports on targets that have none (whole-file digest lives in norma:fs).
 #
 # Design notes:
+# - DigestAlg: compile-time algorithm selector (sha256, sha384, sha512)
 # - digest: hash (digerere = to digest) - native body below
 # - hmac: HMAC (authenticare = to authenticate)
 # Encryption, signing, and key generation left core at N6 (Q2: delete).
 #
-# Algorithms:
-# - Hash: sha256, sha384, sha512
-# - HMAC: hmac-sha256, hmac-sha384, hmac-sha512
+# Algorithms (via Alg ∈ DigestAlg):
+# - sha256, sha384, sha512 (shared by digest and hmac)
 
 import from "norma:value"
 
@@ -32,22 +32,33 @@ fn io_fault_from(value raw) → fault.IoFault {
 # HASHING
 # =========================================================================
 
-# Native Faber SHA-2 digests. Deterministic algorithms live in Norma; no host
-# route, provider, or foreign dependency is used. Unknown names and inputs over
-# the 64 MiB boundary fail through the ⇥ textus channel before padding.
 @ public
-fn digest(string alg, list<b8> data) → list<b8> ⇥ string {
+enum DigestAlg {
+    sha256,
+    sha384,
+    sha512
+}
+
+# Native Faber SHA-2 digests. Deterministic algorithms live in Norma; no host
+# route, provider, or foreign dependency is used. Inputs over the 64 MiB
+# boundary fail through the ⇥ string channel before padding.
+@ public
+fn digest<via Alg ∈ DigestAlg>(list<b8> data) → list<b8> ⇥ string {
     if data.length() ≻ 67108864 {
         throw "norma:crypto.digest: input exceeds 67108864-byte limit"
     }
 
-    if alg ≡ "sha256" then return sha256(data)
-
-    if alg ≡ "sha384" then return sha384(data)
-
-    if alg ≡ "sha512" then return sha512(data)
-
-    throw "norma:crypto.digest: algorithm must be sha256, sha384, or sha512"
+    match Alg {
+        case sha256 {
+            return sha256(data)
+        }
+        case sha384 {
+            return sha384(data)
+        }
+        case sha512 {
+            return sha512(data)
+        }
+    }
 }
 
 # -------------------------------------------------------------------------
@@ -400,9 +411,9 @@ fn sha384(list<b8> data) → list<b8> {
 # MESSAGE AUTHENTICATION
 # =========================================================================
 
-# HMAC (hmac-sha256, hmac-sha384, hmac-sha512)
+# HMAC (via sha256, sha384, sha512)
 @ public
-fn hmac(string alg, list<b8> key, list<b8> data) → list<b8> ⇥ string {
+fn hmac<via Alg ∈ DigestAlg>(list<b8> key, list<b8> data) → list<b8> ⇥ string {
     if data.length() ≻ 67108864 {
         throw "norma:crypto.hmac: input exceeds 67108864-byte limit"
     }
@@ -411,23 +422,18 @@ fn hmac(string alg, list<b8> key, list<b8> data) → list<b8> ⇥ string {
         throw "norma:crypto.hmac: key exceeds 1048576-byte limit"
     }
 
-    mut string hash ← ""
-    mut int block ← 0
+    let int block
 
-    if alg ≡ "hmac-sha256" {
-        hash ← "sha256"
-        block ← 64
-    }
-    elif alg ≡ "hmac-sha384" {
-        hash ← "sha384"
-        block ← 128
-    }
-    elif alg ≡ "hmac-sha512" {
-        hash ← "sha512"
-        block ← 128
-    }
-    else {
-        throw "norma:crypto.hmac: algorithm must be hmac-sha256, hmac-sha384, or hmac-sha512"
+    match Alg {
+        case sha256 {
+            block ← 64
+        }
+        case sha384 {
+            block ← 128
+        }
+        case sha512 {
+            block ← 128
+        }
     }
 
     # SEM065: `key` is an unmarked read-only parameter and `list<b8>` is a
@@ -436,11 +442,11 @@ fn hmac(string alg, list<b8> key, list<b8> data) → list<b8> ⇥ string {
     mut list<b8> k ← copy key
 
     if k.length() ≻ block {
-        k ← digest(hash, k)
+        k ← digest<via Alg>(k)
     }
 
-    let list<b8> inner ← digest(hash, concat_bytes(xor_pad(k, block, 54), data))
-    return digest(hash, concat_bytes(xor_pad(k, block, 92), inner))
+    let list<b8> inner ← digest<via Alg>(concat_bytes(xor_pad(k, block, 54), data))
+    return digest<via Alg>(concat_bytes(xor_pad(k, block, 92), inner))
 }
 
 @ private

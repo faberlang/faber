@@ -218,6 +218,57 @@ pub(crate) fn lower_package_units<'a>(
     let mut next_synthetic = links.next_synthetic;
 
     let mut rewritten_libraries: HashSet<PathBuf> = HashSet::new();
+    let mut library_referenced_synthetics = HashSet::new();
+    crate::mir::air_specialize::collect_referenced_paths(
+        &entry.analysis.hir,
+        &mut library_referenced_synthetics,
+    );
+    for unit in others.values() {
+        crate::mir::air_specialize::collect_referenced_paths(
+            &unit.analysis.hir,
+            &mut library_referenced_synthetics,
+        );
+    }
+    for library in &links.libraries {
+        if rewritten_libraries.contains(&library.path) {
+            continue;
+        }
+        let mut rewrite_diagnostics = Vec::new();
+        if let Err(diag) = with_library_cached_analysis_mut(
+            &library.import,
+            library_resolver,
+            library_cache,
+            |analysis, _| {
+                if let Err(errors) = rewrite_analysis_namespace_calls(
+                    &library.path,
+                    analysis,
+                    &links.calls,
+                    &links.data_member_targets,
+                    &links.namespaces,
+                    &links.method_targets,
+                ) {
+                    rewrite_diagnostics.extend(errors);
+                    return Ok(());
+                }
+                crate::mir::air_specialize::rewrite_analysis_instance_calls(
+                    &library.path,
+                    analysis,
+                    &links.air_calls,
+                );
+                crate::mir::air_specialize::collect_referenced_paths(
+                    &analysis.hir,
+                    &mut library_referenced_synthetics,
+                );
+                Ok(())
+            },
+        ) {
+            return Err(vec![diag]);
+        }
+        if !rewrite_diagnostics.is_empty() {
+            return Err(rewrite_diagnostics);
+        }
+        rewritten_libraries.insert(library.path.clone());
+    }
     let air_import_plan = if super::air_backward::any_unit_has_backward(
         &entry.analysis,
         &others,
@@ -225,42 +276,6 @@ pub(crate) fn lower_package_units<'a>(
         library_resolver,
         library_cache,
     ) {
-        for library in &links.libraries {
-            if rewritten_libraries.contains(&library.path) {
-                continue;
-            }
-            let mut rewrite_diagnostics = Vec::new();
-            if let Err(diag) = with_library_cached_analysis_mut(
-                &library.import,
-                library_resolver,
-                library_cache,
-                |analysis, _| {
-                    if let Err(errors) = rewrite_analysis_namespace_calls(
-                        &library.path,
-                        analysis,
-                        &links.calls,
-                        &links.data_member_targets,
-                        &links.namespaces,
-                        &links.method_targets,
-                    ) {
-                        rewrite_diagnostics.extend(errors);
-                        return Ok(());
-                    }
-                    crate::mir::air_specialize::rewrite_analysis_instance_calls(
-                        &library.path,
-                        analysis,
-                        &links.air_calls,
-                    );
-                    Ok(())
-                },
-            ) {
-                return Err(vec![diag]);
-            }
-            if !rewrite_diagnostics.is_empty() {
-                return Err(rewrite_diagnostics);
-            }
-            rewritten_libraries.insert(library.path.clone());
-        }
         super::air_backward::collect_air_import_plan(
             &entry_path,
             &entry.analysis,
@@ -576,25 +591,7 @@ pub(crate) fn lower_package_units<'a>(
             library_resolver,
             library_cache,
             |analysis, cache| {
-                let already_rewritten = rewritten_libraries.contains(&library.path);
-                if !already_rewritten {
-                    if let Err(errors) = rewrite_analysis_namespace_calls(
-                        &library.path,
-                        analysis,
-                        &links.calls,
-                        &links.data_member_targets,
-                        &links.namespaces,
-                        &links.method_targets,
-                    ) {
-                        diagnostics.extend(errors);
-                        return Ok(());
-                    }
-                    crate::mir::air_specialize::rewrite_analysis_instance_calls(
-                        &library.path,
-                        analysis,
-                        &links.air_calls,
-                    );
-                }
+                // All linked libraries were rewritten above before collecting synthetic references.
                 // Build the canonical nominal remap
                 // while the library analysis is freely borrowable (the entry
                 // registered the library's file interface under the same
@@ -682,225 +679,241 @@ pub(crate) fn lower_package_units<'a>(
                         return Ok(());
                     }
                 };
-                let mut lowered = match lower_analyzed_unit(
-                    analysis.application_view(),
-                    radix_mir_lower::lower::MirLoweringOptions {
-                        kernel_lowering,
-                        infer_kernel_helpers,
-                        imported_function_params: std::sync::Arc::new(
-                            imported_function_params
-                                .iter()
-                                .map(|(def, params)| (*def, params.clone()))
-                                .collect(),
-                        ),
-                        ..Default::default()
-                    },
-                ) {
-                    Ok(lowered) => lowered,
-                    Err(errors) => {
-                        diagnostics.extend(
-                            errors
-                                .into_iter()
-                                .map(|error| mir_error_diag(&library.path, error)),
-                        );
-                        return Ok(());
-                    }
-                };
-                let lowered_source_types =
-                    match TypeTable::from_snapshot(lowered.validated.validation().types.snapshot())
-                    {
+                let removed_templates =
+                    crate::mir::air_specialize::take_unused_numeric_host_templates_in_analysis(
+                        &library.path,
+                        analysis,
+                        links,
+                        &library_referenced_synthetics,
+                    );
+                let lower_step = || {
+                    let mut lowered = match lower_analyzed_unit(
+                        analysis.application_view(),
+                        radix_mir_lower::lower::MirLoweringOptions {
+                            kernel_lowering,
+                            infer_kernel_helpers,
+                            imported_function_params: std::sync::Arc::new(
+                                imported_function_params
+                                    .iter()
+                                    .map(|(def, params)| (*def, params.clone()))
+                                    .collect(),
+                            ),
+                            ..Default::default()
+                        },
+                    ) {
+                        Ok(lowered) => lowered,
+                        Err(errors) => {
+                            diagnostics.extend(
+                                errors
+                                    .into_iter()
+                                    .map(|error| mir_error_diag(&library.path, error)),
+                            );
+                            return;
+                        }
+                    };
+                    let lowered_source_types = match TypeTable::from_snapshot(
+                        lowered.validated.validation().types.snapshot(),
+                    ) {
                         Ok(types) => types,
                         Err(message) => {
                             diagnostics.push(mir_lowering_diag(&library.path, message));
-                            return Ok(());
+                            return;
                         }
                     };
-                if let Some(bundle) = bundle {
-                    lowered = match super::air_backward::apply(lowered, bundle, analysis, no_fuse) {
-                        Ok(lowered) => lowered,
-                        Err(message) => {
-                            diagnostics.push(mir_lowering_diag(&library.path, message));
-                            return Ok(());
-                        }
-                    };
-                }
-                let source_interner = lowered.interner.clone();
-                let mut nominal_def_remap =
-                    build_nominal_def_remap(&nominal_map, &entry.analysis.types);
-                for (source_enum, entry_enum) in &enum_def_remap {
-                    nominal_def_remap.entry(*source_enum).or_insert(*entry_enum);
-                }
-                let (program_structs, program_variants) = lowered_aggregate_defs(&lowered);
-                complete_def_remap(
-                    &mut nominal_def_remap,
-                    source_nominal_defs(lowered.validated.validation())
-                        .into_iter()
-                        .chain(program_structs),
-                    &mut next_synthetic,
-                );
-                let mut variant_remap = variant_remap;
-                complete_def_remap(
-                    &mut variant_remap,
-                    source_variant_defs(lowered.validated.validation())
-                        .into_iter()
-                        .chain(program_variants),
-                    &mut next_synthetic,
-                );
-                let mut def_remap = nominal_def_remap.clone();
-                def_remap.extend(variant_remap.iter().map(|(key, dest)| (*key, *dest)));
-                let param_symbols = super::intern_param_symbols(
-                    lowered.validated.validation().types.as_table(),
-                    &lowered.interner,
-                    &mut entry.analysis.interner,
-                );
-                let record_field_symbols = super::intern_record_field_symbols(
-                    lowered.validated.validation().types.as_table(),
-                    &lowered.interner,
-                    &mut entry.analysis.interner,
-                );
-                let source_to_entry_types = {
-                    let nominal = NominalImportContext {
-                        nominal_map: &nominal_map,
-                        def_remap: &def_remap,
-                        source_names: &source_names,
-                        shared_nominals: &shared_nominals,
-                        param_symbols: &param_symbols,
-                        record_field_symbols: &record_field_symbols,
-                    };
-                    import_lowered_semantic_types(
+                    if let Some(bundle) = bundle {
+                        lowered =
+                            match super::air_backward::apply(lowered, bundle, analysis, no_fuse) {
+                                Ok(lowered) => lowered,
+                                Err(message) => {
+                                    diagnostics.push(mir_lowering_diag(&library.path, message));
+                                    return;
+                                }
+                            };
+                    }
+                    let source_interner = lowered.interner.clone();
+                    let mut nominal_def_remap =
+                        build_nominal_def_remap(&nominal_map, &entry.analysis.types);
+                    for (source_enum, entry_enum) in &enum_def_remap {
+                        nominal_def_remap.entry(*source_enum).or_insert(*entry_enum);
+                    }
+                    let (program_structs, program_variants) = lowered_aggregate_defs(&lowered);
+                    complete_def_remap(
+                        &mut nominal_def_remap,
+                        source_nominal_defs(lowered.validated.validation())
+                            .into_iter()
+                            .chain(program_structs),
+                        &mut next_synthetic,
+                    );
+                    let mut variant_remap = variant_remap;
+                    complete_def_remap(
+                        &mut variant_remap,
+                        source_variant_defs(lowered.validated.validation())
+                            .into_iter()
+                            .chain(program_variants),
+                        &mut next_synthetic,
+                    );
+                    let mut def_remap = nominal_def_remap.clone();
+                    def_remap.extend(variant_remap.iter().map(|(key, dest)| (*key, *dest)));
+                    let param_symbols = super::intern_param_symbols(
                         lowered.validated.validation().types.as_table(),
+                        &lowered.interner,
+                        &mut entry.analysis.interner,
+                    );
+                    let record_field_symbols = super::intern_record_field_symbols(
+                        lowered.validated.validation().types.as_table(),
+                        &lowered.interner,
+                        &mut entry.analysis.interner,
+                    );
+                    let source_to_entry_types = {
+                        let nominal = NominalImportContext {
+                            nominal_map: &nominal_map,
+                            def_remap: &def_remap,
+                            source_names: &source_names,
+                            shared_nominals: &shared_nominals,
+                            param_symbols: &param_symbols,
+                            record_field_symbols: &record_field_symbols,
+                        };
+                        import_lowered_semantic_types(
+                            lowered.validated.validation().types.as_table(),
+                            &mut entry.analysis.types,
+                            Some(&nominal),
+                        )
+                    };
+                    record_shared_nominals(
+                        &source_names,
+                        lowered.validated.validation().types.as_table(),
+                        &source_to_entry_types,
+                        &mut shared_nominals,
+                    );
+                    let mut companion_sigs: Vec<DefId> = lowered
+                        .validated
+                        .validation()
+                        .functions
+                        .keys()
+                        .copied()
+                        .filter(|def| def.is_companion())
+                        .collect();
+                    companion_sigs.sort_unstable_by_key(|def| def.0);
+                    extend_unmapped_library_sources(
+                        lowered.validated.program(),
+                        &lowered.generic_templates,
+                        &companion_sigs,
+                        &library.path,
+                        &mut source_rewrites,
+                        &mut next_synthetic,
+                    );
+                    let validation = match collect_remapped_validation(
+                        lowered.validated.validation(),
+                        &source_interner,
+                        &mut entry.analysis.interner,
+                        &source_to_entry_types,
+                        &nominal_def_remap,
+                        &variant_remap,
+                        &nominal_map,
+                        &entry.analysis.types,
+                        &source_rewrites,
+                        &library.path,
+                    ) {
+                        Ok(validation) => validation,
+                        Err((def, table)) => {
+                            diagnostics.push(super::link_metadata_diag(&library.path, def, table));
+                            return;
+                        }
+                    };
+                    lowered = match remap_lowered_program_text_symbols(
+                        lowered,
+                        &source_interner,
+                        &mut entry.analysis.interner,
+                        &library.path,
+                    ) {
+                        Ok(lowered) => lowered,
+                        Err(errors) => {
+                            diagnostics.extend(errors);
+                            return;
+                        }
+                    };
+                    lowered = remap_templates_text_symbols(lowered, &mut entry.analysis.interner);
+                    lowered = match rewrite_lowered_type_ids(
+                        lowered,
+                        &source_to_entry_types,
+                        &entry.analysis.types,
+                        &variant_remap,
+                        &nominal_def_remap,
+                        &validation,
+                        &library.path,
+                    ) {
+                        Ok(lowered) => lowered,
+                        Err(errors) => {
+                            diagnostics.extend(errors);
+                            return;
+                        }
+                    };
+                    lowered = match rewrite_lowered_shape_size_indices(
+                        lowered,
+                        &lowered_source_types,
                         &mut entry.analysis.types,
-                        Some(&nominal),
-                    )
-                };
-                record_shared_nominals(
-                    &source_names,
-                    lowered.validated.validation().types.as_table(),
-                    &source_to_entry_types,
-                    &mut shared_nominals,
-                );
-                let mut companion_sigs: Vec<DefId> = lowered
-                    .validated
-                    .validation()
-                    .functions
-                    .keys()
-                    .copied()
-                    .filter(|def| def.is_companion())
-                    .collect();
-                companion_sigs.sort_unstable_by_key(|def| def.0);
-                extend_unmapped_library_sources(
-                    lowered.validated.program(),
-                    &lowered.generic_templates,
-                    &companion_sigs,
-                    &library.path,
-                    &mut source_rewrites,
-                    &mut next_synthetic,
-                );
-                let validation = match collect_remapped_validation(
-                    lowered.validated.validation(),
-                    &source_interner,
-                    &mut entry.analysis.interner,
-                    &source_to_entry_types,
-                    &nominal_def_remap,
-                    &variant_remap,
-                    &nominal_map,
-                    &entry.analysis.types,
-                    &source_rewrites,
-                    &library.path,
-                ) {
-                    Ok(validation) => validation,
-                    Err((def, table)) => {
-                        diagnostics.push(super::link_metadata_diag(&library.path, def, table));
-                        return Ok(());
-                    }
-                };
-                lowered = match remap_lowered_program_text_symbols(
-                    lowered,
-                    &source_interner,
-                    &mut entry.analysis.interner,
-                    &library.path,
-                ) {
-                    Ok(lowered) => lowered,
-                    Err(errors) => {
+                        &param_symbols,
+                        &record_field_symbols,
+                        &validation,
+                        &library.path,
+                    ) {
+                        Ok(lowered) => lowered,
+                        Err(errors) => {
+                            diagnostics.extend(errors);
+                            return;
+                        }
+                    };
+                    lowered = rewrite_lowered_variant_defs(lowered, &variant_remap, &library.path);
+                    lowered =
+                        rewrite_lowered_struct_defs(lowered, &nominal_def_remap, &library.path);
+                    lowered = match rewrite_lowered_program_sources(
+                        lowered,
+                        &library.path,
+                        &source_rewrites,
+                        &library.path,
+                    ) {
+                        Ok(lowered) => lowered,
+                        Err(errors) => {
+                            diagnostics.extend(errors);
+                            return;
+                        }
+                    };
+                    lowered = rewrite_generic_identity(
+                        lowered,
+                        &library.path,
+                        &source_rewrites,
+                        &nominal_def_remap,
+                        links.method_targets.get(&library.path),
+                    );
+                    if let Err(errors) =
+                        ensure_unique_definition_sources(lowered.validated.program(), &library.path)
+                    {
                         diagnostics.extend(errors);
-                        return Ok(());
+                        return;
                     }
+                    extra_validation.merge(&validation);
+                    let (library_program, library_context) = lowered.validated.into_parts();
+                    record_template_display_tokens(
+                        &mut template_tokens,
+                        &lowered.generic_templates,
+                        &lowered.display_tokens,
+                    );
+                    library_parts.push(LibraryMirParts {
+                        program: library_program,
+                        display_tokens: library_context.display_tokens.clone(),
+                        environments: lowered.closure_environments,
+                        templates: lowered.generic_templates,
+                        generic_params: lowered.generic_params,
+                        tensor_edge_policy_metadata: lowered.tensor_edge_policy_metadata,
+                        device_function_metadata: lowered.device_function_metadata,
+                        monomorphizations: lowered.monomorphizations,
+                    });
                 };
-                lowered = remap_templates_text_symbols(lowered, &mut entry.analysis.interner);
-                lowered = match rewrite_lowered_type_ids(
-                    lowered,
-                    &source_to_entry_types,
-                    &entry.analysis.types,
-                    &variant_remap,
-                    &nominal_def_remap,
-                    &validation,
-                    &library.path,
-                ) {
-                    Ok(lowered) => lowered,
-                    Err(errors) => {
-                        diagnostics.extend(errors);
-                        return Ok(());
-                    }
-                };
-                lowered = match rewrite_lowered_shape_size_indices(
-                    lowered,
-                    &lowered_source_types,
-                    &mut entry.analysis.types,
-                    &param_symbols,
-                    &record_field_symbols,
-                    &validation,
-                    &library.path,
-                ) {
-                    Ok(lowered) => lowered,
-                    Err(errors) => {
-                        diagnostics.extend(errors);
-                        return Ok(());
-                    }
-                };
-                lowered = rewrite_lowered_variant_defs(lowered, &variant_remap, &library.path);
-                lowered = rewrite_lowered_struct_defs(lowered, &nominal_def_remap, &library.path);
-                lowered = match rewrite_lowered_program_sources(
-                    lowered,
-                    &library.path,
-                    &source_rewrites,
-                    &library.path,
-                ) {
-                    Ok(lowered) => lowered,
-                    Err(errors) => {
-                        diagnostics.extend(errors);
-                        return Ok(());
-                    }
-                };
-                lowered = rewrite_generic_identity(
-                    lowered,
-                    &library.path,
-                    &source_rewrites,
-                    &nominal_def_remap,
-                    links.method_targets.get(&library.path),
+                lower_step();
+                crate::mir::air_specialize::restore_numeric_host_templates(
+                    &mut analysis.hir.items,
+                    removed_templates,
                 );
-                if let Err(errors) =
-                    ensure_unique_definition_sources(lowered.validated.program(), &library.path)
-                {
-                    diagnostics.extend(errors);
-                    return Ok(());
-                }
-                extra_validation.merge(&validation);
-                let (library_program, library_context) = lowered.validated.into_parts();
-                record_template_display_tokens(
-                    &mut template_tokens,
-                    &lowered.generic_templates,
-                    &lowered.display_tokens,
-                );
-                library_parts.push(LibraryMirParts {
-                    program: library_program,
-                    display_tokens: library_context.display_tokens.clone(),
-                    environments: lowered.closure_environments,
-                    templates: lowered.generic_templates,
-                    generic_params: lowered.generic_params,
-                    tensor_edge_policy_metadata: lowered.tensor_edge_policy_metadata,
-                    device_function_metadata: lowered.device_function_metadata,
-                    monomorphizations: lowered.monomorphizations,
-                });
                 Ok(())
             },
         )

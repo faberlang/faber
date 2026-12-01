@@ -2088,6 +2088,21 @@ surface = "digest_file"
 [[library_members]]
 provider = "norma"
 module_path = ["crypto"]
+kind = "type"
+canonical = "DigestAlg"
+surface = "DigestAlg"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["crypto"]
+kind = "type"
+canonical = "DigestAlg"
+surface = "DigestAlg"
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
 kind = "function"
 canonical = "digest"
 surface = "digest"

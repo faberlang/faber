@@ -13,10 +13,10 @@ import from "norma:text"
 
 main {
     # RFC 4231 test case 2: key "Jefe", data "what do ya want for nothing?"
-    print encoding.hex(crypto.hmac("hmac-sha256", text.encode("Jefe"), text.encode("what do ya want for nothing?")))
-    print encoding.hex(crypto.hmac("hmac-sha512", text.encode("Jefe"), text.encode("what do ya want for nothing?")))
-    print encoding.hex(crypto.hmac("hmac-sha384", text.encode("Jefe"), text.encode("what do ya want for nothing?")))
-    print encoding.hex(crypto.digest("sha256", text.encode("abc")))
+    print encoding.hex(crypto.hmac<via sha256>(text.encode("Jefe"), text.encode("what do ya want for nothing?")))
+    print encoding.hex(crypto.hmac<via sha512>(text.encode("Jefe"), text.encode("what do ya want for nothing?")))
+    print encoding.hex(crypto.hmac<via sha384>(text.encode("Jefe"), text.encode("what do ya want for nothing?")))
+    print encoding.hex(crypto.digest<via sha256>(text.encode("abc")))
 }
 
 +++ text stdout

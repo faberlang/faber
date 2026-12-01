@@ -2320,6 +2320,21 @@ surface = "digerere_archivum"
 [[library_members]]
 provider = "norma"
 module_path = ["crypto"]
+kind = "type"
+canonical = "DigestAlg"
+surface = "AlgorismusDigestionis"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["crypto"]
+kind = "type"
+canonical = "DigestAlg"
+surface = "AlgorismusDigestionis"
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
 kind = "function"
 canonical = "digest"
 surface = "digest"

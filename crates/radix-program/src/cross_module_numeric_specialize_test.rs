@@ -1068,3 +1068,47 @@ fn package_cross_module_numeric_kernel_corpus_lowers() {
     )
     .expect("cross-module numeric kernel corpus lowering succeeds");
 }
+
+#[test]
+fn norma_crypto_policy_specializes_across_mir_and_rust() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/norma/pure/crypto-hmac");
+    with_interpreted_lowered_package_mir(
+        &Config::default().with_target(Target::MirClif),
+        &dir.join("src/main.fab"),
+        &test_mir_seams(),
+        |lowered| {
+            let names: Vec<String> = lowered
+                .validated
+                .program()
+                .functions
+                .iter()
+                .filter_map(|f| f.name.map(|name| lowered.interner.resolve(name).to_owned()))
+                .collect();
+            for expected in [
+                "hmac__sha256",
+                "hmac__sha384",
+                "hmac__sha512",
+                "digest__sha256",
+                "digest__sha384",
+                "digest__sha512",
+            ] {
+                assert!(
+                    names.iter().any(|name| name == expected),
+                    "missing specialized {expected}: {names:?}"
+                );
+            }
+        },
+    )
+    .expect("norma:crypto package MIR lowering succeeds");
+    let code = compile_rust_package_source(&dir);
+    for expected in [
+        "hmac__sha256",
+        "hmac__sha384",
+        "hmac__sha512",
+        "digest__sha256",
+        "digest__sha384",
+        "digest__sha512",
+    ] {
+        assert!(code.contains(expected), "missing {expected} in Rust output");
+    }
+}

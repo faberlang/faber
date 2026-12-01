@@ -63,7 +63,7 @@ main {
     let value fruit0 ← value.get_index(value.get(fruit, "fruit"), 0)
     assert (value.get(fruit0, "name") ↦ string ⊥ "") ≡ "apple"
     assert (value.get(value.get(fruit0, "physical"), "color") ↦ string ⊥ "") ≡ "red"
-    let list<b8> mac ← crypto.hmac("hmac-sha256", text.encode("key"), text.encode("data"))
+    let list<b8> mac ← crypto.hmac<via sha256>(text.encode("key"), text.encode("data"))
     assert encoding.hex(mac) ≡ "5031fe3d989c6d1537a013fa6e739da23463fdaec3b70137d828e36ace221bd0"
     print "n4a-ok"
 }

@@ -297,7 +297,7 @@ fn clif_jit_runs_crypto_digest_in_a_catch_like_the_runner() {
 main {
     let list<b8> data ← |61 62 63|
     do {
-        let list<b8> digest_bytes ← crypto.digest("sha256", data)
+        let list<b8> digest_bytes ← crypto.digest<via sha256>(data)
         print digest_bytes.length()
     }
     catch err {

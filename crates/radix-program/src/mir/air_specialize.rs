@@ -548,6 +548,115 @@ pub(super) fn rewrite_analysis_instance_calls(
     rewriter.visit_program_mut(&mut analysis.hir);
 }
 
+struct PathCollector(HashSet<DefId>);
+
+impl HirVisitor for PathCollector {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if let HirExpressionKind::Path(def_id) = expr.kind {
+            self.0.insert(def_id);
+        }
+        walk_expr(self, expr);
+    }
+}
+
+/// Collect every `DefId` referenced by a `Path` expression in `hir`.
+pub(super) fn collect_referenced_paths(
+    hir: &radix_module::hir::HirModule,
+    out: &mut HashSet<DefId>,
+) {
+    let mut collector = PathCollector(HashSet::new());
+    collector.visit_program(hir);
+    out.extend(collector.0);
+}
+
+/// Remove unreferenced non-kernel numeric/policy host templates from `analysis`,
+/// returning the removed items paired with their original indices so library
+/// cache callers can restore them after MIR lowering.
+pub(super) fn take_unused_numeric_host_templates_in_analysis(
+    unit_path: &Path,
+    analysis: &mut radix_module::driver::AnalyzedModule,
+    links: &PackageMirLinks,
+    referenced_synthetics: &HashSet<DefId>,
+) -> Vec<(usize, radix_module::hir::HirItem)> {
+    let templates: HashSet<DefId> = analysis
+        .hir
+        .items
+        .iter()
+        .filter_map(|item| {
+            generic_numeric_params(&analysis.hir, &analysis.radix_lanes, item.def_id, false)
+                .map(|_| item.def_id)
+        })
+        .collect();
+    if templates.is_empty() {
+        return Vec::new();
+    }
+    let mut kept = HashSet::new();
+    let mut worklist = Vec::new();
+    for &template_def in &templates {
+        if let Some(synthetic) = links.sources.get(&(unit_path.to_path_buf(), template_def))
+            && referenced_synthetics.contains(synthetic)
+            && kept.insert(template_def)
+        {
+            worklist.push(template_def);
+        }
+    }
+    if let Some(entry) = &analysis.hir.entry {
+        let mut collector = PathCollector(HashSet::new());
+        collector.visit_block(entry);
+        for def_id in collector.0 {
+            if templates.contains(&def_id) && kept.insert(def_id) {
+                worklist.push(def_id);
+            }
+        }
+    }
+    let mut template_edges: HashMap<DefId, HashSet<DefId>> = HashMap::new();
+    for item in &analysis.hir.items {
+        let mut collector = PathCollector(HashSet::new());
+        collector.visit_item(item);
+        if templates.contains(&item.def_id) {
+            template_edges.insert(item.def_id, collector.0);
+        } else {
+            for def_id in collector.0 {
+                if templates.contains(&def_id) && kept.insert(def_id) {
+                    worklist.push(def_id);
+                }
+            }
+        }
+    }
+    while let Some(template_def) = worklist.pop() {
+        if let Some(callees) = template_edges.get(&template_def) {
+            for &callee in callees {
+                if templates.contains(&callee) && kept.insert(callee) {
+                    worklist.push(callee);
+                }
+            }
+        }
+    }
+    let mut retained = Vec::with_capacity(analysis.hir.items.len());
+    let mut removed = Vec::new();
+    for (idx, item) in analysis.hir.items.drain(..).enumerate() {
+        if !templates.contains(&item.def_id) || kept.contains(&item.def_id) {
+            retained.push(item);
+        } else {
+            removed.push((idx, item));
+        }
+    }
+    analysis.hir.items = retained;
+    removed
+}
+
+/// Restore templates previously removed by [`take_unused_numeric_host_templates_in_analysis`]
+/// back into `items` at their original indices.
+pub(super) fn restore_numeric_host_templates(
+    items: &mut Vec<radix_module::hir::HirItem>,
+    removed: Vec<(usize, radix_module::hir::HirItem)>,
+) {
+    for (idx, item) in removed {
+        let pos = idx.min(items.len());
+        items.insert(pos, item);
+    }
+}
+
 /// Remove unreferenced non-kernel numeric-generic host templates from package units after
 /// cross-module call rewriting, preserving any template still referenced locally (for example
 /// by a generic kernel) or cross-module through its package synthetic definition id.
@@ -555,88 +664,18 @@ pub(super) fn prune_unused_numeric_host_templates(
     package: &mut AnalyzedProgram,
     links: &PackageMirLinks,
 ) {
-    struct PathCollector(HashSet<DefId>);
-    impl HirVisitor for PathCollector {
-        fn visit_expr(&mut self, expr: &HirExpression) {
-            if let HirExpressionKind::Path(def_id) = expr.kind {
-                self.0.insert(def_id);
-            }
-            walk_expr(self, expr);
-        }
-    }
-
     let mut referenced_synthetics = HashSet::new();
     for unit in package.nodes.values() {
-        let mut collector = PathCollector(HashSet::new());
-        collector.visit_program(&unit.analysis.hir);
-        referenced_synthetics.extend(collector.0);
+        collect_referenced_paths(&unit.analysis.hir, &mut referenced_synthetics);
     }
 
     for unit in package.nodes.values_mut() {
-        let templates: HashSet<DefId> = unit
-            .analysis
-            .hir
-            .items
-            .iter()
-            .filter_map(|item| {
-                generic_numeric_params(
-                    &unit.analysis.hir,
-                    &unit.analysis.radix_lanes,
-                    item.def_id,
-                    false,
-                )
-                .map(|_| item.def_id)
-            })
-            .collect();
-        if templates.is_empty() {
-            continue;
-        }
-        let mut kept = HashSet::new();
-        let mut worklist = Vec::new();
-        for &template_def in &templates {
-            if let Some(synthetic) = links.sources.get(&(unit.path.clone(), template_def))
-                && referenced_synthetics.contains(synthetic)
-                && kept.insert(template_def)
-            {
-                worklist.push(template_def);
-            }
-        }
-        if let Some(entry) = &unit.analysis.hir.entry {
-            let mut collector = PathCollector(HashSet::new());
-            collector.visit_block(entry);
-            for def_id in collector.0 {
-                if templates.contains(&def_id) && kept.insert(def_id) {
-                    worklist.push(def_id);
-                }
-            }
-        }
-        let mut template_edges: HashMap<DefId, HashSet<DefId>> = HashMap::new();
-        for item in &unit.analysis.hir.items {
-            let mut collector = PathCollector(HashSet::new());
-            collector.visit_item(item);
-            if templates.contains(&item.def_id) {
-                template_edges.insert(item.def_id, collector.0);
-            } else {
-                for def_id in collector.0 {
-                    if templates.contains(&def_id) && kept.insert(def_id) {
-                        worklist.push(def_id);
-                    }
-                }
-            }
-        }
-        while let Some(template_def) = worklist.pop() {
-            if let Some(callees) = template_edges.get(&template_def) {
-                for &callee in callees {
-                    if templates.contains(&callee) && kept.insert(callee) {
-                        worklist.push(callee);
-                    }
-                }
-            }
-        }
-        unit.analysis
-            .hir
-            .items
-            .retain(|item| !templates.contains(&item.def_id) || kept.contains(&item.def_id));
+        drop(take_unused_numeric_host_templates_in_analysis(
+            &unit.path,
+            &mut unit.analysis,
+            links,
+            &referenced_synthetics,
+        ));
     }
 }
 

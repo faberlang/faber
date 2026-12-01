@@ -123,6 +123,8 @@ Collection primitives (en `string`, `int`, `float`, `list<T>`, `map<K,V>`, `set<
 
 User-facing `norma:*` modules live in `lib/norma/src/` (flat, English-spelled module names: `norma:fs`, `norma:text`, `norma:json`, `norma:console`, `norma:time`; `lib/norma/src/*.fab` is the module list). `norma:console` also exports a callable, failable `print(string)` (`import from "norma:console" let { print }`), distinct from the `print` statement; `print(...)` with no function in scope is `SEM001 scribe_callee`. Optional libraries live in their own repos and are not universal stdlib. Generated-code runtime types live under `runtime/`.
 
+`norma:crypto` selects SHA-2 algorithms at compile time through `enum DigestAlg { sha256, sha384, sha512 }`: call `crypto.digest<via sha256>(data)` and `crypto.hmac<via sha256>(key, data)` (both share the bare algorithm words and retain `⇥ string` for the 64 MiB input / 1 MiB key bounds checks).
+
 `norma:db` exposes SQLite `Connection`, `Transaction` and `PreparedWrite` resources
 on the runner and generated Rust. Retained aliases share one native lease; `copy`
 is refused transitively. Uncommitted transactions roll back on scope exit.
