@@ -62,3 +62,41 @@ fn validate_param_int_indices_concrete_and_symbolic() {
         Err("param_int_extent_not_static")
     );
 }
+
+#[test]
+fn lower_param_int_extent_building_block() {
+    let resolver = Resolver::new();
+    let mut types = TypeTable::new();
+    for (bits, signed, expected) in [
+        (2, true, NumericWidth::SignedBits(2)),
+        (1, false, NumericWidth::UnsignedBits(1)),
+        (64, true, NumericWidth::I64),
+        (64, false, NumericWidth::U64),
+    ] {
+        let ty =
+            lower_param_int_type_expr(&ShapeExpr::Literal(bits), signed, &resolver, &mut types)
+                .ok()
+                .flatten()
+                .expect("concrete integer type");
+        assert_eq!(types.get(ty), &Type::SizedNumeric(Primitive::Int, expected));
+    }
+    for (bits, signed) in [(1, true), (65, false)] {
+        assert!(matches!(
+            lower_param_int_type_expr(&ShapeExpr::Literal(bits), signed, &resolver, &mut types),
+            Err(TypeLowerError::Issue("param_int_invalid_width"))
+        ));
+    }
+    assert!(matches!(
+        lower_param_int_type_expr(&ShapeExpr::Infer, false, &resolver, &mut types),
+        Err(TypeLowerError::Issue("param_int_extent_not_static"))
+    ));
+    let arithmetic = ShapeExpr::Add(Box::new(ShapeExpr::Literal(32)), 32);
+    let ty = lower_param_int_type_expr(&arithmetic, false, &resolver, &mut types)
+        .ok()
+        .flatten()
+        .expect("folded integer type");
+    assert_eq!(
+        types.get(ty),
+        &Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
+    );
+}

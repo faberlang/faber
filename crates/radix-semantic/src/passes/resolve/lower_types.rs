@@ -811,6 +811,20 @@ pub(crate) fn validate_param_float_indices(
     Ok(types.symbolic_float(sign, exp, mant))
 }
 
+/// Lower and validate an integer extent without admitting the type expression yet.
+/// Symbolic extents remain unresolved until symbolic integer types are available.
+#[allow(dead_code)]
+fn lower_param_int_type_expr(
+    width: &ShapeExpr,
+    signed: bool,
+    resolver: &Resolver,
+    types: &mut TypeTable,
+) -> Result<Option<TypeId>, TypeLowerError> {
+    let width =
+        crate::lower_figura_expr(width, resolver, types).map_err(type_lower_error_from_message)?;
+    validate_param_int_indices(width, signed, types).map_err(TypeLowerError::Issue)
+}
+
 fn lower_param_float_type_expr(
     sign: Option<&radix_syntax::ShapeExpr>,
     exp: &radix_syntax::ShapeExpr,
