@@ -117,7 +117,6 @@ impl HirVisitorMut for Rewriter<'_> {
         } else {
             self.types.primitive(Primitive::Int)
         };
-        let index_ty = self.types.array(coordinate_ty);
 
         let rank = tensor_shape(source.ty, self.types)
             .map(|(_, shape)| match self.types.get_index(shape) {
@@ -153,6 +152,13 @@ impl HirVisitorMut for Rewriter<'_> {
                 })
                 .collect();
         }
+        // WHY: tensor bracket coordinate lists carry a static bounded-list type
+        // (`tensor_index::check_tensor_bracket_slot_list_index`) so post-qualification
+        // `kernel_legality` does not reject the synthesized index list as a host heap `lista`.
+        let index_capacity = self
+            .types
+            .intern_index(IndexExpr::Literal(coordinates.len() as u64));
+        let index_ty = self.types.bounded_array(coordinate_ty, index_capacity);
 
         let mut statements = Vec::new();
         let mut sources = Vec::with_capacity(lockstep.len() + 1);

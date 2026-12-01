@@ -1,0 +1,58 @@
++++ toml
+locale = "en"
+term = "reducta-lockstep-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_op", "reducta_body", "apud_clause"]
+canonical = false
+summary = "Lockstep reductions walk equal-shaped tensors together with dot product, count predicates, rank-1 and rank-2 coordinates, and left-to-right source evaluation."
+syntax = "reduce via <op> from a with b [at [i, ...]] let x with y { return <term> }"
+related = ["reduce", "with", "at"]
+
++++ faber
+fn first_source() → tensor<int, [3]> {
+    print "first"
+    return [2, 4, 6] ↦ tensor<int, [3]>
+}
+
+fn second_source() → tensor<int, [3]> {
+    print "second"
+    return [1, 3, 5] ↦ tensor<int, [3]>
+}
+
+main {
+    let tensor<int, [4]> a ↤ [1, 2, 3, 4]
+    let tensor<int, [4]> b ↤ [10, 20, 30, 40]
+
+    let int dot ← ∑ from a with b let x with y ∴ x * y
+    print dot
+
+    let tensor<int, [4]> left ↤ [2, 5, 1, 8]
+    let tensor<int, [4]> right ↤ [3, 4, 6, 8]
+
+    let int matched ← reduce via count from left with right let x with y ∴ x ≺ y and x + y ≻ 4
+    print matched
+
+    let int weighted ← ∑ from a with b at [i] let x with y ∴ i * (x + y)
+    print weighted
+
+    let list<int> m1_flat ← [1, 2, 3, 4, 5, 6]
+    let list<int> m2_flat ← [10, 20, 30, 40, 50, 60]
+    let tensor<int, [2, 3]> m1 ↤ m1_flat
+    let tensor<int, [2, 3]> m2 ↤ m2_flat
+
+    let int grid ← ∑ from m1 with m2 at [i, j] let x with y ∴ (i + 1) * x + (j + 1) * y
+    print grid
+
+    let int ordered ← ∑ from first_source() with second_source() let x with y ∴ x * y
+    print ordered
+}
+
++++ text stdout
+300
+2
+220
+496
+first
+second
+44

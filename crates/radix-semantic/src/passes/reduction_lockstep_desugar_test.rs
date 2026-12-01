@@ -143,15 +143,18 @@ fn desugars_lockstep_to_a_single_reduction_with_coordinate_indexed_extra_binding
     };
     assert_eq!(local.def_id, EXTRA);
     assert_eq!(local.ty, Some(elem));
-    let expected_index_ty = types.array(elem);
     let HirExpressionKind::Index(_, init_index) = &local.init.as_ref().unwrap().kind else {
         panic!()
     };
-    assert_eq!(init_index.ty, Some(expected_index_ty));
+    assert!(matches!(
+        types.get(init_index.ty.unwrap()),
+        Type::BoundedArray { element, capacity }
+            if *element == elem && matches!(types.get_index(*capacity), IndexExpr::Literal(1))
+    ));
     let HirExpressionKind::Index(_, filter_index) = &filter.as_ref().unwrap().kind else {
         panic!()
     };
-    assert_eq!(filter_index.ty, Some(expected_index_ty));
+    assert_eq!(filter_index.ty, init_index.ty);
 }
 
 #[test]
@@ -306,7 +309,11 @@ fn kernel_coordinates_use_i32() {
         panic!()
     };
     let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
-    assert_eq!(index.ty, Some(types.array(i32_ty)));
+    assert!(matches!(
+        types.get(index.ty.unwrap()),
+        Type::BoundedArray { element, capacity }
+            if *element == i32_ty && matches!(types.get_index(*capacity), IndexExpr::Literal(1))
+    ));
     let HirExpressionKind::Array(coords) = &index.kind else {
         panic!()
     };
@@ -418,4 +425,44 @@ fn grouped_and_thread_lockstep_remain_for_qualification() {
         };
         assert_eq!(lockstep.len(), 1);
     }
+}
+
+#[test]
+fn desugared_kernel_lockstep_passes_kernel_legality() {
+    let mut fixture = crate::test_support::analyze_source_la(
+        r"
+@ nucleum
+functio lockstep_sum(tensor<f32, [6]> a, tensor<f32, [6]> b) → f32 {
+    redde reducta via summa ex a cum b sit x cum y {
+        redde x * y
+    }
+}
+
+@ nucleum
+functio lockstep_grid(tensor<f32, [2, 3]> a, tensor<f32, [2, 3]> b) → f32 {
+    redde reducta via summa ex a cum b apud [i, j] sit x cum y {
+        redde x * y
+    }
+}
+",
+    );
+    assert!(
+        fixture.is_ok(),
+        "source should analyze cleanly: {:?}",
+        fixture.diagnostics
+    );
+    let mut hir = fixture.result.hir.take().expect("hir");
+    desugar(&mut hir, &mut fixture.result.types, &mut fixture.interner);
+    let report = crate::passes::kernel_legality::check(
+        &hir,
+        &fixture.result.resolver,
+        &fixture.result.types,
+        &fixture.interner,
+        &fixture.result.tensor_edge_policies,
+    );
+    assert!(
+        report.errors.is_empty(),
+        "desugared kernel lockstep must pass kernel legality without nucleum_host_type: {:?}",
+        report.errors
+    );
 }
