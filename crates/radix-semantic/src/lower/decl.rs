@@ -219,13 +219,28 @@ impl Lowerer<'_> {
                     self.push_semantic_error(error);
                 }
                 let domain = param.domain.as_ref().and_then(|written| {
-                    resolved_domain.as_ref().map(|domain| match written {
-                        radix_syntax::TypeParamDomain::Named(ident) => HirTypeParamDomain::Named {
-                            enum_name: ident.name,
-                            members: domain.members.clone(),
-                        },
-                        radix_syntax::TypeParamDomain::Members(_) => {
-                            HirTypeParamDomain::Members(domain.members.clone())
+                    resolved_domain.as_ref().map(|domain| {
+                        let members = domain
+                            .members
+                            .iter()
+                            .map(|member| {
+                                super::policy_domain::canonicalize_direction_symbol(
+                                    *member,
+                                    self.interner,
+                                    self.locale_pack,
+                                )
+                            })
+                            .collect::<Vec<_>>();
+                        match written {
+                            radix_syntax::TypeParamDomain::Named(ident) => {
+                                HirTypeParamDomain::Named {
+                                    enum_name: ident.name,
+                                    members,
+                                }
+                            }
+                            radix_syntax::TypeParamDomain::Members(_) => {
+                                HirTypeParamDomain::Members(members)
+                            }
                         }
                     })
                 });
@@ -262,33 +277,16 @@ impl Lowerer<'_> {
                             radix_types::SemanticGenericParamDefault::Size(*value)
                         }
                         radix_syntax::GenericParamDefault::Policy(member, _) => {
-                            radix_types::SemanticGenericParamDefault::PolicyName(member.name)
-                        }
-                    }),
-                    domain: {
-                        // Pre-intern canonical Latin direction keys for any locale-spelled
-                        // sort direction policy words in this declaration so typecheck
-                        // (which holds an immutable interner) can resolve them by lookup.
-                        if let Some(domain) = &resolved_domain {
-                            for member in &domain.members {
+                            radix_types::SemanticGenericParamDefault::PolicyName(
                                 super::policy_domain::canonicalize_direction_symbol(
-                                    *member,
+                                    member.name,
                                     self.interner,
                                     self.locale_pack,
-                                );
-                            }
+                                ),
+                            )
                         }
-                        if let Some(radix_syntax::GenericParamDefault::Policy(member, _)) =
-                            &param.default
-                        {
-                            super::policy_domain::canonicalize_direction_symbol(
-                                member.name,
-                                self.interner,
-                                self.locale_pack,
-                            );
-                        }
-                        domain
-                    },
+                    }),
+                    domain,
                 }
             })
             .collect()

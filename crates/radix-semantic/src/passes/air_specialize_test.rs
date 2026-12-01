@@ -839,3 +839,121 @@ fn unmatched_policy_dispatch_fails_closed_without_synthesizing_empty_block() {
     assert_eq!(errors[0].issue(), Some("policy_arg_outside_domain"));
     assert_eq!(errors[0].span, dispatch_span);
 }
+
+#[test]
+fn localized_direction_policy_predicates_and_dispatches_fold_to_member_values() {
+    use crate::PassConfig;
+    use crate::locale::LocalePack;
+    use radix_hir::visit::{HirVisitor, walk_expr, walk_function};
+
+    struct FoldedFacts {
+        ints: Vec<u64>,
+        policy_nodes: usize,
+    }
+
+    impl HirVisitor for FoldedFacts {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            match &expr.kind {
+                HirExpressionKind::Literal(HirLiteral::Int(value)) => self.ints.push(*value),
+                HirExpressionKind::PolicyDispatch { .. } | HirExpressionKind::PolicyTest { .. } => {
+                    self.policy_nodes += 1;
+                }
+                _ => {}
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    fn facts(interner: &Interner, function: &HirFunction) -> FoldedFacts {
+        let mut facts = FoldedFacts {
+            ints: Vec::new(),
+            policy_nodes: 0,
+        };
+        walk_function(&mut facts, function);
+        assert_eq!(
+            facts.policy_nodes,
+            0,
+            "{} must fold every policy node",
+            interner.resolve(function.name)
+        );
+        facts
+    }
+
+    let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("load en pack");
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let mut fixture = crate::test_support::analyze_source_with_config(
+        r#"
+fn adjust<via Dir ∈ [asc, desc] = asc>(int x) → int {
+    let int sign ← Dir ≡ asc ✓ 1 ✗ -1
+    mut int bonus ← 0
+
+    if Dir ≢ asc {
+        bonus ← 10
+    }
+
+    return x * sign + bonus
+}
+
+fn forward_asc<via Sub ∈ [asc]>(int x) → int {
+    return adjust<via Sub>(x)
+}
+
+fn route<via Dir ∈ [asc, desc] = desc>(int x) → int {
+    match Dir {
+        case asc {
+            return x + 1
+        }
+        case desc {
+            return x + 2
+        }
+    }
+}
+
+main {
+    print adjust(4)
+    print adjust<via desc>(4)
+    print forward_asc<via asc>(9)
+    print route(0)
+    print route<via asc>(0)
+}
+"#,
+        config,
+    );
+    assert!(
+        fixture.result.is_ok(),
+        "diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+    let mut hir = fixture.result.hir.take().expect("hir");
+    let mut lanes = fixture.result.radix_lanes.clone();
+    let mut types = fixture.result.types;
+    let mut interner = fixture.interner;
+    specialize_numeric_hosts(&mut hir, &mut lanes, &mut types, &mut interner);
+
+    let clone = |name: &str| {
+        hir.items
+            .iter()
+            .find_map(|item| match &item.kind {
+                HirItemKind::Function(function) if interner.resolve(function.name) == name => {
+                    Some(function)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing specialized clone {name}"))
+    };
+
+    let ascending = facts(&interner, clone("adjust__ascendens"));
+    assert_eq!(ascending.ints, vec![1, 0], "ascending adjust literals");
+    let descending = facts(&interner, clone("adjust__descendens"));
+    assert_eq!(
+        descending.ints,
+        vec![1, 0, 10],
+        "descending adjust keeps the penalty arm"
+    );
+    let route_ascending = facts(&interner, clone("route__ascendens"));
+    assert_eq!(route_ascending.ints, vec![1], "ascending dispatch arm");
+    let route_descending = facts(&interner, clone("route__descendens"));
+    assert_eq!(route_descending.ints, vec![2], "descending dispatch arm");
+}

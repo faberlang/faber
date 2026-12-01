@@ -2335,11 +2335,9 @@ impl TypeChecker<'_> {
                     .lookup(canonical)
                     .is_some_and(|sym| target.contains(sym));
             }
-            if self.config.locale_pack.is_some()
-                && crate::lower::policy_domain::is_canonical_direction_key(word)
-            {
-                return false;
-            }
+            // HIR policy domains and their members are canonicalized to Latin
+            // direction keys at lowering, so a canonical key here names the
+            // same policy even when the reader pack spells it differently.
             target.contains(*member)
         })
     }

@@ -710,11 +710,16 @@ fn reject_sort_policy_args(
                     .is_some_and(|domain| {
                         !domain.members.is_empty()
                             && domain.members.iter().all(|member| {
-                                canonical_policy_word(
-                                    interner.resolve(*member),
-                                    checker.config.locale_pack,
-                                )
-                                .is_some_and(|canonical| entry.admits_via_word(canonical))
+                                let word = interner.resolve(*member);
+                                let canonical =
+                                    canonical_policy_word(word, checker.config.locale_pack)
+                                        .or_else(|| {
+                                            crate::lower::policy_domain::is_canonical_direction_key(
+                                                word,
+                                            )
+                                            .then_some(word)
+                                        });
+                                canonical.is_some_and(|canonical| entry.admits_via_word(canonical))
                             })
                     });
                 if !subset {
