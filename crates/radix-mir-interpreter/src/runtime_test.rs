@@ -111,6 +111,54 @@ fn set_algebra_returns_the_expected_sets_without_mutating_its_operands() {
         .unwrap(),
         Value::Bool(true)
     );
+    for (op, a, b, expected) in [
+        (
+            MirCollectionOp::IsStrictSubset,
+            &[1, 2][..],
+            &[1, 2, 3][..],
+            true,
+        ),
+        (
+            MirCollectionOp::IsStrictSubset,
+            &[1, 2][..],
+            &[1, 2][..],
+            false,
+        ),
+        (MirCollectionOp::IsStrictSubset, &[][..], &[1][..], true),
+        (MirCollectionOp::IsStrictSubset, &[][..], &[][..], false),
+        (
+            MirCollectionOp::IsStrictSubset,
+            &[1, 4][..],
+            &[1, 2, 3][..],
+            false,
+        ),
+        (
+            MirCollectionOp::IsStrictSuperset,
+            &[1, 2, 3][..],
+            &[1, 2][..],
+            true,
+        ),
+        (
+            MirCollectionOp::IsStrictSuperset,
+            &[1, 2][..],
+            &[1, 2][..],
+            false,
+        ),
+        (MirCollectionOp::IsStrictSuperset, &[1][..], &[][..], true),
+        (MirCollectionOp::IsStrictSuperset, &[][..], &[][..], false),
+        (
+            MirCollectionOp::IsStrictSuperset,
+            &[1, 2, 3][..],
+            &[1, 4][..],
+            false,
+        ),
+    ] {
+        assert_eq!(
+            eval_collection(op, vec![set(a), set(b)]).unwrap(),
+            Value::Bool(expected),
+            "{op:?}({a:?}, {b:?})"
+        );
+    }
     assert_eq!(set_members(left), vec![1, 2, 3]);
     assert_eq!(set_members(right), vec![3, 4]);
 }

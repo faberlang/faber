@@ -506,6 +506,14 @@ FABER_LIST_OPS(b64, uint64_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, 0, FAB
             }                                                                           \
         }                                                                               \
         return true;                                                                    \
+    }                                                                                   \
+                                                                                        \
+    static inline bool faber_set_##NAME##_is_strict_subset(const faber_list_##NAME *a,  \
+                                                           const faber_list_##NAME *b) {\
+        if (a->len >= b->len) {                                                         \
+            return false;                                                               \
+        }                                                                               \
+        return faber_set_##NAME##_is_subset(a, b);                                      \
     }
 
 FABER_SET(i64, int64_t, FABER_LIST_EQ_SCALAR, FABER_LIST_LT_SCALAR, FABER_HASH_I64)

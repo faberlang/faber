@@ -1181,9 +1181,11 @@ fn failable_scalar_arithmetic_rows_report_on_error_channel_while_add_sub_mul_do_
 }
 
 #[test]
-fn set_inclusive_relations_use_math_stems() {
+fn set_inclusion_relations_use_math_stems() {
     for (name, op) in [
+        ("subset", MirCollectionOp::IsStrictSubset),
         ("subseteq", MirCollectionOp::IsSubset),
+        ("supset", MirCollectionOp::IsStrictSuperset),
         ("supseteq", MirCollectionOp::IsSuperset),
     ] {
         let entry = lookup_method(IntrinsicReceiver::Set, name, 1).expect("set relation");
@@ -1195,6 +1197,8 @@ fn set_inclusive_relations_use_math_stems() {
     }
     assert!(lookup_method(IntrinsicReceiver::Set, "subcopia", 1).is_none());
     assert!(lookup_method(IntrinsicReceiver::Set, "supercopia", 1).is_none());
+    assert!(lookup_method(IntrinsicReceiver::Set, "is_subset", 1).is_none());
+    assert!(lookup_method(IntrinsicReceiver::Set, "is_superset", 1).is_none());
 }
 
 #[test]

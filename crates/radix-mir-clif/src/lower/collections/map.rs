@@ -213,10 +213,14 @@ impl FunctionLower<'_, '_> {
         if other_rep != Rep::Set {
             return Err(Decline::new("set algebra operand"));
         }
-        let mode = self
-            .builder
-            .ins()
-            .iconst(types::I32, i64::from(op == MirCollectionOp::IsSuperset));
+        let mode = match op {
+            MirCollectionOp::IsSubset => 0,
+            MirCollectionOp::IsSuperset => 1,
+            MirCollectionOp::IsStrictSubset => 2,
+            MirCollectionOp::IsStrictSuperset => 3,
+            _ => return Err(Decline::new("set relation op")),
+        };
+        let mode = self.builder.ins().iconst(types::I32, mode);
         let relation = self.call_runtime(&abi::SET_SUBSET, &[handle, other, mode])?;
         self.finish_collection(destination, (relation, Rep::Bool))
     }

@@ -881,6 +881,8 @@ pub(crate) fn collection_op(op: MirCollectionOp) -> &'static str {
         MirCollectionOp::SymmetricDifference => "symmetric_difference",
         MirCollectionOp::IsSubset => "is_subset",
         MirCollectionOp::IsSuperset => "is_superset",
+        MirCollectionOp::IsStrictSubset => "is_strict_subset",
+        MirCollectionOp::IsStrictSuperset => "is_strict_superset",
         MirCollectionOp::Slice => "slice",
         MirCollectionOp::ByteView => "byte_view",
         MirCollectionOp::Take => "take",

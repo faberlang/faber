@@ -823,6 +823,16 @@ pub enum MirCollectionOp {
     /// result aliases the receiver's own storage; no byte copy is made. Appended to preserve
     /// the postcard discriminants of preceding `MirCollectionOp` variants in FMIR artifacts.
     ByteView,
+    /// Whether the receiver is a strict subset of the argument `copia` (`subset`):
+    /// every element of the receiver lies in the argument and
+    /// `receiver.length() < argument.length()`. Appended to preserve the postcard
+    /// discriminants of preceding `MirCollectionOp` variants in FMIR artifacts.
+    IsStrictSubset,
+    /// Whether the receiver is a strict superset of the argument `copia` (`supset`):
+    /// every element of the argument lies in the receiver and
+    /// `receiver.length() > argument.length()`. Appended to preserve the postcard
+    /// discriminants of preceding `MirCollectionOp` variants in FMIR artifacts.
+    IsStrictSuperset,
 }
 
 /// Identity of a binary math function lifted over equal-shape tensors.

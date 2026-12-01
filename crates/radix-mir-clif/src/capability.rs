@@ -1551,6 +1551,8 @@ impl<'a> ClifCapability<'a> {
                 | MirCollectionOp::SymmetricDifference
                 | MirCollectionOp::IsSubset
                 | MirCollectionOp::IsSuperset
+                | MirCollectionOp::IsStrictSubset
+                | MirCollectionOp::IsStrictSuperset
         ) || Self::supported_lift_or_interval(op)
     }
 

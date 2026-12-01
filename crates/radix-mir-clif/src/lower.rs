@@ -1698,3 +1698,7 @@ mod lower_test;
 #[cfg(test)]
 #[path = "lower/char_classification_dispatch_test.rs"]
 mod char_classification_dispatch_test;
+
+#[cfg(test)]
+#[path = "lower/set_relation_dispatch_test.rs"]
+mod set_relation_dispatch_test;

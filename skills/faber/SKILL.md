@@ -85,6 +85,17 @@ superscript digits and Roman numerals do not. The other definitions are Unicode
 and the exact ASCII range U+0000–U+007F, respectively. Latin uses the same
 canonical spellings when no translated row is present.
 
+## Set inclusion methods
+
+A `set<T>` (la `copia<T>`) receiver exposes four single-argument Boolean
+inclusion methods taking another `set<T>` with the same element type:
+`subset(other)` (strict subset: every element lies in `other` and
+`self.length() ≺ other.length()`), `subseteq(other)` (subset or equal),
+`supset(other)` (strict superset: every element of `other` lies in `self` and
+`self.length() ≻ other.length()`), and `supseteq(other)` (superset or equal).
+All four are standard underscore-free math names kept untranslated across every
+locale pack (`corpus/reference/keyword/copia/copia-algebra.fab`).
+
 ## Common wrong guesses (mainstream-language priors)
 
 These are wrong, and each fails at parse or check. Examples are `en` (the

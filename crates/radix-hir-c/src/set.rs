@@ -169,7 +169,10 @@ impl Emitter<'_> {
                 self.set_algebra(op, elem, set, args)
             }
             IntrinsicMirKind::Collection(
-                op @ (MirCollectionOp::IsSubset | MirCollectionOp::IsSuperset),
+                op @ (MirCollectionOp::IsSubset
+                | MirCollectionOp::IsSuperset
+                | MirCollectionOp::IsStrictSubset
+                | MirCollectionOp::IsStrictSuperset),
             ) => self.set_containment(op, elem, set, args),
             _ => Err(not_yet("set method outside the subset")),
         }
@@ -254,10 +257,9 @@ impl Emitter<'_> {
     }
 
     /// Emit a set-containment predicate with one other set of the receiver's element class.
-    /// The caller supplies only `IsSubset` or `IsSuperset`; other operations also take the
-    /// superset path and are not validated here. Receiver and argument are sequenced before
-    /// any helper-argument reversal. Returns effectful truth or an arity/class/spelling error;
-    /// neither input is changed by the runtime predicate.
+    /// The caller supplies `IsSubset`, `IsSuperset`, `IsStrictSubset`, or `IsStrictSuperset`.
+    /// Receiver and argument are sequenced before any helper-argument reversal. Returns effectful
+    /// truth or an arity/class/spelling error; neither input is changed by the runtime predicate.
     fn set_containment(
         &mut self,
         op: MirCollectionOp,
@@ -274,15 +276,27 @@ impl Emitter<'_> {
         let mut operands = [set, other];
         let prelude = self.sequence(&mut operands)?;
         let [set, other] = operands;
-        // Reuse subset with reversed arguments, but only after source-order sequencing: reversing
-        // the original expressions would also reverse effects in the receiver and argument.
-        let (left, right) = if op == MirCollectionOp::IsSubset {
+        // Reuse subset / strict-subset with reversed arguments, but only after source-order
+        // sequencing: reversing the original expressions would also reverse effects in the
+        // receiver and argument.
+        let (left, right) = if matches!(
+            op,
+            MirCollectionOp::IsSubset | MirCollectionOp::IsStrictSubset
+        ) {
             (set.text, other.text)
         } else {
             (other.text, set.text)
         };
+        let helper = if matches!(
+            op,
+            MirCollectionOp::IsStrictSubset | MirCollectionOp::IsStrictSuperset
+        ) {
+            "is_strict_subset"
+        } else {
+            "is_subset"
+        };
         let call = format!(
-            "(faber_set_{}_is_subset({left}, {right}))",
+            "(faber_set_{}_{helper}({left}, {right}))",
             self.elem_suffix(elem)?
         );
         Ok(Operand::new(wrap(&prelude, &call), Value::Truth).with_effect(true))

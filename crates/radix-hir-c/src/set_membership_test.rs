@@ -39,3 +39,35 @@ fn narrowed_integer_member_runs_and_answers_containment() {
     // 987654 % 400009 = 187636, which is not in {1, 2, 3}.
     assert_eq!(run_c(NARROWED_MEMBER), "false\ntrue\n");
 }
+
+const SET_RELATIONS: &str = r#"fn trace_set(string tag, list<int> items) → set<int> {
+    print tag
+    return items ↦ set<int>
+}
+main {
+    let set<int> small ← [1, 2]
+    let set<int> big ← [1, 2, 3]
+    let set<int> same ← [2, 1]
+    let set<int> none ← empty
+    print small.subset(big), small.subseteq(big), big.supset(small), big.supseteq(small)
+    print small.subset(same), small.subseteq(same), small.supset(same), small.supseteq(same)
+    print none.subset(small), none.subseteq(small), none.subset(none), none.subseteq(none)
+    print trace_set("L", [1, 2, 3]).supset(trace_set("R", [1, 2]))
+}"#;
+
+#[test]
+fn set_inclusion_methods_emit_helpers_and_preserve_single_eval_order() {
+    let code = emitted(SET_RELATIONS);
+    assert!(
+        code.contains("faber_set_i64_is_strict_subset("),
+        "strict relations must call the strict set helper:\n{code}"
+    );
+    assert!(
+        code.contains("faber_set_i64_is_subset("),
+        "inclusive relations must call the inclusive set helper:\n{code}"
+    );
+    assert_eq!(
+        run_c(SET_RELATIONS),
+        "true true true true\nfalse true false true\ntrue true false true\nL\nR\ntrue\n"
+    );
+}

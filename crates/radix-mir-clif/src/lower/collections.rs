@@ -279,9 +279,13 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::SymmetricDifference,
                 Rep::Set,
             ) => self.collection_set_algebra(destination, op, args, handle),
-            (MirCollectionOp::IsSubset | MirCollectionOp::IsSuperset, Rep::Set) => {
-                self.collection_set_relation(destination, op, args, handle)
-            }
+            (
+                MirCollectionOp::IsSubset
+                | MirCollectionOp::IsSuperset
+                | MirCollectionOp::IsStrictSubset
+                | MirCollectionOp::IsStrictSuperset,
+                Rep::Set,
+            ) => self.collection_set_relation(destination, op, args, handle),
             _ => self.collection_text(destination, op, args, handle, rep),
         }
     }

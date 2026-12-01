@@ -3002,6 +3002,8 @@ incipit {
     nota left.symmetrica(right)
     nota left.subseteq(right)
     nota left.supseteq(right)
+    nota left.subset(right)
+    nota left.supset(right)
 }
 ",
     );
@@ -3016,6 +3018,8 @@ incipit {
     assert!(dump.contains("runtime collection symmetric_difference"));
     assert!(dump.contains("runtime collection is_subset"));
     assert!(dump.contains("runtime collection is_superset"));
+    assert!(dump.contains("runtime collection is_strict_subset"));
+    assert!(dump.contains("runtime collection is_strict_superset"));
     assert!(!dump.contains("method call before runtime/provider MIR lowering"));
 }
 

@@ -1288,7 +1288,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             | MirCollectionOp::Difference
             | MirCollectionOp::SymmetricDifference
             | MirCollectionOp::IsSubset
-            | MirCollectionOp::IsSuperset => self.eval_set_algebra(op, args, span),
+            | MirCollectionOp::IsSuperset
+            | MirCollectionOp::IsStrictSubset
+            | MirCollectionOp::IsStrictSuperset => self.eval_set_algebra(op, args, span),
         }
     }
 

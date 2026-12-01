@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "set"
 canonical = false
 summary = "Compiler-owned copia set-algebra methodi."
-syntax = "copia.unio | intersectio | differentia | symmetrica | subseteq | supseteq"
+syntax = "copia.unio | intersectio | differentia | symmetrica | subset | subseteq | supset | supseteq"
 related = ["copia", "intrinseca"]
 locale = "en"
 
@@ -27,11 +27,11 @@ locale = "en"
 # copia<T> set-algebra intrinsics
 #
 # Compiler-owned copia<T> methodi — unio, intersectio, differentia,
-# symmetrica, subseteq, supseteq.
+# symmetrica, subset, subseteq, supset, supseteq.
 #
 # GRAMMAR:
 #   a.union(b) | a.intersection(b) | a.difference(b) | a.difference_symmetric(b)
-#   a.subseteq(b) | a.supseteq(b)
+#   a.subset(b) | a.subseteq(b) | a.supset(b) | a.supseteq(b)
 #
 # Set operations return new copia<T> values; operands are not mutated.
 # copia iteration order is unspecified (D19.2); each result is materialized
@@ -57,6 +57,8 @@ main {
     let set<int> disiuncta ← primi.difference_symmetric(pares)
     let bool subseteqest ← communia.subseteq(omnes)
     let bool supseteqest ← omnes.supseteq(communia)
+    let bool subsetest ← communia.subset(omnes)
+    let bool supsetest ← omnes.supset(communia)
 
     # copia iteration order is unspecified (D19.2) — sort before printing
     mut list<int> omnesOrd ← omnes ↦ list<int>
@@ -68,25 +70,27 @@ main {
     mut list<int> disiunctaOrd ← disiuncta ↦ list<int>
     disiunctaOrd.sort()
     print omnesOrd, communiaOrd, reliquaOrd, disiunctaOrd
-    print subseteqest, supseteqest
-    let set<int> vacua ← empty
-    print vacua.subseteq(primi), primi.supseteq(vacua), primi.subseteq(primi), vacua.supseteq(vacua)
-    print primi.subseteq(vacua), vacua.supseteq(primi)
+    print subseteqest, supseteqest, subsetest, supsetest
+    let set<int> empty_set ← empty
+    print empty_set.subseteq(primi), primi.supseteq(empty_set), primi.subseteq(primi), empty_set.supseteq(empty_set)
+    print empty_set.subset(primi), primi.supset(empty_set), primi.subset(primi), empty_set.supset(empty_set)
+    print primi.subseteq(empty_set), empty_set.supseteq(primi), primi.subset(empty_set), empty_set.supset(primi)
     # Equal cardinality alone does not imply inclusion; insertion order does not matter.
     mut set<int> eadem ← empty
     eadem.add(3)
     eadem.add(2)
     eadem.add(1)
-    print primi.subseteq(eadem), eadem.supseteq(primi)
-    print primi.subseteq(pares), primi.supseteq(pares)
-    print communia.subseteq(pares), pares.supseteq(communia)
+    print primi.subseteq(eadem), eadem.supseteq(primi), primi.subset(eadem), eadem.supset(primi)
+    print primi.subseteq(pares), primi.supseteq(pares), primi.subset(pares), primi.supset(pares)
+    print communia.subseteq(pares), pares.supseteq(communia), communia.subset(pares), pares.supset(communia)
 }
 
 +++ text stdout
 [1, 2, 3, 4, 6] [2] [1, 3] [1, 3, 4, 6]
-true true
 true true true true
-false false
-true true
-false false
-true true
+true true true true
+true true false false
+false false false false
+true true false false
+false false false false
+true true true true

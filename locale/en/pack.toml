@@ -387,11 +387,13 @@ habet = "has"
 pone = "put"
 valores = "values"
 
-# copia (12) — dele / habet / longitudo / vacua shared above.
+# copia (14) — dele / habet / longitudo / vacua shared above.
 adde = "add"
 differentia = "difference"
 intersectio = "intersection"
+subset = "subset"
 subseteq = "subseteq"
+supset = "supset"
 supseteq = "supseteq"
 symmetrica = "difference_symmetric"
 unio = "union"

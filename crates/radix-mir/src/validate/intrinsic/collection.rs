@@ -96,6 +96,8 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         | MirCollectionOp::SymmetricDifference
         | MirCollectionOp::IsSubset
         | MirCollectionOp::IsSuperset
+        | MirCollectionOp::IsStrictSubset
+        | MirCollectionOp::IsStrictSuperset
         | MirCollectionOp::Take
         | MirCollectionOp::TakeLast
         | MirCollectionOp::DropFirst
@@ -287,7 +289,10 @@ impl Validator<'_, '_> {
             | MirCollectionOp::SymmetricDifference => {
                 self.validate_set_algebra(scope, first_arg_ty, call, span);
             }
-            MirCollectionOp::IsSubset | MirCollectionOp::IsSuperset => {
+            MirCollectionOp::IsSubset
+            | MirCollectionOp::IsSuperset
+            | MirCollectionOp::IsStrictSubset
+            | MirCollectionOp::IsStrictSuperset => {
                 self.validate_set_predicate(scope, first_arg_ty, call, span);
             }
             MirCollectionOp::Slice => {

@@ -855,6 +855,8 @@ fn every_mir_collection_op_variant_is_reachable_or_permanently_allowed() {
         MirCollectionOp::SymmetricDifference,
         MirCollectionOp::IsSubset,
         MirCollectionOp::IsSuperset,
+        MirCollectionOp::IsStrictSubset,
+        MirCollectionOp::IsStrictSuperset,
         MirCollectionOp::Slice,
         MirCollectionOp::Take,
         MirCollectionOp::TakeLast,
