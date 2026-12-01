@@ -800,7 +800,9 @@ fn validate_named_form(
                 radix_hir::HirTypeFormArg::Name(_) => {
                     return Err(type_presentation_issue("named_name_argument_witness", site));
                 }
-                radix_hir::HirTypeFormArg::Size(_) | radix_hir::HirTypeFormArg::Range(_) => {
+                radix_hir::HirTypeFormArg::Size(_)
+                | radix_hir::HirTypeFormArg::Range(_)
+                | radix_hir::HirTypeFormArg::Policy(_) => {
                     return Err(type_presentation_issue("named_argument_kind", site));
                 }
             },
@@ -812,16 +814,24 @@ fn validate_named_form(
                 // through `size_argument_kind`.
                 validate_size_arg(arg, expected, site, check_index)?;
             }
-            radix_types::AppliedArg::Policy(
-                radix_types::GenericPolicyArg::Policy(sym)
-                | radix_types::GenericPolicyArg::Param(sym),
-            ) => {
-                check_symbol(sym)?;
-            }
-            // An unsolved `via _` hole must never reach a serialized form.
-            radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Infer(_)) => {
-                return Err(type_presentation_issue("named_argument_witness", site));
-            }
+            radix_types::AppliedArg::Policy(expected) => match (arg, expected) {
+                (
+                    radix_hir::HirTypeFormArg::Policy(
+                        radix_types::GenericPolicyArg::Policy(actual)
+                        | radix_types::GenericPolicyArg::Param(actual),
+                    ),
+                    radix_types::GenericPolicyArg::Policy(sym)
+                    | radix_types::GenericPolicyArg::Param(sym),
+                ) if *actual == sym => {
+                    check_symbol(sym)?;
+                }
+                (radix_hir::HirTypeFormArg::Policy(_), _) => {
+                    return Err(type_presentation_issue("named_argument_witness", site));
+                }
+                (_, _) => {
+                    return Err(type_presentation_issue("named_argument_kind", site));
+                }
+            },
         }
     }
     Ok(())
@@ -1410,7 +1420,8 @@ pub(super) fn transparent_generic_alias_witness(
             radix_hir::HirTypeFormArg::Type(child) => Some(child.as_ref()),
             radix_hir::HirTypeFormArg::Name(_)
             | radix_hir::HirTypeFormArg::Size(_)
-            | radix_hir::HirTypeFormArg::Range(_) => None,
+            | radix_hir::HirTypeFormArg::Range(_)
+            | radix_hir::HirTypeFormArg::Policy(_) => None,
         })
         .collect::<Option<Vec<&radix_hir::HirTypeForm>>>()?;
     let bindings: Vec<(radix_lexer::Symbol, radix_types::TypeId)> = params

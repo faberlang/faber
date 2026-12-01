@@ -294,10 +294,10 @@ fn qualified_generic_union_interface() -> crate::file_interface::FileInterface {
     interface.insert(FileExport {
         name: "Res".to_owned(),
         kind: FileExportKind::Enum(InterfaceNominalExport {
-            params: vec![InterfaceGenericParam {
-                name: "T".to_owned(),
-                kind: radix_syntax::GenericParamKind::Type,
-            }],
+            params: vec![InterfaceGenericParam::new(
+                "T",
+                radix_syntax::GenericParamKind::Type,
+            )],
             name: "Res".to_owned(),
             methods: Vec::new(),
             shared_fields: Vec::new(),

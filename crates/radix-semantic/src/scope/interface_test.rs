@@ -352,10 +352,7 @@ fn interface_contract_metadata_function_metadata_and_ad_routes_install() {
         name: "Ring".to_owned(),
         kind: FileExportKind::Interface(InterfaceNominalExport {
             name: "Ring".to_owned(),
-            params: vec![InterfaceGenericParam {
-                name: "T".to_owned(),
-                kind: GenericParamKind::Type,
-            }],
+            params: vec![InterfaceGenericParam::new("T", GenericParamKind::Type)],
             variants: Vec::new(),
             shared_fields: Vec::new(),
             methods: vec![InterfaceMethodExport {

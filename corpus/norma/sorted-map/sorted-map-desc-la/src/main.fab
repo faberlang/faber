@@ -1,0 +1,37 @@
++++ toml
+locale = "la"
+
++++ faber
+# Latin-locale proof for norma:sorted_map ordering policy (`via descendens`
+# and default ascending order when omitted).
+
+importa ex "norma:sorted_map"
+
+incipit {
+    varia sorted_map.SortedMap<textus, numerus, via descendens> desc_map ← sorted_map.empty<textus, numerus, via descendens>()
+    desc_map.put("b", 2)
+    desc_map.put("a", 1)
+    desc_map.put("c", 3)
+    nota desc_map.keys()
+    nota desc_map.values()
+
+    varia sorted_map.SortedMap<textus, numerus> def_map ← sorted_map.empty<textus, numerus>()
+    def_map.put("b", 2)
+    def_map.put("a", 1)
+    nota def_map.keys()
+
+    varia tabula<textus, numerus> fons ← {}
+    fons.pone("pear", 3)
+    fons.pone("apple", 1)
+    fons.pone("fig", 2)
+    sit sorted_map.SortedMap<textus, numerus, via descendens> ex_tabula ← sorted_map.from_map<textus, numerus, via descendens>(fons)
+    nota ex_tabula.keys()
+    nota ex_tabula.values()
+}
+
++++ text stdout
+["c", "b", "a"]
+[3, 2, 1]
+["a", "b"]
+["pear", "fig", "apple"]
+[3, 2, 1]

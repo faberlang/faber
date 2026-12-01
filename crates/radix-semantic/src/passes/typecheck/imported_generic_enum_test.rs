@@ -16,10 +16,10 @@ fn generic_union_interface() -> FileInterface {
     interface.insert(FileExport {
         name: "Cista".to_owned(),
         kind: FileExportKind::Enum(InterfaceNominalExport {
-            params: vec![InterfaceGenericParam {
-                name: "T".to_owned(),
-                kind: radix_syntax::GenericParamKind::Type,
-            }],
+            params: vec![InterfaceGenericParam::new(
+                "T",
+                radix_syntax::GenericParamKind::Type,
+            )],
             name: "Cista".to_owned(),
             methods: Vec::new(),
             shared_fields: Vec::new(),

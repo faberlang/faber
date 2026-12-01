@@ -2573,6 +2573,25 @@ impl Resolver {
             .map(Vec::as_slice)
     }
 
+    /// Canonicalize locale-spelled sort direction policy words (`asc`/`desc` etc.)
+    /// inside locally declared generic parameter descriptors to canonical Latin
+    /// keys (`ascendens`/`descendens`).
+    pub(crate) fn canonicalize_direction_descriptors(
+        &mut self,
+        interner: &mut radix_lexer::Interner,
+        locale_pack: Option<&crate::locale::LocalePack>,
+    ) {
+        for descriptors in self.declarations.generic_param_descriptors.values_mut() {
+            for descriptor in descriptors {
+                crate::lower::policy_domain::canonicalize_policy_descriptor(
+                    descriptor,
+                    interner,
+                    locale_pack,
+                );
+            }
+        }
+    }
+
     /// Register the resolved relational schema metadata for a schema
     /// definition.
     ///

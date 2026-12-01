@@ -358,9 +358,10 @@ impl FunctionBuilder<'_> {
         fields: &[(radix_lexer::Symbol, HirExpression)],
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let explicit: Vec<_> = fields.iter().map(|(name, value)| (*name, value)).collect();
-        let named = self.materialize_struct_fields(def_id, &explicit, &StructFieldFill::Construction, expr.span)?;
         let ty = self.expr_ty(expr)?;
+        let explicit: Vec<_> = fields.iter().map(|(name, value)| (*name, value)).collect();
+        let named =
+            self.materialize_struct_fields(def_id, Some(ty), &explicit, &StructFieldFill::Construction, expr.span)?;
         let constructed = self.construct_temp(
             MirAggregateKind::Struct(def_id),
             MirAggregateFields::Named(named),
@@ -861,7 +862,6 @@ impl FunctionBuilder<'_> {
             ));
             return None;
         };
-        let fields = self.lower_struct_object_fields(def_id, entries, expr.span)?;
         // A generic struct written bare (`Box { … }`) carries the
         // written raw head in `target`; the checker's contextual
         // instantiation records the applied type (`Box<N>`) on the
@@ -877,6 +877,7 @@ impl FunctionBuilder<'_> {
                 _ => false,
             })
             .unwrap_or(MirType::semantic(target));
+        let fields = self.lower_struct_object_fields(def_id, Some(ty), entries, expr.span)?;
         let constructed = self.construct_temp(
             MirAggregateKind::Struct(def_id),
             MirAggregateFields::Named(fields),
@@ -930,6 +931,7 @@ impl FunctionBuilder<'_> {
     fn lower_struct_object_fields(
         &mut self,
         def_id: DefId,
+        aggregate_ty: Option<MirType>,
         entries: &[HirObjectField],
         span: Span,
     ) -> Option<Vec<MirNamedOperand>> {
@@ -955,7 +957,9 @@ impl FunctionBuilder<'_> {
         }
         match source {
             Some(source) => self.lower_struct_update_fields(def_id, &explicit, source),
-            None => self.materialize_struct_fields(def_id, &explicit, &StructFieldFill::Construction, span),
+            None => {
+                self.materialize_struct_fields(def_id, aggregate_ty, &explicit, &StructFieldFill::Construction, span)
+            }
         }
     }
 
@@ -1152,6 +1156,7 @@ impl FunctionBuilder<'_> {
     pub(super) fn materialize_struct_fields(
         &mut self,
         def_id: DefId,
+        aggregate_ty: Option<MirType>,
         explicit: &[(radix_lexer::Symbol, &HirExpression)],
         fill: &StructFieldFill,
         span: Span,
@@ -1163,16 +1168,29 @@ impl FunctionBuilder<'_> {
             fields.push(MirNamedOperand { name: *name, value: self.lower_expr_value(value)? });
         }
 
+        let applied_bindings = self.applied_struct_field_bindings(def_id, aggregate_ty);
+        let type_index = applied_bindings
+            .as_ref()
+            .map(|_| radix_mir::generic::ExistingTypeIndex::build(self.types));
+
         if let Some(field_defs) = self.context.body_tables.structs.get(&def_id).cloned() {
             for field in field_defs {
                 if supplied.contains(&field.name) {
                     continue;
                 }
                 let value = match fill {
-                    StructFieldFill::AllZero => self.type_zero_operand(field.ty, span)?,
+                    StructFieldFill::AllZero => {
+                        let field_ty = self.substitute_applied_struct_field_ty(
+                            MirType::semantic(field.ty),
+                            applied_bindings.as_ref(),
+                            type_index.as_ref(),
+                            span,
+                        );
+                        self.type_zero_operand(field_ty.semantic_id(), span)?
+                    }
                     StructFieldFill::Construction => {
                         if let Some(init) = &field.init {
-                            self.lower_expr_value(init)?
+                            self.lower_struct_default_expr(init, applied_bindings.as_ref(), type_index.as_ref(), span)?
                         } else if field.sponte {
                             // The field's own optional flag rides the aggregate
                             // metadata, so the bare nil needs no typed slot here.
@@ -1197,7 +1215,8 @@ impl FunctionBuilder<'_> {
                     if supplied.contains(&name) {
                         continue;
                     }
-                    let value = self.lower_expr_value(&init)?;
+                    let value =
+                        self.lower_struct_default_expr(&init, applied_bindings.as_ref(), type_index.as_ref(), span)?;
                     fields.push(MirNamedOperand { name, value });
                 }
             }
@@ -1216,13 +1235,165 @@ impl FunctionBuilder<'_> {
                     if supplied.contains(&name) {
                         continue;
                     }
-                    let value = self.type_zero_operand(ty.semantic_id(), span)?;
+                    let field_ty = self.substitute_applied_struct_field_ty(
+                        ty,
+                        applied_bindings.as_ref(),
+                        type_index.as_ref(),
+                        span,
+                    );
+                    let value = self.type_zero_operand(field_ty.semantic_id(), span)?;
                     fields.push(MirNamedOperand { name, value });
                 }
             }
         }
 
         Some(fields)
+    }
+
+    fn applied_struct_field_bindings(
+        &self,
+        def_id: DefId,
+        aggregate_ty: Option<MirType>,
+    ) -> Option<(
+        radix_mir::MirGenericBindings,
+        radix_mir::generic::MirShapeBindings,
+        radix_mir::MirPolicyBindings,
+    )> {
+        let ty = aggregate_ty?;
+        let Type::Applied(base, args) = self.types.get(ty.semantic_id()) else {
+            return None;
+        };
+        let Type::Struct(struct_def) = self.types.get(*base) else {
+            return None;
+        };
+        if *struct_def != def_id {
+            return None;
+        }
+        let params = self
+            .context
+            .frozen
+            .dispatch
+            .struct_type_params
+            .get(&def_id)?;
+        if params.len() != args.len() {
+            return None;
+        }
+        let mut type_bindings = radix_mir::MirGenericBindings::default();
+        let mut shape_bindings = radix_mir::generic::MirShapeBindings::default();
+        let mut policy_bindings = radix_mir::MirPolicyBindings::default();
+        let mut non_identity = false;
+        for (param, arg) in params.iter().zip(args.iter()) {
+            match arg {
+                radix_types::AppliedArg::Type(id) => {
+                    if !matches!(self.types.get(*id), Type::Param(sym) if *sym == *param) {
+                        non_identity = true;
+                    }
+                    type_bindings.insert(*param, MirType::semantic(*id));
+                }
+                radix_types::AppliedArg::Size(index) => {
+                    if !matches!(self.types.get_index(*index), radix_types::IndexExpr::Param(sym) if *sym == *param) {
+                        non_identity = true;
+                    }
+                    shape_bindings.insert(*param, *index);
+                }
+                radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Policy(sym)) => {
+                    non_identity = true;
+                    policy_bindings.insert(*param, *sym);
+                }
+                radix_types::AppliedArg::Policy(_) => {}
+            }
+        }
+        non_identity.then_some((type_bindings, shape_bindings, policy_bindings))
+    }
+
+    fn substitute_applied_struct_field_ty(
+        &self,
+        ty: MirType,
+        bindings: Option<&(
+            radix_mir::MirGenericBindings,
+            radix_mir::generic::MirShapeBindings,
+            radix_mir::MirPolicyBindings,
+        )>,
+        index: Option<&radix_mir::generic::ExistingTypeIndex>,
+        span: Span,
+    ) -> MirType {
+        let (Some((types, shapes, policies)), Some(index)) = (bindings, index) else {
+            return ty;
+        };
+        if !radix_mir::type_contains_param(self.types, ty.semantic_id()) {
+            return ty;
+        }
+        radix_mir::instantiate_existing_generic_type_with_policies(self.types, ty, types, shapes, policies, span, index)
+            .unwrap_or(ty)
+    }
+
+    fn lower_struct_default_expr(
+        &mut self,
+        init: &HirExpression,
+        bindings: Option<&(
+            radix_mir::MirGenericBindings,
+            radix_mir::generic::MirShapeBindings,
+            radix_mir::MirPolicyBindings,
+        )>,
+        index: Option<&radix_mir::generic::ExistingTypeIndex>,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let Some(bindings) = bindings else {
+            return self.lower_expr_value(init);
+        };
+        let temp_start = self.temps.len();
+        let block_start = self.blocks.len();
+        let start_block = self
+            .storage
+            .frontier
+            .current()
+            .map(|id| (id, self.blocks[id.0 as usize].statements.len()));
+        let value = self.lower_expr_value(init)?;
+        for idx in temp_start..self.temps.len() {
+            let ty = self.temps[idx].ty;
+            self.temps[idx].ty = self.substitute_applied_struct_field_ty(ty, Some(bindings), index, span);
+        }
+        if let Some((block_id, stmt_start)) = start_block {
+            let stmt_end = self.blocks[block_id.0 as usize].statements.len();
+            for idx in stmt_start..stmt_end {
+                let stmt_ty = match &self.blocks[block_id.0 as usize].statements[idx].kind {
+                    MirStatementKind::Assign { value, .. } => Some((0u8, value.ty)),
+                    MirStatementKind::Construct { aggregate, .. } => Some((1u8, aggregate.ty)),
+                    MirStatementKind::RuntimeCall { call, .. } => Some((2u8, call.return_ty)),
+                    MirStatementKind::Call { .. } => None,
+                };
+                if let Some((kind, ty)) = stmt_ty {
+                    let updated = self.substitute_applied_struct_field_ty(ty, Some(bindings), index, span);
+                    match (&mut self.blocks[block_id.0 as usize].statements[idx].kind, kind) {
+                        (MirStatementKind::Assign { value, .. }, 0) => value.ty = updated,
+                        (MirStatementKind::Construct { aggregate, .. }, 1) => aggregate.ty = updated,
+                        (MirStatementKind::RuntimeCall { call, .. }, 2) => call.return_ty = updated,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        for block_idx in block_start..self.blocks.len() {
+            let stmt_end = self.blocks[block_idx].statements.len();
+            for idx in 0..stmt_end {
+                let stmt_ty = match &self.blocks[block_idx].statements[idx].kind {
+                    MirStatementKind::Assign { value, .. } => Some((0u8, value.ty)),
+                    MirStatementKind::Construct { aggregate, .. } => Some((1u8, aggregate.ty)),
+                    MirStatementKind::RuntimeCall { call, .. } => Some((2u8, call.return_ty)),
+                    MirStatementKind::Call { .. } => None,
+                };
+                if let Some((kind, ty)) = stmt_ty {
+                    let updated = self.substitute_applied_struct_field_ty(ty, Some(bindings), index, span);
+                    match (&mut self.blocks[block_idx].statements[idx].kind, kind) {
+                        (MirStatementKind::Assign { value, .. }, 0) => value.ty = updated,
+                        (MirStatementKind::Construct { aggregate, .. }, 1) => aggregate.ty = updated,
+                        (MirStatementKind::RuntimeCall { call, .. }, 2) => call.return_ty = updated,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Some(value)
     }
 
     /// Lower key/value pairs in written order, evaluating computed keys first.

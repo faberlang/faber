@@ -1304,6 +1304,15 @@ fn type_form_signature(analysis: &AnalyzedModule, form: &HirTypeForm) -> String 
                     bound(&range.hi)
                 )
             }
+            HirTypeFormArg::Policy(policy) => match policy {
+                radix_types::GenericPolicyArg::Policy(sym) => {
+                    format!("via({})", analysis.interner.resolve(*sym))
+                }
+                radix_types::GenericPolicyArg::Param(sym) => {
+                    format!("via-param({})", analysis.interner.resolve(*sym))
+                }
+                radix_types::GenericPolicyArg::Infer(_) => "via-hole".to_owned(),
+            },
         })
         .collect::<Vec<_>>()
         .join(",");

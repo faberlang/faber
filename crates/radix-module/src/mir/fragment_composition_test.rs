@@ -2192,7 +2192,12 @@ fn unmatched_type_args_do_not_fall_back_to_a_same_source_function() {
     };
     *callee = MirCallee::Definition { source: FRAGMENT, type_args: vec![other] };
     let monomorphizations = [MirMonomorphization {
-        key: crate::mir::MirMonomorphizationKey { source: FRAGMENT, type_args: vec![ty], shape_args: Vec::new() },
+        key: crate::mir::MirMonomorphizationKey {
+            source: FRAGMENT,
+            type_args: vec![ty],
+            shape_args: Vec::new(),
+            policy_args: Vec::new(),
+        },
         function: MirFunctionId(2),
     }];
     let mut functions = vec![entry, template, instance];

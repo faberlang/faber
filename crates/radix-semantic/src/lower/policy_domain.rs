@@ -11,10 +11,67 @@
 use crate::{Resolver, SemanticError, SemanticErrorKind, SymbolKind};
 use radix_diagnostics::DiagnosticId;
 use radix_hir::DefId;
-use radix_lexer::Symbol;
+use radix_lexer::{Interner, KeywordId, Symbol};
 use radix_syntax::{GenericParamDefault, TypeParamDomain};
-use radix_types::PolicyDomain;
+use radix_types::{GenericParamDescriptor, PolicyDomain, SemanticGenericParamDefault};
 
+/// Canonical Latin key (`ascendens` / `descendens`) when `word` names a sort
+/// direction policy in the active `locale_pack` (or directly in Latin when no
+/// pack is attached). Foreign-locale direction words return `None`.
+pub(crate) fn canonical_direction_policy_word(
+    word: &str,
+    locale_pack: Option<&crate::locale::LocalePack>,
+) -> Option<&'static str> {
+    let canonical = match locale_pack {
+        Some(pack) => pack.keyword_latin_key(word)?,
+        None => word,
+    };
+    match KeywordId::from_canonical_key(canonical) {
+        Some(KeywordId::Ascendens) => Some(KeywordId::Ascendens.canonical_key()),
+        Some(KeywordId::Descendens) => Some(KeywordId::Descendens.canonical_key()),
+        _ => None,
+    }
+}
+
+/// True when `word` is one of the canonical sort direction policy keys
+/// (`ascendens` or `descendens`).
+pub(crate) fn is_canonical_direction_key(word: &str) -> bool {
+    matches!(
+        KeywordId::from_canonical_key(word),
+        Some(KeywordId::Ascendens | KeywordId::Descendens)
+    )
+}
+
+/// Canonicalize a sort direction policy symbol through `locale_pack`, leaving
+/// non-direction words untouched.
+pub(crate) fn canonicalize_direction_symbol(
+    sym: Symbol,
+    interner: &mut Interner,
+    locale_pack: Option<&crate::locale::LocalePack>,
+) -> Symbol {
+    let word = interner.resolve(sym).to_owned();
+    match canonical_direction_policy_word(&word, locale_pack) {
+        Some(canonical) => interner.intern(canonical),
+        None => sym,
+    }
+}
+
+/// Canonicalize direction policy words inside a descriptor's domain and default
+/// so cross-locale imports and calls compare locale-independent Latin keys.
+pub(crate) fn canonicalize_policy_descriptor(
+    descriptor: &mut GenericParamDescriptor,
+    interner: &mut Interner,
+    locale_pack: Option<&crate::locale::LocalePack>,
+) {
+    if let Some(domain) = &mut descriptor.domain {
+        for member in &mut domain.members {
+            *member = canonicalize_direction_symbol(*member, interner, locale_pack);
+        }
+    }
+    if let Some(SemanticGenericParamDefault::PolicyName(member)) = &mut descriptor.default {
+        *member = canonicalize_direction_symbol(*member, interner, locale_pack);
+    }
+}
 /// Resolve one written domain and validate its member list and default.
 ///
 /// Returns `None` when a Named domain does not resolve to an enum; diagnostics

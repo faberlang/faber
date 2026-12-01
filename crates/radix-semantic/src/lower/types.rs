@@ -818,8 +818,10 @@ impl Lowerer<'_> {
                 AppliedArg::Type(self.types.intern(Type::Error))
             }
         };
-        if let AppliedArg::Size(index) = lowered {
-            self.capture_applied_size_form(index);
+        match lowered {
+            AppliedArg::Size(index) => self.capture_applied_size_form(index),
+            AppliedArg::Policy(policy) => self.capture_applied_policy_form(policy),
+            AppliedArg::Type(_) => {}
         }
         lowered
     }
@@ -828,6 +830,13 @@ impl Lowerer<'_> {
     fn capture_applied_size_form(&mut self, index: IndexId) {
         if let Some(frame) = self.form_frames.last_mut() {
             frame.args.push(radix_hir::HirTypeFormArg::Size(index));
+        }
+    }
+
+    /// Retain an explicit `via` policy argument in the enclosing authored type form.
+    fn capture_applied_policy_form(&mut self, policy: radix_types::GenericPolicyArg) {
+        if let Some(frame) = self.form_frames.last_mut() {
+            frame.args.push(radix_hir::HirTypeFormArg::Policy(policy));
         }
     }
 
@@ -1014,8 +1023,10 @@ impl Lowerer<'_> {
                         }
                     },
                 };
-                if let AppliedArg::Size(index) = lowered {
-                    self.capture_applied_size_form(index);
+                match lowered {
+                    AppliedArg::Size(index) => self.capture_applied_size_form(index),
+                    AppliedArg::Policy(policy) => self.capture_applied_policy_form(policy),
+                    AppliedArg::Type(_) => {}
                 }
                 lowered
             })
@@ -1042,7 +1053,28 @@ impl Lowerer<'_> {
                 if self.is_declared_policy_param(ident.name) {
                     radix_types::GenericPolicyArg::Param(ident.name)
                 } else {
-                    radix_types::GenericPolicyArg::Policy(ident.name)
+                    let word = self.interner.resolve(ident.name).to_owned();
+                    if let Some(canonical) = super::policy_domain::canonical_direction_policy_word(
+                        &word,
+                        self.locale_pack,
+                    ) {
+                        let sym = self.interner.intern(canonical);
+                        radix_types::GenericPolicyArg::Policy(sym)
+                    } else if self.locale_pack.is_some()
+                        && super::policy_domain::is_canonical_direction_key(&word)
+                    {
+                        // Seal foreign-locale direction keywords (`ascendens`/`descendens`
+                        // in an English file) before canonical keys enter the type table.
+                        self.push_error(
+                            radix_diagnostics::DiagnosticId::GenericPolicyArgInvalid,
+                            crate::SemanticErrorKind::OperandTypesInvalid,
+                            vec![DiagnosticArg::new("policy", word)],
+                            ident.span,
+                        );
+                        radix_types::GenericPolicyArg::Policy(self.interner.intern(""))
+                    } else {
+                        radix_types::GenericPolicyArg::Policy(ident.name)
+                    }
                 }
             }
         }
@@ -1146,6 +1178,27 @@ impl Lowerer<'_> {
             // manufacturing a new local nominal identity from the authored spelling.
             if let Some(type_id) = self.resolver.lookup_selective_import_type(name.name) {
                 self.record_imported_named_head(type_id, vec![name.name], !params.is_empty());
+                if let Some(def_id) = self.imported_nominal_def_id(type_id)
+                    && self.resolver.generic_param_descriptors(def_id).is_some()
+                {
+                    if params.is_empty() {
+                        if self.allow_bare_generic_construction
+                            && self.has_declared_generic_params(def_id)
+                            && self.declared_params_all_default(def_id)
+                            && let Some(args) = self.lower_declared_applied_args(def_id, params)
+                        {
+                            return self.types.intern(Type::Applied(type_id, args));
+                        }
+                        return type_id;
+                    }
+                    let Some(args) = self.lower_declared_applied_args(def_id, params) else {
+                        return self.types.intern(Type::Error);
+                    };
+                    if args.is_empty() {
+                        return type_id;
+                    }
+                    return self.types.intern(Type::Applied(type_id, args));
+                }
                 if params.is_empty() {
                     return type_id;
                 }
@@ -2124,27 +2177,31 @@ impl Lowerer<'_> {
     /// definition is an imported alias carried as its resolved body: with no
     /// applied arguments it is recorded as an `ImportedAlias` head, and an
     /// applied one keeps the semantic head.
+    fn imported_nominal_def_id(&self, type_id: TypeId) -> Option<crate::DefId> {
+        let mut current = type_id;
+        loop {
+            match self.types.get(current) {
+                Type::Struct(def_id)
+                | Type::Enum(def_id)
+                | Type::Interface(def_id)
+                | Type::Alias(def_id, _) => return Some(*def_id),
+                Type::Applied(base, _) => current = *base,
+                _ => return None,
+            }
+        }
+    }
+
     fn record_imported_named_head(
         &mut self,
         type_id: TypeId,
         path: Vec<radix_lexer::Symbol>,
         applied: bool,
     ) {
-        let mut current = type_id;
-        let def_id = loop {
-            match self.types.get(current) {
-                Type::Struct(def_id)
-                | Type::Enum(def_id)
-                | Type::Interface(def_id)
-                | Type::Alias(def_id, _) => break *def_id,
-                Type::Applied(base, _) => current = *base,
-                _ => {
-                    if !applied && let Some(frame) = self.form_frames.last_mut() {
-                        frame.imported_alias = Some(path);
-                    }
-                    return;
-                }
+        let Some(def_id) = self.imported_nominal_def_id(type_id) else {
+            if !applied && let Some(frame) = self.form_frames.last_mut() {
+                frame.imported_alias = Some(path);
             }
+            return;
         };
         if let Some(frame) = self.form_frames.last_mut() {
             frame.named = Some((def_id, path));
@@ -2184,6 +2241,30 @@ impl Lowerer<'_> {
                 path.iter().map(|segment| segment.name).collect(),
                 !params.is_empty(),
             );
+            if let Some(def_id) = self.imported_nominal_def_id(type_id)
+                && self.resolver.generic_param_descriptors(def_id).is_some()
+            {
+                let has_declared_params = self.has_declared_generic_params(def_id);
+                if params.is_empty()
+                    && (!has_declared_params || self.allow_bare_generic_construction)
+                {
+                    if self.allow_bare_generic_construction
+                        && has_declared_params
+                        && self.declared_params_all_default(def_id)
+                        && let Some(args) = self.lower_declared_applied_args(def_id, params)
+                    {
+                        return self.types.intern(Type::Applied(type_id, args));
+                    }
+                    return type_id;
+                }
+                let Some(args) = self.lower_declared_applied_args(def_id, params) else {
+                    return self.types.intern(Type::Error);
+                };
+                if args.is_empty() {
+                    return type_id;
+                }
+                return self.types.intern(Type::Applied(type_id, args));
+            }
             // Imported declaration kinds preserve type/size argument distinctions across the
             // file boundary; unknown metadata retains the undirected compatibility path.
             let decl_kinds = self

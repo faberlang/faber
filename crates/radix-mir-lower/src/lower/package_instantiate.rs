@@ -25,17 +25,16 @@
 //! thread-local/default budget.
 
 use super::{
-    MirError, MirGenericParam, MirTensorEdgePolicyMetadata, MirTensorEdgePolicyProvider, MirTensorEdgePolicySelector,
-    MirTensorLimesTemplate, monomorphize::MAX_MONOMORPHIZATIONS,
+    MirError, MirGenericParam, MirSortDirectionTemplate, MirTensorEdgePolicyMetadata, MirTensorEdgePolicyProvider,
+    MirTensorEdgePolicySelector, MirTensorLimesTemplate, monomorphize::MAX_MONOMORPHIZATIONS,
 };
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
-use radix_lexer::{Interner, Span};
+use radix_lexer::{Interner, Span, Symbol};
 use radix_mir::device::MirDeviceFunctionMetadataMap;
 use radix_mir::generic::{
-    ExistingTypeIndex, MirShapeBindings, bind_generic_type_witness_with_shapes, canonical_index,
-    function_contains_shape_size, instantiate_existing_generic_type_with_index,
-    instantiate_generic_type_with_shapes_with_index, substitute_shape_size_constants,
+    ExistingTypeIndex, MirPolicyBindings, MirShapeBindings, bind_generic_type_witness_with_policies, canonical_index,
+    function_contains_shape_size, instantiate_generic_type_with_policies, substitute_shape_size_constants,
     substitute_tensor_from_flat_shape_size_constants,
 };
 use radix_mir::{
@@ -540,6 +539,7 @@ pub fn instantiate_merged_generic_calls_with_existing_monomorphizations(
             .copied()
             .map(|site| ((site.source, site.destination), site))
             .collect(),
+        sort_direction_templates: tensor_edge_policy_metadata.generic_sorts.clone(),
         tensor_edge_policy_providers: tensor_edge_policy_metadata.providers.clone(),
         function_ids_by_source: program
             .functions
@@ -767,6 +767,8 @@ pub struct PackageInstantiate<'a> {
     pub generic_params: FxHashMap<DefId, Vec<MirGenericParam>>,
     /// Deferred limes sites keyed by template source and the template-local destination temp ID.
     pub tensor_limes_templates: FxHashMap<(DefId, radix_mir::MirTempId), MirTensorLimesTemplate>,
+    /// Deferred list sort direction sites for generic templates.
+    pub sort_direction_templates: Vec<MirSortDirectionTemplate>,
     /// Checked portable policy providers; an empty list supplies no candidates for limes
     /// resolution.
     pub tensor_edge_policy_providers: Vec<MirTensorEdgePolicyProvider>,
@@ -992,13 +994,15 @@ impl PackageInstantiate<'_> {
         let params = self.generic_params.get(&source)?.clone();
         let mut type_bindings = MirGenericBindings::default();
         let mut shape_bindings = MirShapeBindings::default();
+        let mut policy_bindings = MirPolicyBindings::default();
         for (expected, actual) in template.params.iter().zip(function.params.iter()) {
-            if !bind_generic_type_witness_with_shapes(
+            if !bind_generic_type_witness_with_policies(
                 self.types,
                 expected.ty,
                 actual.ty,
                 &mut type_bindings,
                 &mut shape_bindings,
+                &mut policy_bindings,
             ) {
                 return None;
             }
@@ -1006,15 +1010,17 @@ impl PackageInstantiate<'_> {
         // Return types can supply bindings absent from the paired parameters. The result of this
         // supplementary bind is ignored; the lookups below test completeness, not compatibility.
         // Revalidation must still establish that the recovered instance has a valid signature.
-        bind_generic_type_witness_with_shapes(
+        bind_generic_type_witness_with_policies(
             self.types,
             template.return_ty,
             function.return_ty,
             &mut type_bindings,
             &mut shape_bindings,
+            &mut policy_bindings,
         );
         let mut type_args = Vec::new();
         let mut shape_args = Vec::new();
+        let mut policy_args = Vec::new();
         for param in &params {
             match param.kind {
                 radix_syntax::GenericParamKind::Size => {
@@ -1030,10 +1036,14 @@ impl PackageInstantiate<'_> {
                     let bound = type_bindings.get(&param.name).copied()?;
                     type_args.push(bound);
                 }
-                radix_syntax::GenericParamKind::Policy => {}
+                radix_syntax::GenericParamKind::Policy => {
+                    if let Some(&bound) = policy_bindings.get(&param.name) {
+                        policy_args.push(bound);
+                    }
+                }
             }
         }
-        Some(MirMonomorphizationKey { source, type_args, shape_args })
+        Some(MirMonomorphizationKey { source, type_args, shape_args, policy_args })
     }
 
     /// Visit each input or newly created function once if its signature/storage is parameter-free.
@@ -1154,14 +1164,18 @@ impl PackageInstantiate<'_> {
         let template = self.templates.get(&call.source)?.clone();
         let params = self.generic_params.get(&call.source)?.clone();
         let parent_shapes = self.instance_shape_bindings(call.function);
+        let parent_policies = self.instance_policy_bindings(call.function);
         let mut type_bindings = MirGenericBindings::default();
         let mut shape_bindings = MirShapeBindings::default();
+        let mut policy_bindings = MirPolicyBindings::default();
         if !self.bind_explicit_type_args(
             &params,
             &call.type_args,
             &mut type_bindings,
             &mut shape_bindings,
+            &mut policy_bindings,
             &parent_shapes,
+            &parent_policies,
             &call.caller_params,
             &call.caller_locals,
             call.span,
@@ -1175,12 +1189,13 @@ impl PackageInstantiate<'_> {
         if let Some(destination) = &call.destination
             && let Some(actual) = self.place_ty(destination, &call.scope, call.span)
             && !type_contains_param(self.types, actual.semantic_id())
-            && !bind_generic_type_witness_with_shapes(
+            && !bind_generic_type_witness_with_policies(
                 self.types,
                 template.return_ty,
                 actual,
                 &mut type_bindings,
                 &mut shape_bindings,
+                &mut policy_bindings,
             )
         {
             self.errors
@@ -1197,12 +1212,13 @@ impl PackageInstantiate<'_> {
             if type_contains_param(self.types, actual.semantic_id()) {
                 continue;
             }
-            if !bind_generic_type_witness_with_shapes(
+            if !bind_generic_type_witness_with_policies(
                 self.types,
                 expected.ty,
                 actual,
                 &mut type_bindings,
                 &mut shape_bindings,
+                &mut policy_bindings,
             ) {
                 let expected_ty = self.format_ty(expected.ty);
                 let actual_ty = self.format_ty(actual);
@@ -1223,36 +1239,48 @@ impl PackageInstantiate<'_> {
             && type_contains_param(self.types, error_ty.semantic_id())
             && let Some(actual) = self.place_ty(error_place, &call.scope, call.span)
             && !type_contains_param(self.types, actual.semantic_id())
-            && !bind_generic_type_witness_with_shapes(
+            && !bind_generic_type_witness_with_policies(
                 self.types,
                 error_ty,
                 actual,
                 &mut type_bindings,
                 &mut shape_bindings,
+                &mut policy_bindings,
             )
         {
             self.errors
                 .push(MirError::validation(call.span, "error destination type mismatch"));
             return None;
         }
-        let key =
-            self.key_from_bindings(call.source, &params, &type_bindings, &shape_bindings, &parent_shapes, call.span)?;
+        let key = self.key_from_bindings_with_policies(
+            call.source,
+            &params,
+            &type_bindings,
+            &shape_bindings,
+            &policy_bindings,
+            &parent_shapes,
+            &parent_policies,
+            call.span,
+        )?;
         let carriers = self.shape_carrier_operands(call, &params, &template, &shape_bindings)?;
         let target = self.ensure_instance(&template, &key, &type_bindings, call.span)?;
         Some((target, carriers))
     }
 
-    /// Partition explicit arguments by the size marker, preserving order within each parameter
-    /// kind. An omitted kind is inferred later; a supplied kind must cover every parameter of that
-    /// kind. Returns `false` after recording an arity, unresolved-witness, or kind-mismatch
-    /// diagnostic.
+    /// Partition explicit arguments by the size and policy markers, preserving order within each
+    /// parameter kind. An omitted kind is inferred later; a supplied kind must cover every
+    /// parameter of that kind. Returns `false` after recording an arity, unresolved-witness, or
+    /// kind-mismatch diagnostic.
+    #[allow(clippy::too_many_arguments)]
     fn bind_explicit_type_args(
         &mut self,
         params: &[MirGenericParam],
         explicit: &[MirType],
         type_bindings: &mut MirGenericBindings,
         shape_bindings: &mut MirShapeBindings,
+        policy_bindings: &mut MirPolicyBindings,
         parent_shapes: &MirShapeBindings,
+        parent_policies: &MirPolicyBindings,
         caller_params: &[MirParam],
         caller_locals: &[MirLocal],
         span: Span,
@@ -1268,12 +1296,28 @@ impl PackageInstantiate<'_> {
             .iter()
             .filter(|param| param.kind == radix_syntax::GenericParamKind::Size)
             .collect();
-        // Size and policy markers must not consume slots in the type-argument list.
-        let (type_args, size_args): (Vec<MirType>, Vec<MirType>) = explicit
+        let policy_params: Vec<_> = params
             .iter()
-            .copied()
-            .filter(|concrete| !self.explicit_arg_is_policy(*concrete))
-            .partition(|concrete| !self.explicit_arg_is_size(*concrete));
+            .filter(|param| param.kind == radix_syntax::GenericParamKind::Policy)
+            .collect();
+        // Size and policy markers must not consume slots in the type-argument list.
+        let mut type_args = Vec::new();
+        let mut size_args = Vec::new();
+        let mut policy_args = Vec::new();
+        for &concrete in explicit {
+            if self.explicit_arg_is_policy(concrete) {
+                policy_args.push(concrete);
+            } else if self.explicit_arg_is_size(concrete) {
+                size_args.push(concrete);
+            } else {
+                type_args.push(concrete);
+            }
+        }
+        for (param, concrete) in policy_params.iter().zip(policy_args.iter().copied()) {
+            if let Some(word_sym) = self.explicit_policy_symbol(concrete, parent_policies) {
+                policy_bindings.insert(param.name, word_sym);
+            }
+        }
         if !size_args.is_empty() {
             if size_args.len() != shape_params.len() {
                 self.errors.push(MirError::validation(
@@ -1350,6 +1394,26 @@ impl PackageInstantiate<'_> {
             return false;
         };
         radix_types::parse_explicit_policy(self.interner.resolve(*sym)).is_some()
+    }
+
+    fn explicit_policy_symbol(&self, concrete: MirType, parent_policies: &MirPolicyBindings) -> Option<Symbol> {
+        let Type::Param(sym) = self.types.get(concrete.semantic_id()) else {
+            return None;
+        };
+        let word = radix_types::parse_explicit_policy(self.interner.resolve(*sym))?;
+        if let Some(operand) = self.interner.lookup(word)
+            && let Some(&bound) = parent_policies.get(&operand)
+        {
+            return Some(bound);
+        }
+        let canonical = match word {
+            "asc" => radix_lexer::KeywordId::Ascendens.canonical_key(),
+            "desc" => radix_lexer::KeywordId::Descendens.canonical_key(),
+            _ => word,
+        };
+        self.interner
+            .lookup(canonical)
+            .or_else(|| self.interner.lookup(word))
     }
 
     /// Decode a size marker carried as a lowered `Type::Param`; ordinary types yield `None`.
@@ -1540,6 +1604,31 @@ impl PackageInstantiate<'_> {
         parent_shapes: &MirShapeBindings,
         span: Span,
     ) -> Option<MirMonomorphizationKey> {
+        let empty_policies = MirPolicyBindings::default();
+        self.key_from_bindings_with_policies(
+            source,
+            params,
+            type_bindings,
+            shape_bindings,
+            &empty_policies,
+            parent_shapes,
+            &empty_policies,
+            span,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn key_from_bindings_with_policies(
+        &mut self,
+        source: DefId,
+        params: &[MirGenericParam],
+        type_bindings: &MirGenericBindings,
+        shape_bindings: &MirShapeBindings,
+        policy_bindings: &MirPolicyBindings,
+        parent_shapes: &MirShapeBindings,
+        parent_policies: &MirPolicyBindings,
+        span: Span,
+    ) -> Option<MirMonomorphizationKey> {
         // Imported routes need a stable failure identity for admission errors, independent of
         // the diagnostic's prose. Local unresolved bindings carry the invalid-MIR identity the
         // unit monomorphizer gives the same failure, so neither reaches a package diagnostic
@@ -1564,6 +1653,7 @@ impl PackageInstantiate<'_> {
         };
         let mut type_args = Vec::new();
         let mut shape_args = Vec::new();
+        let mut policy_args = Vec::new();
         for param in params {
             match param.kind {
                 radix_syntax::GenericParamKind::Size => {
@@ -1613,10 +1703,42 @@ impl PackageInstantiate<'_> {
                     };
                     type_args.push(bound);
                 }
-                radix_syntax::GenericParamKind::Policy => {}
+                radix_syntax::GenericParamKind::Policy => {
+                    if let Some(&bound) = policy_bindings.get(&param.name) {
+                        let resolved = parent_policies.get(&bound).copied().unwrap_or(bound);
+                        policy_args.push(resolved);
+                    }
+                }
             }
         }
-        Some(MirMonomorphizationKey { source, type_args, shape_args })
+        Some(MirMonomorphizationKey { source, type_args, shape_args, policy_args })
+    }
+
+    fn instance_policy_bindings(&self, function: MirFunctionId) -> MirPolicyBindings {
+        let Some(monomorphization) = self
+            .monomorphizations
+            .iter()
+            .find(|monomorphization| monomorphization.function == function)
+        else {
+            return MirPolicyBindings::default();
+        };
+        self.policy_bindings_from_key(&monomorphization.key)
+    }
+
+    fn policy_bindings_from_key(&self, key: &MirMonomorphizationKey) -> MirPolicyBindings {
+        let mut policy_bindings = MirPolicyBindings::default();
+        let Some(params) = self.generic_params.get(&key.source) else {
+            return policy_bindings;
+        };
+        let mut policy_args = key.policy_args.iter();
+        for param in params {
+            if param.kind == radix_syntax::GenericParamKind::Policy
+                && let Some(&policy) = policy_args.next()
+            {
+                policy_bindings.insert(param.name, policy);
+            }
+        }
+        policy_bindings
     }
 
     /// Recover the caller's shape environment from its recorded key and ordered declarations.
@@ -1702,7 +1824,8 @@ impl PackageInstantiate<'_> {
         self.next_id = MirFunctionId(self.next_id.0 + 1);
         let mut instance = template.clone();
         instance.id = id;
-        if !self.substitute_function(&mut instance, type_bindings, span) {
+        let policy_bindings = self.policy_bindings_from_key(key);
+        if !self.substitute_function_with_policies(&mut instance, type_bindings, &policy_bindings, span) {
             return None;
         }
         if !self.specialize_synthetic_callees(&mut instance, type_bindings, span) {
@@ -1711,12 +1834,20 @@ impl PackageInstantiate<'_> {
         if !self.resolve_tensor_limes_for_instance(key, &mut instance, span) {
             return None;
         }
+        if !self.resolve_sort_directions_for_instance(key, &mut instance, span) {
+            return None;
+        }
         let shape_bindings = self.shape_bindings_from_key(key);
         if !finalize_function(
             self.types,
             &mut instance,
             self.interner,
-            FinalizeBindings { types: type_bindings, shapes: &shape_bindings, index: &self.type_index },
+            FinalizeBindings {
+                types: type_bindings,
+                shapes: &shape_bindings,
+                policies: &policy_bindings,
+                index: &self.type_index,
+            },
             &mut self.errors,
         ) {
             return None;
@@ -1783,11 +1914,17 @@ impl PackageInstantiate<'_> {
         if !self.specialize_synthetic_callees(&mut prelaunch, type_bindings, span) {
             return None;
         }
+        let policy_bindings = self.policy_bindings_from_key(_key);
         if !finalize_function(
             self.types,
             &mut prelaunch,
             self.interner,
-            FinalizeBindings { types: type_bindings, shapes: shape_bindings, index: &self.type_index },
+            FinalizeBindings {
+                types: type_bindings,
+                shapes: shape_bindings,
+                policies: &policy_bindings,
+                index: &self.type_index,
+            },
             &mut self.errors,
         ) {
             return None;
@@ -1867,11 +2004,17 @@ impl PackageInstantiate<'_> {
             return false;
         }
         let shape_bindings = MirShapeBindings::default();
+        let policy_bindings = MirPolicyBindings::default();
         if !finalize_function(
             self.types,
             &mut clone,
             self.interner,
-            FinalizeBindings { types: bindings, shapes: &shape_bindings, index: &self.type_index },
+            FinalizeBindings {
+                types: bindings,
+                shapes: &shape_bindings,
+                policies: &policy_bindings,
+                index: &self.type_index,
+            },
             &mut self.errors,
         ) {
             return false;
@@ -2018,6 +2161,46 @@ impl PackageInstantiate<'_> {
         true
     }
 
+    fn resolve_sort_directions_for_instance(
+        &mut self,
+        key: &MirMonomorphizationKey,
+        function: &mut MirFunction,
+        span: Span,
+    ) -> bool {
+        let sites: Vec<MirSortDirectionTemplate> = self
+            .sort_direction_templates
+            .iter()
+            .copied()
+            .filter(|site| site.source == key.source)
+            .collect();
+        for site in sites {
+            let Some(&policy_sym) = key.policy_args.get(site.policy_argument) else {
+                self.errors.push(MirError::validation(
+                    span,
+                    "generic list sort direction policy argument is missing from its specialization key",
+                ));
+                return false;
+            };
+            let word = self.interner.resolve(policy_sym);
+            let descending = match radix_lexer::KeywordId::from_canonical_key(word) {
+                Some(radix_lexer::KeywordId::Ascendens) => false,
+                Some(radix_lexer::KeywordId::Descendens) => true,
+                _ => {
+                    self.errors
+                        .push(MirError::not_yet(span, format!("unknown list sort direction policy `{word}`")));
+                    return false;
+                }
+            };
+            if let Err(error) =
+                super::tensor_edge::apply_deferred_sort_direction(function, site.destination, descending, span)
+            {
+                self.errors.push(error);
+                return false;
+            }
+        }
+        true
+    }
+
     /// Record an admitted imported instance once per key; local templates require no registration.
     /// Existing instances selected by new calls follow the same path as newly created ones.
     fn register_device_instance(&mut self, key: &MirMonomorphizationKey, function: MirFunctionId) {
@@ -2056,35 +2239,45 @@ impl PackageInstantiate<'_> {
         bindings: &MirGenericBindings,
         span: Span,
     ) -> bool {
+        self.substitute_function_with_policies(function, bindings, &MirPolicyBindings::default(), span)
+    }
+
+    fn substitute_function_with_policies(
+        &mut self,
+        function: &mut MirFunction,
+        bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
+        span: Span,
+    ) -> bool {
         super::bounded_byte_instantiation::ensure_byte_index_type(self.types);
         if let Err(error) = super::bounded_byte_instantiation::preserve_index_results(self.types, function, bindings) {
             self.errors.push(error);
             return false;
         }
         for param in &mut function.params {
-            param.ty = match self.substitute_ty(param.ty, bindings, span) {
+            param.ty = match self.substitute_ty(param.ty, bindings, policy_bindings, span) {
                 Some(ty) => ty,
                 None => return false,
             };
         }
         for local in &mut function.locals {
-            local.ty = match self.substitute_ty(local.ty, bindings, span) {
+            local.ty = match self.substitute_ty(local.ty, bindings, policy_bindings, span) {
                 Some(ty) => ty,
                 None => return false,
             };
         }
         for temp in &mut function.temps {
-            temp.ty = match self.substitute_ty(temp.ty, bindings, span) {
+            temp.ty = match self.substitute_ty(temp.ty, bindings, policy_bindings, span) {
                 Some(ty) => ty,
                 None => return false,
             };
         }
-        function.return_ty = match self.substitute_ty(function.return_ty, bindings, span) {
+        function.return_ty = match self.substitute_ty(function.return_ty, bindings, policy_bindings, span) {
             Some(ty) => ty,
             None => return false,
         };
         if let Some(error_ty) = function.error_ty {
-            function.error_ty = match self.substitute_ty(error_ty, bindings, span) {
+            function.error_ty = match self.substitute_ty(error_ty, bindings, policy_bindings, span) {
                 Some(ty) => Some(ty),
                 None => return false,
             };
@@ -2093,13 +2286,13 @@ impl PackageInstantiate<'_> {
             for statement in &mut block.statements {
                 match &mut statement.kind {
                     MirStatementKind::Assign { value, .. } => {
-                        value.ty = match self.substitute_ty(value.ty, bindings, span) {
+                        value.ty = match self.substitute_ty(value.ty, bindings, policy_bindings, span) {
                             Some(ty) => ty,
                             None => return false,
                         };
                     }
                     MirStatementKind::RuntimeCall { call, .. } => {
-                        call.return_ty = match self.substitute_ty(call.return_ty, bindings, span) {
+                        call.return_ty = match self.substitute_ty(call.return_ty, bindings, policy_bindings, span) {
                             Some(ty) => ty,
                             None => return false,
                         };
@@ -2108,31 +2301,33 @@ impl PackageInstantiate<'_> {
                         // validator against the substituted operand (same
                         // rule as the unit monomorphizer).
                         if let radix_mir::MirIntrinsic::Convert(conversion) = &mut call.intrinsic {
-                            conversion.source_ty = match self.substitute_ty(conversion.source_ty, bindings, span) {
-                                Some(ty) => ty,
-                                None => return false,
-                            };
-                            conversion.target_ty = match self.substitute_ty(conversion.target_ty, bindings, span) {
-                                Some(ty) => ty,
-                                None => return false,
-                            };
+                            conversion.source_ty =
+                                match self.substitute_ty(conversion.source_ty, bindings, policy_bindings, span) {
+                                    Some(ty) => ty,
+                                    None => return false,
+                                };
+                            conversion.target_ty =
+                                match self.substitute_ty(conversion.target_ty, bindings, policy_bindings, span) {
+                                    Some(ty) => ty,
+                                    None => return false,
+                                };
                         }
                     }
                     MirStatementKind::Construct { aggregate, .. } => {
-                        aggregate.ty = match self.substitute_ty(aggregate.ty, bindings, span) {
+                        aggregate.ty = match self.substitute_ty(aggregate.ty, bindings, policy_bindings, span) {
                             Some(ty) => ty,
                             None => return false,
                         };
                     }
                     MirStatementKind::Call { callee, .. } => {
-                        if !self.substitute_callee(callee, bindings, span) {
+                        if !self.substitute_callee(callee, bindings, policy_bindings, span) {
                             return false;
                         }
                     }
                 }
             }
             if let MirTerminatorKind::TryCall { callee, .. } = &mut block.terminator.kind
-                && !self.substitute_callee(callee, bindings, span)
+                && !self.substitute_callee(callee, bindings, policy_bindings, span)
             {
                 return false;
             }
@@ -2141,17 +2336,23 @@ impl PackageInstantiate<'_> {
     }
 
     /// Substitute only definition-callee type arguments; direct function IDs have no payload types.
-    fn substitute_callee(&mut self, callee: &mut MirCallee, bindings: &MirGenericBindings, span: Span) -> bool {
+    fn substitute_callee(
+        &mut self,
+        callee: &mut MirCallee,
+        bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
+        span: Span,
+    ) -> bool {
         let MirCallee::Definition { type_args, .. } = callee else {
             return true;
         };
         for type_arg in type_args {
-            // The call rewrite resolves marked sizes through the calling instance's shape map.
+            // The call rewrite resolves marked sizes/policies through the calling instance's maps.
             // Treating the marker as a type parameter here would reject valid symbolic forwarding.
-            if self.explicit_arg_is_size(*type_arg) {
+            if self.explicit_arg_is_size(*type_arg) || self.explicit_arg_is_policy(*type_arg) {
                 continue;
             }
-            *type_arg = match self.substitute_ty(*type_arg, bindings, span) {
+            *type_arg = match self.substitute_ty(*type_arg, bindings, policy_bindings, span) {
                 Some(ty) => ty,
                 None => return false,
             };
@@ -2161,15 +2362,22 @@ impl PackageInstantiate<'_> {
 
     /// Read-only type substitution; missing interned metadata defers to shape-aware finalization.
     /// Other generic errors append a diagnostic and return `None`.
-    fn substitute_ty(&mut self, ty: MirType, bindings: &MirGenericBindings, span: Span) -> Option<MirType> {
+    fn substitute_ty(
+        &mut self,
+        ty: MirType,
+        bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
+        span: Span,
+    ) -> Option<MirType> {
         if !type_contains_param(self.types, ty.semantic_id()) {
             return Some(ty);
         }
-        match instantiate_existing_generic_type_with_index(
+        match radix_mir::instantiate_existing_generic_type_with_policies(
             self.types,
             ty,
             bindings,
             &MirShapeBindings::default(),
+            policy_bindings,
             span,
             &self.type_index,
         ) {
@@ -2285,6 +2493,7 @@ impl PackageInstantiate<'_> {
                 };
                 let mut type_bindings = MirGenericBindings::default();
                 let mut shape_bindings = MirShapeBindings::default();
+                let mut policy_bindings = MirPolicyBindings::default();
                 for (param, arg) in params.iter().zip(args.iter()) {
                     match arg {
                         radix_types::AppliedArg::Type(witness) => {
@@ -2293,14 +2502,20 @@ impl PackageInstantiate<'_> {
                         radix_types::AppliedArg::Size(index) => {
                             shape_bindings.insert(*param, *index);
                         }
-                        radix_types::AppliedArg::Policy(_) => {}
+                        radix_types::AppliedArg::Policy(
+                            radix_types::GenericPolicyArg::Policy(sym) | radix_types::GenericPolicyArg::Param(sym),
+                        ) => {
+                            policy_bindings.insert(*param, *sym);
+                        }
+                        radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Infer(_)) => {}
                     }
                 }
-                instantiate_generic_type_with_shapes_with_index(
+                instantiate_generic_type_with_policies(
                     self.types,
                     field_ty,
                     &type_bindings,
                     &shape_bindings,
+                    &policy_bindings,
                     span,
                     &self.type_index,
                 )
@@ -2376,6 +2591,7 @@ impl PackageInstantiate<'_> {
             .collect();
         for (function_id, key) in to_finalize {
             let shape_bindings = self.shape_bindings_from_key(&key);
+            let policy_bindings = self.policy_bindings_from_key(&key);
             let Some(function) = program.indexed_function_mut(&function_index, function_id) else {
                 continue;
             };
@@ -2384,7 +2600,12 @@ impl PackageInstantiate<'_> {
                 self.types,
                 function,
                 self.interner,
-                FinalizeBindings { types: &type_bindings, shapes: &shape_bindings, index: &self.type_index },
+                FinalizeBindings {
+                    types: &type_bindings,
+                    shapes: &shape_bindings,
+                    policies: &policy_bindings,
+                    index: &self.type_index,
+                },
                 &mut self.errors,
             ) {
                 continue;
@@ -2623,6 +2844,7 @@ fn tensor_shape_for_operand(
 struct FinalizeBindings<'a> {
     types: &'a MirGenericBindings,
     shapes: &'a MirShapeBindings,
+    policies: &'a MirPolicyBindings,
     index: &'a ExistingTypeIndex,
 }
 
@@ -2791,11 +3013,12 @@ fn finalize_ty(
     span: Span,
     errors: &mut Vec<MirError>,
 ) -> Option<MirType> {
-    match instantiate_generic_type_with_shapes_with_index(
+    match instantiate_generic_type_with_policies(
         types,
         ty,
         bindings.types,
         bindings.shapes,
+        bindings.policies,
         span,
         bindings.index,
     ) {

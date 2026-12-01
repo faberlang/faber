@@ -310,15 +310,35 @@ pub struct InterfaceAliasExport {
 }
 
 /// One ordered generic-declaration parameter carried by a type export.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Carries optional default and scoped policy domain alongside name and kind so
+/// importers can fill omitted trailing arguments and enforce policy domains on
+/// applied nominal types.
+#[derive(Debug, Clone, PartialEq)]
 pub struct InterfaceGenericParam {
     /// Parameter spelling used by references in the exported body.
     pub name: String,
-    /// Whether application expects a type or a natural-number size argument.
+    /// Whether application expects a type, natural-number size, or policy argument.
     pub kind: GenericParamKind,
+    /// Declaration-time default, or `None` when no default was attached.
+    pub default: Option<InterfaceGenericParamDefault>,
+    /// Resolved scoped policy domain as bare member spellings, or `None` when
+    /// the parameter's policy words are unrestricted.
+    pub domain: Option<Vec<String>>,
 }
 
 impl InterfaceGenericParam {
+    /// Construct a default-free, domain-free generic parameter.
+    #[must_use]
+    pub fn new(name: impl Into<String>, kind: GenericParamKind) -> Self {
+        Self {
+            name: name.into(),
+            kind,
+            default: None,
+            domain: None,
+        }
+    }
+
     /// Copy kinds in declaration order; an empty declaration produces an empty list.
     #[must_use]
     pub fn kinds(params: &[Self]) -> Vec<GenericParamKind> {
@@ -2262,6 +2282,96 @@ pub fn snapshot_interface_callable_with_identity(
     snapshot_interface_callable_inner(sig, types, interner, Some(resolver), module_identity)
 }
 
+/// Snapshot a type declaration's generic parameter descriptors (names, kinds,
+/// optional defaults, and optional scoped policy domains) into portable
+/// [`InterfaceGenericParam`] entries.
+///
+/// # Errors
+///
+/// Returns `FileInterfaceError` if a type-valued default cannot be snapshotted.
+pub fn snapshot_interface_generic_params_with_identity(
+    descriptors: &[GenericParamDescriptor],
+    types: &TypeTable,
+    interner: &Interner,
+    resolver: &Resolver,
+    module_identity: Option<&InterfaceLibraryIdentity>,
+) -> FileInterfaceResult<Vec<InterfaceGenericParam>> {
+    descriptors
+        .iter()
+        .map(|param| {
+            Ok(InterfaceGenericParam {
+                name: interner.resolve(param.name).to_owned(),
+                kind: match param.sort {
+                    GenericParamSort::Type => GenericParamKind::Type,
+                    GenericParamSort::Size => GenericParamKind::Size,
+                    GenericParamSort::Policy => GenericParamKind::Policy,
+                },
+                default: param
+                    .default
+                    .as_ref()
+                    .map(|default| {
+                        snapshot_generic_param_default(
+                            default,
+                            types,
+                            interner,
+                            Some(resolver),
+                            module_identity,
+                        )
+                    })
+                    .transpose()?,
+                domain: param.domain.as_ref().map(|domain| {
+                    domain
+                        .members
+                        .iter()
+                        .map(|member| interner.resolve(*member).to_owned())
+                        .collect()
+                }),
+            })
+        })
+        .collect()
+}
+
+fn canonicalize_snapshot_policy_member(word: &str) -> String {
+    match word {
+        "asc" => radix_lexer::KeywordId::Ascendens.canonical_key().to_owned(),
+        "desc" => radix_lexer::KeywordId::Descendens
+            .canonical_key()
+            .to_owned(),
+        _ => word.to_owned(),
+    }
+}
+
+fn snapshot_generic_param_default(
+    default: &SemanticGenericParamDefault,
+    types: &TypeTable,
+    interner: &Interner,
+    resolver: Option<&Resolver>,
+    module_identity: Option<&InterfaceLibraryIdentity>,
+) -> FileInterfaceResult<InterfaceGenericParamDefault> {
+    match default {
+        SemanticGenericParamDefault::Type(ty) => {
+            snapshot_interface_type_inner(*ty, types, interner, resolver, module_identity)
+                .map(|snapshot| InterfaceGenericParamDefault::Typus(Box::new(snapshot)))
+        }
+        SemanticGenericParamDefault::Size(value) => {
+            Ok(InterfaceGenericParamDefault::Magnitudo(*value))
+        }
+        SemanticGenericParamDefault::PolicyName(member) => Ok(InterfaceGenericParamDefault::Via(
+            canonicalize_snapshot_policy_member(interner.resolve(*member)),
+        )),
+        SemanticGenericParamDefault::Policy(
+            radix_types::GenericPolicyArg::Policy(member)
+            | radix_types::GenericPolicyArg::Param(member),
+        ) => Ok(InterfaceGenericParamDefault::Via(
+            canonicalize_snapshot_policy_member(interner.resolve(*member)),
+        )),
+        // A policy default is a spelled member; a hole has no witness.
+        SemanticGenericParamDefault::Policy(radix_types::GenericPolicyArg::Infer(_)) => {
+            Err(FileInterfaceError::InferenceTypeUnsupported)
+        }
+    }
+}
+
 /// Copy only facts present in `FuncSig`, carrying nominal context through all signature types.
 ///
 /// Do not infer declaration metadata from semantic passing modes or return types: producers with
@@ -2296,42 +2406,23 @@ fn snapshot_interface_callable_inner(
                     default: param
                         .default
                         .as_ref()
-                        .map(|default| match default {
-                            SemanticGenericParamDefault::Type(ty) => snapshot_interface_type_inner(
-                                *ty,
+                        .map(|default| {
+                            snapshot_generic_param_default(
+                                default,
                                 types,
                                 interner,
                                 resolver,
                                 module_identity,
                             )
-                            .map(|snapshot| {
-                                InterfaceGenericParamDefault::Typus(Box::new(snapshot))
-                            }),
-                            SemanticGenericParamDefault::Size(value) => {
-                                Ok(InterfaceGenericParamDefault::Magnitudo(*value))
-                            }
-                            SemanticGenericParamDefault::PolicyName(member) => {
-                                Ok(InterfaceGenericParamDefault::Via(
-                                    interner.resolve(*member).to_owned(),
-                                ))
-                            }
-                            SemanticGenericParamDefault::Policy(
-                                radix_types::GenericPolicyArg::Policy(member)
-                                | radix_types::GenericPolicyArg::Param(member),
-                            ) => Ok(InterfaceGenericParamDefault::Via(
-                                interner.resolve(*member).to_owned(),
-                            )),
-                            // A policy default is a spelled member; a hole has no witness.
-                            SemanticGenericParamDefault::Policy(
-                                radix_types::GenericPolicyArg::Infer(_),
-                            ) => Err(FileInterfaceError::InferenceTypeUnsupported),
                         })
                         .transpose()?,
                     domain: param.domain.as_ref().map(|domain| {
                         domain
                             .members
                             .iter()
-                            .map(|member| interner.resolve(*member).to_owned())
+                            .map(|member| {
+                                canonicalize_snapshot_policy_member(interner.resolve(*member))
+                            })
                             .collect()
                     }),
                 })

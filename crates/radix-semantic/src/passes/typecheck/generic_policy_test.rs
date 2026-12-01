@@ -1787,3 +1787,86 @@ main { }",
     rejects_with_issue(&not_subset, "policy_domain_not_subset");
     no_unresolved_policy_witness(&not_subset);
 }
+
+#[test]
+fn nominal_direction_policy_accepts_default_and_rejects_invalid_and_foreign() {
+    let en_ok = crate::test_support::analyze_source_with_config(
+        r#"
+class Ordered<K, V, via Dir ∈ [asc, desc] = asc> {
+    mut list<K> index = []
+}
+fn make<K, V, via Dir ∈ [asc, desc] = asc>() → Ordered<K, V, via Dir> {
+    return Ordered {}
+}
+main {
+    let Ordered<string, int> a ← make<string, int>()
+    let Ordered<string, int, via asc> b ← make<string, int, via asc>()
+    let Ordered<string, int, via desc> c ← make<string, int, via desc>()
+    let Ordered<string, int, via asc> d ← a
+    let int ? ← b.index.length() + c.index.length() + d.index.length()
+}
+"#,
+        en_pass_config(),
+    );
+    accepts(&en_ok);
+
+    let la_ok = crate::test_support::analyze_source_la(
+        r#"
+genus Ordinata<K, V, via Dir ∈ [ascendens, descendens] = ascendens> {
+    varia lista<K> index = []
+}
+functio crea<K, V, via Dir ∈ [ascendens, descendens] = ascendens>() → Ordinata<K, V, via Dir> {
+    redde Ordinata {}
+}
+incipit {
+    sit Ordinata<textus, numerus> a ← crea<textus, numerus>()
+    sit Ordinata<textus, numerus, via descendens> b ← crea<textus, numerus, via descendens>()
+    sit numerus ? ← a.index.longitudo() + b.index.longitudo()
+}
+"#,
+    );
+    accepts(&la_ok);
+
+    for (source, expected_issue) in [
+        (
+            r#"
+class Ordered<K, V, via Dir ∈ [asc, desc] = asc> {
+    mut list<K> index = []
+}
+main {
+    let Ordered<string, int, via sum> m ← Ordered {}
+    let int ? ← m.index.length()
+}
+"#,
+            "policy_arg_outside_domain",
+        ),
+        (
+            r#"
+class Ordered<K, V, via Dir ∈ [asc, desc] = asc> {
+    mut list<K> index = []
+}
+main {
+    let Ordered<string, int, via descendens> m ← Ordered {}
+    let int ? ← m.index.length()
+}
+"#,
+            "generic_policy_arg_invalid",
+        ),
+    ] {
+        let fixture = crate::test_support::analyze_source_with_config(source, en_pass_config());
+        rejects_with_issue(&fixture, expected_issue);
+    }
+
+    let la_foreign = crate::test_support::analyze_source_la(
+        r#"
+genus Ordinata<K, V, via Dir ∈ [ascendens, descendens] = ascendens> {
+    varia lista<K> index = []
+}
+incipit {
+    sit Ordinata<textus, numerus, via desc> m ← Ordinata {}
+    sit numerus ? ← m.index.longitudo()
+}
+"#,
+    );
+    rejects_with_issue(&la_foreign, "policy_arg_outside_domain");
+}

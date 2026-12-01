@@ -191,7 +191,18 @@ pub struct MirTensorLimesTemplate {
     pub rank: usize,
 }
 
-/// Provider catalog and template sites needed to resolve deferred generic `limes` calls.
+/// One deferred `sort<via Dir>()` / `sorted<via Dir>()` call located in a generic MIR template.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MirSortDirectionTemplate {
+    /// Template source identity, rewritten to the package namespace at link.
+    pub source: DefId,
+    /// Function-local destination temporary locating the placeholder `MirCollectionOp::Sort` call.
+    pub destination: MirTempId,
+    /// Zero-based index among policy arguments in `MirMonomorphizationKey::policy_args`.
+    pub policy_argument: usize,
+}
+
+/// Provider catalog and template sites needed to resolve deferred generic `limes` and sort calls.
 ///
 /// `LoweredMirUnit` carries these beside the MIR program and generic templates. Package linking
 /// remaps nominal/callback/template definitions and merges complete equal rows before specialization.
@@ -210,6 +221,120 @@ pub struct MirTensorEdgePolicyMetadata {
     /// the concrete provider catalog is insufficient to replace its staging selectors.
     /// Empty means no recorded sites, not that every generic template is free of policy operations.
     pub generic_limes: Vec<MirTensorLimesTemplate>,
+    /// Deferred list sort direction sites retained for generic templates with `via Dir` parameters.
+    pub generic_sorts: Vec<MirSortDirectionTemplate>,
+}
+
+/// Expand a placeholder `MirCollectionOp::Sort` writing to `destination` into a stable
+/// descending sort (`Reverse` → `Sort` → `Reverse`) when `descending` is `true`.
+///
+/// When `descending` is `false`, the placeholder `Sort` is already ascending and stays untouched.
+pub(super) fn apply_deferred_sort_direction(
+    function: &mut radix_mir::MirFunction,
+    destination: MirTempId,
+    descending: bool,
+    span: radix_lexer::Span,
+) -> Result<(), super::MirError> {
+    if !descending {
+        return Ok(());
+    }
+    let Some(ty) = function
+        .temps
+        .iter()
+        .find(|temp| temp.id == destination)
+        .map(|temp| temp.ty)
+    else {
+        return Err(super::MirError::validation(
+            span,
+            "deferred list sort destination temporary is missing from specialized function",
+        ));
+    };
+    let next_id = function
+        .temps
+        .iter()
+        .map(|temp| temp.id.0.saturating_add(1))
+        .max()
+        .unwrap_or(0);
+    let reversed_id = MirTempId(next_id);
+    let sorted_id = MirTempId(next_id.saturating_add(1));
+
+    for block in &mut function.blocks {
+        let Some(position) = block.statements.iter().position(|statement| {
+            matches!(
+                &statement.kind,
+                radix_mir::MirStatementKind::RuntimeCall {
+                    destination: Some(place),
+                    call,
+                } if place.base == radix_mir::MirPlaceBase::Temp(destination)
+                    && place.projections.is_empty()
+                    && call.intrinsic == radix_mir::MirIntrinsic::Collection(radix_mir::MirCollectionOp::Sort)
+            )
+        }) else {
+            continue;
+        };
+        let orig = block.statements[position].clone();
+        let radix_mir::MirStatementKind::RuntimeCall { call, .. } = orig.kind else {
+            continue;
+        };
+        let stmt_span = orig.span;
+        let return_ty = call.return_ty;
+        function
+            .temps
+            .push(radix_mir::MirTemp { id: reversed_id, ty, span: stmt_span });
+        function
+            .temps
+            .push(radix_mir::MirTemp { id: sorted_id, ty, span: stmt_span });
+        let step_reverse_in = radix_mir::MirStatement {
+            kind: radix_mir::MirStatementKind::RuntimeCall {
+                destination: Some(radix_mir::MirPlace {
+                    base: radix_mir::MirPlaceBase::Temp(reversed_id),
+                    projections: Vec::new(),
+                }),
+                call: radix_mir::MirRuntimeCall {
+                    intrinsic: radix_mir::MirIntrinsic::Collection(radix_mir::MirCollectionOp::Reverse),
+                    args: call.args,
+                    return_ty,
+                },
+            },
+            span: stmt_span,
+        };
+        let step_sort = radix_mir::MirStatement {
+            kind: radix_mir::MirStatementKind::RuntimeCall {
+                destination: Some(radix_mir::MirPlace {
+                    base: radix_mir::MirPlaceBase::Temp(sorted_id),
+                    projections: Vec::new(),
+                }),
+                call: radix_mir::MirRuntimeCall {
+                    intrinsic: radix_mir::MirIntrinsic::Collection(radix_mir::MirCollectionOp::Sort),
+                    args: vec![radix_mir::MirOperand::Temp(reversed_id)],
+                    return_ty,
+                },
+            },
+            span: stmt_span,
+        };
+        let step_reverse_out = radix_mir::MirStatement {
+            kind: radix_mir::MirStatementKind::RuntimeCall {
+                destination: Some(radix_mir::MirPlace {
+                    base: radix_mir::MirPlaceBase::Temp(destination),
+                    projections: Vec::new(),
+                }),
+                call: radix_mir::MirRuntimeCall {
+                    intrinsic: radix_mir::MirIntrinsic::Collection(radix_mir::MirCollectionOp::Reverse),
+                    args: vec![radix_mir::MirOperand::Temp(sorted_id)],
+                    return_ty,
+                },
+            },
+            span: stmt_span,
+        };
+        block
+            .statements
+            .splice(position..=position, [step_reverse_in, step_sort, step_reverse_out]);
+        return Ok(());
+    }
+    Err(super::MirError::validation(
+        span,
+        "deferred list sort placeholder was not found in specialized function",
+    ))
 }
 
 /// Copy the concrete provider catalog, deduplicating complete portable rows in encounter order.

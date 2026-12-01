@@ -190,7 +190,7 @@ argminima = "argminima"
 prima = "prima"
 # Element-wise coalesce modifier (`vel singula v`): fill each none cell.
 singula = "singula"
-# Sort expression surface (`ordinata via Dir ex source`).
+# Sort expression, in-place list sort, and SortedMap ordering policy (`ordinata via Dir ex source`, `xs.ordina<via Dir>()`, `SortedMap<K, V, via ascendens | descendens>`).
 ordinata = "ordinata"
 ascendens = "ascendens"
 descendens = "descendens"

@@ -198,9 +198,11 @@ pub use device::{
 pub use dump::dump_program;
 // Generic instantiation and shape-constant substitution helpers.
 pub use generic::{
-    MirGenericBindings, bind_generic_type_witness, fold_shape_size_constant,
-    function_contains_shape_size, instantiate_existing_generic_type, rewrite_function_constants,
-    substitute_shape_size_constants, type_contains_param,
+    MirGenericBindings, MirPolicyBindings, bind_generic_type_witness,
+    bind_generic_type_witness_with_policies, fold_shape_size_constant,
+    function_contains_shape_size, instantiate_existing_generic_type,
+    instantiate_existing_generic_type_with_policies, instantiate_generic_type_with_policies,
+    rewrite_function_constants, substitute_shape_size_constants, type_contains_param,
 };
 // Kernel entry naming (lives in `names`).
 pub use names::{kernel_entry_name, unique_kernel_entry_name};

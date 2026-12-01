@@ -3323,9 +3323,11 @@ fn alias_imported_generic_module_static_size() {
             implements: Vec::new(),
             params: ["N", "M"]
                 .into_iter()
-                .map(|name| crate::file_interface::InterfaceGenericParam {
-                    name: name.to_owned(),
-                    kind: radix_syntax::GenericParamKind::Size,
+                .map(|name| {
+                    crate::file_interface::InterfaceGenericParam::new(
+                        name,
+                        radix_syntax::GenericParamKind::Size,
+                    )
                 })
                 .collect(),
             name: "Box".to_owned(),

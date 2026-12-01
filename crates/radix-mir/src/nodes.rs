@@ -161,6 +161,9 @@ pub struct MirMonomorphizationKey {
     pub type_args: Vec<MirType>,
     /// Bound shape arguments in shape-parameter declaration order, using the matching index arena.
     pub shape_args: Vec<IndexId>,
+    /// Bound concrete policy symbols in policy-parameter declaration order; empty when none exist.
+    #[serde(default)]
+    pub policy_args: Vec<Symbol>,
 }
 
 /// MIR-owned link from a generic source callable to a concrete MIR function.

@@ -691,7 +691,7 @@ fn file_interface_preserves_generic_size_decl_kinds_on_import() {
         name: "Vector".to_owned(),
         kind: FileExportKind::TypeAlias(InterfaceAliasExport {
             name: "Vector".to_owned(),
-            params: vec![InterfaceGenericParam { name: "N".to_owned(), kind: GenericParamKind::Size }],
+            params: vec![InterfaceGenericParam::new("N", GenericParamKind::Size)],
             body: InterfaceTypeSnapshot::Vector(
                 Box::new(InterfaceTypeSnapshot::SizedNumeric(Primitive::Float, NumericWidth::F32)),
                 InterfaceIndexSnapshot::Param("N".to_owned()),
@@ -703,7 +703,7 @@ fn file_interface_preserves_generic_size_decl_kinds_on_import() {
         kind: FileExportKind::Struct(InterfaceStructExport {
             is_json: false,
             implements: Vec::new(),
-            params: vec![InterfaceGenericParam { name: "N".to_owned(), kind: GenericParamKind::Size }],
+            params: vec![InterfaceGenericParam::new("N", GenericParamKind::Size)],
             name: "Box".to_owned(),
             fields: Vec::new(),
             methods: Vec::new(),

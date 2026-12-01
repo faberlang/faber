@@ -577,9 +577,10 @@ fn snapshot_alias(
     export_identity: Option<&ExportIdentityContext>,
 ) -> Result<InterfaceAliasExport, Diagnostic> {
     let name = analysis.interner.resolve(alias.name).to_owned();
+    let def_id = analysis.resolver.lookup(alias.name);
     Ok(InterfaceAliasExport {
         name: name.clone(),
-        params: interface_generic_params(&alias.type_params, &analysis.interner),
+        params: interface_generic_params(def_id, &alias.type_params, analysis, export_identity),
         body: snapshot_interface_type_with_identity(
             alias.ty,
             &analysis.types,
@@ -591,17 +592,30 @@ fn snapshot_alias(
     })
 }
 
-/// Ordered `{name, kind}` declaration parameters for an exported type.
+/// Ordered declaration parameters for an exported type, preserving resolved
+/// defaults and scoped policy domains from `resolver.generic_param_descriptors`.
 fn interface_generic_params(
+    def_id: Option<DefId>,
     params: &[HirTypeParam],
-    interner: &radix_module::lexer::Interner,
+    analysis: &AnalyzedModule,
+    export_identity: Option<&ExportIdentityContext>,
 ) -> Vec<InterfaceGenericParam> {
+    if let Some(descriptors) = def_id.and_then(|id| analysis.resolver.generic_param_descriptors(id))
+        && descriptors.len() == params.len()
+        && let Ok(snapshotted) =
+            radix_module::semantic::file_interface::snapshot_interface_generic_params_with_identity(
+                descriptors,
+                &analysis.types,
+                &analysis.interner,
+                &analysis.resolver,
+                export_identity.map(identity_for).as_ref(),
+            )
+    {
+        return snapshotted;
+    }
     params
         .iter()
-        .map(|param| InterfaceGenericParam {
-            name: interner.resolve(param.name).to_owned(),
-            kind: param.kind,
-        })
+        .map(|param| InterfaceGenericParam::new(analysis.interner.resolve(param.name), param.kind))
         .collect()
 }
 
@@ -635,7 +649,12 @@ fn snapshot_interface(
 
     Ok(InterfaceNominalExport {
         name: analysis.interner.resolve(interface.name).to_owned(),
-        params: interface_generic_params(&interface.type_params, &analysis.interner),
+        params: interface_generic_params(
+            analysis.resolver.lookup(interface.name),
+            &interface.type_params,
+            analysis,
+            export_identity,
+        ),
         methods,
         variants: Vec::new(),
         shared_fields: Vec::new(),
@@ -692,7 +711,12 @@ fn snapshot_enum(
         .collect::<Result<Vec<_>, Diagnostic>>()?;
     Ok(InterfaceNominalExport {
         name,
-        params: interface_generic_params(&enm.type_params, &analysis.interner),
+        params: interface_generic_params(
+            analysis.resolver.lookup(enm.name),
+            &enm.type_params,
+            analysis,
+            export_identity,
+        ),
         methods: Vec::new(),
         variants,
         shared_fields,
@@ -928,7 +952,12 @@ fn snapshot_struct(
             .any(|annotation| analysis.interner.resolve(annotation.family) == "json"),
         implements,
         name: analysis.interner.resolve(strukt.name).to_owned(),
-        params: interface_generic_params(&strukt.type_params, &analysis.interner),
+        params: interface_generic_params(
+            Some(def_id),
+            &strukt.type_params,
+            analysis,
+            export_identity,
+        ),
         fields,
         methods,
         annotation_contract,
@@ -950,7 +979,11 @@ fn snapshot_struct_method(
             .primitive(radix_module::semantic::Primitive::Void)
     });
     let sig = FuncSig {
-        type_params: HirTypeParam::descriptors(&method.func.type_params),
+        type_params: analysis
+            .resolver
+            .generic_param_descriptors(method.def_id)
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| HirTypeParam::descriptors(&method.func.type_params)),
         params: method
             .func
             .params
@@ -1060,7 +1093,11 @@ fn snapshot_function(
         }
     };
     let sig = FuncSig {
-        type_params: HirTypeParam::descriptors(&func.type_params),
+        type_params: analysis
+            .resolver
+            .generic_param_descriptors(def_id)
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| HirTypeParam::descriptors(&func.type_params)),
         params: func
             .params
             .iter()

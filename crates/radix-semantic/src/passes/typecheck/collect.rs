@@ -135,8 +135,41 @@ impl TypeChecker<'_> {
         let ret = func.ret_ty.unwrap_or_else(|| self.vacuum_type());
         let (ret, err) =
             self.callable_boundary_return(ret, func.err_ty, func.is_async, func.is_generator);
+        let mut type_params = HirTypeParam::descriptors(&func.type_params);
+        if let Some(interner) = self.interner {
+            for descriptor in &mut type_params {
+                if let Some(domain) = &mut descriptor.domain {
+                    for member in &mut domain.members {
+                        let word = interner.resolve(*member);
+                        if let Some(canonical) =
+                            crate::lower::policy_domain::canonical_direction_policy_word(
+                                word,
+                                self.config.locale_pack,
+                            )
+                            && let Some(sym) = interner.lookup(canonical)
+                        {
+                            *member = sym;
+                        }
+                    }
+                }
+                if let Some(radix_types::SemanticGenericParamDefault::PolicyName(member)) =
+                    &mut descriptor.default
+                {
+                    let word = interner.resolve(*member);
+                    if let Some(canonical) =
+                        crate::lower::policy_domain::canonical_direction_policy_word(
+                            word,
+                            self.config.locale_pack,
+                        )
+                        && let Some(sym) = interner.lookup(canonical)
+                    {
+                        *member = sym;
+                    }
+                }
+            }
+        }
         FuncSig {
-            type_params: HirTypeParam::descriptors(&func.type_params),
+            type_params,
             params,
             ret,
             err,

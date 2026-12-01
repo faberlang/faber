@@ -117,7 +117,12 @@ functio add_tensors<magnitudo B, magnitudo D>(tensor<f32, [B, D]> a, tensor<f32,
 
     let mut functions = vec![shape_size_instance(symbolic_shape, source)];
     let monomorphization = MirMonomorphization {
-        key: MirMonomorphizationKey { source, type_args: Vec::new(), shape_args: vec![lit2, lit8] },
+        key: MirMonomorphizationKey {
+            source,
+            type_args: Vec::new(),
+            shape_args: vec![lit2, lit8],
+            policy_args: Vec::new(),
+        },
         function: MirFunctionId(0),
     };
     let errors = finalize_monomorphized_shapes(&unit.hir, &mut unit.types, &mut functions, &[monomorphization]);
@@ -171,7 +176,12 @@ functio add_tensors<magnitudo B, magnitudo D>(tensor<f32, [B, D]> a, tensor<f32,
 
     let mut functions = vec![instance];
     let monomorphization = MirMonomorphization {
-        key: MirMonomorphizationKey { source, type_args: Vec::new(), shape_args: vec![lit2, lit8] },
+        key: MirMonomorphizationKey {
+            source,
+            type_args: Vec::new(),
+            shape_args: vec![lit2, lit8],
+            policy_args: Vec::new(),
+        },
         function: MirFunctionId(0),
     };
     let errors = finalize_monomorphized_shapes(&unit.hir, &mut unit.types, &mut functions, &[monomorphization]);
@@ -211,7 +221,12 @@ functio add_tensors<magnitudo B, magnitudo D>(tensor<f32, [B, D]> a, tensor<f32,
         &mut unit.types,
         &mut functions,
         &[MirMonomorphization {
-            key: MirMonomorphizationKey { source, type_args: Vec::new(), shape_args: vec![lit2] },
+            key: MirMonomorphizationKey {
+                source,
+                type_args: Vec::new(),
+                shape_args: vec![lit2],
+                policy_args: Vec::new(),
+            },
             function: MirFunctionId(0),
         }],
     );
@@ -229,7 +244,12 @@ functio add_tensors<magnitudo B, magnitudo D>(tensor<f32, [B, D]> a, tensor<f32,
         &mut unit.types,
         &mut functions,
         &[MirMonomorphization {
-            key: MirMonomorphizationKey { source, type_args: Vec::new(), shape_args: vec![infer_shape, lit2] },
+            key: MirMonomorphizationKey {
+                source,
+                type_args: Vec::new(),
+                shape_args: vec![infer_shape, lit2],
+                policy_args: Vec::new(),
+            },
             function: MirFunctionId(0),
         }],
     );
@@ -267,6 +287,7 @@ fn assert_unbound_shape_size_survivor(surface: &str, source_text: &str, function
                 type_args: Vec::new(),
                 // The package-link red is the empty per-instance map case.
                 shape_args: Vec::new(),
+                policy_args: Vec::new(),
             },
             function: MirFunctionId(0),
         }],

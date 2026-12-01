@@ -265,7 +265,30 @@ impl Lowerer<'_> {
                             radix_types::SemanticGenericParamDefault::PolicyName(member.name)
                         }
                     }),
-                    domain,
+                    domain: {
+                        // Pre-intern canonical Latin direction keys for any locale-spelled
+                        // sort direction policy words in this declaration so typecheck
+                        // (which holds an immutable interner) can resolve them by lookup.
+                        if let Some(domain) = &resolved_domain {
+                            for member in &domain.members {
+                                super::policy_domain::canonicalize_direction_symbol(
+                                    *member,
+                                    self.interner,
+                                    self.locale_pack,
+                                );
+                            }
+                        }
+                        if let Some(radix_syntax::GenericParamDefault::Policy(member, _)) =
+                            &param.default
+                        {
+                            super::policy_domain::canonicalize_direction_symbol(
+                                member.name,
+                                self.interner,
+                                self.locale_pack,
+                            );
+                        }
+                        domain
+                    },
                 }
             })
             .collect()

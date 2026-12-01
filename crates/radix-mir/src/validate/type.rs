@@ -23,7 +23,7 @@
 //! is no I/O; `validator` owns the public result and proof-token boundary.
 
 use super::{FunctionScope, MirValidationError, Validator};
-use crate::generic::MirShapeBindings;
+use crate::generic::{MirPolicyBindings, MirShapeBindings};
 use crate::{
     MirAggregateCarrier, MirAggregateFamily, MirBlockId, MirClosureEnvironmentId, MirConstant,
     MirDeviceViewElement, MirGenericBindings, MirKernelBuiltin, MirLayoutKind, MirLocalId,
@@ -135,6 +135,7 @@ impl Validator<'_, '_> {
                 }
                 let mut bindings = MirGenericBindings::default();
                 let mut shapes = MirShapeBindings::default();
+                let mut policies = MirPolicyBindings::default();
                 for (param, arg) in params.iter().zip(args) {
                     match arg {
                         radix_types::AppliedArg::Type(id) => {
@@ -143,10 +144,15 @@ impl Validator<'_, '_> {
                         radix_types::AppliedArg::Size(index) => {
                             shapes.insert(*param, index);
                         }
+                        radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Policy(
+                            sym,
+                        )) => {
+                            policies.insert(*param, sym);
+                        }
                         radix_types::AppliedArg::Policy(_) => {}
                     }
                 }
-                self.instantiate_existing(raw_field_ty, &bindings, &shapes, span)
+                self.instantiate_existing(raw_field_ty, &bindings, &shapes, &policies, span)
                     .map_err(|error| self.error(error.span, error.message))
                     .ok()
             }

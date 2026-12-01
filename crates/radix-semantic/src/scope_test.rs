@@ -623,10 +623,10 @@ fn imported_generic_struct_carries_decl_param_names() {
             is_json: false,
             implements: Vec::new(),
             name: "Box".to_owned(),
-            params: vec![InterfaceGenericParam {
-                name: "T".to_owned(),
-                kind: radix_syntax::GenericParamKind::Type,
-            }],
+            params: vec![InterfaceGenericParam::new(
+                "T",
+                radix_syntax::GenericParamKind::Type,
+            )],
             fields: Vec::new(),
             methods: Vec::new(),
             annotation_contract: None,

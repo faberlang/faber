@@ -1226,6 +1226,8 @@ pub enum HirTypeFormArg {
     /// Authored range argument of a ranged integer store policy. Unlike a
     /// resolved `Type::RangedInt`, this retains the written glyph and bounds.
     Range(HirRangeArgument),
+    /// Authored `via` policy argument (concrete member, forwarded parameter, or hole).
+    Policy(radix_types::GenericPolicyArg),
 }
 
 /// Source spelling of a range argument on a store-policy type.

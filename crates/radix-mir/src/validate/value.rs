@@ -29,7 +29,7 @@ use super::{
     FunctionScope, GenericTypeBindings, MirFunctionSignature, Validator, signature_from_func_sig,
     signature_from_function,
 };
-use crate::generic::MirShapeBindings;
+use crate::generic::{MirPolicyBindings, MirShapeBindings};
 use crate::{
     MirBinOp, MirCallee, MirClosureCallee, MirConstant, MirIntrinsic, MirOperand,
     MirOptionChainLink, MirOptionOp, MirPlace, MirPlaceBase, MirProjection, MirRuntimeCall,
@@ -437,6 +437,7 @@ impl Validator<'_, '_> {
                 let sig = self.validate_option_chain_call_callee(scope, callee, span);
                 let mut generic_bindings = GenericTypeBindings::default();
                 let mut shape_bindings = MirShapeBindings::default();
+                let mut policy_bindings = MirPolicyBindings::default();
                 self.validate_call_args(
                     scope,
                     sig.as_ref(),
@@ -445,6 +446,7 @@ impl Validator<'_, '_> {
                     span,
                     &mut generic_bindings,
                     &mut shape_bindings,
+                    &mut policy_bindings,
                 );
             }
         }
@@ -704,6 +706,7 @@ impl Validator<'_, '_> {
         span: Span,
         generic_bindings: &mut GenericTypeBindings,
         shape_bindings: &mut MirShapeBindings,
+        policy_bindings: &mut MirPolicyBindings,
     ) {
         let Some(sig) = sig else {
             for arg in args {
@@ -786,6 +789,7 @@ impl Validator<'_, '_> {
                     arg_ty,
                     generic_bindings,
                     shape_bindings,
+                    policy_bindings,
                     span,
                     call_argument_mismatch(
                         self.context.types.as_table(),
@@ -798,6 +802,7 @@ impl Validator<'_, '_> {
                     expected_ty,
                     generic_bindings,
                     shape_bindings,
+                    policy_bindings,
                     span,
                 ) {
                     self.require_assignable(
@@ -1286,12 +1291,14 @@ impl Validator<'_, '_> {
     /// `generic_bindings`/`shape_bindings`. When neither holds, `message` is
     /// reported as the mismatch. Binding failures need not undo partial substitutions;
     /// callers must reject accumulated errors rather than treating bindings as a proof.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn bind_generic_type_witness(
         &mut self,
         expected: MirType,
         actual: MirType,
         generic_bindings: &mut GenericTypeBindings,
         shape_bindings: &mut MirShapeBindings,
+        policy_bindings: &mut MirPolicyBindings,
         span: Span,
         message: impl Into<String>,
     ) {
@@ -1303,12 +1310,13 @@ impl Validator<'_, '_> {
         {
             return;
         }
-        if crate::generic::bind_generic_type_witness_with_shapes(
+        if crate::generic::bind_generic_type_witness_with_policies(
             self.context.types.as_table(),
             expected,
             actual,
             generic_bindings,
             shape_bindings,
+            policy_bindings,
         ) {
             return;
         }
@@ -1330,17 +1338,19 @@ impl Validator<'_, '_> {
         ty: MirType,
         generic_bindings: &GenericTypeBindings,
         shape_bindings: &MirShapeBindings,
+        policy_bindings: &MirPolicyBindings,
         span: Span,
     ) -> Result<MirType, crate::generic::MirGenericError> {
         let types = self.context.types.as_table();
         let index = self
             .existing_type_index
             .get_or_init(|| crate::generic::ExistingTypeIndex::build(types));
-        crate::generic::instantiate_existing_generic_type_with_index(
+        crate::generic::instantiate_existing_generic_type_with_policies(
             types,
             ty,
             generic_bindings,
             shape_bindings,
+            policy_bindings,
             span,
             index,
         )
@@ -1354,9 +1364,11 @@ impl Validator<'_, '_> {
         ty: MirType,
         generic_bindings: &GenericTypeBindings,
         shape_bindings: &MirShapeBindings,
+        policy_bindings: &MirPolicyBindings,
         span: Span,
     ) -> Option<MirType> {
-        match self.instantiate_existing(ty, generic_bindings, shape_bindings, span) {
+        match self.instantiate_existing(ty, generic_bindings, shape_bindings, policy_bindings, span)
+        {
             Ok(ty) => Some(ty),
             Err(error) => {
                 self.error(error.span, error.message);

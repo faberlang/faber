@@ -20,7 +20,7 @@
 //! does not establish runtime capacity, nonzero interval steps, or closure capture lifetimes.
 
 use super::{FunctionScope, GenericTypeBindings, Validator};
-use crate::generic::MirShapeBindings;
+use crate::generic::{MirPolicyBindings, MirShapeBindings};
 use crate::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirClosureEnvironmentId,
     MirClosureValue, MirConstant, MirGenericBindings, MirKeyValueOperand, MirNamedOperand,
@@ -1142,9 +1142,15 @@ impl Validator<'_, '_> {
             .copied()
             .zip(type_args.into_iter().map(MirType::semantic))
             .collect::<MirGenericBindings>();
-        self.instantiate_existing(raw_field_ty, &bindings, &MirShapeBindings::default(), span)
-            .map_err(|error| self.error(error.span, error.message))
-            .ok()
+        self.instantiate_existing(
+            raw_field_ty,
+            &bindings,
+            &MirShapeBindings::default(),
+            &MirPolicyBindings::default(),
+            span,
+        )
+        .map_err(|error| self.error(error.span, error.message))
+        .ok()
     }
 
     /// Recognize tensor destination mismatches delegated to an expression-origin store check.
@@ -1201,6 +1207,7 @@ impl Validator<'_, '_> {
         generic_bindings: &mut GenericTypeBindings,
     ) {
         let mut shape_bindings = MirShapeBindings::default();
+        let mut policy_bindings = MirPolicyBindings::default();
         self.validate_optional_destination_with_shapes(
             scope,
             destination,
@@ -1208,6 +1215,7 @@ impl Validator<'_, '_> {
             span,
             generic_bindings,
             &mut shape_bindings,
+            &mut policy_bindings,
         );
     }
 
@@ -1220,6 +1228,7 @@ impl Validator<'_, '_> {
     /// a place only; two `None`s need no check. Type/place failures append errors, and binding
     /// updates are not rolled back. Expression-origin tensor axes may defer equality to the
     /// store boundary; this method does not check that a guarding instruction exists.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn validate_optional_destination_with_shapes(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -1228,6 +1237,7 @@ impl Validator<'_, '_> {
         span: Span,
         generic_bindings: &mut GenericTypeBindings,
         shape_bindings: &mut MirShapeBindings,
+        policy_bindings: &mut MirPolicyBindings,
     ) {
         match (destination, expected_ty) {
             (Some(destination), Some(expected_ty)) => {
@@ -1239,6 +1249,7 @@ impl Validator<'_, '_> {
                         destination_ty,
                         generic_bindings,
                         shape_bindings,
+                        policy_bindings,
                         span,
                         "destination type mismatch",
                     );
@@ -1246,6 +1257,7 @@ impl Validator<'_, '_> {
                         expected_ty,
                         generic_bindings,
                         shape_bindings,
+                        policy_bindings,
                         span,
                     ) && !self
                         .destination_defers_to_store_shape_check(expected_ty, destination_ty)

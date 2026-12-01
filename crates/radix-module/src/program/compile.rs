@@ -3326,14 +3326,47 @@ fn semantic_param_mode(mode: AstParamMode) -> SemanticParamMode {
     }
 }
 
-/// Preserve declaration generic names, kinds, and order, without callable constraints/defaults.
+fn canonicalize_policy_member(word: &str) -> String {
+    match word {
+        "asc" => crate::lexer::KeywordId::Ascendens
+            .canonical_key()
+            .to_owned(),
+        "desc" => crate::lexer::KeywordId::Descendens
+            .canonical_key()
+            .to_owned(),
+        _ => word.to_owned(),
+    }
+}
+
+/// Preserve declaration generic names, kinds, order, portable defaults, and scoped policy domains.
 fn interface_generic_params(
     params: &[crate::syntax::TypeParam],
     interner: &crate::lexer::Interner,
 ) -> Vec<InterfaceGenericParam> {
     params
         .iter()
-        .map(|param| InterfaceGenericParam { name: interner.resolve(param.name.name).to_owned(), kind: param.kind })
+        .map(|param| InterfaceGenericParam {
+            name: interner.resolve(param.name.name).to_owned(),
+            kind: param.kind,
+            default: match &param.default {
+                Some(crate::syntax::GenericParamDefault::Size { value, .. }) => {
+                    Some(InterfaceGenericParamDefault::Magnitudo(*value))
+                }
+                Some(crate::syntax::GenericParamDefault::Policy(member, _)) => Some(InterfaceGenericParamDefault::Via(
+                    canonicalize_policy_member(interner.resolve(member.name)),
+                )),
+                Some(crate::syntax::GenericParamDefault::Type(_)) | None => None,
+            },
+            domain: match &param.domain {
+                Some(crate::syntax::TypeParamDomain::Members(members)) => Some(
+                    members
+                        .iter()
+                        .map(|member| canonicalize_policy_member(interner.resolve(member.name)))
+                        .collect(),
+                ),
+                Some(crate::syntax::TypeParamDomain::Named(_)) | None => None,
+            },
+        })
         .collect()
 }
 
@@ -3363,7 +3396,7 @@ fn interface_callable_params(
                 Some(crate::syntax::TypeParamDomain::Members(members)) => Some(
                     members
                         .iter()
-                        .map(|member| interner.resolve(member.name).to_owned())
+                        .map(|member| canonicalize_policy_member(interner.resolve(member.name)))
                         .collect(),
                 ),
                 None => None,
@@ -3385,9 +3418,9 @@ fn interface_callable_params(
                     Some(crate::syntax::GenericParamDefault::Size { value, .. }) => {
                         Some(InterfaceGenericParamDefault::Magnitudo(*value))
                     }
-                    Some(crate::syntax::GenericParamDefault::Policy(member, _)) => {
-                        Some(InterfaceGenericParamDefault::Via(interner.resolve(member.name).to_owned()))
-                    }
+                    Some(crate::syntax::GenericParamDefault::Policy(member, _)) => Some(
+                        InterfaceGenericParamDefault::Via(canonicalize_policy_member(interner.resolve(member.name))),
+                    ),
                     None => None,
                 },
                 domain,
@@ -3591,6 +3624,42 @@ fn interface_type_from_type_expr(
                     .map(|element| interface_type_from_generic_arg(element, interner, type_params, nominal_kinds, ctx))
                     .collect::<Option<Vec<_>>>()?;
                 return Some(InterfaceTypeSnapshot::Tuple(elements));
+            }
+            if nominal_kinds.contains_key(base) {
+                let mut applied_args = Vec::with_capacity(params.len());
+                for param in params {
+                    let arg = match param {
+                        radix_syntax::GenericArgExpr::Type(_) | radix_syntax::GenericArgExpr::Name(_) => {
+                            crate::file_interface::InterfaceAppliedArg::Type(interface_type_from_generic_arg(
+                                param,
+                                interner,
+                                type_params,
+                                nominal_kinds,
+                                ctx,
+                            )?)
+                        }
+                        radix_syntax::GenericArgExpr::Size(size) => {
+                            crate::file_interface::InterfaceAppliedArg::Size(interface_index_snapshot(size, interner)?)
+                        }
+                        radix_syntax::GenericArgExpr::Policy { name, .. } => {
+                            let spelling = interner.resolve(name.name);
+                            let policy = if type_params.contains(spelling) {
+                                crate::file_interface::InterfacePolicyArg::Param(spelling.to_owned())
+                            } else {
+                                crate::file_interface::InterfacePolicyArg::Policy(canonicalize_policy_member(spelling))
+                            };
+                            crate::file_interface::InterfaceAppliedArg::Via(policy)
+                        }
+                        radix_syntax::GenericArgExpr::Range(_) | radix_syntax::GenericArgExpr::PolicyInfer { .. } => {
+                            return None;
+                        }
+                    };
+                    applied_args.push(arg);
+                }
+                return Some(InterfaceTypeSnapshot::Applied(
+                    Box::new(nominal_snapshot(base, nominal_kinds, ctx.module_identity.as_ref())),
+                    applied_args,
+                ));
             }
             // Unknown applied form — fail this export only.
             None

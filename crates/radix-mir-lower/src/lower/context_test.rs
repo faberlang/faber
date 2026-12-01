@@ -417,7 +417,7 @@ fn imported_size_generic_struct_registers_ordered_params_and_validates_projectio
     let mut types = TypeTable::new();
     let mut resolver = Resolver::new();
     let param_names = ["D", "QD", "KVD", "F", "H", "C", "P"];
-    let size_param = |name: &str| InterfaceGenericParam { name: name.to_owned(), kind: GenericParamKind::Size };
+    let size_param = |name: &str| InterfaceGenericParam::new(name, GenericParamKind::Size);
     let tensor = |axes: Vec<&str>| {
         InterfaceTypeSnapshot::Tensor(
             Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Float)),

@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+
++++ faber
+# Pure-module proof for explicit `via asc` ordering on norma:sorted_map,
+# plus coexistence of `via asc` and `via desc` instances in the same program.
+
+import from "norma:sorted_map"
+
+main {
+    mut sorted_map.SortedMap<string, int, via asc> asc_map ← sorted_map.empty<string, int, via asc>()
+    asc_map.put("b", 2)
+    asc_map.put("a", 1)
+    asc_map.put("c", 3)
+    asc_map.put("a", 10)
+    print asc_map.keys()
+    print asc_map.values()
+    asc_map.delete("b")
+    print asc_map.keys()
+
+    mut map<string, int> source ← {}
+    source.put("pear", 3)
+    source.put("apple", 1)
+    source.put("fig", 2)
+    let sorted_map.SortedMap<string, int, via asc> from_asc ← sorted_map.from_map<string, int, via asc>(source)
+    let sorted_map.SortedMap<string, int, via desc> from_desc ← sorted_map.from_map<string, int, via desc>(source)
+    print from_asc.keys()
+    print from_asc.values()
+    print from_desc.keys()
+    print from_desc.values()
+}
+
++++ text stdout
+["a", "b", "c"]
+[10, 2, 3]
+["a", "c"]
+["apple", "fig", "pear"]
+[1, 2, 3]
+["pear", "fig", "apple"]
+[3, 2, 1]

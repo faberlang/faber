@@ -77,6 +77,7 @@ fn clone_of(source: u32, function: u32) -> MirMonomorphization {
             source: DefId(source),
             type_args: Vec::new(),
             shape_args: Vec::new(),
+            policy_args: Vec::new(),
         },
         function: MirFunctionId(function),
     }

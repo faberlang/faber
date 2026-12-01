@@ -100,10 +100,7 @@ fn file_interface_preserves_generic_size_producer_declarations() {
         alias,
         &InterfaceAliasExport {
             name: "Vector".to_owned(),
-            params: vec![InterfaceGenericParam {
-                name: "N".to_owned(),
-                kind: GenericParamKind::Size,
-            }],
+            params: vec![InterfaceGenericParam::new("N", GenericParamKind::Size)],
             body: InterfaceTypeSnapshot::Vector(
                 Box::new(InterfaceTypeSnapshot::SizedNumeric(
                     radix_module::semantic::Primitive::Float,
@@ -124,10 +121,7 @@ fn file_interface_preserves_generic_size_producer_declarations() {
     };
     assert_eq!(
         wrapper.params,
-        vec![InterfaceGenericParam {
-            name: "T".to_owned(),
-            kind: GenericParamKind::Type,
-        }]
+        vec![InterfaceGenericParam::new("T", GenericParamKind::Type)]
     );
 }
 

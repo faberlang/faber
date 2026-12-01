@@ -555,6 +555,8 @@ fn ensure_instance_failed_specialization_leaves_zero_torn_state() {
             dispatch: PendingTensorLimesDispatch::Deferred { policy_type: param_ty },
             span,
         }],
+        pending_sort_directions: Arc::new(Mutex::new(vec![])),
+        deferred_sort_directions: vec![],
         struct_field_types: None,
         struct_type_params: Default::default(),
     };
@@ -580,7 +582,12 @@ fn ensure_instance_failed_specialization_leaves_zero_torn_state() {
         function_index: index,
     };
 
-    let key = MirMonomorphizationKey { source, type_args: vec![MirType::semantic(concrete_ty)], shape_args: vec![] };
+    let key = MirMonomorphizationKey {
+        source,
+        type_args: vec![MirType::semantic(concrete_ty)],
+        shape_args: vec![],
+        policy_args: vec![],
+    };
     assert_eq!(state.ensure_instance(&template, &key, span), None);
 
     // Error was recorded, and ZERO state was torn:

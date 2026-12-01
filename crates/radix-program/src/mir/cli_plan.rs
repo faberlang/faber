@@ -1390,9 +1390,24 @@ pub(super) fn intern_param_symbols(
         |symbol: Symbol| -> Symbol { target_interner.intern(source_interner.resolve(symbol)) };
     for index in 0..source_types.type_count() {
         let type_index = u32::try_from(index).unwrap_or(u32::MAX);
-        if let Type::Param(symbol) = source_types.get(TypeId(type_index)) {
-            let remapped = intern_by_name(*symbol);
-            map.insert(*symbol, remapped);
+        match source_types.get(TypeId(type_index)) {
+            Type::Param(symbol) => {
+                let remapped = intern_by_name(*symbol);
+                map.insert(*symbol, remapped);
+            }
+            Type::Applied(_, args) => {
+                for arg in args {
+                    if let radix_types::AppliedArg::Policy(
+                        radix_types::GenericPolicyArg::Policy(symbol)
+                        | radix_types::GenericPolicyArg::Param(symbol),
+                    ) = arg
+                    {
+                        let remapped = intern_by_name(*symbol);
+                        map.insert(*symbol, remapped);
+                    }
+                }
+            }
+            _ => {}
         }
     }
     // Shape dims (`tensor<f32, [D, Q]>`) are index params, a separate symbol
@@ -2007,7 +2022,26 @@ pub(super) fn import_semantic_type_with_nominal(
                         import_index_expr_with_nominal(source, target, id, nominal),
                     ),
                     radix_types::AppliedArg::Policy(policy) => {
-                        radix_types::AppliedArg::Policy(policy)
+                        let remapped = match policy {
+                            radix_types::GenericPolicyArg::Policy(sym) => {
+                                radix_types::GenericPolicyArg::Policy(
+                                    nominal
+                                        .and_then(|ctx| ctx.param_symbols.get(&sym).copied())
+                                        .unwrap_or(sym),
+                                )
+                            }
+                            radix_types::GenericPolicyArg::Param(sym) => {
+                                radix_types::GenericPolicyArg::Param(
+                                    nominal
+                                        .and_then(|ctx| ctx.param_symbols.get(&sym).copied())
+                                        .unwrap_or(sym),
+                                )
+                            }
+                            radix_types::GenericPolicyArg::Infer(var) => {
+                                radix_types::GenericPolicyArg::Infer(var)
+                            }
+                        };
+                        radix_types::AppliedArg::Policy(remapped)
                     }
                 })
                 .collect();

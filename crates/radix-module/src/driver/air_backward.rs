@@ -653,7 +653,12 @@ pub(super) fn finalize_air_backward_shapes(
                     span: None,
                 });
             };
-            let key = MirMonomorphizationKey { source, type_args: Vec::new(), shape_args: shape_args.clone() };
+            let key = MirMonomorphizationKey {
+                source,
+                type_args: Vec::new(),
+                shape_args: shape_args.clone(),
+                policy_args: Vec::new(),
+            };
             instance_ids.insert(key.clone(), instance.id);
             instance_return_types.insert(key.clone(), instance.return_ty);
             monomorphizations.push(crate::mir::MirMonomorphization { key, function: instance.id });
@@ -802,7 +807,12 @@ pub(super) fn rewrite_air_backward_calls(
                             .map(|shape| canonical_index(types, shape))
                     })
                     .collect::<Vec<_>>();
-                let key = MirMonomorphizationKey { source: *source, type_args: Vec::new(), shape_args };
+                let key = MirMonomorphizationKey {
+                    source: *source,
+                    type_args: Vec::new(),
+                    shape_args,
+                    policy_args: Vec::new(),
+                };
                 let Some(&target) = instances.get(&key) else {
                     return Err(SpannedCodegenError {
                         message: "generic call signature has unresolved type parameter".to_owned(),

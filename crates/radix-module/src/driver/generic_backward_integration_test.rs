@@ -698,7 +698,12 @@ fn chained_companion_call_reads_the_rewritten_destination_type() {
     let mut instances = handroll::FxHashMap::default();
     let mut instance_return_types = handroll::FxHashMap::default();
     for (source, id) in [(first, 21), (second, 22)] {
-        let key = MirMonomorphizationKey { source, type_args: Vec::new(), shape_args: vec![concrete_shape] };
+        let key = MirMonomorphizationKey {
+            source,
+            type_args: Vec::new(),
+            shape_args: vec![concrete_shape],
+            policy_args: Vec::new(),
+        };
         instances.insert(key.clone(), MirFunctionId(id));
         instance_return_types.insert(key, concrete);
     }

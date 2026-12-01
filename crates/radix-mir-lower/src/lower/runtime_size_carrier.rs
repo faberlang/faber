@@ -19,7 +19,7 @@ pub(super) fn ensure_runtime_scalar_parameter_indices(hir: &radix_hir::HirModule
             let size_params = function
                 .type_params
                 .iter()
-                .filter(|parameter| !parameter.is_typus())
+                .filter(|parameter| parameter.kind == radix_syntax::GenericParamKind::Size)
                 .count();
             self.0 = self.0.max(
                 function
@@ -46,7 +46,10 @@ impl super::FunctionBuilder<'_> {
     /// parameter witness. Calls may supply these only through explicit size arguments; generic
     /// inference without a declared carrier remains fail-closed.
     pub(super) fn add_missing_size_carrier_params(&mut self, params: &[HirTypeParam], span: Span) {
-        for parameter in params.iter().filter(|parameter| !parameter.is_typus()) {
+        for parameter in params
+            .iter()
+            .filter(|parameter| parameter.kind == radix_syntax::GenericParamKind::Size)
+        {
             if self
                 .signature
                 .size_param_sources

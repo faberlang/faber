@@ -1674,8 +1674,11 @@ fn function_sig_binder_rejects_async_mismatch() {
         &types,
         &expected,
         &actual,
-        &mut generic_bindings,
-        &mut shape_bindings,
+        &mut WitnessEnv {
+            generic: &mut generic_bindings,
+            shape: &mut shape_bindings,
+            policy: None,
+        },
         &mut seen,
     ));
 }
@@ -1694,8 +1697,11 @@ fn function_sig_binder_rejects_generator_mismatch() {
         &types,
         &expected,
         &actual,
-        &mut generic_bindings,
-        &mut shape_bindings,
+        &mut WitnessEnv {
+            generic: &mut generic_bindings,
+            shape: &mut shape_bindings,
+            policy: None,
+        },
         &mut seen,
     ));
 }
@@ -1716,8 +1722,11 @@ fn function_sig_binder_binds_matching_modifiers() {
         &types,
         &expected,
         &actual,
-        &mut generic_bindings,
-        &mut shape_bindings,
+        &mut WitnessEnv {
+            generic: &mut generic_bindings,
+            shape: &mut shape_bindings,
+            policy: None,
+        },
         &mut seen,
     ));
     assert_eq!(
@@ -1795,8 +1804,11 @@ fn function_sig_binder_rejects_sponte_mismatch() {
         &types,
         &expected,
         &actual,
-        &mut generic_bindings,
-        &mut shape_bindings,
+        &mut WitnessEnv {
+            generic: &mut generic_bindings,
+            shape: &mut shape_bindings,
+            policy: None,
+        },
         &mut seen,
     ));
 }

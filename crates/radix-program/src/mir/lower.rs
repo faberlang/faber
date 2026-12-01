@@ -1650,6 +1650,11 @@ fn remap_templates_text_symbols<'a>(
             param.name = remap_symbol(param.name, &source, target);
         }
     }
+    for mono in &mut lowered.monomorphizations {
+        for policy in &mut mono.key.policy_args {
+            *policy = remap_symbol(*policy, &source, target);
+        }
+    }
     lowered
 }
 
@@ -1676,6 +1681,9 @@ fn rewrite_generic_identity<'a>(
             .unwrap_or(source)
     };
     for site in &mut lowered.tensor_edge_policy_metadata.generic_limes {
+        site.source = rewrite_def(site.source);
+    }
+    for site in &mut lowered.tensor_edge_policy_metadata.generic_sorts {
         site.source = rewrite_def(site.source);
     }
     for mono in &mut lowered.monomorphizations {
@@ -1877,6 +1885,11 @@ fn merge_tensor_edge_policy_metadata(
     for site in &incoming.generic_limes {
         if !target.generic_limes.contains(site) {
             target.generic_limes.push(*site);
+        }
+    }
+    for site in &incoming.generic_sorts {
+        if !target.generic_sorts.contains(site) {
+            target.generic_sorts.push(*site);
         }
     }
 }

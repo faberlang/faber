@@ -562,15 +562,25 @@ impl Resolver {
         let implements = self.import_struct_implements(strukt, ctx.types, ctx.interner);
         skipped.extend(field_skipped);
         skipped.extend(method_skipped);
+        let mut struct_def = None;
         for projected_member in &projected.projected_members {
             let member_sym = ctx.interner.intern(projected_member);
             if let Some(ImportedFileExport::Struct(existing)) =
                 imported.exports.get_mut(&member_sym)
             {
+                struct_def = Some(existing.def_id);
                 existing.fields.clone_from(&fields);
                 existing.methods.clone_from(&methods);
                 existing.implements.clone_from(&implements);
             }
+        }
+        if let Some(def_id) = struct_def {
+            self.register_imported_generic_param_descriptors(
+                def_id,
+                &strukt.params,
+                ctx.types,
+                ctx.interner,
+            );
         }
     }
 
@@ -586,6 +596,12 @@ impl Resolver {
             if let Some(ImportedFileExport::Type(existing)) = imported.exports.get(&member_sym)
                 && let Some(enum_def) = existing.def_id
             {
+                self.register_imported_generic_param_descriptors(
+                    enum_def,
+                    &nominal.params,
+                    ctx.types,
+                    ctx.interner,
+                );
                 self.import_enum_variants_partial(enum_def, nominal, ctx.types, ctx.interner);
             }
         }
@@ -611,13 +627,80 @@ impl Resolver {
             ctx.interner,
         );
         skipped.extend(method_skipped);
+        let mut interface_def = None;
         for projected_member in &projected.projected_members {
             let member_sym = ctx.interner.intern(projected_member);
             if let Some(ImportedFileExport::Type(existing)) = imported.exports.get_mut(&member_sym)
             {
+                interface_def = existing.def_id;
                 existing.methods.clone_from(&methods);
             }
         }
+        if let Some(def_id) = interface_def {
+            self.register_imported_generic_param_descriptors(
+                def_id,
+                &nominal.params,
+                ctx.types,
+                ctx.interner,
+            );
+        }
+    }
+
+    /// Rebuild and register generic parameter descriptors (including defaults and
+    /// policy domains) for an imported nominal type once all nominal shells exist.
+    fn register_imported_generic_param_descriptors(
+        &mut self,
+        def_id: DefId,
+        params: &[InterfaceGenericParam],
+        types: &mut TypeTable,
+        interner: &mut radix_lexer::Interner,
+    ) {
+        if params.is_empty() {
+            return;
+        }
+        let descriptors: Vec<radix_types::GenericParamDescriptor> = params
+            .iter()
+            .map(|param| {
+                let default = param.default.as_ref().and_then(|default| match default {
+                    crate::file_interface::InterfaceGenericParamDefault::Typus(snapshot) => {
+                        import_interface_type_with_resolver(snapshot, types, interner, self)
+                            .ok()
+                            .map(radix_types::SemanticGenericParamDefault::Type)
+                    }
+                    crate::file_interface::InterfaceGenericParamDefault::Magnitudo(value) => {
+                        Some(radix_types::SemanticGenericParamDefault::Size(*value))
+                    }
+                    crate::file_interface::InterfaceGenericParamDefault::Via(member) => {
+                        Some(radix_types::SemanticGenericParamDefault::PolicyName(
+                            interner.intern(member),
+                        ))
+                    }
+                });
+                let domain = param
+                    .domain
+                    .as_ref()
+                    .map(|members| radix_types::PolicyDomain {
+                        members: members
+                            .iter()
+                            .map(|member| interner.intern(member))
+                            .collect(),
+                    });
+                radix_types::GenericParamDescriptor {
+                    name: interner.intern(&param.name),
+                    sort: match param.kind {
+                        radix_syntax::GenericParamKind::Type => radix_types::GenericParamSort::Type,
+                        radix_syntax::GenericParamKind::Size => radix_types::GenericParamSort::Size,
+                        radix_syntax::GenericParamKind::Policy => {
+                            radix_types::GenericParamSort::Policy
+                        }
+                    },
+                    constraint: radix_types::TypeParamConstraint::Any,
+                    default,
+                    domain,
+                }
+            })
+            .collect();
+        self.register_generic_param_descriptors(def_id, descriptors);
     }
 
     /// Phase 3 per namespace: install function exports (signatures may name imported nominals).

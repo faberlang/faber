@@ -7370,3 +7370,49 @@ fn lowers_formata_hole_inferred_from_expected_tensor() {
     assert!(dump.contains("runtime collection tensor_reshape"), "{dump}");
     assert!(!dump.contains("method call before runtime/provider MIR lowering"));
 }
+
+#[test]
+fn generic_struct_with_direction_policy_monomorphizes_and_validates() {
+    let source = r#"+++
+locale = "en"
++++
+
+class Box<K, via Dir ∈ [asc, desc] = asc> {
+    mut list<K> index = []
+
+    fn put(K key) → void {
+        insert<K, via Dir>(mut self.index, key)
+    }
+
+    fn keys() → list<K> {
+        return self.index
+    }
+}
+
+fn empty<K, via Dir ∈ [asc, desc] = asc>() → Box<K, via Dir> {
+    return Box {}
+}
+
+@ private
+fn insert<K, via Dir ∈ [asc, desc]>(mut list<K> index, K key) → void {
+    index.append(key)
+    index.sort<via Dir>()
+}
+
+main {
+    mut Box<string, via asc> a ← empty<string, via asc>()
+    mut Box<string, via desc> d ← empty<string, via desc>()
+    a.put("b")
+    a.put("a")
+    d.put("b")
+    d.put("a")
+    assert a.keys().length() ≡ 2
+    assert d.keys().length() ≡ 2
+}
+"#;
+    let session = Session::new(Config::default().with_target(Target::MirClif));
+    let unit =
+        crate::driver::analyze_source(&session, "box.fab", source, AnalyzeRequest::default()).expect("Box analyzes");
+    lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("generic struct with asc and desc direction policies lowers to validated MIR");
+}

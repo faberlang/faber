@@ -286,11 +286,13 @@ fn package_mir_monomorphization_key_distinguishes_shapes() {
         source,
         type_args: Vec::new(),
         shape_args: vec![radix_module::semantic::IndexId(2)],
+        policy_args: Vec::new(),
     };
     let eight = radix_mir::MirMonomorphizationKey {
         source,
         type_args: Vec::new(),
         shape_args: vec![radix_module::semantic::IndexId(8)],
+        policy_args: Vec::new(),
     };
     assert_ne!(two, eight, "distinct shapes must not share a key");
     let mut index = std::collections::HashMap::new();

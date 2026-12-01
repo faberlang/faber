@@ -19,7 +19,7 @@
 use super::{
     DuplicateFunctionFinder, FunctionScope, FunctionShape, GenericTypeBindings, Validator,
 };
-use crate::generic::MirShapeBindings;
+use crate::generic::{MirPolicyBindings, MirShapeBindings};
 use crate::visit::{block_successors, terminator_successors};
 use crate::{
     MirBlock, MirBlockId, MirCallee, MirFunction, MirFunctionId, MirIntrinsic, MirStatement,
@@ -174,6 +174,7 @@ impl Validator<'_, '_> {
                 // generic witnesses that contradict those supplied by arguments.
                 let mut generic_bindings = GenericTypeBindings::default();
                 let mut shape_bindings = MirShapeBindings::default();
+                let mut policy_bindings = MirPolicyBindings::default();
                 self.validate_call_args(
                     scope,
                     sig.as_ref(),
@@ -182,6 +183,7 @@ impl Validator<'_, '_> {
                     stmt.span,
                     &mut generic_bindings,
                     &mut shape_bindings,
+                    &mut policy_bindings,
                 );
                 if !self.call_destination_matches_shape_check(
                     scope,
@@ -197,6 +199,7 @@ impl Validator<'_, '_> {
                         stmt.span,
                         &mut generic_bindings,
                         &mut shape_bindings,
+                        &mut policy_bindings,
                     );
                 }
             }
@@ -345,6 +348,7 @@ impl Validator<'_, '_> {
         let sig = self.validate_callee(scope, callee, terminator.span, cursor_settle);
         let mut generic_bindings = GenericTypeBindings::default();
         let mut shape_bindings = MirShapeBindings::default();
+        let mut policy_bindings = MirPolicyBindings::default();
         self.validate_call_args(
             scope,
             sig.as_ref(),
@@ -353,6 +357,7 @@ impl Validator<'_, '_> {
             terminator.span,
             &mut generic_bindings,
             &mut shape_bindings,
+            &mut policy_bindings,
         );
         if !self.call_destination_matches_shape_check(
             scope,
@@ -368,6 +373,7 @@ impl Validator<'_, '_> {
                 terminator.span,
                 &mut generic_bindings,
                 &mut shape_bindings,
+                &mut policy_bindings,
             );
         }
         let error_place_ty = self.validate_place(scope, error_place, terminator.span);
@@ -393,6 +399,7 @@ impl Validator<'_, '_> {
                     place_ty,
                     &mut generic_bindings,
                     &mut shape_bindings,
+                    &mut policy_bindings,
                     terminator.span,
                     "try_call error place type mismatch",
                 );
@@ -400,6 +407,7 @@ impl Validator<'_, '_> {
                     error_ty,
                     &generic_bindings,
                     &shape_bindings,
+                    &policy_bindings,
                     terminator.span,
                 ) {
                     self.require_assignable(

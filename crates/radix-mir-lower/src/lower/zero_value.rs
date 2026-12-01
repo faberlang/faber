@@ -27,7 +27,8 @@ impl FunctionBuilder<'_> {
         mir_ty: MirType,
         span: Span,
     ) -> Option<MirOperand> {
-        let fields = self.materialize_struct_fields(def_id, &[], &aggregate::StructFieldFill::AllZero, span)?;
+        let fields =
+            self.materialize_struct_fields(def_id, Some(mir_ty), &[], &aggregate::StructFieldFill::AllZero, span)?;
         Some(self.construct_temp(
             MirAggregateKind::Struct(def_id),
             MirAggregateFields::Named(fields),

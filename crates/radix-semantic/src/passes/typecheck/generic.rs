@@ -1010,7 +1010,7 @@ impl TypeChecker<'_> {
                             .generics
                             .policy_domains
                             .get(&sym)
-                            .is_some_and(|source| source.is_subset_of(target))
+                            .is_some_and(|source| self.policy_domain_is_subset_of(source, target))
                     {
                         self.invalid_operand_types_with_args(
                             "policy_domain_not_subset",
@@ -1023,8 +1023,7 @@ impl TypeChecker<'_> {
                 }
             }
             if let Some(domain) = &param.domain {
-                let member = self.interner.and_then(|interner| interner.lookup(&name));
-                if !member.is_some_and(|sym| domain.contains(sym)) {
+                if !self.concrete_policy_in_domain(&name, domain) {
                     self.invalid_operand_types_with_args(
                         "policy_arg_outside_domain",
                         span,
@@ -2269,20 +2268,80 @@ impl TypeChecker<'_> {
 
     /// Policy witness of an explicit `via` argument: an enclosing `via V`
     /// parameter forwards as `GenericPolicyArg::Param(V)`, any other policy
-    /// name resolves to `GenericPolicyArg::Policy(sym)`, and `via _` returns
-    /// `None` so the slot remains unbound for call-argument/expected-type
-    /// inference while still consuming its positional parameter.
+    /// name resolves to `GenericPolicyArg::Policy(sym)` (with locale-sealed
+    /// sort direction words canonicalized to `ascendens`/`descendens`), and
+    /// `via _` returns `None` so the slot remains unbound for
+    /// call-argument/expected-type inference while still consuming its
+    /// positional parameter.
     fn explicit_policy_witness(&self, ty: TypeId) -> Option<radix_types::GenericPolicyArg> {
         let name = self.explicit_policy_of(ty)?;
         if name == "_" {
             return None;
         }
-        let sym = self.interner?.lookup(name)?;
+        let interner = self.interner?;
+        let sym = interner.lookup(name)?;
         if self.is_policy_param_symbol(sym) {
             Some(radix_types::GenericPolicyArg::Param(sym))
+        } else if let Some(canonical) = crate::lower::policy_domain::canonical_direction_policy_word(
+            name,
+            self.config.locale_pack,
+        ) && let Some(canonical_sym) = interner.lookup(canonical)
+        {
+            Some(radix_types::GenericPolicyArg::Policy(canonical_sym))
         } else {
             Some(radix_types::GenericPolicyArg::Policy(sym))
         }
+    }
+
+    /// True when an authored concrete policy spelling `name` satisfies `domain`
+    /// under the active reader locale pack.
+    fn concrete_policy_in_domain(&self, name: &str, domain: &radix_types::PolicyDomain) -> bool {
+        let Some(interner) = self.interner else {
+            return false;
+        };
+        let is_direction_domain = domain.members.iter().any(|member| {
+            crate::lower::policy_domain::is_canonical_direction_key(interner.resolve(*member))
+        });
+        if is_direction_domain {
+            return crate::lower::policy_domain::canonical_direction_policy_word(
+                name,
+                self.config.locale_pack,
+            )
+            .and_then(|canonical| interner.lookup(canonical))
+            .is_some_and(|sym| domain.contains(sym));
+        }
+        interner
+            .lookup(name)
+            .is_some_and(|sym| domain.contains(sym))
+    }
+
+    /// True when every member of an authored enclosing policy domain `source`
+    /// satisfies a canonicalized target `domain`.
+    fn policy_domain_is_subset_of(
+        &self,
+        source: &radix_types::PolicyDomain,
+        target: &radix_types::PolicyDomain,
+    ) -> bool {
+        let Some(interner) = self.interner else {
+            return source.is_subset_of(target);
+        };
+        source.members.iter().all(|member| {
+            let word = interner.resolve(*member);
+            if let Some(canonical) = crate::lower::policy_domain::canonical_direction_policy_word(
+                word,
+                self.config.locale_pack,
+            ) {
+                return interner
+                    .lookup(canonical)
+                    .is_some_and(|sym| target.contains(sym));
+            }
+            if self.config.locale_pack.is_some()
+                && crate::lower::policy_domain::is_canonical_direction_key(word)
+            {
+                return false;
+            }
+            target.contains(*member)
+        })
     }
 
     /// Bind the policy-marked partition to `via` descriptors in declaration order.
@@ -2496,7 +2555,17 @@ impl TypeChecker<'_> {
                         } else {
                             let (policy, default_is_canonical) = match param.default {
                                 Some(SemanticGenericParamDefault::PolicyName(member)) => {
-                                    (radix_types::GenericPolicyArg::Policy(member), false)
+                                    let canonical = self
+                                        .interner
+                                        .and_then(|interner| {
+                                            crate::lower::policy_domain::canonical_direction_policy_word(
+                                                interner.resolve(member),
+                                                self.config.locale_pack,
+                                            )
+                                            .and_then(|key| interner.lookup(key))
+                                        })
+                                        .unwrap_or(member);
+                                    (radix_types::GenericPolicyArg::Policy(canonical), false)
                                 }
                                 Some(SemanticGenericParamDefault::Policy(policy)) => (policy, true),
                                 _ => return None,
@@ -2513,7 +2582,8 @@ impl TypeChecker<'_> {
                                     }
                                 } else {
                                     // Catalog defaults carry canonical Latin keys, while authored
-                                    // `PolicyName` defaults stay sealed to the active reader pack.
+                                    // `PolicyName` defaults stay sealed to the active reader pack
+                                    // (apart from cross-locale canonicalized direction keys).
                                     let pack = (!default_is_canonical)
                                         .then_some(self.config.locale_pack)
                                         .flatten();
@@ -2522,6 +2592,7 @@ impl TypeChecker<'_> {
                                         .map(|interner| interner.resolve(member).to_owned())
                                         .filter(|name| {
                                             !name.is_empty()
+                                                && !crate::lower::policy_domain::is_canonical_direction_key(name)
                                                 && !is_valid_concrete_policy_name(name, pack)
                                         });
                                     if let Some(name) = invalid {
@@ -2795,6 +2866,7 @@ impl TypeChecker<'_> {
                         return true;
                     }
                 } else if !name.is_empty()
+                    && !crate::lower::policy_domain::is_canonical_direction_key(&name)
                     && !is_valid_concrete_policy_name(&name, self.config.locale_pack)
                 {
                     self.invalid_operand_types_with_args(
@@ -2970,34 +3042,80 @@ impl TypeChecker<'_> {
             }
             Type::Applied(base, args) => {
                 self.validate_applied_policy_args_inner(base, span, seen);
-                for arg in args {
+                let descriptors: Option<Vec<radix_types::GenericParamDescriptor>> =
+                    match self.types.get(base) {
+                        Type::Struct(def_id) | Type::Enum(def_id) | Type::Interface(def_id) => self
+                            .resolver
+                            .generic_param_descriptors(*def_id)
+                            .map(<[radix_types::GenericParamDescriptor]>::to_vec),
+                        _ => None,
+                    };
+                for (index, arg) in args.into_iter().enumerate() {
+                    let param_domain = descriptors
+                        .as_deref()
+                        .and_then(|list| list.get(index))
+                        .and_then(|param| param.domain.as_ref());
                     match arg {
                         radix_types::AppliedArg::Type(inner) => {
                             self.validate_applied_policy_args_inner(inner, span, seen);
                         }
                         radix_types::AppliedArg::Size(_) => {}
                         radix_types::AppliedArg::Policy(policy) => {
-                            if let radix_types::GenericPolicyArg::Policy(sym) =
-                                self.resolve_policy(policy)
-                            {
-                                let Some(name) = self
-                                    .interner
-                                    .map(|interner| interner.resolve(sym).to_owned())
-                                else {
-                                    continue;
-                                };
-                                if !name.is_empty()
-                                    && !is_valid_concrete_policy_name(
+                            match self.resolve_policy(policy) {
+                                radix_types::GenericPolicyArg::Policy(sym) => {
+                                    let Some(name) = self
+                                        .interner
+                                        .map(|interner| interner.resolve(sym).to_owned())
+                                    else {
+                                        continue;
+                                    };
+                                    if name.is_empty() {
+                                        continue;
+                                    }
+                                    if let Some(domain) = param_domain {
+                                        if !domain.contains(sym) {
+                                            self.invalid_operand_types_with_args(
+                                                "policy_arg_outside_domain",
+                                                span,
+                                                &[("policy", name)],
+                                            );
+                                        }
+                                    } else if !crate::lower::policy_domain::is_canonical_direction_key(
+                                        &name,
+                                    ) && !is_valid_concrete_policy_name(
                                         &name,
                                         self.config.locale_pack,
-                                    )
-                                {
-                                    self.invalid_operand_types_with_args(
-                                        ISSUE_GENERIC_POLICY_ARG_INVALID,
-                                        span,
-                                        &[("policy", name)],
-                                    );
+                                    ) {
+                                        self.invalid_operand_types_with_args(
+                                            ISSUE_GENERIC_POLICY_ARG_INVALID,
+                                            span,
+                                            &[("policy", name)],
+                                        );
+                                    }
                                 }
+                                radix_types::GenericPolicyArg::Param(sym) => {
+                                    if let Some(target) = param_domain
+                                        && !self
+                                            .fn_scope
+                                            .generics
+                                            .policy_domains
+                                            .get(&sym)
+                                            .is_some_and(|source| {
+                                                self.policy_domain_is_subset_of(source, target)
+                                            })
+                                    {
+                                        let name = self
+                                            .interner
+                                            .map(|interner| interner.resolve(sym).to_owned())
+                                            .unwrap_or_default();
+                                        self.invalid_operand_types_with_args(
+                                            "policy_domain_not_subset",
+                                            span,
+                                            &[("policy", name)],
+                                        );
+                                    }
+                                }
+                                radix_types::GenericPolicyArg::Infer(_) => {}
                             }
                         }
                     }

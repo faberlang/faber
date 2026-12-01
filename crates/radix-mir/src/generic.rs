@@ -78,6 +78,22 @@ pub type MirGenericBindings = FxHashMap<Symbol, MirType>;
 /// consult a runtime shape-check side table.
 pub type MirShapeBindings = FxHashMap<Symbol, IndexId>;
 
+/// Policy-parameter witnesses parallel to [`MirGenericBindings`], mapping each
+/// formal `via` parameter symbol to its bound canonical policy word symbol.
+pub type MirPolicyBindings = FxHashMap<Symbol, Symbol>;
+
+struct WitnessEnv<'a> {
+    generic: &'a mut MirGenericBindings,
+    shape: &'a mut MirShapeBindings,
+    policy: Option<&'a mut MirPolicyBindings>,
+}
+
+struct InstantiateEnv<'a> {
+    generic: &'a MirGenericBindings,
+    shape: &'a MirShapeBindings,
+    policy: Option<&'a MirPolicyBindings>,
+}
+
 /// Substitution failure for a caller to report or, for missing metadata, explicitly defer.
 ///
 /// Construction does not emit a diagnostic. The message distinguishes an unresolved type
@@ -175,6 +191,45 @@ pub fn bind_generic_type_witness_with_shapes(
     generic_bindings: &mut MirGenericBindings,
     shape_bindings: &mut MirShapeBindings,
 ) -> bool {
+    bind_generic_type_witness_inner(
+        types,
+        expected,
+        actual,
+        &mut WitnessEnv {
+            generic: generic_bindings,
+            shape: shape_bindings,
+            policy: None,
+        },
+    )
+}
+
+/// Bind type, size, and `via` policy witnesses by structurally walking `expected` against `actual`.
+pub fn bind_generic_type_witness_with_policies(
+    types: &TypeTable,
+    expected: MirType,
+    actual: MirType,
+    generic_bindings: &mut MirGenericBindings,
+    shape_bindings: &mut MirShapeBindings,
+    policy_bindings: &mut MirPolicyBindings,
+) -> bool {
+    bind_generic_type_witness_inner(
+        types,
+        expected,
+        actual,
+        &mut WitnessEnv {
+            generic: generic_bindings,
+            shape: shape_bindings,
+            policy: Some(policy_bindings),
+        },
+    )
+}
+
+fn bind_generic_type_witness_inner(
+    types: &TypeTable,
+    expected: MirType,
+    actual: MirType,
+    env: &mut WitnessEnv<'_>,
+) -> bool {
     // Nongeneric compatibility belongs to the caller's ordinary type checks; this walk exists
     // to infer witnesses, not to replace assignability validation at the call boundary.
     if !type_contains_param(types, expected.semantic_id()) {
@@ -185,8 +240,7 @@ pub fn bind_generic_type_witness_with_shapes(
         types,
         expected.semantic_id(),
         actual.semantic_id(),
-        generic_bindings,
-        shape_bindings,
+        env,
         &mut seen,
     )
 }
@@ -203,14 +257,13 @@ fn try_bind_generic_type_witness(
     types: &TypeTable,
     expected: TypeId,
     actual: TypeId,
-    generic_bindings: &mut MirGenericBindings,
-    shape_bindings: &mut MirShapeBindings,
+    env: &mut WitnessEnv<'_>,
     seen: &mut FxHashSet<TypeId>,
 ) -> bool {
     // Param binds to the actual TypeId as-is, including when actual is Alias.
     // That precedence must stay above Alias peeling on the actual side.
     if let Type::Param(sym) = types.get(expected) {
-        return bind_type_param(types, *sym, actual, generic_bindings);
+        return bind_type_param(types, *sym, actual, env.generic);
     }
 
     if let Type::Alias(_, inner) = types.get(expected) {
@@ -218,14 +271,7 @@ fn try_bind_generic_type_witness(
             return false;
         }
         let inner = *inner;
-        let ok = try_bind_generic_type_witness(
-            types,
-            inner,
-            actual,
-            generic_bindings,
-            shape_bindings,
-            seen,
-        );
+        let ok = try_bind_generic_type_witness(types, inner, actual, env, seen);
         seen.remove(&expected);
         return ok;
     }
@@ -235,14 +281,7 @@ fn try_bind_generic_type_witness(
             return false;
         }
         let inner = *inner;
-        let ok = try_bind_generic_type_witness(
-            types,
-            expected,
-            inner,
-            generic_bindings,
-            shape_bindings,
-            seen,
-        );
+        let ok = try_bind_generic_type_witness(types, expected, inner, env, seen);
         seen.remove(&actual);
         return ok;
     }
@@ -251,27 +290,13 @@ fn try_bind_generic_type_witness(
     // flowing into a nullable expectation share witness inference.
     if let Some(expected_inner) = types.nullable_inner(expected) {
         if let Some(actual_inner) = types.nullable_inner(actual) {
-            return try_bind_generic_type_witness(
-                types,
-                expected_inner,
-                actual_inner,
-                generic_bindings,
-                shape_bindings,
-                seen,
-            );
+            return try_bind_generic_type_witness(types, expected_inner, actual_inner, env, seen);
         }
         if !matches!(
             types.get(actual),
             Type::Primitive(radix_types::Primitive::None)
         ) {
-            return try_bind_generic_type_witness(
-                types,
-                expected_inner,
-                actual,
-                generic_bindings,
-                shape_bindings,
-                seen,
-            );
+            return try_bind_generic_type_witness(types, expected_inner, actual, env, seen);
         }
     }
 
@@ -285,14 +310,7 @@ fn try_bind_generic_type_witness(
         | (Type::Range(expected_inner, _), Type::Range(actual_inner, _))
         | (Type::Option(expected_inner), Type::Option(actual_inner))
         | (Type::Complex(expected_inner), Type::Complex(actual_inner)) => {
-            try_bind_generic_type_witness(
-                types,
-                *expected_inner,
-                *actual_inner,
-                generic_bindings,
-                shape_bindings,
-                seen,
-            )
+            try_bind_generic_type_witness(types, *expected_inner, *actual_inner, env, seen)
         }
         (
             Type::Tensor(expected_inner, expected_shape),
@@ -310,15 +328,8 @@ fn try_bind_generic_type_witness(
             Type::Sparse(expected_inner, expected_shape),
             Type::Sparse(actual_inner, actual_shape),
         ) => {
-            try_bind_index_witness(types, *expected_shape, *actual_shape, shape_bindings)
-                && try_bind_generic_type_witness(
-                    types,
-                    *expected_inner,
-                    *actual_inner,
-                    generic_bindings,
-                    shape_bindings,
-                    seen,
-                )
+            try_bind_index_witness(types, *expected_shape, *actual_shape, env.shape)
+                && try_bind_generic_type_witness(types, *expected_inner, *actual_inner, env, seen)
         }
         (
             Type::BoundedArray {
@@ -332,14 +343,8 @@ fn try_bind_generic_type_witness(
             let Some(byte_element) = types.find_equal(&Type::Bits(BitsWidth::B8)) else {
                 return false;
             };
-            try_bind_generic_type_witness(
-                types,
-                *expected_element,
-                byte_element,
-                generic_bindings,
-                shape_bindings,
-                seen,
-            ) && try_bind_index_witness(types, *expected_capacity, *actual_capacity, shape_bindings)
+            try_bind_generic_type_witness(types, *expected_element, byte_element, env, seen)
+                && try_bind_index_witness(types, *expected_capacity, *actual_capacity, env.shape)
         }
         (
             Type::Words {
@@ -356,7 +361,7 @@ fn try_bind_generic_type_witness(
             Type::Pages {
                 count: actual_count,
             },
-        ) => try_bind_index_witness(types, *expected_count, *actual_count, shape_bindings),
+        ) => try_bind_index_witness(types, *expected_count, *actual_count, env.shape),
         (
             Type::SymbolicFloat {
                 sign: es,
@@ -369,9 +374,9 @@ fn try_bind_generic_type_witness(
                 mant: am,
             },
         ) => {
-            try_bind_index_witness(types, *es, *as_, shape_bindings)
-                && try_bind_index_witness(types, *ee, *ae, shape_bindings)
-                && try_bind_index_witness(types, *em, *am, shape_bindings)
+            try_bind_index_witness(types, *es, *as_, env.shape)
+                && try_bind_index_witness(types, *ee, *ae, env.shape)
+                && try_bind_index_witness(types, *em, *am, env.shape)
         }
         (
             Type::SymbolicFloat {
@@ -384,9 +389,9 @@ fn try_bind_generic_type_witness(
             let Some(fmt) = width.float_format() else {
                 return false;
             };
-            try_bind_index_literal(types, *es, u64::from(fmt.sign_bits()), shape_bindings)
-                && try_bind_index_literal(types, *ee, u64::from(fmt.exp_bits()), shape_bindings)
-                && try_bind_index_literal(types, *em, u64::from(fmt.mant_bits()), shape_bindings)
+            try_bind_index_literal(types, *es, u64::from(fmt.sign_bits()), env.shape)
+                && try_bind_index_literal(types, *ee, u64::from(fmt.exp_bits()), env.shape)
+                && try_bind_index_literal(types, *em, u64::from(fmt.mant_bits()), env.shape)
         }
         (
             Type::SymbolicFloat {
@@ -397,13 +402,13 @@ fn try_bind_generic_type_witness(
             Type::Primitive(radix_types::Primitive::Float),
         ) => {
             let fmt = radix_types::FloatFormat::F64;
-            try_bind_index_literal(types, *es, u64::from(fmt.sign_bits()), shape_bindings)
-                && try_bind_index_literal(types, *ee, u64::from(fmt.exp_bits()), shape_bindings)
-                && try_bind_index_literal(types, *em, u64::from(fmt.mant_bits()), shape_bindings)
+            try_bind_index_literal(types, *es, u64::from(fmt.sign_bits()), env.shape)
+                && try_bind_index_literal(types, *ee, u64::from(fmt.exp_bits()), env.shape)
+                && try_bind_index_literal(types, *em, u64::from(fmt.mant_bits()), env.shape)
         }
         (Type::SymbolicSigned { width: ew }, Type::SymbolicSigned { width: aw })
         | (Type::SymbolicUnsigned { width: ew }, Type::SymbolicUnsigned { width: aw }) => {
-            try_bind_index_witness(types, *ew, *aw, shape_bindings)
+            try_bind_index_witness(types, *ew, *aw, env.shape)
         }
         (
             Type::SymbolicSigned { width: ew },
@@ -412,9 +417,7 @@ fn try_bind_generic_type_witness(
             .is_signed_int()
             .then(|| width.int_bit_width())
             .flatten()
-            .is_some_and(|bits| {
-                try_bind_index_literal(types, *ew, u64::from(bits), shape_bindings)
-            }),
+            .is_some_and(|bits| try_bind_index_literal(types, *ew, u64::from(bits), env.shape)),
         (
             Type::SymbolicUnsigned { width: ew },
             Type::SizedNumeric(radix_types::Primitive::Int, width),
@@ -422,9 +425,7 @@ fn try_bind_generic_type_witness(
             .is_unsigned_int()
             .then(|| width.int_bit_width())
             .flatten()
-            .is_some_and(|bits| {
-                try_bind_index_literal(types, *ew, u64::from(bits), shape_bindings)
-            }),
+            .is_some_and(|bits| try_bind_index_literal(types, *ew, u64::from(bits), env.shape)),
         (
             Type::SymbolicSigned { width: ew },
             Type::Primitive(radix_types::Primitive::Int | radix_types::Primitive::Signed),
@@ -432,7 +433,7 @@ fn try_bind_generic_type_witness(
         | (
             Type::SymbolicUnsigned { width: ew },
             Type::Primitive(radix_types::Primitive::Unsigned),
-        ) => try_bind_index_literal(types, *ew, 64, shape_bindings),
+        ) => try_bind_index_literal(types, *ew, 64, env.shape),
         (
             Type::BoundedArray {
                 element: expected_element,
@@ -463,13 +464,12 @@ fn try_bind_generic_type_witness(
                 capacity: actual_capacity,
             },
         ) => {
-            try_bind_index_witness(types, *expected_capacity, *actual_capacity, shape_bindings)
+            try_bind_index_witness(types, *expected_capacity, *actual_capacity, env.shape)
                 && try_bind_generic_type_witness(
                     types,
                     *expected_element,
                     *actual_element,
-                    generic_bindings,
-                    shape_bindings,
+                    env,
                     seen,
                 )
         }
@@ -491,28 +491,14 @@ fn try_bind_generic_type_witness(
                     types,
                     *expected_element,
                     *actual_element,
-                    generic_bindings,
-                    shape_bindings,
+                    env,
                     seen,
                 )
         }
         (Type::Map(expected_key, expected_value), Type::Map(actual_key, actual_value))
         | (Type::Ledger(expected_key, expected_value), Type::Ledger(actual_key, actual_value)) => {
-            try_bind_generic_type_witness(
-                types,
-                *expected_key,
-                *actual_key,
-                generic_bindings,
-                shape_bindings,
-                seen,
-            ) && try_bind_generic_type_witness(
-                types,
-                *expected_value,
-                *actual_value,
-                generic_bindings,
-                shape_bindings,
-                seen,
-            )
+            try_bind_generic_type_witness(types, *expected_key, *actual_key, env, seen)
+                && try_bind_generic_type_witness(types, *expected_value, *actual_value, env, seen)
         }
         (Type::Tuple(expected_elements), Type::Tuple(actual_elements)) => {
             expected_elements.len() == actual_elements.len()
@@ -522,8 +508,7 @@ fn try_bind_generic_type_witness(
                             types,
                             *expected_element,
                             *actual_element,
-                            generic_bindings,
-                            shape_bindings,
+                            env,
                             seen,
                         )
                     },
@@ -532,25 +517,11 @@ fn try_bind_generic_type_witness(
         (Type::Ref(expected_mode, expected_inner), Type::Ref(actual_mode, actual_inner))
             if expected_mode == actual_mode =>
         {
-            try_bind_generic_type_witness(
-                types,
-                *expected_inner,
-                *actual_inner,
-                generic_bindings,
-                shape_bindings,
-                seen,
-            )
+            try_bind_generic_type_witness(types, *expected_inner, *actual_inner, env, seen)
         }
         (Type::Applied(expected_base, expected_args), Type::Applied(actual_base, actual_args)) => {
             expected_args.len() == actual_args.len()
-                && try_bind_generic_type_witness(
-                    types,
-                    *expected_base,
-                    *actual_base,
-                    generic_bindings,
-                    shape_bindings,
-                    seen,
-                )
+                && try_bind_generic_type_witness(types, *expected_base, *actual_base, env, seen)
                 && expected_args
                     .iter()
                     .zip(actual_args.iter())
@@ -559,50 +530,64 @@ fn try_bind_generic_type_witness(
                             (
                                 radix_types::AppliedArg::Type(expected),
                                 radix_types::AppliedArg::Type(actual),
-                            ) => try_bind_generic_type_witness(
-                                types,
-                                *expected,
-                                *actual,
-                                generic_bindings,
-                                shape_bindings,
-                                seen,
-                            ),
+                            ) => {
+                                try_bind_generic_type_witness(types, *expected, *actual, env, seen)
+                            }
                             (
                                 radix_types::AppliedArg::Size(expected),
                                 radix_types::AppliedArg::Size(actual),
-                            ) => try_bind_index_witness(types, *expected, *actual, shape_bindings),
+                            ) => try_bind_index_witness(types, *expected, *actual, env.shape),
                             (
                                 radix_types::AppliedArg::Policy(expected),
                                 radix_types::AppliedArg::Policy(actual),
-                            ) => expected == actual,
-                            // Distinct argument sorts cannot stand in for one another.
+                            ) => bind_policy_arg(*expected, *actual, env.policy.as_deref_mut()),
+                            // A size or policy argument cannot stand in for another sort.
                             _ => false,
                         },
                     )
         }
-        (Type::Union(expected_members), Type::Union(actual_members)) => try_bind_union_members(
-            types,
-            expected_members,
-            actual_members,
-            generic_bindings,
-            shape_bindings,
-            seen,
-        ),
+        (Type::Union(expected_members), Type::Union(actual_members)) => {
+            try_bind_union_members(types, expected_members, actual_members, env, seen)
+        }
         (Type::Intersection(expected_members), _) => {
-            try_bind_intersection_witness(types, expected_members, actual, generic_bindings)
+            try_bind_intersection_witness(types, expected_members, actual, env.generic)
                 || types.is_assignable(actual, expected)
         }
-        (Type::Func(expected_sig), Type::Func(actual_sig)) => try_bind_function_signature(
-            types,
-            expected_sig,
-            actual_sig,
-            generic_bindings,
-            shape_bindings,
-            seen,
-        ),
+        (Type::Func(expected_sig), Type::Func(actual_sig)) => {
+            try_bind_function_signature(types, expected_sig, actual_sig, env, seen)
+        }
         // Remaining constructors do not infer parameters here. Preserve the semantic table's
         // directional compatibility rules rather than requiring identical arena handles.
         _ => types.is_assignable(actual, expected),
+    }
+}
+
+fn bind_policy_arg(
+    expected: radix_types::GenericPolicyArg,
+    actual: radix_types::GenericPolicyArg,
+    policy_bindings: Option<&mut MirPolicyBindings>,
+) -> bool {
+    match (expected, actual) {
+        (
+            radix_types::GenericPolicyArg::Policy(expected_sym),
+            radix_types::GenericPolicyArg::Policy(actual_sym),
+        ) => expected_sym == actual_sym,
+        (
+            radix_types::GenericPolicyArg::Param(param),
+            radix_types::GenericPolicyArg::Policy(actual_sym)
+            | radix_types::GenericPolicyArg::Param(actual_sym),
+        ) => {
+            let Some(bindings) = policy_bindings else {
+                return true;
+            };
+            if let Some(&bound) = bindings.get(&param) {
+                bound == actual_sym
+            } else {
+                bindings.insert(param, actual_sym);
+                true
+            }
+        }
+        _ => false,
     }
 }
 
@@ -842,8 +827,7 @@ fn try_bind_union_members(
     types: &TypeTable,
     expected_members: &[TypeId],
     actual_members: &[TypeId],
-    generic_bindings: &mut MirGenericBindings,
-    shape_bindings: &mut MirShapeBindings,
+    env: &mut WitnessEnv<'_>,
     seen: &mut FxHashSet<TypeId>,
 ) -> bool {
     if expected_members.len() != actual_members.len() {
@@ -857,18 +841,11 @@ fn try_bind_union_members(
         expected_members,
         actual_members,
         &mut matched,
-        generic_bindings,
-        shape_bindings,
+        env,
         seen,
     )
 }
 
-/// Match expected union members against unused actual members via recursive backtracking.
-///
-/// One shared pair of binding maps avoids cloning every value for every candidate. Insert-only
-/// binding permits rollback by key snapshots in both maps. Failure restores the state at this
-/// union search's entry; success retains the first complete pairing in traversal order. The
-/// permutation search can be factorial in the number of members.
 #[allow(clippy::too_many_arguments)]
 fn try_bind_union_member_at(
     types: &TypeTable,
@@ -876,8 +853,7 @@ fn try_bind_union_member_at(
     expected_members: &[TypeId],
     actual_members: &[TypeId],
     matched: &mut [bool],
-    generic_bindings: &mut MirGenericBindings,
-    shape_bindings: &mut MirShapeBindings,
+    env: &mut WitnessEnv<'_>,
     seen: &mut FxHashSet<TypeId>,
 ) -> bool {
     let Some(expected) = expected_members.get(index).copied() else {
@@ -889,22 +865,24 @@ fn try_bind_union_member_at(
             continue;
         }
 
-        // Snapshot keys present before this candidate. bind_type_param and
-        // bind_shape_param are insert-only, so rolling back means removing
-        // keys not in the snapshot.
-        let keys_before: FxHashSet<Symbol> = generic_bindings.keys().copied().collect();
-        let shape_keys_before: FxHashSet<Symbol> = shape_bindings.keys().copied().collect();
+        // Snapshot keys present before this candidate. Binding helpers are
+        // insert-only, so rolling back means removing keys not in the snapshot.
+        let keys_before: FxHashSet<Symbol> = env.generic.keys().copied().collect();
+        let shape_keys_before: FxHashSet<Symbol> = env.shape.keys().copied().collect();
+        let policy_keys_before: Option<FxHashSet<Symbol>> = env
+            .policy
+            .as_deref()
+            .map(|bindings| bindings.keys().copied().collect());
 
-        if !try_bind_generic_type_witness(
-            types,
-            expected,
-            actual_members[actual_index],
-            generic_bindings,
-            shape_bindings,
-            seen,
-        ) {
-            undo_bindings_to(generic_bindings, &keys_before);
-            undo_bindings_to(shape_bindings, &shape_keys_before);
+        if !try_bind_generic_type_witness(types, expected, actual_members[actual_index], env, seen)
+        {
+            undo_bindings_to(env.generic, &keys_before);
+            undo_bindings_to(env.shape, &shape_keys_before);
+            if let (Some(policy), Some(before)) =
+                (env.policy.as_deref_mut(), policy_keys_before.as_ref())
+            {
+                undo_bindings_to(policy, before);
+            }
             continue;
         }
 
@@ -915,15 +893,19 @@ fn try_bind_union_member_at(
             expected_members,
             actual_members,
             matched,
-            generic_bindings,
-            shape_bindings,
+            env,
             seen,
         ) {
             return true;
         }
 
-        undo_bindings_to(generic_bindings, &keys_before);
-        undo_bindings_to(shape_bindings, &shape_keys_before);
+        undo_bindings_to(env.generic, &keys_before);
+        undo_bindings_to(env.shape, &shape_keys_before);
+        if let (Some(policy), Some(before)) =
+            (env.policy.as_deref_mut(), policy_keys_before.as_ref())
+        {
+            undo_bindings_to(policy, before);
+        }
         matched[actual_index] = false;
     }
 
@@ -945,8 +927,7 @@ fn try_bind_function_signature(
     types: &TypeTable,
     expected_sig: &FuncSig,
     actual_sig: &FuncSig,
-    generic_bindings: &mut MirGenericBindings,
-    shape_bindings: &mut MirShapeBindings,
+    env: &mut WitnessEnv<'_>,
     seen: &mut FxHashSet<TypeId>,
 ) -> bool {
     expected_sig.params.len() == actual_sig.params.len()
@@ -964,28 +945,15 @@ fn try_bind_function_signature(
                         types,
                         expected_param.ty,
                         actual_param.ty,
-                        generic_bindings,
-                        shape_bindings,
+                        env,
                         seen,
                     )
             })
-        && try_bind_generic_type_witness(
-            types,
-            expected_sig.ret,
-            actual_sig.ret,
-            generic_bindings,
-            shape_bindings,
-            seen,
-        )
+        && try_bind_generic_type_witness(types, expected_sig.ret, actual_sig.ret, env, seen)
         && match (expected_sig.err, actual_sig.err) {
-            (Some(expected_err), Some(actual_err)) => try_bind_generic_type_witness(
-                types,
-                expected_err,
-                actual_err,
-                generic_bindings,
-                shape_bindings,
-                seen,
-            ),
+            (Some(expected_err), Some(actual_err)) => {
+                try_bind_generic_type_witness(types, expected_err, actual_err, env, seen)
+            }
             (None, None) => true,
             _ => false,
         }
@@ -1082,14 +1050,35 @@ pub fn instantiate_existing_generic_type_with_index(
     index: &ExistingTypeIndex,
 ) -> Result<MirType, MirGenericError> {
     let mut walk = types;
-    let instantiated = instantiate_type_id(
-        &mut walk,
-        ty.semantic_id(),
-        generic_bindings,
-        shape_bindings,
-        span,
-        index,
-    )?;
+    let env = InstantiateEnv {
+        generic: generic_bindings,
+        shape: shape_bindings,
+        policy: None,
+    };
+    let instantiated = instantiate_type_id(&mut walk, ty.semantic_id(), &env, span, index)?;
+    Ok(MirType::semantic(instantiated))
+}
+
+/// Read-only instantiation that also substitutes `via` policy parameters in applied types.
+///
+/// # Errors
+/// Returns [`MirGenericError`] at `span` for an unbound type parameter or missing type/index term.
+pub fn instantiate_existing_generic_type_with_policies(
+    types: &TypeTable,
+    ty: MirType,
+    generic_bindings: &MirGenericBindings,
+    shape_bindings: &MirShapeBindings,
+    policy_bindings: &MirPolicyBindings,
+    span: Span,
+    index: &ExistingTypeIndex,
+) -> Result<MirType, MirGenericError> {
+    let mut walk = types;
+    let env = InstantiateEnv {
+        generic: generic_bindings,
+        shape: shape_bindings,
+        policy: Some(policy_bindings),
+    };
+    let instantiated = instantiate_type_id(&mut walk, ty.semantic_id(), &env, span, index)?;
     Ok(MirType::semantic(instantiated))
 }
 
@@ -1152,14 +1141,34 @@ pub fn instantiate_generic_type_with_shapes_with_index(
     span: Span,
     index: &ExistingTypeIndex,
 ) -> Result<MirType, MirGenericError> {
-    let instantiated = instantiate_type_id(
-        types,
-        ty.semantic_id(),
-        generic_bindings,
-        shape_bindings,
-        span,
-        index,
-    )?;
+    let env = InstantiateEnv {
+        generic: generic_bindings,
+        shape: shape_bindings,
+        policy: None,
+    };
+    let instantiated = instantiate_type_id(types, ty.semantic_id(), &env, span, index)?;
+    Ok(MirType::semantic(instantiated))
+}
+
+/// Mutable instantiation that also substitutes `via` policy parameters in applied types.
+///
+/// # Errors
+/// Returns [`MirGenericError`] at `span` for an unbound type parameter.
+pub fn instantiate_generic_type_with_policies(
+    types: &mut TypeTable,
+    ty: MirType,
+    generic_bindings: &MirGenericBindings,
+    shape_bindings: &MirShapeBindings,
+    policy_bindings: &MirPolicyBindings,
+    span: Span,
+    index: &ExistingTypeIndex,
+) -> Result<MirType, MirGenericError> {
+    let env = InstantiateEnv {
+        generic: generic_bindings,
+        shape: shape_bindings,
+        policy: Some(policy_bindings),
+    };
+    let instantiated = instantiate_type_id(types, ty.semantic_id(), &env, span, index)?;
     Ok(MirType::semantic(instantiated))
 }
 
@@ -1410,63 +1419,38 @@ fn resolve_type<W: InstantiateWalk>(
 fn instantiate_type_id<W: InstantiateWalk>(
     types: &mut W,
     ty: TypeId,
-    generic_bindings: &MirGenericBindings,
-    shape_bindings: &MirShapeBindings,
+    env: &InstantiateEnv<'_>,
     span: Span,
     index: &ExistingTypeIndex,
 ) -> Result<TypeId, MirGenericError> {
     match types.get(ty).clone() {
-        Type::Param(sym) => generic_bindings
+        Type::Param(sym) => env
+            .generic
             .get(&sym)
             .map(|ty| ty.semantic_id())
             .ok_or_else(|| {
                 MirGenericError::new(span, "generic call signature has unresolved type parameter")
             }),
-        Type::Array(inner) => instantiate_unary_type(
-            types,
-            inner,
-            generic_bindings,
-            shape_bindings,
-            span,
-            index,
-            Type::Array,
-        ),
-        Type::Complex(inner) => instantiate_unary_type(
-            types,
-            inner,
-            generic_bindings,
-            shape_bindings,
-            span,
-            index,
-            Type::Complex,
-        ),
+        Type::Array(inner) => instantiate_unary_type(types, inner, env, span, index, Type::Array),
+        Type::Complex(inner) => {
+            instantiate_unary_type(types, inner, env, span, index, Type::Complex)
+        }
         Type::Map(key, value) => {
-            let key =
-                instantiate_type_id(types, key, generic_bindings, shape_bindings, span, index)?;
-            let value =
-                instantiate_type_id(types, value, generic_bindings, shape_bindings, span, index)?;
+            let key = instantiate_type_id(types, key, env, span, index)?;
+            let value = instantiate_type_id(types, value, env, span, index)?;
             resolve_type(types, &Type::Map(key, value), span, index)
         }
         Type::Ledger(key, value) => {
-            let key =
-                instantiate_type_id(types, key, generic_bindings, shape_bindings, span, index)?;
-            let value =
-                instantiate_type_id(types, value, generic_bindings, shape_bindings, span, index)?;
+            let key = instantiate_type_id(types, key, env, span, index)?;
+            let value = instantiate_type_id(types, value, env, span, index)?;
             resolve_type(types, &Type::Ledger(key, value), span, index)
         }
         Type::Record(fields) => {
             let fields = fields
                 .iter()
                 .map(|(name, field_ty)| {
-                    instantiate_type_id(
-                        types,
-                        *field_ty,
-                        generic_bindings,
-                        shape_bindings,
-                        span,
-                        index,
-                    )
-                    .map(|field_ty| (*name, field_ty))
+                    instantiate_type_id(types, *field_ty, env, span, index)
+                        .map(|field_ty| (*name, field_ty))
                 })
                 .collect::<Result<FxHashMap<_, _>, _>>()?;
             resolve_type(types, &Type::Record(fields), span, index)
@@ -1474,54 +1458,17 @@ fn instantiate_type_id<W: InstantiateWalk>(
         Type::Tuple(elements) => {
             let elements = elements
                 .iter()
-                .map(|element| {
-                    instantiate_type_id(
-                        types,
-                        *element,
-                        generic_bindings,
-                        shape_bindings,
-                        span,
-                        index,
-                    )
-                })
+                .map(|element| instantiate_type_id(types, *element, env, span, index))
                 .collect::<Result<Vec<_>, _>>()?;
             resolve_type(types, &Type::Tuple(elements), span, index)
         }
-        Type::Set(inner) => instantiate_unary_type(
-            types,
-            inner,
-            generic_bindings,
-            shape_bindings,
-            span,
-            index,
-            Type::Set,
-        ),
-        Type::Promise(inner) => instantiate_unary_type(
-            types,
-            inner,
-            generic_bindings,
-            shape_bindings,
-            span,
-            index,
-            Type::Promise,
-        ),
+        Type::Set(inner) => instantiate_unary_type(types, inner, env, span, index, Type::Set),
+        Type::Promise(inner) => {
+            instantiate_unary_type(types, inner, env, span, index, Type::Promise)
+        }
         Type::PromiseFailable(success, alternate) => {
-            let success = instantiate_type_id(
-                types,
-                success,
-                generic_bindings,
-                shape_bindings,
-                span,
-                index,
-            )?;
-            let alternate = instantiate_type_id(
-                types,
-                alternate,
-                generic_bindings,
-                shape_bindings,
-                span,
-                index,
-            )?;
+            let success = instantiate_type_id(types, success, env, span, index)?;
+            let alternate = instantiate_type_id(types, alternate, env, span, index)?;
             resolve_type(
                 types,
                 &Type::PromiseFailable(success, alternate),
@@ -1529,127 +1476,43 @@ fn instantiate_type_id<W: InstantiateWalk>(
                 index,
             )
         }
-        Type::Cursor(inner) => instantiate_unary_type(
-            types,
-            inner,
-            generic_bindings,
-            shape_bindings,
-            span,
-            index,
-            Type::Cursor,
-        ),
-        Type::Queue(inner) => instantiate_unary_type(
-            types,
-            inner,
-            generic_bindings,
-            shape_bindings,
-            span,
-            index,
-            Type::Queue,
-        ),
-        Type::Stack(inner) => instantiate_unary_type(
-            types,
-            inner,
-            generic_bindings,
-            shape_bindings,
-            span,
-            index,
-            Type::Stack,
-        ),
+        Type::Cursor(inner) => instantiate_unary_type(types, inner, env, span, index, Type::Cursor),
+        Type::Queue(inner) => instantiate_unary_type(types, inner, env, span, index, Type::Queue),
+        Type::Stack(inner) => instantiate_unary_type(types, inner, env, span, index, Type::Stack),
         Type::AsyncCursor(item, alternate) => {
-            let item =
-                instantiate_type_id(types, item, generic_bindings, shape_bindings, span, index)?;
-            let alternate = instantiate_type_id(
-                types,
-                alternate,
-                generic_bindings,
-                shape_bindings,
-                span,
-                index,
-            )?;
+            let item = instantiate_type_id(types, item, env, span, index)?;
+            let alternate = instantiate_type_id(types, alternate, env, span, index)?;
             resolve_type(types, &Type::AsyncCursor(item, alternate), span, index)
         }
         Type::Range(inner, step) => {
-            let inner =
-                instantiate_type_id(types, inner, generic_bindings, shape_bindings, span, index)?;
-            let step = types.substitute_index(step, shape_bindings, span)?;
+            let inner = instantiate_type_id(types, inner, env, span, index)?;
+            let step = types.substitute_index(step, env.shape, span)?;
             resolve_type(types, &Type::Range(inner, step), span, index)
         }
-        Type::Option(inner) => instantiate_unary_type(
-            types,
-            inner,
-            generic_bindings,
-            shape_bindings,
-            span,
-            index,
-            Type::Option,
-        ),
+        Type::Option(inner) => instantiate_unary_type(types, inner, env, span, index, Type::Option),
         Type::Ref(mode, inner) => {
-            let inner =
-                instantiate_type_id(types, inner, generic_bindings, shape_bindings, span, index)?;
+            let inner = instantiate_type_id(types, inner, env, span, index)?;
             resolve_type(types, &Type::Ref(mode, inner), span, index)
         }
-        Type::Tensor(inner, shape) => instantiate_indexed_type(
-            types,
-            inner,
-            shape,
-            generic_bindings,
-            shape_bindings,
-            span,
-            index,
-            Type::Tensor,
-        ),
-        Type::Vector(inner, width) => instantiate_indexed_type(
-            types,
-            inner,
-            width,
-            generic_bindings,
-            shape_bindings,
-            span,
-            index,
-            Type::Vector,
-        ),
-        Type::Matrix(inner, shape) => instantiate_indexed_type(
-            types,
-            inner,
-            shape,
-            generic_bindings,
-            shape_bindings,
-            span,
-            index,
-            Type::Matrix,
-        ),
-        Type::Sparse(inner, shape) => instantiate_indexed_type(
-            types,
-            inner,
-            shape,
-            generic_bindings,
-            shape_bindings,
-            span,
-            index,
-            Type::Sparse,
-        ),
+        Type::Tensor(inner, shape) => {
+            instantiate_indexed_type(types, inner, shape, env, span, index, Type::Tensor)
+        }
+        Type::Vector(inner, width) => {
+            instantiate_indexed_type(types, inner, width, env, span, index, Type::Vector)
+        }
+        Type::Matrix(inner, shape) => {
+            instantiate_indexed_type(types, inner, shape, env, span, index, Type::Matrix)
+        }
+        Type::Sparse(inner, shape) => {
+            instantiate_indexed_type(types, inner, shape, env, span, index, Type::Sparse)
+        }
         Type::RangedArray { element, min, max } => {
-            let element = instantiate_type_id(
-                types,
-                element,
-                generic_bindings,
-                shape_bindings,
-                span,
-                index,
-            )?;
+            let element = instantiate_type_id(types, element, env, span, index)?;
             resolve_type(types, &Type::RangedArray { element, min, max }, span, index)
         }
         Type::BoundedArray { element, capacity } => {
-            let element = instantiate_type_id(
-                types,
-                element,
-                generic_bindings,
-                shape_bindings,
-                span,
-                index,
-            )?;
-            let capacity = types.substitute_index(capacity, shape_bindings, span)?;
+            let element = instantiate_type_id(types, element, env, span, index)?;
+            let capacity = types.substitute_index(capacity, env.shape, span)?;
             let mut carrier_element = element;
             let mut seen = FxHashSet::default();
             while seen.insert(carrier_element) {
@@ -1669,8 +1532,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
             types,
             element,
             capacity,
-            generic_bindings,
-            shape_bindings,
+            env,
             span,
             index,
             |element, capacity| Type::BoundedQueue { element, capacity },
@@ -1679,36 +1541,35 @@ fn instantiate_type_id<W: InstantiateWalk>(
             types,
             element,
             capacity,
-            generic_bindings,
-            shape_bindings,
+            env,
             span,
             index,
             |element, capacity| Type::BoundedStack { element, capacity },
         ),
         Type::BoundedString { capacity } => {
-            let capacity = types.substitute_index(capacity, shape_bindings, span)?;
+            let capacity = types.substitute_index(capacity, env.shape, span)?;
             resolve_type(types, &Type::BoundedString { capacity }, span, index)
         }
         Type::BoundedAscii { capacity } => {
-            let capacity = types.substitute_index(capacity, shape_bindings, span)?;
+            let capacity = types.substitute_index(capacity, env.shape, span)?;
             resolve_type(types, &Type::BoundedAscii { capacity }, span, index)
         }
         Type::BoundedBytes { capacity } => {
-            let capacity = types.substitute_index(capacity, shape_bindings, span)?;
+            let capacity = types.substitute_index(capacity, env.shape, span)?;
             resolve_type(types, &Type::BoundedBytes { capacity }, span, index)
         }
         Type::Words { count } => {
-            let count = types.substitute_index(count, shape_bindings, span)?;
+            let count = types.substitute_index(count, env.shape, span)?;
             resolve_type(types, &Type::Words { count }, span, index)
         }
         Type::Pages { count } => {
-            let count = types.substitute_index(count, shape_bindings, span)?;
+            let count = types.substitute_index(count, env.shape, span)?;
             resolve_type(types, &Type::Pages { count }, span, index)
         }
         Type::SymbolicFloat { sign, exp, mant } => {
-            let sign = types.substitute_index(sign, shape_bindings, span)?;
-            let exp = types.substitute_index(exp, shape_bindings, span)?;
-            let mant = types.substitute_index(mant, shape_bindings, span)?;
+            let sign = types.substitute_index(sign, env.shape, span)?;
+            let exp = types.substitute_index(exp, env.shape, span)?;
+            let mant = types.substitute_index(mant, env.shape, span)?;
             let concrete = match (
                 types.get_index(sign),
                 types.get_index(exp),
@@ -1729,7 +1590,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
             resolve_type(types, &target, span, index)
         }
         Type::SymbolicSigned { width } => {
-            let width = types.substitute_index(width, shape_bindings, span)?;
+            let width = types.substitute_index(width, env.shape, span)?;
             let concrete = match types.get_index(width) {
                 IndexExpr::Literal(bits) => u8::try_from(bits)
                     .ok()
@@ -1741,7 +1602,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
             resolve_type(types, &target, span, index)
         }
         Type::SymbolicUnsigned { width } => {
-            let width = types.substitute_index(width, shape_bindings, span)?;
+            let width = types.substitute_index(width, env.shape, span)?;
             let concrete = match types.get_index(width) {
                 IndexExpr::Literal(bits) => u8::try_from(bits)
                     .ok()
@@ -1752,40 +1613,33 @@ fn instantiate_type_id<W: InstantiateWalk>(
             let target = concrete.unwrap_or(Type::SymbolicUnsigned { width });
             resolve_type(types, &target, span, index)
         }
-        Type::Atomic(inner) => instantiate_unary_type(
-            types,
-            inner,
-            generic_bindings,
-            shape_bindings,
-            span,
-            index,
-            Type::Atomic,
-        ),
+        Type::Atomic(inner) => instantiate_unary_type(types, inner, env, span, index, Type::Atomic),
         Type::Alias(def_id, inner) => {
-            let inner =
-                instantiate_type_id(types, inner, generic_bindings, shape_bindings, span, index)?;
+            let inner = instantiate_type_id(types, inner, env, span, index)?;
             resolve_type(types, &Type::Alias(def_id, inner), span, index)
         }
         Type::Applied(base, args) => {
-            let base =
-                instantiate_type_id(types, base, generic_bindings, shape_bindings, span, index)?;
+            let base = instantiate_type_id(types, base, env, span, index)?;
             let args = args
                 .iter()
                 .map(|arg| match arg {
-                    radix_types::AppliedArg::Type(id) => instantiate_type_id(
-                        types,
-                        *id,
-                        generic_bindings,
-                        shape_bindings,
-                        span,
-                        index,
-                    )
-                    .map(radix_types::AppliedArg::Type),
+                    radix_types::AppliedArg::Type(id) => {
+                        instantiate_type_id(types, *id, env, span, index)
+                            .map(radix_types::AppliedArg::Type)
+                    }
                     radix_types::AppliedArg::Size(id) => types
-                        .substitute_index(*id, shape_bindings, span)
+                        .substitute_index(*id, env.shape, span)
                         .map(radix_types::AppliedArg::Size),
                     radix_types::AppliedArg::Policy(policy) => {
-                        Ok(radix_types::AppliedArg::Policy(*policy))
+                        let substituted = match policy {
+                            radix_types::GenericPolicyArg::Param(name) => env
+                                .policy
+                                .and_then(|map| map.get(name).copied())
+                                .map(radix_types::GenericPolicyArg::Policy)
+                                .unwrap_or(*policy),
+                            _ => *policy,
+                        };
+                        Ok(radix_types::AppliedArg::Policy(substituted))
                     }
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -1794,32 +1648,14 @@ fn instantiate_type_id<W: InstantiateWalk>(
         Type::Union(members) => {
             let members = members
                 .iter()
-                .map(|member| {
-                    instantiate_type_id(
-                        types,
-                        *member,
-                        generic_bindings,
-                        shape_bindings,
-                        span,
-                        index,
-                    )
-                })
+                .map(|member| instantiate_type_id(types, *member, env, span, index))
                 .collect::<Result<Vec<_>, _>>()?;
             resolve_type(types, &Type::Union(members), span, index)
         }
         Type::Intersection(members) => {
             let members = members
                 .iter()
-                .map(|member| {
-                    instantiate_type_id(
-                        types,
-                        *member,
-                        generic_bindings,
-                        shape_bindings,
-                        span,
-                        index,
-                    )
-                })
+                .map(|member| instantiate_type_id(types, *member, env, span, index))
                 .collect::<Result<Vec<_>, _>>()?;
             resolve_type(types, &Type::Intersection(members), span, index)
         }
@@ -1830,15 +1666,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
                     .params
                     .iter()
                     .map(|param| {
-                        instantiate_type_id(
-                            types,
-                            param.ty,
-                            generic_bindings,
-                            shape_bindings,
-                            span,
-                            index,
-                        )
-                        .map(|ty| ParamType {
+                        instantiate_type_id(types, param.ty, env, span, index).map(|ty| ParamType {
                             ty,
                             mode: param.mode,
                             optional: param.optional,
@@ -1846,26 +1674,10 @@ fn instantiate_type_id<W: InstantiateWalk>(
                         })
                     })
                     .collect::<Result<Vec<_>, _>>()?,
-                ret: instantiate_type_id(
-                    types,
-                    sig.ret,
-                    generic_bindings,
-                    shape_bindings,
-                    span,
-                    index,
-                )?,
+                ret: instantiate_type_id(types, sig.ret, env, span, index)?,
                 err: sig
                     .err
-                    .map(|err| {
-                        instantiate_type_id(
-                            types,
-                            err,
-                            generic_bindings,
-                            shape_bindings,
-                            span,
-                            index,
-                        )
-                    })
+                    .map(|err| instantiate_type_id(types, err, env, span, index))
                     .transpose()?,
                 is_async: sig.is_async,
                 is_generator: sig.is_generator,
@@ -1900,30 +1712,27 @@ fn instantiate_type_id<W: InstantiateWalk>(
 fn instantiate_unary_type<W: InstantiateWalk>(
     types: &mut W,
     inner: TypeId,
-    generic_bindings: &MirGenericBindings,
-    shape_bindings: &MirShapeBindings,
+    env: &InstantiateEnv<'_>,
     span: Span,
     index: &ExistingTypeIndex,
     build: impl FnOnce(TypeId) -> Type,
 ) -> Result<TypeId, MirGenericError> {
-    let inner = instantiate_type_id(types, inner, generic_bindings, shape_bindings, span, index)?;
+    let inner = instantiate_type_id(types, inner, env, span, index)?;
     resolve_type(types, &build(inner), span, index)
 }
 
 /// Rebuild both the element type and index term before resolving an indexed parent type.
-#[allow(clippy::too_many_arguments)]
 fn instantiate_indexed_type<W: InstantiateWalk>(
     types: &mut W,
     inner: TypeId,
     index_id: IndexId,
-    generic_bindings: &MirGenericBindings,
-    shape_bindings: &MirShapeBindings,
+    env: &InstantiateEnv<'_>,
     span: Span,
     index: &ExistingTypeIndex,
     build: impl FnOnce(TypeId, IndexId) -> Type,
 ) -> Result<TypeId, MirGenericError> {
-    let inner = instantiate_type_id(types, inner, generic_bindings, shape_bindings, span, index)?;
-    let shape = types.substitute_index(index_id, shape_bindings, span)?;
+    let inner = instantiate_type_id(types, inner, env, span, index)?;
+    let shape = types.substitute_index(index_id, env.shape, span)?;
     resolve_type(types, &build(inner, shape), span, index)
 }
 

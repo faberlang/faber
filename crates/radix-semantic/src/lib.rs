@@ -857,6 +857,7 @@ pub fn analyze_with_cli(
     if let Err(e) = passes::resolve::resolve(program, &mut resolver, interner, &mut types) {
         diagnostics.extend(e);
     }
+    resolver.canonicalize_direction_descriptors(interner, config.locale_pack.as_ref());
 
     match radix_lane::collect(program, &resolver, interner, &companion_predeclarations) {
         Ok(metadata) => radix_lanes = metadata,

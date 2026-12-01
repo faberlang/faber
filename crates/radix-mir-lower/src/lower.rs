@@ -142,8 +142,8 @@ use state::{
 /// Portable tensor-policy carriers defined in `tensor_edge`, re-exported for package linking.
 // Keep these public paths stable; sibling modules also use the private converter imports below.
 pub use tensor_edge::{
-    MirTensorEdgeAppliedArg, MirTensorEdgePolicyMetadata, MirTensorEdgePolicyProvider, MirTensorEdgePolicySelector,
-    MirTensorEdgeShapeIdentity, MirTensorEdgeTypeIdentity, MirTensorLimesTemplate,
+    MirSortDirectionTemplate, MirTensorEdgeAppliedArg, MirTensorEdgePolicyMetadata, MirTensorEdgePolicyProvider,
+    MirTensorEdgePolicySelector, MirTensorEdgeShapeIdentity, MirTensorEdgeTypeIdentity, MirTensorLimesTemplate,
 };
 use tensor_edge::{portable_tensor_edge_policy_providers, portable_tensor_edge_type_identity};
 
@@ -657,6 +657,7 @@ pub fn lower_analyzed_unit(
     // Descriptor defaults let CLI records lower without parsed argv. Adapter temps take priority,
     // then parsed fields keyed by record type, then these defaults.
     let cli_record_fields_by_type = cli_descriptor_record_fields_by_type(unit, &mut interner, &mut types);
+    intern_applied_struct_field_types(unit, &mut types);
     let empty_textus = interner.intern("");
     let diagnostics = DiagnosticSymbols {
         format_templates: [interner.intern("§"), interner.intern("§ §"), interner.intern("§ § §")],
@@ -707,6 +708,8 @@ pub fn lower_analyzed_unit(
         grid_reduction_launch_bodies: Vec::new(),
         pending_tensor_limes: Arc::new(Mutex::new(Vec::new())),
         deferred_tensor_limes: Vec::new(),
+        pending_sort_directions: Arc::new(Mutex::new(Vec::new())),
+        deferred_sort_directions: Vec::new(),
         struct_field_types: None,
         struct_type_params: FxHashMap::default(),
     };
@@ -719,6 +722,7 @@ pub fn lower_analyzed_unit(
             templates: mut generic_templates,
             generic_params,
             tensor_limes_templates,
+            sort_direction_templates,
         } = lowerer.monomorphize();
         let monomorphization_errors = std::mem::take(&mut lowerer.errors);
         if !monomorphization_errors.is_empty() {
@@ -792,6 +796,7 @@ pub fn lower_analyzed_unit(
             tensor_edge_policy_metadata: MirTensorEdgePolicyMetadata {
                 providers: tensor_edge_policy_providers,
                 generic_limes: tensor_limes_templates,
+                generic_sorts: sort_direction_templates,
             },
             validated,
             companions: radix_mir::device::MirCompanionMap::default(),
@@ -859,6 +864,90 @@ fn attach_backend_refusals(
         }
         row.refused_backends = refused;
         row.width_refusal = width_refusal;
+    }
+}
+
+/// Pre-intern instantiated field types for every applied generic struct already present
+/// in `types`, so read-only MIR lowering and validation can resolve substituted field
+/// types for omitted default initializers and field projections without missing metadata.
+fn intern_applied_struct_field_types(unit: AnalyzedModuleApplicationView<'_>, types: &mut TypeTable) {
+    let mut struct_schemas: FxHashMap<DefId, (Vec<Symbol>, Vec<TypeId>)> = FxHashMap::default();
+    for item in &unit.hir.items {
+        if let HirItemKind::Struct(strukt) = &item.kind
+            && !strukt.type_params.is_empty()
+        {
+            let params = strukt.type_params.iter().map(|p| p.name).collect();
+            let fields = strukt.fields.iter().map(|f| f.ty).collect();
+            struct_schemas.insert(item.def_id, (params, fields));
+        }
+    }
+    for (def_id, imported_fields, _, type_params) in unit.resolver.imported_file_structs() {
+        if !type_params.is_empty() {
+            let fields = imported_fields.iter().map(|f| f.ty).collect();
+            struct_schemas
+                .entry(def_id)
+                .or_insert((type_params, fields));
+        }
+    }
+    if struct_schemas.is_empty() {
+        return;
+    }
+
+    let applied_structs: Vec<(DefId, Vec<radix_types::AppliedArg>)> = (0..types.type_count())
+        .filter_map(|index| {
+            #[expect(clippy::cast_possible_truncation, reason = "TypeId is a u32 arena index by design")]
+            let id = TypeId(index as u32);
+            let Type::Applied(base, args) = types.get(id) else {
+                return None;
+            };
+            let Type::Struct(def_id) = types.get(*base) else {
+                return None;
+            };
+            struct_schemas
+                .contains_key(def_id)
+                .then(|| (*def_id, args.clone()))
+        })
+        .collect();
+    if applied_structs.is_empty() {
+        return;
+    }
+
+    let index = radix_mir::generic::ExistingTypeIndex::build(types);
+    for (def_id, args) in applied_structs {
+        let Some((params, field_tys)) = struct_schemas.get(&def_id) else {
+            continue;
+        };
+        if params.len() != args.len() {
+            continue;
+        }
+        let mut type_bindings = radix_mir::MirGenericBindings::default();
+        let mut shape_bindings = radix_mir::generic::MirShapeBindings::default();
+        let mut policy_bindings = radix_mir::MirPolicyBindings::default();
+        for (param, arg) in params.iter().zip(args.iter()) {
+            match arg {
+                radix_types::AppliedArg::Type(ty) => {
+                    type_bindings.insert(*param, MirType::semantic(*ty));
+                }
+                radix_types::AppliedArg::Size(size) => {
+                    shape_bindings.insert(*param, *size);
+                }
+                radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Policy(sym)) => {
+                    policy_bindings.insert(*param, *sym);
+                }
+                radix_types::AppliedArg::Policy(_) => {}
+            }
+        }
+        for &field_ty in field_tys {
+            drop(radix_mir::instantiate_generic_type_with_policies(
+                types,
+                MirType::semantic(field_ty),
+                &type_bindings,
+                &shape_bindings,
+                &policy_bindings,
+                Span::default(),
+                &index,
+            ));
+        }
     }
 }
 
@@ -1424,11 +1513,11 @@ fn ensure_applied_genus_self_types(hir: &radix_hir::HirModule, types: &mut TypeT
         let args = strukt
             .type_params
             .iter()
-            .map(|param| {
-                if param.is_typus() {
-                    AppliedArg::Type(types.intern(Type::Param(param.name)))
-                } else {
-                    AppliedArg::Size(size_param_index(types, param.name))
+            .map(|param| match param.kind {
+                radix_syntax::GenericParamKind::Type => AppliedArg::Type(types.intern(Type::Param(param.name))),
+                radix_syntax::GenericParamKind::Size => AppliedArg::Size(size_param_index(types, param.name)),
+                radix_syntax::GenericParamKind::Policy => {
+                    AppliedArg::Policy(radix_types::GenericPolicyArg::Param(param.name))
                 }
             })
             .collect();
@@ -1763,6 +1852,10 @@ struct MirLowerer<'a> {
     /// Deferred generic policy selectors retained until each concrete generic body is cloned and
     /// its typus arguments are known.
     deferred_tensor_limes: Vec<PendingTensorLimes>,
+    /// Deferred list sort direction sites recorded while lowering generic bodies with `via Dir`.
+    pending_sort_directions: Arc<Mutex<Vec<PendingSortDirection>>>,
+    /// Deferred list sort sites drained after body lowering for monomorphization and export.
+    deferred_sort_directions: Vec<PendingSortDirection>,
     /// Struct field types collected during the body-lowering walk and retained for generic
     /// monomorphization, avoiding a second HIR traversal.
     struct_field_types: Option<Arc<FxHashMap<DefId, FxHashMap<Symbol, MirType>>>>,
@@ -1776,6 +1869,16 @@ struct PendingTensorLimes {
     function: MirFunctionId,
     destination: MirTempId,
     dispatch: PendingTensorLimesDispatch,
+    span: Span,
+}
+
+/// A placeholder `MirCollectionOp::Sort` call in a generic template awaiting its concrete
+/// `via Dir` direction witness (`ascendens` / `descendens`).
+#[derive(Debug, Clone, Copy)]
+struct PendingSortDirection {
+    function: MirFunctionId,
+    destination: MirTempId,
+    policy_param: Symbol,
     span: Span,
 }
 
@@ -1943,6 +2046,10 @@ impl<'a> MirLowerer<'a> {
     /// all source functions have been assigned IDs. Missing callback bodies or call destinations
     /// fail closed before MIR validation/serialization.
     fn resolve_pending_tensor_limes(&mut self) {
+        if let Ok(mut pending_sorts) = self.pending_sort_directions.lock() {
+            self.deferred_sort_directions
+                .extend(pending_sorts.drain(..));
+        }
         let pending = if let Ok(mut pending) = self.pending_tensor_limes.lock() {
             std::mem::take(&mut *pending)
         } else {
@@ -2273,7 +2380,7 @@ impl<'a> MirLowerer<'a> {
         let mut uniform_defs: FxHashSet<DefId> = callable
             .type_params
             .iter()
-            .filter(|param| !param.is_typus())
+            .filter(|param| param.kind == radix_syntax::GenericParamKind::Size)
             .map(|param| param.def_id)
             .collect();
         for item in &self.unit.hir.items {
@@ -2441,7 +2548,7 @@ impl<'a> MirLowerer<'a> {
         builder.signature.numeric_params = numeric_param_names(&callable.type_params);
         for binding in function_size_bindings {
             if let Some(parameter) = callable.type_params.get(binding.parameter as usize)
-                && !parameter.is_typus()
+                && parameter.kind == radix_syntax::GenericParamKind::Size
             {
                 builder
                     .signature
@@ -2515,6 +2622,7 @@ impl<'a> MirLowerer<'a> {
         let tensor_edges = TensorEdgeLoweringContext {
             policies: Arc::clone(&body_ctx.tensor_edge_policies),
             pending_limes: Arc::clone(&self.pending_tensor_limes),
+            pending_sort_directions: Arc::clone(&self.pending_sort_directions),
         };
         body_ctx.context_maps.builder_context(
             self.interner,
@@ -2573,7 +2681,7 @@ impl<'a> MirLowerer<'a> {
         let size_type_params = &callable.type_params;
         for binding in function_size_bindings {
             if let Some(parameter) = size_type_params.get(binding.parameter as usize)
-                && !parameter.is_typus()
+                && parameter.kind == radix_syntax::GenericParamKind::Size
             {
                 builder
                     .signature
@@ -2813,7 +2921,7 @@ impl MirLowerer<'_> {
 fn size_param_names(params: &[HirTypeParam]) -> FxHashMap<DefId, Symbol> {
     params
         .iter()
-        .filter(|param| !param.is_typus())
+        .filter(|param| param.kind == radix_syntax::GenericParamKind::Size)
         .map(|param| (param.def_id, param.name))
         .collect()
 }
@@ -3143,6 +3251,7 @@ impl ShapeLoweringFacts {
 pub(in crate::lower) struct TensorEdgeLoweringContext {
     pub(in crate::lower) policies: Arc<radix_hir::TensorEdgePolicyTable>,
     pub(in crate::lower) pending_limes: Arc<Mutex<Vec<PendingTensorLimes>>>,
+    pub(in crate::lower) pending_sort_directions: Arc<Mutex<Vec<PendingSortDirection>>>,
 }
 
 impl Default for TensorEdgeLoweringContext {
@@ -3150,6 +3259,7 @@ impl Default for TensorEdgeLoweringContext {
         Self {
             policies: Arc::new(radix_hir::TensorEdgePolicyTable::default()),
             pending_limes: Arc::new(Mutex::new(Vec::new())),
+            pending_sort_directions: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }

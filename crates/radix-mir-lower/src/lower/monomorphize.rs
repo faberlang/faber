@@ -45,15 +45,14 @@
 // parent module provides shared imports for lowering
 use super::*;
 use radix_mir::generic::{
-    ExistingTypeIndex, MirShapeBindings, bind_generic_type_witness_with_shapes, canonical_index,
-    function_contains_shape_size, instantiate_existing_generic_type_with_index,
-    instantiate_generic_type_with_shapes_with_index, substitute_shape_size_constants,
-    substitute_tensor_from_flat_shape_size_constants,
+    ExistingTypeIndex, MirPolicyBindings, MirShapeBindings, bind_generic_type_witness_with_policies, canonical_index,
+    function_contains_shape_size, instantiate_existing_generic_type_with_index, instantiate_generic_type_with_policies,
+    substitute_shape_size_constants, substitute_tensor_from_flat_shape_size_constants,
 };
 use radix_mir::ty::index_projection_result_ty;
 use radix_mir::{
     MirFunctionIndex, MirGenericBindings, MirMonomorphization, MirMonomorphizationKey, MirPlaceBase, MirProgram,
-    instantiate_existing_generic_type, type_contains_param,
+    type_contains_param,
 };
 use radix_semantic::IndexId;
 
@@ -775,6 +774,8 @@ pub(super) struct MonomorphizeOutput {
     /// Deferred tensor edge-policy selectors described relative to original
     /// templates. Empty when there are no such selectors; errors can omit entries.
     pub tensor_limes_templates: Vec<super::MirTensorLimesTemplate>,
+    /// Deferred list sort direction sites described relative to original templates.
+    pub sort_direction_templates: Vec<super::MirSortDirectionTemplate>,
 }
 
 impl MirLowerer<'_> {
@@ -802,6 +803,7 @@ impl MirLowerer<'_> {
         state.run();
         let generic_params = state.templates.export_generic_params();
         let tensor_limes_templates = state.tensor_limes_templates();
+        let sort_direction_templates = state.sort_direction_templates();
         let monomorphizations = state
             .worklist
             .into_published()
@@ -813,6 +815,7 @@ impl MirLowerer<'_> {
             templates: state.templates.into_templates(),
             generic_params,
             tensor_limes_templates,
+            sort_direction_templates,
         }
     }
 }
@@ -1177,6 +1180,43 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         templates
     }
 
+    /// Export deferred list sort direction sites using policy-only argument ordinals
+    /// and original destination temporary IDs so package instantiation can specialize
+    /// imported library templates (`from_map`, `insert`, etc.).
+    fn sort_direction_templates(&mut self) -> Vec<super::MirSortDirectionTemplate> {
+        let pending = self.lowerer.deferred_sort_directions.clone();
+        let mut templates = Vec::with_capacity(pending.len());
+        for pending in pending {
+            let Some(template) = self
+                .templates
+                .templates
+                .values()
+                .find(|template| template.id == pending.function)
+            else {
+                continue;
+            };
+            let Some(source) = template.source else {
+                continue;
+            };
+            let Some(parameters) = self.templates.generic_param_order.get(&source) else {
+                continue;
+            };
+            let Some(policy_argument) = via_param_ordinal(parameters, pending.policy_param) else {
+                self.lowerer.errors.push(MirError::unsupported(
+                    pending.span,
+                    "deferred list sort direction policy does not name a via parameter",
+                ));
+                continue;
+            };
+            templates.push(super::MirSortDirectionTemplate {
+                source,
+                destination: pending.destination,
+                policy_argument,
+            });
+        }
+        templates
+    }
+
     /// Process each seed or fresh instance once, then prune unused templates.
     /// Errors stop the next worklist iteration; work already performed is kept
     /// for the parent to discard, not rolled back into a reusable lowerer.
@@ -1437,14 +1477,38 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             shape_check: shape_check.as_ref(),
         };
         let parent_shape_bindings = self.instance_shape_bindings(function);
-        let (key, carrier_sources) =
-            self.key_for_call(&template, explicit_type_args, &witness, &parent_shape_bindings)?;
+        let parent_policy_bindings = self.instance_policy_bindings(function);
+        let (key, carrier_sources) = self.key_for_call(
+            &template,
+            explicit_type_args,
+            &witness,
+            &parent_shape_bindings,
+            &parent_policy_bindings,
+        )?;
         let shape_carriers = carrier_sources
             .iter()
             .map(|source| self.runtime_carrier_operand(function, *source, span))
             .collect::<Option<Vec<_>>>()?;
         let target = self.ensure_instance(&template, &key, span)?;
         Some(Rewrite { function, block_index, location, target, shape_carriers })
+    }
+
+    /// Reconstruct the concrete policy environment of the instance containing a
+    /// nested call so forwarded `<via Dir>` arguments resolve to the caller's
+    /// bound concrete policy word.
+    fn instance_policy_bindings(&self, function: MirFunctionId) -> MirPolicyBindings {
+        let Some((key, _)) = self
+            .worklist
+            .published()
+            .iter()
+            .find(|(_, id)| *id == function)
+        else {
+            return MirPolicyBindings::default();
+        };
+        let Some(params) = self.templates.generic_param_order.get(&key.source) else {
+            return MirPolicyBindings::default();
+        };
+        policy_bindings_for_key(params, &key.policy_args)
     }
 
     /// Reconstruct the concrete shape environment of the instance containing
@@ -1483,9 +1547,15 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         explicit_type_args: &[MirType],
         witness: &CallWitness<'_>,
         parent_shape_bindings: &MirShapeBindings,
+        parent_policy_bindings: &MirPolicyBindings,
     ) -> Option<(MirMonomorphizationKey, Vec<RuntimeCarrierSource>)> {
-        let (source, params, mut bindings, mut shape_bindings) =
-            self.prepare_call_bindings(template, explicit_type_args, witness.caller_source, witness.span)?;
+        let (source, params, mut bindings, mut shape_bindings, mut policy_bindings) = self.prepare_call_bindings(
+            template,
+            explicit_type_args,
+            witness.caller_source,
+            parent_policy_bindings,
+            witness.span,
+        )?;
         let explicit_size_count = explicit_type_args
             .iter()
             .filter(|argument| self.explicit_arg_is_size(**argument))
@@ -1496,8 +1566,12 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             .take(explicit_size_count)
             .map(|param| param.name)
             .collect::<FxHashSet<_>>();
-        let mut state =
-            CallBindingContext { params: &params, bindings: &mut bindings, shape_bindings: &mut shape_bindings };
+        let mut state = CallBindingContext {
+            params: &params,
+            bindings: &mut bindings,
+            shape_bindings: &mut shape_bindings,
+            policy_bindings: &mut policy_bindings,
+        };
         for (index, arg) in witness.args.iter().enumerate() {
             let Some(expected) = template.params.get(index) else {
                 continue;
@@ -1512,6 +1586,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             witness.span,
             &mut bindings,
             &mut shape_bindings,
+            &mut policy_bindings,
         )?;
 
         if let (Some(expected), Some(error_place)) = (template.error_ty, witness.results.error_place()) {
@@ -1522,6 +1597,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 witness.span,
                 &mut bindings,
                 &mut shape_bindings,
+                &mut policy_bindings,
             )?;
         }
 
@@ -1529,13 +1605,18 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             params: &params,
             bindings: &bindings,
             shape_bindings: &shape_bindings,
+            policy_bindings: &policy_bindings,
             parent_shape_bindings,
+            parent_policy_bindings,
             explicit_shape_params: &explicit_shape_params,
             authored_params: template.params.len(),
             span: witness.span,
         };
-        let (type_args, shape_args, carrier_sources) = self.build_call_type_args(&input)?;
-        Some((MirMonomorphizationKey { source, type_args, shape_args }, carrier_sources))
+        let (type_args, shape_args, policy_args, carrier_sources) = self.build_call_type_args(&input)?;
+        Some((
+            MirMonomorphizationKey { source, type_args, shape_args, policy_args },
+            carrier_sources,
+        ))
     }
 
     /// Transactionally bind one call argument against `expected_ty`, retrying
@@ -1552,15 +1633,18 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         let actual = self.operand_ty(arg, witness.scope, witness.span)?;
         let mut trial_bindings = state.bindings.clone();
         let mut trial_shapes = state.shape_bindings.clone();
-        if bind_generic_type_witness_with_shapes(
+        let mut trial_policies = state.policy_bindings.clone();
+        if bind_generic_type_witness_with_policies(
             self.types(),
             expected_ty,
             actual,
             &mut trial_bindings,
             &mut trial_shapes,
+            &mut trial_policies,
         ) {
             *state.bindings = trial_bindings;
             *state.shape_bindings = trial_shapes;
+            *state.policy_bindings = trial_policies;
             return Some(());
         }
 
@@ -1614,19 +1698,22 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         // preserve the first origin as the key witness.
         let mut retry_bindings = state.bindings.clone();
         let mut retry_shapes = state.shape_bindings.clone();
+        let mut retry_policies = state.policy_bindings.clone();
         for conflict in &conflicts {
             retry_shapes.remove(&conflict.parameter);
         }
-        if !bind_generic_type_witness_with_shapes(
+        if !bind_generic_type_witness_with_policies(
             self.types(),
             expected_ty,
             actual,
             &mut retry_bindings,
             &mut retry_shapes,
+            &mut retry_policies,
         ) {
             return false;
         }
         *state.bindings = retry_bindings;
+        *state.policy_bindings = retry_policies;
         for (parameter, witness_index) in retry_shapes {
             state
                 .shape_bindings
@@ -1644,27 +1731,38 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         template: &MirFunction,
         explicit_type_args: &[MirType],
         caller_source: Option<DefId>,
+        parent_policy_bindings: &MirPolicyBindings,
         span: Span,
-    ) -> Option<(DefId, Vec<OrderedParam>, MirGenericBindings, MirShapeBindings)> {
+    ) -> Option<(
+        DefId,
+        Vec<OrderedParam>,
+        MirGenericBindings,
+        MirShapeBindings,
+        MirPolicyBindings,
+    )> {
         let source = template.source?;
         let params = self.templates.generic_param_order.get(&source)?.clone();
         let mut bindings = MirGenericBindings::default();
         let mut shape_bindings = MirShapeBindings::default();
+        let mut policy_bindings = MirPolicyBindings::default();
         self.bind_explicit_type_args(
             caller_source,
             source,
             explicit_type_args,
+            parent_policy_bindings,
             &mut bindings,
             &mut shape_bindings,
+            &mut policy_bindings,
             span,
         )?;
-        Some((source, params, bindings, shape_bindings))
+        Some((source, params, bindings, shape_bindings, policy_bindings))
     }
 
     /// Use the normal destination as a witness when present. A discarded result
     /// contributes nothing. Already-bound runtime sizes win over the result's
     /// distinct runtime origin; other rejected witnesses append an error and
     /// fail. As with argument inference, acceptance is not assignability proof.
+    #[allow(clippy::too_many_arguments)]
     fn bind_call_destination(
         &mut self,
         return_ty: MirType,
@@ -1673,6 +1771,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         span: Span,
         bindings: &mut MirGenericBindings,
         shape_bindings: &mut MirShapeBindings,
+        policy_bindings: &mut MirPolicyBindings,
     ) -> Option<()> {
         let Some(destination) = destination else {
             return Some(());
@@ -1685,15 +1784,18 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         // not a second witness, so it never conflicts with them.
         let mut trial_bindings = bindings.clone();
         let mut trial_shapes = shape_bindings.clone();
-        if bind_generic_type_witness_with_shapes(
+        let mut trial_policies = policy_bindings.clone();
+        if bind_generic_type_witness_with_policies(
             self.types(),
             return_ty,
             actual,
             &mut trial_bindings,
             &mut trial_shapes,
+            &mut trial_policies,
         ) {
             *bindings = trial_bindings;
             *shape_bindings = trial_shapes;
+            *policy_bindings = trial_policies;
             return Some(());
         }
         let mut conflicts = Vec::new();
@@ -1706,16 +1808,18 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         );
         let mut retry_bindings = bindings.clone();
         let mut retry_shapes = shape_bindings.clone();
+        let mut retry_policies = policy_bindings.clone();
         for conflict in &conflicts {
             retry_shapes.remove(&conflict.parameter);
         }
         if conflicts.is_empty()
-            || !bind_generic_type_witness_with_shapes(
+            || !bind_generic_type_witness_with_policies(
                 self.types(),
                 return_ty,
                 actual,
                 &mut retry_bindings,
                 &mut retry_shapes,
+                &mut retry_policies,
             )
         {
             self.lowerer
@@ -1724,6 +1828,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             return None;
         }
         *bindings = retry_bindings;
+        *policy_bindings = retry_policies;
         for (parameter, witness) in retry_shapes {
             shape_bindings.entry(parameter).or_insert(witness);
         }
@@ -1733,6 +1838,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// Bind the alternate-result place for a failable call. Unlike the normal
     /// destination, this uses ordinary witness matching without a runtime-origin
     /// retry; a mismatch appends an error and returns `None`.
+    #[allow(clippy::too_many_arguments)]
     fn bind_call_error_place(
         &mut self,
         error_ty: MirType,
@@ -1741,9 +1847,17 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         span: Span,
         bindings: &mut MirGenericBindings,
         shape_bindings: &mut MirShapeBindings,
+        policy_bindings: &mut MirPolicyBindings,
     ) -> Option<()> {
         let actual = self.place_ty(error_place, scope, span)?;
-        if !bind_generic_type_witness_with_shapes(self.types(), error_ty, actual, bindings, shape_bindings) {
+        if !bind_generic_type_witness_with_policies(
+            self.types(),
+            error_ty,
+            actual,
+            bindings,
+            shape_bindings,
+            policy_bindings,
+        ) {
             self.lowerer
                 .errors
                 .push(MirError::validation(span, "error destination type mismatch"));
@@ -1752,7 +1866,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         Some(())
     }
 
-    /// Serialize bindings into separate type-only and size-only argument lists,
+    /// Serialize bindings into separate type-only, size-only, and policy-only argument lists,
     /// preserving declaration order within each kind. Runtime-bearing sizes use
     /// stable formal witnesses; other sizes resolve through the parent instance.
     /// Missing bindings or unstable/unresolved sizes append an error and fail.
@@ -1761,9 +1875,10 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     fn build_call_type_args(
         &mut self,
         input: &CallTypeArgsInput<'_>,
-    ) -> Option<(Vec<MirType>, Vec<IndexId>, Vec<RuntimeCarrierSource>)> {
+    ) -> Option<(Vec<MirType>, Vec<IndexId>, Vec<Symbol>, Vec<RuntimeCarrierSource>)> {
         let mut type_args = Vec::with_capacity(input.params.len());
         let mut shape_args = Vec::with_capacity(input.params.len());
+        let mut policy_args = Vec::new();
         let mut carrier_sources = Vec::new();
         for param in input.params {
             match param.kind {
@@ -1778,7 +1893,14 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                     type_args.push(bound);
                 }
                 ParamKind::Via => {
-                    // Policy parameters specialize prior to MIR lowering and carry no runtime type/shape witness.
+                    if let Some(&bound) = input.policy_bindings.get(&param.name) {
+                        let resolved = input
+                            .parent_policy_bindings
+                            .get(&bound)
+                            .copied()
+                            .unwrap_or(bound);
+                        policy_args.push(resolved);
+                    }
                 }
                 ParamKind::Magnitudo => {
                     let concrete = self.resolve_shape_param_arg(param, input, &mut carrier_sources)?;
@@ -1786,7 +1908,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 }
             }
         }
-        Some((type_args, shape_args, carrier_sources))
+        Some((type_args, shape_args, policy_args, carrier_sources))
     }
 
     /// Resolve one `magnitudo` parameter into its concrete canonicalizable
@@ -1890,13 +2012,16 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// kind in declaration order. Either kind may be omitted for inference, but
     /// a supplied nonempty kind must cover every parameter of that kind. Kind,
     /// arity, and conflicting-type failures append one error and return `None`.
+    #[allow(clippy::too_many_arguments)]
     fn bind_explicit_type_args(
         &mut self,
         caller_source: Option<DefId>,
         source: DefId,
         explicit_type_args: &[MirType],
+        parent_policy_bindings: &MirPolicyBindings,
         bindings: &mut MirGenericBindings,
         shape_bindings: &mut MirShapeBindings,
+        policy_bindings: &mut MirPolicyBindings,
         span: Span,
     ) -> Option<()> {
         if explicit_type_args.is_empty() {
@@ -1913,16 +2038,53 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             .iter()
             .filter(|param| param.kind == ParamKind::Magnitudo)
             .collect();
+        let policy_params: Vec<&OrderedParam> = params
+            .iter()
+            .filter(|param| param.kind == ParamKind::Via)
+            .collect();
         // Type, size, and policy arguments have independent declaration-order positions.
         // Forwarded symbolic size/policy markers must not accidentally consume a
         // type parameter's slot.
-        let (type_args, size_args): (Vec<MirType>, Vec<MirType>) = explicit_type_args
-            .iter()
-            .copied()
-            .filter(|concrete| !self.explicit_arg_is_policy(*concrete))
-            .partition(|concrete| !self.explicit_arg_is_size(*concrete));
+        let mut type_args = Vec::new();
+        let mut size_args = Vec::new();
+        let mut policy_args = Vec::new();
+        for &concrete in explicit_type_args {
+            if self.explicit_arg_is_policy(concrete) {
+                policy_args.push(concrete);
+            } else if self.explicit_arg_is_size(concrete) {
+                size_args.push(concrete);
+            } else {
+                type_args.push(concrete);
+            }
+        }
+        for (param, concrete) in policy_params.iter().zip(policy_args.iter().copied()) {
+            if let Some(word_sym) = self.explicit_policy_symbol(concrete, parent_policy_bindings) {
+                policy_bindings.insert(param.name, word_sym);
+            }
+        }
         self.bind_explicit_size_args(caller_source, &shape_params, &size_args, shape_bindings, span)?;
         self.bind_explicit_typus_args(&type_params, &type_args, bindings, span)
+    }
+
+    fn explicit_policy_symbol(&self, concrete: MirType, parent_policy_bindings: &MirPolicyBindings) -> Option<Symbol> {
+        let Type::Param(sym) = self.types().get(concrete.semantic_id()) else {
+            return None;
+        };
+        let word = radix_types::parse_explicit_policy(self.lowerer.interner.resolve(*sym))?;
+        if let Some(operand) = self.lowerer.interner.lookup(word)
+            && let Some(&bound) = parent_policy_bindings.get(&operand)
+        {
+            return Some(bound);
+        }
+        let canonical = match word {
+            "asc" => radix_lexer::KeywordId::Ascendens.canonical_key(),
+            "desc" => radix_lexer::KeywordId::Descendens.canonical_key(),
+            _ => word,
+        };
+        self.lowerer
+            .interner
+            .lookup(canonical)
+            .or_else(|| self.lowerer.interner.lookup(word))
     }
 
     /// Bind explicitly supplied `magnitudo` arguments in declaration order.
@@ -2359,6 +2521,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         let source = template.source?;
         let params = self.templates.generic_param_order.get(&source)?;
         let bindings = build_typus_bindings(params, &key.type_args)?;
+        let policy_bindings = policy_bindings_for_key(params, &key.policy_args);
 
         let id = allocation.primary_id();
         let mut instance = template.clone();
@@ -2367,28 +2530,107 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         if !self.append_runtime_carrier_params(&mut instance, key, span) {
             return None;
         }
-        if !self.substitute_function(&mut instance, &bindings, span) {
+        if !self.substitute_function(&mut instance, &bindings, &policy_bindings, span) {
             return None;
         }
-        if !self.specialize_synthetic_callees(&mut instance, &bindings, span, &mut allocation, &mut helpers) {
+        if !self.specialize_synthetic_callees(
+            &mut instance,
+            &bindings,
+            &policy_bindings,
+            span,
+            &mut allocation,
+            &mut helpers,
+        ) {
             return None;
         }
         if !self.resolve_deferred_tensor_limes(template.id, key, &mut instance, span) {
             return None;
         }
-        let (device_metadata, prelaunch) =
-            self.stage_prelaunch_instance(template.id, id, &bindings, &mut allocation, &mut helpers, span)?;
+        if !self.resolve_deferred_sort_directions(template.id, key, &mut instance, span) {
+            return None;
+        }
+        let (device_metadata, prelaunch) = self.stage_prelaunch_instance(
+            template.id,
+            id,
+            &bindings,
+            &policy_bindings,
+            &mut allocation,
+            &mut helpers,
+            span,
+        )?;
 
         Some(StagedInstance { allocation, instance, helpers, device_metadata, prelaunch })
     }
 
+    fn resolve_deferred_sort_directions(
+        &mut self,
+        template_id: MirFunctionId,
+        key: &MirMonomorphizationKey,
+        function: &mut MirFunction,
+        span: Span,
+    ) -> bool {
+        let pending: Vec<super::PendingSortDirection> = self
+            .lowerer
+            .deferred_sort_directions
+            .iter()
+            .copied()
+            .filter(|pending| pending.function == template_id)
+            .collect();
+        if pending.is_empty() {
+            return true;
+        }
+        let Some(params) = self.templates.generic_param_order.get(&key.source) else {
+            return true;
+        };
+        for site in pending {
+            let Some(ordinal) = via_param_ordinal(params, site.policy_param) else {
+                self.lowerer.errors.push(MirError::unsupported(
+                    site.span,
+                    "deferred list sort direction policy does not name a via parameter",
+                ));
+                return false;
+            };
+            let Some(&policy_sym) = key.policy_args.get(ordinal) else {
+                self.lowerer.errors.push(MirError::not_yet(
+                    site.span,
+                    format!(
+                        "forwarded list sort direction policy `{}` is not specialized yet",
+                        self.lowerer.interner.resolve(site.policy_param)
+                    ),
+                ));
+                return false;
+            };
+            let word = self.lowerer.interner.resolve(policy_sym);
+            let descending = match radix_lexer::KeywordId::from_canonical_key(word) {
+                Some(radix_lexer::KeywordId::Ascendens) => false,
+                Some(radix_lexer::KeywordId::Descendens) => true,
+                _ => {
+                    self.lowerer.errors.push(MirError::not_yet(
+                        site.span,
+                        format!("unknown list sort direction policy `{word}`"),
+                    ));
+                    return false;
+                }
+            };
+            if let Err(error) =
+                super::tensor_edge::apply_deferred_sort_direction(function, site.destination, descending, span)
+            {
+                self.lowerer.errors.push(error);
+                return false;
+            }
+        }
+        true
+    }
+
     /// Stage the device-function metadata copy and optional specialized
     /// prelaunch check for a candidate instance without mutating committed state.
+    #[allow(clippy::too_many_arguments)]
     fn stage_prelaunch_instance(
         &mut self,
         template_id: MirFunctionId,
         instance_id: MirFunctionId,
         bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
         allocation: &mut StagedAllocation<MirMonomorphizationKey>,
         helpers: &mut Vec<MirFunction>,
         span: Span,
@@ -2421,10 +2663,10 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             return None;
         };
         prelaunch.id = prelaunch_id;
-        if !self.substitute_function(&mut prelaunch, bindings, span) {
+        if !self.substitute_function(&mut prelaunch, bindings, policy_bindings, span) {
             return None;
         }
-        if !self.specialize_synthetic_callees(&mut prelaunch, bindings, span, allocation, helpers) {
+        if !self.specialize_synthetic_callees(&mut prelaunch, bindings, policy_bindings, span, allocation, helpers) {
             return None;
         }
         metadata.prelaunch = Some(prelaunch_id);
@@ -2644,10 +2886,12 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// This walk assumes the param-bearing helper call graph is acyclic: clones
     /// are staged only after their callees have been specialized. Acyclicity is
     /// not verified here. A `false` result propagates a recorded error.
+    #[allow(clippy::too_many_arguments)]
     fn specialize_synthetic_callees(
         &mut self,
         function: &mut MirFunction,
         bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
         span: Span,
         allocation: &mut StagedAllocation<MirMonomorphizationKey>,
         staged_helpers: &mut Vec<MirFunction>,
@@ -2659,6 +2903,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                     && !self.specialize_synthetic_callee(
                         callee,
                         bindings,
+                        policy_bindings,
                         span,
                         &mut specialized,
                         allocation,
@@ -2672,6 +2917,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 && !self.specialize_synthetic_callee(
                     callee,
                     bindings,
+                    policy_bindings,
                     span,
                     &mut specialized,
                     allocation,
@@ -2688,10 +2934,12 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// leaving definitions, concrete helpers, source-owned functions, and
     /// missing IDs unchanged. A failed clone never mutates committed functions,
     /// `function_index`, or `worklist`.
+    #[allow(clippy::too_many_arguments)]
     fn specialize_synthetic_callee(
         &mut self,
         callee: &mut MirCallee,
         bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
         span: Span,
         specialized: &mut FxHashMap<MirFunctionId, MirFunctionId>,
         allocation: &mut StagedAllocation<MirMonomorphizationKey>,
@@ -2722,10 +2970,10 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             return false;
         };
         clone.id = id;
-        if !self.substitute_function(&mut clone, bindings, span) {
+        if !self.substitute_function(&mut clone, bindings, policy_bindings, span) {
             return false;
         }
-        if !self.specialize_synthetic_callees(&mut clone, bindings, span, allocation, staged_helpers) {
+        if !self.specialize_synthetic_callees(&mut clone, bindings, policy_bindings, span, allocation, staged_helpers) {
             return false;
         }
         staged_helpers.push(clone);
@@ -2738,15 +2986,21 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// including definition callees on ordinary and failable calls. This is a
     /// partial mutation on failure, and missing interned types can remain
     /// deferred even on success; finalization must complete them before use.
-    fn substitute_function(&mut self, function: &mut MirFunction, bindings: &MirGenericBindings, span: Span) -> bool {
+    fn substitute_function(
+        &mut self,
+        function: &mut MirFunction,
+        bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
+        span: Span,
+    ) -> bool {
         if let Err(error) =
             super::bounded_byte_instantiation::preserve_index_results(self.lowerer.types, function, bindings)
         {
             self.lowerer.errors.push(error);
             return false;
         }
-        self.substitute_function_declarations(function, bindings, span)
-            && self.substitute_function_blocks(function, bindings, span)
+        self.substitute_function_declarations(function, bindings, policy_bindings, span)
+            && self.substitute_function_blocks(function, bindings, policy_bindings, span)
     }
 
     /// Substitute declaration-level types on parameters, locals, temps, and exits.
@@ -2754,28 +3008,29 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         &mut self,
         function: &mut MirFunction,
         bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
         span: Span,
     ) -> bool {
         for param in &mut function.params {
-            if !self.substitute_ty_in_place(&mut param.ty, bindings, span) {
+            if !self.substitute_ty_in_place(&mut param.ty, bindings, policy_bindings, span) {
                 return false;
             }
         }
         for local in &mut function.locals {
-            if !self.substitute_ty_in_place(&mut local.ty, bindings, span) {
+            if !self.substitute_ty_in_place(&mut local.ty, bindings, policy_bindings, span) {
                 return false;
             }
         }
         for temp in &mut function.temps {
-            if !self.substitute_ty_in_place(&mut temp.ty, bindings, span) {
+            if !self.substitute_ty_in_place(&mut temp.ty, bindings, policy_bindings, span) {
                 return false;
             }
         }
-        if !self.substitute_ty_in_place(&mut function.return_ty, bindings, span) {
+        if !self.substitute_ty_in_place(&mut function.return_ty, bindings, policy_bindings, span) {
             return false;
         }
         if let Some(error_ty) = &mut function.error_ty
-            && !self.substitute_ty_in_place(error_ty, bindings, span)
+            && !self.substitute_ty_in_place(error_ty, bindings, policy_bindings, span)
         {
             return false;
         }
@@ -2787,16 +3042,17 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         &mut self,
         function: &mut MirFunction,
         bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
         span: Span,
     ) -> bool {
         for block in &mut function.blocks {
             for statement in &mut block.statements {
-                if !self.substitute_statement(statement, bindings, span) {
+                if !self.substitute_statement(statement, bindings, policy_bindings, span) {
                     return false;
                 }
             }
             if let MirTerminatorKind::TryCall { callee, .. } = &mut block.terminator.kind
-                && !self.substitute_callee(callee, bindings, span)
+                && !self.substitute_callee(callee, bindings, policy_bindings, span)
             {
                 return false;
             }
@@ -2811,12 +3067,13 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         &mut self,
         statement: &mut MirStatement,
         bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
         span: Span,
     ) -> bool {
         match &mut statement.kind {
-            MirStatementKind::Assign { value, .. } => self.substitute_value(value, bindings, span),
+            MirStatementKind::Assign { value, .. } => self.substitute_value(value, bindings, policy_bindings, span),
             MirStatementKind::Call { callee, destination, args }
-                if self.is_builtin_ordering_call(callee, bindings, span) =>
+                if self.is_builtin_ordering_call(callee, bindings, policy_bindings, span) =>
             {
                 // Built-in and tuple ordering has no genus method to call.
                 // Preserve the destination and operand order while replacing
@@ -2834,9 +3091,13 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 };
                 true
             }
-            MirStatementKind::Call { callee, .. } => self.substitute_callee(callee, bindings, span),
-            MirStatementKind::RuntimeCall { call, .. } => self.substitute_runtime_call(call, bindings, span),
-            MirStatementKind::Construct { aggregate, .. } => self.substitute_aggregate(aggregate, bindings, span),
+            MirStatementKind::Call { callee, .. } => self.substitute_callee(callee, bindings, policy_bindings, span),
+            MirStatementKind::RuntimeCall { call, .. } => {
+                self.substitute_runtime_call(call, bindings, policy_bindings, span)
+            }
+            MirStatementKind::Construct { aggregate, .. } => {
+                self.substitute_aggregate(aggregate, bindings, policy_bindings, span)
+            }
         }
     }
 
@@ -2844,7 +3105,13 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// ID-based and indirect callees are untouched. A missing contract method
     /// can append an error while this returns `true`; the error list, not this
     /// boolean alone, determines whether the pass succeeded.
-    fn substitute_callee(&mut self, callee: &mut MirCallee, bindings: &MirGenericBindings, span: Span) -> bool {
+    fn substitute_callee(
+        &mut self,
+        callee: &mut MirCallee,
+        bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
+        span: Span,
+    ) -> bool {
         let MirCallee::Definition { source, type_args } = callee else {
             return true;
         };
@@ -2855,7 +3122,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             if self.explicit_arg_is_size(*type_arg) || self.explicit_arg_is_policy(*type_arg) {
                 continue;
             }
-            *type_arg = match self.substitute_ty(*type_arg, bindings, span) {
+            *type_arg = match self.substitute_ty(*type_arg, bindings, policy_bindings, span) {
                 Some(ty) => ty,
                 None => return false,
             };
@@ -2869,7 +3136,13 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// Whether the ordering contract's first witness substitutes to a concrete
     /// built-in/tuple ordering kind rather than a genus method. Missing or still
     /// generic witnesses return `false`; substitution may also append an error.
-    fn is_builtin_ordering_call(&mut self, callee: &MirCallee, bindings: &MirGenericBindings, span: Span) -> bool {
+    fn is_builtin_ordering_call(
+        &mut self,
+        callee: &MirCallee,
+        bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
+        span: Span,
+    ) -> bool {
         let MirCallee::Definition { source, type_args } = callee else {
             return false;
         };
@@ -2879,7 +3152,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         let Some(witness) = type_args.first() else {
             return false;
         };
-        let Some(witness) = self.substitute_ty(*witness, bindings, span) else {
+        let Some(witness) = self.substitute_ty(*witness, bindings, policy_bindings, span) else {
             return false;
         };
         let witness = witness.semantic_id();
@@ -2912,8 +3185,14 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
 
     /// Substitute the value's result type only; operands and operation payloads
     /// are not recursively rewritten by this helper.
-    fn substitute_value(&mut self, value: &mut MirValue, bindings: &MirGenericBindings, span: Span) -> bool {
-        match self.substitute_ty(value.ty, bindings, span) {
+    fn substitute_value(
+        &mut self,
+        value: &mut MirValue,
+        bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
+        span: Span,
+    ) -> bool {
+        match self.substitute_ty(value.ty, bindings, policy_bindings, span) {
             Some(ty) => {
                 value.ty = ty;
                 true
@@ -2928,18 +3207,19 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         &mut self,
         call: &mut MirRuntimeCall,
         bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
         span: Span,
     ) -> bool {
-        call.return_ty = match self.substitute_ty(call.return_ty, bindings, span) {
+        call.return_ty = match self.substitute_ty(call.return_ty, bindings, policy_bindings, span) {
             Some(ty) => ty,
             None => return false,
         };
         if let MirIntrinsic::Convert(conversion) = &mut call.intrinsic {
-            conversion.source_ty = match self.substitute_ty(conversion.source_ty, bindings, span) {
+            conversion.source_ty = match self.substitute_ty(conversion.source_ty, bindings, policy_bindings, span) {
                 Some(ty) => ty,
                 None => return false,
             };
-            conversion.target_ty = match self.substitute_ty(conversion.target_ty, bindings, span) {
+            conversion.target_ty = match self.substitute_ty(conversion.target_ty, bindings, policy_bindings, span) {
                 Some(ty) => ty,
                 None => return false,
             };
@@ -2953,9 +3233,10 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         &mut self,
         aggregate: &mut MirAggregate,
         bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
         span: Span,
     ) -> bool {
-        aggregate.ty = match self.substitute_ty(aggregate.ty, bindings, span) {
+        aggregate.ty = match self.substitute_ty(aggregate.ty, bindings, policy_bindings, span) {
             Some(ty) => ty,
             None => return false,
         };
@@ -2966,11 +3247,25 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// `Some(ty)` can still contain parameters when concrete metadata is absent;
     /// finalization retries with a mutable arena. Other generic errors append a
     /// validation error and return `None`.
-    fn substitute_ty(&mut self, ty: MirType, bindings: &MirGenericBindings, span: Span) -> Option<MirType> {
+    fn substitute_ty(
+        &mut self,
+        ty: MirType,
+        bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
+        span: Span,
+    ) -> Option<MirType> {
         if !type_contains_param(self.types(), ty.semantic_id()) {
             return Some(ty);
         }
-        match instantiate_existing_generic_type(self.types(), ty, bindings, span) {
+        match radix_mir::instantiate_existing_generic_type_with_policies(
+            self.types(),
+            ty,
+            bindings,
+            &MirShapeBindings::default(),
+            policy_bindings,
+            span,
+            &self.field_types.type_index,
+        ) {
             Ok(substituted) => Some(substituted),
             // The concrete instantiation is well formed but not interned yet.
             // Leave the param-bearing type in place: the finalize pass interns
@@ -2987,8 +3282,14 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
 
     /// In-place form of `substitute_ty` for declaration types; a failure is
     /// reported by `substitute_ty` and aborts the instance at the call site.
-    fn substitute_ty_in_place(&mut self, ty: &mut MirType, bindings: &MirGenericBindings, span: Span) -> bool {
-        match self.substitute_ty(*ty, bindings, span) {
+    fn substitute_ty_in_place(
+        &mut self,
+        ty: &mut MirType,
+        bindings: &MirGenericBindings,
+        policy_bindings: &MirPolicyBindings,
+        span: Span,
+    ) -> bool {
+        match self.substitute_ty(*ty, bindings, policy_bindings, span) {
             Some(substituted) => {
                 *ty = substituted;
                 true
@@ -3378,6 +3679,7 @@ struct CallBindingContext<'a> {
     params: &'a [OrderedParam],
     bindings: &'a mut MirGenericBindings,
     shape_bindings: &'a mut MirShapeBindings,
+    policy_bindings: &'a mut MirPolicyBindings,
 }
 
 /// Borrowed inputs for serializing solved bindings into declaration-ordered
@@ -3386,7 +3688,9 @@ struct CallTypeArgsInput<'a> {
     params: &'a [OrderedParam],
     bindings: &'a MirGenericBindings,
     shape_bindings: &'a MirShapeBindings,
+    policy_bindings: &'a MirPolicyBindings,
     parent_shape_bindings: &'a MirShapeBindings,
+    parent_policy_bindings: &'a MirPolicyBindings,
     explicit_shape_params: &'a FxHashSet<Symbol>,
     authored_params: usize,
     span: Span,
@@ -3573,6 +3877,22 @@ fn typus_param_ordinal(params: &[OrderedParam], name: Symbol) -> Option<usize> {
         .iter()
         .filter(|param| param.kind == ParamKind::Typus)
         .position(|param| param.name == name)
+}
+
+fn via_param_ordinal(params: &[OrderedParam], name: Symbol) -> Option<usize> {
+    params
+        .iter()
+        .filter(|param| param.kind == ParamKind::Via)
+        .position(|param| param.name == name)
+}
+
+fn policy_bindings_for_key(params: &[OrderedParam], policy_args: &[Symbol]) -> MirPolicyBindings {
+    params
+        .iter()
+        .filter(|param| param.kind == ParamKind::Via)
+        .zip(policy_args.iter().copied())
+        .map(|(param, policy)| (param.name, policy))
+        .collect()
 }
 
 /// Zip size-only arguments with size parameters in declaration order. Excess
@@ -3976,15 +4296,32 @@ pub(super) fn finalize_monomorphized_shapes_with_device_metadata(
         };
         let type_bindings = type_bindings_for_key(params, &monomorphization.key.type_args);
         let shape_bindings = shape_bindings_for_key(params, &monomorphization.key.shape_args);
+        let policy_bindings = policy_bindings_for_key(params, &monomorphization.key.policy_args);
         if let Some(function) = function_index.function_mut(functions, monomorphization.function) {
-            finalize_instance_function(types, function, &type_bindings, &shape_bindings, &index, &mut errors);
+            finalize_instance_function(
+                types,
+                function,
+                &type_bindings,
+                &shape_bindings,
+                &policy_bindings,
+                &index,
+                &mut errors,
+            );
         }
         if let Some(prelaunch_id) = device_function_metadata
             .and_then(|metadata| metadata.get(&monomorphization.function))
             .and_then(|row| row.prelaunch)
             && let Some(prelaunch) = function_index.function_mut(functions, prelaunch_id)
         {
-            finalize_instance_function(types, prelaunch, &type_bindings, &shape_bindings, &index, &mut errors);
+            finalize_instance_function(
+                types,
+                prelaunch,
+                &type_bindings,
+                &shape_bindings,
+                &policy_bindings,
+                &index,
+                &mut errors,
+            );
         }
     }
 
@@ -4008,15 +4345,18 @@ pub(super) fn finalize_monomorphized_shapes_with_device_metadata(
 
 /// Finalize one monomorphized function (or its prelaunch clone), fold literal
 /// tensor extents, and reject any surviving generic type parameters.
+#[allow(clippy::too_many_arguments)]
 fn finalize_instance_function(
     types: &mut TypeTable,
     function: &mut MirFunction,
     type_bindings: &MirGenericBindings,
     shape_bindings: &MirShapeBindings,
+    policy_bindings: &MirPolicyBindings,
     index: &ExistingTypeIndex,
     errors: &mut Vec<MirError>,
 ) {
-    let mut finalizer = ShapeFinalizer { types, type_bindings, shape_bindings, span: function.span, index, errors };
+    let mut finalizer =
+        ShapeFinalizer { types, type_bindings, shape_bindings, policy_bindings, span: function.span, index, errors };
     if !finalizer.finalize_function(function) {
         return;
     }
@@ -4158,6 +4498,7 @@ struct ShapeFinalizer<'a> {
     types: &'a mut TypeTable,
     type_bindings: &'a MirGenericBindings,
     shape_bindings: &'a MirShapeBindings,
+    policy_bindings: &'a MirPolicyBindings,
     span: Span,
     index: &'a ExistingTypeIndex,
     errors: &'a mut Vec<MirError>,
@@ -4272,11 +4613,12 @@ impl ShapeFinalizer<'_> {
 
     /// Intern one type/shape substitution in place using the batch index.
     fn finalize_type_in_place(&mut self, ty: &mut MirType) -> bool {
-        match instantiate_generic_type_with_shapes_with_index(
+        match instantiate_generic_type_with_policies(
             self.types,
             *ty,
             self.type_bindings,
             self.shape_bindings,
+            self.policy_bindings,
             self.span,
             self.index,
         ) {

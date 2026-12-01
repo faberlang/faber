@@ -60,10 +60,10 @@ fn imported_box_interface() -> FileInterface {
             is_json: false,
             implements: Vec::new(),
             name: "Box".to_owned(),
-            params: vec![InterfaceGenericParam {
-                name: "T".to_owned(),
-                kind: radix_syntax::GenericParamKind::Type,
-            }],
+            params: vec![InterfaceGenericParam::new(
+                "T",
+                radix_syntax::GenericParamKind::Type,
+            )],
             fields: vec![InterfaceStructField {
                 name: "value".to_owned(),
                 ty: InterfaceTypeSnapshot::Param("T".to_owned()),

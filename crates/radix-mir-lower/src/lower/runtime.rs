@@ -43,6 +43,15 @@ mod linalg;
 mod numeric;
 mod scribe;
 mod shape;
+
+/// Resolved sort direction for a list `ordina` / `ordinata` call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ListSortDirection {
+    Ascending,
+    Descending,
+    /// Unspecialized enclosing `via Dir` parameter inside a generic template.
+    Forwarded(Symbol),
+}
 mod tensor_conversion;
 mod text_methods;
 
@@ -737,26 +746,38 @@ impl FunctionBuilder<'_> {
         }
         let expr_ty = self.expr_ty(expr)?;
         if op == MirCollectionOp::Sort {
-            let descending = self.resolve_list_sort_descending(receiver, generic_args, expr.span)?;
-            if descending {
-                let reversed = self.runtime_call_value(
-                    MirIntrinsic::Collection(MirCollectionOp::Reverse),
-                    vec![lowered_receiver],
-                    expr_ty,
-                    expr.span,
-                );
-                let sorted = self.runtime_call_value(
-                    MirIntrinsic::Collection(MirCollectionOp::Sort),
-                    vec![reversed],
-                    expr_ty,
-                    expr.span,
-                );
-                return Some(self.runtime_call_value(
-                    MirIntrinsic::Collection(MirCollectionOp::Reverse),
-                    vec![sorted],
-                    expr_ty,
-                    expr.span,
-                ));
+            match self.resolve_list_sort_direction(receiver, generic_args, expr.span)? {
+                ListSortDirection::Descending => {
+                    let reversed = self.runtime_call_value(
+                        MirIntrinsic::Collection(MirCollectionOp::Reverse),
+                        vec![lowered_receiver],
+                        expr_ty,
+                        expr.span,
+                    );
+                    let sorted = self.runtime_call_value(
+                        MirIntrinsic::Collection(MirCollectionOp::Sort),
+                        vec![reversed],
+                        expr_ty,
+                        expr.span,
+                    );
+                    return Some(self.runtime_call_value(
+                        MirIntrinsic::Collection(MirCollectionOp::Reverse),
+                        vec![sorted],
+                        expr_ty,
+                        expr.span,
+                    ));
+                }
+                ListSortDirection::Forwarded(policy_param) => {
+                    let sorted = self.runtime_call_value(
+                        MirIntrinsic::Collection(MirCollectionOp::Sort),
+                        vec![lowered_receiver],
+                        expr_ty,
+                        expr.span,
+                    );
+                    self.record_deferred_sort_direction(&sorted, policy_param, expr.span)?;
+                    return Some(sorted);
+                }
+                ListSortDirection::Ascending => {}
             }
         }
         if matches!(op, MirCollectionOp::Minimum | MirCollectionOp::Maximum) {
@@ -1508,6 +1529,81 @@ impl FunctionBuilder<'_> {
         Ok(fallback.to_owned())
     }
 
+    /// Resolve the sort direction for a list `ordina` / `ordinata` call, allowing a
+    /// forwarded enclosing `via Dir` parameter inside a generic template to defer
+    /// direction expansion until monomorphization or package instantiation.
+    pub(super) fn resolve_list_sort_direction(
+        &mut self,
+        receiver: &HirExpression,
+        generic_args: &[TypeId],
+        span: Span,
+    ) -> Option<ListSortDirection> {
+        if let Some(interner) = self.context.interner {
+            for &ty in generic_args {
+                if let Type::Param(symbol) = self.types.get(ty)
+                    && let Some(word) = radix_types::parse_explicit_policy(interner.resolve(*symbol))
+                {
+                    match radix_lexer::KeywordId::from_canonical_key(word) {
+                        Some(radix_lexer::KeywordId::Ascendens) => return Some(ListSortDirection::Ascending),
+                        Some(radix_lexer::KeywordId::Descendens) => return Some(ListSortDirection::Descending),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let default_asc = radix_lexer::KeywordId::Ascendens.canonical_key();
+        match self.resolved_catalog_policy_word_for_method(receiver.span, span, "direction", default_asc) {
+            Ok(word) => match radix_lexer::KeywordId::from_canonical_key(&word) {
+                Some(radix_lexer::KeywordId::Ascendens) => Some(ListSortDirection::Ascending),
+                Some(radix_lexer::KeywordId::Descendens) => Some(ListSortDirection::Descending),
+                _ => {
+                    self.errors
+                        .push(MirError::not_yet(span, format!("unknown list sort direction policy `{word}`")));
+                    None
+                }
+            },
+            Err(Some(param_symbol)) => Some(ListSortDirection::Forwarded(param_symbol)),
+            Err(None) => {
+                let parameter = self.unresolved_catalog_policy_operand(None);
+                self.errors.push(MirError::not_yet(
+                    span,
+                    format!("forwarded list sort direction policy `{parameter}` is not specialized yet"),
+                ));
+                None
+            }
+        }
+    }
+
+    pub(super) fn record_deferred_sort_direction(
+        &mut self,
+        sorted: &MirOperand,
+        policy_param: Symbol,
+        span: Span,
+    ) -> Option<()> {
+        let MirOperand::Temp(destination) = *sorted else {
+            self.errors.push(MirError::unsupported(
+                span,
+                "deferred list sort did not lower to a value temporary",
+            ));
+            return None;
+        };
+        if let Ok(mut queue) = self.context.tensor_edges.pending_sort_directions.lock() {
+            queue.push(super::PendingSortDirection {
+                function: self.signature.parent_function_id,
+                destination,
+                policy_param,
+                span,
+            });
+            Some(())
+        } else {
+            self.errors.push(MirError::unsupported(
+                span,
+                "deferred list sort queue was poisoned during lowering",
+            ));
+            None
+        }
+    }
+
     /// Resolve whether a list `ordina` / `ordinata` call sorts descending.
     ///
     /// Specialized clones carry their substituted canonical policy word directly in
@@ -1521,32 +1617,11 @@ impl FunctionBuilder<'_> {
         generic_args: &[TypeId],
         span: Span,
     ) -> Option<bool> {
-        if let Some(interner) = self.context.interner {
-            for &ty in generic_args {
-                if let Type::Param(symbol) = self.types.get(ty)
-                    && let Some(word) = radix_types::parse_explicit_policy(interner.resolve(*symbol))
-                {
-                    match radix_lexer::KeywordId::from_canonical_key(word) {
-                        Some(radix_lexer::KeywordId::Ascendens) => return Some(false),
-                        Some(radix_lexer::KeywordId::Descendens) => return Some(true),
-                        _ => {}
-                    }
-                }
-            }
-        }
-        let default_asc = radix_lexer::KeywordId::Ascendens.canonical_key();
-        match self.resolved_catalog_policy_word_for_method(receiver.span, span, "direction", default_asc) {
-            Ok(word) => match radix_lexer::KeywordId::from_canonical_key(&word) {
-                Some(radix_lexer::KeywordId::Ascendens) => Some(false),
-                Some(radix_lexer::KeywordId::Descendens) => Some(true),
-                _ => {
-                    self.errors
-                        .push(MirError::not_yet(span, format!("unknown list sort direction policy `{word}`")));
-                    None
-                }
-            },
-            Err(parameter) => {
-                let parameter = self.unresolved_catalog_policy_operand(parameter);
+        match self.resolve_list_sort_direction(receiver, generic_args, span)? {
+            ListSortDirection::Ascending => Some(false),
+            ListSortDirection::Descending => Some(true),
+            ListSortDirection::Forwarded(param) => {
+                let parameter = self.unresolved_catalog_policy_operand(Some(param));
                 self.errors.push(MirError::not_yet(
                     span,
                     format!("forwarded list sort direction policy `{parameter}` is not specialized yet"),

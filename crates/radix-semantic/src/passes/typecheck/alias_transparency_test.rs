@@ -196,14 +196,8 @@ fn alias_provider_interface() -> FileInterface {
         kind: FileExportKind::TypeAlias(InterfaceAliasExport {
             name: "Matrix".to_owned(),
             params: vec![
-                InterfaceGenericParam {
-                    name: "R".to_owned(),
-                    kind: radix_syntax::GenericParamKind::Size,
-                },
-                InterfaceGenericParam {
-                    name: "C".to_owned(),
-                    kind: radix_syntax::GenericParamKind::Size,
-                },
+                InterfaceGenericParam::new("R", radix_syntax::GenericParamKind::Size),
+                InterfaceGenericParam::new("C", radix_syntax::GenericParamKind::Size),
             ],
             body: InterfaceTypeSnapshot::Matrix(
                 Box::new(InterfaceTypeSnapshot::SizedNumeric(

@@ -715,7 +715,7 @@ impl FunctionBuilder<'_> {
             return None;
         }
 
-        let Some(descending) = self.resolve_list_sort_descending(receiver, generic_args, expr.span) else {
+        let Some(direction) = self.resolve_list_sort_direction(receiver, generic_args, expr.span) else {
             return Some(Err(()));
         };
         let Some(collection_ty) = self.expr_ty(receiver) else {
@@ -724,23 +724,43 @@ impl FunctionBuilder<'_> {
         let Some((place, ty)) = self.lower_assignment_place_with_fallback(receiver, collection_ty) else {
             return Some(Err(()));
         };
-        let sorted = if descending {
-            let reversed = self.runtime_call_value(
-                MirIntrinsic::Collection(MirCollectionOp::Reverse),
-                vec![MirOperand::Place(place.clone())],
-                ty,
-                expr.span,
-            );
-            let sorted =
-                self.runtime_call_value(MirIntrinsic::Collection(MirCollectionOp::Sort), vec![reversed], ty, expr.span);
-            self.runtime_call_value(MirIntrinsic::Collection(MirCollectionOp::Reverse), vec![sorted], ty, expr.span)
-        } else {
-            self.runtime_call_value(
+        let sorted = match direction {
+            super::ListSortDirection::Descending => {
+                let reversed = self.runtime_call_value(
+                    MirIntrinsic::Collection(MirCollectionOp::Reverse),
+                    vec![MirOperand::Place(place.clone())],
+                    ty,
+                    expr.span,
+                );
+                let sorted = self.runtime_call_value(
+                    MirIntrinsic::Collection(MirCollectionOp::Sort),
+                    vec![reversed],
+                    ty,
+                    expr.span,
+                );
+                self.runtime_call_value(MirIntrinsic::Collection(MirCollectionOp::Reverse), vec![sorted], ty, expr.span)
+            }
+            super::ListSortDirection::Ascending => self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::Sort),
                 vec![MirOperand::Place(place.clone())],
                 ty,
                 expr.span,
-            )
+            ),
+            super::ListSortDirection::Forwarded(policy_param) => {
+                let sorted = self.runtime_call_value(
+                    MirIntrinsic::Collection(MirCollectionOp::Sort),
+                    vec![MirOperand::Place(place.clone())],
+                    ty,
+                    expr.span,
+                );
+                if self
+                    .record_deferred_sort_direction(&sorted, policy_param, expr.span)
+                    .is_none()
+                {
+                    return Some(Err(()));
+                }
+                sorted
+            }
         };
         self.assign(place, sorted, ty, expr.span);
         Some(Ok(MirOperand::Constant(MirConstant::Unit)))

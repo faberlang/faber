@@ -743,7 +743,12 @@ fn monomorphized_definition_callee_uses_specialized_instance() {
         Some(MirKernelShaderStage::Compute),
     );
     let monomorphizations = vec![MirMonomorphization {
-        key: MirMonomorphizationKey { source: FRAGMENT, type_args: vec![ty], shape_args: Vec::new() },
+        key: MirMonomorphizationKey {
+            source: FRAGMENT,
+            type_args: vec![ty],
+            shape_args: Vec::new(),
+            policy_args: Vec::new(),
+        },
         function: MirFunctionId(2),
     }];
     let errors = check(
@@ -787,7 +792,12 @@ fn explicit_type_args_matching_no_instance_stay_unresolved() {
         Some(MirKernelShaderStage::Compute),
     );
     let monomorphizations = vec![MirMonomorphization {
-        key: MirMonomorphizationKey { source: FRAGMENT, type_args: vec![f32], shape_args: Vec::new() },
+        key: MirMonomorphizationKey {
+            source: FRAGMENT,
+            type_args: vec![f32],
+            shape_args: Vec::new(),
+            policy_args: Vec::new(),
+        },
         function: MirFunctionId(2),
     }];
     let errors = check(
@@ -829,7 +839,12 @@ fn unmatched_explicit_specialization_still_rejects_host_call_to_fragment() {
         None,
     );
     let monomorphizations = vec![MirMonomorphization {
-        key: MirMonomorphizationKey { source: FRAGMENT, type_args: vec![f32], shape_args: Vec::new() },
+        key: MirMonomorphizationKey {
+            source: FRAGMENT,
+            type_args: vec![f32],
+            shape_args: Vec::new(),
+            policy_args: Vec::new(),
+        },
         function: MirFunctionId(2),
     }];
     let errors = check(

@@ -422,10 +422,22 @@ impl super::FaberCodegen<'_> {
                         radix_types::AppliedArg::Size(id) => {
                             self.generic_size_arg_to_faber(*id, surface)
                         }
-                        radix_types::AppliedArg::Policy(
-                            radix_types::GenericPolicyArg::Policy(sym)
-                            | radix_types::GenericPolicyArg::Param(sym),
-                        ) => format!(
+                        radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Policy(
+                            sym,
+                        )) => {
+                            let raw = self.symbol_to_string(*sym);
+                            let rendered = match radix_lexer::KeywordId::from_canonical_key(&raw) {
+                                Some(
+                                    id @ (radix_lexer::KeywordId::Ascendens
+                                    | radix_lexer::KeywordId::Descendens),
+                                ) => surface.contextual_keyword(id).to_owned(),
+                                _ => raw,
+                            };
+                            format!("{} {}", surface.keyword(TokenKind::Via), rendered)
+                        }
+                        radix_types::AppliedArg::Policy(radix_types::GenericPolicyArg::Param(
+                            sym,
+                        )) => format!(
                             "{} {}",
                             surface.keyword(TokenKind::Via),
                             self.symbol_to_string(*sym)
@@ -1599,8 +1611,39 @@ impl super::FaberCodegen<'_> {
                 HirTypeFormArg::Size(index) => Ok(self.generic_size_arg_to_faber(*index, surface)),
                 HirTypeFormArg::Name(symbol) => Ok(self.symbol_to_string(*symbol)),
                 HirTypeFormArg::Range(range) => Ok(self.range_argument_to_faber(range)),
+                HirTypeFormArg::Policy(policy) => {
+                    Ok(self.generic_policy_arg_to_faber(*policy, surface))
+                }
             })
             .collect()
+    }
+
+    fn generic_policy_arg_to_faber(
+        &self,
+        policy: radix_types::GenericPolicyArg,
+        surface: &impl KeywordSurface,
+    ) -> String {
+        match policy {
+            radix_types::GenericPolicyArg::Policy(sym) => {
+                let raw = self.symbol_to_string(sym);
+                let rendered = match radix_lexer::KeywordId::from_canonical_key(&raw) {
+                    Some(
+                        id @ (radix_lexer::KeywordId::Ascendens
+                        | radix_lexer::KeywordId::Descendens),
+                    ) => surface.contextual_keyword(id).to_owned(),
+                    _ => raw,
+                };
+                format!("{} {}", surface.keyword(TokenKind::Via), rendered)
+            }
+            radix_types::GenericPolicyArg::Param(sym) => format!(
+                "{} {}",
+                surface.keyword(TokenKind::Via),
+                self.symbol_to_string(sym)
+            ),
+            radix_types::GenericPolicyArg::Infer(_) => {
+                format!("{} _", surface.keyword(TokenKind::Via))
+            }
+        }
     }
 
     /// Render one type child; reject missing children, extra arguments, and non-type arguments.
@@ -1684,9 +1727,10 @@ impl super::FaberCodegen<'_> {
                     Some(label) => format!("{}: {spelling}", self.symbol_to_string(label)),
                     None => spelling,
                 },
-                HirTypeFormArg::Size(_) | HirTypeFormArg::Name(_) | HirTypeFormArg::Range(_) => {
-                    spelling
-                }
+                HirTypeFormArg::Size(_)
+                | HirTypeFormArg::Name(_)
+                | HirTypeFormArg::Range(_)
+                | HirTypeFormArg::Policy(_) => spelling,
             })
             .collect())
     }

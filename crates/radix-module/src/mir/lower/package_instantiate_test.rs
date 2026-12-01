@@ -47,6 +47,7 @@ fn substitute_function_rewrites_generic_call_type_args() {
         templates: FxHashMap::default(),
         generic_params: FxHashMap::default(),
         tensor_limes_templates: FxHashMap::default(),
+        sort_direction_templates: Vec::new(),
         tensor_edge_policy_providers: Vec::new(),
         function_ids_by_source: FxHashMap::default(),
         require_tensor_edge_resolution: true,
@@ -1473,6 +1474,7 @@ fn runtime_shape_key_distinguishes_caller_formal_axes_from_local_bindings() {
         templates: FxHashMap::default(),
         generic_params: FxHashMap::default(),
         tensor_limes_templates: FxHashMap::default(),
+        sort_direction_templates: Vec::new(),
         tensor_edge_policy_providers: Vec::new(),
         function_ids_by_source: FxHashMap::default(),
         require_tensor_edge_resolution: true,
@@ -2000,6 +2002,7 @@ fn seeded_monomorphization_preserves_uncarried_size_param_for_forwarded_call() {
             source: CALLER_SOURCE,
             type_args: Vec::new(),
             shape_args: vec![idx_3, idx_4],
+            policy_args: Vec::new(),
         },
         function: MirFunctionId(1),
     }];
