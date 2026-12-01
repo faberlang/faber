@@ -890,7 +890,10 @@ functio log() → nihil {
     );
 
     assert!(dump.contains("runtime diagnostic nota"));
-    assert!(dump.contains("return\n"));
+    // A fall-through optional return is none, not a missing value: the return edge carries
+    // the declared type's nil (see radix-mir-lower fall-through return lowering).
+    assert!(dump.contains("return const nil\n"), "{dump}");
+    assert!(!dump.contains("return\n"));
 }
 
 #[test]
