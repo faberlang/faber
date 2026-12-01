@@ -374,6 +374,25 @@ fn euler_runtime_corpus_analyzes_in_both_locales() {
 }
 
 #[test]
+fn explicit_return_only_implet_bound_accepts_analyzes_in_latin() {
+    let corpus = include_str!(
+        "../../../corpus/behavior/generic-call/explicit-return-only-implet-bound-accepts/main.fab"
+    );
+    let source = corpus.split_once("+++ faber\n").unwrap().1;
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la"))
+            .unwrap(),
+    );
+    let fixture = crate::test_support::analyze_source_with_config(source, config);
+    assert!(
+        fixture.result.success(),
+        "latin check-only case refused: {:?}",
+        fixture.result.diagnostics
+    );
+}
+
+#[test]
 fn euler_unbound_corpus_reports_unknown_identifier_in_both_locales() {
     for (locale, corpus) in [
         (
