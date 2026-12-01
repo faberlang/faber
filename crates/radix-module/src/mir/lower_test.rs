@@ -7190,3 +7190,19 @@ fn intersection_bound_reference_lowers_to_validated_mir() {
     lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
         .expect("intersection bound reference lowers to validated MIR");
 }
+
+#[test]
+fn lowers_formata_hole_inferred_from_expected_tensor() {
+    let case =
+        include_str!("../../../../corpus/behavior/tensor-type-directed/formata-hole-infers-from-expected/main.fab");
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ text stdout")
+        .unwrap()
+        .0;
+    let dump = dump_source(source);
+    assert!(dump.contains("runtime collection tensor_reshape"), "{dump}");
+    assert!(!dump.contains("method call before runtime/provider MIR lowering"));
+}

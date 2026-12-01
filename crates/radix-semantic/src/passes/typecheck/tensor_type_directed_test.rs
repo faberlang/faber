@@ -202,3 +202,60 @@ functio bad<magnitudo D>(tf32[D] data) → tensor<numerus, [1, D]> {
         "tensor_formata_element_type_mismatch",
     );
 }
+
+#[test]
+fn tensor_type_directed_formata_hole_uses_expected_tensor() {
+    accepts(
+        r"
+functio reshape<magnitudo D>(tf32[D] data) → tf32[1, D] {
+    redde data.formata<_>()
+}
+",
+    );
+    accepts(
+        r"
+functio consume(tf32[1, 4] data) { nota data.longitudo() }
+incipit {
+    sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    sit tf32[4] data ← flat ↦ tf32[4]
+    sit tf32[1, 4] view ← data.formata<_>()
+    consume(data.formata<_>())
+}
+",
+    );
+    rejects_with_issue(
+        r"
+incipit {
+    sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
+    sit tf32[4] data ← flat ↦ tf32[4]
+    sit numerus wrong ← data.formata<_>()
+}
+",
+        "tensor_formata_hole_requires_expected_type",
+    );
+    rejects_with_issue(
+        &(IMPORT.to_owned()
+            + r"
+incipit {
+    sit tf32[4] data ← tensor.creata<_>(0.0)
+}
+"),
+        "tensor_type_arg_incomplete",
+    );
+    rejects_with_issue(
+        r"
+functio bad<magnitudo D>(tf32[D] data) {
+    sit _ result ← data.formata<_>()
+}
+",
+        "tensor_formata_hole_requires_expected_type",
+    );
+    rejects_with_issue(
+        r"
+functio bad<magnitudo D>(tf32[D] data) → tf32[2, D] {
+    redde data.formata<_>()
+}
+",
+        "tensor_formata_unproven_symbolic_reshape",
+    );
+}

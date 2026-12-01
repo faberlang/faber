@@ -1157,6 +1157,7 @@ pub(super) fn check_intrinsic_method_call(
                     receiver_ty,
                     explicit_type_args,
                     args,
+                    expected,
                     span,
                 )
             }),
@@ -1224,6 +1225,7 @@ fn check_plain_scalar_extremum_join(
         receiver_ty,
         explicit_type_args,
         args,
+        None,
         span,
     );
     let argument_ty = checker.resolve_inferred_type(operand);
@@ -1371,6 +1373,7 @@ fn check_registered_intrinsic(
     receiver_ty: TypeId,
     explicit_type_args: &[TypeId],
     args: &mut [HirCallArg],
+    expected: Option<TypeId>,
     span: radix_lexer::Span,
 ) -> TypeId {
     let params = resolve_param_types(checker, entry, &ctx);
@@ -1557,7 +1560,15 @@ fn check_registered_intrinsic(
         checker.check_axis_marker(arg, declared);
     }
     let result = if matches!(entry.return_kind, IntrinsicReturnKind::GenericType) {
-        validate_generic_typus_tensor(checker, receiver_ty, result, span)
+        validate_generic_typus_tensor(
+            checker,
+            receiver_ty,
+            result,
+            (explicit_type_args.len() == 1
+                && matches!(checker.types.get(explicit_type_args[0]), Type::Infer(_)))
+            .then_some(expected),
+            span,
+        )
     } else {
         result
     };
@@ -2411,9 +2422,22 @@ pub(super) fn validate_generic_typus_tensor(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
     result: TypeId,
+    hole_expected: Option<Option<TypeId>>,
     span: radix_lexer::Span,
 ) -> TypeId {
-    let resolved = checker.resolve_inferred_type(result);
+    let mut resolved = checker.resolve_inferred_type(result);
+    if matches!(checker.types.get(resolved), Type::Infer(_))
+        && let Some(expected) = hole_expected
+    {
+        let expected = expected.map(|ty| checker.resolve_inferred_type(ty));
+        match expected.filter(|ty| is_tensor_type(*ty, checker.types)) {
+            Some(ty) => resolved = ty,
+            None => {
+                checker.invalid_operand_types("tensor_formata_hole_requires_expected_type", span);
+                return checker.error_type;
+            }
+        }
+    }
     if !is_tensor_type(resolved, checker.types) {
         checker.invalid_operand_types(ISSUE_TENSOR_TYPE_ARG_INCOMPLETE, span);
         return checker.error_type;

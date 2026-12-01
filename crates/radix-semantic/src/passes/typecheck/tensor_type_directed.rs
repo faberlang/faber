@@ -302,8 +302,13 @@ impl TypeChecker<'_> {
         let dummy_receiver = self.vacuum_type();
         // Reuse reshape's completeness validator without its receiver element/count checks;
         // construction has no existing tensor whose storage must be preserved.
-        let target =
-            super::intrinsics::validate_generic_typus_tensor(self, dummy_receiver, bound, span);
+        let target = super::intrinsics::validate_generic_typus_tensor(
+            self,
+            dummy_receiver,
+            bound,
+            None,
+            span,
+        );
         if target == self.error_type {
             self.typecheck_call_arg_exprs(args);
             return self.error_type;
