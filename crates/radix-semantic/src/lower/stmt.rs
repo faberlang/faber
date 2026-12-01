@@ -1502,7 +1502,7 @@ impl Lowerer<'_> {
         span: Span,
     ) -> HirExpression {
         if let Some(directive) = iter_stmt.filum {
-            if self.interner.resolve(directive.name) == "group" {
+            if self.interner.resolve(directive.name) == "group" && self.filum_depth == 0 {
                 self.error_with_args_at(
                     vec![DiagnosticArg::new("issue", "filum_group_lowering_pending")],
                     directive.span,
@@ -1511,7 +1511,13 @@ impl Lowerer<'_> {
         }
         let prev_span = self.current_span;
         self.current_span = span;
+        if iter_stmt.filum.is_some() {
+            self.filum_depth += 1;
+        }
         let result = self.lower_itera_input_inner(iter_stmt);
+        if iter_stmt.filum.is_some() {
+            self.filum_depth -= 1;
+        }
         self.current_span = prev_span;
         result
     }

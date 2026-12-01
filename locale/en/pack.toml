@@ -6418,6 +6418,10 @@ help = "move the read after the block, or remove it; the batch already defers th
 message = "or-pattern alternatives must bind the same names and types"
 help = "make every `{aut}` alternative bind the same names with the same types"
 
+[diagnostics.SEM010.issues.filum_group_nested]
+message = "A thread group cannot be nested inside another thread loop"
+help = "Remove the nested group directive."
+
 [diagnostics.SEM010.issues.filum_independence_unproven]
 message = "cannot prove thread iteration independence: {reason}"
 help = "Use an ordinary `{itera}` loop if independence cannot be proved. In a `{filum}` loop, write only each lane's own coordinate, read written storage only there, and avoid outer-local mutation or unproved effects"

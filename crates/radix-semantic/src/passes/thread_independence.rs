@@ -3041,6 +3041,36 @@ pub(crate) fn check(
     check_with_resolver(hir, types, interner, target, None)
 }
 
+/// Refuse nested groups before dependence analysis, including loop sources and helpers.
+#[derive(Default)]
+struct NestedGroups {
+    depth: u32,
+    reported_domains: FxHashSet<u32>,
+    errors: Vec<SemanticError>,
+}
+impl HirVisitor for NestedGroups {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        let filum = match &expr.kind {
+            HirExpressionKind::For { filum, .. } => *filum,
+            _ => None,
+        };
+        if let Some(filum) = filum {
+            if self.depth > 0
+                && filum.mode == radix_hir::HirFilumMode::Group
+                && self.reported_domains.insert(filum.domain)
+            {
+                self.errors
+                    .push(issue("filum_group_nested", expr.span, "nested_group"));
+            }
+            self.depth += 1;
+        }
+        walk_expr(self, expr);
+        if filum.is_some() {
+            self.depth -= 1;
+        }
+    }
+}
+
 pub(crate) fn check_with_resolver(
     hir: &HirModule,
     types: &TypeTable,
@@ -3048,6 +3078,11 @@ pub(crate) fn check_with_resolver(
     target: Target,
     resolver: Option<&crate::scope::Resolver>,
 ) -> Vec<SemanticError> {
+    let mut nested_groups = NestedGroups::default();
+    nested_groups.visit_program(hir);
+    if !nested_groups.errors.is_empty() {
+        return nested_groups.errors;
+    }
     let module = Module::build_with_resolver(hir, types, interner, resolver);
     let mut scopes = Scopes {
         module: &module,

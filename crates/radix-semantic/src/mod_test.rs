@@ -504,6 +504,16 @@ fn filum_group_refusals_reach_semantic_pipeline() {
     for (locale, corpus, issue) in [
         (
             "en",
+            include_str!("../../../corpus/behavior/filum-group/en-nested/main.fab"),
+            "filum_group_nested",
+        ),
+        (
+            "la",
+            include_str!("../../../corpus/behavior/filum-group/la-nested/main.fab"),
+            "filum_group_nested",
+        ),
+        (
+            "en",
             include_str!("../../../corpus/behavior/filum-group/en-loop/main.fab"),
             "filum_group_lowering_pending",
         ),
@@ -543,22 +553,77 @@ fn filum_group_refusals_reach_semantic_pipeline() {
         );
         let fixture = crate::test_support::analyze_source_with_config(source, config);
         assert!(!fixture.result.success());
+        if issue != "filum_group_nested" {
+            assert_eq!(
+                fixture.result.diagnostics.len(),
+                1,
+                "{locale}: {:?}",
+                fixture.result.diagnostics
+            );
+        }
         assert_eq!(
-            fixture.result.diagnostics.len(),
+            fixture
+                .result
+                .diagnostics
+                .iter()
+                .filter(|d| d.is_error())
+                .count(),
             1,
             "{locale}: {:?}",
             fixture.result.diagnostics
         );
         assert!(
-            fixture
-                .result
-                .diagnostics
-                .iter()
-                .any(|d| d.kind == SemanticErrorKind::LoweringError && d.issue() == Some(issue)),
+            fixture.result.diagnostics.iter().any(|d| d.kind
+                == if issue == "filum_group_nested" {
+                    SemanticErrorKind::TypeMismatch
+                } else {
+                    SemanticErrorKind::LoweringError
+                }
+                && d.issue() == Some(issue)),
             "{locale}: {source}: {:?}",
             fixture.result.diagnostics
         );
     }
+}
+
+#[test]
+fn filum_group_nested_through_sequential_loop_is_refused() {
+    let source = "incipit { itera ex [1, 2] filum lane sit a { itera ex [1, 2] sit b { itera ex [1, 2] filum group sit c { tacet } } } }";
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la"))
+            .unwrap(),
+    );
+    let fixture = crate::test_support::analyze_source_with_config(source, config);
+    assert!(
+        fixture
+            .result
+            .diagnostics
+            .iter()
+            .any(|d| d.kind == SemanticErrorKind::TypeMismatch
+                && d.issue() == Some("filum_group_nested")),
+        "{:?}",
+        fixture.result.diagnostics
+    );
+}
+
+#[test]
+fn filum_group_nested_comma_head_reports_once() {
+    let source = "incipit { itera ex [1, 2] filum lane sit a { itera ex [1, 2], ex [3, 4] filum group sit b, c { tacet } } }";
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la"))
+            .unwrap(),
+    );
+    let fixture = crate::test_support::analyze_source_with_config(source, config);
+    let errors: Vec<_> = fixture
+        .result
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].issue(), Some("filum_group_nested"));
 }
 
 #[test]
