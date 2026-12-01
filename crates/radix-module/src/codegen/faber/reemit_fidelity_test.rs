@@ -2400,3 +2400,72 @@ fn objectum_reference_matches_the_format_golden_fixture() {
     assert!(second.success(), "golden output must re-emit: {:?}", second.diagnostics);
     assert_eq!(second.output.expect("second output").code, body);
 }
+
+/// Canonical trailing-newline treatment, matching what `faber format` writes:
+/// no trailing blank lines, exactly one final newline.
+fn one_trailing_newline(text: &str) -> String {
+    let trimmed = text.trim_end_matches('\n');
+    if trimmed.is_empty() {
+        String::new()
+    } else {
+        format!("{trimmed}\n")
+    }
+}
+
+/// Every `corpus/format` fixture re-emits to the body pinned in its
+/// `.format.expected` sibling, and that body is a fixed point of the checked
+/// re-emission under the fixture's own locale.
+///
+/// `faber format` writes the pinned bytes, so an emitter change that drifts a
+/// pinned form fails here, next to the emitter. The `modifier-*` fixtures pin the
+/// canonical `nota` spelling of a Latin `scribe` statement: the meaning
+/// fingerprint compares the emitted output operation against the authored one,
+/// so a `scribe`/`nota` mismatch refuses the whole fixture and no pin can be
+/// produced.
+#[test]
+fn format_corpus_pins_every_fixture_body() {
+    use crate::driver::faber_format::test_gate::assert_canonical_idempotent;
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/format");
+    let mut fixtures: Vec<PathBuf> = fs::read_dir(&dir)
+        .unwrap_or_else(|err| panic!("read {}: {err}", dir.display()))
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("fab"))
+        .collect();
+    fixtures.sort();
+    assert!(fixtures.len() >= 12, "format corpus shrank to {}", fixtures.len());
+
+    let mut failures = Vec::new();
+    for fixture in &fixtures {
+        let stem = fixture
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .expect("utf8 fixture stem");
+        let name = fixture.display().to_string();
+        let source = fs::read_to_string(fixture).unwrap_or_else(|err| panic!("read {name}: {err}"));
+        let expected_path = dir.join(format!("{stem}.format.expected"));
+        let expected =
+            fs::read_to_string(&expected_path).unwrap_or_else(|err| panic!("read {}: {err}", expected_path.display()));
+        let expected_body = match crate::driver::split_frontmatter(&expected) {
+            Ok(split) => split.body,
+            Err(err) => {
+                failures.push(format!("{stem}: pinned document does not split: {err}"));
+                continue;
+            }
+        };
+        let body = match assert_canonical_idempotent(&name, &source) {
+            Ok(body) => one_trailing_newline(&body),
+            Err(detail) => {
+                failures.push(format!("{stem}: {detail}"));
+                continue;
+            }
+        };
+        if body != expected_body {
+            failures.push(format!(
+                "{stem}: canonical body must be byte-identical to the pinned .format.expected body\n===== pinned\n{expected_body}===== canonical\n{body}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "format corpus failures:\n{}", failures.join("\n"));
+}
