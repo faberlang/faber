@@ -1576,6 +1576,37 @@ fn bytes_unify_example_mir_validates() {
 }
 
 #[test]
+fn staged_scalar_bridges_lower_and_validate() {
+    for path in [
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../corpus/behavior/matrix-conversio/staged-scalar-bridges-en-accepts/main.fab"
+        ),
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../corpus/behavior/matrix-conversio/staged-scalar-bridges-la-accepts/main.fab"
+        ),
+    ] {
+        let source = std::fs::read_to_string(path).expect("read staged bridges");
+        let unit = analyze(&source);
+        lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+            .expect("staged bridges validate in MIR");
+    }
+}
+
+#[test]
+fn conversion_assignment_recovery_validates() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/behavior/conversio-assign/conversio-assign-accepts-recovery-before-storage/main.fab"
+    );
+    let source = std::fs::read_to_string(path).expect("read conversion recovery case");
+    let unit = analyze(&source);
+    lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("conversion assignment with recovery validates in MIR");
+}
+
+#[test]
 fn validates_value_array_carrier_aggregate() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),

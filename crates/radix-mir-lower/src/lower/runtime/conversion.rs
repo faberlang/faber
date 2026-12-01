@@ -35,7 +35,14 @@ impl FunctionBuilder<'_> {
                 .1,
         );
         let source_type_id = source_ty.semantic_id();
-        let ty = self.expr_ty(expr)?;
+        // A conversion assignment expression has the type of its destination expression,
+        // which can carry a mutable access marker. The conversion itself produces the
+        // destination's value type, supplied by assignment-place lowering.
+        let ty = if matches!(expr.kind, HirExpressionKind::ConversionAssign { .. }) {
+            MirType::semantic(target)
+        } else {
+            self.expr_ty(expr)?
+        };
         let target = self.materialized_conversio_target(target, ty);
         // A record and a genus with the same fields convert field by field in
         // either direction. Lower the pair as an ordinary construction so every
