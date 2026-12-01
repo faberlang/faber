@@ -3563,9 +3563,9 @@ impl<'a> FunctionBuilder<'a> {
                 MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Nil))),
                 body.span,
             );
-            return self.finish_blocks();
+        } else {
+            self.terminate_open_current(MirTerminatorKind::Return(None), body.span);
         }
-        self.terminate_open_current(MirTerminatorKind::Return(None), body.span);
         self.finish_blocks()
     }
 
