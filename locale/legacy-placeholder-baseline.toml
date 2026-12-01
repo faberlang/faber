@@ -1,0 +1,302 @@
+# Shrink-only baseline recording the exact pre-existing runtime-placeholder
+# differences (`missing` from en, `extra` beyond en) in legacy packs.
+# Consumed by `scripta/locale-pack-tool.py validate`.
+# Any growth (even on a baselined field) or stale entry (after a field is
+# fixed or removed) fails validation. New locale packs receive zero entries.
+
+[differences.ar]
+"PARSE001.help" = { missing = [], extra = ["expected"] }
+"PARSE001.message" = { missing = [], extra = ["expected"] }
+"PARSE001.issues.copy_into_value_expected.help" = { missing = ["operator"], extra = [] }
+"PARSE001.issues.retired_prefix_predicate.help" = { missing = [], extra = ["replacement"] }
+"PARSE001.issues.test_case_or_setup.help" = { missing = [], extra = ["setup"] }
+"PARSE010.issues.binding_type_slot_required.help" = { missing = [], extra = ["keyword"] }
+"PARSE018.issues.expected_annotation_ident.help" = { missing = [], extra = ["expected"] }
+"PARSE018.issues.invalid_modifier.help" = { missing = [], extra = ["annotation"] }
+"PARSE040.issues.type_sugar_angle_bracket_form.help" = { missing = [], extra = ["sugar"] }
+"PARSE050.issues.import_name_inference_failed.help" = { missing = [], extra = ["path"] }
+"SEM001.issues.unknown_record_field.help" = { missing = [], extra = ["suggestion"] }
+"SEM009.issues.malformed_annotation.help" = { missing = ["annotation", "field"], extra = [] }
+"SEM010.issues.implet_method_signature_mismatch.help" = { missing = ["contract", "method"], extra = [] }
+"SEM011.issues.densata_requires_sparsa_receiver.help" = { missing = ["densata"], extra = [] }
+"SEM011.issues.sermo_view_payload_type_arg_count.help" = { missing = ["method"], extra = [] }
+"SEM011.issues.tensor_formata_complete_type_arg_required.help" = { missing = ["formata"], extra = [] }
+"SEM016.issues.sparsa_collection_unsupported.help" = { missing = ["densata"], extra = [] }
+"SEM016.issues.sparsa_tensor_shape_mismatch.help" = { missing = ["densata", "materialize", "reshape"], extra = [] }
+"SEM016.issues.tensor_shape_mismatch.help" = { missing = ["materialize", "reshape"], extra = [] }
+"SEM016.issues.tensor_to_scalar_unsupported.help" = { missing = ["accipe"], extra = [] }
+"SEM020.issues.imperativus_operator_method_requires_varia_receiver.help" = { missing = ["binding"], extra = [] }
+"SEM020.issues.imperativus_operator_method_requires_varia_receiver.message" = { missing = ["binding", "method"], extra = [] }
+"SEM030.message" = { missing = [], extra = ["keyword"] }
+"SEM031.message" = { missing = [], extra = ["keyword"] }
+"SEM032.message" = { missing = [], extra = ["keyword"] }
+"SEM040.issues.missing_variants.help" = { missing = ["missing"], extra = [] }
+"SEM040.issues.missing_variants.message" = { missing = ["missing"], extra = [] }
+"SEM052.issues.mutable_borrow_conflict.message" = { missing = ["name"], extra = [] }
+"SEM052.issues.shared_borrow_conflict.message" = { missing = ["name"], extra = [] }
+"SEM052.issues.use_while_mutably_borrowed.message" = { missing = ["name"], extra = [] }
+"SEM052.issues.write_while_borrowed.message" = { missing = ["name"], extra = [] }
+"SEM064.issues.praefixum_forbidden.message" = { missing = ["chain"], extra = [] }
+"SEM064.issues.praefixum_type_parameter.help" = { missing = ["param"], extra = [] }
+"WARN011.issues.wildcard_absorbs_null.message" = { missing = [], extra = ["nil"] }
+"WARN021.issues.builtin_word_shadowed.help" = { missing = ["console", "method"], extra = ["word"] }
+"WARN023.message" = { missing = [], extra = ["type", "union"] }
+"WARN025.message" = { missing = [], extra = ["union"] }
+"WARN026.message" = { missing = [], extra = ["method", "union"] }
+"WARN028.message" = { missing = [], extra = ["annotation"] }
+"WARN030.message" = { missing = [], extra = ["name"] }
+"WARN031.message" = { missing = [], extra = ["field", "type"] }
+"WARN032.message" = { missing = [], extra = ["kernel", "parameter"] }
+
+[differences.hi]
+"PARSE001.issues.copy_into_value_expected.help" = { missing = ["operator"], extra = [] }
+"PARSE001.issues.retired_prefix_predicate.help" = { missing = [], extra = ["replacement"] }
+"PARSE001.issues.test_case_or_setup.help" = { missing = [], extra = ["setup"] }
+"PARSE010.issues.binding_type_slot_required.help" = { missing = [], extra = ["keyword"] }
+"PARSE018.issues.expected_annotation_ident.help" = { missing = [], extra = ["expected"] }
+"PARSE018.issues.invalid_modifier.help" = { missing = [], extra = ["annotation"] }
+"PARSE040.issues.type_sugar_angle_bracket_form.help" = { missing = [], extra = ["sugar"] }
+"PARSE050.issues.import_name_inference_failed.help" = { missing = [], extra = ["path"] }
+"SEM001.issues.unknown_record_field.help" = { missing = [], extra = ["suggestion"] }
+"SEM009.issues.malformed_annotation.help" = { missing = ["annotation", "field"], extra = [] }
+"SEM010.issues.implet_method_signature_mismatch.help" = { missing = ["contract", "method"], extra = [] }
+"SEM010.issues.implet_missing_method.help" = { missing = ["contract"], extra = [] }
+"SEM011.issues.densata_requires_sparsa_receiver.help" = { missing = ["densata"], extra = [] }
+"SEM011.issues.sermo_view_payload_type_arg_count.help" = { missing = ["method"], extra = [] }
+"SEM011.issues.tensor_formata_complete_type_arg_required.help" = { missing = ["formata"], extra = [] }
+"SEM016.issues.sparsa_collection_unsupported.help" = { missing = ["densata"], extra = [] }
+"SEM016.issues.sparsa_tensor_shape_mismatch.help" = { missing = ["densata", "materialize", "reshape"], extra = [] }
+"SEM016.issues.tensor_shape_mismatch.help" = { missing = ["materialize", "reshape"], extra = [] }
+"SEM016.issues.tensor_to_scalar_unsupported.help" = { missing = ["accipe"], extra = [] }
+"SEM020.issues.imperativus_operator_method_requires_varia_receiver.help" = { missing = ["binding"], extra = [] }
+"SEM020.issues.imperativus_operator_method_requires_varia_receiver.message" = { missing = ["binding", "method"], extra = [] }
+"SEM040.issues.missing_variants.help" = { missing = ["missing"], extra = [] }
+"SEM040.issues.missing_variants.message" = { missing = ["missing"], extra = [] }
+"SEM052.issues.mutable_borrow_conflict.message" = { missing = ["name"], extra = [] }
+"SEM052.issues.shared_borrow_conflict.message" = { missing = ["name"], extra = [] }
+"SEM052.issues.use_while_mutably_borrowed.message" = { missing = ["name"], extra = [] }
+"SEM052.issues.write_while_borrowed.message" = { missing = ["name"], extra = [] }
+"SEM063.issues.member_interna_call.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.member_interna_read.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.member_interna_write.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.member_private_call.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.member_private_read.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.member_private_write.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.union_member_visibility_differs.help" = { missing = ["member"], extra = [] }
+"SEM064.issues.praefixum_failed.message" = { missing = ["name"], extra = [] }
+"SEM064.issues.praefixum_forbidden.message" = { missing = ["chain"], extra = [] }
+"SEM064.issues.praefixum_type_parameter.help" = { missing = ["param"], extra = [] }
+"WARN011.issues.wildcard_absorbs_null.message" = { missing = [], extra = ["nil"] }
+"WARN021.issues.builtin_word_shadowed.help" = { missing = ["console", "method"], extra = ["word"] }
+"WARN023.message" = { missing = [], extra = ["type", "union"] }
+"WARN025.message" = { missing = [], extra = ["union"] }
+"WARN026.message" = { missing = [], extra = ["method", "union"] }
+"WARN028.message" = { missing = [], extra = ["annotation"] }
+"WARN030.message" = { missing = [], extra = ["name"] }
+"WARN031.message" = { missing = [], extra = ["field", "type"] }
+"WARN032.message" = { missing = [], extra = ["kernel", "parameter"] }
+
+[differences.la]
+"PARSE001.issues.copy_into_value_expected.help" = { missing = ["operator"], extra = [] }
+"PARSE001.issues.itera_binder_conversio_requires_name.help" = { missing = [], extra = ["a"] }
+"PARSE001.issues.retired_prefix_predicate.help" = { missing = [], extra = ["replacement"] }
+"PARSE001.issues.size_declaration_assignment.message" = { missing = ["size_param"], extra = [] }
+"PARSE001.issues.test_case_or_setup.help" = { missing = [], extra = ["setup"] }
+"PARSE010.issues.binding_type_slot_required.help" = { missing = [], extra = ["keyword"] }
+"PARSE010.issues.size_is_write_once.message" = { missing = ["size_param"], extra = [] }
+"PARSE010.issues.size_static_requires_literal.message" = { missing = ["size_param"], extra = [] }
+"PARSE016.issues.generic_default_missing_value.help" = { missing = [], extra = ["expected"] }
+"PARSE016.issues.generic_default_wrong_class.help" = { missing = [], extra = ["expected"] }
+"PARSE016.issues.removed_vel_generic_default.help" = { missing = [], extra = ["replacement"] }
+"PARSE018.issues.expected_annotation_ident.help" = { missing = [], extra = ["expected"] }
+"PARSE018.issues.invalid_modifier.help" = { missing = [], extra = ["annotation"] }
+"PARSE040.issues.type_sugar_angle_bracket_form.help" = { missing = [], extra = ["sugar"] }
+"PARSE050.issues.import_name_inference_failed.help" = { missing = [], extra = ["path"] }
+"SEM001.issues.unknown_record_field.help" = { missing = [], extra = ["suggestion"] }
+"SEM009.issues.malformed_annotation.help" = { missing = ["annotation", "field"], extra = [] }
+"SEM010.issues.sink_into_item_type_mismatch.message" = { missing = ["target", "value"], extra = [] }
+"SEM010.issues.tensor_formata_element_count_mismatch.message" = { missing = ["formata"], extra = [] }
+"SEM010.issues.tensor_formata_element_type_mismatch.message" = { missing = ["formata"], extra = [] }
+"SEM011.issues.densata_requires_sparsa_receiver.help" = { missing = ["densata"], extra = [] }
+"SEM011.issues.sermo_view_payload_type_arg_count.help" = { missing = ["method"], extra = [] }
+"SEM011.issues.tensor_formata_complete_type_arg_required.help" = { missing = ["formata"], extra = [] }
+"SEM011.issues.tensor_formata_complete_type_arg_required.message" = { missing = ["formata"], extra = [] }
+"SEM011.issues.tensor_formata_forbids_value_args.help" = { missing = ["reshape"], extra = [] }
+"SEM011.issues.tensor_formata_forbids_value_args.message" = { missing = ["formata", "reshape"], extra = [] }
+"SEM011.issues.tensor_limes_requires_shifted_view.help" = { missing = ["disloco"], extra = [] }
+"SEM011.issues.tensor_mean_decimal_rejected.message" = { missing = [], extra = ["mean"] }
+"SEM016.issues.sparsa_collection_unsupported.help" = { missing = ["densata"], extra = [] }
+"SEM016.issues.sparsa_tensor_shape_mismatch.help" = { missing = ["densata", "materialize", "reshape"], extra = [] }
+"SEM016.issues.tensor_shape_mismatch.help" = { missing = ["materialize", "reshape"], extra = [] }
+"SEM016.issues.tensor_to_scalar_unsupported.help" = { missing = ["accipe"], extra = [] }
+"SEM064.issues.praefixum_captures_local.help" = { missing = [], extra = ["captured"] }
+"WARN027.issues.complexity_budget_exceeded.message" = { missing = [], extra = ["budget", "function", "score"] }
+
+[differences."th-TH"]
+"PARSE001.issues.copy_into_value_expected.help" = { missing = ["operator"], extra = [] }
+"PARSE001.issues.retired_prefix_predicate.help" = { missing = [], extra = ["replacement"] }
+"PARSE001.issues.test_case_or_setup.help" = { missing = [], extra = ["setup"] }
+"PARSE010.issues.binding_type_slot_required.help" = { missing = [], extra = ["keyword"] }
+"PARSE018.issues.expected_annotation_ident.help" = { missing = [], extra = ["expected"] }
+"PARSE018.issues.invalid_modifier.help" = { missing = [], extra = ["annotation"] }
+"PARSE040.issues.type_sugar_angle_bracket_form.help" = { missing = [], extra = ["sugar"] }
+"PARSE050.issues.import_name_inference_failed.help" = { missing = [], extra = ["path"] }
+"SEM001.issues.unknown_record_field.help" = { missing = [], extra = ["suggestion"] }
+"SEM009.issues.malformed_annotation.help" = { missing = ["annotation", "field"], extra = [] }
+"SEM010.issues.implet_method_signature_mismatch.help" = { missing = ["contract", "method"], extra = [] }
+"SEM011.issues.densata_requires_sparsa_receiver.help" = { missing = ["densata"], extra = [] }
+"SEM011.issues.sermo_view_payload_type_arg_count.help" = { missing = ["method"], extra = [] }
+"SEM011.issues.tensor_formata_complete_type_arg_required.help" = { missing = ["formata"], extra = [] }
+"SEM016.issues.sparsa_collection_unsupported.help" = { missing = ["densata"], extra = [] }
+"SEM016.issues.sparsa_tensor_shape_mismatch.help" = { missing = ["densata", "materialize", "reshape"], extra = [] }
+"SEM016.issues.tensor_shape_mismatch.help" = { missing = ["materialize", "reshape"], extra = [] }
+"SEM016.issues.tensor_to_scalar_unsupported.help" = { missing = ["accipe"], extra = [] }
+"SEM020.issues.imperativus_operator_method_requires_varia_receiver.help" = { missing = ["binding"], extra = [] }
+"SEM020.issues.imperativus_operator_method_requires_varia_receiver.message" = { missing = ["binding", "method"], extra = [] }
+"SEM040.issues.missing_variants.help" = { missing = ["missing"], extra = [] }
+"SEM040.issues.missing_variants.message" = { missing = ["missing"], extra = [] }
+"SEM052.issues.mutable_borrow_conflict.message" = { missing = ["name"], extra = [] }
+"SEM052.issues.shared_borrow_conflict.message" = { missing = ["name"], extra = [] }
+"SEM052.issues.use_while_mutably_borrowed.message" = { missing = ["name"], extra = [] }
+"SEM052.issues.write_while_borrowed.message" = { missing = ["name"], extra = [] }
+"SEM063.issues.member_interna_call.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.member_interna_read.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.member_interna_write.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.member_private_call.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.member_private_read.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.member_private_write.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.union_member_visibility_differs.help" = { missing = ["member"], extra = [] }
+"SEM064.issues.praefixum_forbidden.message" = { missing = ["chain"], extra = [] }
+"SEM064.issues.praefixum_type_parameter.help" = { missing = ["param"], extra = [] }
+"WARN011.issues.wildcard_absorbs_null.message" = { missing = [], extra = ["nil"] }
+"WARN021.issues.builtin_word_shadowed.help" = { missing = ["console", "method"], extra = ["word"] }
+"WARN023.message" = { missing = [], extra = ["type", "union"] }
+"WARN025.message" = { missing = [], extra = ["union"] }
+"WARN026.message" = { missing = [], extra = ["method", "union"] }
+"WARN028.message" = { missing = [], extra = ["annotation"] }
+"WARN030.message" = { missing = [], extra = ["name"] }
+"WARN031.message" = { missing = [], extra = ["field", "type"] }
+"WARN032.message" = { missing = [], extra = ["kernel", "parameter"] }
+
+[differences.vi]
+"PARSE001.issues.copy_into_value_expected.help" = { missing = ["operator"], extra = [] }
+"PARSE001.issues.retired_prefix_predicate.help" = { missing = [], extra = ["replacement"] }
+"PARSE001.issues.test_case_or_setup.help" = { missing = [], extra = ["setup"] }
+"PARSE010.issues.binding_type_slot_required.help" = { missing = [], extra = ["keyword"] }
+"PARSE018.issues.expected_annotation_ident.help" = { missing = [], extra = ["expected"] }
+"PARSE018.issues.invalid_modifier.help" = { missing = [], extra = ["annotation"] }
+"PARSE040.issues.type_sugar_angle_bracket_form.help" = { missing = [], extra = ["sugar"] }
+"PARSE050.issues.import_name_inference_failed.help" = { missing = [], extra = ["path"] }
+"SEM001.issues.unknown_record_field.help" = { missing = [], extra = ["suggestion"] }
+"SEM009.issues.malformed_annotation.help" = { missing = ["annotation", "field"], extra = [] }
+"SEM010.issues.implet_method_signature_mismatch.help" = { missing = ["contract", "method"], extra = [] }
+"SEM011.issues.densata_requires_sparsa_receiver.help" = { missing = ["densata"], extra = [] }
+"SEM011.issues.sermo_view_payload_type_arg_count.help" = { missing = ["method"], extra = [] }
+"SEM011.issues.tensor_formata_complete_type_arg_required.help" = { missing = ["formata"], extra = [] }
+"SEM016.issues.sparsa_collection_unsupported.help" = { missing = ["densata"], extra = [] }
+"SEM016.issues.sparsa_tensor_shape_mismatch.help" = { missing = ["densata", "materialize", "reshape"], extra = [] }
+"SEM016.issues.tensor_shape_mismatch.help" = { missing = ["materialize", "reshape"], extra = [] }
+"SEM016.issues.tensor_to_scalar_unsupported.help" = { missing = ["accipe"], extra = [] }
+"SEM020.issues.imperativus_operator_method_requires_varia_receiver.help" = { missing = ["binding"], extra = [] }
+"SEM020.issues.imperativus_operator_method_requires_varia_receiver.message" = { missing = ["binding", "method"], extra = [] }
+"SEM040.issues.missing_variants.help" = { missing = ["missing"], extra = [] }
+"SEM040.issues.missing_variants.message" = { missing = ["missing"], extra = [] }
+"SEM052.issues.mutable_borrow_conflict.message" = { missing = ["name"], extra = [] }
+"SEM052.issues.shared_borrow_conflict.message" = { missing = ["name"], extra = [] }
+"SEM052.issues.use_while_mutably_borrowed.message" = { missing = ["name"], extra = [] }
+"SEM052.issues.write_while_borrowed.message" = { missing = ["name"], extra = [] }
+"WARN011.issues.wildcard_absorbs_null.message" = { missing = [], extra = ["nil"] }
+"WARN021.issues.builtin_word_shadowed.help" = { missing = ["console", "method"], extra = ["word"] }
+
+[differences."zh-Hans"]
+"PARSE001.issues.copy_into_value_expected.help" = { missing = ["operator"], extra = [] }
+"PARSE001.issues.retired_prefix_predicate.help" = { missing = [], extra = ["replacement"] }
+"PARSE001.issues.test_case_or_setup.help" = { missing = [], extra = ["setup"] }
+"PARSE010.issues.binding_type_slot_required.help" = { missing = [], extra = ["keyword"] }
+"PARSE018.issues.expected_annotation_ident.help" = { missing = [], extra = ["expected"] }
+"PARSE018.issues.invalid_modifier.help" = { missing = [], extra = ["annotation"] }
+"PARSE040.issues.type_sugar_angle_bracket_form.help" = { missing = [], extra = ["sugar"] }
+"PARSE050.issues.import_name_inference_failed.help" = { missing = [], extra = ["path"] }
+"SEM001.issues.unknown_record_field.help" = { missing = [], extra = ["suggestion"] }
+"SEM009.issues.malformed_annotation.help" = { missing = ["annotation", "field"], extra = [] }
+"SEM010.issues.implet_method_signature_mismatch.help" = { missing = ["contract", "method"], extra = [] }
+"SEM011.issues.densata_requires_sparsa_receiver.help" = { missing = ["densata"], extra = [] }
+"SEM011.issues.sermo_view_payload_type_arg_count.help" = { missing = ["method"], extra = [] }
+"SEM011.issues.tensor_formata_complete_type_arg_required.help" = { missing = ["formata"], extra = [] }
+"SEM016.issues.sparsa_collection_unsupported.help" = { missing = ["densata"], extra = [] }
+"SEM016.issues.sparsa_tensor_shape_mismatch.help" = { missing = ["densata", "materialize", "reshape"], extra = [] }
+"SEM016.issues.tensor_shape_mismatch.help" = { missing = ["materialize", "reshape"], extra = [] }
+"SEM016.issues.tensor_to_scalar_unsupported.help" = { missing = ["accipe"], extra = [] }
+"SEM020.issues.imperativus_operator_method_requires_varia_receiver.help" = { missing = ["binding"], extra = [] }
+"SEM020.issues.imperativus_operator_method_requires_varia_receiver.message" = { missing = ["binding", "method"], extra = [] }
+"SEM040.issues.missing_variants.help" = { missing = ["missing"], extra = [] }
+"SEM040.issues.missing_variants.message" = { missing = ["missing"], extra = [] }
+"SEM052.issues.mutable_borrow_conflict.message" = { missing = ["name"], extra = [] }
+"SEM052.issues.shared_borrow_conflict.message" = { missing = ["name"], extra = [] }
+"SEM052.issues.use_while_mutably_borrowed.message" = { missing = ["name"], extra = [] }
+"SEM052.issues.write_while_borrowed.message" = { missing = ["name"], extra = [] }
+"SEM063.issues.member_interna_call.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.member_interna_read.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.member_interna_write.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.member_private_call.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.member_private_read.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.member_private_write.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.union_member_visibility_differs.help" = { missing = ["member"], extra = [] }
+"SEM064.issues.praefixum_forbidden.message" = { missing = ["chain"], extra = [] }
+"SEM064.issues.praefixum_type_parameter.help" = { missing = ["param"], extra = [] }
+"WARN011.issues.wildcard_absorbs_null.message" = { missing = [], extra = ["nil"] }
+"WARN021.issues.builtin_word_shadowed.help" = { missing = ["console", "method"], extra = ["word"] }
+"WARN023.message" = { missing = [], extra = ["type", "union"] }
+"WARN025.message" = { missing = [], extra = ["union"] }
+"WARN026.message" = { missing = [], extra = ["method", "union"] }
+"WARN028.message" = { missing = [], extra = ["annotation"] }
+"WARN030.message" = { missing = [], extra = ["name"] }
+"WARN031.message" = { missing = [], extra = ["field", "type"] }
+"WARN032.message" = { missing = [], extra = ["kernel", "parameter"] }
+
+[differences."zh-Hant"]
+"PARSE001.issues.copy_into_value_expected.help" = { missing = ["operator"], extra = [] }
+"PARSE001.issues.retired_prefix_predicate.help" = { missing = [], extra = ["replacement"] }
+"PARSE001.issues.test_case_or_setup.help" = { missing = [], extra = ["setup"] }
+"PARSE010.issues.binding_type_slot_required.help" = { missing = [], extra = ["keyword"] }
+"PARSE018.issues.expected_annotation_ident.help" = { missing = [], extra = ["expected"] }
+"PARSE018.issues.invalid_modifier.help" = { missing = [], extra = ["annotation"] }
+"PARSE040.issues.type_sugar_angle_bracket_form.help" = { missing = [], extra = ["sugar"] }
+"PARSE050.issues.import_name_inference_failed.help" = { missing = [], extra = ["path"] }
+"SEM001.issues.unknown_record_field.help" = { missing = [], extra = ["suggestion"] }
+"SEM009.issues.malformed_annotation.help" = { missing = ["annotation", "field"], extra = [] }
+"SEM010.issues.implet_method_signature_mismatch.help" = { missing = ["contract", "method"], extra = [] }
+"SEM010.issues.implet_missing_method.help" = { missing = ["contract"], extra = [] }
+"SEM011.issues.densata_requires_sparsa_receiver.help" = { missing = ["densata"], extra = [] }
+"SEM011.issues.sermo_view_payload_type_arg_count.help" = { missing = ["method"], extra = [] }
+"SEM011.issues.tensor_formata_complete_type_arg_required.help" = { missing = ["formata"], extra = [] }
+"SEM016.issues.sparsa_collection_unsupported.help" = { missing = ["densata"], extra = [] }
+"SEM016.issues.sparsa_tensor_shape_mismatch.help" = { missing = ["densata", "materialize", "reshape"], extra = [] }
+"SEM016.issues.tensor_shape_mismatch.help" = { missing = ["materialize", "reshape"], extra = [] }
+"SEM016.issues.tensor_to_scalar_unsupported.help" = { missing = ["accipe"], extra = [] }
+"SEM020.issues.imperativus_operator_method_requires_varia_receiver.help" = { missing = ["binding"], extra = [] }
+"SEM020.issues.imperativus_operator_method_requires_varia_receiver.message" = { missing = ["binding", "method"], extra = [] }
+"SEM040.issues.missing_variants.help" = { missing = ["missing"], extra = [] }
+"SEM040.issues.missing_variants.message" = { missing = ["missing"], extra = [] }
+"SEM052.issues.mutable_borrow_conflict.message" = { missing = ["name"], extra = [] }
+"SEM052.issues.shared_borrow_conflict.message" = { missing = ["name"], extra = [] }
+"SEM052.issues.use_while_mutably_borrowed.message" = { missing = ["name"], extra = [] }
+"SEM052.issues.write_while_borrowed.message" = { missing = ["name"], extra = [] }
+"SEM063.issues.member_interna_call.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.member_interna_read.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.member_interna_write.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.member_private_call.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.member_private_read.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.member_private_write.help" = { missing = ["owner"], extra = [] }
+"SEM063.issues.union_member_visibility_differs.help" = { missing = ["member"], extra = [] }
+"SEM064.issues.praefixum_forbidden.message" = { missing = ["chain"], extra = [] }
+"SEM064.issues.praefixum_type_parameter.help" = { missing = ["param"], extra = [] }
+"WARN011.issues.wildcard_absorbs_null.message" = { missing = [], extra = ["nil"] }
+"WARN021.issues.builtin_word_shadowed.help" = { missing = ["console", "method"], extra = ["word"] }
+"WARN023.message" = { missing = [], extra = ["type", "union"] }
+"WARN025.message" = { missing = [], extra = ["union"] }
+"WARN026.message" = { missing = [], extra = ["method", "union"] }
+"WARN028.message" = { missing = [], extra = ["annotation"] }
+"WARN030.message" = { missing = [], extra = ["name"] }
+"WARN031.message" = { missing = [], extra = ["field", "type"] }
+"WARN032.message" = { missing = [], extra = ["kernel", "parameter"] }

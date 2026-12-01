@@ -13,11 +13,9 @@
 //! Issue rows are out of scope: their arg lists vary per issue.
 
 use radix_diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase};
-use radix_semantic::locale::LocalePack;
+use radix_semantic::locale::{LocalePack, installed_locale_registry};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-
-const LOCALES: [&str; 8] = ["en", "la", "ar", "hi", "vi", "th-TH", "zh-Hans", "zh-Hant"];
 
 /// Args supplied by the emit sites of a code, beyond keyword/type bindings.
 const SUPPLIED: &[(&str, &[&str])] = &[
@@ -235,7 +233,7 @@ fn unsupplied_placeholders(pack: &LocalePack, code: &str) -> BTreeSet<String> {
 #[test]
 fn every_pack_placeholder_is_supplied_by_its_emit_sites() {
     let mut failures = Vec::new();
-    for locale in LOCALES {
+    for locale in installed_locale_registry().all_ids() {
         let pack = load_pack(locale);
         for code in pack.diagnostics.keys() {
             if KNOWN_GAPS.iter().any(|(c, _)| c == code) {
@@ -256,7 +254,7 @@ fn every_pack_placeholder_is_supplied_by_its_emit_sites() {
 
 #[test]
 fn known_gaps_are_still_gaps() {
-    for locale in LOCALES {
+    for locale in installed_locale_registry().all_ids() {
         let pack = load_pack(locale);
         for (code, placeholder) in KNOWN_GAPS {
             if !pack.diagnostics.contains_key(*code) {
@@ -273,7 +271,7 @@ fn known_gaps_are_still_gaps() {
 
 #[test]
 fn supplied_codes_render_in_every_pack() {
-    for locale in LOCALES {
+    for locale in installed_locale_registry().all_ids() {
         let pack = load_pack(locale);
         let codes = SUPPLIED.iter().map(|(code, _)| *code).chain(["PARSE012"]);
         for code in codes {

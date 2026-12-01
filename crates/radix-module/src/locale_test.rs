@@ -3722,12 +3722,22 @@ fn translated_packs() -> Vec<&'static str> {
     crate::locale::installed_locale_registry().translated_ids()
 }
 
-/// Current exemption-entry count across `locale/identical-to-en/<pack>.toml`.
+/// Per-pack exact ceilings across `locale/identical-to-en/<pack>.toml`.
 ///
-/// The list may only shrink: lower this constant in the same change that
-/// deletes an entry, and never raise it. `identical_to_en_entries_are_unique`
-/// closes the duplicate route into the same budget.
-const IDENTICAL_TO_EN_ENTRY_BUDGET: usize = 6;
+/// Each translated pack owns its own exact shrink-only ceiling: adding an entry
+/// fails as growth, deleting an entry fails until that pack's ceiling is lowered
+/// (down to `0` once its last exemption is removed), and untranslated-debt must
+/// remain `0` in every pack. `identical_to_en_entries_are_unique` closes the
+/// duplicate route into the same budget.
+const IDENTICAL_TO_EN_PACK_BUDGETS: &[(&str, usize)] = &[
+    ("ar", 1),
+    ("hi", 1),
+    ("th-TH", 1),
+    ("vi", 1),
+    ("zh-Hans", 1),
+    ("zh-Hant", 1),
+];
+const IDENTICAL_TO_EN_UNTRANSLATED_DEBT_PER_PACK_BUDGET: usize = 0;
 
 /// `locale/identical-to-en/`, holding one shrink-only exemption list per pack.
 fn identical_to_en_dir() -> PathBuf {
@@ -3815,13 +3825,118 @@ fn identical_to_en_growth_fewer_is_ok() {
     assert_eq!(growth_verdict(5, 6), Ok(()));
 }
 
-/// The exemption list is budgeted (`IDENTICAL_TO_EN_ENTRY_BUDGET`): adding an
-/// entry fails this gate until the constant is deliberately changed, and the
-/// constant may only go down as entries are deleted.
+/// Per-pack exact shrink-only budget check: every translated pack must carry an
+/// explicit ceiling, keep `untranslated-debt` at or below `untranslated_budget`
+/// (zero), and match its per-pack total ceiling exactly (so removing an entry
+/// requires lowering that pack's ceiling — including to `0` — preventing
+/// subsequent re-addition).
+fn per_pack_exact_budget_verdict(
+    packs: &[&str],
+    entries: &[IdenticalToEnEntry],
+    budgets: &[(&str, usize)],
+    untranslated_budget: usize,
+) -> Result<(), String> {
+    let budget_map: BTreeMap<&str, usize> = budgets.iter().copied().collect();
+    let mut violations = Vec::new();
+    for &pack in packs {
+        let Some(&expected_total) = budget_map.get(pack) else {
+            violations.push(format!("{pack}: missing per-pack identical-to-en budget entry"));
+            continue;
+        };
+        let mut total = 0usize;
+        let mut untranslated = 0usize;
+        for entry in entries.iter().filter(|e| e.pack == pack) {
+            total += 1;
+            if entry.reason != "language-neutral" {
+                untranslated += 1;
+            }
+        }
+        if let Err(err) = growth_verdict(untranslated, untranslated_budget) {
+            violations.push(format!("{pack} (untranslated-debt): {err}"));
+        }
+        if total > expected_total {
+            violations.push(format!(
+                "{pack}: identical-to-en list grew to {total} entries against a per-pack budget of {expected_total}"
+            ));
+        } else if total < expected_total {
+            violations.push(format!(
+                "{pack}: identical-to-en list shrank to {total} entries against a per-pack budget of {expected_total}; lower its budget"
+            ));
+        }
+    }
+    let pack_set: BTreeSet<&str> = packs.iter().copied().collect();
+    for &(pack, _) in budgets {
+        if !pack_set.contains(pack) {
+            violations.push(format!("{pack}: stale per-pack identical-to-en budget entry"));
+        }
+    }
+    if violations.is_empty() {
+        Ok(())
+    } else {
+        Err(violations.join("\n  "))
+    }
+}
+
+#[test]
+fn per_pack_identical_to_en_growth_enforces_each_pack_separately() {
+    let neutral = |pack: &str, code: &str| IdenticalToEnEntry {
+        pack: pack.to_owned(),
+        code: code.to_owned(),
+        issue: None,
+        field: "message".to_owned(),
+        reason: "language-neutral".to_owned(),
+    };
+    let debt = |pack: &str, code: &str| IdenticalToEnEntry {
+        pack: pack.to_owned(),
+        code: code.to_owned(),
+        issue: None,
+        field: "message".to_owned(),
+        reason: "untranslated-debt".to_owned(),
+    };
+    assert_eq!(
+        per_pack_exact_budget_verdict(
+            &["ar", "es"],
+            &[neutral("ar", "SEM006"), neutral("es", "SEM006")],
+            &[("ar", 1), ("es", 1)],
+            0,
+        ),
+        Ok(())
+    );
+    let under = per_pack_exact_budget_verdict(&["ar", "es"], &[neutral("ar", "SEM006")], &[("ar", 1), ("es", 1)], 0)
+        .expect_err("dropping an entry must require lowering that pack's budget");
+    assert!(under.contains("lower its budget"), "got: {under}");
+    let regrow = per_pack_exact_budget_verdict(
+        &["ar", "es"],
+        &[neutral("ar", "SEM006"), neutral("es", "SEM006")],
+        &[("ar", 1), ("es", 0)],
+        0,
+    )
+    .expect_err("adding an entry back to a zero-budget pack must fail");
+    assert!(regrow.contains("grew to 1"), "got: {regrow}");
+    let err = per_pack_exact_budget_verdict(
+        &["ar", "es"],
+        &[neutral("ar", "SEM006"), debt("es", "SEM001")],
+        &[("ar", 1), ("es", 1)],
+        0,
+    )
+    .expect_err("untranslated debt must fail");
+    assert!(err.contains("es (untranslated-debt)"), "got: {err}");
+}
+
+/// Every translated pack's exemption list is budgeted per pack with exact
+/// shrink-only ceilings: untranslated English debt must remain zero, and
+/// lowering a pack's entries requires lowering its recorded ceiling.
 #[test]
 fn locale_pack_completeness_identical_to_en_list_does_not_grow() {
-    let entries = load_identical_to_en_entries().len();
-    growth_verdict(entries, IDENTICAL_TO_EN_ENTRY_BUDGET).unwrap_or_else(|err| panic!("{err}"));
+    let packs = translated_packs();
+    let entries = load_identical_to_en_entries();
+    per_pack_exact_budget_verdict(
+        &packs,
+        &entries,
+        IDENTICAL_TO_EN_PACK_BUDGETS,
+        IDENTICAL_TO_EN_UNTRANSLATED_DEBT_PER_PACK_BUDGET,
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
 }
 
 /// Two entries naming the same (pack, code, issue, field) are growth by
