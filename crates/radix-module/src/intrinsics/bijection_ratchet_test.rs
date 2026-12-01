@@ -73,6 +73,12 @@ fn list_dtypes() -> Vec<Dtype> {
     )]
 }
 
+/// The byte-list receiver for rows that admit only `lista<b8>`. The byte-view
+/// row takes an `IntIndex` argument only, so `el` is never emitted.
+fn byte_list_dtype() -> Dtype {
+    dtype("b8", "lista<b8>", "varia lista<b8> r ← |68 69 70|", "", "", "0", "b8", "0")
+}
+
 fn numeric_dtypes() -> Vec<Dtype> {
     // The Numeric family is admitted on BOTH scalar dtypes; sweeping both is
     // the law (SEM011 number-only rows reject float at the gate and the
@@ -339,13 +345,24 @@ fn row_override(key: &str, dtype: &Dtype) -> Option<(Option<String>, Vec<String>
         "Matrix.applica/1" => (Some("matrix<fractus, [2, 2]> r, vf64[2] v".to_string()), vec!["v".into()]),
         // Same-width swizzle mask (width 3 receiver).
         "Vector.swizzle/1" => (None, vec!["\"xyz\"".into()]),
-        "Tensor.pone/2" | "Sparsa.pone/2" => (None, vec![idx, el]),
+        "Tensor.pone/2" | "Sparse.pone/2" => (None, vec![idx, el]),
         // The list join takes another list of the receiver's element type;
         // the receiver itself is one (`xs.extend(xs)` is legal).
-        "Lista.extende/1" => (None, vec!["r".into()]),
+        "List.extende/1" => (None, vec!["r".into()]),
         _ => return None,
     };
     Some((param, args))
+}
+
+/// Row-scoped receiver restriction beside `row_override`: the byte slice view
+/// `Lista.sectio/1` admits only `lista<b8>` — the ruling makes SEM011 on a
+/// non-byte receiver intended design, so probing `lista<numerus>` there is a
+/// harness defect, not an admission fact. Sweep the byte-list dtype alone.
+fn dtypes_for_row(row: &crate::intrinsics::MethodIntrinsic) -> Vec<Dtype> {
+    if row.receiver == IntrinsicReceiver::List && row.faber_name == "sectio" && row.arg_count == 1 {
+        return vec![byte_list_dtype()];
+    }
+    dtypes_for(row.receiver)
 }
 
 fn arg_expr(kind: IntrinsicParamKind, dtype: &Dtype, receiver_expr: &str) -> String {
@@ -597,23 +614,26 @@ const AIR_LANE_CLASSES: &[&str] = &[
 ];
 
 /// Known-armed control per receiver family: if a control probe fails, the
-/// harness is broken and every skip in that family is unproven.
+/// harness is broken and every skip in that family is unproven. The family
+/// key is the receiver variant's `Debug` spelling (English since the
+/// internal-identity rename d3b3b015f6); the method names stay the Latin
+/// source surface.
 const FAMILY_CONTROLS: &[(&str, &str)] = &[
     ("Atomic", "load/0"),
-    ("Lista", "longitudo/0"),
-    ("Tabula", "pone/2"),
-    ("Copia", "habet/1"),
-    ("Textus", "longitudo/0"),
+    ("List", "longitudo/0"),
+    ("Map", "pone/2"),
+    ("Set", "habet/1"),
+    ("String", "longitudo/0"),
     ("Ascii", "cursor/0"),
     ("Queue", "appende/1"),
     ("Stack", "appende/1"),
     ("Numeric", "abs/0"),
-    ("Fractus", "round/0"),
+    ("Float", "round/0"),
     ("Tensor", "summa/0"),
     ("Vector", "longitudo/0"),
     ("Matrix", "matmul/1"),
-    ("Sparsa", "longitudo/0"),
-    ("Intervallum", "longitudo/0"),
+    ("Sparse", "longitudo/0"),
+    ("Range", "longitudo/0"),
     ("Regex", "consentit/1"),
     ("Match", "inventum/0"),
 ];
@@ -623,7 +643,7 @@ const FAMILY_CONTROLS: &[(&str, &str)] = &[
 /// `.sorted(key)` (la `.ordinata(key)`) retired in favour of the sort
 /// expression (operator ruling O2, need; unit sb245).
 const RETIRED_ROWS: &[(&str, &str)] = &[
-    ("Lista.ordinata/1", "sorted_key_retired"),
+    ("List.ordinata/1", "sorted_key_retired"),
     ("Tensor.rope_half/2", "rope_half_retired"),
     ("Tensor.softmax_causal/0", "softmax_causal_retired"),
 ];
@@ -658,7 +678,7 @@ fn probe_registry_gaps(session: &Session) -> BTreeSet<String> {
     for row in INTRINSICS {
         let mut any_admitted = false;
         let mut any_fallthrough = false;
-        for dtype in dtypes_for(row.receiver) {
+        for dtype in dtypes_for_row(row) {
             // Immutable first; the mutable receiver (`in`) is only probed when
             // the immutable one was not admitted (imperative rows require a
             // mutable receiver, value rows do not).
@@ -701,7 +721,7 @@ fn probe_registry_gaps(session: &Session) -> BTreeSet<String> {
             // A row with neither a green probe nor a fallthrough was never
             // admitted on any swept dtype — either the row is dead surface or
             // the generator is wrong for it. Both need eyes; fail loudly.
-            let sources: String = dtypes_for(row.receiver)
+            let sources: String = dtypes_for_row(row)
                 .iter()
                 .flat_map(|d| [probe_source(row, d, false), probe_source(row, d, true)])
                 .collect::<Vec<_>>()
