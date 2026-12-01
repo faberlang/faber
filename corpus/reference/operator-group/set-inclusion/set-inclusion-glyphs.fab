@@ -1,0 +1,81 @@
++++ toml
+term = "⊆"
+explains = ["⊂", "⊆", "⊃", "⊇"]
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "comparison", "equality", "et_expr", "expression", "literal", "nota_stmt", "expr_stmt"]
+category = "comparison"
+canonical = true
+summary = "Tests strict and inclusive subset and superset relations on sets."
+syntax = "<set> ⊂ <set> | <set> ⊆ <set> | <set> ⊃ <set> | <set> ⊇ <set>"
+related = ["∈", "copia"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# ⊂ ⊆ ⊃ ⊇ — Set inclusion glyphs
+# =============================================================================
+#
+# What this teaches:
+#   • Strict and inclusive set inclusion glyphs (`⊂`, `⊆`, `⊃`, `⊇`) at the
+#     comparison tier, backed 1-to-1 by `.subset()`, `.subseteq()`, `.supset()`,
+#     and `.supseteq()`.
+#   • Empty sets, equal sets (independent of insertion order), disjoint sets,
+#     and comparison precedence with `and`, `≡`, and `not`.
+#
+# Common mistakes:
+#   • Passing a list, string, scalar, or mismatched set element type — inclusion
+#     glyphs require matching-element `set<T>` operands (`SEM010`).
+#
+# See also: ∈, copia
+# =============================================================================
+
+main {
+    mut set<int> small ← empty
+    small.add(1)
+    small.add(2)
+
+    mut set<int> big ← empty
+    big.add(1)
+    big.add(2)
+    big.add(3)
+
+    mut set<int> same ← empty
+    same.add(2)
+    same.add(1)
+
+    mut set<int> other ← empty
+    other.add(2)
+    other.add(4)
+
+    let set<int> empty_set ← empty
+
+    # Strict and inclusive relations on proper subset / superset
+    print small ⊂ big, small ⊆ big, big ⊃ small, big ⊇ small
+
+    # Equal sets (different insertion order): inclusive holds, strict is false
+    print small ⊂ same, small ⊆ same, same ⊃ small, same ⊇ small
+
+    # Empty set relations
+    print empty_set ⊂ small, empty_set ⊆ small, small ⊃ empty_set, small ⊇ empty_set
+    print empty_set ⊂ empty_set, empty_set ⊆ empty_set, empty_set ⊃ empty_set, empty_set ⊇ empty_set
+
+    # Overlapping non-subset sets
+    print small ⊂ other, small ⊆ other, small ⊃ other, small ⊇ other
+
+    # Comparison precedence: tighter than `≡` and `and`, looser than postfix calls
+    print small ⊂ big and big ⊇ small
+    print small ⊆ big ≡ true
+    print not (big ⊂ small)
+    print small.union(other) ⊇ small
+}
+
++++ text stdout
+true true true true
+false true false true
+true true true true
+false true false true
+false false false false
+true
+true
+true
+true

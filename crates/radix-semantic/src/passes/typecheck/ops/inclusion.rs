@@ -1,0 +1,206 @@
+//! Set inclusion glyph (`⊂`, `⊆`, `⊃`, `⊇`) type checking and canonical rewrite.
+//!
+//! Lowering turns `a ⊂ b`, `a ⊆ b`, `a ⊃ b`, and `a ⊇ b` into marker
+//! `MethodCall` nodes (`__faber_glyph_inclusion:<canonical>`) and marks the
+//! expression ID with `HirExprMarkKind::Glyph`. `check_method_call` intercepts
+//! recognized markers via [`InclusionOp::from_marker`] before ordinary method
+//! lookup so non-set receivers (including classes that happen to declare a
+//! `.subset` method, lists, strings, scalars, and ranges pending Part 3) are
+//! rejected with structured `SEM010` diagnostics rather than dispatching to
+//! unrelated methods.
+//!
+//! Valid matching-element `set<T>` pairs rewrite the marker symbol to the
+//! canonical set intrinsic (`subset`, `subseteq`, `supset`, `supseteq`), so
+//! every downstream pass and backend lowers glyphs and methods identically while
+//! `radix-hir-faber` preserves the authored glyph via its presentation mark.
+
+use super::{INCLUSION_OPERAND_TYPE_MISMATCH, INCLUSION_REQUIRES_SET};
+use crate::passes::typecheck::TypeChecker;
+use crate::{SemanticErrorKind, Type, TypeId};
+use radix_diagnostics::DiagnosticArg;
+use radix_hir::{HirCallArg, HirExpression, HirExpressionKind};
+use radix_lexer::{Span, Symbol};
+
+/// Closed set of recognized inclusion glyph operators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::passes::typecheck) enum InclusionOp {
+    /// Strict subset (`⊂` ↔ `subset`).
+    Subset,
+    /// Subset or equal (`⊆` ↔ `subseteq`).
+    SubsetEq,
+    /// Strict superset (`⊃` ↔ `supset`).
+    Supset,
+    /// Superset or equal (`⊇` ↔ `supseteq`).
+    SupsetEq,
+}
+
+impl InclusionOp {
+    /// Parse a lowered inclusion glyph marker into its typed operator identity.
+    ///
+    /// Returns `None` for any method name outside the four exact canonical
+    /// markers so unrecognized names never fall back to a substitute glyph.
+    pub(in crate::passes::typecheck) fn from_marker(name: &str) -> Option<Self> {
+        let canonical = name.strip_prefix(crate::lower::INCLUSION_GLYPH_MARKER)?;
+        match canonical {
+            "subset" => Some(Self::Subset),
+            "subseteq" => Some(Self::SubsetEq),
+            "supset" => Some(Self::Supset),
+            "supseteq" => Some(Self::SupsetEq),
+            _ => None,
+        }
+    }
+
+    /// Canonical set intrinsic stem for this operator.
+    const fn canonical(self) -> &'static str {
+        match self {
+            Self::Subset => "subset",
+            Self::SubsetEq => "subseteq",
+            Self::Supset => "supset",
+            Self::SupsetEq => "supseteq",
+        }
+    }
+
+    /// Authored Unicode operator glyph for diagnostics.
+    const fn glyph(self) -> &'static str {
+        match self {
+            Self::Subset => "⊂",
+            Self::SubsetEq => "⊆",
+            Self::Supset => "⊃",
+            Self::SupsetEq => "⊇",
+        }
+    }
+}
+
+impl TypeChecker<'_> {
+    /// Validate a set inclusion glyph (`⊂`, `⊆`, `⊃`, `⊇`) and rewrite its
+    /// marker symbol to the canonical set intrinsic.
+    ///
+    /// Both operands must resolve (after peeling aliases and access markers) to
+    /// `copia<T>` with invariant matching element types. An `empty` literal on
+    /// one side adopts the peer's concrete `set<T>` type; a non-set peer is
+    /// diagnosed immediately, and bracket literals or other non-set forms are
+    /// never coerced into sets.
+    ///
+    /// Always returns `bivalens`, including after reporting operand diagnostics,
+    /// so enclosing conditions and boolean bindings do not accumulate spurious
+    /// follow-on type mismatches.
+    pub(in crate::passes::typecheck) fn check_inclusion_glyph(
+        &mut self,
+        lhs: &mut HirExpression,
+        name: &mut Symbol,
+        args: &mut [HirCallArg],
+        op: InclusionOp,
+    ) -> TypeId {
+        if let Some(interner) = self.interner
+            && let Some(canonical_symbol) = interner.lookup(op.canonical())
+        {
+            *name = canonical_symbol;
+        }
+        let op_glyph = op.glyph();
+        let Some(rhs_arg) = args.first_mut() else {
+            self.check_expr(lhs);
+            return self.bool_type();
+        };
+        let rhs = &mut rhs_arg.expr;
+
+        let lhs_is_empty = matches!(lhs.kind, HirExpressionKind::Empty);
+        let rhs_is_empty = matches!(rhs.kind, HirExpressionKind::Empty);
+
+        // An `empty` literal on one side adopts its peer's concrete `set<T>`.
+        // If the peer is not a set, diagnose the non-set peer directly rather
+        // than leaving an un-diagnosed error placeholder on `empty`.
+        if lhs_is_empty && !rhs_is_empty {
+            let rhs_ty = self.check_expr(rhs);
+            let rhs_payload = self.peeled_value_carrier(rhs_ty);
+            if matches!(self.types.get(rhs_payload), Type::Error) {
+                lhs.ty = Some(self.error_type);
+                return self.bool_type();
+            }
+            if !matches!(self.types.get(rhs_payload), Type::Set(_)) {
+                lhs.ty = Some(self.error_type);
+                self.reject_inclusion_non_set(op_glyph, rhs_ty, rhs.span);
+                return self.bool_type();
+            }
+            self.check_expr_with_expected(lhs, Some(rhs_payload));
+            return self.bool_type();
+        }
+        if !lhs_is_empty && rhs_is_empty {
+            let lhs_ty = self.check_expr(lhs);
+            let lhs_payload = self.peeled_value_carrier(lhs_ty);
+            if matches!(self.types.get(lhs_payload), Type::Error) {
+                rhs.ty = Some(self.error_type);
+                return self.bool_type();
+            }
+            if !matches!(self.types.get(lhs_payload), Type::Set(_)) {
+                rhs.ty = Some(self.error_type);
+                self.reject_inclusion_non_set(op_glyph, lhs_ty, lhs.span);
+                return self.bool_type();
+            }
+            self.check_expr_with_expected(rhs, Some(lhs_payload));
+            return self.bool_type();
+        }
+
+        let lhs_ty = self.check_expr(lhs);
+        let rhs_ty = self.check_expr(rhs);
+        let lhs_payload = self.peeled_value_carrier(lhs_ty);
+        let rhs_payload = self.peeled_value_carrier(rhs_ty);
+
+        if matches!(self.types.get(lhs_payload), Type::Error)
+            || matches!(self.types.get(rhs_payload), Type::Error)
+        {
+            return self.bool_type();
+        }
+
+        if !matches!(self.types.get(lhs_payload), Type::Set(_)) {
+            self.reject_inclusion_non_set(op_glyph, lhs_ty, lhs.span);
+            return self.bool_type();
+        }
+        if !matches!(self.types.get(rhs_payload), Type::Set(_)) {
+            self.reject_inclusion_non_set(op_glyph, rhs_ty, rhs.span);
+            return self.bool_type();
+        }
+
+        let before = self.errors.len();
+        self.unify_assign_issue(
+            rhs_payload,
+            lhs_payload,
+            rhs.span,
+            INCLUSION_OPERAND_TYPE_MISMATCH,
+        );
+        if self.errors.len() > before {
+            let expected = self.format_type_for_diagnostic(lhs_ty);
+            let found = self.format_type_for_diagnostic(rhs_ty);
+            for err in &mut self.errors[before..] {
+                if err
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == INCLUSION_OPERAND_TYPE_MISMATCH)
+                {
+                    err.args.push(DiagnosticArg::new("op", op_glyph));
+                    err.args
+                        .push(DiagnosticArg::new("expected", expected.clone()));
+                    err.args.push(DiagnosticArg::new("found", found.clone()));
+                }
+            }
+        }
+        self.bool_type()
+    }
+
+    /// Resolve aliases, substitutions, and outer access markers on one operand.
+    fn peeled_value_carrier(&mut self, ty: TypeId) -> TypeId {
+        let carrier = self.value_carrier_type(ty);
+        let (_, payload) = self.types.peel_access_marker(carrier);
+        self.resolve_inferred_type(payload)
+    }
+
+    /// Report a non-set operand with `op` and its formatted type as `found`.
+    fn reject_inclusion_non_set(&mut self, op_glyph: &'static str, operand_ty: TypeId, span: Span) {
+        let found = self.format_type_for_diagnostic(operand_ty);
+        self.error_issue_with_args(
+            SemanticErrorKind::TypeMismatch,
+            INCLUSION_REQUIRES_SET,
+            span,
+            &[("op", op_glyph.to_owned()), ("found", found)],
+        );
+    }
+}

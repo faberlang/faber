@@ -469,9 +469,14 @@ impl<'a> Lexer<'a> {
             '∴' => TokenKind::Therefore,
             '∪' => TokenKind::Cup,
             '∩' => TokenKind::Cap,
-            // Membership `x ∈ xs` / `x ∉ xs`. One spelling in every locale, no ASCII alias.
+            // Membership `x ∈ xs` / `x ∉ xs` and inclusion `a ⊂ b` / `a ⊆ b` / `a ⊃ b` / `a ⊇ b`.
+            // One spelling in every locale, no ASCII alias.
             '∈' => TokenKind::ElementOf,
             '∉' => TokenKind::NotElementOf,
+            '⊂' => TokenKind::Subset,
+            '⊆' => TokenKind::SubsetEq,
+            '⊃' => TokenKind::Supset,
+            '⊇' => TokenKind::SupsetEq,
             '+' => TokenKind::Plus,
             '*' => TokenKind::Star,
             '%' => TokenKind::Percent,

@@ -1,0 +1,22 @@
++++ toml
+term = "set-inclusion-non-set"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "comparison", "array_literal", "expression"]
+category = "comparison"
+canonical = false
+summary = "Set inclusion glyphs reject non-set operands such as lists."
+syntax = "list ⊆ list — rejected"
+related = ["⊆", "∈"]
+locale = "en"
+diagnostic = "SEM010:inclusion_requires_set"
+diagnostics = ["SEM010:inclusion_requires_set"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let list<int> a ← [1, 2]
+    let list<int> b ← [1, 2, 3]
+    print a ⊆ b
+}

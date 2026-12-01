@@ -44,6 +44,8 @@ mod assign;
 mod compare;
 /// Product glyphs (`⋅`, `×`, `⊗`, `⊙`, `⊘`) and equal-shape aggregate `+`/`-`.
 mod glyphs;
+/// Set inclusion (`⊂`, `⊆`, `⊃`, `⊇`) admission and canonical method rewrite.
+mod inclusion;
 /// List lifting and contextual element adoption for freshly computed aggregate results.
 mod list_lift;
 /// Range and collection membership (`∈`/`∉`) resolution and admission.
@@ -57,6 +59,7 @@ mod queue_stack_lift;
 /// Tensor/register lifting, shape-preserving scalar broadcasts, and mask selects.
 mod tensor_lift;
 
+pub(in crate::passes::typecheck) use inclusion::InclusionOp;
 pub(super) use numeric::{IntFamily, NumericShape};
 pub(super) use operands::{is_numeric_literal, numeric_literal_family};
 
@@ -107,6 +110,8 @@ const MEMBERSHIP_OPERAND_TYPE_MISMATCH: &str = "membership_operand_type_mismatch
 const MEMBERSHIP_REQUIRES_COLLECTION: &str = "membership_requires_collection";
 const MEMBERSHIP_OPERAND_UNRESOLVED: &str = "membership_operand_unresolved";
 const MEMBERSHIP_OVER_TEXT: &str = "membership_over_text";
+const INCLUSION_REQUIRES_SET: &str = "inclusion_requires_set";
+const INCLUSION_OPERAND_TYPE_MISMATCH: &str = "inclusion_operand_type_mismatch";
 const COALESCE_FALLBACK_TYPE_MISMATCH: &str = "coalesce_fallback_type_mismatch";
 const ISSUE_COALESCE_ON_FAILABLE_CALL: &str = "coalesce_on_failable_call";
 const BOOLEAN_OPERANDS_REQUIRED: &str = "boolean_operands_required";

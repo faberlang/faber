@@ -2167,6 +2167,15 @@ pub enum BinOp {
     Member,
     /// Negated membership (`∉`).
     NotMember,
+    // Inclusion glyphs: `⊂` / `⊆` / `⊃` / `⊇` (backed 1-to-1 by inclusion methods)
+    /// Strict subset (`⊂`).
+    Subset,
+    /// Subset or equal (`⊆`).
+    SubsetEq,
+    /// Strict superset (`⊃`).
+    Supset,
+    /// Superset or equal (`⊇`).
+    SupsetEq,
 }
 
 /// A prefix or paired-delimiter unary operation on an expression.

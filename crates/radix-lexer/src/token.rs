@@ -532,11 +532,19 @@ pub enum TokenKind {
     /// Annotation introducer `@`.
     At, // @
 
-    // === Membership glyphs (no ASCII or word spelling) ===
+    // === Membership & inclusion glyphs (no ASCII or word spelling) ===
     /// Membership glyph `∈`; has no ASCII alias in the scanner.
     ElementOf, // ∈ membership over a range or collection
     /// Non-membership glyph `∉`; has no ASCII alias in the scanner.
     NotElementOf, // ∉ non-membership over a range or collection
+    /// Strict subset glyph `⊂` (`U+2282`); has no ASCII alias in the scanner.
+    Subset, // ⊂ strict subset / sub-interval
+    /// Subset-or-equal glyph `⊆` (`U+2286`); has no ASCII alias in the scanner.
+    SubsetEq, // ⊆ subset or equal / sub-interval or equal
+    /// Strict superset glyph `⊃` (`U+2283`); has no ASCII alias in the scanner.
+    Supset, // ⊃ strict superset / super-interval
+    /// Superset-or-equal glyph `⊇` (`U+2287`); has no ASCII alias in the scanner.
+    SupsetEq, // ⊇ superset or equal / super-interval or equal
 
     // === Operators ===
     /// Plus `+`; operator admission is decided by the parser.

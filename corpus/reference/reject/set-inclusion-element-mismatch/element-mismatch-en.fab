@@ -1,0 +1,22 @@
++++ toml
+term = "set-inclusion-element-mismatch"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "comparison", "expression"]
+category = "comparison"
+canonical = false
+summary = "Set inclusion glyphs reject sets with mismatched element types."
+syntax = "set<int> ⊂ set<string> — rejected"
+related = ["⊆", "copia"]
+locale = "en"
+diagnostic = "SEM010:inclusion_operand_type_mismatch"
+diagnostics = ["SEM010:inclusion_operand_type_mismatch"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let set<int> ints ← empty
+    let set<string> strs ← empty
+    print ints ⊂ strs
+}

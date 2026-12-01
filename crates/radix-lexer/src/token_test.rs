@@ -112,6 +112,10 @@ fn glyph_product_tokens_are_operators_not_registered_keywords() {
         TokenKind::CircledDivide,
         TokenKind::Maximum,
         TokenKind::Minimum,
+        TokenKind::Subset,
+        TokenKind::SubsetEq,
+        TokenKind::Supset,
+        TokenKind::SupsetEq,
         TokenKind::Transpose,
         TokenKind::Nabla,
     ] {

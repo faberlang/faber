@@ -3461,6 +3461,14 @@ help = "test substring containment with the text method: haystack.contains(needl
 message = "membership right operand has an unresolved type, found {found}"
 help = "give the right operand a known type, for example annotate the list or bind it with a typed declaration"
 
+[diagnostics.SEM010.issues.inclusion_requires_set]
+message = "inclusion operator `{op}` requires `{copia}` operands, found {found}"
+help = "use `{copia}<T>` operands with `{op}`, or use `∈` for element membership"
+
+[diagnostics.SEM010.issues.inclusion_operand_type_mismatch]
+message = "inclusion operator `{op}` requires matching element types, expected `{expected}`, found `{found}`"
+help = "compare two `{copia}` values with the same element type"
+
 [diagnostics.SEM010.issues.matmul_argument_rank_must_be_two]
 message = "matmul requires rank-2 tensor argument"
 help = "Use a rank-2 tensor argument, such as `{tensor}<T, [K, N]>`."

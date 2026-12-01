@@ -571,6 +571,8 @@ Banned:
 Membership is the glyph pair `∈` (member) / `∉` (not member), in the comparison tier, with no ASCII spelling. One operator covers
 collections (`x ∈ list`, `x ∈ set`, map keys) and ranges (`x ∈ 0 … 10`, `x ∈ a ‥ b`); `∉` is a first-class negation. There is no
 membership over text (`SEM010 membership_over_text`): use `haystack.contains(needle)` (la `continet`).
+Set inclusion uses the comparison-tier glyphs `⊂` (strict subset), `⊆` (subset or equal), `⊃` (strict superset), and `⊇` (superset or equal),
+backed 1-to-1 by the `set<T>` methods `subset`, `subseteq`, `supset`, and `supseteq` on matching-element `set<T>` pairs (no ASCII spelling).
 `break`/`continue` take no label. Functions and type declarations are top-level only
 (`PARSE010 declaration_not_top_level` inside a block).
 

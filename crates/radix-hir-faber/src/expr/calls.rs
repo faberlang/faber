@@ -142,7 +142,7 @@ impl crate::FaberCodegen<'_> {
         writer.write(")");
     }
 
-    /// Recover authored glyph method calls (`⊔`/`⊓`, `⌊⌋`/`⌈⌉`/`⌊⌉`, `∜`, `√`/`∛`, `sin`, `⊺`).
+    /// Recover authored glyph method calls (`⊔`/`⊓`, `⊂`/`⊆`/`⊃`/`⊇`, `⌊⌋`/`⌈⌉`/`⌊⌉`, `∜`, `√`/`∛`, `sin`, `⊺`).
     fn try_write_glyph_method_call<S: KeywordSurface>(
         &self,
         expr: &HirExpression,
@@ -178,6 +178,15 @@ impl crate::FaberCodegen<'_> {
             };
             writer.write(op);
             self.write_expr_prec_env(&args[0].expr, 10, env, writer);
+            return true;
+        }
+        if is_glyph
+            && args.len() == 1
+            && let Some(op) = self.inclusion_glyph_op(name)
+        {
+            self.write_expr_prec_env(receiver, 5, env, writer);
+            writer.write(op);
+            self.write_expr_prec_env(&args[0].expr, 5, env, writer);
             return true;
         }
         if !args.is_empty() {
@@ -688,6 +697,19 @@ impl crate::FaberCodegen<'_> {
         }
         let (open, close) = self.rounding_delimiters(*name, surface)?;
         Some((&**receiver, open, close))
+    }
+
+    /// Infix glyph spelling for an authored set-inclusion method twin.
+    fn inclusion_glyph_op(&self, name: Symbol) -> Option<&'static str> {
+        let raw = self.interner.resolve(name);
+        let canonical = raw.strip_prefix("__faber_glyph_inclusion:").unwrap_or(raw);
+        match canonical {
+            "subset" => Some(" ⊂ "),
+            "subseteq" => Some(" ⊆ "),
+            "supset" => Some(" ⊃ "),
+            "supseteq" => Some(" ⊇ "),
+            _ => None,
+        }
     }
 
     /// The glyph delimiters of a rounding twin (`floor`, `ceiling`, `round`).

@@ -312,6 +312,76 @@ fn glyph_method_calls_reemit_extrema_rounding_radicals_and_transpose() {
 }
 
 #[test]
+fn glyph_method_calls_reemit_set_inclusion_glyphs_at_comparison_precedence() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let sym_subset = interner.intern("subset");
+    let sym_subseteq = interner.intern("subseteq");
+    let sym_supset = interner.intern("supset");
+    let sym_supseteq = interner.intern("supseteq");
+    let sym_a = interner.intern("a");
+    let sym_b = interner.intern("b");
+    let mut names = FxHashMap::default();
+    names.insert(DefId(1), sym_a);
+    names.insert(DefId(2), sym_b);
+
+    let mut codegen = FaberCodegen::new(&types, &interner);
+    for id in [10, 20, 30, 40] {
+        codegen
+            .presentation
+            .expr_surface
+            .insert_flag(HirId(id), ExprWitnessFlags::GLYPH);
+    }
+
+    let path = |id, def| expr(id, HirExpressionKind::Path(DefId(def)));
+    let call = |id, sym| {
+        expr(
+            id,
+            HirExpressionKind::MethodCall(
+                Box::new(path(id + 1, 1)),
+                sym,
+                Vec::new(),
+                vec![HirCallArg {
+                    name: None,
+                    expr: path(id + 2, 2),
+                    marker: None,
+                    spread: false,
+                    span: span(),
+                }],
+                None,
+            ),
+        )
+    };
+
+    assert_eq!(render(&codegen, &call(10, sym_subset), &names), "a ⊂ b");
+    assert_eq!(render(&codegen, &call(20, sym_subseteq), &names), "a ⊆ b");
+    assert_eq!(render(&codegen, &call(30, sym_supset), &names), "a ⊃ b");
+    assert_eq!(render(&codegen, &call(40, sym_supseteq), &names), "a ⊇ b");
+    // Without GLYPH flag, explicit method calls stay method calls.
+    assert_eq!(
+        render(&codegen, &call(50, sym_subseteq), &names),
+        "a.subseteq(b)"
+    );
+
+    // Comparison precedence (5) is tighter than `et` (3) and `≡` (4), looser than `non` (12).
+    let and_expr = expr(
+        60,
+        HirExpressionKind::Binary(
+            HirBinOp::And,
+            Box::new(call(10, sym_subset)),
+            Box::new(call(40, sym_supseteq)),
+        ),
+    );
+    assert_eq!(render(&codegen, &and_expr, &names), "a ⊂ b et a ⊇ b");
+
+    let not_expr = expr(
+        61,
+        HirExpressionKind::Unary(radix_hir::HirUnOp::Not, Box::new(call(20, sym_subseteq))),
+    );
+    assert_eq!(render(&codegen, &not_expr, &names), "non (a ⊆ b)");
+}
+
+#[test]
 fn verte_constructors_emit_struct_spread_template_and_ascription() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();

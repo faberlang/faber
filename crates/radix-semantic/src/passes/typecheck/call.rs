@@ -1054,6 +1054,10 @@ impl TypeChecker<'_> {
         args: &mut [HirCallArg],
         expected: Option<TypeId>,
     ) -> TypeId {
+        let initial_method_name = self.method_display_name(*name);
+        if let Some(op) = super::ops::InclusionOp::from_marker(&initial_method_name) {
+            return self.check_inclusion_glyph(receiver, name, args, op);
+        }
         if let Some(ret) = self.check_namespace_function_call_from_path(
             receiver,
             *name,

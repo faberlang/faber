@@ -138,4 +138,7 @@ mod public_import_binding_test;
 mod policy_param_roundtrip_test;
 
 #[cfg(test)]
+mod inclusion_glyph_roundtrip_test;
+
+#[cfg(test)]
 mod reduction_prelude_emit_test;

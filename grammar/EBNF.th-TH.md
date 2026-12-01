@@ -423,7 +423,7 @@ equality ::= comparison equality_tail*
 # [206] equality_tail
 equality_tail ::= ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison | ('เป็น' | 'ไม่' 'เป็น') type_annotation
 # [207] comparison
-comparison ::= format_expr (('≺' | '≻' | '≼' | '≽' | '∈' | '∉') format_expr)*
+comparison ::= format_expr (('≺' | '≻' | '≼' | '≽' | '∈' | '∉' | '⊂' | '⊆' | '⊃' | '⊇') format_expr)*
 # [208] format_expr
 format_expr ::= bitwise_or_expr ('¶' STRING)?
 # [209] bitwise_or_expr
@@ -3021,6 +3021,15 @@ membership for a `tabula`) or a range. The glyphs have no ASCII spelling, and
 they never apply to text: a `textus` right operand is rejected with a
 diagnostic that points to the `contains` method. The former keywords `intra`
 and `inter` are retired from the grammar.
+
+**Set inclusion (`⊂`, `⊆`, `⊃`, `⊇`).** `a ⊂ b` (strict subset), `a ⊆ b`
+(subset or equal), `a ⊃ b` (strict superset), and `a ⊇ b` (superset or equal)
+sit at the comparison tier alongside `≺ ≻ ≼ ≽ ∈ ∉` with no ASCII spelling.
+They are backed 1-to-1 by the `copia<T>` methods `subset`, `subseteq`,
+`supset`, and `supseteq` and admit only matching-element `copia<T>` pairs
+(`(copia<T>, copia<T>) → bivalens`). Non-set operands report
+`SEM010 inclusion_requires_set`, and sets with different element types report
+`SEM010 inclusion_operand_type_mismatch`.
 
 **Format operator (`¶`, U+00B6):** `value ¶ "spec"` renders a
 built-in value as `textus`. It pairs with `§`: `§` marks *where* a value

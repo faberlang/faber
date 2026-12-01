@@ -85,16 +85,24 @@ superscript digits and Roman numerals do not. The other definitions are Unicode
 and the exact ASCII range U+0000–U+007F, respectively. Latin uses the same
 canonical spellings when no translated row is present.
 
-## Set inclusion methods
+## Set inclusion methods and glyphs
 
-A `set<T>` (la `copia<T>`) receiver exposes four single-argument Boolean
-inclusion methods taking another `set<T>` with the same element type:
-`subset(other)` (strict subset: every element lies in `other` and
-`self.length() ≺ other.length()`), `subseteq(other)` (subset or equal),
-`supset(other)` (strict superset: every element of `other` lies in `self` and
-`self.length() ≻ other.length()`), and `supseteq(other)` (superset or equal).
-All four are standard underscore-free math names kept untranslated across every
-locale pack (`corpus/reference/keyword/copia/copia-algebra.fab`).
+A `set<T>` (la `copia<T>`) supports four single-argument Boolean inclusion
+relations taking another `set<T>` with the same element type, spelled either
+as underscore-free methods or as comparison-tier glyphs (no ASCII alias):
+
+- `a ⊂ b` ↔ `a.subset(b)` (strict subset: every element lies in `b` and `a.length() ≺ b.length()`)
+- `a ⊆ b` ↔ `a.subseteq(b)` (subset or equal)
+- `a ⊃ b` ↔ `a.supset(b)` (strict superset: every element of `b` lies in `a` and `a.length() ≻ b.length()`)
+- `a ⊇ b` ↔ `a.supseteq(b)` (superset or equal)
+
+All four method names are standard math stems kept untranslated across every
+locale pack, and both surfaces lower through the same set intrinsic operations
+(`corpus/reference/keyword/copia/copia-algebra.fab`,
+`corpus/reference/operator-group/set-inclusion/set-inclusion-glyphs.fab`). Non-set
+operands (including sequences and scalars) report
+`SEM010 inclusion_requires_set`, and mismatched set element types report
+`SEM010 inclusion_operand_type_mismatch`.
 
 ## Common wrong guesses (mainstream-language priors)
 

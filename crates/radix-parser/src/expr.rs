@@ -545,6 +545,10 @@ impl Parser {
                 }
                 TokenKind::ElementOf => BinOp::Member,
                 TokenKind::NotElementOf => BinOp::NotMember,
+                TokenKind::Subset => BinOp::Subset,
+                TokenKind::SubsetEq => BinOp::SubsetEq,
+                TokenKind::Supset => BinOp::Supset,
+                TokenKind::SupsetEq => BinOp::SupsetEq,
                 _ if self.check_keyword_in_owner(KeywordOwner::RetiredMembership) => {
                     self.record_retired_membership_keyword();
                     BinOp::Member

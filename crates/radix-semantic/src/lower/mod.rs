@@ -86,6 +86,7 @@ pub(crate) mod decl;
 mod embed;
 /// Expression lowering: parser expressions into HIR expression nodes.
 mod expr;
+pub(crate) use expr::INCLUSION_GLYPH_MARKER;
 /// Shared literal mapping for expression and pattern lowering.
 mod literal;
 /// Pattern lowering for `discerne` arms and binding-sensitive forms.

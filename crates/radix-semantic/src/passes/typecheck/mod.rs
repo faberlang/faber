@@ -2167,6 +2167,9 @@ mod inf_typing_test;
 mod inf_widen_test;
 
 #[cfg(test)]
+#[path = "inclusion_glyph_test.rs"]
+mod inclusion_glyph_test;
+#[cfg(test)]
 #[path = "membership_member_widen_test.rs"]
 mod membership_member_widen_test;
 

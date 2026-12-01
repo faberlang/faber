@@ -76,6 +76,24 @@ impl super::FaberCodegen<'_> {
             {
                 10
             }
+            // Inclusion glyphs are method twins semantically but print at the comparison tier.
+            HirExpressionKind::MethodCall(_, name, type_args, args, _)
+                if self
+                    .presentation
+                    .expr_surface
+                    .has_flag(expr.id, ExprWitnessFlags::GLYPH)
+                    && type_args.is_empty()
+                    && args.len() == 1
+                    && matches!(
+                        self.interner
+                            .resolve(*name)
+                            .strip_prefix("__faber_glyph_inclusion:")
+                            .unwrap_or_else(|| self.interner.resolve(*name)),
+                        "subset" | "subseteq" | "supset" | "supseteq"
+                    ) =>
+            {
+                5
+            }
             HirExpressionKind::Assign(_, _) | HirExpressionKind::ConversionAssign { .. } => 1,
             // `⇇` sits between assignment and the ternary level: the target
             // and value are complete ternaries (parser locks it just above

@@ -3024,6 +3024,31 @@ incipit {
 }
 
 #[test]
+fn lowers_set_inclusion_glyphs_to_collection_ops() {
+    let dump = dump_source(
+        r"
+incipit {
+    varia copia<numerus> left ← vacua
+    left.adde(1)
+    varia copia<numerus> right ← vacua
+    right.adde(1)
+    right.adde(2)
+    nota left ⊂ right
+    nota left ⊆ right
+    nota right ⊃ left
+    nota right ⊇ left
+}
+",
+    );
+
+    assert!(dump.contains("runtime collection is_strict_subset"));
+    assert!(dump.contains("runtime collection is_subset"));
+    assert!(dump.contains("runtime collection is_strict_superset"));
+    assert!(dump.contains("runtime collection is_superset"));
+    assert!(!dump.contains("method call before runtime/provider MIR lowering"));
+}
+
+#[test]
 fn lowers_value_and_range_clamp_methods_to_interval_clamp() {
     let dump = dump_source(
         r"

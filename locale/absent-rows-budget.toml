@@ -146,15 +146,17 @@
 # en/la carry it, translated packs budget the absent translation.
 # 2026-12-01: reconcile pre-existing absent rows on main plus +2 each for
 # SEM008.issues.policy_hole_conflict (message + help); en/la carry it.
+# 2026-12-01: +4 each for SEM010.issues.inclusion_requires_set and
+# SEM010.issues.inclusion_operand_type_mismatch (message + help each); en/la carry them.
 [budget]
-ar = 1107
-hi = 1108
-"th-TH" = 1108
-vi = 1109
-"zh-Hans" = 1114
-"zh-Hant" = 1116
-es = 2628
-"pt-BR" = 2628
-de = 2628
-fr = 2628
-ru = 2628
+ar = 1111
+hi = 1112
+"th-TH" = 1112
+vi = 1113
+"zh-Hans" = 1118
+"zh-Hant" = 1120
+es = 2632
+"pt-BR" = 2632
+de = 2632
+fr = 2632
+ru = 2632

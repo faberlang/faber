@@ -2800,6 +2800,32 @@ fn membership_glyphs_in_comment_and_string_are_not_scanned() {
     );
 }
 
+#[test]
+fn lexes_set_inclusion_glyphs() {
+    let result = lex("a ⊂ b ⊆ c ⊃ d ⊇ e");
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    let kinds: Vec<_> = result.tokens.iter().map(|t| t.kind.clone()).collect();
+    assert_eq!(kinds[1], TokenKind::Subset);
+    assert_eq!(kinds[3], TokenKind::SubsetEq);
+    assert_eq!(kinds[5], TokenKind::Supset);
+    assert_eq!(kinds[7], TokenKind::SupsetEq);
+    assert!(result.reader_keyword_latin_keys.is_empty());
+}
+
+#[test]
+fn inclusion_glyphs_in_comment_and_string_are_not_scanned() {
+    let result = lex("# a ⊂ b ⊆ c ⊃ d ⊇ e\n\"⊂ ⊆ ⊃ ⊇\"");
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert!(
+        result.tokens.iter().all(|t| !matches!(
+            t.kind,
+            TokenKind::Subset | TokenKind::SubsetEq | TokenKind::Supset | TokenKind::SupsetEq
+        )),
+        "{:?}",
+        result.tokens
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Inline regex literals (ruling d381ae56): `regex /pattern/` and `_ /pattern/`
 // open a raw body; a bare `/` in operand position stays division.

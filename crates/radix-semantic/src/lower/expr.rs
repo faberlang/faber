@@ -97,6 +97,14 @@ const GLYPH_TRANSPOSE_MARKER: &str = "__faber_glyph_transpose";
 const ROUNDING_GLYPH_MARKER: &str = "__faber_glyph_round:";
 const ROUNDING_METHOD_CANONICALS: [&str; 4] = ["floor", "ceiling", "round", "truncate"];
 
+/// Prefix of the private method name an inclusion glyph (`⊂`, `⊆`, `⊃`, `⊇`)
+/// lowers to; the canonical set intrinsic (`subset`, `subseteq`, `supset`,
+/// `supseteq`) rides after the colon. Typecheck validates the operands and
+/// rewrites the symbol to the canonical set intrinsic so glyphs and methods
+/// share one lowering path across every backend while the glyph presentation
+/// mark preserves the authored glyph in Faber re-emission.
+pub(crate) const INCLUSION_GLYPH_MARKER: &str = "__faber_glyph_inclusion:";
+
 /// Lower one resolved AST expression, retaining its source span and semantic operands.
 ///
 /// `expr` must use the symbols and resolver metadata of `lowerer`'s program.
@@ -171,7 +179,12 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
             }
             if matches!(
                 bin.op,
-                radix_syntax::BinOp::Maximum | radix_syntax::BinOp::Minimum
+                radix_syntax::BinOp::Maximum
+                    | radix_syntax::BinOp::Minimum
+                    | radix_syntax::BinOp::Subset
+                    | radix_syntax::BinOp::SubsetEq
+                    | radix_syntax::BinOp::Supset
+                    | radix_syntax::BinOp::SupsetEq
             ) {
                 lowerer
                     .presentation
@@ -825,9 +838,52 @@ impl Lowerer<'_> {
             radix_syntax::BinOp::Minimum => {
                 return self.lower_extremum_method_call("minimus", lhs, rhs);
             }
+            radix_syntax::BinOp::Subset => {
+                return self.lower_inclusion_glyph("subset", lhs, rhs);
+            }
+            radix_syntax::BinOp::SubsetEq => {
+                return self.lower_inclusion_glyph("subseteq", lhs, rhs);
+            }
+            radix_syntax::BinOp::Supset => {
+                return self.lower_inclusion_glyph("supset", lhs, rhs);
+            }
+            radix_syntax::BinOp::SupsetEq => {
+                return self.lower_inclusion_glyph("supseteq", lhs, rhs);
+            }
         };
 
         HirExpressionKind::Binary(op, Box::new(lhs), Box::new(rhs))
+    }
+
+    /// Lower a set-inclusion glyph (`⊂`, `⊆`, `⊃`, `⊇`) to a marker `MethodCall`
+    /// carrying the canonical intrinsic (`__faber_glyph_inclusion:<canonical>`).
+    ///
+    /// Pre-interning the canonical symbol lets typecheck rewrite the marker
+    /// directly to the canonical set intrinsic without mutating the interner.
+    fn lower_inclusion_glyph(
+        &mut self,
+        canonical: &str,
+        lhs: HirExpression,
+        rhs: HirExpression,
+    ) -> HirExpressionKind {
+        self.interner.intern(canonical);
+        self.intrinsic_surface_symbol(canonical);
+        let marker = self
+            .interner
+            .intern(&format!("{INCLUSION_GLYPH_MARKER}{canonical}"));
+        HirExpressionKind::MethodCall(
+            Box::new(lhs),
+            marker,
+            Vec::new(),
+            vec![HirCallArg {
+                name: None,
+                spread: false,
+                marker: None,
+                span: rhs.span,
+                expr: rhs,
+            }],
+            None,
+        )
     }
 
     /// Infix extrema are syntax sugar for the canonical method twins. Keep
