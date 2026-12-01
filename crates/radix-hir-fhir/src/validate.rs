@@ -2702,6 +2702,12 @@ pub(crate) fn validate_referential_integrity(
                 body,
                 ..
             } => {
+                if sources.len() < 2 || sources.len() != bindings.len() || coordinates.len() > 1 {
+                    return Err(HirArtifactError::MalformedSnapshot {
+                        kind: "hir",
+                        detail: "lockstep walk requires at least two sources, one binder per source, and at most one coordinate".to_owned(),
+                    });
+                }
                 for (coordinate_def_id, coordinate_name) in coordinates {
                     checks.check_def(*coordinate_def_id)?;
                     checks.check_symbol(*coordinate_name)?;

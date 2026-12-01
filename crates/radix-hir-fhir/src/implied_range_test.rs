@@ -639,4 +639,57 @@ fn ordered_lockstep_ranges_preserve_zero_provenance() {
             vec![true, false]
         );
     }
+
+    let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+        panic!("function")
+    };
+    let HirExpressionKind::ForLockstep { bindings, .. } =
+        &mut function.body.as_mut().unwrap().expr.as_mut().unwrap().kind
+    else {
+        panic!("lockstep")
+    };
+    bindings.pop();
+    assert!(matches!(
+        decode(&encode(&artifact).unwrap()),
+        Err(HirArtifactError::MalformedSnapshot { kind: "hir", detail })
+            if detail == "lockstep walk requires at least two sources, one binder per source, and at most one coordinate"
+    ));
+    let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+        panic!("function")
+    };
+    let HirExpressionKind::ForLockstep {
+        bindings,
+        coordinates,
+        ..
+    } = &mut function.body.as_mut().unwrap().expr.as_mut().unwrap().kind
+    else {
+        panic!("lockstep")
+    };
+    bindings.push((DefId(2), Symbol(1)));
+    coordinates.extend([(DefId(3), Symbol(0)), (DefId(4), Symbol(1))]);
+    assert!(matches!(
+        decode(&encode(&artifact).unwrap()),
+        Err(HirArtifactError::MalformedSnapshot { kind: "hir", detail })
+            if detail == "lockstep walk requires at least two sources, one binder per source, and at most one coordinate"
+    ));
+    let HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+        panic!("function")
+    };
+    let HirExpressionKind::ForLockstep {
+        sources,
+        bindings,
+        coordinates,
+        ..
+    } = &mut function.body.as_mut().unwrap().expr.as_mut().unwrap().kind
+    else {
+        panic!("lockstep")
+    };
+    coordinates.clear();
+    sources.pop();
+    bindings.pop();
+    assert!(matches!(
+        decode(&encode(&artifact).unwrap()),
+        Err(HirArtifactError::MalformedSnapshot { kind: "hir", detail })
+            if detail == "lockstep walk requires at least two sources, one binder per source, and at most one coordinate"
+    ));
 }
