@@ -48,6 +48,11 @@ main {
         return k
     }
 
+    print "implied effectful bounds"
+    print reduce via sum exclusive mark("negative", -3)
+    print reduce via count inclusive mark("zero", 0)
+    print reduce via sum from mark("high", 3) … mark("low", 1)
+
     print "failed-bounds"
 
     for exclusive 2 let failure {
@@ -82,6 +87,14 @@ empty
 start
 end
 none
+implied effectful bounds
+negative
+0
+zero
+1
+high
+low
+6
 failed-bounds
 start
 caught start
