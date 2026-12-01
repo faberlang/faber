@@ -586,6 +586,28 @@ fn custom_edge_views_resolve_their_callbacks_through_the_bridge() {
         unsafe { super::cells::tensor_copy_into(arena, dest, dest) };
         assert_eq!(read(dest, 2), Some(Value::Float(-1.0)));
 
+        // Row fill reads the custom view outside the bridge, for both copy and in-place forms.
+        let row_target = Rc::new(RefCell::new(
+            TensorValue::try_contiguous_typed(
+                radix_mir_values::dense::DenseStorage::Values(vec![Value::Float(0.0); 6]),
+                vec![3, 2],
+            )
+            .expect("row target"),
+        ));
+        let row_handle = with_bridge(arena, |state| tensor_handle(state, &row_target));
+        let copied = unsafe { super::cells::tensor_fill_row(arena, row_handle, resolved, 1) };
+        for (index, expected) in [2.0, 2.0, 3.0, 3.0, -1.0, -1.0].into_iter().enumerate() {
+            assert_eq!(read(copied, index), Some(Value::Float(expected)));
+            assert_eq!(read(row_handle, index), Some(Value::Float(0.0)));
+        }
+        assert_eq!(
+            unsafe { super::cells::tensor_fill_row(arena, row_handle, resolved, 0) },
+            row_handle
+        );
+        for (index, expected) in [2.0, 2.0, 3.0, 3.0, -1.0, -1.0].into_iter().enumerate() {
+            assert_eq!(read(row_handle, index), Some(Value::Float(expected)));
+        }
+
         // Narrowing a lazy integer view must not hold the bridge while remap reenters it.
         let integers = Rc::new(RefCell::new(
             TensorValue::try_contiguous_typed(

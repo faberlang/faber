@@ -1480,7 +1480,17 @@ pub(super) unsafe extern "C" fn tensor_fill_row(
 ) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
-    with_bridge(arena, |state| {
+    let roots = [handle, fill];
+    let base = with_bridge(arena, |state| {
+        let base = state
+            .roots
+            .enter(roots.len())
+            .unwrap_or_else(|| trap(arena, "device bridge frame stack"));
+        // SAFETY: the frame has exactly two writable root words.
+        unsafe { std::ptr::copy_nonoverlapping(roots.as_ptr(), base, roots.len()) };
+        base
+    });
+    let (snapshot, fill_snapshot, rows, last, count) = with_bridge(arena, |state| {
         collect_if_due(arena, state, &[handle, fill]);
         let tensor = lookup_tensor(arena, state, handle);
         let source = lookup_tensor(arena, state, fill);
@@ -1506,12 +1516,15 @@ pub(super) unsafe extern "C" fn tensor_fill_row(
         if count != rows.saturating_mul(last) || fill_snapshot.logical_len() != Some(rows) {
             trap(arena, ERR_BROADCAST_SHAPE);
         }
-        let Some(row_values) = fill_snapshot.logical_values() else {
-            match fill_snapshot.take_residency_error() {
-                Some(error) => fail_run(arena, state, &error),
-                None => trap(arena, "tensor fill row source layout is invalid"),
-            }
-        };
+        (snapshot, fill_snapshot, rows, last, count)
+    });
+    let row_values = super::views::view_logical_values(
+        arena,
+        &fill_snapshot,
+        "tensor fill row source layout is invalid",
+    );
+    debug_assert_eq!(row_values.len(), rows);
+    let result = with_bridge(arena, |state| {
         if copy != 0 {
             let mut cells = Vec::with_capacity(count);
             for value in &row_values {
@@ -1544,7 +1557,9 @@ pub(super) unsafe extern "C" fn tensor_fill_row(
             }
         }
         handle
-    })
+    });
+    with_bridge(arena, |state| state.roots.leave(base));
+    result
 }
 
 /// Copy tensor cells into the destination's existing backing.
