@@ -2701,6 +2701,48 @@ fn load_library_locale_pack_skips_missing_and_loads_present() {
     );
 }
 
+/// `locale/norma-digest-surface.toml`, the per-locale expected
+/// `fs.digest_file` spelling.
+fn norma_digest_surface_path() -> PathBuf {
+    crate::locale::workspace_locale_root().join("norma-digest-surface.toml")
+}
+
+#[derive(serde::Deserialize)]
+struct NormaDigestSurfaceFile {
+    #[serde(default)]
+    surface: Vec<NormaDigestSurfaceEntry>,
+}
+
+#[derive(serde::Deserialize)]
+struct NormaDigestSurfaceEntry {
+    locale: String,
+    surface: String,
+}
+
+/// Load the fixture as one spelling per locale, refusing a repeated locale.
+///
+/// The fixture is data independent of the pack rows it asserts against: a
+/// locale's own `lib/norma/locale/<id>/pack.toml` row cannot supply both sides
+/// of the assertion. Registering a new reader pack adds one entry here.
+fn load_norma_digest_surfaces() -> BTreeMap<String, String> {
+    let path = norma_digest_surface_path();
+    let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err:?}", path.display()));
+    let parsed: NormaDigestSurfaceFile =
+        toml::from_str(&source).unwrap_or_else(|err| panic!("parse {}: {err:?}", path.display()));
+    let mut surfaces = BTreeMap::new();
+    for entry in parsed.surface {
+        assert!(
+            surfaces
+                .insert(entry.locale.clone(), entry.surface)
+                .is_none(),
+            "{}: locale {:?} is listed more than once",
+            path.display(),
+            entry.locale
+        );
+    }
+    surfaces
+}
+
 /// The norma member fragments must scope `digest_file` to the `fs` module:
 /// the member lives in `fs.fab`, and a row still scoped to `crypto` names a
 /// function that module no longer defines while leaving `fs.digest_file`
@@ -2724,29 +2766,22 @@ fn locale_pack_completeness_norma_digest_file_rows_name_fs_in_every_pack() {
         package: None,
         module_path: vec!["crypto".to_owned()],
     };
-    let surfaces = [
-        ("la", "digerere_archivum"),
-        ("en", "digest_file"),
-        ("th-TH", "แฮชไฟล์"),
-        ("ar", "بصمة_الملف"),
-        ("zh-Hans", "文件摘要"),
-        ("zh-Hant", "檔案摘要"),
-        ("vi", "bam_tap_tin"),
-        ("hi", "फ़ाइल_हैश"),
-    ];
-    for locale in crate::locale::installed_locale_registry().all_ids() {
-        let expected = surfaces
-            .iter()
-            .find(|&&(id, _)| id == locale)
-            .map(|&(_, s)| s)
-            .unwrap();
+    let surfaces = load_norma_digest_surfaces();
+    let installed = crate::locale::installed_locale_registry().all_ids();
+    for locale in installed.iter().copied() {
+        let Some(expected) = surfaces.get(locale) else {
+            panic!(
+                "{} has no `fs.digest_file` surface for installed locale {locale}; add one to its `surface` list",
+                norma_digest_surface_path().display()
+            );
+        };
         let pack = load_library_locale_pack(&norma_root, locale)
             .expect("installed norma fragment should load")
             .unwrap_or_else(|| panic!("installed {locale} norma member fragment should exist"));
         for identity in &fs_identities {
             assert_eq!(
                 pack.library_member_surface(identity, None, InterfaceMemberKind::Function, "digest_file"),
-                Some(expected),
+                Some(expected.as_str()),
                 "{locale} must localize digest_file under fs for provider {:?}",
                 identity.provider
             );
@@ -2755,6 +2790,13 @@ fn locale_pack_completeness_norma_digest_file_rows_name_fs_in_every_pack() {
             pack.library_member_surface(&crypto_identity, None, InterfaceMemberKind::Function, "digest_file"),
             None,
             "{locale} must keep no digest_file row under crypto"
+        );
+    }
+    for locale in surfaces.keys() {
+        assert!(
+            installed.contains(&locale.as_str()),
+            "{} names locale {locale}, which locale/registry.toml does not install; delete the stale entry",
+            norma_digest_surface_path().display()
         );
     }
 

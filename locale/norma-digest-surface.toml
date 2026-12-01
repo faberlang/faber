@@ -1,0 +1,22 @@
+# Per-locale spelling of the `norma` `fs.digest_file` function.
+#
+# `locale_pack_completeness_norma_digest_file_rows_name_fs_in_every_pack` reads
+# this fixture: every locale in locale/registry.toml needs one exact entry here,
+# so registering a new reader pack is a one-line addition in this file and
+# forgetting it fails with the locale named instead of an absent-table panic.
+# An entry for a locale that is not installed is stale and fails too.
+#
+# Each `surface` must stay byte-equal to the `module_path = ["fs"]` row with
+# `canonical = "digest_file"` in lib/norma/locale/<locale>/pack.toml.
+
+surface = [
+    { locale = "ar", surface = "بصمة_الملف" },
+    { locale = "en", surface = "digest_file" },
+    { locale = "es", surface = "resumir_archivo" },
+    { locale = "hi", surface = "फ़ाइल_हैश" },
+    { locale = "la", surface = "digerere_archivum" },
+    { locale = "th-TH", surface = "แฮชไฟล์" },
+    { locale = "vi", surface = "bam_tap_tin" },
+    { locale = "zh-Hans", surface = "文件摘要" },
+    { locale = "zh-Hant", surface = "檔案摘要" },
+]
