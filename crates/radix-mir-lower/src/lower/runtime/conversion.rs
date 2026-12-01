@@ -104,7 +104,13 @@ impl FunctionBuilder<'_> {
                 expr.span,
             );
         }
-        if recovery.is_none() && validate_lista_to_tensor_source(source_type_id, target, self.types).is_ok() {
+        // The exact flat row shares the analysis verdict: validator-passing sources, and flat
+        // literals whose cells adopt the tensor element (the analysis admission for untyped
+        // constants), lower through TensorFromFlat. Everything else keeps the generic route.
+        if recovery.is_none()
+            && (validate_lista_to_tensor_source(source_type_id, target, self.types).is_ok()
+                || flat_literal_adopts_tensor_element(source, target, self.types))
+        {
             return self.lower_lista_to_tensor_conversio(source, target, ty, expr.span);
         }
         if recovery.is_none() && analyze_rectangular_lista_literal(source, target, self.types).is_ok() {

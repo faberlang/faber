@@ -260,23 +260,7 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         let source_resolved = self.resolve_inferred_type(source_ty);
         match validate_lista_to_tensor_source(source_resolved, target_resolved, self.types) {
-            Ok(()) => {
-                // The target type is authoritative: a single `_` extent in the
-                // target figura infers from the flat source's element count,
-                // the same solver the from_flat row uses. Unsolvable hole
-                // forms stay unsolved for the finalize hole check.
-                let target_shape = match self.types.get(target_resolved) {
-                    Type::Tensor(_, shape) => Some(*shape),
-                    _ => None,
-                };
-                if let Some(shape) = target_shape {
-                    super::super::tensor_index::constrain_conversion_target_hole_from_flat_count(
-                        self, source, shape, span,
-                    );
-                }
-                self.register_list_to_tensor_conversion_prereqs();
-                return None;
-            }
+            Ok(()) => return self.admit_flat_list_to_tensor(source, target_resolved, span),
             Err(ListaToTensorError::NonListaSource) => {}
             Err(ListaToTensorError::NestedLista) => {
                 return self.check_rectangular_list_literal_conversion(
@@ -284,6 +268,11 @@ impl TypeChecker<'_> {
                     target_resolved,
                     span,
                 );
+            }
+            Err(ListaToTensorError::ElementMismatch)
+                if flat_literal_adopts_tensor_element(source, target_resolved, self.types) =>
+            {
+                return self.admit_flat_list_to_tensor(source, target_resolved, span);
             }
             Err(error) => return self.reject_list_to_tensor_conversion(error, span),
         }
@@ -556,6 +545,35 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Continue the flat list→tensor row's admission: a single `_` extent in
+    /// the target figura infers from the flat source's element count (the same
+    /// solver the from_flat row uses), and the MIR shape carrier is interned.
+    /// Unsolvable hole forms stay unsolved for the finalize hole check.
+    ///
+    /// `Ok(())` from the validator and an adopted literal both land here: an
+    /// untyped flat literal carries its constants' default element, so its
+    /// refusal is `ElementMismatch` until its cells adopt the target element
+    /// (see [`flat_literal_adopts_tensor_element`]). The count against a
+    /// concrete target shape stays a runtime check, as for every flat source.
+    fn admit_flat_list_to_tensor(
+        &mut self,
+        source: &mut HirExpression,
+        target_resolved: TypeId,
+        span: radix_lexer::Span,
+    ) -> Option<TypeId> {
+        let target_shape = match self.types.get(target_resolved) {
+            Type::Tensor(_, shape) => Some(*shape),
+            _ => None,
+        };
+        if let Some(shape) = target_shape {
+            super::super::tensor_index::constrain_conversion_target_hole_from_flat_count(
+                self, source, shape, span,
+            );
+        }
+        self.register_list_to_tensor_conversion_prereqs();
+        None
+    }
+
     /// Padded-snapshot facts for a list literal whose element type differs
     /// from the tensor element only because its constants are untyped: every
     /// item must adopt the tensor element (an integer constant into a numeric
@@ -583,21 +601,11 @@ impl TypeChecker<'_> {
 
     /// Whether one literal item can adopt the tensor element type: an integer
     /// constant into any numeric element, a float constant into a float
-    /// element, or an expression already typed as exactly the element.
+    /// element, or an expression already typed as exactly the element. The
+    /// item rule is shared with the flat-literal adoption row so rank-one
+    /// padded and higher-rank flat admission judge cells identically.
     fn literal_item_adopts(&mut self, expr: &HirExpression, target_elem: TypeId) -> bool {
-        if static_integer_magnitude(expr).is_some() {
-            return is_numeric_element(target_elem, self.types);
-        }
-        if static_float_magnitude(expr).is_some() {
-            return matches!(
-                self.types.get(target_elem),
-                Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _)
-            );
-        }
-        expr.ty.is_some_and(|ty| {
-            let resolved = self.resolve_inferred_type(ty);
-            self.types.equals(resolved, target_elem)
-        })
+        literal_item_adopts_element(expr, target_elem, self.types)
     }
 
     /// Intern the `lista<numerus>` shape carrier the MIR flat and padded

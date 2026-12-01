@@ -18,6 +18,7 @@
 use radix_hir::{HirArrayElement, HirExpression, HirExpressionKind};
 
 use super::{IndexExpr, IndexId, Primitive, Type, TypeId, TypeTable, i64s_from_literal_index};
+use crate::passes::typecheck::convert::{static_float_magnitude, static_integer_magnitude};
 
 /// Failure label for a flat-buffer element count that disagrees with its tensor shape.
 ///
@@ -323,6 +324,58 @@ fn padded_bound(
         }
         _ => None,
     }
+}
+
+/// Whether a flat array literal's cells can all adopt a tensor target's
+/// element: an integer constant into any numeric element, a float constant
+/// into a float element, or a cell already typed exactly as the element.
+/// Spreads and placeholder cells never adopt.
+///
+/// This is the literal-source counterpart of [`validate_flat_source`]'s strict
+/// element rule: an untyped literal meets that rule carrying its constants'
+/// default element, so a flat `↦ tensor` of constants needs this per-cell
+/// adoption verdict where a named list needs exact elements. A source that is
+/// not an expression array literal, and a non-tensor target, never adopt.
+/// Cell types peel aliases only; a caller holding inference state that would
+/// substitute a cell type must resolve before relying on the exact-typed arm.
+/// Analysis admission through this predicate leaves the flat count unchecked:
+/// runtime materialization owns the count against the target shape.
+#[must_use]
+pub fn flat_literal_adopts_tensor_element(
+    source: &HirExpression,
+    target: TypeId,
+    types: &TypeTable,
+) -> bool {
+    let Type::Tensor(target_elem, _) = normalized_type(target, types) else {
+        return false;
+    };
+    let HirExpressionKind::Array(items) = &source.kind else {
+        return false;
+    };
+    items.iter().all(|item| match item {
+        HirArrayElement::Expr(expr) => literal_item_adopts_element(expr, *target_elem, types),
+        HirArrayElement::Spread(_) | HirArrayElement::Infer(_) => false,
+    })
+}
+
+/// Whether one literal cell can adopt the tensor element type: an integer
+/// constant into any numeric element, a float constant into a float element,
+/// or an expression already typed as exactly the (alias-peeled) element.
+pub(crate) fn literal_item_adopts_element(
+    expr: &HirExpression,
+    target_elem: TypeId,
+    types: &TypeTable,
+) -> bool {
+    if static_integer_magnitude(expr).is_some() {
+        return is_numeric_element(target_elem, types);
+    }
+    if static_float_magnitude(expr).is_some() {
+        return matches!(
+            normalized_type(target_elem, types),
+            Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _)
+        );
+    }
+    expr.ty.is_some_and(|ty| types.equals(ty, target_elem))
 }
 
 /// Return `(source_element, extent)` for an eligible bounded padded snapshot.

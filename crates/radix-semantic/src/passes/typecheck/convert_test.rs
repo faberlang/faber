@@ -1729,3 +1729,38 @@ fn shaped_conversion_scalar_legality_baseline() {
         "failable_conversio_requires_handler",
     );
 }
+
+/// A flat literal whose untyped float constants adopt the tensor element is
+/// admitted into a rank-two literal target exactly as into a rank-one target:
+/// the mse reference kernel case refuses no more at analysis.
+#[test]
+fn flat_literal_adopting_element_converts_to_rank_two_tensor() {
+    test_support::assert_accepts_la(
+        "incipit { sit tensor<f32, [2, 2]> p ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [2, 2]> }",
+    );
+    test_support::assert_accepts_la(
+        "incipit { sit tensor<f32, [4]> a ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]> }",
+    );
+}
+
+/// Adoption is per cell: a genuinely wrong element (text into a numeric
+/// tensor) keeps the named element-mismatch refusal on every target rank.
+#[test]
+fn flat_literal_non_adopting_cells_still_refuse() {
+    for target_rank in ["tensor<f32, [2]>", "tensor<f32, [2, 2]>"] {
+        test_support::assert_rejects_with_issue_la(
+            &format!("incipit {{ sit {target_rank} p ← [\"quattro\"] ↦ {target_rank} }}"),
+            "lista_to_tensor_element_mismatch",
+        );
+    }
+}
+
+/// A non-literal source keeps the strict element rule adoption exists for:
+/// a named float list does not adopt a narrower element through `↦ tensor`.
+#[test]
+fn named_float_list_to_narrower_tensor_refuses() {
+    test_support::assert_rejects_with_issue_la(
+        "incipit {\n  sit lista<fractus> xs ← [1.0, 2.0, 3.0, 4.0]\n  sit _ t ← xs ↦ tensor<f32, [2, 2]>\n}",
+        "lista_to_tensor_element_mismatch",
+    );
+}

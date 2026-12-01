@@ -31,8 +31,9 @@ use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_mir::lane_op::stored_lane;
 use radix_semantic::IndexExpr;
 use radix_semantic::lista_tensor_conversio::{
-    ListaToTensorShape, analyze_rectangular_lista_literal, lista_numerus_type, padded_literal_facts,
-    resolve_bounded_lista_padded_shape, resolve_lista_to_tensor_shape, validate_lista_to_tensor_source,
+    ListaToTensorShape, analyze_rectangular_lista_literal, flat_literal_adopts_tensor_element, lista_numerus_type,
+    padded_literal_facts, resolve_bounded_lista_padded_shape, resolve_lista_to_tensor_shape,
+    validate_lista_to_tensor_source,
 };
 
 mod call;

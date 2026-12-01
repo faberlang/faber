@@ -49,8 +49,8 @@ use radix_hir::HirStoreKind;
 
 use crate::lista_tensor_conversio::{
     ListaToTensorError, RectangularListaLiteralError, analyze_rectangular_lista_literal,
-    ensure_lista_numerus_type, is_numeric_element, padded_literal_facts,
-    resolve_bounded_lista_padded_shape, validate_lista_to_tensor_source,
+    ensure_lista_numerus_type, flat_literal_adopts_tensor_element, literal_item_adopts_element,
+    padded_literal_facts, resolve_bounded_lista_padded_shape, validate_lista_to_tensor_source,
 };
 
 /// Static ascription (`∷`) and target-shaped construction.
@@ -330,7 +330,7 @@ fn bytes_list_element_width_bytes(ty: &Type) -> Option<usize> {
 /// or `None` for any other expression shape. Used only to prove a constant
 /// fits (or cannot fit) a target at typecheck; it is not general constant
 /// folding.
-fn static_integer_magnitude(source: &HirExpression) -> Option<i128> {
+pub(crate) fn static_integer_magnitude(source: &HirExpression) -> Option<i128> {
     match &source.kind {
         HirExpressionKind::Literal(HirLiteral::Int(value)) => Some(i128::from(*value)),
         HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => match &inner.kind {
@@ -344,7 +344,7 @@ fn static_integer_magnitude(source: &HirExpression) -> Option<i128> {
 /// The value of a syntactic float literal (decimal or text form), folded
 /// through a leading minus, or `None` for any other expression shape.
 /// Infinite and NaN literals reach the caller as values, not `None`.
-fn static_float_magnitude(source: &HirExpression) -> Option<f64> {
+pub(crate) fn static_float_magnitude(source: &HirExpression) -> Option<f64> {
     match &source.kind {
         HirExpressionKind::Literal(HirLiteral::Infinity) => Some(f64::INFINITY),
         HirExpressionKind::Literal(HirLiteral::NaN) => Some(f64::NAN),
