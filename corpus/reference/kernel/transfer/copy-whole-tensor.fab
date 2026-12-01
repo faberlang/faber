@@ -1,0 +1,41 @@
++++ toml
+term = "transfer"
+kind = "kernel"
+locale = "en"
+category = "kernel"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "kernel_decl", "param_list", "parameter", "generic_params", "size_param_list", "size_param", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "itera_stmt", "itera_clause", "apud_clause", "filum_clause", "itera_binding", "expression", "assignment", "place", "additive_expr", "multiplicative_expr", "conversio_expr", "array_literal", "array_element_list", "array_element", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "literal", "nota_stmt", "incipit_stmt"]
+summary = "A whole-tensor copy-into in a kernel writes every cell through one fused loop."
+
++++ faber
+@ public
+kernel fill<size R, size C>(mut tensor<f32, [R, C]> a) → void {
+    for from a at [r, c] thread lane let old {
+        a[[r, c]] ← (r * 100 + c ↦ f32)
+    }
+}
+
+@ public
+kernel copy_into<size R, size C>(tensor<f32, [R, C]> a, mut tensor<f32, [R, C]> b) → void {
+    b ⇇ a
+}
+
+main {
+    mut tensor<f32, [65, 33]> a ← empty
+    mut tensor<f32, [65, 33]> b ← empty
+    fill(mut a)
+    copy_into(a, mut b)
+    mut i32 errors ← 0
+
+    for exclusive 65 let r {
+        for exclusive 33 let c {
+            if b[[r, c]] ≢ (r * 100 + c ↦ f32) {
+                errors ← errors + 1
+            }
+        }
+    }
+
+    print errors
+}
+
++++ text stdout
+0

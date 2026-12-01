@@ -5,15 +5,16 @@
 //! just like the runner. Fusion removes allocation, not semantic store boundaries.
 //! Control-flow joins require tensor phi values and deliberately remain a named decline.
 
+use handroll::FxHashMap;
 use radix_mir::MirLiftOp;
 use radix_types::{NumericWidth, Primitive};
 use std::rc::Rc;
 
 use super::{
-    FloatCC, GatherSite, InstBuilder, IntCC, KernelLowerer, MirBinOp, MirCollectionOp,
-    MirIntrinsic, MirMathFunction, MirOperand, MirPlace, MirPlaceBase, MirRuntimeCall,
-    MirStatementKind, MirType, Scalar, SemanticType, SlotKey, TensorBinding, Value, carrier_of,
-    cell_carrier, intrinsic_variant_name, owned_binding, rounds_f32, types,
+    FloatCC, GatherSite, HoistedBinding, InstBuilder, IntCC, KernelLowerer, MirBinOp,
+    MirCollectionOp, MirIntrinsic, MirMathFunction, MirOperand, MirPlace, MirPlaceBase,
+    MirRuntimeCall, MirStatementKind, MirType, Scalar, SemanticType, SlotKey, TensorBinding, Value,
+    carrier_of, cell_carrier, intrinsic_variant_name, owned_binding, rounds_f32, types,
 };
 
 pub(super) enum TensorExpression {
@@ -74,6 +75,46 @@ impl TensorExpression {
                 .or_else(|| args.iter().find_map(|arg| arg.extent_args())),
         }
     }
+    /// The distinct leaf bindings a fast loop would read, when every leaf
+    /// can read through one hoisted base. `false` keeps the checked loop:
+    /// a fill leaf reads outside the loop count's span (a scalar fill reads
+    /// nothing and a row fill reads a prefix its own last axis bounds), so
+    /// the proof has no term for it.
+    fn hoistable_leaves<'a>(expression: &'a Self, leaves: &mut Vec<&'a TensorBinding>) -> bool {
+        match expression {
+            Self::Source(source) => push_hoistable_leaf(source, leaves),
+            Self::Scalar(_) => true,
+            Self::Fill { .. } => false,
+            Self::Exp(input) => Self::hoistable_leaves(input, leaves),
+            Self::Transpose { source, .. } => push_hoistable_leaf(source, leaves),
+            Self::Gather { table, ids } => {
+                push_hoistable_leaf(table, leaves) && push_hoistable_leaf(ids, leaves)
+            }
+            Self::Operation { args, .. } => {
+                args.iter().all(|arg| Self::hoistable_leaves(arg, leaves))
+            }
+        }
+    }
+}
+
+/// Record `binding` once per launch binding; several leaves can share one.
+fn push_hoistable_leaf<'a>(
+    binding: &'a TensorBinding,
+    leaves: &mut Vec<&'a TensorBinding>,
+) -> bool {
+    if !leaves.iter().any(|leaf| leaf.binding == binding.binding) {
+        leaves.push(binding);
+    }
+    true
+}
+
+/// How `tensor_element` reaches a leaf cell: today's guarded access, or a
+/// hoisted base the loop proof covers. Both modes share every arm's index
+/// arithmetic, gather faults and codecs.
+#[derive(Clone, Copy)]
+enum CellMode {
+    Checked,
+    Hoisted,
 }
 
 impl KernelLowerer<'_, '_> {
@@ -476,16 +517,86 @@ impl KernelLowerer<'_, '_> {
         let index = self.builder.declare_var(types::I64);
         let zero = self.builder.ins().iconst(types::I64, 0);
         self.builder.def_var(index, zero);
+        // Hoist one binding per distinct leaf plus the write target, then
+        // prove once that every index below `count` reads and writes inside
+        // the descriptors. A leaf the proof cannot cover keeps today's
+        // checked loop, verbatim.
+        let mut leaves = Vec::new();
+        let mut hoisted: FxHashMap<usize, HoistedBinding> = FxHashMap::default();
+        let mut fast = TensorExpression::hoistable_leaves(expression, &mut leaves)
+            && leaves
+                .iter()
+                .all(|leaf| self.reads_own_writes || !self.row_stripes.contains_key(&leaf.binding))
+            && (self.reads_own_writes || !self.row_stripes.contains_key(&target.binding));
+        if fast {
+            for leaf in &leaves {
+                let known_total = (leaf.binding == target.binding).then_some(output_count);
+                match self.hoisted_binding(leaf, known_total) {
+                    Some(facts) => {
+                        hoisted.insert(leaf.binding, facts);
+                    }
+                    None => fast = false,
+                }
+            }
+            if fast && !hoisted.contains_key(&target.binding) {
+                fast = match self.hoisted_binding(target, Some(output_count)) {
+                    Some(facts) => {
+                        hoisted.insert(target.binding, facts);
+                        true
+                    }
+                    None => false,
+                };
+            }
+        }
+        let mut proof = self.builder.ins().iconst(types::I8, 1);
+        if fast {
+            let term = self.prove_expression(expression, count, &hoisted);
+            proof = self.builder.ins().band(proof, term);
+            // The write target's scratch holds exactly the domain cells; the
+            // mismatch fault above already made the strict form of this fact.
+            let fits = self
+                .builder
+                .ins()
+                .icmp(IntCC::UnsignedLessThanOrEqual, count, output_count);
+            proof = self.builder.ins().band(proof, fits);
+        }
+        let fast_loop = if fast {
+            Some((self.builder.create_block(), self.builder.create_block()))
+        } else {
+            None
+        };
         let head = self.builder.create_block();
         let body = self.builder.create_block();
         let done = self.builder.create_block();
-        self.builder.ins().jump(head, &[]);
+        match fast_loop {
+            Some((fast_head, fast_body)) => {
+                self.builder.ins().brif(proof, fast_head, &[], head, &[]);
+                self.builder.switch_to_block(fast_head);
+                let i = self.builder.use_var(index);
+                let more = self.builder.ins().icmp(IntCC::UnsignedLessThan, i, count);
+                self.builder.ins().brif(more, fast_body, &[], done, &[]);
+                self.builder.switch_to_block(fast_body);
+                let (value, carrier) =
+                    self.tensor_element(expression, i, CellMode::Hoisted, &hoisted)?;
+                let value = self.coerce(value, carrier, cell_carrier(target.codec))?;
+                let facts = hoisted
+                    .get(&target.binding)
+                    .ok_or("kernel tensor fast store without its target")?;
+                self.store_cell_at(facts.write_base, target.codec, i, value);
+                let next = self.builder.ins().iadd_imm_u(i, 1);
+                self.builder.def_var(index, next);
+                self.builder.ins().jump(fast_head, &[]);
+            }
+            None => {
+                self.builder.ins().jump(head, &[]);
+            }
+        }
         self.builder.switch_to_block(head);
         let i = self.builder.use_var(index);
         let more = self.builder.ins().icmp(IntCC::UnsignedLessThan, i, count);
         self.builder.ins().brif(more, body, &[], done, &[]);
         self.builder.switch_to_block(body);
-        let (value, carrier) = self.tensor_element(expression, i)?;
+        let (value, carrier) = self.tensor_element(expression, i, CellMode::Checked, &hoisted)?;
         let value = self.coerce(value, carrier, cell_carrier(target.codec))?;
         self.store_tensor_cell(target, i, value);
         let next = self.builder.ins().iadd_imm_u(i, 1);
@@ -493,6 +604,127 @@ impl KernelLowerer<'_, '_> {
         self.builder.ins().jump(head, &[]);
         self.builder.switch_to_block(done);
         Ok(())
+    }
+
+    /// The proof term (an `i8` flag) that every leaf read of `expression`
+    /// stays inside its descriptor for each `index` below `count`. Each arm
+    /// mirrors `tensor_element`'s index arithmetic for that leaf; a term the
+    /// walk cannot make proves nothing and keeps the checked loop.
+    fn prove_expression(
+        &mut self,
+        expression: &TensorExpression,
+        count: Value,
+        hoisted: &FxHashMap<usize, HoistedBinding>,
+    ) -> Value {
+        match expression {
+            TensorExpression::Source(source) => {
+                // Every index below `count` reads the leaf; a rank-zero
+                // broadcast reads only cell zero, covered by the same span.
+                match hoisted.get(&source.binding) {
+                    Some(facts) => {
+                        self.builder
+                            .ins()
+                            .icmp(IntCC::UnsignedLessThanOrEqual, count, facts.total)
+                    }
+                    None => self.builder.ins().iconst(types::I8, 0),
+                }
+            }
+            TensorExpression::Transpose { source, rows, cols } => {
+                // The offset row*cols+col stays below the product, and the
+                // loop count fits that product, itself within the descriptor.
+                match hoisted.get(&source.binding) {
+                    Some(facts) => {
+                        let (product, overflow) = self.builder.ins().umul_overflow(*rows, *cols);
+                        let count_fits =
+                            self.builder
+                                .ins()
+                                .icmp(IntCC::UnsignedLessThanOrEqual, count, product);
+                        let product_fits = self.builder.ins().icmp(
+                            IntCC::UnsignedLessThanOrEqual,
+                            product,
+                            facts.total,
+                        );
+                        let no_overflow = self.builder.ins().bxor_imm_u(overflow, 1);
+                        let both = self.builder.ins().band(count_fits, product_fits);
+                        self.builder.ins().band(both, no_overflow)
+                    }
+                    None => self.builder.ins().iconst(types::I8, 0),
+                }
+            }
+            TensorExpression::Gather { table, ids } => {
+                let (Some(table_facts), Some(ids_facts)) =
+                    (hoisted.get(&table.binding), hoisted.get(&ids.binding))
+                else {
+                    return self.builder.ins().iconst(types::I8, 0);
+                };
+                // token = index/cols stays below the id span and col below
+                // cols; the gathered offset id*cols+col stays below rows*cols.
+                // Both products are overflow-checked; an overflow proves nothing.
+                let rows = self.load_u32_binding(table.extent_args[0]);
+                let rows = self.builder.ins().uextend(types::I64, rows);
+                let cols = self.load_u32_binding(table.extent_args[1]);
+                let cols = self.builder.ins().uextend(types::I64, cols);
+                let ids_span = self.load_u32_binding(ids.extent_args[0]);
+                let ids_span = self.builder.ins().uextend(types::I64, ids_span);
+                let (table_span, table_overflow) = self.builder.ins().umul_overflow(rows, cols);
+                let (id_span, id_overflow) = self.builder.ins().umul_overflow(ids_span, cols);
+                let table_fits = self.builder.ins().icmp(
+                    IntCC::UnsignedLessThanOrEqual,
+                    table_span,
+                    table_facts.total,
+                );
+                let count_fits =
+                    self.builder
+                        .ins()
+                        .icmp(IntCC::UnsignedLessThanOrEqual, count, id_span);
+                let ids_fits = self.builder.ins().icmp(
+                    IntCC::UnsignedLessThanOrEqual,
+                    ids_span,
+                    ids_facts.total,
+                );
+                let term = self.builder.ins().bxor_imm_u(table_overflow, 1);
+                let no_id_overflow = self.builder.ins().bxor_imm_u(id_overflow, 1);
+                let term = self.builder.ins().band(term, no_id_overflow);
+                let term = self.builder.ins().band(term, table_fits);
+                let term = self.builder.ins().band(term, count_fits);
+                self.builder.ins().band(term, ids_fits)
+            }
+            TensorExpression::Exp(input) => self.prove_expression(input, count, hoisted),
+            TensorExpression::Scalar(_) => self.builder.ins().iconst(types::I8, 1),
+            TensorExpression::Fill { .. } => {
+                // Unreachable: a fill leaf keeps the checked loop and never
+                // reaches a hoisted body. Prove nothing rather than guess.
+                self.builder.ins().iconst(types::I8, 0)
+            }
+            TensorExpression::Operation { args, .. } => {
+                let mut term = self.builder.ins().iconst(types::I8, 1);
+                for arg in args {
+                    let arg_term = self.prove_expression(arg, count, hoisted);
+                    term = self.builder.ins().band(term, arg_term);
+                }
+                term
+            }
+        }
+    }
+
+    /// One leaf cell read. The checked mode keeps the per-cell total and
+    /// guard; the hoisted mode reads the leaf's hoisted base, which the loop
+    /// proof covers. A leaf the map misses keeps its guard even in hoisted
+    /// mode: a fallback body the proof never selects still reads correctly.
+    fn tensor_cell_read(
+        &mut self,
+        binding: &TensorBinding,
+        index: Value,
+        mode: CellMode,
+        hoisted: &FxHashMap<usize, HoistedBinding>,
+    ) -> Scalar {
+        match mode {
+            CellMode::Checked => self.load_tensor_cell(binding, index),
+            CellMode::Hoisted => match hoisted.get(&binding.binding) {
+                Some(facts) => self.load_cell_at(facts.read_base, binding.codec, index),
+                None => self.load_tensor_cell(binding, index),
+            },
+        }
     }
 
     /// One elementwise math function over an f64 intermediate, the same libm routine the
@@ -535,6 +767,8 @@ impl KernelLowerer<'_, '_> {
         &mut self,
         expression: &TensorExpression,
         index: Value,
+        mode: CellMode,
+        hoisted: &FxHashMap<usize, HoistedBinding>,
     ) -> Result<Scalar, String> {
         match expression {
             TensorExpression::Source(source) => {
@@ -542,9 +776,9 @@ impl KernelLowerer<'_, '_> {
                     // A rank-zero operand broadcasts: every domain index reads
                     // its one cell at index zero.
                     let zero = self.builder.ins().iconst(types::I64, 0);
-                    return Ok(self.load_tensor_cell(source, zero));
+                    return Ok(self.tensor_cell_read(source, zero, mode, hoisted));
                 }
-                Ok(self.load_tensor_cell(source, index))
+                Ok(self.tensor_cell_read(source, index, mode, hoisted))
             }
             TensorExpression::Transpose { source, rows, cols } => {
                 // The enclosing loop excludes empty tensors, so rows is nonzero here.
@@ -552,7 +786,7 @@ impl KernelLowerer<'_, '_> {
                 let col = self.builder.ins().udiv(index, *rows);
                 let offset = self.builder.ins().imul(row, *cols);
                 let offset = self.builder.ins().iadd(offset, col);
-                Ok(self.load_tensor_cell(source, offset))
+                Ok(self.tensor_cell_read(source, offset, mode, hoisted))
             }
             TensorExpression::Gather { table, ids } => {
                 // The enclosing loop excludes empty tensors, so cols is nonzero here.
@@ -562,7 +796,7 @@ impl KernelLowerer<'_, '_> {
                 let cols = self.builder.ins().uextend(types::I64, cols);
                 let token = self.builder.ins().udiv(index, cols);
                 let col = self.builder.ins().urem(index, cols);
-                let (id, _) = self.load_tensor_cell(ids, token);
+                let (id, _) = self.tensor_cell_read(ids, token, mode, hoisted);
                 let site = GatherSite {
                     ids: ids.binding,
                     rows: table.extent_args[0],
@@ -584,10 +818,10 @@ impl KernelLowerer<'_, '_> {
                 self.builder.seal_block(present);
                 let offset = self.builder.ins().imul(id, cols);
                 let at = self.builder.ins().iadd(offset, col);
-                Ok(self.load_tensor_cell(table, at))
+                Ok(self.tensor_cell_read(table, at, mode, hoisted))
             }
             TensorExpression::Exp(input) => {
-                let (value, carrier) = self.tensor_element(input, index)?;
+                let (value, carrier) = self.tensor_element(input, index, mode, hoisted)?;
                 let value = self.widen_to_f64(value, carrier)?;
                 // exp is finite exactly for ordered inputs at or below this
                 // binary64 boundary (negative infinity maps to zero). Check the
@@ -625,7 +859,7 @@ impl KernelLowerer<'_, '_> {
                         let last = self.load_u32_binding(*last);
                         let last = self.builder.ins().uextend(types::I64, last);
                         let row = self.builder.ins().udiv(index, last);
-                        let (value, carrier) = self.load_tensor_cell(fill, row);
+                        let (value, carrier) = self.tensor_cell_read(fill, row, mode, hoisted);
                         Ok((self.coerce(value, carrier, target)?, target))
                     }
                 }
@@ -641,12 +875,12 @@ impl KernelLowerer<'_, '_> {
                             let [mask, yes, no] = args.as_slice() else {
                                 return Err("kernel tensor select arity".to_owned());
                             };
-                            let (mask, flag) = self.tensor_element(mask, index)?;
+                            let (mask, flag) = self.tensor_element(mask, index, mode, hoisted)?;
                             if flag != super::Carrier::Bool {
                                 return Err("kernel tensor select mask".to_owned());
                             }
-                            let (yes, yc) = self.tensor_element(yes, index)?;
-                            let (no, nc) = self.tensor_element(no, index)?;
+                            let (yes, yc) = self.tensor_element(yes, index, mode, hoisted)?;
+                            let (no, nc) = self.tensor_element(no, index, mode, hoisted)?;
                             let target = carrier_of(self.types, *element)?;
                             if !target.is_float() || !yc.is_float() || !nc.is_float() {
                                 return Err(
@@ -660,7 +894,8 @@ impl KernelLowerer<'_, '_> {
                         MirLiftOp::And | MirLiftOp::Or | MirLiftOp::Not => {
                             let mut flags = Vec::new();
                             for arg in args {
-                                let (value, carrier) = self.tensor_element(arg, index)?;
+                                let (value, carrier) =
+                                    self.tensor_element(arg, index, mode, hoisted)?;
                                 if carrier != super::Carrier::Bool {
                                     return Err(
                                         "kernel tensor logic requires boolean operands".to_owned()
@@ -685,8 +920,8 @@ impl KernelLowerer<'_, '_> {
                             let [a, b] = args.as_slice() else {
                                 return Err("kernel tensor comparison arity".to_owned());
                             };
-                            let (a, ac) = self.tensor_element(a, index)?;
-                            let (b, bc) = self.tensor_element(b, index)?;
+                            let (a, ac) = self.tensor_element(a, index, mode, hoisted)?;
+                            let (b, bc) = self.tensor_element(b, index, mode, hoisted)?;
                             if !ac.is_float() || !bc.is_float() {
                                 return Err(
                                     "kernel tensor comparison requires float operands".to_owned()
@@ -725,7 +960,7 @@ impl KernelLowerer<'_, '_> {
                 ) && rounds_f32(self.types, *element);
                 let mut values = Vec::with_capacity(args.len());
                 for arg in args {
-                    let (value, carrier) = self.tensor_element(arg, index)?;
+                    let (value, carrier) = self.tensor_element(arg, index, mode, hoisted)?;
                     let value = if native_f32 {
                         // Operands rounded to binary32: a binary32 cell as is,
                         // anything wider demoted the way the interpreter rounds

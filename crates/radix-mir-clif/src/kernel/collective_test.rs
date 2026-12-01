@@ -4,6 +4,7 @@
 use super::abi;
 
 use super::*;
+use crate::kernel::lower::inspect_chunk;
 use radix_lexer::{Interner, Span};
 use radix_mir::*;
 use radix_types::{IndexExpr, NumericWidth, Primitive, TypeTable};
@@ -71,7 +72,13 @@ fn compile(probe: Probe) -> LaneKernelJit {
     compile_with_width(probe, false)
 }
 
-fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
+/// Build the probe's `LaneKernelRequest` and hand it to `finish`: the
+/// compiled entry, or a test-side IR inspection of the same lowering.
+fn with_request<T>(
+    probe: Probe,
+    wide: bool,
+    finish: impl FnOnce(&LaneKernelRequest<'_>) -> T,
+) -> T {
     let span = Span::default();
     let mut types = TypeTable::new();
     let (width, codec) = if wide {
@@ -623,7 +630,7 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
     let validated = ValidatedMir::new(MirProgram { functions }, MirValidationContext::new(&types))
         .expect("valid collective probe");
     let interner = Interner::new();
-    compile_lane_kernel(&LaneKernelRequest {
+    finish(&LaneKernelRequest {
         validated: &validated,
         types: &types,
         interner: &interner,
@@ -732,7 +739,13 @@ fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
         recoverable: vec![],
         checked_slots: vec![],
     })
-    .unwrap_or_else(|reason| panic!("native collective must compile: {reason}"))
+}
+
+fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
+    with_request(probe, wide, |request| {
+        compile_lane_kernel(request)
+            .unwrap_or_else(|reason| panic!("native collective must compile: {reason}"))
+    })
 }
 
 fn run(probe: Probe, input: &[f32], output_len: usize) -> ([u32; 3], Vec<f32>) {
@@ -830,6 +843,58 @@ fn tensor_lift_checks_each_operand_descriptor_against_the_domain() {
     let status = run_cells(&kernel, &[&left, &long], &mut output, &[4, 4]);
     assert_eq!(status[0], abi::STATUS_OK);
     assert_eq!(output, [11.0, 22.0, 33.0, 44.0]);
+}
+
+#[test]
+fn the_copy_proof_selects_a_guard_free_fast_loop_beside_the_checked_one() {
+    // The whole-tensor copy proves the loop once: the AND-ed flag (two
+    // bands) branches to a flat unchecked loop whose body recomputes no
+    // descriptor total, while the checked loop beside it keeps its per-cell
+    // guards. The source total and reused target precheck join the checked
+    // body's two guards for four udivs in all; the proof adds
+    // two unsigned `ule` span compares against the two `uge` guards.
+    let inspection = with_request(Probe::Copy, false, |request| {
+        inspect_chunk(request).unwrap_or_else(|reason| panic!("copy inspection failed: {reason}"))
+    });
+    let ir = inspection.ir;
+    assert_eq!(
+        ir.matches("band").count(),
+        2,
+        "one AND-ed proof flag:\n{ir}"
+    );
+    assert_eq!(
+        ir.matches("udiv").count(),
+        4,
+        "hoisted totals plus the checked body's guards:\n{ir}"
+    );
+    assert_eq!(
+        ir.matches("icmp.i64 ule").count(),
+        2,
+        "the proof's span compares:\n{ir}"
+    );
+    assert_eq!(
+        ir.matches("icmp.i64 uge").count(),
+        2,
+        "the checked loop keeps its guards:\n{ir}"
+    );
+}
+
+#[test]
+fn over_long_rank1_descriptor_copies_the_domain_and_keeps_the_size_faults() {
+    // Four cells behind a two-cell domain: the copy's loop bound is the
+    // logical extent, so the descriptor's extra cells are never read and the
+    // copy succeeds through the proven fast loop.
+    let input = [1.0_f32, -0.0, -3.0, 4.0];
+    let (status, result) = run_shaped(Probe::Copy, &input, 2, &[2]);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(
+        result.iter().map(|f| f.to_bits()).collect::<Vec<_>>(),
+        [input[0], input[1]].map(f32::to_bits)
+    );
+    // A receiver longer than the domain still faults at the size check.
+    let (status, result) = run_shaped(Probe::Copy, &input, 4, &[2]);
+    assert_eq!(status[0], abi::STATUS_FATAL);
+    assert_eq!(result, [-99.0; 4]);
 }
 
 #[test]

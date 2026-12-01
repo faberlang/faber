@@ -121,6 +121,18 @@ struct TensorBinding {
     extent_args: Vec<usize>,
 }
 
+/// A tensor binding's cell access, hoisted out of a tensor expression's
+/// copy loop: the selected read base and the scratch write base, the
+/// element codec, and the descriptor's total cell count. The loop proof
+/// and the unchecked fast loop share them instead of recomputing them per
+/// cell.
+struct HoistedBinding {
+    read_base: Value,
+    write_base: Value,
+    codec: CellCodec,
+    total: Value,
+}
+
 /// The divisor-guard facts shared by floor division and remainder.
 struct Guarded {
     /// Whether the divisor is -1 (the `i64::MIN` overflow and zero-remainder
@@ -4818,6 +4830,43 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         }
     }
 
+    /// The read base that is the same for every cell: the launch snapshot,
+    /// or the binding's scratch when a whole call reads its own writes. A
+    /// chunk row stripe makes the base move with the cell index and is not
+    /// handled here (see [`Self::cell_read_base`]).
+    fn index_free_read_base(&mut self, binding: &TensorBinding) -> Value {
+        let base = self.binding_read_ptr(binding.binding);
+        if self.reads_own_writes {
+            let scratch = self.binding_scratch_ptr(binding.binding);
+            let none = self.builder.ins().icmp_imm_s(IntCC::Equal, scratch, 0);
+            self.builder.ins().select(none, base, scratch)
+        } else {
+            base
+        }
+    }
+
+    /// The binding's cell access facts when its read base does not depend
+    /// on the cell index; `None` when a chunk row stripe keeps the read
+    /// base index-dependent and the caller must stay on the checked path.
+    fn hoisted_binding(
+        &mut self,
+        binding: &TensorBinding,
+        known_total: Option<Value>,
+    ) -> Option<HoistedBinding> {
+        if !self.reads_own_writes && self.row_stripes.contains_key(&binding.binding) {
+            return None;
+        }
+        let read_base = self.index_free_read_base(binding);
+        let write_base = self.binding_scratch_ptr(binding.binding);
+        let total = known_total.unwrap_or_else(|| self.total_elements(binding));
+        Some(HoistedBinding {
+            read_base,
+            write_base,
+            codec: binding.codec,
+            total,
+        })
+    }
+
     /// Base for cell `index` in the launch snapshot view; in a whole-call
     /// kernel, the write target's scratch when the binding has one.
     ///
@@ -4828,12 +4877,10 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     /// it holds every cell's current value. A read-only binding has no scratch
     /// (a null pointer) and keeps the snapshot.
     fn cell_read_base(&mut self, binding: &TensorBinding, index: Value) -> Value {
-        let mut base = self.binding_read_ptr(binding.binding);
-        if self.reads_own_writes {
-            let scratch = self.binding_scratch_ptr(binding.binding);
-            let none = self.builder.ins().icmp_imm_s(IntCC::Equal, scratch, 0);
-            base = self.builder.ins().select(none, base, scratch);
-        } else if let Some(&(stride, offset)) = self.row_stripes.get(&binding.binding) {
+        let mut base = self.index_free_read_base(binding);
+        if !self.reads_own_writes
+            && let Some(&(stride, offset)) = self.row_stripes.get(&binding.binding)
+        {
             let lane = self.builder.use_var(self.lane);
             let stride_val = self.builder.ins().iconst(types::I64, stride);
             let mut row_start = self.builder.ins().imul(lane, stride_val);
