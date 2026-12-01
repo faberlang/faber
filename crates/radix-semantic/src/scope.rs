@@ -1056,6 +1056,35 @@ impl Resolver {
         }
     }
 
+    /// Record authored payload binder modes, including conflicting or-pattern modes.
+    pub(crate) fn record_payload_binding(&mut self, def_id: DefId, mutable: bool) {
+        if mutable {
+            self.side_tables.mutable_payload_binds.insert(def_id);
+        } else {
+            self.side_tables.immutable_payload_binds.insert(def_id);
+        }
+    }
+
+    /// Return (mutable, immutable) authored payload mode evidence for a binding.
+    /// Both flags can be set when or-pattern alternatives disagree.
+    #[must_use]
+    pub fn payload_binding_modes(&self, def_id: DefId) -> (bool, bool) {
+        (
+            self.side_tables.mutable_payload_binds.contains(&def_id),
+            self.side_tables.immutable_payload_binds.contains(&def_id),
+        )
+    }
+
+    /// Transfer payload mode evidence when or-pattern binding identities are unified.
+    pub(crate) fn merge_payload_binding_modes(&mut self, from: DefId, to: DefId) {
+        if self.side_tables.mutable_payload_binds.contains(&from) {
+            self.side_tables.mutable_payload_binds.insert(to);
+        }
+        if self.side_tables.immutable_payload_binds.contains(&from) {
+            self.side_tables.immutable_payload_binds.insert(to);
+        }
+    }
+
     /// Remember a declaration's explicitly authored readonly modifier for body checks.
     pub(crate) fn record_readonly_callable(&mut self, def_id: DefId) {
         self.side_tables.readonly_callables.insert(def_id);
@@ -3224,3 +3253,7 @@ impl Default for Resolver {
 #[cfg(test)]
 #[path = "scope_proof_test.rs"]
 mod scope_proof_test;
+
+#[cfg(test)]
+#[path = "scope/payload_binding_test.rs"]
+mod payload_binding_test;

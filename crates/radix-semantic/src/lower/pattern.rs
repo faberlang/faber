@@ -101,6 +101,9 @@ fn lower_or_pattern(lowerer: &mut Lowerer, alternatives: &[Pattern]) -> HirPatte
             .eq(canonical.iter().map(|(_, name)| *name))
     }) {
         for alternative in lowered_patterns.iter_mut().skip(1) {
+            for ((from, _), (to, _)) in pattern_bindings(alternative).iter().zip(&canonical) {
+                lowerer.resolver.merge_payload_binding_modes(*from, *to);
+            }
             rewrite_pattern_bindings(alternative, &canonical);
         }
         for (def_id, name) in canonical {
@@ -267,6 +270,9 @@ fn lower_type_pattern(
             } else {
                 let def_id = lowerer.next_def_id();
                 lowerer.bind_local(name.name, def_id);
+                lowerer
+                    .resolver
+                    .record_payload_binding(def_id, *mutability == AstMutability::Mutable);
                 Some((def_id, name.name))
             }
         }
@@ -399,7 +405,10 @@ fn lower_ident_pattern(
                 bindings,
             }) => {
                 reject_mutable_pattern_binding(lowerer, *mutability);
-                HirPattern::Variant(def_id, lower_pattern_bindings(lowerer, bindings))
+                HirPattern::Variant(
+                    def_id,
+                    lower_pattern_bindings(lowerer, bindings, *mutability),
+                )
             }
         };
     }
@@ -440,7 +449,10 @@ fn lower_ident_pattern(
             bindings,
         }) => {
             reject_mutable_pattern_binding(lowerer, *mutability);
-            HirPattern::Variant(def_id, lower_pattern_bindings(lowerer, bindings))
+            HirPattern::Variant(
+                def_id,
+                lower_pattern_bindings(lowerer, bindings, *mutability),
+            )
         }
     }
 }
@@ -572,7 +584,10 @@ fn lower_path_pattern(lowerer: &mut Lowerer, path: &PathPattern) -> HirPattern {
             bindings,
         }) => {
             reject_mutable_pattern_binding(lowerer, *mutability);
-            HirPattern::Variant(def_id, lower_pattern_bindings(lowerer, bindings))
+            HirPattern::Variant(
+                def_id,
+                lower_pattern_bindings(lowerer, bindings, *mutability),
+            )
         }
     }
 }
@@ -586,6 +601,7 @@ fn lower_path_pattern(lowerer: &mut Lowerer, path: &PathPattern) -> HirPattern {
 fn lower_pattern_bindings(
     lowerer: &mut Lowerer,
     bindings: &[radix_syntax::ExtractField],
+    mutability: AstMutability,
 ) -> Vec<HirPattern> {
     bindings
         .iter()
@@ -595,14 +611,23 @@ fn lower_pattern_bindings(
                 HirPattern::Wildcard
             } else if let Some(alias) = &binding.alias {
                 let label_def = lowerer.next_def_id();
-                lower_alias_pattern(
+                let pattern = lower_alias_pattern(
                     lowerer,
                     alias,
                     HirPattern::Binding(label_def, binding.name.name),
-                )
+                );
+                if let HirPattern::Alias(def_id, _, _) = &pattern {
+                    lowerer
+                        .resolver
+                        .record_payload_binding(*def_id, mutability == AstMutability::Mutable);
+                }
+                pattern
             } else {
                 let def_id = lowerer.next_def_id();
                 lowerer.bind_local(binding.name.name, def_id);
+                lowerer
+                    .resolver
+                    .record_payload_binding(def_id, mutability == AstMutability::Mutable);
                 HirPattern::Binding(def_id, binding.name.name)
             }
         })
