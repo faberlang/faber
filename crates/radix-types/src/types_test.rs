@@ -3256,3 +3256,21 @@ fn unbounded_and_scalar_types_are_not_bounded_buffers() {
     assert!(!types.is_bounded_buffer(vector));
     assert!(!types.is_bounded_buffer(map));
 }
+
+#[test]
+fn numeric_constraint_width_constant_members() {
+    use TypeParamConstraint as C;
+
+    for constraint in [C::Signed, C::Unsigned, C::Float] {
+        assert!(constraint.supports_width_constant("MIN"));
+        assert!(constraint.supports_width_constant("MAX"));
+        assert!(!constraint.supports_width_constant("FOO"));
+        assert!(!constraint.supports_width_constant("max"));
+    }
+    assert!(!C::Signed.supports_width_constant("NAN"));
+    assert!(!C::Unsigned.supports_width_constant("NAN"));
+    assert!(C::Float.supports_width_constant("NAN"));
+    for constraint in [C::Any, C::Bits, C::Word, C::Page, C::OneOf(vec![])] {
+        assert!(!constraint.supports_width_constant("MAX"));
+    }
+}

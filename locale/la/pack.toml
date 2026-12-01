@@ -1576,6 +1576,10 @@ help = "check the struct field name"
 message = "unknown method"
 help = "check the receiver type and method name"
 
+[diagnostics.SEM004.issues.width_constant_unknown]
+message = "numeric type has no width constant '{member}'"
+help = "use MIN or MAX, or NAN on a floating-point type"
+
 [diagnostics.SEM004.issues.unknown_struct_field]
 message = "unknown struct field"
 help = "check the struct field name"

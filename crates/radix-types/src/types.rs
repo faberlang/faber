@@ -4554,6 +4554,25 @@ pub enum TypeParamConstraint {
     Page,
 }
 
+impl TypeParamConstraint {
+    /// Whether this numeric constraint exposes the named width constant.
+    ///
+    /// Use representative primitive widths so generic member validation shares
+    /// the same family/member rules as concrete width constant evaluation.
+    #[must_use]
+    pub fn supports_width_constant(&self, member: &str) -> bool {
+        use crate::numeric_width::{NumericWidth, width_constant};
+
+        let width = match self {
+            Self::Signed => NumericWidth::I8,
+            Self::Unsigned => NumericWidth::U8,
+            Self::Float => NumericWidth::F32,
+            _ => return false,
+        };
+        width_constant(width, member).is_some()
+    }
+}
+
 /// One contract named by an `implet` clause, with its type arguments.
 ///
 /// A genus header (`genus Persona implet Orderable<Persona>`) and a type
