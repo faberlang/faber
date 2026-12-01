@@ -359,6 +359,7 @@ Das deutsche Sprachpaket (`de`) bildet Fabers kanonische Sprachoberfläche in id
 - row: inverte - section: intrinsics - surface: umkehren
 - row: layer_norm - section: intrinsics - surface: layer_norm
 - row: ldexp - section: intrinsics - surface: ldexp
+- row: lerp - section: intrinsics - surface: lerp
 - row: letter - section: intrinsics - surface: buchstabe
 - row: limes - section: intrinsics - surface: kante
 - row: ln - section: intrinsics - surface: ln
@@ -416,7 +417,7 @@ Das deutsche Sprachpaket (`de`) bildet Fabers kanonische Sprachoberfläche in id
 - row: rms_norm - section: intrinsics - surface: rms_norm
 - row: rope - section: intrinsics - surface: rope
 - row: round - section: intrinsics - surface: round
-- row: rsqrt - section: intrinsics - surface: invwurzel
+- row: rsqrt - section: intrinsics - surface: rsqrt
 - row: scatter - section: intrinsics - surface: verteile
 - row: sectio - section: intrinsics - surface: ausschnitt
 - row: shape - section: intrinsics - surface: shape

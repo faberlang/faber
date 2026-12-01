@@ -8,7 +8,7 @@ El paquete `es` utiliza español técnico panhispánico neutro, acorde con la or
 
 ## Criterio de concisión y uso mínimo de guiones bajos
 
-Se prioriza una sola palabra técnica o matemática precisa frente a compuestos con guion bajo. En el bloque `[keywords]` solo se conservan cinco compuestos indispensables (`espera_fallo`, `mitad_par`, `sin_signo`, `sino_si`, `solo_en`), y en los intrínsecos no estándar solo nueve compuestos (`añadir_sesgo`, `comparar_intercambiar`, `desplazar_der`, `desplazado_der`, `desplazar_izq`, `desplazado_izq`, `al_menos`, `como_máximo`, `raíz_inversa`). Todas las palabras clave y los tipos que no son uniones de fallo van en minúsculas; las cinco uniones de fallo integradas emplean PascalCase en español (`FalloAritmético`, `FalloConversión`, `FalloÍndice`, `FalloMapa`, `FalloRango`).
+Se prioriza una sola palabra técnica o matemática precisa frente a compuestos con guion bajo. En el bloque `[keywords]` solo se conservan cinco compuestos indispensables (`espera_fallo`, `mitad_par`, `sin_signo`, `sino_si`, `solo_en`), y en los intrínsecos no estándar solo ocho compuestos (`añadir_sesgo`, `comparar_intercambiar`, `desplazar_der`, `desplazado_der`, `desplazar_izq`, `desplazado_izq`, `al_menos`, `como_máximo`). Todas las palabras clave y los tipos que no son uniones de fallo van en minúsculas; las cinco uniones de fallo integradas emplean PascalCase en español (`FalloAritmético`, `FalloConversión`, `FalloÍndice`, `FalloMapa`, `FalloRango`).
 
 ## Morfología de verbos, participios y predicados
 
@@ -359,6 +359,7 @@ Se prioriza una sola palabra técnica o matemática precisa frente a compuestos 
 - row: inverte - section: intrinsics - surface: invertir
 - row: layer_norm - section: intrinsics - surface: layer_norm
 - row: ldexp - section: intrinsics - surface: ldexp
+- row: lerp - section: intrinsics - surface: lerp
 - row: letter - section: intrinsics - surface: esletra
 - row: limes - section: intrinsics - surface: borde
 - row: ln - section: intrinsics - surface: ln
@@ -416,7 +417,7 @@ Se prioriza una sola palabra técnica o matemática precisa frente a compuestos 
 - row: rms_norm - section: intrinsics - surface: rms_norm
 - row: rope - section: intrinsics - surface: rope
 - row: round - section: intrinsics - surface: round
-- row: rsqrt - section: intrinsics - surface: raíz_inversa
+- row: rsqrt - section: intrinsics - surface: rsqrt
 - row: scatter - section: intrinsics - surface: dispersar
 - row: sectio - section: intrinsics - surface: rebanada
 - row: shape - section: intrinsics - surface: shape

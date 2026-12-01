@@ -7,7 +7,7 @@
 - Aucun identifiant (mot-clé, type, intrinsèque, membre `norma`) ne contient d'apostrophe ni de trait d'union. Les mots-clés et les types ordinaires sont en minuscules ; les cinq unions de fautes (`FauteArithmétique`, `FauteConversion`, `FauteIndice`, `FauteTable`, `FautePlage`) conservent le PascalCase.
 
 ### Registre et minimisation des tirets bas
-- Le pack privilégie un français technique international, concis et sans anglicismes gratuits : un mot d'ingénierie ou de mathématiques unique est systématiquement préféré à un composé à tirets bas (`immuable`, `précalcul`, `bancaire`, `minorer`, `majorer`, `défiler`, `dépiler`, `invracine`).
+- Le pack privilégie un français technique international, concis et sans anglicismes gratuits : un mot d'ingénierie ou de mathématiques unique est systématiquement préféré à un composé à tirets bas (`immuable`, `précalcul`, `bancaire`, `minorer`, `majorer`, `défiler`, `dépiler`).
 - Les tirets bas sont réservés aux cas où aucun mot unique n'exprime fidèlement la notion sans ambiguïté (par exemple `non_signé`, `sinon_si`, `préparer_async`, `nettoyer_async` dans les mots-clés ; `comparer_échanger`, `décaler_gauche`, `décaler_droite`, `avec_biais`, `prendre_fin` dans les intrinsèques).
 
 ### Morphologie et distinction mutation / valeur pure
@@ -354,6 +354,7 @@
 - row: inverte - section: intrinsics - surface: inverser
 - row: layer_norm - section: intrinsics - surface: layer_norm
 - row: ldexp - section: intrinsics - surface: ldexp
+- row: lerp - section: intrinsics - surface: lerp
 - row: letter - section: intrinsics - surface: lettre
 - row: limes - section: intrinsics - surface: bord
 - row: ln - section: intrinsics - surface: ln
@@ -411,7 +412,7 @@
 - row: rms_norm - section: intrinsics - surface: rms_norm
 - row: rope - section: intrinsics - surface: rope
 - row: round - section: intrinsics - surface: round
-- row: rsqrt - section: intrinsics - surface: invracine
+- row: rsqrt - section: intrinsics - surface: rsqrt
 - row: scatter - section: intrinsics - surface: disperser
 - row: sectio - section: intrinsics - surface: tranche
 - row: shape - section: intrinsics - surface: shape

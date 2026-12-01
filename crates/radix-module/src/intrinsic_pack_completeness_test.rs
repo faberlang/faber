@@ -12,7 +12,7 @@
 
 use super::LocalePack;
 use crate::intrinsics::{INTRINSICS, IntrinsicReceiver};
-use radix_intrinsics::{SERMO_VIEW_METHODS, STAGED_INDEXED_ROWS, SermoViewKind};
+use radix_intrinsics::{CONSTRUCTOR_INTRINSICS, SERMO_VIEW_METHODS, STAGED_INDEXED_ROWS, SermoViewKind};
 use std::collections::BTreeSet;
 
 /// Load a pack's **owned** rows from the raw file (no `inherits` merge).
@@ -59,6 +59,7 @@ fn en_pack_intrinsic_keys_match_registry_exactly() {
         .chain(STAGED_INDEXED_ROWS)
         .filter(|entry| entry.retired_issue.is_none())
         .map(|entry| entry.faber_name)
+        .chain(CONSTRUCTOR_INTRINSICS.iter().map(|entry| entry.faber_name))
         .chain(SERMO_VIEW_METHODS.iter().map(|entry| entry.faber_name))
         .collect();
     let pack_keys: BTreeSet<&str> = en.intrinsics.keys().map(String::as_str).collect();
@@ -179,8 +180,10 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "atan2",
     "sigmoid",
     // intrinsics — the lifted math family's canonical keys are the standard
-    // math names (operator ruling 2026-11-25): sqrt, cbrt, exp, ln, log10, abs.
+    // math names (operator ruling 2026-11-25): sqrt, rsqrt, cbrt, exp, ln,
+    // log10, abs.
     "sqrt",
+    "rsqrt",
     "cbrt",
     "exp",
     "ln",
@@ -195,8 +198,9 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "log1p",
     "hypot",
     // intrinsics — ASCII spellings of the ⊂/⊆/⊃/⊇ set-relation methods, the
-    // ⊏/⊑/⊐/⊒ shaped-comparison methods, and the C math library helpers conj/ldexp:
-    // standard math names.
+    // ⊏/⊑/⊐/⊒ shaped-comparison methods, the lifted `eq`/`neq` comparison
+    // methods, and the C/shader math helpers conj/ldexp/lerp: standard math
+    // names.
     "subset",
     "subseteq",
     "supset",
@@ -205,8 +209,11 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "beloweq",
     "above",
     "aboveeq",
+    "eq",
+    "neq",
     "conj",
     "ldexp",
+    "lerp",
     // intrinsics — the scalar numeric family's canonical keys are the standard
     // math names (operator ruling 2026-11-25): sign, floor, round, ceiling,
     // truncate, power, clamp.
@@ -281,9 +288,11 @@ const KEPT_IDENTITY: &[&str] = &["formata", "swizzle"];
 /// `rank`, `norm`, `exp2`, `log2`, `expm1`, `log1p`, and `hypot`.
 const STANDARD_NAME_UNTRANSLATED: &[&str] = &[
     "sqrt",
+    "rsqrt",
     "cbrt",
     "exp",
     "ldexp",
+    "lerp",
     "ln",
     "log10",
     "abs",

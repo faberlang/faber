@@ -379,6 +379,7 @@ Single idiomatic Russian engineering and mathematical words are strongly preferr
 - row: inverte - section: intrinsics - surface: переверни
 - row: layer_norm - section: intrinsics - surface: layer_norm
 - row: ldexp - section: intrinsics - surface: ldexp
+- row: lerp - section: intrinsics - surface: lerp
 - row: letter - section: intrinsics - surface: буква
 - row: limes - section: intrinsics - surface: граница
 - row: ln - section: intrinsics - surface: ln
@@ -436,7 +437,7 @@ Single idiomatic Russian engineering and mathematical words are strongly preferr
 - row: rms_norm - section: intrinsics - surface: rms_norm
 - row: rope - section: intrinsics - surface: rope
 - row: round - section: intrinsics - surface: round
-- row: rsqrt - section: intrinsics - surface: обркорень
+- row: rsqrt - section: intrinsics - surface: rsqrt
 - row: scatter - section: intrinsics - surface: рассей
 - row: sectio - section: intrinsics - surface: срез
 - row: shape - section: intrinsics - surface: shape

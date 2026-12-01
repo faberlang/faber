@@ -349,6 +349,7 @@ Keep internationally fixed tokens, acronyms, directives, and standard math/ML in
 - row: inverte - section: intrinsics - surface: inverta
 - row: layer_norm - section: intrinsics - surface: layer_norm
 - row: ldexp - section: intrinsics - surface: ldexp
+- row: lerp - section: intrinsics - surface: lerp
 - row: letter - section: intrinsics - surface: letra
 - row: limes - section: intrinsics - surface: borda
 - row: ln - section: intrinsics - surface: ln
@@ -406,7 +407,7 @@ Keep internationally fixed tokens, acronyms, directives, and standard math/ML in
 - row: rms_norm - section: intrinsics - surface: rms_norm
 - row: rope - section: intrinsics - surface: rope
 - row: round - section: intrinsics - surface: round
-- row: rsqrt - section: intrinsics - surface: raizinv
+- row: rsqrt - section: intrinsics - surface: rsqrt
 - row: scatter - section: intrinsics - surface: disperse
 - row: sectio - section: intrinsics - surface: fatie
 - row: shape - section: intrinsics - surface: shape
