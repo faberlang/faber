@@ -1286,6 +1286,18 @@ fn refusal_classes_distinguish_designed_not_yet_and_never() {
     assert_eq!(status, "refused");
     assert_eq!(refusal, Some(super::RefusalClass::NotYet));
 
+    // The specified package diagnostic is a not-yet refusal despite its different suffix.
+    let mutable_payload =
+        "error[PKG001:rust_mutable_payload_binding_not_built] codegen /p/main.fab\n";
+    let (status, _, refusal) = super::judge_compile_failure(&case(&[]), mutable_payload);
+    assert_eq!(status, "refused");
+    assert_eq!(refusal, Some(super::RefusalClass::NotYet));
+    let unrelated = "error[PKG001:rust_other_binding_not_built] codegen /p/main.fab\n";
+    assert_eq!(
+        super::judge_compile_failure(&case(&[]), unrelated).0,
+        "fail"
+    );
+
     // A named target-bound refusal has no not-yet suffix: it will never run on that target.
     let never = "error[SEM017:import_target_bound] analysis /p/main.fab\nmessage: declined\n";
     let (status, _, refusal) = super::judge_compile_failure(&case(&[]), never);

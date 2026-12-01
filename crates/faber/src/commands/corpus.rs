@@ -2689,7 +2689,7 @@ fn judge_reject_diagnostics(
 pub(super) enum RefusalClass {
     /// The case's own reject oracle expected this diagnostic.
     Designed,
-    /// A capability the compiler has not implemented yet: its issue ends in `_not_yet`.
+    /// A capability the compiler has not implemented yet.
     NotYet,
     /// A capability that is never supported on this target.
     Never,
@@ -2697,7 +2697,7 @@ pub(super) enum RefusalClass {
 
 impl RefusalClass {
     fn from_issue(issue: &str) -> Self {
-        if issue.ends_with("_not_yet") {
+        if issue.ends_with("_not_yet") || issue == "rust_mutable_payload_binding_not_built" {
             Self::NotYet
         } else {
             Self::Never
@@ -2783,7 +2783,8 @@ pub(super) fn stamp_refusal(row: &mut Value, class: Option<RefusalClass>) {
 /// different compiler paths, so a named issue is a refusal under any of them. A target absent
 /// from this build is one of those declarations: the case was not judged, not failed. An issue
 /// ending in `_not_yet` under any uppercase-alphanumeric code is a not-yet refusal by convention.
-/// The returned class is `NotYet` for that suffix and `Never` for every other named refusal.
+/// The returned class is `NotYet` for that suffix or the explicitly named Rust payload gap,
+/// and `Never` for every other named refusal.
 pub(super) fn named_capability_refusal(diagnostics: &str) -> Option<(String, RefusalClass)> {
     diagnostics
         .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '-')))
@@ -2808,7 +2809,10 @@ pub(super) fn named_capability_refusal(diagnostics: &str) -> Option<(String, Ref
                         "import_target_bound" | "nondum_function_for_target"
                     )
                     | ("PKG001", "E_DEVICE_UNSUPPORTED")
-                    | ("PKG001", "target_not_in_this_build")
+                    | (
+                        "PKG001",
+                        "target_not_in_this_build" | "rust_mutable_payload_binding_not_built"
+                    )
                     | ("CODEGEN001", "target_unavailable")
                     | ("TARGETLANE001", "lane_requires_mir_backed_target")
             ) || (matches!(code, "PKG001" | "CODEGEN001" | "CODEGEN002")
