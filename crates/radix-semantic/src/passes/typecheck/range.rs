@@ -28,9 +28,6 @@ use radix_lexer::Span;
 
 /// Every source must have an interval type; a non-range member diagnoses here.
 const ISSUE_ITERA_RANGE_MIXED_SOURCE: &str = "itera_range_mixed_source";
-/// Source and binder counts must match; recovery installs only paired bindings.
-const ISSUE_ITERA_RANGE_SOURCE_BINDER_ARITY_MISMATCH: &str =
-    "itera_range_source_binder_arity_mismatch";
 /// A binder spelling may not also name an extent reference.
 const ISSUE_ITERA_RANGE_EXTENT_BINDER_SHADOWING: &str = "itera_range_extent_binder_shadowing";
 
@@ -85,10 +82,13 @@ pub(super) fn check_range_product_expr(
     // Cartesian-product validation, not the lockstep family's length-equality check.
     if ranges.len() != bindings.len() {
         checker.errors.push(
-            SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
-                .with_arg("issue", ISSUE_ITERA_RANGE_SOURCE_BINDER_ARITY_MISMATCH)
-                .with_arg("expected", ranges.len().to_string())
-                .with_arg("actual", bindings.len().to_string()),
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::ForLoopRangeSourceBinderArityMismatch,
+                SemanticErrorKind::TypeMismatch,
+                span,
+            )
+            .with_arg("expected", ranges.len().to_string())
+            .with_arg("actual", bindings.len().to_string()),
         );
     }
 

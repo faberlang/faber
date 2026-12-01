@@ -184,8 +184,9 @@ impl TypeChecker<'_> {
     /// Emit a route diagnostic: the issue plus the route's spelling as a
     /// named argument, so tests assert identity rather than message text.
     fn ad_route_error(&mut self, issue: &'static str, route: Symbol, span: radix_lexer::Span) {
-        let mut error = crate::SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
-            .with_arg("issue", issue);
+        let id =
+            super::diagnostic_ids::resolve_typecheck_id(SemanticErrorKind::TypeMismatch, issue);
+        let mut error = crate::SemanticError::from_id(id, SemanticErrorKind::TypeMismatch, span);
         if let Some(interner) = self.interner {
             error = error.with_arg("route", interner.resolve(route));
         }

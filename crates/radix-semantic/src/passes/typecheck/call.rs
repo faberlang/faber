@@ -324,9 +324,12 @@ impl TypeChecker<'_> {
             return false;
         };
         let reason = gate.reason.clone();
-        let mut error = SemanticError::structured(SemanticErrorKind::UnavailableDeclaration, span)
-            .with_arg("issue", "nondum_function_for_target")
-            .with_arg("function", name);
+        let mut error = SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::NondumFunctionForTarget,
+            SemanticErrorKind::UnavailableDeclaration,
+            span,
+        )
+        .with_arg("function", name);
         if let Some(reason) = reason {
             error = error.with_arg("reason", reason);
         }
@@ -2521,8 +2524,9 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
         args: &[(&'static str, String)],
     ) {
-        let mut error = SemanticError::structured(SemanticErrorKind::Warning(kind), span)
-            .with_arg("issue", issue);
+        let error_kind = SemanticErrorKind::Warning(kind);
+        let id = super::diagnostic_ids::resolve_typecheck_id(error_kind, issue);
+        let mut error = SemanticError::from_id(id, error_kind, span);
         for (name, value) in args {
             error = error.with_arg(name, value.clone());
         }

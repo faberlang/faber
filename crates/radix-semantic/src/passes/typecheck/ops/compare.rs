@@ -285,13 +285,11 @@ impl TypeChecker<'_> {
             && self.errors.len() == before_errors
             && self.is_redundant_concrete_value_eq(lhs_ty, rhs_ty)
         {
-            self.errors.push(
-                crate::SemanticError::structured(
-                    crate::SemanticErrorKind::Warning(crate::WarningKind::RedundantValueEquality),
-                    lhs.span,
-                )
-                .with_arg("issue", "redundant_value_equality"),
-            );
+            self.errors.push(crate::SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::RedundantValueEquality,
+                crate::SemanticErrorKind::Warning(crate::WarningKind::RedundantValueEquality),
+                lhs.span,
+            ));
         }
         result
     }

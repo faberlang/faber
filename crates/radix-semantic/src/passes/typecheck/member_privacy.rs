@@ -45,23 +45,31 @@ pub(crate) enum MemberAccess {
     Construct,
 }
 
-/// Issue for an overlapping union write whose declarations disagree on visibility.
-const ISSUE_UNION_MEMBER_VISIBILITY_DIFFERS: &str = "union_member_visibility_differs";
-
-/// Select the internal/private denial issue for the operation.
+/// Select the internal/private denial diagnostic for the operation.
 ///
 /// Called only after reachability fails; public visibility uses the private
 /// fallback arm but cannot be denied by `member_reachable`.
-fn denied_issue(visibility: MemberVisibility, access: MemberAccess) -> &'static str {
+fn denied_diagnostic_id(
+    visibility: MemberVisibility,
+    access: MemberAccess,
+) -> radix_diagnostics::DiagnosticId {
     match (visibility, access) {
-        (MemberVisibility::Internal, MemberAccess::Read) => "member_interna_read",
-        (MemberVisibility::Internal, MemberAccess::Write) => "member_interna_write",
-        (MemberVisibility::Internal, MemberAccess::Call) => "member_interna_call",
-        (MemberVisibility::Internal, MemberAccess::Construct) => "member_interna_construct",
-        (_, MemberAccess::Read) => "member_private_read",
-        (_, MemberAccess::Write) => "member_private_write",
-        (_, MemberAccess::Call) => "member_private_call",
-        (_, MemberAccess::Construct) => "member_private_construct",
+        (MemberVisibility::Internal, MemberAccess::Read) => {
+            radix_diagnostics::DiagnosticId::MemberInternalRead
+        }
+        (MemberVisibility::Internal, MemberAccess::Write) => {
+            radix_diagnostics::DiagnosticId::MemberInternalWrite
+        }
+        (MemberVisibility::Internal, MemberAccess::Call) => {
+            radix_diagnostics::DiagnosticId::MemberInternalCall
+        }
+        (MemberVisibility::Internal, MemberAccess::Construct) => {
+            radix_diagnostics::DiagnosticId::MemberInternalConstruct
+        }
+        (_, MemberAccess::Read) => radix_diagnostics::DiagnosticId::MemberPrivateRead,
+        (_, MemberAccess::Write) => radix_diagnostics::DiagnosticId::MemberPrivateWrite,
+        (_, MemberAccess::Call) => radix_diagnostics::DiagnosticId::MemberPrivateCall,
+        (_, MemberAccess::Construct) => radix_diagnostics::DiagnosticId::MemberPrivateConstruct,
     }
 }
 
@@ -225,10 +233,13 @@ impl TypeChecker<'_> {
         if self.member_reachable(owner, visibility) {
             return;
         }
-        let error = SemanticError::structured(SemanticErrorKind::MemberInaccessible, span)
-            .with_arg("issue", denied_issue(visibility, access))
-            .with_arg("member", self.member_display_name(name))
-            .with_arg("owner", self.nominal_display_name(owner));
+        let error = SemanticError::from_id(
+            denied_diagnostic_id(visibility, access),
+            SemanticErrorKind::MemberInaccessible,
+            span,
+        )
+        .with_arg("member", self.member_display_name(name))
+        .with_arg("owner", self.nominal_display_name(owner));
         self.errors.push(error);
     }
 
@@ -342,10 +353,13 @@ impl TypeChecker<'_> {
             })
             .collect::<Vec<_>>()
             .join(", ");
-        let error = SemanticError::structured(SemanticErrorKind::MemberInaccessible, span)
-            .with_arg("issue", ISSUE_UNION_MEMBER_VISIBILITY_DIFFERS)
-            .with_arg("member", self.member_display_name(name))
-            .with_arg("detail", detail);
+        let error = SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::UnionMemberVisibilityDiffers,
+            SemanticErrorKind::MemberInaccessible,
+            span,
+        )
+        .with_arg("member", self.member_display_name(name))
+        .with_arg("detail", detail);
         self.errors.push(error);
     }
 }

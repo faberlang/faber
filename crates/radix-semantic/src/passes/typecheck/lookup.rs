@@ -69,7 +69,8 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
         args: &[(&'static str, String)],
     ) {
-        let mut error = SemanticError::structured(kind, span).with_arg("issue", issue);
+        let id = super::diagnostic_ids::resolve_typecheck_id(kind, issue);
+        let mut error = SemanticError::from_id(id, kind, span);
         for (name, value) in args {
             error = error.with_arg(name, value);
         }
@@ -81,9 +82,10 @@ impl TypeChecker<'_> {
     /// Attaches the compiler's `copy` suggestion; the caller establishes that
     /// explicit copying is the relevant remedy before choosing this helper.
     pub fn reject_own_bind(&mut self, issue: &'static str, span: radix_lexer::Span) {
+        let id =
+            super::diagnostic_ids::resolve_typecheck_id(SemanticErrorKind::ModeMismatch, issue);
         self.errors.push(
-            SemanticError::structured(SemanticErrorKind::ModeMismatch, span)
-                .with_arg("issue", issue)
+            SemanticError::from_id(id, SemanticErrorKind::ModeMismatch, span)
                 .with_arg("suggestion", crate::SUGGESTION_COPY),
         );
     }
@@ -149,8 +151,11 @@ impl TypeChecker<'_> {
         method: impl Into<String>,
         reason: Option<String>,
     ) {
-        let mut error = SemanticError::structured(SemanticErrorKind::UnavailableDeclaration, span)
-            .with_arg("issue", issue)
+        let id = super::diagnostic_ids::resolve_typecheck_id(
+            SemanticErrorKind::UnavailableDeclaration,
+            issue,
+        );
+        let mut error = SemanticError::from_id(id, SemanticErrorKind::UnavailableDeclaration, span)
             .with_arg("method", method);
         if let Some(reason) = reason {
             error = error.with_arg("reason", reason);
@@ -190,8 +195,11 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
         args: &[(&'static str, &'static str)],
     ) {
-        let mut error = SemanticError::structured(SemanticErrorKind::ConversionInvalid, span)
-            .with_arg("issue", issue);
+        let id = super::diagnostic_ids::resolve_typecheck_id(
+            SemanticErrorKind::ConversionInvalid,
+            issue,
+        );
+        let mut error = SemanticError::from_id(id, SemanticErrorKind::ConversionInvalid, span);
         for (name, value) in args {
             error = error.with_arg(name, *value);
         }
@@ -218,9 +226,10 @@ impl TypeChecker<'_> {
         name: &'static str,
         value: impl Into<String>,
     ) {
+        let id =
+            super::diagnostic_ids::resolve_typecheck_id(SemanticErrorKind::ArityMismatch, issue);
         self.errors.push(
-            SemanticError::structured(SemanticErrorKind::ArityMismatch, span)
-                .with_arg("issue", issue)
+            SemanticError::from_id(id, SemanticErrorKind::ArityMismatch, span)
                 .with_arg(name, value),
         );
     }

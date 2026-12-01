@@ -41,7 +41,6 @@ use super::*;
 use radix_intrinsics::IntrinsicId;
 
 const ISSUE_INCOMPATIBLE_TENSOR_INDEX: &str = "incompatible_tensor_index";
-const ISSUE_UNPROVEN_KERNEL_INDEX: &str = "unproven_kernel_index";
 /// Shared diagnostic issue for a coordinate or slice contradicting a static extent.
 /// Callers attach `index`, `bound`, and zero-based `axis` arguments at the index span.
 pub(super) const ISSUE_PROVABLY_OUT_OF_BOUNDS: &str = "index_provably_out_of_bounds";
@@ -2488,13 +2487,11 @@ pub(super) fn warn_unproven_kernel_index(
 
 /// Append the advisory diagnostic without promoting uncertain bounds to an error.
 fn warn_kernel_index(checker: &mut TypeChecker<'_>, span: Span) {
-    checker.errors.push(
-        SemanticError::structured(
-            SemanticErrorKind::Warning(crate::WarningKind::UnprovenKernelIndex),
-            span,
-        )
-        .with_arg("issue", ISSUE_UNPROVEN_KERNEL_INDEX),
-    );
+    checker.errors.push(SemanticError::from_id(
+        radix_diagnostics::DiagnosticId::UnprovenKernelIndex,
+        SemanticErrorKind::Warning(crate::WarningKind::UnprovenKernelIndex),
+        span,
+    ));
 }
 
 /// Diagnose a constant lane outside a register vector's resolved literal width.

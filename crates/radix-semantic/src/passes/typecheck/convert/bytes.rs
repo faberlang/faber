@@ -312,10 +312,13 @@ impl TypeChecker<'_> {
             && expected != actual as u128
         {
             self.errors.push(
-                SemanticError::structured(SemanticErrorKind::ConversionInvalid, span)
-                    .with_arg("issue", ISSUE_BYTES_TO_TENSOR_LENGTH_MISMATCH)
-                    .with_arg("expected", expected.to_string())
-                    .with_arg("actual", actual.to_string()),
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::ListB8ToTensorLengthMismatch,
+                    SemanticErrorKind::ConversionInvalid,
+                    span,
+                )
+                .with_arg("expected", expected.to_string())
+                .with_arg("actual", actual.to_string()),
             );
             return Some(self.error_type);
         }
@@ -379,10 +382,13 @@ impl TypeChecker<'_> {
         ) && u128::from(expected) != actual as u128
         {
             self.errors.push(
-                SemanticError::structured(SemanticErrorKind::ConversionInvalid, span)
-                    .with_arg("issue", ISSUE_WORDS_LIST_TO_TENSOR_LENGTH_MISMATCH)
-                    .with_arg("expected", expected.to_string())
-                    .with_arg("actual", actual.to_string()),
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::ListB32ToTensorLengthMismatch,
+                    SemanticErrorKind::ConversionInvalid,
+                    span,
+                )
+                .with_arg("expected", expected.to_string())
+                .with_arg("actual", actual.to_string()),
             );
             return Some(self.error_type);
         }

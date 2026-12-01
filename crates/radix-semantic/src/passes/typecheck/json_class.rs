@@ -24,7 +24,6 @@ use radix_hir::{HirAnnotation, HirAnnotationValue, HirExpressionKind, HirField, 
 
 // Declaration eligibility, field representation, and naming failures stay distinct
 // so diagnostics can explain which part of the JSON contract was refused.
-const ISSUE_JSON_ANNOTATION_UNSUPPORTED_SITE: &str = "json_annotation_unsupported_site";
 const ISSUE_JSON_FIELD_ANNOTATION_OUTSIDE_JSON_GENUS: &str =
     "json_field_annotation_outside_json_genus";
 const ISSUE_JSON_GENUS_FIELD_TYPE_UNSUPPORTED: &str = "json_genus_field_type_unsupported";
@@ -32,7 +31,6 @@ const ISSUE_JSON_GENUS_MAP_KEY_NOT_TEXT: &str = "json_genus_map_key_not_textus";
 const ISSUE_JSON_GENUS_NESTED_REQUIRES_JSON: &str = "json_genus_nested_requires_json";
 const ISSUE_JSON_FIELD_ANNOTATION_OPTION: &str = "json_field_annotation_option";
 const ISSUE_JSON_FIELD_NOMEN_EMPTY: &str = "json_field_nomen_empty";
-const ISSUE_JSON_GENUS_DUPLICATE_FIELD_NAME: &str = "json_genus_duplicate_field_name";
 
 impl TypeChecker<'_> {
     /// Whether any annotation family spells `json` in this checker's interner.
@@ -59,11 +57,11 @@ impl TypeChecker<'_> {
         for annotation in annotations {
             if self.annotation_is_json(annotation) {
                 self.errors.push(
-                    SemanticError::structured(
+                    SemanticError::from_id(
+                        radix_diagnostics::DiagnosticId::JsonAnnotationUnsupportedSite,
                         SemanticErrorKind::AnnotationInvalid,
                         annotation.span,
                     )
-                    .with_arg("issue", ISSUE_JSON_ANNOTATION_UNSUPPORTED_SITE)
                     .with_arg("site", site),
                 );
             }
@@ -122,10 +120,13 @@ impl TypeChecker<'_> {
             if let Some(previous) = output_names.insert(output_name, field.span) {
                 let name = self.resolve_symbol_for_diag(output_name);
                 self.errors.push(
-                    SemanticError::structured(SemanticErrorKind::AnnotationInvalid, field.span)
-                        .with_arg("issue", ISSUE_JSON_GENUS_DUPLICATE_FIELD_NAME)
-                        .with_arg("name", name)
-                        .with_arg("previous_span", format!("{previous:?}")),
+                    SemanticError::from_id(
+                        radix_diagnostics::DiagnosticId::JsonClassDuplicateFieldName,
+                        SemanticErrorKind::AnnotationInvalid,
+                        field.span,
+                    )
+                    .with_arg("name", name)
+                    .with_arg("previous_span", format!("{previous:?}")),
                 );
             }
         }

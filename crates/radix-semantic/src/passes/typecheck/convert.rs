@@ -89,8 +89,6 @@ const ISSUE_ASCII_PACK_NEGATIVE_SOURCE: &str = "ascii_pack_negative_source";
 const ISSUE_BYTES_TO_FLOAT_UNSPECIFIED: &str = "octeti_to_fractus_unspecified";
 const ISSUE_BYTES_TO_TENSOR_UNSPECIFIED: &str = "list_b8_to_tensor_unspecified";
 const ISSUE_BYTES_TO_TENSOR_ELEMENT_UNSUPPORTED: &str = "list_b8_to_tensor_element_unsupported";
-const ISSUE_BYTES_TO_TENSOR_LENGTH_MISMATCH: &str = "list_b8_to_tensor_length_mismatch";
-const ISSUE_WORDS_LIST_TO_TENSOR_LENGTH_MISMATCH: &str = "list_b32_to_tensor_length_mismatch";
 const ISSUE_BYTES_TO_TENSOR_RECORD_BIG_ENDIAN: &str = "list_b8_to_tensor_record_big_endian";
 const ISSUE_TENSOR_TO_BYTES_UNSPECIFIED: &str = "tensor_to_list_b8_unspecified";
 const ISSUE_TENSOR_TO_BYTES_ELEMENT_UNSUPPORTED: &str = "tensor_to_list_b8_element_unsupported";
@@ -103,7 +101,6 @@ const ISSUE_DECIMAL_ENDIAN_HINT_REJECTED: &str = "decimal_endianness_hint_reject
 // named (`via floor|ceil|half_even|trunc`).
 const ISSUE_FLOAT_TO_INTEGER_REQUIRES_ROUNDING: &str = "float_to_integer_requires_rounding";
 const ISSUE_CONVERSION_VIA_UNKNOWN_HINT: &str = "conversio_via_unknown_hint";
-const ISSUE_CONVERSION_VIA_TARGET_TAKES_NO_HINT: &str = "conversio_via_target_takes_no_hint";
 const ISSUE_BYTES_TO_BIVALENS_UNSUPPORTED: &str = "octeti_to_bivalens_unsupported";
 const ISSUE_LIST_TO_TEXT_UNSUPPORTED: &str = "lista_to_textus_unsupported";
 const ISSUE_TEXT_TO_LIST_UNSUPPORTED: &str = "textus_to_lista_unsupported";
@@ -193,8 +190,6 @@ const ISSUE_OBJECT_SPREAD_REQUIRES_TABULA: &str = "object_spread_requires_tabula
 const ISSUE_OBJECT_FIELD_REQUIRES_VALUE: &str = "object_field_requires_value";
 const ISSUE_JSON_GENUS_CONVERSION_REQUIRES_JSON: &str =
     "json_genus_conversion_requires_json_annotation";
-const ISSUE_CONVERSION_REGISTRY_DUPLICATE_PAIR: &str = "conversio_registry_duplicate_pair";
-const ISSUE_CONVERSION_REGISTRY_BUILTIN_SHADOW: &str = "conversio_registry_builtin_shadow";
 
 /// Scalar classification for byte refusals and failure-channel predicates.
 ///
@@ -820,12 +815,12 @@ pub(crate) fn conversion_registry_conflict_error(
     pair: crate::scope::ConversionPair,
     conflict: crate::scope::ConversionRowConflict,
 ) -> SemanticError {
-    let (issue, first_span, second_span) = match conflict {
+    let (id, first_span, second_span) = match conflict {
         crate::scope::ConversionRowConflict::Duplicate {
             first_span,
             second_span,
         } => (
-            ISSUE_CONVERSION_REGISTRY_DUPLICATE_PAIR,
+            radix_diagnostics::DiagnosticId::ConversionRegistryDuplicatePair,
             first_span,
             second_span,
         ),
@@ -833,14 +828,13 @@ pub(crate) fn conversion_registry_conflict_error(
             builtin_span,
             user_span,
         } => (
-            ISSUE_CONVERSION_REGISTRY_BUILTIN_SHADOW,
+            radix_diagnostics::DiagnosticId::ConversionRegistryBuiltinShadow,
             builtin_span,
             user_span,
         ),
     };
     let dual_span = first_span.merge(second_span);
-    SemanticError::structured(SemanticErrorKind::DefinitionDuplicate, dual_span)
-        .with_arg("issue", issue)
+    SemanticError::from_id(id, SemanticErrorKind::DefinitionDuplicate, dual_span)
         .with_arg("source", pair.source.0.to_string())
         .with_arg("destination", pair.destination.0.to_string())
         .with_arg(
@@ -1529,9 +1523,12 @@ impl TypeChecker<'_> {
                 .map(|interner| interner.resolve(params[0]).to_owned())
                 .unwrap_or_default();
             self.errors.push(
-                SemanticError::structured(SemanticErrorKind::ConversionInvalid, span)
-                    .with_arg("issue", ISSUE_CONVERSION_VIA_TARGET_TAKES_NO_HINT)
-                    .with_arg("hint", hint),
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::ConversionViaTargetTakesNoHint,
+                    SemanticErrorKind::ConversionInvalid,
+                    span,
+                )
+                .with_arg("hint", hint),
             );
             return self.error_type;
         }

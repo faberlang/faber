@@ -26,7 +26,7 @@
 //! including `thread_independence`, establish additional legality facts before analyzed HIR
 //! can reach source emission or HIR-to-MIR lowering.
 
-use super::expr::{ApudArity, ISSUE_ITERA_APUD_ARITY_MISMATCH, apud_arity};
+use super::expr::{ApudArity, apud_arity};
 use super::store::StoreSite;
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -53,12 +53,6 @@ const ISSUE_REDUCTA_BODY_FORBIDS_CEDE: &str = "reducta_body_forbids_cede";
 const ISSUE_REDUCTA_BODY_FORBIDS_CAPE: &str = "reducta_body_forbids_cape";
 /// `iace` inside a term body.
 const ISSUE_REDUCTA_BODY_FORBIDS_IACE: &str = "reducta_body_forbids_iace";
-/// An effect outside the fragment-compatible subset (host I/O, allocation,
-/// capture mutation, …), with the reason as a named argument.
-const ISSUE_REDUCTA_BODY_EFFECT: &str = "reducta_body_effect";
-/// A callee the fragment subset cannot call (entry kernels, host
-/// callables), with the reason as a named argument.
-const ISSUE_REDUCTA_BODY_CONTEXT: &str = "reducta_body_context";
 /// Group syntax must be a nonempty array of plain key expressions or one scalar key.
 const ISSUE_REDUCTA_GROUP_KEYS_NOT_LITERAL: &str = "reducta_group_keys_not_literal";
 /// The group's key count must equal the result bucket's known rank.
@@ -1097,10 +1091,13 @@ pub(super) fn check_reduction_expr(
             span,
         ),
         ApudArity::Mismatch { expected, actual } => checker.errors.push(
-            SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
-                .with_arg("issue", ISSUE_ITERA_APUD_ARITY_MISMATCH)
-                .with_arg("expected", expected.to_string())
-                .with_arg("actual", actual.to_string()),
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::ForLoopApudArityMismatch,
+                SemanticErrorKind::TypeMismatch,
+                span,
+            )
+            .with_arg("expected", expected.to_string())
+            .with_arg("actual", actual.to_string()),
         ),
     }
     if thread {
@@ -1443,10 +1440,11 @@ fn check_reduction_prelude(
                 }
                 for at in refs.spans {
                     well_formed = false;
-                    checker.errors.push(
-                        SemanticError::structured(SemanticErrorKind::VariableUndefined, at)
-                            .with_arg("issue", "unknown_identifier"),
-                    );
+                    checker.errors.push(SemanticError::from_id(
+                        radix_diagnostics::DiagnosticId::UnknownIdentifier,
+                        SemanticErrorKind::VariableUndefined,
+                        at,
+                    ));
                 }
                 checker.check_stmt(stmt);
             }
@@ -2481,9 +2479,12 @@ impl ReductionBodyState {
 /// Used for both reduction and scan bodies; it neither stops the walk nor changes HIR.
 fn effect(checker: &mut TypeChecker<'_>, span: Span, reason: &'static str) {
     checker.errors.push(
-        SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
-            .with_arg("issue", ISSUE_REDUCTA_BODY_EFFECT)
-            .with_arg("reason", reason),
+        SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::ReductionBodyEffect,
+            SemanticErrorKind::TypeMismatch,
+            span,
+        )
+        .with_arg("reason", reason),
     );
 }
 
@@ -2491,9 +2492,12 @@ fn effect(checker: &mut TypeChecker<'_>, span: Span, reason: &'static str) {
 /// Used for both reduction and scan bodies; rejected callees do not prevent argument traversal.
 fn context(checker: &mut TypeChecker<'_>, span: Span, reason: &'static str) {
     checker.errors.push(
-        SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
-            .with_arg("issue", ISSUE_REDUCTA_BODY_CONTEXT)
-            .with_arg("reason", reason),
+        SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::ReductionBodyContext,
+            SemanticErrorKind::TypeMismatch,
+            span,
+        )
+        .with_arg("reason", reason),
     );
 }
 

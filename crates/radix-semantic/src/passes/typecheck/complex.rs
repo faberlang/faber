@@ -467,17 +467,31 @@ impl TypeChecker<'_> {
 
     /// Emit `SEM008` for an invalid specialized `complex<T>` component, deduplicated per `(span, issue)`.
     fn emit_complex_component_error(&mut self, issue: ComplexComponentIssue, span: Span) {
-        let issue_name = complex_component_issue_name(issue);
+        let id = match issue {
+            ComplexComponentIssue::UnsignedFloat => {
+                radix_diagnostics::DiagnosticId::ComplexComponentUnsignedFloat
+            }
+            ComplexComponentIssue::ExponentOnlyFloat => {
+                radix_diagnostics::DiagnosticId::ComplexComponentExponentOnlyFloat
+            }
+            ComplexComponentIssue::PolicyFloat => {
+                radix_diagnostics::DiagnosticId::ComplexComponentPolicyFloat
+            }
+            ComplexComponentIssue::NotBinaryFloat => {
+                radix_diagnostics::DiagnosticId::ComplexComponentNotBinaryFloat
+            }
+        };
         let duplicate = self.errors.iter().any(|existing| {
             existing.kind == SemanticErrorKind::LoweringError
                 && existing.span == span
-                && existing.issue() == Some(issue_name)
+                && existing.diagnostic_id == Some(id)
         });
         if !duplicate {
-            self.errors.push(
-                SemanticError::structured(SemanticErrorKind::LoweringError, span)
-                    .with_arg("issue", issue_name),
-            );
+            self.errors.push(SemanticError::from_id(
+                id,
+                SemanticErrorKind::LoweringError,
+                span,
+            ));
         }
     }
 

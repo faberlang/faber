@@ -72,6 +72,8 @@ mod call_default_test;
 #[cfg(test)]
 #[path = "call_test.rs"]
 mod call_test;
+/// Compile-time `(SemanticErrorKind, issue)` to `DiagnosticId` mapping for typecheck helpers.
+mod diagnostic_ids;
 
 #[cfg(test)]
 #[path = "at_read_test.rs"]

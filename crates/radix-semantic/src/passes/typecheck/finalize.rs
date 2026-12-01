@@ -848,8 +848,9 @@ impl TypeChecker<'_> {
         if !first {
             return;
         }
-        let error = SemanticError::structured(SemanticErrorKind::Warning(kind), span)
-            .with_arg("issue", issue)
+        let id =
+            super::diagnostic_ids::resolve_typecheck_id(SemanticErrorKind::Warning(kind), issue);
+        let error = SemanticError::from_id(id, SemanticErrorKind::Warning(kind), span)
             .with_arg(type_arg, value.to_owned());
         self.errors.push(error);
     }

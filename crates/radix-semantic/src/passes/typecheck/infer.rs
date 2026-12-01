@@ -1263,10 +1263,13 @@ impl TypeChecker<'_> {
             Err(conflict) => {
                 let existing = self.format_policy_arg_for_diagnostic(conflict.existing);
                 let incoming = self.format_policy_arg_for_diagnostic(conflict.incoming);
-                let error = SemanticError::structured(SemanticErrorKind::LoweringError, span)
-                    .with_arg("issue", "policy_hole_conflict")
-                    .with_arg("existing", existing)
-                    .with_arg("incoming", incoming);
+                let error = SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::PolicyHoleConflict,
+                    SemanticErrorKind::LoweringError,
+                    span,
+                )
+                .with_arg("existing", existing)
+                .with_arg("incoming", incoming);
                 self.errors.push(error);
                 None
             }

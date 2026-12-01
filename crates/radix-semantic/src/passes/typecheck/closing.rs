@@ -46,9 +46,6 @@ const ISSUE_CLOSING_CONTRACT_SHAPE: radix_diagnostics::DiagnosticId =
 const ISSUE_CLOSING_CONTRACT_DUPLICATE: radix_diagnostics::DiagnosticId =
     radix_diagnostics::DiagnosticId::RadixContractDuplicate;
 
-/// A field of a type on a reference cycle can hold a closable value.
-pub(crate) const ISSUE_CLOSABLE_IN_CYCLE: &str = "closable_in_cycle";
-
 impl TypeChecker<'_> {
     /// Register an interface already identified as carrying the local closing role.
     ///
@@ -343,11 +340,11 @@ impl TypeChecker<'_> {
                 },
             );
             self.errors.push(
-                SemanticError::structured(
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::ClosableInCycle,
                     SemanticErrorKind::Warning(WarningKind::ClosableInCycle),
                     span,
                 )
-                .with_arg("issue", ISSUE_CLOSABLE_IN_CYCLE)
                 .with_arg("type", owner_name)
                 .with_arg("field", field_name),
             );

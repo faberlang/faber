@@ -37,8 +37,6 @@ use super::*;
 use radix_hir::{HirStoreKind, HirStoreSite};
 use radix_types::numeric_range::IntRange;
 
-/// A known integer cannot inhabit the slot under compile-time/trapping rules.
-const STORE_CONSTANT_OUT_OF_RANGE: &str = "store_constant_out_of_range";
 /// An optional payload would silently unwrap on acquisition into a nonnullable slot.
 const OPTIONAL_INTO_PLAIN_CELL: &str = "optional_into_plain_cell";
 /// A native-import aggregate needs an authored conversion, not implicit scalar trust.
@@ -1566,10 +1564,13 @@ impl TypeChecker<'_> {
         if site.compile_time || slot.family == IntFamily::Plain {
             self.check_const_operand(expr);
             self.errors.push(
-                SemanticError::structured(SemanticErrorKind::TypeMismatch, expr.span)
-                    .with_arg("issue", STORE_CONSTANT_OUT_OF_RANGE)
-                    .with_arg("value", exact.to_string())
-                    .with_arg("slot", slot.spelling()),
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
+                    SemanticErrorKind::TypeMismatch,
+                    expr.span,
+                )
+                .with_arg("value", exact.to_string())
+                .with_arg("slot", slot.spelling()),
             );
             expr.ty = Some(slot_int_ty);
             return Some(slot_int_ty);

@@ -35,9 +35,10 @@
 use super::*;
 use radix_lexer::Span;
 
+#[cfg(test)]
+use super::expr::ISSUE_ITERA_LOCKSTEP_LENGTH_MISMATCH;
 use super::expr::{
-    ISSUE_ITERA_LOCKSTEP_AT_COORDINATE_CARDINALITY, ISSUE_ITERA_LOCKSTEP_LENGTH_MISMATCH,
-    ISSUE_ITERA_LOCKSTEP_SOURCE_BINDER_ARITY_MISMATCH, ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LIST,
+    ISSUE_ITERA_LOCKSTEP_AT_COORDINATE_CARDINALITY, ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LIST,
 };
 
 const ISSUE_ITERA_LOCKSTEP_MAP_OR_SET_UNSUPPORTED: &str = "itera_lockstep_map_or_set_unsupported";
@@ -71,10 +72,13 @@ pub(super) fn check_lockstep_expr(
     // a valid interpretation of the source.
     if sources.len() != bindings.len() {
         checker.errors.push(
-            SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
-                .with_arg("issue", ISSUE_ITERA_LOCKSTEP_SOURCE_BINDER_ARITY_MISMATCH)
-                .with_arg("expected", sources.len().to_string())
-                .with_arg("actual", bindings.len().to_string()),
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::ForLoopLockstepSourceBinderArityMismatch,
+                SemanticErrorKind::TypeMismatch,
+                span,
+            )
+            .with_arg("expected", sources.len().to_string())
+            .with_arg("actual", bindings.len().to_string()),
         );
     }
 
@@ -245,10 +249,13 @@ pub(super) fn check_lockstep_expr(
             && let Some(actual) = lengths.iter().flatten().find(|actual| **actual != expected)
         {
             checker.errors.push(
-                SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
-                    .with_arg("issue", ISSUE_ITERA_LOCKSTEP_LENGTH_MISMATCH)
-                    .with_arg("expected", expected.to_string())
-                    .with_arg("actual", actual.to_string()),
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch,
+                    SemanticErrorKind::TypeMismatch,
+                    span,
+                )
+                .with_arg("expected", expected.to_string())
+                .with_arg("actual", actual.to_string()),
             );
         } else if lengths.iter().any(Option::is_none)
             && !sources.iter().all(|source| {
@@ -325,10 +332,13 @@ pub(super) fn check_range_lockstep_lengths(
         && let Some(actual) = lengths.iter().flatten().find(|actual| **actual != expected)
     {
         checker.errors.push(
-            SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
-                .with_arg("issue", super::expr::ISSUE_ITERA_LOCKSTEP_LENGTH_MISMATCH)
-                .with_arg("expected", expected.to_string())
-                .with_arg("actual", actual.to_string()),
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch,
+                SemanticErrorKind::TypeMismatch,
+                span,
+            )
+            .with_arg("expected", expected.to_string())
+            .with_arg("actual", actual.to_string()),
         );
     } else if lengths.iter().any(Option::is_none) {
         checker.error_issue(

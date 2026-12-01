@@ -88,13 +88,11 @@ fn lockstep_alias_source(expr: &HirExpression) -> Option<DefId> {
 
 impl TypeChecker<'_> {
     fn warn_nucleum_untyped_int_literal(&mut self, span: radix_lexer::Span) {
-        self.errors.push(
-            crate::SemanticError::structured(
-                crate::SemanticErrorKind::Warning(crate::WarningKind::NucleumUntypedIntLiteral),
-                span,
-            )
-            .with_arg("issue", "nucleum_untyped_int_literal"),
-        );
+        self.errors.push(crate::SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::KernelUntypedIntLiteral,
+            crate::SemanticErrorKind::Warning(crate::WarningKind::NucleumUntypedIntLiteral),
+            span,
+        ));
     }
 
     /// Validate a `redde` statement against the current normal return contract.
@@ -128,9 +126,12 @@ impl TypeChecker<'_> {
                 self.check_expr(expr);
             }
             self.errors.push(
-                SemanticError::structured(SemanticErrorKind::ReturnAbsent, span)
-                    .with_arg("issue", "redde_requires_return_type")
-                    .with_arg("keyword", "redde"),
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::ReturnRequiresReturnType,
+                    SemanticErrorKind::ReturnAbsent,
+                    span,
+                )
+                .with_arg("keyword", "redde"),
             );
             return;
         }

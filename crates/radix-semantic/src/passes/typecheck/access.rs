@@ -43,7 +43,6 @@ use crate::{AccessMarker, WarningKind};
 /// Diagnostic issue for a text/ASCII index outside the integer-or-range surface.
 const ISSUE_TEXT_INDEX_MUST_BE_NUMBER_OR_RANGE: &str = "textus_index_must_be_numerus_or_range";
 /// Warning issue for scalar indexing of unbounded text, whose access may be expensive.
-const ISSUE_UNBOUNDED_TEXT_INDEX: &str = "unbounded_textus_index";
 /// Diagnostic issue for a byte-container index outside the integer-or-range surface.
 const ISSUE_BYTES_INDEX_MUST_BE_NUMBER_OR_RANGE: &str = "octeti_index_must_be_numerus_or_range";
 /// Diagnostic issue for a literal byte window outside the literal's live payload.
@@ -331,13 +330,11 @@ impl TypeChecker<'_> {
             if valid_index && matches!(&resolved_kind, Type::Primitive(Primitive::String)) {
                 // Potentially expensive unbounded scalar access is a warning,
                 // not a refusal: keep its result type available to later checks.
-                self.errors.push(
-                    SemanticError::structured(
-                        SemanticErrorKind::Warning(WarningKind::UnboundedTextusIndex),
-                        index_span,
-                    )
-                    .with_arg("issue", ISSUE_UNBOUNDED_TEXT_INDEX),
-                );
+                self.errors.push(SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::UnboundedStringIndex,
+                    SemanticErrorKind::Warning(WarningKind::UnboundedTextusIndex),
+                    index_span,
+                ));
             }
             // An ASCII element is `littera`; the text scalar access contract
             // instead uses `ascii<1>`. This phase selects types, not runtime traps.

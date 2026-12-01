@@ -137,10 +137,13 @@ pub(super) fn check_scan_expr(
             span,
         ),
         super::expr::ApudArity::Mismatch { expected, actual } => checker.errors.push(
-            SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
-                .with_arg("issue", super::expr::ISSUE_ITERA_APUD_ARITY_MISMATCH)
-                .with_arg("expected", expected.to_string())
-                .with_arg("actual", actual.to_string()),
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::ForLoopApudArityMismatch,
+                SemanticErrorKind::TypeMismatch,
+                span,
+            )
+            .with_arg("expected", expected.to_string())
+            .with_arg("actual", actual.to_string()),
         ),
     }
     if !checker.body.posture.is_nucleum_entry() {

@@ -154,9 +154,12 @@ impl BodyAccesses<'_> {
 
     fn refuse(&mut self, span: Span, reason: &str) {
         self.errors.push(
-            SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
-                .with_arg("issue", ISSUE_INDEPENDENCE_UNPROVEN)
-                .with_arg("reason", reason),
+            SemanticError::from_id(
+                radix_diagnostics::DiagnosticId::LaneIndependenceUnproven,
+                SemanticErrorKind::TypeMismatch,
+                span,
+            )
+            .with_arg("reason", reason),
         );
     }
 

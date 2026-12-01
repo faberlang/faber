@@ -65,11 +65,6 @@ const ISSUE_ITERA_AB_SOURCE_REQUIRES_RANGE: &str = "itera_ab_source_requires_ran
 pub(super) const ISSUE_CURSOR_ITERATION_REQUIRES_EX: &str = "cursor_iteration_requires_ex";
 /// `apud` coordinates require `ex` (or zero-origin unstepped `ab`) iteration.
 const ISSUE_ITERA_APUD_REQUIRES_EX: &str = "itera_apud_requires_ex";
-/// Coordinate count versus iterable rank; shared with the `reducta via`
-/// admission in `reduction`.
-pub(super) const ISSUE_ITERA_APUD_ARITY_MISMATCH: &str = "itera_apud_arity_mismatch";
-/// Comma-head `apud` coordinate count versus total axes across all clauses.
-const ISSUE_HEAD_COORD_ARITY_MISMATCH: &str = "itera_apud_head_arity_mismatch";
 /// Non-`thread` range clause with `apud` requires literal zero origin and no step.
 const ISSUE_RANGE_COORD_REQUIRES_ZERO_ORIGIN: &str = "itera_apud_range_requires_zero_origin";
 /// `apud` coordinates over an iterable that carries no shape.
@@ -78,9 +73,6 @@ pub(super) const ISSUE_ITERA_APUD_REQUIRES_SHAPED_ITERABLE: &str =
 /// `itera ex … apud` over a source with no index surface (copia,
 /// cursors and generators, text, sparsa).
 const ISSUE_ITERA_APUD_REQUIRES_INDEXED_ITERABLE: &str = "itera_apud_requires_indexed_iterable";
-/// Different numbers of lockstep sources and value binders; checked in `lockstep`.
-pub(super) const ISSUE_ITERA_LOCKSTEP_SOURCE_BINDER_ARITY_MISMATCH: &str =
-    "itera_lockstep_source_binder_arity_mismatch";
 /// More than one shared `apud` coordinate in a lockstep walk.
 pub(super) const ISSUE_ITERA_LOCKSTEP_AT_COORDINATE_CARDINALITY: &str =
     "itera_lockstep_at_coordinate_cardinality";
@@ -88,6 +80,7 @@ pub(super) const ISSUE_ITERA_LOCKSTEP_AT_COORDINATE_CARDINALITY: &str =
 pub(super) const ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LIST: &str =
     "itera_lockstep_source_requires_lista";
 /// All lockstep sources must have the same length.
+#[cfg(test)]
 pub(super) const ISSUE_ITERA_LOCKSTEP_LENGTH_MISMATCH: &str = "itera_lockstep_length_mismatch";
 /// Awaiting (`reddet`, `tacebit`) a value that is not a promissum.
 pub(super) const ISSUE_CEDE_REQUIRES_PROMISSUM: &str = "cede_requires_promissum";
@@ -220,10 +213,11 @@ impl radix_hir::visit::HirVisitorMut for UnclaimedCoordRewriter<'_> {
             if let Some(&outer_def) = self.shadowed_outer.get(def_id) {
                 *def_id = outer_def;
             } else {
-                self.errors.push(
-                    SemanticError::structured(SemanticErrorKind::VariableUndefined, expr.span)
-                        .with_arg("issue", "unknown_identifier"),
-                );
+                self.errors.push(SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::UnknownIdentifier,
+                    SemanticErrorKind::VariableUndefined,
+                    expr.span,
+                ));
                 expr.kind = HirExpressionKind::Error;
                 self.errored_exprs.insert(expr.id);
             }
@@ -1550,10 +1544,13 @@ impl TypeChecker<'_> {
         };
         if let Some((expected, actual, span)) = mismatch {
             self.errors.push(
-                SemanticError::structured(SemanticErrorKind::TypeMismatch, span)
-                    .with_arg("issue", ISSUE_HEAD_COORD_ARITY_MISMATCH)
-                    .with_arg("expected", expected.to_string())
-                    .with_arg("actual", actual.to_string()),
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::ForLoopApudHeadArityMismatch,
+                    SemanticErrorKind::TypeMismatch,
+                    span,
+                )
+                .with_arg("expected", expected.to_string())
+                .with_arg("actual", actual.to_string()),
             );
         }
         (claimed, unclaimed)
@@ -1696,10 +1693,11 @@ impl TypeChecker<'_> {
                 && matches!(&iter.kind, HirExpressionKind::Range { .. })
                 && !is_zero_origin_unstepped
             {
-                self.errors.push(
-                    SemanticError::structured(SemanticErrorKind::LoweringError, iter.span)
-                        .with_arg("issue", "itera_filum_range_requires_zero_origin"),
-                );
+                self.errors.push(SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::ForLoopLaneRangeRequiresZeroOrigin,
+                    SemanticErrorKind::LoweringError,
+                    iter.span,
+                ));
             } else if !lane_domain
                 && has_range_coord
                 && self.intervallum_bound_type(iter_ty).is_some()
@@ -1770,10 +1768,13 @@ impl TypeChecker<'_> {
             && coordinate_bindings.len() != 1
         {
             self.errors.push(
-                SemanticError::structured(SemanticErrorKind::TypeMismatch, iter.span)
-                    .with_arg("issue", ISSUE_ITERA_APUD_ARITY_MISMATCH)
-                    .with_arg("expected", "1")
-                    .with_arg("actual", coordinate_bindings.len().to_string()),
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::ForLoopApudArityMismatch,
+                    SemanticErrorKind::TypeMismatch,
+                    iter.span,
+                )
+                .with_arg("expected", "1")
+                .with_arg("actual", coordinate_bindings.len().to_string()),
             );
         }
 
@@ -1804,10 +1805,13 @@ impl TypeChecker<'_> {
                     iter.span,
                 ),
                 IteraApud::Mismatch { expected, actual } => self.errors.push(
-                    SemanticError::structured(SemanticErrorKind::TypeMismatch, iter.span)
-                        .with_arg("issue", ISSUE_ITERA_APUD_ARITY_MISMATCH)
-                        .with_arg("expected", expected.to_string())
-                        .with_arg("actual", actual.to_string()),
+                    SemanticError::from_id(
+                        radix_diagnostics::DiagnosticId::ForLoopApudArityMismatch,
+                        SemanticErrorKind::TypeMismatch,
+                        iter.span,
+                    )
+                    .with_arg("expected", expected.to_string())
+                    .with_arg("actual", actual.to_string()),
                 ),
             }
         }

@@ -109,13 +109,6 @@ const ISSUE_GENERIC_POLICY_ARG_INVALID: &str = "generic_policy_arg_invalid";
 /// the shape-constraint sites' incompatibility code.
 const ISSUE_INCOMPATIBLE_TENSOR_INDEX: &str = "incompatible_tensor_index";
 
-/// Issue for a size parameter left without a root witness after call inference.
-///
-/// Arguments, the expected result, and defaults can each supply the witness;
-/// failure uses the same missing-shape issue as an uninferred tensor annotation.
-const ISSUE_CANNOT_INFER_TENSOR_SHAPE: &str = "cannot_infer_tensor_shape";
-const ISSUE_CANNOT_INFER_SIZE_PARAM: &str = "cannot_infer_size_param";
-
 /// Issue for a negative size-lift witness, shared with runtime size checks.
 ///
 /// A size-slot argument must be nonnegative. A negative compile-time constant
@@ -2725,13 +2718,12 @@ impl TypeChecker<'_> {
             let mentioned = declared_params
                 .iter()
                 .any(|ty| type_mentions_size(*ty, *sym, self.types, &mut FxHashSet::default()));
-            let issue = if mentioned {
-                ISSUE_CANNOT_INFER_TENSOR_SHAPE
+            let id = if mentioned {
+                radix_diagnostics::DiagnosticId::CannotInferTensorShape
             } else {
-                ISSUE_CANNOT_INFER_SIZE_PARAM
+                radix_diagnostics::DiagnosticId::CannotInferSizeParam
             };
-            let error = SemanticError::structured(SemanticErrorKind::TypeAnnotationAbsent, span)
-                .with_arg("issue", issue)
+            let error = SemanticError::from_id(id, SemanticErrorKind::TypeAnnotationAbsent, span)
                 .with_arg("param", param_name);
             self.errors.push(error);
             rejected = true;
