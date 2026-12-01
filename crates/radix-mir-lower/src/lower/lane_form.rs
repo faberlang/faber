@@ -739,9 +739,15 @@ impl FunctionBuilder<'_> {
                     .push((*def_id, i128::from(*bound) - 1));
             }
         }
+        let (guard_prelude_len, until, filter) = super::control::loop_guards(expr);
         self.with_lane_positive_size_params(extra_positive_params, |builder| {
             builder.with_breakable(Some(done_id), done_id, None, |builder| {
-                builder.visit_block(body);
+                if builder
+                    .lower_guarded_loop_body(body, guard_prelude_len, until, filter)
+                    .is_none()
+                {
+                    return;
+                }
             });
         });
         self.aux.guard_ceilings.truncate(ceilings);
@@ -915,7 +921,16 @@ impl FunctionBuilder<'_> {
     /// Recognize a lane loop that is a matrix product; see [`Contraction`].
     pub(super) fn contraction<'h>(&self, expr: &'h HirExpression) -> Option<Contraction<'h>> {
         use radix_hir::{HirArrayElement, HirLiteral, HirRangeKind, HirReductionOp, HirStatementKind};
-        let HirExpressionKind::For { mode: HirForMode::From, coordinates, filum: Some(_), iter, body, .. } = &expr.kind
+        let HirExpressionKind::For {
+            mode: HirForMode::From,
+            coordinates,
+            filum: Some(_),
+            iter,
+            until: None,
+            filter: None,
+            body,
+            ..
+        } = &expr.kind
         else {
             return None;
         };

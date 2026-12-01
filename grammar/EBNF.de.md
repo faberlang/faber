@@ -321,7 +321,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [155] dum_stmt
 dum_stmt ::= 'solange' expression (block_stmt | ergo_joint statement) cape_clause?
 # [156] itera_stmt
-itera_stmt ::= 'für' (itera_clause (',' itera_clause)* | 'verweis' expression) apud_clause? filum_clause? (('änderbar' | 'sei') itera_binding)? ('wenn' expression)* (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'für' (itera_clause (',' itera_clause)* | 'verweis' expression) apud_clause? filum_clause? (('änderbar' | 'sei') itera_binding)? ('bis' expression)? ('wenn' expression)? (block_stmt | ergo_joint statement) cape_clause?
 # [157] itera_clause
 itera_clause ::= ('aus' | 'bereich') expression ('mit' expression)* | implied_range ('mit' (implied_range | expression))* | unbounded_range
 # [158] implied_range
@@ -1076,6 +1076,7 @@ productions. It is not a second keyword authority.
 | Expression | `absteigend` | descending sort direction (en `desc`; contextual) |
 | Control | `unterscheide` | pattern match |
 | Declarations | `vereinigung` | tagged union |
+| Control | `bis` | `for`-head stop guard (en `until`); contextual |
 | Control | `solange` | while / postfix until |
 | Objects | `selbst` | self |
 | Control | `wähle` | switch |

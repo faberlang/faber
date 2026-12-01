@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+term = "itera-donec-duplicate-until-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt"]
+canonical = false
+summary = "Duplicate `until` guards on a `for` loop head are refused."
+no_expected = "rejects"
+diagnostic = "PARSE001:itera_duplicate_donec"
+diagnostics = ["PARSE001:itera_duplicate_donec"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let list<int> xs ← [1, 2, 3]
+
+    for from xs let x until x ≡ 0 until x ≡ 2 {
+        print x
+    }
+}

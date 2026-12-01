@@ -2143,15 +2143,35 @@ impl ReductionBodyState {
             }
             HirExpressionKind::For {
                 iter: source,
+                until,
+                filter,
                 body: block,
                 ..
             } => {
                 self.walk_expr(checker, source);
+                if let Some(until) = until {
+                    self.walk_expr(checker, until);
+                }
+                if let Some(filter) = filter {
+                    self.walk_expr(checker, filter);
+                }
                 self.walk_block(checker, block);
             }
-            HirExpressionKind::ForLockstep { sources, body, .. } => {
+            HirExpressionKind::ForLockstep {
+                sources,
+                until,
+                filter,
+                body,
+                ..
+            } => {
                 for source in sources {
                     self.walk_expr(checker, source);
+                }
+                if let Some(until) = until {
+                    self.walk_expr(checker, until);
+                }
+                if let Some(filter) = filter {
+                    self.walk_expr(checker, filter);
                 }
                 self.walk_block(checker, body);
             }

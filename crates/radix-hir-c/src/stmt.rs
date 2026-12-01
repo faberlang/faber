@@ -599,10 +599,28 @@ impl Emitter<'_> {
                 binding,
                 binding_name,
                 iter,
+                guard_prelude_len,
+                until,
+                filter,
                 body,
                 mutable,
                 ..
-            } => self.itera_de(out, (*binding, *binding_name), iter, body, *mutable),
+            } => {
+                let materialized = radix_codegen_shared::for_guards::materialize_for_guards(
+                    body,
+                    *guard_prelude_len,
+                    until.as_deref(),
+                    filter.as_deref(),
+                    expr.ty,
+                );
+                self.itera_de(
+                    out,
+                    (*binding, *binding_name),
+                    iter,
+                    materialized.as_ref(),
+                    *mutable,
+                )
+            }
             HirExpressionKind::For {
                 mode: HirForMode::From,
                 coordinates,
@@ -612,6 +630,9 @@ impl Emitter<'_> {
                 binding,
                 binding_name,
                 iter,
+                guard_prelude_len,
+                until,
+                filter,
                 body,
                 mutable,
                 ..
@@ -619,12 +640,19 @@ impl Emitter<'_> {
                 if filum.is_some() && self.try_host_lane_loop(out, expr)? {
                     return Ok(());
                 }
+                let materialized = radix_codegen_shared::for_guards::materialize_for_guards(
+                    body,
+                    *guard_prelude_len,
+                    until.as_deref(),
+                    filter.as_deref(),
+                    expr.ty,
+                );
                 self.itera(
                     out,
                     coordinates,
                     (*binding, *binding_name),
                     iter,
-                    body,
+                    materialized.as_ref(),
                     *mutable,
                 )
             }
@@ -635,11 +663,27 @@ impl Emitter<'_> {
                 binding,
                 binding_name,
                 iter,
+                guard_prelude_len,
+                until,
+                filter,
                 body,
                 mutable,
                 ..
             } if coordinates.is_empty() => {
-                self.range_loop(out, (*binding, *binding_name), iter, body, *mutable)
+                let materialized = radix_codegen_shared::for_guards::materialize_for_guards(
+                    body,
+                    *guard_prelude_len,
+                    until.as_deref(),
+                    filter.as_deref(),
+                    expr.ty,
+                );
+                self.range_loop(
+                    out,
+                    (*binding, *binding_name),
+                    iter,
+                    materialized.as_ref(),
+                    *mutable,
+                )
             }
             HirExpressionKind::ForRange {
                 ranges,
@@ -654,9 +698,28 @@ impl Emitter<'_> {
                 sources,
                 coordinates,
                 bindings,
+                guard_prelude_len,
+                until,
+                filter,
                 body,
                 mutable,
-            } => self.lockstep(out, sources, coordinates, bindings, body, *mutable),
+            } => {
+                let materialized = radix_codegen_shared::for_guards::materialize_for_guards(
+                    body,
+                    *guard_prelude_len,
+                    until.as_deref(),
+                    filter.as_deref(),
+                    expr.ty,
+                );
+                self.lockstep(
+                    out,
+                    sources,
+                    coordinates,
+                    bindings,
+                    materialized.as_ref(),
+                    *mutable,
+                )
+            }
             HirExpressionKind::Match {
                 scrutinees, arms, ..
             } => self.switch(out, scrutinees, arms),

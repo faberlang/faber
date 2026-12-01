@@ -1049,6 +1049,9 @@ fn converted_binder_witness_codec_and_validation() {
             binding_name: Symbol(1),
             binding_ty: Some(ty),
             iter: Box::new(expr(3, E::Array(vec![]))),
+            guard_prelude_len: 0,
+            until: None,
+            filter: None,
             body: HirBlock::simple(vec![local], None, Span::default()),
             mutable: false,
         },
@@ -1121,6 +1124,9 @@ fn converted_binder_witness_codec_and_validation() {
                 sources: vec![source, second],
                 coordinates: vec![],
                 bindings,
+                guard_prelude_len: 0,
+                until: None,
+                filter: None,
                 body,
                 mutable: false,
             }
@@ -1181,4 +1187,118 @@ fn converted_binder_witness_codec_and_validation() {
         local.init.as_mut().unwrap().kind = E::Literal(radix_hir::HirLiteral::Int(0));
     });
     check(&bad, "converted_binder_local_not_conversion");
+}
+
+#[test]
+fn for_and_lockstep_guards_round_trip_and_validate_prelude_len() {
+    use radix_hir::{
+        HirBlock, HirExpression, HirExpressionKind, HirForMode, HirId, HirLiteral, HirStatement,
+        HirStatementKind,
+    };
+    use radix_types::{DefId, Primitive, TypeTable};
+
+    assert!(SCHEMA_VERSION >= 120);
+
+    let mut artifact = stub_artifact();
+    let types = TypeTable::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let bool_ty = types.primitive(Primitive::Bool);
+    let void_ty = types.primitive(Primitive::Void);
+    artifact.types = types.snapshot();
+
+    let bool_lit = |id: u32, v: bool| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Literal(HirLiteral::Bool(v)),
+        ty: Some(bool_ty),
+        span: Span::default(),
+    };
+    let int_lit = |id: u32, v: u64| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(v)),
+        ty: Some(int_ty),
+        span: Span::default(),
+    };
+
+    let for_expr = HirExpression {
+        id: HirId(10),
+        kind: HirExpressionKind::For {
+            mode: HirForMode::From,
+            coordinates: Vec::new(),
+            filum: None,
+            binding: DefId(50),
+            binding_name: radix_lexer::Symbol(1),
+            binding_ty: Some(int_ty),
+            iter: Box::new(int_lit(11, 1)),
+            guard_prelude_len: 0,
+            until: Some(Box::new(bool_lit(12, false))),
+            filter: Some(Box::new(bool_lit(13, true))),
+            body: HirBlock::simple(Vec::new(), None, Span::default()),
+            mutable: false,
+        },
+        ty: Some(void_ty),
+        span: Span::default(),
+    };
+    let lockstep_expr = HirExpression {
+        id: HirId(20),
+        kind: HirExpressionKind::ForLockstep {
+            sources: vec![int_lit(21, 1), int_lit(22, 2)],
+            coordinates: Vec::new(),
+            bindings: vec![
+                (DefId(51), radix_lexer::Symbol(1)),
+                (DefId(52), radix_lexer::Symbol(1)),
+            ],
+            guard_prelude_len: 0,
+            until: Some(Box::new(bool_lit(23, false))),
+            filter: Some(Box::new(bool_lit(24, true))),
+            body: HirBlock::simple(Vec::new(), None, Span::default()),
+            mutable: false,
+        },
+        ty: Some(void_ty),
+        span: Span::default(),
+    };
+
+    let radix_hir::HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+        panic!("stub artifact must contain a function");
+    };
+    function.body = Some(HirBlock::simple(
+        vec![
+            HirStatement {
+                id: HirId(1),
+                kind: HirStatementKind::Expr(for_expr),
+                span: Span::default(),
+            },
+            HirStatement {
+                id: HirId(2),
+                kind: HirStatementKind::Expr(lockstep_expr),
+                span: Span::default(),
+            },
+        ],
+        None,
+        Span::default(),
+    ));
+
+    let bytes = crate::decode::encode(&artifact).expect("encode guarded loops");
+    let decoded = crate::decode::decode(&bytes).expect("decode guarded loops");
+    assert_eq!(decoded.hir.items, artifact.hir.items);
+
+    let mut invalid = artifact.clone();
+    let radix_hir::HirItemKind::Function(function) = &mut invalid.hir.items[0].kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(expr) = &mut function.body.as_mut().unwrap().statements[0].kind
+    else {
+        unreachable!()
+    };
+    let HirExpressionKind::For {
+        guard_prelude_len, ..
+    } = &mut expr.kind
+    else {
+        unreachable!()
+    };
+    *guard_prelude_len = 1;
+    let bad_bytes = crate::decode::encode(&invalid).expect("encode invalid guard_prelude_len");
+    assert!(
+        crate::decode::decode(&bad_bytes).is_err(),
+        "guard_prelude_len exceeding body.statements.len() must fail FHIR validation"
+    );
 }

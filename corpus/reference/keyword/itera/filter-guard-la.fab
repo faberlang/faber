@@ -4,7 +4,7 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "itera_stmt", "itera_clause", "itera_binding", "range_expr", "expression", "literal", "nota_stmt"]
 category = "loop"
 canonical = false
-summary = "Repeatable si filter guards after binders in an itera loop head."
+summary = "Optional si filter guard after binders in an itera loop head."
 syntax = "itera ex <source> sit <binder> si <cond> { ... }"
 related = ["ex", "si"]
 locale = "la"
@@ -22,7 +22,7 @@ incipit {
 
     varia numerus summa_range ← 0
 
-    itera ab 1 … 10 sit k si k % 2 ≡ 0 si k ≺ 8 {
+    itera ab 1 … 10 sit k si k % 2 ≡ 0 et k ≺ 8 {
         summa_range ← summa_range + k
     }
 

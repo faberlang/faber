@@ -101,6 +101,9 @@ fn range_lockstep_length_evidence_and_binder_types() {
             &[],
             &[(DefId(2), Symbol(0)), (DefId(3), Symbol(1))],
             false,
+            0,
+            None,
+            None,
             &mut body,
             Span::default(),
         );
@@ -133,6 +136,9 @@ fn mixed_range_and_list_keeps_length_diagnostic() {
         &[],
         &[(DefId(2), Symbol(0)), (DefId(3), Symbol(1))],
         false,
+        0,
+        None,
+        None,
         &mut body,
         Span::default(),
     );
@@ -220,6 +226,9 @@ fn invalid_range_lockstep_sources_are_checked_without_spurious_length_errors() {
         &[],
         &[(DefId(2), Symbol(0)), (DefId(3), Symbol(1))],
         false,
+        0,
+        None,
+        None,
         &mut body,
         Span::default(),
     );

@@ -147,6 +147,9 @@ fn carried_reduce_lowers_inline_fold_without_closure_and_releases_on_stop() {
             binding_ty: Some(numerus),
             mutable: false,
             iter: Box::new(range),
+            guard_prelude_len: 0,
+            until: None,
+            filter: None,
             body,
         },
         ty: Some(vacuum),
@@ -255,6 +258,9 @@ fn carried_reduce_joined_range_lockstep_head_refuses_before_bounds_evaluate() {
             sources: vec![source(4, 831, 900), source(3, 832, 910)],
             coordinates: Vec::new(),
             bindings: vec![(first_def, Symbol(31)), (second_def, Symbol(32))],
+            guard_prelude_len: 0,
+            until: None,
+            filter: None,
             body: HirBlock::simple(Vec::new(), None, Span::default()),
             mutable: false,
         },
@@ -383,6 +389,9 @@ fn carried_reduce_device_fold_builder_handles_range_and_stop() {
                 binding_ty: Some(numerus),
                 mutable: false,
                 iter: Box::new(range),
+                guard_prelude_len: 0,
+                until: None,
+                filter: None,
                 body: HirBlock::simple(
                     if leg == 0 {
                         vec![]
@@ -498,6 +507,9 @@ fn carried_reduce_device_fold_builder_handles_lockstep() {
             sources,
             coordinates: vec![],
             bindings: vec![(DefId(905), Symbol(905)), (DefId(906), Symbol(906))],
+            guard_prelude_len: 0,
+            until: None,
+            filter: None,
             body: HirBlock::simple(
                 vec![HirStatement {
                     id: HirId(907),
@@ -648,6 +660,9 @@ fn carried_reduce_device_fold_builder_rejects_nonfinal_nested_loop() {
             binding_ty: Some(numerus),
             mutable: false,
             iter: Box::new(range()),
+            guard_prelude_len: 0,
+            until: None,
+            filter: None,
             body,
         },
         ty: Some(vacuum),

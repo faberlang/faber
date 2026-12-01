@@ -9,8 +9,8 @@ syntax = "<expression> until <expression> — rejected; use <expression> ‥ <ex
 related = ["ante", "usque", "…"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE001:itera_binder_introducer_required"
-diagnostics = ["PARSE001:itera_binder_introducer_required"]
+diagnostic = "PARSE022:block_absent"
+diagnostics = ["PARSE022:block_absent"]
 
 [case.expect]
 check_only = true

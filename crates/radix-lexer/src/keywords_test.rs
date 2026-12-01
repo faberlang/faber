@@ -553,7 +553,7 @@ fn keyword_groups_are_static_and_complete_for_latin_surface() {
         .expect("loop group");
     assert_eq!(
         loop_group.members,
-        &["dum", "fac", "itera", "apud", "perge", "rumpe"]
+        &["donec", "dum", "fac", "itera", "apud", "perge", "rumpe"]
     );
 
     let closure = keyword_group_specs()

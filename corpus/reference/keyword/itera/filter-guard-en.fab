@@ -4,7 +4,7 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "itera_stmt", "itera_clause", "itera_binding", "range_expr", "expression", "literal", "nota_stmt"]
 category = "loop"
 canonical = false
-summary = "Repeatable if filter guards after binders in a for loop head."
+summary = "Optional if filter guard after binders in a for loop head."
 syntax = "for from <source> let <binder> if <cond> { ... }"
 related = ["ex", "si"]
 locale = "en"
@@ -22,7 +22,7 @@ main {
 
     mut int sum_range ← 0
 
-    for range 1 … 10 let k if k % 2 ≡ 0 if k ≺ 8 {
+    for range 1 … 10 let k if k % 2 ≡ 0 and k ≺ 8 {
         sum_range ← sum_range + k
     }
 
@@ -31,7 +31,7 @@ main {
     let list<int> ys ← [10, 20, 30, 40, 50]
     mut int pair_sum ← 0
 
-    for from xs with ys let a with b if a ≻ 0 if b ≺ 45 {
+    for from xs with ys let a with b if a ≻ 0 and b ≺ 45 {
         pair_sum ← pair_sum + a + b
     }
 

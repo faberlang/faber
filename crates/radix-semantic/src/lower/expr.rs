@@ -444,6 +444,7 @@ fn lower_carried_reducta(
         apud: &reduction.apud,
         filum: None,
         mutability: reduction.mutability,
+        until: None,
         filters: &reduction.filters,
         body: super::stmt::IteraBodyRef::Block(&reduction.body),
         catch: None,

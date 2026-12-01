@@ -1109,12 +1109,20 @@ impl TypeChecker<'_> {
 
         if let Some(field_walk) = field_walk {
             expr.kind = match std::mem::replace(&mut expr.kind, HirExpressionKind::Empty) {
-                HirExpressionKind::For { iter, body, .. } => HirExpressionKind::ForFields {
+                HirExpressionKind::For {
+                    iter,
+                    until,
+                    filter,
+                    body,
+                    ..
+                } => HirExpressionKind::ForFields {
                     source: iter,
                     name_binding: field_walk.name_binding,
                     name_binding_name: field_walk.name_binding_name,
                     value_binding: field_walk.value_binding,
                     value_binding_name: field_walk.value_binding_name,
+                    until,
+                    filter,
                     authored_body: Box::new(body),
                     steps: field_walk.steps,
                 },
@@ -1613,6 +1621,9 @@ impl TypeChecker<'_> {
         lane_domain: bool,
         binding_ty: &mut Option<TypeId>,
         iter: &mut Box<HirExpression>,
+        guard_prelude_len: &mut usize,
+        until: Option<&mut HirExpression>,
+        filter: Option<&mut HirExpression>,
         block: &mut HirBlock,
         field_walk: &mut Option<super::for_fields::FieldWalk>,
     ) -> TypeId {
@@ -1776,6 +1787,8 @@ impl TypeChecker<'_> {
                 binding_name,
                 mutable,
                 iter,
+                until.as_deref(),
+                filter.as_deref(),
                 block,
                 iter.span,
             );
@@ -1932,6 +1945,7 @@ impl TypeChecker<'_> {
                 span: iter.span,
             };
             block.statements.insert(0, coord_stmt);
+            *guard_prelude_len += 1;
             coordinate_bindings.clear();
             coordinate_types.clear();
             self.dimension_binders.insert(coord_def);
@@ -1991,7 +2005,13 @@ impl TypeChecker<'_> {
                 }
             }
         }
-        self.check_loop_block_over(std::iter::once(&**iter), block);
+        self.check_loop_block_guarded_over(
+            std::iter::once(&**iter),
+            *guard_prelude_len,
+            until,
+            filter,
+            block,
+        );
         self.lane_positive_size_params = previous_positive_size_params;
         *binding_ty = Some(self.resolve_inferred_type(elem_ty));
         self.release_range_binders(

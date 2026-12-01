@@ -40,6 +40,7 @@ impl KeywordPack for ReductionEnPack {
             "return" => Some("redde"),
             "for" => Some("itera"),
             "if" => Some("si"),
+            "until" => Some("donec"),
             "print" => Some("scribe"),
             _ => None,
         }
@@ -64,6 +65,8 @@ impl KeywordPack for ReductionEnPack {
             "ante" => Some("exclusive"),
             "usque" => Some("inclusive"),
             "redde" => Some("return"),
+            "donec" => Some("until"),
+            "si" => Some("if"),
             _ => None,
         }
     }
@@ -750,18 +753,35 @@ fn reduction_conversion_recovery_comparisons_preserve_body_and_diagnostic() {
 }
 
 #[test]
-fn for_and_reduce_heads_accept_repeatable_filter_guards() {
-    let for_en = parse_ok_en("for from xs let x if x ≻ 0 if x ≺ 10 { print x }");
+fn for_and_reduce_heads_accept_filter_guards() {
+    let for_en = parse_ok_en("for from xs let x if x ≻ 0 and x ≺ 10 { print x }");
     let StmtKind::For(itera) = &for_en.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera statement");
     };
-    assert_eq!(itera.filters.len(), 2);
+    assert!(itera.until.is_none());
+    assert!(itera.filter.is_some());
 
     let for_la = parse_ok_la("itera ex xs sit x si x ≻ 0 { scribe x }");
     let StmtKind::For(itera_la) = &for_la.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera statement");
     };
-    assert_eq!(itera_la.filters.len(), 1);
+    assert!(itera_la.until.is_none());
+    assert!(itera_la.filter.is_some());
+
+    let for_both = parse_ok_en("for from xs let x until x ≡ 0 if x ≻ 0 { print x }");
+    let StmtKind::For(itera_both) = &for_both.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected itera statement");
+    };
+    assert!(itera_both.until.is_some());
+    assert!(itera_both.filter.is_some());
+
+    let for_no_binder = parse_ok_en("for ∞ until done { print 1 }");
+    let StmtKind::For(itera_nb) = &for_no_binder.program.as_ref().unwrap().statements[0].kind
+    else {
+        panic!("expected itera statement");
+    };
+    assert!(itera_nb.until.is_some());
+    assert!(itera_nb.filter.is_none());
 
     let red_en = parse_ok_en("reduce via sum from xs let x if x ≻ 0 if x ≺ 10 { return 2 * x }");
     let ExprKind::Reduce(red) = &expression_statement(&red_en).kind else {
@@ -782,7 +802,7 @@ fn for_and_reduce_heads_accept_repeatable_filter_guards() {
     let StmtKind::For(outer) = &nested.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected outer itera statement");
     };
-    assert_eq!(outer.filters.len(), 1);
+    assert!(outer.filter.is_some());
     let ExprKind::Reduce(inner) = &outer.clauses[0].sources[0].kind else {
         panic!("expected inner reducta source");
     };
@@ -933,4 +953,84 @@ fn reduction_via_rejects_operator_glyph() {
         "functio t(tensor<numerus, [4]> xs) → numerus { reducta via ∑ ex xs }",
         "reducta_unknown_operator",
     );
+}
+
+#[test]
+fn for_until_guards_order_cardinality_and_reduction_refusals() {
+    // Valid lockstep + until + if in both locales.
+    let en = parse_ok_en("for from a with b let x with y until x ≡ 0 if y ≻ 0 { print x }");
+    let StmtKind::For(itera) = &en.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected for statement");
+    };
+    assert!(itera.until.is_some());
+    assert!(itera.filter.is_some());
+
+    let la = parse_ok_la("itera ex a cum b sit x cum y donec x ≡ 0 si y ≻ 0 { scribe x }");
+    let StmtKind::For(itera_la) = &la.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected itera statement");
+    };
+    assert!(itera_la.until.is_some());
+    assert!(itera_la.filter.is_some());
+
+    // `until` / `donec` stays contextual outside loop heads.
+    parse_ok_en("let int until ← 1\nprint until");
+    let _ = parse_ok_la("sit numerus donec ← 1\nscribe donec");
+
+    // Refused order and cardinality on `for` heads.
+    for (source, expected_issue) in [
+        (
+            "itera ex xs sit x si x ≻ 0 donec x ≡ 5 { scribe x }",
+            "itera_donec_after_si",
+        ),
+        (
+            "itera ex xs sit x donec x ≡ 0 donec x ≡ 5 { scribe x }",
+            "itera_duplicate_donec",
+        ),
+        (
+            "itera ex xs sit x si x ≻ 0 si x ≺ 10 { scribe x }",
+            "itera_duplicate_si",
+        ),
+        (
+            "reducta via summa ex xs sit x donec x ≡ 0 { redde x }",
+            "reducta_donec_refused",
+        ),
+        ("∑ ex xs sit x donec x ≡ 0 ∴ x", "reducta_donec_refused"),
+        (
+            "reducta via summa ex xs donec flag",
+            "reducta_donec_refused",
+        ),
+    ] {
+        assert_parse_error_issue_la(source, expected_issue);
+    }
+
+    // English surface produces the same structured issues.
+    for (source, expected_issue) in [
+        (
+            "for from xs let x if x ≻ 0 until x ≡ 5 { print x }",
+            "itera_donec_after_si",
+        ),
+        (
+            "for from xs let x until x ≡ 0 until x ≡ 5 { print x }",
+            "itera_duplicate_donec",
+        ),
+        (
+            "for from xs let x if x ≻ 0 if x ≺ 10 { print x }",
+            "itera_duplicate_si",
+        ),
+        (
+            "reduce via sum from xs let x until x ≡ 0 { return x }",
+            "reducta_donec_refused",
+        ),
+        ("∑ from xs let x until x ≡ 0 ∴ x", "reducta_donec_refused"),
+    ] {
+        let result = parse(lex_with_locale_pack(source, &ReductionEnPack));
+        assert!(
+            result.errors.iter().any(|error| error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == expected_issue)),
+            "{source}: expected {expected_issue}, got {:?}",
+            result.errors
+        );
+    }
 }

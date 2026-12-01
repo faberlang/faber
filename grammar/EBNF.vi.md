@@ -321,7 +321,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [155] dum_stmt
 dum_stmt ::= 'trong_khi' expression (block_stmt | ergo_joint statement) cape_clause?
 # [156] itera_stmt
-itera_stmt ::= 'lặp' (itera_clause (',' itera_clause)* | 'ra' expression) apud_clause? filum_clause? (('biến' | 'đặt') itera_binding)? ('nếu' expression)* (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'lặp' (itera_clause (',' itera_clause)* | 'ra' expression) apud_clause? filum_clause? (('biến' | 'đặt') itera_binding)? ('đến_khi' expression)? ('nếu' expression)? (block_stmt | ergo_joint statement) cape_clause?
 # [157] itera_clause
 itera_clause ::= ('từ' | 'khoảng') expression ('cùng' expression)* | implied_range ('cùng' (implied_range | expression))* | unbounded_range
 # [158] implied_range
@@ -1076,6 +1076,7 @@ productions. It is not a second keyword authority.
 | Expression | `giảm_dần` | descending sort direction (en `desc`; contextual) |
 | Control | `phân_tích` | pattern match |
 | Declarations | `hợp_nhất` | tagged union |
+| Control | `đến_khi` | `for`-head stop guard (en `until`); contextual |
 | Control | `trong_khi` | while / postfix until |
 | Objects | `tôi` | self |
 | Control | `chọn` | switch |

@@ -233,10 +233,12 @@ impl TypeChecker<'_> {
                 binding_name,
                 binding_ty,
                 iter,
+                guard_prelude_len,
+                until,
+                filter,
                 body: block,
                 mutable,
                 filum,
-                ..
             } => self.check_itera_expr(
                 expr.id,
                 *mode,
@@ -246,6 +248,9 @@ impl TypeChecker<'_> {
                 filum.is_some(),
                 binding_ty,
                 iter,
+                guard_prelude_len,
+                until.as_deref_mut(),
+                filter.as_deref_mut(),
                 block,
                 &mut field_walk,
             ),
@@ -253,6 +258,9 @@ impl TypeChecker<'_> {
                 sources,
                 coordinates,
                 bindings,
+                guard_prelude_len,
+                until,
+                filter,
                 body,
                 mutable,
             } => {
@@ -282,6 +290,9 @@ impl TypeChecker<'_> {
                         coordinates,
                         bindings,
                         *mutable,
+                        *guard_prelude_len,
+                        until.as_deref_mut(),
+                        filter.as_deref_mut(),
                         body,
                         expr.span,
                     )
@@ -297,6 +308,9 @@ impl TypeChecker<'_> {
                         coordinates,
                         bindings,
                         *mutable,
+                        *guard_prelude_len,
+                        until.as_deref_mut(),
+                        filter.as_deref_mut(),
                         body,
                         expr.span,
                     );

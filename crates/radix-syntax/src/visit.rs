@@ -311,7 +311,10 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
                     walk_conversio_tail(visitor, tail);
                 }
             }
-            for filter in &iter_stmt.filters {
+            if let Some(until) = &iter_stmt.until {
+                visitor.visit_expr(until);
+            }
+            if let Some(filter) = &iter_stmt.filter {
                 visitor.visit_expr(filter);
             }
             walk_if_body(visitor, &iter_stmt.body);

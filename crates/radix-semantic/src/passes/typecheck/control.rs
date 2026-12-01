@@ -1420,6 +1420,112 @@ impl TypeChecker<'_> {
         self.range_flow.restore(&at_entry);
     }
 
+    /// Check a loop body with optional first-class `until` (`donec`) and `if` (`si`)
+    /// head guards.
+    ///
+    /// Runs loop-entry flow invalidation across `until`, `filter`, and `block`
+    /// before checking `until`, then seeds `¬until` into `flow_range` and type
+    /// narrowing for `filter` and body entry, and `filter` into `flow_range` and
+    /// type narrowing for body entry.
+    pub fn check_loop_block_guarded(
+        &mut self,
+        guard_prelude_len: usize,
+        until: Option<&mut HirExpression>,
+        filter: Option<&mut HirExpression>,
+        block: &mut HirBlock,
+    ) {
+        if until.is_none() && filter.is_none() {
+            self.check_loop_block(block);
+            return;
+        }
+        let mut touched = assignment_targets_in_block(block);
+        if let Some(until_expr) = until.as_deref() {
+            touched.extend(assignment_targets_in_expr(until_expr).targets);
+        }
+        if let Some(filter_expr) = filter.as_deref() {
+            touched.extend(assignment_targets_in_expr(filter_expr).targets);
+        }
+        for def_id in touched {
+            self.invalidate_flow_fact(def_id);
+        }
+        self.kill_ranges_for_loop_effects_guarded(until.as_deref(), filter.as_deref(), block);
+        let at_entry_ranges = self.range_flow.snapshot();
+        let incoming = self.snapshot_flow_state();
+        self.remember_flow_bases(&incoming);
+
+        let mut saved: Vec<(DefId, Option<BindingInfo>)> = Vec::new();
+        let mut field_saved: Vec<(DefId, Vec<Symbol>, Option<TypeId>)> = Vec::new();
+
+        self.push_scope();
+        self.push_assert_refinement_frame();
+
+        let prelude_end = guard_prelude_len.min(block.statements.len());
+        for stmt in &mut block.statements[..prelude_end] {
+            self.check_stmt(stmt);
+        }
+
+        if let Some(until_expr) = until {
+            self.check_condition(until_expr);
+            let (_, false_facts) = self.condition_refinement(until_expr);
+            for (key, value) in false_facts {
+                self.assume_range_fact(&key, &value);
+                let Some(ty) = value.ty else { continue };
+                match key {
+                    FactKey::Binding(def_id) => {
+                        saved.push((def_id, self.override_binding(def_id, ty)));
+                    }
+                    FactKey::Field { base, path } => {
+                        let prev = self.field_facts.insert((base, path.clone()), ty);
+                        field_saved.push((base, path, prev));
+                    }
+                    FactKey::EqualLengths { .. } | FactKey::EqualCounts { .. } => {}
+                }
+            }
+        }
+        if let Some(filter_expr) = filter {
+            self.check_condition(filter_expr);
+            let (true_facts, _) = self.condition_refinement(filter_expr);
+            for (key, value) in true_facts {
+                self.assume_range_fact(&key, &value);
+                let Some(ty) = value.ty else { continue };
+                match key {
+                    FactKey::Binding(def_id) => {
+                        saved.push((def_id, self.override_binding(def_id, ty)));
+                    }
+                    FactKey::Field { base, path } => {
+                        let prev = self.field_facts.insert((base, path.clone()), ty);
+                        field_saved.push((base, path, prev));
+                    }
+                    FactKey::EqualLengths { .. } | FactKey::EqualCounts { .. } => {}
+                }
+            }
+        }
+
+        for stmt in &mut block.statements[prelude_end..] {
+            self.check_stmt(stmt);
+        }
+        if let Some(expr) = &mut block.expr {
+            self.check_expr(expr);
+        }
+
+        self.pop_assert_refinement_frame();
+        for (def_id, original) in saved.into_iter().rev() {
+            if let Some(original) = original {
+                self.restore_binding(def_id, original);
+            }
+        }
+        for (base, path, prev) in field_saved.into_iter().rev() {
+            if let Some(prev) = prev {
+                self.field_facts.insert((base, path), prev);
+            } else {
+                self.field_facts.remove(&(base, path));
+            }
+        }
+        self.pop_scope();
+        self.restore_flow_state(&incoming);
+        self.range_flow.restore(&at_entry_ranges);
+    }
+
     /// Check a `dum` body using an already-checked condition's taken-edge facts.
     ///
     /// The caller must check `cond` first; this helper only derives its facts.
@@ -1849,11 +1955,26 @@ impl TypeChecker<'_> {
     /// not enter the loop. Bindings the body rebinds directly are dropped by
     /// the existing per-binding policy.
     fn kill_ranges_for_loop_effects(&mut self, block: &HirBlock) {
+        self.kill_ranges_for_loop_effects_guarded(None, None, block);
+    }
+
+    fn kill_ranges_for_loop_effects_guarded(
+        &mut self,
+        until: Option<&HirExpression>,
+        filter: Option<&HirExpression>,
+        block: &HirBlock,
+    ) {
         let read_only = |receiver: &HirExpression, name: Symbol, arg_count: usize| {
             // The body has not been checked yet, so method names are still reader surfaces.
             self.is_read_only_intrinsic_surface_call(receiver, name, arg_count)
         };
         let mut collector = AssignmentTargetCollector::with_read_only(&read_only);
+        if let Some(until) = until {
+            collector.visit_expr(until);
+        }
+        if let Some(filter) = filter {
+            collector.visit_expr(filter);
+        }
         collector.visit_block(block);
         let kills = collector.kills_ranges;
         if kills {

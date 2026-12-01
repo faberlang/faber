@@ -154,6 +154,9 @@ fn binding_kind_classifies_params_locals_and_declarations() {
         binding_name: loop_name,
         binding_ty: None,
         iter: Box::new(expr(HirExpressionKind::Empty)),
+        guard_prelude_len: 0,
+        until: None,
+        filter: None,
         body: HirBlock::simple(Vec::new(), None, span()),
         mutable: false,
     });

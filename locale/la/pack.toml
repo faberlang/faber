@@ -47,6 +47,7 @@ casu = "casu"
 ceterum = "ceterum"
 custodi = "custodi"
 discerne = "discerne"
+donec = "donec"
 dum = "dum"
 elige = "elige"
 ergo = "ergo"
@@ -545,6 +546,22 @@ help = "de binds an index or key, not a mutable element; use the sit form"
 [diagnostics.PARSE001.issues.itera_binder_conversio_requires_name]
 message = "cauda conversionis capitis iterationis nomen ligaminis eget"
 help = "Scribe caudam `↦` post nomen ligaminis simplex, ut `itera ante 16 sit j ↦ f32`; formae `[a, b]`, `{a}` et `?` caudam non accipiunt"
+
+[diagnostics.PARSE001.issues.itera_donec_after_si]
+message = "`{donec}` ante `{si}` in capite `{itera}` scribi debet"
+help = "scribe `{donec} <cond>` ante `{si} <cond>` in capite iterationis"
+
+[diagnostics.PARSE001.issues.itera_duplicate_donec]
+message = "caput `{itera}` unum tantum `{donec}` custodem admittit"
+help = "conditiones sistendi per `{aut}` vel `{et}` in una clausula `{donec}` coniunge"
+
+[diagnostics.PARSE001.issues.itera_duplicate_si]
+message = "caput `{itera}` unum tantum `{si}` filtrum admittit"
+help = "conditiones filtrandi per `{et}` in una clausula `{si}` coniunge"
+
+[diagnostics.PARSE001.issues.reducta_donec_refused]
+message = "`{donec}` in capite `{reducta}` non admittitur"
+help = "reductiones custodem `{donec}` non accipiunt; `{si}` ad filtrandum vel `{reducta}` cum `{siste}` utere"
 
 [diagnostics.PARSE001.issues.duplicate_rest_pattern]
 message = "rest pattern already specified"
@@ -6783,6 +6800,14 @@ help = "Unum nomen simplex pro quolibet fonte scribe; destructio in iteratione u
 [diagnostics.SEM008.issues.itera_filum_requires_single_source]
 message = "Iteratio filum unum fontem requirit"
 help = "Series lockstep et clausulae intervalli multi-ligaminis tantum cum {filum} recusantur"
+
+[diagnostics.SEM008.issues.itera_donec_multi_head_refused]
+message = "`{donec}` in capite `{itera}` multi-clausulae per comma non admittitur"
+help = "utere iterationibus `{itera}` inclusis vel capite unius clausulae (aut `{cum}`)"
+
+[diagnostics.SEM008.issues.itera_donec_filum_refused]
+message = "`{donec}` in iteratione `{filum}` non admittitur"
+help = "remove `{donec}` ex iteratione `{filum}` vel probationem sistendi in iterationem sequentem move"
 
 [diagnostics.SEM008.issues.itera_filum_range_requires_zero_origin]
 message = "Intervallum {filum} zerum litterale initium requirit nec gradum admittit"

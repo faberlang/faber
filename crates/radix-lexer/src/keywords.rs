@@ -403,6 +403,8 @@ pub enum KeywordId {
     Custodi,
     /// Canonical registry key `discerne`.
     Discerne,
+    /// Canonical registry key `donec`.
+    Donec,
     /// Canonical registry key `dum`.
     Dum,
     /// Canonical registry key `elige`.
@@ -703,7 +705,7 @@ pub enum KeywordId {
 
 impl KeywordId {
     /// Every canonical keyword identity in [`KEYWORD_SPECS`] declaration order.
-    pub const ALL: [Self; 189] = [
+    pub const ALL: [Self; 190] = [
         Self::Discretio,
         Self::Fixum,
         Self::Functio,
@@ -745,6 +747,7 @@ impl KeywordId {
         Self::Ceterum,
         Self::Custodi,
         Self::Discerne,
+        Self::Donec,
         Self::Dum,
         Self::Elige,
         Self::Ergo,
@@ -940,6 +943,7 @@ impl KeywordId {
             Self::Ceterum => "ceterum",
             Self::Custodi => "custodi",
             Self::Discerne => "discerne",
+            Self::Donec => "donec",
             Self::Dum => "dum",
             Self::Elige => "elige",
             Self::Ergo => "ergo",
@@ -1292,7 +1296,7 @@ const CONDITIONAL_GROUP: &[&str] = &["si", "sin", "secus"];
 const CHOICE_GROUP: &[&str] = &["elige", "casu", "ceterum"];
 const PATTERN_CHOICE_GROUP: &[&str] = &["discerne", "casu", "ceterum"];
 const TRY_RECOVERY_GROUP: &[&str] = &["cape"];
-const LOOP_GROUP: &[&str] = &["dum", "fac", "itera", "apud", "perge", "rumpe"];
+const LOOP_GROUP: &[&str] = &["donec", "dum", "fac", "itera", "apud", "perge", "rumpe"];
 const CLOSURE_GROUP: &[&str] = &["clausura", "nucleum"];
 const RELATIONAL_VIEW_GROUP: &[&str] = &["schema", "columna"];
 
@@ -1642,6 +1646,13 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         id: KeywordId::Discerne,
         text: "discerne",
         token_kind: Some(TokenKind::Discerne),
+        scope: KeywordScope::Contextual(CONTROL_FLOW),
+        category: KeywordKind::ControlFlow,
+    },
+    KeywordSpec {
+        id: KeywordId::Donec,
+        text: "donec",
+        token_kind: None,
         scope: KeywordScope::Contextual(CONTROL_FLOW),
         category: KeywordKind::ControlFlow,
     },

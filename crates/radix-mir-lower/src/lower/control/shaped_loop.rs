@@ -2,11 +2,10 @@
 //! snapshots.
 
 use super::{
-    ArrayIteraLowering, BreakableContext, DefId, FunctionBuilder, HirVisitor, LocalBinding, MirAggregateFields,
-    MirAggregateItem, MirAggregateKind, MirBinOp, MirBlockId, MirCollectionOp, MirConstant, MirDeviceRole, MirError,
-    MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirOptionOp, MirOptionUnwrapMode, MirPlace, MirProjection,
-    MirSwitchCase, MirTerminatorKind, MirType, MirValueKind, NumericWidth, Primitive, Span, Type, TypeId,
-    coordinate_type,
+    ArrayIteraLowering, BreakableContext, DefId, FunctionBuilder, LocalBinding, MirAggregateFields, MirAggregateItem,
+    MirAggregateKind, MirBinOp, MirBlockId, MirCollectionOp, MirConstant, MirDeviceRole, MirError, MirIntrinsic,
+    MirLocalDecl, MirLocalId, MirOperand, MirOptionOp, MirOptionUnwrapMode, MirPlace, MirProjection, MirSwitchCase,
+    MirTerminatorKind, MirType, MirValueKind, NumericWidth, Primitive, Span, Type, TypeId, coordinate_type,
 };
 
 impl FunctionBuilder<'_> {
@@ -265,7 +264,7 @@ impl FunctionBuilder<'_> {
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: iter.hir_id,
         });
-        self.visit_block(iter.body);
+        self.lower_guarded_loop_body(iter.body, iter.guard_prelude_len, iter.until, iter.filter)?;
         self.scopes.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), iter.span);
         Some(())
@@ -343,7 +342,7 @@ impl FunctionBuilder<'_> {
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: iter.hir_id,
         });
-        self.visit_block(iter.body);
+        self.lower_guarded_loop_body(iter.body, iter.guard_prelude_len, iter.until, iter.filter)?;
         self.scopes.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), iter.span);
         Some(())

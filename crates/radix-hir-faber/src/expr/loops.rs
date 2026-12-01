@@ -180,6 +180,30 @@ impl crate::FaberCodegen<'_> {
         start
     }
 
+    fn write_loop_guards<S: KeywordSurface>(
+        &self,
+        until: Option<&HirExpression>,
+        filter: Option<&HirExpression>,
+        env: &EmitEnv<'_, S>,
+        writer: &mut CodeWriter,
+    ) {
+        if let Some(until) = until {
+            writer.write(" ");
+            writer.write(
+                env.surface
+                    .contextual_keyword(radix_lexer::KeywordId::Donec),
+            );
+            writer.write(" ");
+            self.write_expr_env(until, env, writer);
+        }
+        if let Some(filter) = filter {
+            writer.write(" ");
+            writer.write(env.surface.keyword(TokenKind::Si));
+            writer.write(" ");
+            self.write_expr_env(filter, env, writer);
+        }
+    }
+
     /// Emit `fac [modifier] { ... } dum cond` or `itera ∞ { ... }`.
     pub(super) fn write_loop_expr<S: KeywordSurface>(
         &self,
@@ -308,6 +332,11 @@ impl crate::FaberCodegen<'_> {
                 self.write_itera_binder(nested, *binding, *binding_name, body, env, writer);
             }
         }
+        if let Some(last) = chain.last()
+            && let HirExpressionKind::For { until, filter, .. } = &last.kind
+        {
+            self.write_loop_guards(until.as_deref(), filter.as_deref(), env, writer);
+        }
         writer.writeln(" {");
         let range_skip = usize::from(
             chain
@@ -363,6 +392,8 @@ impl crate::FaberCodegen<'_> {
             binding,
             binding_name,
             iter,
+            until,
+            filter,
             body: block,
             mutable,
             ..
@@ -416,6 +447,7 @@ impl crate::FaberCodegen<'_> {
         } else {
             self.itera_conversion(expr, *binding, *binding_name, block);
         }
+        self.write_loop_guards(until.as_deref(), filter.as_deref(), env, writer);
         writer.writeln(" {");
         writer.indented(|writer| {
             self.write_block_from(block, start, env.names, env.surface, writer);
@@ -435,6 +467,8 @@ impl crate::FaberCodegen<'_> {
             sources,
             coordinates,
             bindings,
+            until,
+            filter,
             body,
             mutable,
             ..
@@ -499,6 +533,7 @@ impl crate::FaberCodegen<'_> {
             }
         }
         let start = self.itera_series_skip(expr, bindings, body);
+        self.write_loop_guards(until.as_deref(), filter.as_deref(), env, writer);
         writer.writeln(" {");
         writer.indented(|writer| {
             self.write_block_from(body, start, env.names, env.surface, writer);
@@ -518,6 +553,8 @@ impl crate::FaberCodegen<'_> {
             source,
             name_binding_name,
             value_binding_name,
+            until,
+            filter,
             authored_body,
             steps,
             ..
@@ -547,6 +584,7 @@ impl crate::FaberCodegen<'_> {
         write_loop_binder_marker(writer, false, env.surface);
         writer.write(" ");
         writer.write(&self.symbol_to_string(*value_binding_name));
+        self.write_loop_guards(until.as_deref(), filter.as_deref(), env, writer);
         writer.writeln(" {");
         writer.indented(|writer| {
             self.write_block(body, env.names, env.surface, writer);

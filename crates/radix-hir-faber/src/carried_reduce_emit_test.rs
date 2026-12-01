@@ -164,6 +164,9 @@ fn lockstep_and_comma_nest_with_at_and_stop_emit_en_and_la() {
             binding_name: z,
             binding_ty: None,
             iter: Box::new(path_expr(21, DefId(3))),
+            guard_prelude_len: 0,
+            until: None,
+            filter: None,
             body: stop_then_next_body(DefId(9), DefId(10)),
             mutable: false,
         },
@@ -176,6 +179,9 @@ fn lockstep_and_comma_nest_with_at_and_stop_emit_en_and_la() {
             sources: vec![path_expr(11, DefId(1)), path_expr(12, DefId(2))],
             coordinates: vec![(DefId(5), i)],
             bindings: vec![(DefId(7), x), (DefId(8), hole)],
+            guard_prelude_len: 0,
+            until: None,
+            filter: None,
             body: HirBlock::simple(
                 vec![HirStatement {
                     id: HirId(13),
@@ -270,6 +276,9 @@ fn name_hole_only_binders_are_omitted_and_implied_range_and_ref_preserve_forms()
                     binding_name: hole,
                     binding_ty: None,
                     iter: Box::new(implied_range),
+                    guard_prelude_len: 0,
+                    until: None,
+                    filter: None,
                     body: HirBlock::simple(
                         vec![HirStatement {
                             id: HirId(43),
@@ -306,6 +315,9 @@ fn name_hole_only_binders_are_omitted_and_implied_range_and_ref_preserve_forms()
                     binding_name: k,
                     binding_ty: None,
                     iter: Box::new(path_expr(53, DefId(1))),
+                    guard_prelude_len: 0,
+                    until: None,
+                    filter: None,
                     body: HirBlock::simple(
                         vec![HirStatement {
                             id: HirId(54),
@@ -392,6 +404,9 @@ fn leading_body_destructure_of_non_loop_subject_stays_in_body() {
                     binding_name: hole,
                     binding_ty: None,
                     iter: Box::new(path_expr(205, DefId(1))),
+                    guard_prelude_len: 0,
+                    until: None,
+                    filter: None,
                     body: HirBlock::simple(
                         vec![
                             destruct_stmt,

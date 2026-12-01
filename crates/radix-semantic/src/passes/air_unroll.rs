@@ -1208,12 +1208,20 @@ fn classify_itera_expr(
         coordinates,
         binding: index_def,
         iter: source,
+        until,
+        filter,
         body,
         ..
     } = &expr.kind
     else {
         return None;
     };
+    if until.is_some() || filter.is_some() {
+        return Some(UnrollPlan::Decline {
+            span: expr.span,
+            causa: REASON_UNSUPPORTED_CONTROL,
+        });
+    }
     match mode {
         HirForMode::Range => Some(classify_ab_loop(
             expr.span,

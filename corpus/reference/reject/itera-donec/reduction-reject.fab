@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+term = "itera-donec-reduction-reject"
+kind = "reject"
+category = "loop"
+grammar = ["reducta_expr"]
+canonical = false
+summary = "`until` is refused on a reduction head."
+no_expected = "rejects"
+diagnostic = "PARSE001:reducta_donec_refused"
+diagnostics = ["PARSE001:reducta_donec_refused"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let list<int> xs ← [1, 2, 3]
+    let int s ← reduce via sum from xs let x until x ≡ 2 { return x }
+    print s
+}

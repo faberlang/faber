@@ -1,0 +1,44 @@
++++ toml
+term = "donec"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "varia_decl", "type_annotation", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "itera_stmt", "itera_clause", "itera_binding", "unbounded_range", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "Latin surface for the `donec` stop guard before optional `si` filtering on an `itera` loop head."
+syntax = "itera <clause> [sit <binders>] [donec <cond>] [si <cond>] { ... }"
+related = ["itera", "si", "rumpe"]
+locale = "la"
+
++++ faber
+incipit {
+    sit lista<numerus> xs ← [3, -1, 5, 0, 9]
+    varia numerus summa ← 0
+
+    itera ex xs sit x donec x ≡ 0 si x ≻ 0 {
+        summa ← summa + x
+    }
+
+    nota summa
+
+    varia numerus n ← 0
+
+    itera ∞ donec n ≽ 3 {
+        n ← n + 1
+    }
+
+    nota n
+
+    sit lista<numerus> ys ← [10, 20, 30, 40, 50]
+    varia numerus paria ← 0
+
+    itera ex xs cum ys sit a cum b donec a ≡ 0 si a ≻ 0 {
+        paria ← paria + a + b
+    }
+
+    nota paria
+}
+
++++ text stdout
+8
+3
+48

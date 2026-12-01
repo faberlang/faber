@@ -17,6 +17,7 @@ mod faber_render_trivia;
 mod fhir_explicit_size_roundtrip;
 mod fhir_locale_roundtrip;
 mod fhir_malformed;
+mod for_until_guard_test;
 #[cfg(feature = "hir-go")]
 mod go_lockstep_pipeline_test;
 mod hir_artifact_adversarial;

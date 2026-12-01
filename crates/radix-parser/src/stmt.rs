@@ -250,7 +250,7 @@ impl Parser {
             bindings,
             conversions,
         } = self.parse_loop_binders(&clauses, de_mode)?;
-        let filters = self.parse_loop_filters()?;
+        let (until, filter) = self.parse_for_guards()?;
 
         for clause in &clauses {
             for source in &clause.sources {
@@ -269,8 +269,10 @@ impl Parser {
         // A written type followed by another name (`let f32 j`) parses the type
         // as the binder and leaves the name where a body must start. Report the
         // conversion form rather than the generic missing-block diagnostic.
-        if let Some(BindingPattern::Ident(type_ident)) =
-            bindings.last().and_then(|group| group.last())
+        if until.is_none()
+            && filter.is_none()
+            && let Some(BindingPattern::Ident(type_ident)) =
+                bindings.last().and_then(|group| group.last())
             && let TokenKind::Ident(name_sym) = self.peek().kind
             && !self.check_keyword_ident(TokenKind::Ergo)
         {
@@ -294,17 +296,77 @@ impl Parser {
             apud,
             filum: thread,
             mutability,
-            filters,
+            until,
+            filter,
             body,
             catch,
         }))
     }
 
-    /// Parse zero or more `si <cond>` filter guards after loop binders.
+    /// Parse at most one `donec <cond>` stop guard followed by at most one `si <cond>` filter guard
+    /// on a `for` (`itera`) loop head.
+    pub(super) fn parse_for_guards(&mut self) -> Result<(Option<Expr>, Option<Expr>), ParseError> {
+        let mut until: Option<Expr> = None;
+        let mut filter: Option<Expr> = None;
+        loop {
+            if self.is_keyword_key(radix_lexer::KeywordId::Donec) {
+                let kw_span = self.current_span();
+                self.advance();
+                let cond = self.parse_expression()?;
+                if filter.is_some() {
+                    self.errors.push(ParseError::from_id(
+                        DiagnosticId::ForLoopUntilAfterFilter,
+                        ParseErrorKind::Expected,
+                        kw_span,
+                    ));
+                } else if until.is_some() {
+                    self.errors.push(ParseError::from_id(
+                        DiagnosticId::ForLoopDuplicateUntil,
+                        ParseErrorKind::Expected,
+                        kw_span,
+                    ));
+                } else {
+                    until = Some(cond);
+                }
+            } else if self.eat_keyword_ident(TokenKind::Si) {
+                let kw_span = self.previous_span();
+                let cond = self.parse_expression()?;
+                if filter.is_some() {
+                    self.errors.push(ParseError::from_id(
+                        DiagnosticId::ForLoopDuplicateFilter,
+                        ParseErrorKind::Expected,
+                        kw_span,
+                    ));
+                } else {
+                    filter = Some(cond);
+                }
+            } else {
+                break;
+            }
+        }
+        Ok((until, filter))
+    }
+
+    /// Parse zero or more `si <cond>` filter guards after reduction binders.
+    ///
+    /// Also detects and refuses `donec` (`until`) on reduction heads with a named diagnostic.
     pub(super) fn parse_loop_filters(&mut self) -> Result<Vec<Expr>, ParseError> {
         let mut filters = Vec::new();
-        while self.eat_keyword_ident(TokenKind::Si) {
-            filters.push(self.parse_expression()?);
+        loop {
+            if self.eat_keyword_ident(TokenKind::Si) {
+                filters.push(self.parse_expression()?);
+            } else if self.is_keyword_key(radix_lexer::KeywordId::Donec) {
+                let kw_span = self.current_span();
+                self.advance();
+                self.parse_expression()?;
+                self.errors.push(ParseError::from_id(
+                    DiagnosticId::ReduceUntilRefused,
+                    ParseErrorKind::Expected,
+                    kw_span,
+                ));
+            } else {
+                break;
+            }
         }
         Ok(filters)
     }
@@ -431,6 +493,7 @@ impl Parser {
         let no_binder = self.check(&TokenKind::LBrace)
             || self.check_keyword_ident(TokenKind::Ergo)
             || self.check(&TokenKind::Therefore)
+            || self.is_keyword_key(radix_lexer::KeywordId::Donec)
             || self.check_keyword_ident(TokenKind::Si);
         let (mutability, bindings, conversions) = if no_binder {
             let bindings: Vec<Vec<BindingPattern>> = clauses

@@ -47,6 +47,7 @@ casu = "case"
 ceterum = "default"
 custodi = "guard"
 discerne = "match"
+donec = "until"
 dum = "while"
 elige = "switch"
 ergo = "then"
@@ -896,6 +897,22 @@ help = "de binds an index or key, not a mutable element; use the let form"
 [diagnostics.PARSE001.issues.itera_binder_conversio_requires_name]
 message = "a loop-head conversion tail needs a named binder"
 help = "Write the `↦` tail after a plain name binder, as in `for exclusive 16 let j ↦ f32`; array, object and `?` binders take no tail"
+
+[diagnostics.PARSE001.issues.itera_donec_after_si]
+message = "`{donec}` must precede `{si}` in a `{itera}` loop head"
+help = "write `{donec} <cond>` before `{si} <cond>` on the loop head"
+
+[diagnostics.PARSE001.issues.itera_duplicate_donec]
+message = "a `{itera}` loop head allows at most one `{donec}` guard"
+help = "combine stop conditions with `{aut}` or `{et}` in one `{donec}` clause"
+
+[diagnostics.PARSE001.issues.itera_duplicate_si]
+message = "a `{itera}` loop head allows at most one `{si}` filter"
+help = "combine filter conditions with `{et}` in one `{si}` clause"
+
+[diagnostics.PARSE001.issues.reducta_donec_refused]
+message = "`{donec}` is not allowed on a `{reducta}` head"
+help = "reductions do not take a `{donec}` stop guard; use `{si}` to filter elements, or a carried `{reducta}` with `{siste}`"
 
 [diagnostics.PARSE001.issues.duplicate_rest_pattern]
 message = "rest pattern already specified"
@@ -2844,6 +2861,14 @@ help = "write one comma-separated binder group for each loop clause"
 [diagnostics.SEM008.issues.itera_filum_requires_single_source]
 message = "{filum} iteration requires a single source"
 help = "Only lockstep series and multi-binder range clauses are refused with {filum}"
+
+[diagnostics.SEM008.issues.itera_donec_multi_head_refused]
+message = "`{donec}` is not allowed on a comma multi-head `{itera}` loop"
+help = "use nested `{itera}` loops or a single-clause `{itera}` (or lockstep `{cum}`) head"
+
+[diagnostics.SEM008.issues.itera_donec_filum_refused]
+message = "`{donec}` is not allowed on a `{filum}` loop"
+help = "remove `{donec}` from the `{filum}` loop or move the stop check to a sequential loop"
 
 [diagnostics.SEM008.issues.itera_filum_range_requires_zero_origin]
 message = "a {filum} range requires literal zero as its origin and no step"

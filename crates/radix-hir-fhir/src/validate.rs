@@ -731,6 +731,8 @@ fn collect_expr_defs(
             coordinates,
             binding: def_id,
             iter: iterable,
+            until,
+            filter,
             body,
             ..
         } => {
@@ -739,12 +741,20 @@ fn collect_expr_defs(
             }
             registry.insert(*def_id);
             collect_expr_defs(iterable, registry);
+            if let Some(until) = until {
+                collect_expr_defs(until, registry);
+            }
+            if let Some(filter) = filter {
+                collect_expr_defs(filter, registry);
+            }
             collect_block_defs(body, registry);
         }
         HirExpressionKind::ForLockstep {
             sources,
             coordinates,
             bindings,
+            until,
+            filter,
             body,
             ..
         } => {
@@ -757,6 +767,12 @@ fn collect_expr_defs(
             for source in sources {
                 collect_expr_defs(source, registry);
             }
+            if let Some(until) = until {
+                collect_expr_defs(until, registry);
+            }
+            if let Some(filter) = filter {
+                collect_expr_defs(filter, registry);
+            }
             collect_block_defs(body, registry);
         }
         // Field-walk binders are definition sites recorded on the node with
@@ -765,6 +781,8 @@ fn collect_expr_defs(
             source,
             name_binding,
             value_binding,
+            until,
+            filter,
             authored_body,
             steps,
             ..
@@ -772,6 +790,12 @@ fn collect_expr_defs(
             registry.insert(*name_binding);
             registry.insert(*value_binding);
             collect_expr_defs(source, registry);
+            if let Some(until) = until {
+                collect_expr_defs(until, registry);
+            }
+            if let Some(filter) = filter {
+                collect_expr_defs(filter, registry);
+            }
             collect_block_defs(authored_body, registry);
             for step in steps {
                 collect_block_defs(&step.body, registry);
@@ -1292,25 +1316,53 @@ fn collect_hir_registry_for_hir<'a>(
             }
             HirExpressionKind::For {
                 iter: iterable,
+                until,
+                filter,
                 body,
                 ..
             } => {
                 collect_expr(iterable, registry);
+                if let Some(until) = until {
+                    collect_expr(until, registry);
+                }
+                if let Some(filter) = filter {
+                    collect_expr(filter, registry);
+                }
                 collect_block(body, registry);
             }
-            HirExpressionKind::ForLockstep { sources, body, .. } => {
+            HirExpressionKind::ForLockstep {
+                sources,
+                until,
+                filter,
+                body,
+                ..
+            } => {
                 for source in sources {
                     collect_expr(source, registry);
+                }
+                if let Some(until) = until {
+                    collect_expr(until, registry);
+                }
+                if let Some(filter) = filter {
+                    collect_expr(filter, registry);
                 }
                 collect_block(body, registry);
             }
             HirExpressionKind::ForFields {
                 source,
+                until,
+                filter,
                 authored_body,
                 steps,
                 ..
             } => {
                 collect_expr(source, registry);
+                if let Some(until) = until {
+                    collect_expr(until, registry);
+                }
+                if let Some(filter) = filter {
+                    collect_expr(filter, registry);
+                }
                 collect_block(authored_body, registry);
                 for step in steps {
                     collect_block(&step.body, registry);
@@ -2738,9 +2790,19 @@ pub(crate) fn validate_referential_integrity(
                 binding: def_id,
                 binding_name: sym,
                 iter: iterable,
+                guard_prelude_len,
+                until,
+                filter,
                 body,
                 ..
             } => {
+                if *guard_prelude_len > body.statements.len() {
+                    return Err(HirArtifactError::MalformedSnapshot {
+                        kind: "hir",
+                        detail: "for loop guard_prelude_len exceeds body statement count"
+                            .to_owned(),
+                    });
+                }
                 for (coordinate_def_id, coordinate_name) in coordinates {
                     checks.check_def(*coordinate_def_id)?;
                     checks.check_symbol(*coordinate_name)?;
@@ -2748,15 +2810,31 @@ pub(crate) fn validate_referential_integrity(
                 checks.check_def(*def_id)?;
                 checks.check_symbol(*sym)?;
                 validate_expr(iterable, checks)?;
+                if let Some(until) = until {
+                    validate_expr(until, checks)?;
+                }
+                if let Some(filter) = filter {
+                    validate_expr(filter, checks)?;
+                }
                 validate_block(body, checks)?;
             }
             HirExpressionKind::ForLockstep {
                 sources,
                 coordinates,
                 bindings,
+                guard_prelude_len,
+                until,
+                filter,
                 body,
                 ..
             } => {
+                if *guard_prelude_len > body.statements.len() {
+                    return Err(HirArtifactError::MalformedSnapshot {
+                        kind: "hir",
+                        detail: "lockstep loop guard_prelude_len exceeds body statement count"
+                            .to_owned(),
+                    });
+                }
                 if sources.len() < 2 || sources.len() != bindings.len() || coordinates.len() > 1 {
                     return Err(HirArtifactError::MalformedSnapshot {
                         kind: "hir",
@@ -2773,6 +2851,12 @@ pub(crate) fn validate_referential_integrity(
                 }
                 for source in sources {
                     validate_expr(source, checks)?;
+                }
+                if let Some(until) = until {
+                    validate_expr(until, checks)?;
+                }
+                if let Some(filter) = filter {
+                    validate_expr(filter, checks)?;
                 }
                 validate_block(body, checks)?;
             }

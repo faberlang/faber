@@ -321,7 +321,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [155] dum_stmt
 dum_stmt ::= 'ขณะ' expression (block_stmt | ergo_joint statement) cape_clause?
 # [156] itera_stmt
-itera_stmt ::= 'วน' (itera_clause (',' itera_clause)* | 'จาก' expression) apud_clause? filum_clause? (('แปร' | 'กำหนด') itera_binding)? ('ถ้า' expression)* (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'วน' (itera_clause (',' itera_clause)* | 'จาก' expression) apud_clause? filum_clause? (('แปร' | 'กำหนด') itera_binding)? ('จนกว่า' expression)? ('ถ้า' expression)? (block_stmt | ergo_joint statement) cape_clause?
 # [157] itera_clause
 itera_clause ::= ('ออก' | 'ช่วง') expression ('พร้อม' expression)* | implied_range ('พร้อม' (implied_range | expression))* | unbounded_range
 # [158] implied_range
@@ -1076,6 +1076,7 @@ productions. It is not a second keyword authority.
 | Expression | `มากไปน้อย` | descending sort direction (en `desc`; contextual) |
 | Control | `แยก` | pattern match |
 | Declarations | `สหภาพแยก` | tagged union |
+| Control | `จนกว่า` | `for`-head stop guard (en `until`); contextual |
 | Control | `ขณะ` | while / postfix until |
 | Objects | `ตัวฉัน` | self |
 | Control | `เลือก` | switch |

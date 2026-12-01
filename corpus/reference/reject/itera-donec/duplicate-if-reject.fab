@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+term = "itera-donec-duplicate-if-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt"]
+canonical = false
+summary = "Duplicate `if` filters on a `for` loop head are refused."
+no_expected = "rejects"
+diagnostic = "PARSE001:itera_duplicate_si"
+diagnostics = ["PARSE001:itera_duplicate_si"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let list<int> xs ← [1, 2, 3]
+
+    for from xs let x if x ≻ 0 if x ≺ 3 {
+        print x
+    }
+}

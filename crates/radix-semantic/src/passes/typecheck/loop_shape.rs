@@ -91,12 +91,25 @@ impl TypeChecker<'_> {
         sources: impl IntoIterator<Item = &'s HirExpression>,
         block: &mut HirBlock,
     ) {
+        self.check_loop_block_guarded_over(sources, 0, None, None, block);
+    }
+
+    /// Check a loop body with optional first-class `until` and `if` guards while
+    /// visible source paths are registered as iteration roots.
+    pub(super) fn check_loop_block_guarded_over<'s>(
+        &mut self,
+        sources: impl IntoIterator<Item = &'s HirExpression>,
+        guard_prelude_len: usize,
+        until: Option<&mut HirExpression>,
+        filter: Option<&mut HirExpression>,
+        block: &mut HirBlock,
+    ) {
         // Keep the outer prefix so an inner loop cannot hide mutation of an
         // outer source. Restoring by depth also preserves repeated source IDs.
         let depth = self.loop_iterated.len();
         self.loop_iterated
             .extend(sources.into_iter().filter_map(iterated_def));
-        self.check_loop_block(block);
+        self.check_loop_block_guarded(guard_prelude_len, until, filter, block);
         self.loop_iterated.truncate(depth);
     }
 

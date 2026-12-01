@@ -55,6 +55,7 @@ pub(super) struct IteraLowerInput<'a> {
     pub apud: &'a [Vec<radix_syntax::Ident>],
     pub filum: Option<&'a radix_syntax::Ident>,
     pub mutability: radix_syntax::AstMutability,
+    pub until: Option<&'a radix_syntax::Expr>,
     pub filters: &'a [radix_syntax::Expr],
     pub body: IteraBodyRef<'a>,
     pub catch: Option<&'a radix_syntax::CatchClause>,
@@ -1482,6 +1483,39 @@ impl Lowerer<'_> {
         HirBlock::simple(vec![stmt], None, span)
     }
 
+    /// Lower an `itera` or carried-reduction leaf body, returning first-class
+    /// `(until, filter)` guards for `for` loops while preserving carried-reduction
+    /// `ReduceNext` filter wrapping.
+    fn lower_itera_leaf(
+        &mut self,
+        input: &IteraLowerInput<'_>,
+    ) -> (
+        Option<Box<HirExpression>>,
+        Option<Box<HirExpression>>,
+        HirBlock,
+    ) {
+        if input.carried.is_some() {
+            return (None, None, self.lower_itera_body_with_filters(input));
+        }
+        let frame = if input.filum.is_some() {
+            BodyFrame::Filum
+        } else {
+            BodyFrame::Loop
+        };
+        let until = input
+            .until
+            .filter(|_| input.clauses.len() <= 1 && input.filum.is_none())
+            .map(|expr| Box::new(self.lower_expr(expr)));
+        let filter = self.lower_filter_chain(input.filters).map(Box::new);
+        self.body_frames.push(frame);
+        let lowered = match input.body {
+            IteraBodyRef::IfBody(body) => self.lower_ergo_body(body),
+            IteraBodyRef::Block(block) => self.lower_block(block),
+        };
+        self.body_frames.pop();
+        (until, filter, lowered)
+    }
+
     fn lower_itera(&mut self, iter_stmt: &radix_syntax::ForStmt) -> HirStatementKind {
         let input = IteraLowerInput {
             clauses: &iter_stmt.clauses,
@@ -1490,7 +1524,8 @@ impl Lowerer<'_> {
             apud: &iter_stmt.apud,
             filum: iter_stmt.filum.as_ref(),
             mutability: iter_stmt.mutability,
-            filters: &iter_stmt.filters,
+            until: iter_stmt.until.as_ref(),
+            filters: iter_stmt.filter.as_slice(),
             body: IteraBodyRef::IfBody(&iter_stmt.body),
             catch: iter_stmt.catch.as_ref(),
             carried: None,
@@ -1555,6 +1590,22 @@ impl Lowerer<'_> {
                 self.current_span,
             );
             return error_expr(self, self.current_span);
+        }
+        if let Some(until_expr) = iter_stmt.until {
+            if iter_stmt.clauses.len() > 1 {
+                self.error_with_args_at(
+                    radix_diagnostics::DiagnosticId::ForLoopUntilMultiHeadRefused,
+                    Vec::new(),
+                    until_expr.span,
+                );
+            }
+            if iter_stmt.filum.is_some() {
+                self.error_with_args_at(
+                    radix_diagnostics::DiagnosticId::ForLoopUntilThreadRefused,
+                    Vec::new(),
+                    until_expr.span,
+                );
+            }
         }
         if iter_stmt.clauses.len() > 1 {
             // A head with commas is a nest, not a product: recursively lower its
@@ -1681,18 +1732,19 @@ impl Lowerer<'_> {
             span: binding_span,
         };
 
-        let (coordinate_bindings, body, conversion) = enter_itera_scope(
-            self,
-            iter_stmt,
-            clause,
-            IteraElement {
-                pattern: first_binding,
-                name: binding_name,
-                def: binding,
-                syntax: &binding_expr,
-                tail,
-            },
-        );
+        let (coordinate_bindings, guard_prelude_len, until, filter, body, conversion) =
+            enter_itera_scope(
+                self,
+                iter_stmt,
+                clause,
+                IteraElement {
+                    pattern: first_binding,
+                    name: binding_name,
+                    def: binding,
+                    syntax: &binding_expr,
+                    tail,
+                },
+            );
         let expr = HirExpression {
             id: self.next_hir_id(),
             kind: HirExpressionKind::For {
@@ -1703,6 +1755,9 @@ impl Lowerer<'_> {
                 binding_name,
                 binding_ty: None,
                 iter: Box::new(iter),
+                guard_prelude_len,
+                until,
+                filter,
                 body,
                 mutable: iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
             },
@@ -1771,7 +1826,7 @@ impl Lowerer<'_> {
         };
         let next_body = |lowerer: &mut Lowerer<'_>| {
             if index + 1 == iter_stmt.clauses.len() {
-                lowerer.lower_itera_body_with_filters(iter_stmt)
+                lowerer.lower_itera_leaf(iter_stmt)
             } else {
                 let nested = lowerer.lower_nested_itera_clause(
                     iter_stmt,
@@ -1780,14 +1835,18 @@ impl Lowerer<'_> {
                     lane,
                     head_coords,
                 );
-                HirBlock::simple(
-                    vec![HirStatement {
-                        id: lowerer.next_hir_id(),
-                        kind: HirStatementKind::Expr(nested),
-                        span,
-                    }],
+                (
                     None,
-                    span,
+                    None,
+                    HirBlock::simple(
+                        vec![HirStatement {
+                            id: lowerer.next_hir_id(),
+                            kind: HirStatementKind::Expr(nested),
+                            span,
+                        }],
+                        None,
+                        span,
+                    ),
                 )
             }
         };
@@ -1883,9 +1942,10 @@ impl Lowerer<'_> {
                 | radix_syntax::BindingPattern::NameHole(_) => Vec::new(),
             };
             let conversion = tail_local.as_ref().map(|local| (binding, local.id));
-            let mut body = next_body(self);
+            let (until, filter, mut body) = next_body(self);
             let mut head_locals = pattern_locals;
             head_locals.extend(tail_local);
+            let guard_prelude_len = head_locals.len();
             body.statements.splice(0..0, head_locals);
             self.pop_scope();
             let mode = match clause.mode {
@@ -1905,6 +1965,9 @@ impl Lowerer<'_> {
                     binding_name,
                     binding_ty: None,
                     iter: Box::new(iter),
+                    guard_prelude_len,
+                    until,
+                    filter,
                     body,
                     mutable: iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
                 },
@@ -1958,7 +2021,7 @@ impl Lowerer<'_> {
                     .unwrap_or(&[]),
                 iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
             );
-            let mut body = next_body(self);
+            let (_, _, mut body) = next_body(self);
             body.statements.splice(0..0, locals);
             self.pop_scope();
             let id = self.next_hir_id();
@@ -2016,7 +2079,8 @@ impl Lowerer<'_> {
                 .unwrap_or(&[]),
             iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
         );
-        let mut body = next_body(self);
+        let (until, filter, mut body) = next_body(self);
+        let guard_prelude_len = locals.len();
         body.statements.splice(0..0, locals);
         self.pop_scope();
         let id = self.next_hir_id();
@@ -2027,6 +2091,9 @@ impl Lowerer<'_> {
                 sources,
                 coordinates: coordinate_bindings,
                 bindings: lowered_bindings,
+                guard_prelude_len,
+                until,
+                filter,
                 body,
                 mutable: iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
             },
@@ -2098,7 +2165,8 @@ impl Lowerer<'_> {
                 .unwrap_or(&[]),
             iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
         );
-        let mut body = self.lower_itera_body_with_filters(iter_stmt);
+        let (until, filter, mut body) = self.lower_itera_leaf(iter_stmt);
+        let guard_prelude_len = locals.len();
         body.statements.splice(0..0, locals);
         self.pop_scope();
         let expr = HirExpression {
@@ -2107,6 +2175,9 @@ impl Lowerer<'_> {
                 sources,
                 coordinates: coordinate_bindings,
                 bindings,
+                guard_prelude_len,
+                until,
+                filter,
                 body,
                 mutable: iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
             },
@@ -3455,6 +3526,9 @@ impl Lowerer<'_> {
 /// scopes have been popped before it is returned.
 type IteraScopeResult = (
     Vec<(radix_hir::DefId, radix_lexer::Symbol)>,
+    usize,
+    Option<Box<HirExpression>>,
+    Option<Box<HirExpression>>,
     HirBlock,
     Option<(radix_hir::DefId, radix_hir::HirId)>,
 );
@@ -3547,12 +3621,20 @@ fn enter_itera_scope(
         _ => None,
     };
     let conversion = tail_local.as_ref().map(|local| (binding, local.id));
-    let mut body = lowerer.lower_itera_body_with_filters(iter_stmt);
+    let (until, filter, mut body) = lowerer.lower_itera_leaf(iter_stmt);
     let mut head_locals = pattern_locals;
     head_locals.extend(tail_local);
+    let guard_prelude_len = head_locals.len();
     body.statements.splice(0..0, head_locals);
     lowerer.pop_scope();
-    (coordinate_bindings, body, conversion)
+    (
+        coordinate_bindings,
+        guard_prelude_len,
+        until,
+        filter,
+        body,
+        conversion,
+    )
 }
 
 /// Classify places whose syntax may be reused without hoisting a computation.

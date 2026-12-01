@@ -321,7 +321,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [155] dum_stmt
 dum_stmt ::= 'enquanto' expression (block_stmt | ergo_joint statement) cape_clause?
 # [156] itera_stmt
-itera_stmt ::= 'para' (itera_clause (',' itera_clause)* | 'ref' expression) apud_clause? filum_clause? (('mutável' | 'seja') itera_binding)? ('se' expression)* (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'para' (itera_clause (',' itera_clause)* | 'ref' expression) apud_clause? filum_clause? (('mutável' | 'seja') itera_binding)? ('até' expression)? ('se' expression)? (block_stmt | ergo_joint statement) cape_clause?
 # [157] itera_clause
 itera_clause ::= ('de' | 'faixa') expression ('com' expression)* | implied_range ('com' (implied_range | expression))* | unbounded_range
 # [158] implied_range
@@ -1076,6 +1076,7 @@ productions. It is not a second keyword authority.
 | Expression | `decrescente` | descending sort direction (en `desc`; contextual) |
 | Control | `combine` | pattern match |
 | Declarations | `união` | tagged union |
+| Control | `até` | `for`-head stop guard (en `until`); contextual |
 | Control | `enquanto` | while / postfix until |
 | Objects | `próprio` | self |
 | Control | `escolha` | switch |

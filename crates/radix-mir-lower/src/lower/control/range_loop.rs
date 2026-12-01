@@ -176,25 +176,8 @@ impl FunctionBuilder<'_> {
                             builder.visit_stmt(stmt);
                         }
                     }
-                    if builder.current_is_open()
-                        && let Some(filter) = range.filter
-                    {
-                        let cond = builder.lower_expr_value(filter)?;
-                        if builder.current_is_open() {
-                            let body_eval_id = builder.fresh_block(body.span);
-                            builder.terminate_current(
-                                MirTerminatorKind::Branch {
-                                    condition: cond,
-                                    then_block: body_eval_id,
-                                    else_block: increment_id,
-                                },
-                                filter.span,
-                            );
-                            builder.switch_to(body_eval_id);
-                        }
-                    }
                     if builder.current_is_open() {
-                        builder.visit_block(body);
+                        builder.lower_guarded_loop_body(body, range.guard_prelude_len, range.until, range.filter)?;
                     }
                     Some(())
                 }
@@ -343,7 +326,9 @@ impl FunctionBuilder<'_> {
         };
 
         let track_counter = range.binding.is_some_and(|binding| {
-            block_reads_def(body, binding) || range.filter.is_some_and(|f| expr_reads_def(f, binding))
+            block_reads_def(body, binding)
+                || range.until.is_some_and(|u| expr_reads_def(u, binding))
+                || range.filter.is_some_and(|f| expr_reads_def(f, binding))
         });
 
         let body_id = self.fresh_block(body.span);
@@ -362,25 +347,13 @@ impl FunctionBuilder<'_> {
         if track_counter && let Some(binder) = binder {
             self.copy_range_binder(binder, index, index_ty, range.span);
         }
-        if let Some(filter) = range.filter {
-            let cond = self.lower_expr_value(filter)?;
-            if self.current_is_open() {
-                let body_eval_id = self.fresh_block(body.span);
-                self.terminate_current(
-                    MirTerminatorKind::Branch { condition: cond, then_block: body_eval_id, else_block: increment_id },
-                    filter.span,
-                );
-                self.switch_to(body_eval_id);
-            }
-        }
-        if self.current_is_open() {
-            self.visit_block(body);
-        }
+        let body_ok = self.lower_guarded_loop_body(body, range.guard_prelude_len, range.until, range.filter);
         let loop_rumpe_used = self
             .scopes
             .breakables
             .pop()
             .is_some_and(|ctx| ctx.rumpe_used);
+        body_ok?;
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), range.span);
 
         self.switch_to(increment_id);

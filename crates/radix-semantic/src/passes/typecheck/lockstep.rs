@@ -58,12 +58,16 @@ pub(super) const ISSUE_ITERA_LOCKSTEP_LENGTH_UNPROVEN: &str = "itera_lockstep_le
 /// A temporary scope and loop-shape context are restored before returning.
 /// Excess coordinates are all installed for body recovery after their diagnostic;
 /// neither binder recovery nor the body's tail expression changes the unit result.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn check_lockstep_expr(
     checker: &mut TypeChecker<'_>,
     sources: &mut [HirExpression],
     coordinates: &[(DefId, Symbol)],
     bindings: &[(DefId, Symbol)],
     mutable: bool,
+    guard_prelude_len: usize,
+    until: Option<&mut HirExpression>,
+    filter: Option<&mut HirExpression>,
     body: &mut HirBlock,
     span: Span,
 ) -> TypeId {
@@ -292,7 +296,7 @@ pub(super) fn check_lockstep_expr(
     {
         checker.seed_coordinates(first_ty, Some(first), coordinates);
     }
-    checker.check_loop_block_over(sources.iter(), body);
+    checker.check_loop_block_guarded_over(sources.iter(), guard_prelude_len, until, filter, body);
     checker.release_range_binders(coordinates.iter().map(|(def_id, _)| *def_id));
     checker.pop_scope();
     checker.vacuum_type()

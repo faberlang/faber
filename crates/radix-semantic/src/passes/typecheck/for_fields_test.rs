@@ -1283,6 +1283,8 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
                     name_binding_name: sym_k,
                     value_binding: DefId(3),
                     value_binding_name: sym_v,
+                    until: None,
+                    filter: None,
                     authored_body: Box::new(HirBlock {
                         statements: Vec::new(),
                         expr: None,

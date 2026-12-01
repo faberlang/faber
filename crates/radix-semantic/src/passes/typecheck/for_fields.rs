@@ -92,6 +92,8 @@ pub(super) fn check_field_walk(
     binding_name: Symbol,
     mutable: bool,
     source: &HirExpression,
+    until: Option<&HirExpression>,
+    filter: Option<&HirExpression>,
     body: &HirBlock,
     span: Span,
 ) -> Option<FieldWalk> {
@@ -130,6 +132,67 @@ pub(super) fn check_field_walk(
     let mut steps = Vec::with_capacity(fields.len());
     for (name, ty) in fields {
         let mut step_body = body.clone();
+        if let Some(filter_expr) = filter {
+            let cond = filter_expr.clone();
+            let block_span = step_body.span;
+            let if_id = HirId(checker.ids.next_hir_id);
+            checker.ids.next_hir_id += 1;
+            let stmt_id = HirId(checker.ids.next_hir_id);
+            checker.ids.next_hir_id += 1;
+            step_body = HirBlock::simple(
+                vec![HirStatement {
+                    id: stmt_id,
+                    kind: HirStatementKind::Expr(HirExpression {
+                        id: if_id,
+                        kind: HirExpressionKind::If {
+                            cond: Box::new(cond),
+                            then_block: step_body,
+                            then_catch: None,
+                            else_block: None,
+                        },
+                        ty: None,
+                        span: block_span,
+                    }),
+                    span: block_span,
+                }],
+                None,
+                block_span,
+            );
+        }
+        if let Some(until_expr) = until {
+            let cond = until_expr.clone();
+            let cond_span = cond.span;
+            let break_stmt_id = HirId(checker.ids.next_hir_id);
+            checker.ids.next_hir_id += 1;
+            let if_id = HirId(checker.ids.next_hir_id);
+            checker.ids.next_hir_id += 1;
+            let stmt_id = HirId(checker.ids.next_hir_id);
+            checker.ids.next_hir_id += 1;
+            let guard_stmt = HirStatement {
+                id: stmt_id,
+                kind: HirStatementKind::Expr(HirExpression {
+                    id: if_id,
+                    kind: HirExpressionKind::If {
+                        cond: Box::new(cond),
+                        then_block: HirBlock::simple(
+                            vec![HirStatement {
+                                id: break_stmt_id,
+                                kind: HirStatementKind::Break,
+                                span: cond_span,
+                            }],
+                            None,
+                            cond_span,
+                        ),
+                        then_catch: None,
+                        else_block: None,
+                    },
+                    ty: None,
+                    span: cond_span,
+                }),
+                span: cond_span,
+            };
+            step_body.statements.insert(0, guard_stmt);
+        }
         freshen_defs(
             &mut checker.ids.next_synthetic_def,
             &mut checker.ids.next_hir_id,

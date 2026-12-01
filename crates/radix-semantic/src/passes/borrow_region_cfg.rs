@@ -669,18 +669,40 @@ impl Builder {
             HirExpressionKind::While(cond, body) => self.build_dum(expression, cond, body),
             HirExpressionKind::Loop(body) => self.build_loop(expression, body),
             HirExpressionKind::For {
-                iter: source, body, ..
-            } => self.build_source_loop(expression, std::slice::from_ref(&**source), body),
-            HirExpressionKind::ForLockstep {
-                sources: iterables,
+                iter: source,
+                guard_prelude_len,
+                until,
+                filter,
                 body,
                 ..
-            }
-            | HirExpressionKind::ForRange {
+            } => self.build_source_loop(
+                expression,
+                std::slice::from_ref(&**source),
+                *guard_prelude_len,
+                until.as_deref(),
+                filter.as_deref(),
+                body,
+            ),
+            HirExpressionKind::ForLockstep {
+                sources: iterables,
+                guard_prelude_len,
+                until,
+                filter,
+                body,
+                ..
+            } => self.build_source_loop(
+                expression,
+                iterables,
+                *guard_prelude_len,
+                until.as_deref(),
+                filter.as_deref(),
+                body,
+            ),
+            HirExpressionKind::ForRange {
                 ranges: iterables,
                 body,
                 ..
-            } => self.build_source_loop(expression, iterables, body),
+            } => self.build_source_loop(expression, iterables, 0, None, None, body),
             HirExpressionKind::Match {
                 scrutinees, arms, ..
             } => self.build_discerne(expression, scrutinees, arms),
@@ -967,6 +989,9 @@ impl Builder {
         &mut self,
         expression: &HirExpression,
         sources: &[HirExpression],
+        guard_prelude_len: usize,
+        until: Option<&HirExpression>,
+        filter: Option<&HirExpression>,
         body: &HirBlock,
     ) -> Result<Fragment, CfgError> {
         let mut source_fragment = Fragment::empty();
@@ -986,7 +1011,66 @@ impl Builder {
             break_to: exit,
             continue_to: Some(header),
         });
-        let body_fragment = self.build_block(body);
+        let body_fragment = if until.is_none() && filter.is_none() {
+            self.build_block(body)
+        } else {
+            let prelude_end = guard_prelude_len.min(body.statements.len());
+            let mut combined = Fragment::empty();
+            let mut ok = Ok(());
+            for stmt in &body.statements[..prelude_end] {
+                match self.build_statement(stmt) {
+                    Ok(next) => self.sequence(&mut combined, next),
+                    Err(err) => {
+                        ok = Err(err);
+                        break;
+                    }
+                }
+            }
+            if ok.is_ok()
+                && let Some(until_expr) = until
+            {
+                match self.build_expression(until_expr) {
+                    Ok(until_frag) => {
+                        self.sequence(&mut combined, until_frag);
+                        // When `until` is true, control exits the loop directly.
+                        self.connect_normals(&combined, exit, CfgEdgeKind::LoopExit);
+                    }
+                    Err(err) => ok = Err(err),
+                }
+            }
+            if ok.is_ok()
+                && let Some(filter_expr) = filter
+            {
+                match self.build_expression(filter_expr) {
+                    Ok(filter_frag) => {
+                        self.sequence(&mut combined, filter_frag);
+                        // When `filter` is false, control skips to the next iteration.
+                        self.connect_normals(&combined, header, CfgEdgeKind::LoopBack);
+                    }
+                    Err(err) => ok = Err(err),
+                }
+            }
+            if ok.is_ok() {
+                for stmt in &body.statements[prelude_end..] {
+                    match self.build_statement(stmt) {
+                        Ok(next) => self.sequence(&mut combined, next),
+                        Err(err) => {
+                            ok = Err(err);
+                            break;
+                        }
+                    }
+                }
+            }
+            if ok.is_ok()
+                && let Some(tail) = &body.expr
+            {
+                match self.build_expression(tail) {
+                    Ok(next) => self.sequence(&mut combined, next),
+                    Err(err) => ok = Err(err),
+                }
+            }
+            ok.map(|()| combined)
+        };
         self.scopes.pop();
         let body_fragment = body_fragment?;
         self.connect_normals(&source_fragment, header, CfgEdgeKind::Next);

@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+term = "itera-donec-multi-head-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt"]
+canonical = false
+summary = "`until` is refused on a comma multi-head `for` loop."
+no_expected = "rejects"
+diagnostic = "SEM008:itera_donec_multi_head_refused"
+diagnostics = ["SEM008:itera_donec_multi_head_refused"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    for exclusive 3, exclusive 3 let i, j until i ≡ 1 {
+        print i + j
+    }
+}

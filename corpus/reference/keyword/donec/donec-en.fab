@@ -1,0 +1,74 @@
++++ toml
+term = "donec"
+explains = ["donec"]
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "varia_decl", "type_annotation", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "itera_stmt", "itera_clause", "itera_binding", "implied_range", "unbounded_range", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = true
+summary = "Stop guard (`until` / `donec`) on a `for` loop head that breaks when true before optional `if` filtering and body entry."
+syntax = "for <clause> [let <binders>] [until <cond>] [if <cond>] { ... }"
+aliases = ["until"]
+related = ["itera", "si", "rumpe"]
+locale = "en"
+
++++ faber
+fn sum_prefix(list<int> xs, int limit) → int {
+    mut int total ← 0
+
+    for exclusive limit let i until i ≽ xs.length() {
+        total ← total + xs.at(i)
+    }
+
+    return total
+}
+
+main {
+    let list<int> xs ← [3, -1, 5, 0, 9]
+    mut int acc ← 0
+
+    for from xs let x until x ≡ 0 if x ≻ 0 {
+        acc ← acc + x
+    }
+
+    print acc
+
+    mut int pos ← 0
+
+    for ∞ until pos ≽ 4 {
+        pos ← pos + 1
+    }
+
+    print pos
+
+    let list<int> ys ← [10, 20, 30, 40, 50]
+    mut int paired ← 0
+
+    for from xs with ys let a with b until a ≡ 0 if a ≻ 0 {
+        paired ← paired + a + b
+    }
+
+    print paired
+    print sum_prefix([10, 20, 30], 5)
+
+    mut int ∪ none cur ← 3
+    mut int countdown ← 0
+
+    for ∞ until cur ≡ null {
+        countdown ← countdown + cur
+
+        if cur ≻ 1 {
+            cur ← cur - 1
+        } else {
+            cur ← null
+        }
+    }
+
+    print countdown
+}
+
++++ text stdout
+8
+4
+48
+60
+6

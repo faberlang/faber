@@ -930,7 +930,7 @@ pub struct FunctionProvenanceTableWire {
 /// loop-head converted-binder presentation witnesses, compile-time
 /// `PolicyDispatch`/`PolicyTest` HIR expression variants, and internal
 /// `HirExpressionKind::ShapedCompare`.
-pub const SCHEMA_VERSION: u32 = 119;
+pub const SCHEMA_VERSION: u32 = 120;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

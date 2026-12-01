@@ -282,6 +282,17 @@ struct FilumTermFunction<'a> {
     expr: &'a HirExpression,
 }
 
+/// Extract `(guard_prelude_len, until, filter)` from a `For` or `ForLockstep` HIR node.
+pub(super) fn loop_guards(expr: &HirExpression) -> (usize, Option<&HirExpression>, Option<&HirExpression>) {
+    match &expr.kind {
+        HirExpressionKind::For { guard_prelude_len, until, filter, .. }
+        | HirExpressionKind::ForLockstep { guard_prelude_len, until, filter, .. } => {
+            (*guard_prelude_len, until.as_deref(), filter.as_deref())
+        }
+        _ => (0, None, None),
+    }
+}
+
 /// One inline numeric range, with an analyzed binder and source-ordered bound expressions.
 /// The counter carrier comes from typed body uses or bound/step types; `mutable`
 /// changes binder storage, not the hidden counter's progression.
@@ -299,6 +310,8 @@ struct RangeIteraLowering<'a> {
     /// Implied zero-start ranges are ascending-only; explicit ranges infer direction.
     implied_start: bool,
     kind: HirRangeKind,
+    guard_prelude_len: usize,
+    until: Option<&'a HirExpression>,
     filter: Option<&'a HirExpression>,
     body: Option<&'a HirBlock>,
     /// Binder-conversion prelude for a range reduction: one initialized local per
@@ -447,6 +460,9 @@ struct ArrayIteraLowering<'a> {
     binding: DefId,
     name: Symbol,
     iter: &'a HirExpression,
+    guard_prelude_len: usize,
+    until: Option<&'a HirExpression>,
+    filter: Option<&'a HirExpression>,
     body: &'a HirBlock,
     span: Span,
     /// Optional list operand and element type supplied by interval-value lowering.
@@ -681,6 +697,7 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(expr.span, "itera expression with non-vacuum result"));
             return None;
         }
+        let (guard_prelude_len, until, filter) = loop_guards(expr);
         match mode {
             HirForMode::Range => {
                 if let HirExpressionKind::Range { start, end, step, kind, implied_start, .. } = &iter.kind {
@@ -694,7 +711,9 @@ impl FunctionBuilder<'_> {
                         identity: None,
                         implied_start: *implied_start,
                         kind: *kind,
-                        filter: None,
+                        guard_prelude_len,
+                        until,
+                        filter,
                         body: Some(body),
                         prelude: None,
                         fold_counter: false,
@@ -731,6 +750,9 @@ impl FunctionBuilder<'_> {
                         binding,
                         name,
                         iter,
+                        guard_prelude_len,
+                        until,
+                        filter,
                         body,
                         span: expr.span,
                         materialized: Some((materialized, element)),
@@ -745,6 +767,9 @@ impl FunctionBuilder<'_> {
                     binding,
                     name,
                     iter,
+                    guard_prelude_len,
+                    until,
+                    filter,
                     body,
                     span: expr.span,
                     materialized: None,
@@ -1010,6 +1035,138 @@ impl FunctionBuilder<'_> {
         self.emit_device_exits_to(target_len, span);
         self.emit_eligibility_exits_to(target_len, span);
         self.terminate_current(MirTerminatorKind::Goto(target), span);
+    }
+
+    /// Lower a loop body with optional head-binding prelude statements, `until`
+    /// (`donec`) stop guard, and `if` (`si`) filter guard inside the active
+    /// `BreakableContext`.
+    pub(super) fn lower_guarded_loop_body(
+        &mut self,
+        body: &HirBlock,
+        guard_prelude_len: usize,
+        until: Option<&HirExpression>,
+        filter: Option<&HirExpression>,
+    ) -> Option<()> {
+        if until.is_none() && filter.is_none() {
+            self.visit_block(body);
+            return Some(());
+        }
+        let prelude_end = guard_prelude_len.min(body.statements.len());
+        if prelude_end == 0 {
+            if self.current_is_open()
+                && let Some(until_expr) = until
+            {
+                let cond = self.lower_expr_value(until_expr)?;
+                if self.current_is_open() {
+                    if let Some(context) = self.scopes.breakables.last_mut() {
+                        context.rumpe_used = true;
+                        let target = context.rumpe_target;
+                        let cont_id = self.fresh_block(body.span);
+                        self.terminate_current(
+                            MirTerminatorKind::Branch { condition: cond, then_block: target, else_block: cont_id },
+                            until_expr.span,
+                        );
+                        self.switch_to(cont_id);
+                    } else {
+                        self.lower_rumpe(until_expr.span);
+                    }
+                }
+            }
+            if self.current_is_open()
+                && let Some(filter_expr) = filter
+            {
+                let cond = self.lower_expr_value(filter_expr)?;
+                if self.current_is_open() {
+                    if let Some(perge_target) = self
+                        .scopes
+                        .breakables
+                        .last()
+                        .and_then(|ctx| ctx.perge_target)
+                    {
+                        let body_eval_id = self.fresh_block(body.span);
+                        self.terminate_current(
+                            MirTerminatorKind::Branch {
+                                condition: cond,
+                                then_block: body_eval_id,
+                                else_block: perge_target,
+                            },
+                            filter_expr.span,
+                        );
+                        self.switch_to(body_eval_id);
+                    } else {
+                        self.lower_perge(filter_expr.span);
+                    }
+                }
+            }
+            if self.current_is_open() {
+                self.visit_block(body);
+            }
+            return Some(());
+        }
+
+        let resource_depth = self.scopes.resource_scopes.len();
+        self.begin_resource_scope();
+
+        for stmt in &body.statements[..prelude_end] {
+            if !self.current_is_open() {
+                break;
+            }
+            self.visit_stmt(stmt);
+        }
+
+        if self.current_is_open()
+            && let Some(until_expr) = until
+        {
+            let cond = self.lower_expr_value(until_expr)?;
+            if self.current_is_open() {
+                let break_id = self.fresh_block(until_expr.span);
+                let cont_id = self.fresh_block(body.span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: cond, then_block: break_id, else_block: cont_id },
+                    until_expr.span,
+                );
+                self.switch_to(break_id);
+                self.lower_rumpe(until_expr.span);
+                self.switch_to(cont_id);
+            }
+        }
+
+        if self.current_is_open()
+            && let Some(filter_expr) = filter
+        {
+            let cond = self.lower_expr_value(filter_expr)?;
+            if self.current_is_open() {
+                let body_eval_id = self.fresh_block(body.span);
+                let skip_id = self.fresh_block(filter_expr.span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch { condition: cond, then_block: body_eval_id, else_block: skip_id },
+                    filter_expr.span,
+                );
+                self.switch_to(skip_id);
+                self.lower_perge(filter_expr.span);
+                self.switch_to(body_eval_id);
+            }
+        }
+
+        for stmt in &body.statements[prelude_end..] {
+            if !self.current_is_open() {
+                break;
+            }
+            self.visit_stmt(stmt);
+        }
+        if let Some(expr) = &body.expr
+            && self.current_is_open()
+        {
+            self.visit_expr(expr);
+        }
+        if self.current_is_open() {
+            self.release_inner_resource_scopes(resource_depth, body.span);
+        } else if self.scopes.has_active_capture() {
+            // Preserve this block's scopes for edge-specific handler/trap cleanup.
+        } else {
+            self.drop_inner_resource_scopes(resource_depth);
+        }
+        Some(())
     }
 
     /// Release loop-body resources and jump to its continue target.

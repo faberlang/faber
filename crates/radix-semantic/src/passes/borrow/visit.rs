@@ -86,18 +86,41 @@ impl HirVisitor for BorrowChecker<'_> {
             HirExpressionKind::ForLockstep {
                 sources,
                 bindings,
+                guard_prelude_len,
+                until,
+                filter,
                 body,
                 ..
-            } => self.visit_itera_lockstep(sources, bindings, body),
+            } => self.visit_itera_lockstep(
+                sources,
+                bindings,
+                *guard_prelude_len,
+                until.as_deref(),
+                filter.as_deref(),
+                body,
+            ),
             HirExpressionKind::For {
                 mode,
                 binding,
                 binding_ty,
                 iter,
+                guard_prelude_len,
+                until,
+                filter,
                 body: block,
                 mutable,
                 ..
-            } => self.visit_itera(*mode, *binding, *binding_ty, iter, block, *mutable),
+            } => self.visit_itera(
+                *mode,
+                *binding,
+                *binding_ty,
+                iter,
+                *guard_prelude_len,
+                until.as_deref(),
+                filter.as_deref(),
+                block,
+                *mutable,
+            ),
             HirExpressionKind::Assign(target, value) => self.visit_assign(target, value),
             HirExpressionKind::CopyInto { target, value } => self.check_copy_into(target, value),
             HirExpressionKind::ConversionAssign {
@@ -236,27 +259,7 @@ impl BorrowChecker<'_> {
     /// Walk a loop body once with entry/exit repeated-move detection and loop-carried
     /// bounded-ref root propagation.
     fn visit_loop_body(&mut self, block: &HirBlock) {
-        let entry = self.loop_entry();
-        let added = super::super::borrow_region::propagate_loop_bounded_view_roots(
-            block,
-            self.types,
-            &mut self.body.aliases.bounded_view_roots,
-        );
-        for (borrower, source, source_path) in added {
-            if self.body.lexical.named_roots.contains(&borrower)
-                && self.body.lexical.named_roots.contains(&source)
-                && !self.has_region_borrow(source, &source_path, borrower, BorrowKind::Shared)
-            {
-                self.body.ledger.record_borrow(
-                    source,
-                    source_path,
-                    Some(borrower),
-                    BorrowKind::Shared,
-                );
-            }
-        }
-        self.check_block(block);
-        self.finish_loop(&entry, block);
+        self.visit_loop_body_guarded(0, None, None, block);
     }
 
     /// Whether `source` already carries an identical tracked region borrow for `borrower`.
@@ -282,6 +285,9 @@ impl BorrowChecker<'_> {
         &mut self,
         sources: &[HirExpression],
         bindings: &[(DefId, Symbol)],
+        guard_prelude_len: usize,
+        until: Option<&HirExpression>,
+        filter: Option<&HirExpression>,
         body: &HirBlock,
     ) {
         for source in sources {
@@ -298,17 +304,21 @@ impl BorrowChecker<'_> {
             self.body.lexical.bind_local(*binding, is_bounded);
             self.own.note_loop_binder(*binding);
         }
-        self.visit_loop_body(body);
+        self.visit_loop_body_guarded(guard_prelude_len, until, filter, body);
         self.body.lexical.exit_block(frame);
     }
 
     /// Check a single-source `itera` loop, scoping its iteration binder and read-only alias.
+    #[allow(clippy::too_many_arguments)]
     fn visit_itera(
         &mut self,
         mode: HirForMode,
         binding: DefId,
         binding_ty: Option<TypeId>,
         iter: &HirExpression,
+        guard_prelude_len: usize,
+        until: Option<&HirExpression>,
+        filter: Option<&HirExpression>,
         block: &HirBlock,
         mutable: bool,
     ) {
@@ -319,8 +329,59 @@ impl BorrowChecker<'_> {
         self.body.ledger.ensure_state(binding);
         self.note_itera_binder_alias(binding, mode, iter, mutable);
         self.own.note_loop_binder(binding);
-        self.visit_loop_body(block);
+        self.visit_loop_body_guarded(guard_prelude_len, until, filter, block);
         self.body.lexical.exit_block(frame);
+    }
+
+    fn visit_loop_body_guarded(
+        &mut self,
+        guard_prelude_len: usize,
+        until: Option<&HirExpression>,
+        filter: Option<&HirExpression>,
+        block: &HirBlock,
+    ) {
+        let entry = self.loop_entry();
+        let added = super::super::borrow_region::propagate_loop_bounded_view_roots(
+            block,
+            self.types,
+            &mut self.body.aliases.bounded_view_roots,
+        );
+        for (borrower, source, source_path) in added {
+            if self.body.lexical.named_roots.contains(&borrower)
+                && self.body.lexical.named_roots.contains(&source)
+                && !self.has_region_borrow(source, &source_path, borrower, BorrowKind::Shared)
+            {
+                self.body.ledger.record_borrow(
+                    source,
+                    source_path,
+                    Some(borrower),
+                    BorrowKind::Shared,
+                );
+            }
+        }
+        if until.is_none() && filter.is_none() {
+            self.check_block(block);
+        } else {
+            let frame = self.body.lexical.enter_block();
+            let prelude_end = guard_prelude_len.min(block.statements.len());
+            for stmt in &block.statements[..prelude_end] {
+                self.visit_stmt(stmt);
+            }
+            if let Some(until) = until {
+                self.visit_expr(until);
+            }
+            if let Some(filter) = filter {
+                self.visit_expr(filter);
+            }
+            for stmt in &block.statements[prelude_end..] {
+                self.visit_stmt(stmt);
+            }
+            if let Some(expr) = &block.expr {
+                self.visit_expr(expr);
+            }
+            self.body.lexical.exit_block(frame);
+        }
+        self.finish_loop(&entry, block);
     }
 
     /// Check `target ← value`: rebind depth, revival, lvalue access, provenance, and RHS mode.

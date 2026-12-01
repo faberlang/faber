@@ -641,3 +641,81 @@ fn equal_counts_follow_branch_joins_and_undo() {
     flow.retract_equal_counts(&undo);
     assert!(!flow.proves_equal_counts(&a, &b));
 }
+
+#[test]
+fn for_until_seeds_negation_invalidates_before_guard_and_refuses_disallowed_heads() {
+    // 1. `donec i ≽ xs.longitudo()` proves `i ∈ [0, xs.longitudo() - 1]` inside the body,
+    //    so `xs[i]` passes without an out-of-bounds error.
+    let range_proof_src = format!(
+        "{LIST}functio f(lista<numerus> xs, numerus n) → numerus {{\n    varia numerus sum ← 0\n    itera ante n sit i donec i ≽ xs.longitudo() {{\n        sum ← sum + xs[i]\n    }}\n    redde sum\n}}"
+    );
+    let range_proof = test_support::analyze_source_la(&range_proof_src);
+    assert!(
+        range_proof.is_ok(),
+        "`donec i ≽ xs.longitudo()` must prove `xs[i]` in bounds: {:?}",
+        range_proof.diagnostics
+    );
+
+    // 2. `donec cur ≡ nulla` narrows `cur` to non-null in `si` and body.
+    let null_narrow_src = "functio f(numerus ∪ nihil start) → numerus {\n    varia numerus ∪ nihil cur ← start\n    varia numerus total ← 0\n    itera ∞ donec cur ≡ nulla si cur ≻ 0 {\n        total ← total + cur\n        cur ← nulla\n    }\n    redde total\n}";
+    let null_narrow = test_support::analyze_source_la(null_narrow_src);
+    assert!(
+        null_narrow.is_ok(),
+        "`donec cur ≡ nihil` must narrow `cur` for `si` and body: {:?}",
+        null_narrow.diagnostics
+    );
+
+    // 3. Loop-entry invalidation happens BEFORE checking `donec`: a pre-loop range fact on
+    //    a mutated variable must not survive into the `donec` expression.
+    let preloop_killed_src = "functio g(numerus a) → numerus { redde a }\nfunctio f(varia numerus m) → numerus {\n    varia numerus n ← 0\n    si m ≺ 10 {\n        itera ante 5 sit i donec m ≽ 100 {\n            n ← g(m)\n        }\n    }\n    redde n\n}";
+    let seen = reads(preloop_killed_src, "m");
+    // seen[0] is the `si m ≺ 10` check (None), seen[1] is inside `donec m ≽ 100` (must be None!),
+    // seen[2] is inside body `g(m)` (Some(lt(100)) from ¬(m ≽ 100)).
+    assert_eq!(
+        seen.get(1).cloned().flatten(),
+        None,
+        "pre-loop fact on mutable `m` must be invalidated before checking `donec`: {seen:?}"
+    );
+    assert_eq!(
+        seen.get(2).cloned().flatten(),
+        Some(lt(100)),
+        "body must see `m ≺ 100` from `¬(m ≽ 100)`: {seen:?}"
+    );
+
+    // 4. Semantic refusals: multi-head, thread (`filum`), non-bool `donec`.
+    let multi_head = test_support::analyze_source_la(
+        "functio f(lista<numerus> a, lista<numerus> b) → vacuum {\n    itera ex a, ex b sit x, y donec x ≡ 0 {\n        scribe x\n    }\n}",
+    );
+    assert!(
+        multi_head
+            .diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("itera_donec_multi_head_refused")),
+        "multi-head `donec` must be refused: {:?}",
+        multi_head.diagnostics
+    );
+
+    let thread_head = test_support::analyze_source_la(
+        "@ nucleum\nfunctio f(tensor<f32, [8]> xs, varia tensor<f32, [8]> out) → vacuum {\n    itera ex xs apud [i] filum lane sit x donec x ≻ 0.0 {\n        out[[i]] ← x\n    }\n}",
+    );
+    assert!(
+        thread_head
+            .diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("itera_donec_filum_refused")),
+        "threaded `filum` `donec` must be refused: {:?}",
+        thread_head.diagnostics
+    );
+
+    let non_bool = test_support::analyze_source_la(
+        "functio f(lista<numerus> xs) → vacuum {\n    itera ex xs sit x donec x {\n        scribe x\n    }\n}",
+    );
+    assert!(
+        non_bool
+            .diagnostics
+            .iter()
+            .any(|d| d.issue() == Some("expression_type_mismatch")),
+        "non-bool `donec` must be refused with expression_type_mismatch: {:?}",
+        non_bool.diagnostics
+    );
+}

@@ -760,6 +760,9 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
             HirExpressionKind::For {
                 binding,
                 iter,
+                guard_prelude_len,
+                until,
+                filter,
                 body: block,
                 mutable,
                 ..
@@ -773,11 +776,29 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 }
                 self.visit_expr(iter);
                 self.mark_assigned(*binding);
-                self.visit_block(block);
+                let prelude_end = (*guard_prelude_len).min(block.statements.len());
+                for stmt in &block.statements[..prelude_end] {
+                    self.visit_stmt(stmt);
+                }
+                if let Some(until) = until {
+                    self.visit_expr(until);
+                }
+                if let Some(filter) = filter {
+                    self.visit_expr(filter);
+                }
+                for stmt in &block.statements[prelude_end..] {
+                    self.visit_stmt(stmt);
+                }
+                if let Some(expr) = &block.expr {
+                    self.visit_expr(expr);
+                }
             }
             HirExpressionKind::ForLockstep {
                 sources,
                 bindings,
+                guard_prelude_len,
+                until,
+                filter,
                 body,
                 mutable,
                 ..
@@ -792,7 +813,22 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                     }
                     self.mark_assigned(*binding);
                 }
-                self.visit_block(body);
+                let prelude_end = (*guard_prelude_len).min(body.statements.len());
+                for stmt in &body.statements[..prelude_end] {
+                    self.visit_stmt(stmt);
+                }
+                if let Some(until) = until {
+                    self.visit_expr(until);
+                }
+                if let Some(filter) = filter {
+                    self.visit_expr(filter);
+                }
+                for stmt in &body.statements[prelude_end..] {
+                    self.visit_stmt(stmt);
+                }
+                if let Some(expr) = &body.expr {
+                    self.visit_expr(expr);
+                }
             }
             HirExpressionKind::ForFields {
                 source,

@@ -1205,8 +1205,10 @@ pub struct ForStmt {
     pub filum: Option<Ident>,
     /// Authored reassignment policy for introduced bindings.
     pub mutability: AstMutability,
-    /// Repeatable `si <cond>` filter guards after binders, combined as logical `and`.
-    pub filters: Vec<Expr>,
+    /// Optional `donec <cond>` (`until <cond>`) stop guard after binders.
+    pub until: Option<Expr>,
+    /// Optional `si <cond>` (`if <cond>`) filter guard after binders and `donec`.
+    pub filter: Option<Expr>,
     /// Authored body; execution and body legality are handled after parsing.
     pub body: IfBody,
     /// Attached error-handler clause, or `None` when no `cape` was written.

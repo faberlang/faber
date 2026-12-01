@@ -302,3 +302,14 @@ fn rejects_unbounded_for_loop_with_break() {
         }",
     );
 }
+
+#[test]
+fn rejects_unbounded_for_loop_with_until_guard() {
+    assert_rejects(
+        "functio f(bivalens stop) → numerus {
+            itera ∞ donec stop {
+                redde 1
+            }
+        }",
+    );
+}

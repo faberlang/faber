@@ -2235,6 +2235,20 @@ pub enum HirExpressionKind {
         binding_ty: Option<TypeId>,
         /// Iterable expression.
         iter: Box<HirExpression>,
+        /// Number of leading statements in `body` that establish head bindings
+        /// (range coordinate local, destructuring pattern projections, or binder
+        /// conversion local) and therefore execute before `until` and `filter`.
+        #[serde(default)]
+        guard_prelude_len: usize,
+        /// Optional stop guard (`donec <cond>`, en `until <cond>`), evaluated on
+        /// each iteration after head bindings and before `filter` and the body.
+        /// Breaks out of the loop when true.
+        #[serde(default)]
+        until: Option<Box<HirExpression>>,
+        /// Optional filter guard (`si <cond>`, en `if <cond>`), evaluated after
+        /// `until` and before the body. Skips to the next iteration when false.
+        #[serde(default)]
+        filter: Option<Box<HirExpression>>,
         /// Loop body.
         body: HirBlock,
         /// Whether the source declared the element binder `varia`.
@@ -2256,6 +2270,16 @@ pub enum HirExpressionKind {
         coordinates: Vec<(DefId, Symbol)>,
         /// Element bindings visible in the body, one per source.
         bindings: Vec<(DefId, Symbol)>,
+        /// Number of leading statements in `body` that establish head bindings
+        /// (binder conversion locals) and therefore execute before `until` and `filter`.
+        #[serde(default)]
+        guard_prelude_len: usize,
+        /// Optional stop guard (`donec <cond>`, en `until <cond>`).
+        #[serde(default)]
+        until: Option<Box<HirExpression>>,
+        /// Optional filter guard (`si <cond>`, en `if <cond>`).
+        #[serde(default)]
+        filter: Option<Box<HirExpression>>,
         /// Body evaluated for each aligned element tuple.
         body: HirBlock,
         /// Whether the source declared the element binders `varia`.
@@ -2287,6 +2311,12 @@ pub enum HirExpressionKind {
         value_binding: DefId,
         /// Source spelling of the value binder.
         value_binding_name: Symbol,
+        /// Optional stop guard (`donec <cond>`, en `until <cond>`) preserved for re-emission.
+        #[serde(default)]
+        until: Option<Box<HirExpression>>,
+        /// Optional filter guard (`si <cond>`, en `if <cond>`) preserved for re-emission.
+        #[serde(default)]
+        filter: Option<Box<HirExpression>>,
         /// Authored body, before per-field unrolling. It remains the source for
         /// zero-field walks, whose body has no checked step clone.
         authored_body: Box<HirBlock>,

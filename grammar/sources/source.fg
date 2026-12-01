@@ -800,6 +800,7 @@ tree_sitter_missing = []
 # | Control | `ceterum` | default case |
 # | Control | `custodi` | guard |
 # | Control | `discerne` | pattern match |
+# | Control | `donec` | `for`-head stop guard (en `until`); contextual |
 # | Control | `dum` | while / postfix until |
 # | Control | `elige` | switch |
 # | Control | `ergo` | compact statement-body joint |
@@ -1582,7 +1583,11 @@ dum_stmt  := 'dum' expression (block_stmt | ergo_joint statement) cape_clause?
 # follow clause groups. The complete binder series is optional; without it,
 # every iterated value is discarded, and any written binder opens with `sit` or
 # `varia`. `de` remains unary; same-clause range sources may be joined.
-itera_stmt  := 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? (('varia' | 'sit') itera_binding)? ('si' expression)* (block_stmt | ergo_joint statement) cape_clause?
+# At most one `donec` (en `until`) stop guard followed by at most one `si` (en `if`)
+# filter guard may follow binders (`donec` breaks when true and precedes `si`, which
+# skips when false). `donec` is allowed on single-clause heads including lockstep
+# `cum` and refused on comma multi-heads, `filum` loops, and reductions.
+itera_stmt  := 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? (('varia' | 'sit') itera_binding)? ('donec' expression)? ('si' expression)? (block_stmt | ergo_joint statement) cape_clause?
 itera_clause := ('ex' | 'ab') expression ('cum' expression)* | implied_range ('cum' (implied_range | expression))* | unbounded_range
 implied_range := ('ante' | 'usque') additive_expr ('per' additive_expr)?
 unbounded_range := '∞' ('per' additive_expr)?

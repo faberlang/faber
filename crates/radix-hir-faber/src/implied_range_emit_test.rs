@@ -20,6 +20,7 @@ impl KeywordSurface for EnglishSurface {
             TokenKind::Apud => "at",
             TokenKind::Sit => "let",
             TokenKind::Varia => "mut",
+            TokenKind::Si => "if",
             TokenKind::Vel => "coalesce",
             _ => "keyword",
         }
@@ -35,6 +36,8 @@ impl KeywordSurface for EnglishSurface {
             "sit" => "let",
             "varia" => "mut",
             "filum" => "thread",
+            "donec" => "until",
+            "cum" => "with",
             other => other,
         }
     }
@@ -84,6 +87,9 @@ fn loop_expr(id: u32, source: HirExpression, name: Symbol) -> HirExpression {
             binding_name: name,
             binding_ty: None,
             iter: Box::new(source),
+            guard_prelude_len: 0,
+            until: None,
+            filter: None,
             body: HirBlock::simple(Vec::new(), None, Span::default()),
             mutable: false,
         },
@@ -128,6 +134,9 @@ fn threaded_loop_expr(
             binding_name,
             binding_ty: None,
             iter: Box::new(source),
+            guard_prelude_len: 0,
+            until: None,
+            filter: None,
             body,
             mutable: false,
         },
@@ -260,6 +269,9 @@ fn same_lane_rank2_first_clause_still_emits_one_comma_head() {
                 ty: None,
                 span: Span::default(),
             }),
+            guard_prelude_len: 0,
+            until: None,
+            filter: None,
             body: HirBlock::simple(Vec::new(), None, Span::default()),
             mutable: false,
         },
@@ -284,6 +296,9 @@ fn same_lane_rank2_first_clause_still_emits_one_comma_head() {
                 ty: None,
                 span: Span::default(),
             }),
+            guard_prelude_len: 0,
+            until: None,
+            filter: None,
             body: HirBlock::simple(
                 vec![HirStatement {
                     id: HirId(24),
@@ -490,6 +505,9 @@ fn range_coord_witness_emits_at_clause_and_omits_synthesized_local() {
             binding_name: x,
             binding_ty: None,
             iter: Box::new(source),
+            guard_prelude_len: 0,
+            until: None,
+            filter: None,
             body: HirBlock::simple(vec![synth_local], None, Span::default()),
             mutable: false,
         },
@@ -563,6 +581,9 @@ fn same_lane_range_coord_comma_head_emits_combined_at_and_omits_locals() {
             binding_name: c,
             binding_ty: None,
             iter: Box::new(range(10, false, DefId(2), false)),
+            guard_prelude_len: 0,
+            until: None,
+            filter: None,
             body: HirBlock::simple(vec![inner_local], None, Span::default()),
             mutable: false,
         },
@@ -602,6 +623,9 @@ fn same_lane_range_coord_comma_head_emits_combined_at_and_omits_locals() {
             binding_name: r,
             binding_ty: None,
             iter: Box::new(range(70, false, DefId(1), false)),
+            guard_prelude_len: 0,
+            until: None,
+            filter: None,
             body: HirBlock::simple(
                 vec![
                     outer_local,
@@ -843,5 +867,84 @@ fn unbounded_loops_preserve_shorthand_and_explicit_start_forms() {
     assert!(
         rendered_loop.starts_with("for ∞ {"),
         "plain HIR Loop should emit as `for ∞`: {rendered_loop}"
+    );
+}
+
+#[test]
+fn for_until_and_filter_guards_preserve_head_order() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let xs = interner.intern("xs");
+    let ys = interner.intern("ys");
+    let x = interner.intern("x");
+    let y = interner.intern("y");
+    let done = interner.intern("done");
+    let ok = interner.intern("ok");
+
+    let mut names = FxHashMap::default();
+    names.insert(DefId(1), xs);
+    names.insert(DefId(2), ys);
+    names.insert(DefId(3), x);
+    names.insert(DefId(4), y);
+    names.insert(DefId(5), done);
+    names.insert(DefId(6), ok);
+
+    let path = |id: u32, def: DefId| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Path(def),
+        ty: None,
+        span: Span::default(),
+    };
+    let codegen = FaberCodegen::new(&types, &interner);
+    let render = |expr: &HirExpression| {
+        let mut writer = CodeWriter::new();
+        codegen.write_expr(expr, &names, &EnglishSurface, &mut writer);
+        writer.finish()
+    };
+
+    let single = HirExpression {
+        id: HirId(100),
+        kind: HirExpressionKind::For {
+            mode: HirForMode::From,
+            coordinates: Vec::new(),
+            filum: None,
+            binding: DefId(3),
+            binding_name: x,
+            binding_ty: None,
+            iter: Box::new(path(101, DefId(1))),
+            guard_prelude_len: 0,
+            until: Some(Box::new(path(102, DefId(5)))),
+            filter: Some(Box::new(path(103, DefId(6)))),
+            body: HirBlock::simple(Vec::new(), None, Span::default()),
+            mutable: false,
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    let rendered_single = render(&single);
+    assert!(
+        rendered_single.starts_with("for from xs let x until done if ok {"),
+        "single-clause loop must preserve `until` before `if`: {rendered_single}"
+    );
+
+    let lockstep = HirExpression {
+        id: HirId(110),
+        kind: HirExpressionKind::ForLockstep {
+            sources: vec![path(111, DefId(1)), path(112, DefId(2))],
+            coordinates: Vec::new(),
+            bindings: vec![(DefId(3), x), (DefId(4), y)],
+            guard_prelude_len: 0,
+            until: Some(Box::new(path(113, DefId(5)))),
+            filter: Some(Box::new(path(114, DefId(6)))),
+            body: HirBlock::simple(Vec::new(), None, Span::default()),
+            mutable: false,
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    let rendered_lockstep = render(&lockstep);
+    assert!(
+        rendered_lockstep.starts_with("for from xs with ys let x with y until done if ok {"),
+        "lockstep loop must preserve `until` before `if`: {rendered_lockstep}"
     );
 }

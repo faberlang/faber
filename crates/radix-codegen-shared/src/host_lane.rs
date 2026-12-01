@@ -77,12 +77,17 @@ pub fn host_lane_plan(
         binding,
         binding_ty,
         iter,
+        until,
+        filter,
         body,
         ..
     } = &loop_expr.kind
     else {
         return HostLanePlan::Sequential(HostLaneReason::NotHostLaneIteration);
     };
+    if until.is_some() || filter.is_some() {
+        return HostLanePlan::Sequential(HostLaneReason::UnsupportedBody);
+    }
     if coordinates.len() != 1 {
         return HostLanePlan::Sequential(HostLaneReason::InvalidLaneCoordinate);
     }
@@ -200,6 +205,8 @@ pub fn host_lane_copy_candidate(
         binding_ty: Some(binding_ty),
         mutable: false,
         iter,
+        until: None,
+        filter: None,
         body,
         ..
     } = &loop_expr.kind
@@ -448,6 +455,8 @@ impl ScanState<'_> {
                 coordinates,
                 binding,
                 iter,
+                until,
+                filter,
                 body,
                 ..
             } => {
@@ -457,6 +466,16 @@ impl ScanState<'_> {
                 self.has_inner_loop = true;
                 self.locals.push(*binding);
                 self.locals.extend(coordinates.iter().map(|(id, _)| *id));
+                if let Some(until) = until
+                    && !self.expression(until)
+                {
+                    return false;
+                }
+                if let Some(filter) = filter
+                    && !self.expression(filter)
+                {
+                    return false;
+                }
                 self.block(body)
             }
             HirExpressionKind::ForRange {

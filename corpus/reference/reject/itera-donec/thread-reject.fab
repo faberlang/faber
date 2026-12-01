@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+term = "itera-donec-thread-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt"]
+canonical = false
+summary = "`until` is refused on a `thread` loop."
+no_expected = "rejects"
+diagnostic = "SEM008:itera_donec_filum_refused"
+diagnostics = ["SEM008:itera_donec_filum_refused"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let list<int> xs ← [1, 2, 3]
+
+    for from xs at [i] thread lane let x until x ≡ 2 {
+        print i + x
+    }
+}
