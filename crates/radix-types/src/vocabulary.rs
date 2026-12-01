@@ -289,6 +289,9 @@ pub enum CharClassification {
 /// discriminant does not prove that every backend, or even the interpreter, implements it:
 /// `radix-mir-interpreter/src/runtime.rs` explicitly refuses several device-oriented categories.
 ///
+/// New variants are appended so the postcard discriminants of existing variants, which are
+/// live wire data in FMIR artifacts, never move.
+///
 /// Unless stated otherwise, transforms produce a result without replacing receiver storage;
 /// append, put, delete, removals, in-place reverse, and explicit stores/copies mutate it.
 /// Nullable results use `nihil` for absence, not a negative index sentinel. Source method names
@@ -414,13 +417,6 @@ pub enum MirCollectionOp {
     /// `[receiver, start, end]`, both bounds clamped to the receiver's
     /// length (`start` to `end`, `end` to the length).
     Slice,
-    /// Checked, read-only, source-bound zero-copy byte view
-    /// (`sectio<magnitudo N>(off)`): operands `[receiver, offset]`, where the receiver is a
-    /// byte list. The static length `N` stays in the result type (`ref list<b8, size N>`), so
-    /// no watermark or allocation describes it at run time. Failable: an offset below zero or
-    /// a window past the receiver's end takes the alternate exit instead of clamping. The
-    /// result aliases the receiver's own storage; no byte copy is made.
-    ByteView,
     /// First `n` elements of a `lista` (`prima`), as a new list; counts above its length
     /// take the whole list, and zero yields an empty list.
     Take,
@@ -819,6 +815,14 @@ pub enum MirCollectionOp {
     /// Appended to preserve the postcard discriminants of preceding
     /// `MirCollectionOp` variants in FMIR artifacts.
     TensorLdexp,
+    /// Checked, read-only, source-bound zero-copy byte view
+    /// (`sectio<magnitudo N>(off)`): operands `[receiver, offset]`, where the receiver is a
+    /// byte list. The static length `N` stays in the result type (`ref list<b8, size N>`), so
+    /// no watermark or allocation describes it at run time. Failable: an offset below zero or
+    /// a window past the receiver's end takes the alternate exit instead of clamping. The
+    /// result aliases the receiver's own storage; no byte copy is made. Appended to preserve
+    /// the postcard discriminants of preceding `MirCollectionOp` variants in FMIR artifacts.
+    ByteView,
 }
 
 /// Identity of a binary math function lifted over equal-shape tensors.

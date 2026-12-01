@@ -27,6 +27,34 @@ fn legacy_postcard_collection_ceiling_keeps_its_discriminant() {
 }
 
 #[test]
+fn legacy_postcard_collection_neighbours_keep_their_discriminants() {
+    // `Floor`, `Ceiling` and `Truncate` were variants 60, 61 and 62 in package
+    // artifacts written before `ByteView` was added. A middle insertion shifts
+    // the whole tail, so pin both neighbours of the tag above as well.
+    for (tag, expected) in [
+        ([60], radix_types::MirCollectionOp::Floor),
+        ([61], radix_types::MirCollectionOp::Ceiling),
+        ([62], radix_types::MirCollectionOp::Truncate),
+    ] {
+        let decoded: radix_types::MirCollectionOp =
+            postcard::from_bytes(&tag).expect("legacy collection tag decodes");
+        assert_eq!(decoded, expected);
+    }
+}
+
+#[test]
+fn byte_view_is_appended_after_the_legacy_collection_tags() {
+    let bytes =
+        postcard::to_allocvec(&radix_types::MirCollectionOp::ByteView).expect("encode byte view");
+    let restored: radix_types::MirCollectionOp =
+        postcard::from_bytes(&bytes).expect("decode byte view");
+    assert_eq!(restored, radix_types::MirCollectionOp::ByteView);
+    for legacy in [60u8, 61, 62] {
+        assert_ne!(bytes, vec![legacy]);
+    }
+}
+
+#[test]
 fn word_division_routes_round_trip_in_the_mir_vocabulary() {
     for width in [
         radix_types::NumericWidth::I8,
