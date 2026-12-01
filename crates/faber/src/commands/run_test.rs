@@ -2128,6 +2128,7 @@ main {
     )
     .expect("write product program");
     for (flags, suffix) in [
+        (vec!["--device", "cpu", "--stats"], ".routine_gemm"),
         (
             vec!["--device", "cpu", "--stats", "--providers", "auto"],
             ".routine_gemm",
@@ -2162,5 +2163,13 @@ main {
                 .is_some_and(|name| name.ends_with(suffix))),
             "expected {suffix}: {launches:?}"
         );
+        if suffix == ".cpu_row" {
+            assert!(
+                launches.iter().all(|launch| !launch["class"]
+                    .as_str()
+                    .is_some_and(|name| name.ends_with(".routine_gemm"))),
+                "routine must not launch with providers disabled or deterministic: {launches:?}"
+            );
+        }
     }
 }
