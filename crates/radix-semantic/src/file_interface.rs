@@ -83,6 +83,8 @@ pub struct FileInterface {
     /// functions whose bodies need an unwitnessed `size` parameter
     /// (`(index, name, whole_shape)`), keyed by export name.
     pub unbound_size_params: BTreeMap<String, Vec<(usize, String, bool)>>,
+    /// Forwarded word-policy parameter positions, names, and intrinsic slots.
+    pub word_policy_params: BTreeMap<String, Vec<(usize, String, radix_hir::WordPolicySlot)>>,
     /// `@ shader_contract "<role>"` roles of exported functions, keyed by export name.
     ///
     /// The role string is exporter metadata, not a validated contract signature. Consumers

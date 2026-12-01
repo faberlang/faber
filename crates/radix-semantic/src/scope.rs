@@ -394,6 +394,7 @@ pub struct ImportedFileInterface {
     function_param_names: FxHashMap<LexSymbol, Vec<LexSymbol>>,
     /// Precomputed TypeScript runtime size parameters for exported generic functions.
     unbound_size_params: FxHashMap<LexSymbol, Vec<(usize, LexSymbol, bool)>>,
+    word_policy_params: FxHashMap<LexSymbol, Vec<(usize, LexSymbol, radix_hir::WordPolicySlot)>>,
     /// `@ shader_contract "<role>"` roles of exported functions, keyed by consumer-visible
     /// member spelling (or its canonical projection).
     shader_contract_roles: FxHashMap<LexSymbol, String>,
@@ -423,6 +424,7 @@ impl ImportedFileInterface {
             comparable_functions: FxHashMap::default(),
             function_param_names: FxHashMap::default(),
             unbound_size_params: FxHashMap::default(),
+            word_policy_params: FxHashMap::default(),
             shader_contract_roles: FxHashMap::default(),
         }
     }
@@ -2892,6 +2894,7 @@ impl Resolver {
                         comparable_functions: FxHashMap::default(),
                         function_param_names: FxHashMap::default(),
                         unbound_size_params: FxHashMap::default(),
+                        word_policy_params: FxHashMap::default(),
                         shader_contract_roles,
                         canonical_exports,
                         strict_members: false,

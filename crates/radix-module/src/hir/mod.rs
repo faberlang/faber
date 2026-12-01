@@ -65,4 +65,5 @@ pub use nodes::{
 /// This pre-typecheck pair must be kept with its resolver, type table, and interner. The separate
 /// diagnostics returned by `lower` decide whether subsequent analysis may proceed.
 pub use radix_hir::comparable_keys;
+pub use radix_hir::{WordPolicySlot, word_policy_params};
 pub use radix_semantic::LoweredProgram;

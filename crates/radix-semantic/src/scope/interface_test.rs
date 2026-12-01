@@ -407,6 +407,17 @@ fn interface_contract_metadata_function_metadata_and_ad_routes_install() {
     iface
         .unbound_size_params
         .insert("convolve".to_owned(), vec![(0, "N".to_owned(), false)]);
+    iface.word_policy_params.insert(
+        "convolve".to_owned(),
+        vec![
+            (
+                1,
+                "Layout".to_owned(),
+                radix_hir::WordPolicySlot::RopeLayout,
+            ),
+            (2, "Mask".to_owned(), radix_hir::WordPolicySlot::SoftmaxMask),
+        ],
+    );
     iface.routes.insert(
         "/ping".to_owned(),
         RouteExport {
@@ -463,6 +474,27 @@ fn interface_contract_metadata_function_metadata_and_ad_routes_install() {
     assert_eq!(
         resolver.namespace_file_function_unbound_size_params(ns, conv),
         Some(&[(0, interner.intern("N"), false)][..])
+    );
+    assert_eq!(
+        resolver.namespace_file_function_word_policy_params(ns, conv),
+        Some(
+            &[
+                (
+                    1,
+                    interner.intern("Layout"),
+                    radix_hir::WordPolicySlot::RopeLayout
+                ),
+                (
+                    2,
+                    interner.intern("Mask"),
+                    radix_hir::WordPolicySlot::SoftmaxMask
+                )
+            ][..]
+        )
+    );
+    assert_eq!(
+        resolver.namespace_file_function_word_policy_params(ns, interner.intern("missing")),
+        None
     );
     let (_policy_def, reqs) = resolver
         .namespace_file_tensor_edge_policy_requirements_canonical(ns, conv)

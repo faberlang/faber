@@ -2106,6 +2106,7 @@ fn imported_constant_text_payloads_are_interned_raw() {
             comparable_type_params: Default::default(),
             function_param_names: Default::default(),
             unbound_size_params: Default::default(),
+            word_policy_params: Default::default(),
             shader_contract_roles: Default::default(),
         },
     )]);

@@ -936,3 +936,68 @@ incipit {{
         }
     }
 }
+
+#[test]
+fn forwarded_word_policy_params_through_file_interface() {
+    use radix_module::hir::WordPolicySlot;
+    let producer = analyze_with(
+        Config::default()
+            .with_latin_locale()
+            .with_target(radix_module::codegen::Target::HirRust)
+            .with_cross_module_numeric_specialize_policy(
+                radix_module::driver::CrossModuleNumericSpecializePolicy::DeferToPackage,
+            ),
+        r"
+functio rotate<magnitudo D, via Layout ∈ [interleaved, half]>(tensor<f32, [D]> x, tensor<f32, [1, D, 3]> table) → tensor<f32, [D]> {
+    redde x.rope<magnitudo D, via Layout>(0, table)
+}
+functio mask<via Mask ∈ [full, causal]>(tensor<f32, [4, 4]> x) → tensor<f32, [4, 4]> {
+    redde x.softmax<via Mask>()
+}
+functio concrete(tensor<f32, [4, 4]> x) → tensor<f32, [4, 4]> {
+    redde x.softmax<via causal>()
+}
+functio hidden<via Mask ∈ [full, causal]>(tensor<f32, [4, 4]> x) → tensor<f32, [4, 4]> {
+    redde x.softmax<via Mask>()
+}",
+    );
+    let exports = ["rotate", "mask", "concrete"].map(str::to_owned);
+    let interface =
+        extract_file_interface_with_identity(&producer, &exports, "ops.fab", None).unwrap();
+    assert_eq!(interface.word_policy_params.len(), 2);
+    assert_eq!(
+        interface.word_policy_params["rotate"],
+        vec![(1, "Layout".to_owned(), WordPolicySlot::RopeLayout)]
+    );
+    assert_eq!(
+        interface.word_policy_params["mask"],
+        vec![(0, "Mask".to_owned(), WordPolicySlot::SoftmaxMask)]
+    );
+    let consumer = analyze_source(
+        &Session::new(
+            Config::default()
+                .with_latin_locale()
+                .with_target(radix_module::codegen::Target::HirRust),
+        ),
+        "consumer.fab",
+        "importa ex \"ops:types\" ops\n",
+        AnalyzeRequest {
+            cli_program: None,
+            contract: ModuleImportContract {
+                file_interfaces: BTreeMap::from([("ops".to_owned(), interface)]),
+                ..ModuleImportContract::default()
+            },
+        },
+    )
+    .expect("import succeeds");
+    let mut interner = consumer.interner.clone();
+    let ns = interner.intern("ops");
+    let name = interner.intern("rotate");
+    let layout = interner.intern("Layout");
+    assert_eq!(
+        consumer
+            .resolver
+            .namespace_file_function_word_policy_params(ns, name),
+        Some(&[(1, layout, WordPolicySlot::RopeLayout)][..])
+    );
+}

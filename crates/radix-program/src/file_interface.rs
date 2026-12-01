@@ -266,6 +266,28 @@ pub fn extract_file_interface_with_identity(
         &analysis.interner,
         &public_exports,
     );
+    for item in &analysis.hir.items {
+        let HirItemKind::Function(func) = &item.kind else {
+            continue;
+        };
+        let name = analysis.interner.resolve(func.name);
+        if !public_exports.contains(&name.to_owned()) {
+            continue;
+        }
+        let params =
+            radix_module::hir::word_policy_params(&analysis.types, &analysis.interner, func);
+        if !params.is_empty() {
+            interface.word_policy_params.insert(
+                name.to_owned(),
+                params
+                    .into_iter()
+                    .map(|(index, name, slot)| {
+                        (index, analysis.interner.resolve(name).to_owned(), slot)
+                    })
+                    .collect(),
+            );
+        }
+    }
     interface.shader_contract_roles =
         collect_exported_shader_contract_roles(analysis, &public_exports);
 

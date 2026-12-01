@@ -42,6 +42,7 @@ struct PreparedFunctionPayload {
     policy: Option<(DefId, Vec<TensorEdgePolicyRequirement>)>,
     param_names: Option<Vec<LexSymbol>>,
     unbound_size_params: Option<Vec<(usize, LexSymbol, bool)>>,
+    word_policy_params: Option<Vec<(usize, LexSymbol, radix_hir::WordPolicySlot)>>,
     field_walk_template: PreparedFieldWalkTemplate,
 }
 
@@ -689,6 +690,12 @@ impl Resolver {
                 .map(|(index, name, whole_shape)| (*index, ctx.interner.intern(name), *whole_shape))
                 .collect::<Vec<_>>()
         });
+        let word_policy_params = ctx.interface.word_policy_params.get(member).map(|params| {
+            params
+                .iter()
+                .map(|(index, name, slot)| (*index, ctx.interner.intern(name), *slot))
+                .collect()
+        });
         let field_walk_template = match ctx.interface.field_walk_templates.get(member) {
             None => PreparedFieldWalkTemplate::Absent,
             Some(opt) => opt
@@ -709,6 +716,7 @@ impl Resolver {
             policy,
             param_names,
             unbound_size_params,
+            word_policy_params,
             field_walk_template,
         };
         for projected_member in &projected.projected_members {
@@ -782,6 +790,11 @@ impl Resolver {
         if let Some(params) = &prepared.unbound_size_params {
             imported
                 .unbound_size_params
+                .insert(member_sym, params.clone());
+        }
+        if let Some(params) = &prepared.word_policy_params {
+            imported
+                .word_policy_params
                 .insert(member_sym, params.clone());
         }
         if let Some(role) = interface.shader_contract_roles.get(member) {
@@ -2865,6 +2878,26 @@ impl Resolver {
                     .canonical_exports
                     .get(&member)
                     .and_then(|primary| interface.unbound_size_params.get(primary))
+            })
+            .map(Vec::as_slice)
+    }
+
+    /// Forwarded word-policy parameters of an imported function.
+    #[must_use]
+    pub fn namespace_file_function_word_policy_params(
+        &self,
+        namespace: LexSymbol,
+        member: LexSymbol,
+    ) -> Option<&[(usize, LexSymbol, radix_hir::WordPolicySlot)]> {
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
+        interface
+            .word_policy_params
+            .get(&member)
+            .or_else(|| {
+                interface
+                    .canonical_exports
+                    .get(&member)
+                    .and_then(|primary| interface.word_policy_params.get(primary))
             })
             .map(Vec::as_slice)
     }
