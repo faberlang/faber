@@ -11,6 +11,18 @@ impl FunctionBuilder<'_> {
     pub(super) fn lower_literal(&mut self, literal: &HirLiteral, ty: Option<TypeId>, span: Span) -> Option<MirOperand> {
         match literal {
             HirLiteral::Int(value) => {
+                if let Some(width) = self.decimal_literal_width(ty) {
+                    let Some(carrier) =
+                        radix_codegen_shared::decimal::decimal_text_to_carrier(&value.to_string(), width)
+                    else {
+                        self.errors.push(MirError::unsupported(
+                            span,
+                            "decimal literal carrier is outside the declared width",
+                        ));
+                        return None;
+                    };
+                    return Some(MirOperand::Constant(MirConstant::Int(carrier)));
+                }
                 // Bare integer constants lose raw-bit width and display identity. Use a typed temp
                 // with zero-extended `UInt` so `bN` (and generic `bits B`) parameters validate.
                 if let Some(bits_ty) = ty.filter(|ty| {

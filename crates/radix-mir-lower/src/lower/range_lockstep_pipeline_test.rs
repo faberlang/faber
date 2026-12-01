@@ -223,14 +223,14 @@ incipit {
 ";
     with_lowered_case(source, "la", |mir| {
         let dump = dump_program(mir.program());
-        assert_eq!(dump.matches("runtime convert runtime").count(), 2, "{dump}");
+        assert_eq!(dump.matches("const int 100000000").count(), 4, "{dump}");
+        assert!(dump.contains("_0 == _1"), "{dump}");
     });
 }
 
 /// dec1 (ruling 22): a `d64` compares on its true value against a written constant of
 /// either numeric family and against a float/integer variable. The written constant joins
-/// the decimal at its scale-8 carrier; an integer literal is unscaled where it is lowered,
-/// so it must be converted by value before it is read as a decimal carrier.
+/// the decimal at its scale-8 carrier; integer and decimal literals share that carrier.
 #[test]
 fn decimal_comparison_keeps_exact_value_for_float_and_integer_peers() {
     let source = r"
@@ -272,11 +272,50 @@ incipit {
     // The written 4.2 beside `d64` is already the scale-8 carrier 420000000: the variable's
     // store and both comparisons (the `≅ 4.2` and the `si`) read that one exact value.
     assert_eq!(dump.matches("const int 420000000").count(), 3, "{dump}");
-    // The three integer-literal comparisons (4.2 ≅ 4 and 1.0 ≅ 1 in either order) convert
-    // the unscaled literal by value; reading it as a carrier would compare 0.00000001.
-    assert_eq!(dump.matches("runtime convert runtime").count(), 3, "{dump}");
+    // Integer literals are lowered directly as scale-8 decimal carriers.
+    assert_eq!(dump.matches("runtime convert runtime").count(), 0, "{dump}");
     // Variable peers keep the exact cross-carrier comparison instead of a scaled join.
     assert!(dump.contains("== _1"), "float variable compared directly: {dump}");
     assert!(dump.contains("< _1"), "float variable ordered directly: {dump}");
     assert!(dump.contains("== _2"), "integer variable compared directly: {dump}");
+}
+
+#[test]
+fn decimal_arithmetic_reference_lowering() {
+    let case = include_str!("../../../../corpus/reference/operator-group/d64-arithmetic/arithmetic.fab");
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("+++ text stdout\n")
+        .unwrap()
+        .0;
+    with_lowered_case(source, "en", |mir| {
+        let dump = dump_program(mir.program());
+        assert!(dump.contains("_7 = const int 500000000"), "{dump}");
+        assert!(dump.contains("_0 + const int 100000000"), "{dump}");
+        assert!(dump.contains("_0 * const int 200000000"), "{dump}");
+        assert!(dump.contains("const int 420000000"), "{dump}");
+    });
+}
+
+#[test]
+fn decimal_integer_literals_keep_sign_and_plain_integer_peers() {
+    let source = r"
+main {
+    let d64 a ← -5
+    let int n ← 5
+    print a ≅ -5
+    print a ≅ n
+    print a + 0
+    if true { print a }
+}
+";
+    with_lowered_case(source, "en", |mir| {
+        let dump = dump_program(mir.program());
+        assert_eq!(dump.matches("const int -500000000").count(), 2, "{dump}");
+        assert!(dump.contains("_1 = const int 5"), "{dump}");
+        assert!(dump.contains("_0 == _1"), "{dump}");
+        assert!(dump.contains("_0 + const int 0"), "{dump}");
+    });
 }

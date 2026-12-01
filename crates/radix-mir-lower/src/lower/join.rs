@@ -67,21 +67,11 @@ impl FunctionBuilder<'_> {
             self.normalized_type(self.types.peel_access_marker(ty.semantic_id()).1),
             Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
         );
-        // Decimal-typed integer literals still lower as unscaled integer constants. Convert
-        // those by value; decimal FloatText constants already contain a scaled carrier.
-        Some(
-            if decimal
-                && matches!(expr.kind, radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::Int(_)))
-                && matches!(operand, MirOperand::Constant(MirConstant::Int(_)))
-            {
-                let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
-                self.convert_operand_to(operand, int_ty, ty.semantic_id(), expr.span)
-            } else if decimal {
-                self.assign_temp(MirValueKind::Operand(operand), ty, expr.span)
-            } else {
-                operand
-            },
-        )
+        Some(if decimal {
+            self.assign_temp(MirValueKind::Operand(operand), ty, expr.span)
+        } else {
+            operand
+        })
     }
 
     /// Choose a decimal join only for compatible peers; floats and nonconstant integers retain

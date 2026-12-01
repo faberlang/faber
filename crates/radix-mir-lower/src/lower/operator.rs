@@ -59,6 +59,22 @@ impl FunctionBuilder<'_> {
             && let HirExpressionKind::Literal(HirLiteral::Int(magnitude)) = &operand.kind
             && !self.literal_ty_is_unsigned(operand.ty)
         {
+            if let Some(width) = self.decimal_literal_width(expr.ty) {
+                let text = format!("-{magnitude}");
+                let Some(carrier) = radix_codegen_shared::decimal::decimal_text_to_carrier(&text, width) else {
+                    self.errors.push(MirError::unsupported(
+                        expr.span,
+                        "decimal literal carrier is outside the declared width",
+                    ));
+                    return None;
+                };
+                let ty = self.expr_ty(expr)?;
+                return Some(self.assign_temp(
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(carrier))),
+                    ty,
+                    expr.span,
+                ));
+            }
             if *magnitude == i64::MIN.unsigned_abs() {
                 return Some(MirOperand::Constant(MirConstant::Int(i64::MIN)));
             }
