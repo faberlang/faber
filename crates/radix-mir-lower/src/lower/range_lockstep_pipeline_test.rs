@@ -11,8 +11,8 @@ use radix_target::Target;
 
 /// Lower one behavior case body through parse, semantic analysis, MIR lowering,
 /// and MIR validation. Requires an analysis success and no lowering errors.
-fn lower_case(source: &str) {
-    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("English pack");
+fn lower_case(source: &str, locale: &str) {
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path(locale)).expect("locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
     assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
     let program = parsed.program.as_ref().expect("parsed source");
@@ -70,5 +70,27 @@ fn range_lockstep_walks_lower_through_the_pipeline() {
         .and_then(|(_, body)| body.split_once("\n+++ "))
         .map(|(body, _)| body)
         .expect("behavior case has a Faber source section");
-    lower_case(body);
+    lower_case(body, "en");
+}
+
+#[test]
+fn range_head_sugar_english_lowers_through_the_pipeline() {
+    let source = include_str!("../../../../corpus/reference/concept/range-head-sugar-en/range-head-sugar-en.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .and_then(|(_, body)| body.split_once("\n+++ "))
+        .map(|(body, _)| body)
+        .expect("Faber source section");
+    lower_case(body, "en");
+}
+
+#[test]
+fn range_head_sugar_latin_lowers_through_the_pipeline() {
+    let source = include_str!("../../../../corpus/reference/concept/range-head-sugar-la/range-head-sugar-la.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .and_then(|(_, body)| body.split_once("\n+++ "))
+        .map(|(body, _)| body)
+        .expect("Faber source section");
+    lower_case(body, "la");
 }
