@@ -80,6 +80,8 @@ pub mod param_float_gate;
 pub mod ranged_int_gate;
 /// Shared runtime call-label vocabulary; see the owning module.
 pub mod runtime_api;
+/// Symbolic integer detection in rooted type graphs.
+pub mod symbolic_int_gate;
 /// Typed tensor-operation admission; see the owning gate.
 pub mod tensor_lift_gate;
 /// HIR termination-shape predicates for emitter control glue.
