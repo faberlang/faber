@@ -71,7 +71,8 @@ const ISSUE_SCAN_GROUP_DOMAIN_UNBOUNDED: &str = "scan_group_domain_unbounded";
 /// Return state is restored, coordinate range facts released, and scope popped after checking.
 /// All/any/count need `bivalens` terms; other operators need plain numeric scalars. Count
 /// outputs the coordinate integer, all/any output `bivalens`, sum/product use the widened
-/// sum result, and min/max keep the term type. The output is a tensor even for a matrix source.
+/// sum result, and min/max or a symbolic policy keep the term type provisionally. The output
+/// is a tensor even for a matrix source.
 ///
 /// # Diagnostics
 ///
@@ -259,13 +260,12 @@ pub(super) fn check_scan_expr(
         HirReductionOp::Count => coordinate_ty,
         HirReductionOp::All | HirReductionOp::Any => boolean,
         HirReductionOp::Sum | HirReductionOp::Product => checker.sum_result_type(term_ty),
-        HirReductionOp::Max | HirReductionOp::Min => term_ty,
-        // Already refused by name above; the error type keeps the match
-        // exhaustive without inventing a positional result shape.
-        HirReductionOp::ArgMax
-        | HirReductionOp::ArgMin
-        | HirReductionOp::First
-        | HirReductionOp::Param(_) => checker.error_type,
+        HirReductionOp::Max | HirReductionOp::Min | HirReductionOp::Param(_) => term_ty,
+        // Positional operators are refused by name above; the error type keeps
+        // the match exhaustive without inventing a positional result shape.
+        HirReductionOp::ArgMax | HirReductionOp::ArgMin | HirReductionOp::First => {
+            checker.error_type
+        }
     };
     checker.types.array(output_element);
     let result = checker.types.tensor_with_shape(output_element, shape);

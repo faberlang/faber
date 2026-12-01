@@ -120,3 +120,66 @@ functio prefixes(tensor<f32, [4]> xs) → tensor<f32, [4]> {{
         );
     }
 }
+
+#[test]
+fn symbolic_scan_preserves_the_term_element_type() {
+    // Until source lowering admits policy words, exercise the typechecker on
+    // a scan produced by the normal pipeline with only its operator replaced.
+    let mut fixture = compile_and_get_result_la(
+        r"
+@ nucleum
+functio prefixes(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    redde scan via maxima ex xs apud [i] filum lane sit value { redde value }
+}
+",
+    );
+    assert!(fixture.success(), "{:?}", fixture.result.diagnostics);
+    let policy = fixture.interner.intern("V");
+    let module = fixture.result.hir.as_mut().expect("HIR");
+    let function = module
+        .items
+        .iter_mut()
+        .find_map(|item| match &mut item.kind {
+            HirItemKind::Function(function) => Some(function),
+            _ => None,
+        })
+        .expect("function");
+    let HirStatementKind::Return(Some(value)) =
+        &mut function.body.as_mut().unwrap().statements[0].kind
+    else {
+        panic!("expected return");
+    };
+    let expected = value.ty.expect("concrete scan type");
+    let HirExpressionKind::Scan { op, .. } = &mut value.kind else {
+        panic!("expected scan");
+    };
+    *op = radix_hir::HirReductionOp::Param(policy);
+    let mut checker = super::TypeChecker::new(
+        &fixture.result.resolver,
+        &mut fixture.result.types,
+        Some(&fixture.interner),
+        radix_target::Target::HirRust,
+    );
+    checker.check_program(module);
+    assert!(checker.errors.is_empty(), "{:?}", checker.errors);
+    let function = module
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(function) => Some(function),
+            _ => None,
+        })
+        .unwrap();
+    let HirStatementKind::Return(Some(value)) = &function.body.as_ref().unwrap().statements[0].kind
+    else {
+        panic!("expected return");
+    };
+    let radix_types::Type::Tensor(expected_element, _) = fixture.result.types.get(expected) else {
+        panic!("expected tensor type");
+    };
+    let radix_types::Type::Tensor(actual_element, _) = fixture.result.types.get(value.ty.unwrap())
+    else {
+        panic!("expected symbolic scan tensor type");
+    };
+    assert_eq!(actual_element, expected_element);
+}
