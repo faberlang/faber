@@ -2061,6 +2061,23 @@ impl Parser {
             self.check_kernel_tier_target(&annotations);
             let start = self.current_span();
 
+            if self.check_keyword_ident(TokenKind::Fixum)
+                && self.keyword_ident_at(1) == Some(TokenKind::Magnitudo)
+                && matches!(self.peek_at(2).kind, TokenKind::Ident(_))
+                && self.peek_at(3).kind == TokenKind::Eq
+            {
+                self.advance(); // const
+                self.advance(); // size
+                self.advance(); // name
+                let eq_span = self.current_span();
+                self.advance(); // =
+                self.errors.push(
+                    ParseError::structured(ParseErrorKind::DeclarationInvalid, eq_span)
+                        .with_arg("issue", "interface_assoc_size_initializer"),
+                );
+                self.parse_expression()?;
+                continue;
+            }
             self.expect_keyword_ident(TokenKind::Functio)?;
             let method_name = self.parse_member_ident()?;
 

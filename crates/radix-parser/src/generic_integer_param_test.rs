@@ -27,6 +27,8 @@ impl KeywordPack for IntegerParamPack {
             "kernel" => Some("nucleum"),
             "return" => Some("redde"),
             "size" => Some("magnitudo"),
+            "const" => Some("fixum"),
+            "interface" => Some("implendum"),
             "signed" => Some("signatus"),
             "unsigned" => Some("insignatus"),
             "bits" => Some("bits"),
@@ -68,6 +70,24 @@ fn marker_kinds(function: &radix_syntax::FuncDecl) -> Vec<Option<NumericParamKin
         .iter()
         .map(|param| param.numeric_marker.map(|marker| marker.kind))
         .collect()
+}
+
+#[test]
+fn interface_assoc_size_initializer_is_refused_in_english() {
+    let result = parse_with_surface("interface Shape { const size N = 3 }", true);
+    assert!(
+        result
+            .errors
+            .iter()
+            .any(|error| crate::test_support::has_arg(
+                error,
+                "issue",
+                "interface_assoc_size_initializer"
+            )),
+        "{:?}",
+        result.errors
+    );
+    assert_eq!(result.errors.len(), 1);
 }
 
 #[test]

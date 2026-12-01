@@ -112,6 +112,36 @@ fn issue_count(source: &str, issue: &str) -> usize {
 }
 
 #[test]
+fn interface_assoc_size_initializer_is_refused() {
+    let source = "implendum Forma { fixum magnitudo N = 3 functio lege() → numerus }";
+    assert_eq!(issue_count(source, "interface_assoc_size_initializer"), 1);
+    assert_eq!(parse_program_la(source).errors.len(), 1);
+    let parsed = parse_program_la(source);
+    let StmtKind::Interface(interface) = &parsed.program.as_ref().unwrap().statements[0].kind
+    else {
+        panic!("expected interface");
+    };
+    assert_eq!(interface.methods.len(), 1);
+    assert_parse_error_matches_la(
+        source,
+        ParseExpectation::Kind(ParseErrorKind::DeclarationInvalid),
+    );
+    // A class constant remains governed by its own initializer rule.
+    assert_eq!(
+        issue_count(
+            "genus Forma { fixum numerus N = 3 }",
+            "interface_assoc_size_initializer"
+        ),
+        0
+    );
+    assert!(
+        parse_program_la("implendum Forma { functio lege() → numerus }")
+            .errors
+            .is_empty()
+    );
+}
+
+#[test]
 fn const_member_without_initializer_is_named() {
     let source = "genus Punctum {\n    fixum numerus Z\n    varia numerus y\n}\n";
     assert_eq!(issue_count(source, "const_member_requires_initializer"), 1);

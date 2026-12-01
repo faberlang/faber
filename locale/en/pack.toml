@@ -1189,6 +1189,10 @@ help = "a binder names a value per iteration or match; write `{sit}` for a fixed
 message = "the `{keyword}` member modifier was removed; a type-level member is a constant"
 help = "write `{fixum} T NAME = …`; `{fixum}` states a compile-time fact and a class member takes it too"
 
+[diagnostics.PARSE010.issues.interface_assoc_size_initializer]
+message = "an interface associated size cannot have an initializer"
+help = "declare the size without a value; its implementing class supplies the value"
+
 [diagnostics.PARSE010.issues.const_member_requires_initializer]
 message = "a `{fixum}` member needs a compile-time value"
 help = "write `{fixum} T NAME = value`; for a per-instance field use `{sit}` or `{varia}`"
