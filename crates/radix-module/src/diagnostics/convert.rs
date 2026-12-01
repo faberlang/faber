@@ -235,7 +235,7 @@ pub fn convert_from_semantic_error(file: &str, source: &str, err: &SemanticError
         .with_semantic_kind(err.kind)
         .with_args(err.args.clone())
         .with_source_context(file, source, err.span);
-    attach_diagnostic_id(diag, None, spec.code)
+    attach_diagnostic_id(diag, err.diagnostic_id, spec.code)
 }
 
 /// Associated conversion API implemented for `Diagnostic`.

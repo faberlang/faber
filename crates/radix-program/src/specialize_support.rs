@@ -496,12 +496,12 @@ pub(crate) fn cross_module_unspecialized_diagnostic(
     span: Span,
     callee: String,
 ) -> Diagnostic {
-    let error = SemanticError::structured(SemanticErrorKind::OperandTypesInvalid, span)
-        .with_arg(
-            "issue",
-            radix_module::semantic::passes::numeric_specialize::ISSUE_CROSS_MODULE_UNSPECIALIZED,
-        )
-        .with_arg("callee", callee);
+    let error = SemanticError::from_id(
+        radix_module::diagnostics::DiagnosticId::NumericParamCrossModuleUnspecialized,
+        SemanticErrorKind::OperandTypesInvalid,
+        span,
+    )
+    .with_arg("callee", callee);
     Diagnostic::from_semantic_error(&caller_path.display().to_string(), "", &error)
 }
 

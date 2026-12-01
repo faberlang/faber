@@ -154,7 +154,7 @@ use crate::{
     TypeId, TypeTable,
 };
 use handroll::{FxHashMap, FxHashSet};
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::{DiagnosticArg, DiagnosticId};
 use radix_hir::{
     HirAnnotation, HirBlock, HirBlockEnd, HirExpression, HirId, HirItem, HirModule, HirModuleEnd,
     HirOwnerRef, HirParamMode, HirPresentation, HirRegion, HirSourceAnchorId, HirStatement,
@@ -388,6 +388,32 @@ pub struct LowerError {
     /// Source-body byte range used for the primary diagnostic; synthesized nodes
     /// use the nearest source construct or the lowerer's current span.
     pub span: Span,
+
+    /// Central-registry diagnostic identity attached by lowering.
+    pub diagnostic_id: Option<DiagnosticId>,
+}
+
+impl LowerError {
+    /// Construct a lowering error identified by a central-registry [`DiagnosticId`].
+    #[must_use]
+    pub fn from_id(
+        id: DiagnosticId,
+        kind: SemanticErrorKind,
+        extra_args: Vec<DiagnosticArg>,
+        span: Span,
+    ) -> Self {
+        let mut args = Vec::with_capacity(extra_args.len() + 1);
+        if let Some(issue) = id.legacy_identity().issue {
+            args.push(DiagnosticArg::new("issue", issue));
+        }
+        args.extend(extra_args);
+        Self {
+            kind,
+            args,
+            span,
+            diagnostic_id: Some(id),
+        }
+    }
 }
 
 impl<'a> Lowerer<'a> {
@@ -663,10 +689,8 @@ impl<'a> Lowerer<'a> {
         if entry.is_some() {
             for span in beside_entry_spans {
                 self.error_with_args_at(
-                    vec![DiagnosticArg::new(
-                        "issue",
-                        "top_level_statement_beside_entry",
-                    )],
+                    DiagnosticId::TopLevelStatementBesideEntry,
+                    Vec::new(),
                     span,
                 );
             }
@@ -928,10 +952,7 @@ impl<'a> Lowerer<'a> {
             return;
         }
         let Some(first) = lowered.first() else {
-            self.error_with_args_at(
-                vec![DiagnosticArg::new("issue", "comment_without_owner")],
-                stmt.span,
-            );
+            self.error_with_args_at(DiagnosticId::CommentWithoutOwner, Vec::new(), stmt.span);
             return;
         };
         self.register_attachment(
@@ -956,10 +977,7 @@ impl<'a> Lowerer<'a> {
             return;
         }
         let Some(first) = items.first() else {
-            self.error_with_args_at(
-                vec![DiagnosticArg::new("issue", "comment_without_owner")],
-                stmt.span,
-            );
+            self.error_with_args_at(DiagnosticId::CommentWithoutOwner, Vec::new(), stmt.span);
             return;
         };
         self.register_attachment(
@@ -1173,52 +1191,72 @@ impl<'a> Lowerer<'a> {
     pub(super) fn refuse_group_reduction(&mut self, directive: &radix_syntax::Ident) {
         if self.interner.resolve(directive.name) == "group" {
             self.error_with_args_at(
-                vec![DiagnosticArg::new("issue", "filum_group_reduction_mode")],
+                DiagnosticId::LaneGroupReductionMode,
+                Vec::new(),
                 directive.span,
             );
         }
     }
 
     /// Record a recoverable lowering diagnostic at the current source span.
-    pub(super) fn error(&mut self, issue: &'static str) {
-        self.error_with_args(vec![DiagnosticArg::new("issue", issue)]);
+    pub(super) fn error(&mut self, id: DiagnosticId) {
+        self.error_with_args(id, Vec::new());
     }
 
     /// Record a recoverable lowering diagnostic with explicit named facts at
     /// the current lowering span.
-    fn error_with_args(&mut self, args: Vec<DiagnosticArg>) {
-        self.errors.push(LowerError {
-            kind: SemanticErrorKind::LoweringError,
+    fn error_with_args(&mut self, id: DiagnosticId, args: Vec<DiagnosticArg>) {
+        self.errors.push(LowerError::from_id(
+            id,
+            SemanticErrorKind::LoweringError,
             args,
-            span: self.current_span,
-        });
+            self.current_span,
+        ));
     }
 
     /// Record a recoverable diagnostic of a specific semantic family.
     pub(super) fn push_error(
         &mut self,
+        id: DiagnosticId,
         kind: SemanticErrorKind,
         args: Vec<DiagnosticArg>,
         span: Span,
     ) {
-        self.errors.push(LowerError { kind, args, span });
+        self.errors.push(LowerError::from_id(id, kind, args, span));
     }
 
-    /// Record a recoverable lowering diagnostic with explicit named facts at a known span.
-    pub(super) fn error_with_args_at(&mut self, args: Vec<DiagnosticArg>, span: Span) {
+    /// Forward an already-constructed semantic error while retaining its typed `diagnostic_id`.
+    pub(super) fn push_semantic_error(&mut self, error: crate::SemanticError) {
         self.errors.push(LowerError {
-            kind: SemanticErrorKind::LoweringError,
-            args,
-            span,
+            kind: error.kind,
+            args: error.args,
+            span: error.span,
+            diagnostic_id: error.diagnostic_id,
         });
     }
 
-    /// Convert legacy shared-helper messages to stable lowering issue facts.
+    /// Record a recoverable lowering diagnostic with explicit named facts at a known span.
+    pub(super) fn error_with_args_at(
+        &mut self,
+        id: DiagnosticId,
+        args: Vec<DiagnosticArg>,
+        span: Span,
+    ) {
+        self.errors.push(LowerError::from_id(
+            id,
+            SemanticErrorKind::LoweringError,
+            args,
+            span,
+        ));
+    }
+
+    /// Convert legacy shared-helper messages to central-registry lowering diagnostics.
     ///
     /// Some semantic helpers still report their contract with message strings.
     /// HIR lowering must not forward that prose across phase boundaries.
     fn error_from_message(&mut self, message: &str) {
-        self.error_with_args(lowering_issue_args_from_message(message));
+        let (id, args) = lowering_issue_from_message(message);
+        self.error_with_args(id, args);
     }
 
     /// Lower a top-level syntax statement when it represents one or more items.
@@ -1669,44 +1707,40 @@ fn prune_mixed_local_variant_paths(
 /// Unknown messages intentionally collapse to `unknown_lowering_error`; their
 /// original prose is not retained. In particular, the literal mapper's
 /// `"malformed integer literal"` message has no dedicated arm here.
-fn lowering_issue_args_from_message(message: &str) -> Vec<DiagnosticArg> {
+fn lowering_issue_from_message(message: &str) -> (DiagnosticId, Vec<DiagnosticArg>) {
     if let Some(reason) = crate::shape::figura_arithmetic_reason(message) {
-        return vec![
-            DiagnosticArg::new("issue", "figura_arithmetic_invalid"),
-            DiagnosticArg::new("reason", reason),
-        ];
+        return (
+            DiagnosticId::ShapeArithmeticInvalid,
+            vec![DiagnosticArg::new("reason", reason)],
+        );
     }
-    match message {
+    let id = match message {
         "instans accepts only ms, us, or ns as a precision marker" => {
-            issue_args("invalid_precision_marker")
+            DiagnosticId::SemanticInvalidPrecisionMarker008
         }
-        "instans accepts at most one precision marker" => issue_args("instans_precision_params"),
-        crate::FIGURA_UNKNOWN_INDEX_MSG => issue_args("figura_unknown_index"),
-        crate::FIGURA_TYPE_PARAM_IN_INDEX_MSG => issue_args("figura_type_param_in_index"),
-        crate::FIGURA_NOT_INDEX_PARAM_MSG => issue_args("figura_not_index_param"),
+        "instans accepts at most one precision marker" => DiagnosticId::InstansPrecisionParams,
+        crate::FIGURA_UNKNOWN_INDEX_MSG => DiagnosticId::SemanticShapeUnknownIndex008,
+        crate::FIGURA_TYPE_PARAM_IN_INDEX_MSG => DiagnosticId::ShapeTypeParamInIndex,
+        crate::FIGURA_NOT_INDEX_PARAM_MSG => DiagnosticId::SemanticShapeNotIndexParam,
         crate::numeric_width::WidthLowerIssue::RANGED_LIST_BOUND_NOT_CONSTANT => {
-            issue_args(crate::numeric_width::WidthLowerIssue::RANGED_LIST_BOUND_NOT_CONSTANT)
+            DiagnosticId::RangedListBoundNotConstant
         }
         crate::numeric_width::WidthLowerIssue::RANGED_LIST_EMPTY => {
-            issue_args(crate::numeric_width::WidthLowerIssue::RANGED_LIST_EMPTY)
+            DiagnosticId::RangedListRangeEmpty
         }
         crate::numeric_width::WidthLowerIssue::RANGED_LIST_BOUND_NEGATIVE => {
-            issue_args(crate::numeric_width::WidthLowerIssue::RANGED_LIST_BOUND_NEGATIVE)
+            DiagnosticId::RangedListBoundNegative
         }
-        crate::shape::FIGURA_LIFT_SHAPE_MSG => issue_args("size_shape_outside_call_args"),
-        crate::VECTOR_WIDTH_SINGLE_DIM_MSG => issue_args("vector_width_single_dim"),
-        crate::MATRIX_SHAPE_TWO_DIM_MSG => issue_args("matrix_shape_two_dim"),
-        crate::ATOMIC_ELEMENT_MSG => issue_args("atomic_element"),
+        crate::shape::FIGURA_LIFT_SHAPE_MSG => DiagnosticId::SizeShapeOutsideCallArgs,
+        crate::VECTOR_WIDTH_SINGLE_DIM_MSG => DiagnosticId::VectorWidthSingleDim,
+        crate::MATRIX_SHAPE_TWO_DIM_MSG => DiagnosticId::SemanticMatrixShapeTwoDim,
+        crate::ATOMIC_ELEMENT_MSG => DiagnosticId::SemanticAtomicElement,
         "forma template literals must lower through forma capture" => {
-            issue_args("forma_literal_lowering_path")
+            DiagnosticId::ShapeLiteralLoweringPath
         }
-        _ => issue_args("unknown_lowering_error"),
-    }
-}
-
-/// Wrap a lone issue name as the only diagnostic fact.
-fn issue_args(issue: &'static str) -> Vec<DiagnosticArg> {
-    vec![DiagnosticArg::new("issue", issue)]
+        _ => DiagnosticId::UnknownLoweringError,
+    };
+    (id, Vec::new())
 }
 
 /// The comment block directly above an anchor: trailing `#` lines of

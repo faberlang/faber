@@ -56,11 +56,6 @@ use radix_syntax::{
 /// Runtime-supplied modifier binding as `(definition, binding name, source span)`.
 /// Its type is supplied as `ignotum` when materialized into the body.
 type ModifierLocal = (DefId, Symbol, Span);
-/// Diagnostic issue for disagreeing written and annotation-derived callable postures.
-const ISSUE_CALLABLE_POSTURE_CONFLICT: &str = "callable_posture_conflict";
-/// Type-declaration parameters cannot carry `implet` bounds; bounds are
-/// attached to callable generic parameters.
-const ISSUE_IMPLET_BOUND_ON_TYPE_DECLARATION: &str = "implet_bound_on_type_declaration";
 
 /// Construct an untyped recovery value so a rejected initializer still has a HIR node.
 /// This allocates an ID but does not itself emit the diagnostic; the caller supplies it.
@@ -106,8 +101,9 @@ impl Lowerer<'_> {
                     || source.ty.mode == Some(radix_syntax::TypeMode::Mut)
                 {
                     self.push_error(
+                        radix_diagnostics::DiagnosticId::ReadonlyMutParamForbidden,
                         crate::SemanticErrorKind::TypeMismatch,
-                        vec![DiagnosticArg::new("issue", "readonly_mut_param_forbidden")],
+                        Vec::new(),
                         param.span,
                     );
                 }
@@ -183,8 +179,8 @@ impl Lowerer<'_> {
         }
 
         self.error_with_args_at(
+            radix_diagnostics::DiagnosticId::CallablePostureConflict,
             vec![
-                DiagnosticArg::new("issue", ISSUE_CALLABLE_POSTURE_CONFLICT),
                 DiagnosticArg::new("annotation_posture", callable_posture_label(annotated)),
                 DiagnosticArg::new("written_posture", callable_posture_label(written)),
             ],
@@ -220,7 +216,7 @@ impl Lowerer<'_> {
                     )
                 });
                 for error in domain_errors {
-                    self.push_error(error.kind, error.args, error.span);
+                    self.push_semantic_error(error);
                 }
                 let domain = param.domain.as_ref().and_then(|written| {
                     resolved_domain.as_ref().map(|domain| match written {
@@ -305,10 +301,8 @@ impl Lowerer<'_> {
         for param in params {
             if let Some(bound) = param.bounds.first() {
                 self.error_with_args_at(
-                    vec![DiagnosticArg::new(
-                        "issue",
-                        ISSUE_IMPLET_BOUND_ON_TYPE_DECLARATION,
-                    )],
+                    radix_diagnostics::DiagnosticId::ImplementsBoundOnTypeDeclaration,
+                    Vec::new(),
                     bound.span,
                 );
             }
@@ -328,7 +322,7 @@ impl Lowerer<'_> {
     ) -> Option<radix_types::ContractRef> {
         let Some(def_id) = self.resolver.lookup(contract.name.name) else {
             self.current_span = contract.span;
-            self.error("unknown_interface");
+            self.error(radix_diagnostics::DiagnosticId::UnknownInterface);
             return None;
         };
         // A selectively imported contract (`importa ex "norma:order" fixum
@@ -513,7 +507,7 @@ impl Lowerer<'_> {
         let (name, name_span) = if let BindingPattern::Ident(ident) = &decl.binding {
             (ident.name, ident.span)
         } else {
-            self.error("top_level_identifier_binding");
+            self.error(radix_diagnostics::DiagnosticId::TopLevelIdentifierBinding);
             return None;
         };
 
@@ -548,7 +542,7 @@ impl Lowerer<'_> {
                 self.lower_expr(init)
             }
         } else {
-            self.error("top_level_initializer");
+            self.error(radix_diagnostics::DiagnosticId::TopLevelInitializer);
             error_expr(self, name_span)
         };
 
@@ -748,28 +742,47 @@ impl Lowerer<'_> {
         body: Option<&HirBlock>,
         marker_span: Span,
     ) {
-        let issue = |name: &str| DiagnosticArg::new("issue", name);
         if !decl.type_params.is_empty() {
-            self.error_with_args_at(vec![issue("conversio_generic_row")], marker_span);
+            self.error_with_args_at(
+                radix_diagnostics::DiagnosticId::ConversionGenericRow,
+                Vec::new(),
+                marker_span,
+            );
             return;
         }
         let (Some(source_ty), Some(destination_ty)) = (
             params.first().filter(|_| params.len() == 1).map(|p| p.ty),
             ret_ty,
         ) else {
-            self.error_with_args_at(vec![issue("conversio_signature")], marker_span);
+            self.error_with_args_at(
+                radix_diagnostics::DiagnosticId::ConversionSignature,
+                Vec::new(),
+                marker_span,
+            );
             return;
         };
         if let Some(span) = body.and_then(check_conversion_purity) {
-            self.error_with_args_at(vec![issue("conversio_impure_body")], span);
+            self.error_with_args_at(
+                radix_diagnostics::DiagnosticId::ConversionImpureBody,
+                Vec::new(),
+                span,
+            );
             return;
         }
         if self.types.equals(source_ty, destination_ty) {
-            self.error_with_args_at(vec![issue("conversio_self_pair")], marker_span);
+            self.error_with_args_at(
+                radix_diagnostics::DiagnosticId::ConversionSelfPair,
+                Vec::new(),
+                marker_span,
+            );
             return;
         }
         if conversion_pair_is_orphan(self.resolver, self.types, source_ty, destination_ty) {
-            self.error_with_args_at(vec![issue("conversio_both_ends_foreign")], marker_span);
+            self.error_with_args_at(
+                radix_diagnostics::DiagnosticId::ConversionBothEndsForeign,
+                Vec::new(),
+                marker_span,
+            );
             return;
         }
         let pair = crate::scope::ConversionPair::new(source_ty, destination_ty);
@@ -777,10 +790,11 @@ impl Lowerer<'_> {
             .resolver
             .register_user_conversion(pair, fn_def_id, marker_span)
         {
-            let error = crate::passes::typecheck::convert::conversion_registry_conflict_error(
+            let mut error = crate::passes::typecheck::convert::conversion_registry_conflict_error(
                 pair, conflict,
             );
-            self.error_with_args_at(error.args, error.span);
+            error.kind = crate::SemanticErrorKind::LoweringError;
+            self.push_semantic_error(error);
         }
     }
 
@@ -1519,11 +1533,9 @@ impl Lowerer<'_> {
             && let Some(form) = retired_import_clause_form(&decl.kind, decl.clause)
         {
             self.push_error(
+                radix_diagnostics::DiagnosticId::ImportBindingRetired,
                 crate::SemanticErrorKind::Warning(crate::WarningKind::ImportBindingRetired),
-                vec![
-                    DiagnosticArg::new("issue", "import_binding_retired"),
-                    DiagnosticArg::new("form", form),
-                ],
+                vec![DiagnosticArg::new("form", form)],
                 retired_import_clause_span(decl),
             );
         }
@@ -1553,7 +1565,7 @@ impl Lowerer<'_> {
                         .collect()
                 }
                 ImportKind::Wildcard { alias } => {
-                    self.error("kernel_glob_named_alias");
+                    self.error(radix_diagnostics::DiagnosticId::SemanticKernelGlobNamedAlias008);
                     vec![HirImportItem {
                         def_id: self.next_def_id(),
                         name: alias.name,
@@ -1564,7 +1576,9 @@ impl Lowerer<'_> {
                 // members. Selective imports fail closed until resolved members
                 // can lower as ordinary value locals.
                 ImportKind::Selective { .. } => {
-                    self.error("selective_import_kernel_glob_unsupported");
+                    self.error(
+                        radix_diagnostics::DiagnosticId::SelectiveImportKernelGlobUnsupported,
+                    );
                     vec![]
                 }
             }

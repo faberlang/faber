@@ -207,7 +207,10 @@ fn link_failure(diagnostics: &[Diagnostic], span: Span) -> SemanticError {
         || "package link failed".to_owned(),
         |diagnostic| diagnostic.message.clone(),
     );
-    SemanticError::structured(SemanticErrorKind::PraefixumInvalid, span)
-        .with_arg("issue", "praefixum_unsupported")
-        .with_arg("detail", detail)
+    SemanticError::from_id(
+        radix_module::diagnostics::DiagnosticId::ComptimeUnsupported,
+        SemanticErrorKind::PraefixumInvalid,
+        span,
+    )
+    .with_arg("detail", detail)
 }

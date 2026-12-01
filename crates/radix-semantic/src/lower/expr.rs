@@ -36,7 +36,7 @@
 //! templates or compile-time bodies, or launch processes. Initializer admission
 //! and embed construction live in `lower/insere.rs`.
 
-use super::{Lowerer, issue_args};
+use super::Lowerer;
 use crate::builtins::template::{self as builtin_forma};
 use crate::template_holes::{TemplateHoleAnalysis, analyze_template};
 
@@ -196,7 +196,7 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
             // WHY: bare `{ }` is a JSON value; `ExprKind::Object` survives
             // only inside `Verte` for genus construction, lowered by `lower_verte`.
             // Reaching this arm means a parser invariant broke.
-            lowerer.error_with_args(issue_args("unknown_lowering_error"));
+            lowerer.error(radix_diagnostics::DiagnosticId::UnknownLoweringError);
             HirExpressionKind::Error
         }
         ExprKind::Variant(finge) => lowerer.lower_finge(finge, id),
@@ -211,11 +211,9 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
             } else {
                 if lege.is_line {
                     lowerer.push_error(
+                        radix_diagnostics::DiagnosticId::IoFormDeprecated,
                         SemanticErrorKind::Warning(WarningKind::IoFormDeprecated),
-                        vec![
-                            DiagnosticArg::new("issue", "io_form_deprecated"),
-                            DiagnosticArg::new("replacement", "console.read_line()"),
-                        ],
+                        vec![DiagnosticArg::new("replacement", "console.read_line()")],
                         expr.span,
                     );
                 }
@@ -230,8 +228,9 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         // here and is refused.
         ExprKind::Comptime(_) => {
             lowerer.push_error(
+                radix_diagnostics::DiagnosticId::ComptimeOutsideConstant,
                 SemanticErrorKind::PraefixumInvalid,
-                vec![DiagnosticArg::new("issue", "praefixum_outside_constant")],
+                Vec::new(),
                 expr.span,
             );
             HirExpressionKind::Error
@@ -243,7 +242,7 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         // Parentheses carry no HIR node; the early return above lowers them.
         // Reaching this arm means that invariant was violated after id allocation.
         ExprKind::Paren(_) => {
-            lowerer.error_with_args(issue_args("unknown_lowering_error"));
+            lowerer.error(radix_diagnostics::DiagnosticId::UnknownLoweringError);
             HirExpressionKind::Error
         }
         ExprKind::TypeCheck(type_check) => lowerer.lower_type_check(type_check, id),
@@ -369,9 +368,11 @@ fn lower_reducta(lowerer: &mut Lowerer, reduction: &radix_syntax::ReduceExpr) ->
     });
     lowerer.pop_scope();
     let op = match &reduction.op {
-        radix_syntax::ReductionOperator::Param(ident) => {
-            lower_policy_reduction_slot(lowerer, ident, "reducta_unknown_operator")
-        }
+        radix_syntax::ReductionOperator::Param(ident) => lower_policy_reduction_slot(
+            lowerer,
+            ident,
+            radix_diagnostics::DiagnosticId::ReductionUnknownOperator,
+        ),
         radix_syntax::ReductionOperator::Word(op) => match op {
             radix_syntax::ReduceOp::Sum => radix_hir::HirReductionOp::Sum,
             radix_syntax::ReduceOp::Product => radix_hir::HirReductionOp::Product,
@@ -504,9 +505,11 @@ fn lower_scan(
     lowerer.pop_scope();
 
     let op = match &scan.op {
-        radix_syntax::ReductionOperator::Param(ident) => {
-            lower_policy_reduction_slot(lowerer, ident, "scan_unknown_operator")
-        }
+        radix_syntax::ReductionOperator::Param(ident) => lower_policy_reduction_slot(
+            lowerer,
+            ident,
+            radix_diagnostics::DiagnosticId::ScanUnknownOperator,
+        ),
         radix_syntax::ReductionOperator::Word(op) => match op {
             radix_syntax::ReduceOp::Sum => radix_hir::HirReductionOp::Sum,
             radix_syntax::ReduceOp::Product => radix_hir::HirReductionOp::Product,
@@ -567,7 +570,11 @@ fn lower_sort(lowerer: &mut Lowerer, sort: &radix_syntax::SortExpr) -> HirExpres
     HirExpressionKind::Sort {
         direction: match &sort.direction {
             radix_syntax::SortOrder::Param(ident) => {
-                validate_policy_slot(lowerer, ident, "sort_unknown_direction");
+                validate_policy_slot(
+                    lowerer,
+                    ident,
+                    radix_diagnostics::DiagnosticId::SortUnknownDirection,
+                );
                 radix_hir::HirSortDirection::Param(ident.name)
             }
             radix_syntax::SortOrder::Word(direction) => match direction {
@@ -719,7 +726,7 @@ impl Lowerer<'_> {
             // resolve to one variant path, and neither case may silently pick.
             crate::BareVariantLookup::Ambiguous { .. } | crate::BareVariantLookup::None => {
                 self.current_span = ident.span;
-                self.error("undefined_name");
+                self.error(radix_diagnostics::DiagnosticId::UndefinedName);
                 HirExpressionKind::Error
             }
         }
@@ -989,7 +996,7 @@ impl Lowerer<'_> {
         if type_args.is_empty() {
             return false;
         }
-        self.error("template_type_args");
+        self.error(radix_diagnostics::DiagnosticId::TemplateTypeArgs);
         true
     }
 
@@ -1116,10 +1123,8 @@ impl Lowerer<'_> {
             | radix_syntax::TypeExprKind::Matrix(..) => self.construct_zero(ty, claimed, span).kind,
             _ => {
                 self.error_with_args_at(
-                    vec![DiagnosticArg::new(
-                        "issue",
-                        "constructor_requires_extent_type",
-                    )],
+                    radix_diagnostics::DiagnosticId::ConstructorRequiresExtentType,
+                    Vec::new(),
                     span,
                 );
                 HirExpressionKind::Error
@@ -1310,10 +1315,8 @@ impl Lowerer<'_> {
     /// carries the reason and the zero keeps lowering total.
     fn construct_literal_extent_refusal(&mut self, span: radix_lexer::Span) -> usize {
         self.error_with_args_at(
-            vec![DiagnosticArg::new(
-                "issue",
-                "constructor_register_extent_requires_literal",
-            )],
+            radix_diagnostics::DiagnosticId::ConstructorRegisterExtentRequiresLiteral,
+            Vec::new(),
             span,
         );
         0
@@ -1339,10 +1342,8 @@ impl Lowerer<'_> {
                 radix_syntax::LiftExtent::Name(ident) => self.lower_nomen(ident),
                 radix_syntax::LiftExtent::Negative { value, .. } => {
                     self.error_with_args_at(
-                        vec![
-                            DiagnosticArg::new("issue", "size_lift_negative"),
-                            DiagnosticArg::new("value", format!("-{value}")),
-                        ],
+                        radix_diagnostics::DiagnosticId::LowerSizeLiftNegative,
+                        vec![DiagnosticArg::new("value", format!("-{value}"))],
                         span,
                     );
                     HirExpressionKind::Error
@@ -1352,10 +1353,8 @@ impl Lowerer<'_> {
                 }
                 radix_syntax::LiftExtent::Infer | radix_syntax::LiftExtent::Shape(_) => {
                     self.error_with_args_at(
-                        vec![DiagnosticArg::new(
-                            "issue",
-                            "constructor_affine_extent_unsupported",
-                        )],
+                        radix_diagnostics::DiagnosticId::ConstructorAffineExtentUnsupported,
+                        Vec::new(),
                         span,
                     );
                     HirExpressionKind::Error
@@ -1363,10 +1362,8 @@ impl Lowerer<'_> {
             },
             radix_syntax::ShapeExpr::Infer => {
                 self.error_with_args_at(
-                    vec![DiagnosticArg::new(
-                        "issue",
-                        "constructor_extent_requires_term",
-                    )],
+                    radix_diagnostics::DiagnosticId::ConstructorExtentRequiresTerm,
+                    Vec::new(),
                     span,
                 );
                 HirExpressionKind::Error
@@ -1377,10 +1374,8 @@ impl Lowerer<'_> {
             | radix_syntax::ShapeExpr::Tuple(_)
             | radix_syntax::ShapeExpr::Range(_) => {
                 self.error_with_args_at(
-                    vec![DiagnosticArg::new(
-                        "issue",
-                        "constructor_affine_extent_unsupported",
-                    )],
+                    radix_diagnostics::DiagnosticId::ConstructorAffineExtentUnsupported,
+                    Vec::new(),
                     span,
                 );
                 HirExpressionKind::Error
@@ -1407,10 +1402,8 @@ impl Lowerer<'_> {
                 if let Some(label) = arg.label {
                     let name = self.interner.resolve(label).to_owned();
                     self.error_with_args_at(
-                        vec![
-                            DiagnosticArg::new("issue", "labeled_actual_non_template_call"),
-                            DiagnosticArg::new("label", name),
-                        ],
+                        radix_diagnostics::DiagnosticId::SemanticLabeledActualNotTemplateCall,
+                        vec![DiagnosticArg::new("label", name)],
                         arg.span,
                     );
                 }
@@ -1464,11 +1457,9 @@ impl Lowerer<'_> {
 
         if let Some(reads) = analysis.plain_numbered_mix() {
             self.push_error(
+                radix_diagnostics::DiagnosticId::MixedPlainNumberedTemplateHoles,
                 SemanticErrorKind::Warning(WarningKind::MixedTemplateHoles),
-                vec![
-                    DiagnosticArg::new("issue", "mixed_plain_numbered_template_holes"),
-                    DiagnosticArg::new("reads", reads),
-                ],
+                vec![DiagnosticArg::new("reads", reads)],
                 call_span,
             );
         }
@@ -1478,10 +1469,8 @@ impl Lowerer<'_> {
         let has_unlabeled = lowered.iter().any(|(label, _)| label.is_none());
         if has_labeled && has_unlabeled {
             self.error_with_args_at(
-                vec![DiagnosticArg::new(
-                    "issue",
-                    "mixed_template_actuals_unsupported",
-                )],
+                radix_diagnostics::DiagnosticId::MixedTemplateActualsUnsupported,
+                Vec::new(),
                 call_span,
             );
             ok = false;
@@ -1499,10 +1488,8 @@ impl Lowerer<'_> {
             for name in &labeled_actual_names {
                 if analysis.label_position(name).is_none() {
                     self.error_with_args_at(
-                        vec![
-                            DiagnosticArg::new("issue", "unknown_template_hole_label"),
-                            DiagnosticArg::new("label", name.clone()),
-                        ],
+                        radix_diagnostics::DiagnosticId::UnknownTemplateHoleLabel,
+                        vec![DiagnosticArg::new("label", name.clone())],
                         call_span,
                     );
                     ok = false;
@@ -1512,10 +1499,8 @@ impl Lowerer<'_> {
                 let filled = filled_labels.contains(name.as_str());
                 if !filled {
                     self.error_with_args_at(
-                        vec![
-                            DiagnosticArg::new("issue", "unfillable_template_hole"),
-                            DiagnosticArg::new("label", name.clone()),
-                        ],
+                        radix_diagnostics::DiagnosticId::UnfillableTemplateHole,
+                        vec![DiagnosticArg::new("label", name.clone())],
                         call_span,
                     );
                     ok = false;
@@ -1533,8 +1518,8 @@ impl Lowerer<'_> {
             && let Some(index) = analysis.first_unread_slot()
         {
             self.error_with_args_at(
+                radix_diagnostics::DiagnosticId::TemplateHoleIndexGap,
                 vec![
-                    DiagnosticArg::new("issue", "template_hole_index_gap"),
                     DiagnosticArg::new("index", index.to_string()),
                     DiagnosticArg::new("actual", lowered.len().to_string()),
                 ],
@@ -1545,8 +1530,8 @@ impl Lowerer<'_> {
             && !(has_overflowing_index && lowered.len() > required_slots)
         {
             self.error_with_args_at(
+                radix_diagnostics::DiagnosticId::TemplateApplicationArityMismatch,
                 vec![
-                    DiagnosticArg::new("issue", "template_application_arity_mismatch"),
                     DiagnosticArg::new("actual", lowered.len().to_string()),
                     DiagnosticArg::new("expected", required_slots.to_string()),
                 ],
@@ -1650,7 +1635,7 @@ impl Lowerer<'_> {
         {
             if let Some(def_id) = self.kernel_glob_imports.get(&(base.name, module)).copied() {
                 if segment_names.len() == 1 {
-                    self.error("kernel_glob_call_shape");
+                    self.error(radix_diagnostics::DiagnosticId::KernelGlobCallShape);
                 }
                 let recv = radix_hir::HirExpression {
                     id: self.next_hir_id(),
@@ -1669,10 +1654,10 @@ impl Lowerer<'_> {
             }
             if self.kernel_glob_aliases.contains(&base.name) {
                 let module_name = self.interner.resolve(module);
-                self.error_with_args(vec![
-                    radix_diagnostics::DiagnosticArg::new("issue", "kernel_unknown_module"),
-                    radix_diagnostics::DiagnosticArg::new("module", module_name),
-                ]);
+                self.error_with_args(
+                    radix_diagnostics::DiagnosticId::SemanticKernelUnknownModule008,
+                    vec![radix_diagnostics::DiagnosticArg::new("module", module_name)],
+                );
             } else if segment_names.len() > 1
                 && self
                     .resolver
@@ -1780,7 +1765,7 @@ impl Lowerer<'_> {
                 self.record_variant_path(variant_def, &[base.name, member.member.name]);
                 return HirExpressionKind::Path(variant_def);
             }
-            self.error("unknown_variant");
+            self.error(radix_diagnostics::DiagnosticId::LowerUnknownVariant);
             return HirExpressionKind::Error;
         }
         // Imported namespace variant values (`module.Type.VARIANT`):
@@ -1819,7 +1804,7 @@ impl Lowerer<'_> {
                 .namespace_file_type_def(base.name, obj.member.name)
                 && self.resolver.imported_nominal_has_variants(type_def)
             {
-                self.error("unknown_variant");
+                self.error(radix_diagnostics::DiagnosticId::LowerUnknownVariant);
                 return HirExpressionKind::Error;
             }
         }
@@ -1895,7 +1880,7 @@ impl Lowerer<'_> {
             ));
         }
         self.current_span = member_span;
-        self.error("unknown_tuple_element_label");
+        self.error(radix_diagnostics::DiagnosticId::SemanticUnknownTupleElementLabel008);
         Some(HirExpressionKind::Error)
     }
 
@@ -2328,7 +2313,7 @@ impl Lowerer<'_> {
         owner: HirId,
     ) -> HirExpressionKind {
         let Some(last) = finge.variant.last() else {
-            self.error("unknown_finge_variant");
+            self.error(radix_diagnostics::DiagnosticId::UnknownVariantVariant);
             return HirExpressionKind::Error;
         };
         let resolved = if finge.variant.len() >= 3 {
@@ -2373,7 +2358,7 @@ impl Lowerer<'_> {
         };
         let Some(variant_def_id) = resolved else {
             self.current_span = last.span;
-            self.error("unknown_finge_variant");
+            self.error(radix_diagnostics::DiagnosticId::UnknownVariantVariant);
             return HirExpressionKind::Error;
         };
         if finge.variant.len() >= 2 {
@@ -2614,7 +2599,7 @@ impl Lowerer<'_> {
         params: &mut Vec<radix_lexer::Symbol>,
     ) {
         let authored = self.interner.resolve(via.word.name).to_owned();
-        let issue = match via.policy {
+        let id = match via.policy {
             // `via Bits` is retired: a bit pattern is a `bN` value, and `↦ bN`
             // reads or writes it. This arm exists to name the retirement in the
             // diagnostic.
@@ -2624,14 +2609,14 @@ impl Lowerer<'_> {
                 // the source (float or decimal) may round into it is the
                 // checker's rule.
                 (!via_target_takes_rounding_hint(self, target))
-                    .then_some("conversio_via_unknown_hint")
+                    .then_some(radix_diagnostics::DiagnosticId::ConversionViaUnknownHint)
             }
             Some(_) if !via_target_takes_hint(self, target) => {
-                Some("conversio_via_target_takes_no_hint")
+                Some(radix_diagnostics::DiagnosticId::ConversionViaTargetTakesNoHint)
             }
             Some(_) => None,
         };
-        self.apply_via_hint_verdict(issue, authored, via, params);
+        self.apply_via_hint_verdict(id, authored, via, params);
     }
 
     /// Name an unclaimed conversion hint consistently for both operators.
@@ -2643,13 +2628,13 @@ impl Lowerer<'_> {
         &self,
         via: &radix_syntax::PolicyClause,
         authored: &str,
-    ) -> Option<&'static str> {
+    ) -> Option<radix_diagnostics::DiagnosticId> {
         if via.policy.is_some() || call_arg_names_caller_policy_param(self, via.word.name) {
             None
         } else if authored == "Bits" {
-            Some("conversio_via_bits_retired")
+            Some(radix_diagnostics::DiagnosticId::ConversionViaBitsRetired)
         } else {
-            Some("conversio_via_unknown_hint")
+            Some(radix_diagnostics::DiagnosticId::ConversionViaUnknownHint)
         }
     }
 
@@ -2658,18 +2643,16 @@ impl Lowerer<'_> {
     /// policy key (or a marked explicit policy parameter) into `params`.
     fn apply_via_hint_verdict(
         &mut self,
-        issue: Option<&'static str>,
+        id: Option<radix_diagnostics::DiagnosticId>,
         authored: String,
         via: &radix_syntax::PolicyClause,
         params: &mut Vec<radix_lexer::Symbol>,
     ) {
-        match issue {
-            Some(issue) => self.push_error(
+        match id {
+            Some(id) => self.push_error(
+                id,
                 SemanticErrorKind::ConversionInvalid,
-                vec![
-                    DiagnosticArg::new("issue", issue),
-                    DiagnosticArg::new("hint", authored),
-                ],
+                vec![DiagnosticArg::new("hint", authored)],
                 via.word.span,
             ),
             None => {
@@ -2767,7 +2750,7 @@ impl Lowerer<'_> {
         args: Vec<HirExpression>,
     ) -> HirExpressionKind {
         let Some(forma_def) = crate::builtins::forma_def_id(self.resolver) else {
-            self.error("forma_builtin_missing");
+            self.error(radix_diagnostics::DiagnosticId::ShapeBuiltinMissing);
             return HirExpressionKind::Error;
         };
 
@@ -2779,11 +2762,11 @@ impl Lowerer<'_> {
             span: self.current_span,
         };
         let Some(template_field) = builtin_forma::template_field(self.resolver) else {
-            self.error("forma_template_field_missing");
+            self.error(radix_diagnostics::DiagnosticId::ShapeTemplateFieldMissing);
             return HirExpressionKind::Error;
         };
         let Some(params_field) = builtin_forma::params_field(self.resolver) else {
-            self.error("forma_params_field_missing");
+            self.error(radix_diagnostics::DiagnosticId::ShapeParamsFieldMissing);
             return HirExpressionKind::Error;
         };
 
@@ -2846,7 +2829,7 @@ impl Lowerer<'_> {
         Some(if let Some(def_id) = self.lookup_name(name) {
             HirExpressionKind::Path(def_id)
         } else {
-            self.error("undefined_name");
+            self.error(radix_diagnostics::DiagnosticId::UndefinedName);
             HirExpressionKind::Error
         })
     }
@@ -2932,7 +2915,7 @@ impl Lowerer<'_> {
         if let Some(def_id) = self.current_ego_struct {
             HirExpressionKind::Path(def_id)
         } else {
-            self.error("ego_outside_method");
+            self.error(radix_diagnostics::DiagnosticId::SelfOutsideMethod);
             HirExpressionKind::Error
         }
     }
@@ -2978,11 +2961,9 @@ fn lower_call_generic_arg(lowerer: &mut Lowerer<'_>, arg: &GenericArgExpr) -> Ty
     // is only by position, so it is refused with the fix named.
     if let Some(span) = call_arg_unmarked_size_span(lowerer, arg) {
         lowerer.push_error(
+            radix_diagnostics::DiagnosticId::SizeMarkerRequired,
             crate::SemanticErrorKind::ModeMismatch,
-            vec![DiagnosticArg::new(
-                "issue",
-                crate::ISSUE_SIZE_MARKER_REQUIRED,
-            )],
+            Vec::new(),
             span,
         );
         return lowerer.types.intern(crate::Type::Error);
@@ -2991,11 +2972,9 @@ fn lower_call_generic_arg(lowerer: &mut Lowerer<'_>, arg: &GenericArgExpr) -> Ty
     // policy parameter: writing `<V>` without `via` is refused with the fix named.
     if let Some(span) = call_arg_unmarked_policy_span(lowerer, arg) {
         lowerer.push_error(
+            radix_diagnostics::DiagnosticId::ViaMarkerRequired,
             crate::SemanticErrorKind::ModeMismatch,
-            vec![DiagnosticArg::new(
-                "issue",
-                crate::ISSUE_VIA_MARKER_REQUIRED,
-            )],
+            Vec::new(),
             span,
         );
         return lowerer.types.intern(crate::Type::Error);
@@ -3020,7 +2999,7 @@ fn lower_call_generic_arg(lowerer: &mut Lowerer<'_>, arg: &GenericArgExpr) -> Ty
         && matches!(arg, GenericArgExpr::Type(_))
         && call_arg_names_scalar_value(lowerer, name)
     {
-        lowerer.error("size_slot_bare_value_name");
+        lowerer.error(radix_diagnostics::DiagnosticId::SizeSlotBareValueName);
         return lowerer.types.intern(crate::Type::Error);
     }
     let spelled_runtime_lift = match arg {
@@ -3074,7 +3053,7 @@ fn lower_call_generic_arg(lowerer: &mut Lowerer<'_>, arg: &GenericArgExpr) -> Ty
                     | crate::IndexExpr::Tuple(_),
                     _,
                 ) => {
-                    lowerer.error("generic_call_size_shape_unsupported");
+                    lowerer.error(radix_diagnostics::DiagnosticId::GenericCallSizeShapeUnsupported);
                     lowerer.types.intern(crate::Type::Error)
                 }
             }
@@ -3139,16 +3118,16 @@ fn localized_policy_slot_choices(
 fn validate_policy_slot(
     lowerer: &mut Lowerer<'_>,
     ident: &radix_syntax::Ident,
-    issue: &'static str,
+    id: radix_diagnostics::DiagnosticId,
 ) {
     use radix_lexer::KeywordId;
     if !call_arg_names_caller_policy_param(lowerer, ident.name) {
         let word = lowerer.interner.resolve(ident.name).to_owned();
-        let (list_arg, keys): (&'static str, &[KeywordId]) = match issue {
-            "sort_unknown_direction" => {
+        let (list_arg, keys): (&'static str, &[KeywordId]) = match id {
+            radix_diagnostics::DiagnosticId::SortUnknownDirection => {
                 ("directions", &[KeywordId::Ascendens, KeywordId::Descendens])
             }
-            "scan_unknown_operator" => (
+            radix_diagnostics::DiagnosticId::ScanUnknownOperator => (
                 "operators",
                 &[
                     KeywordId::Summa,
@@ -3178,9 +3157,9 @@ fn validate_policy_slot(
         };
         let choices = localized_policy_slot_choices(lowerer.locale_pack, keys);
         lowerer.push_error(
+            id,
             SemanticErrorKind::TypeMismatch,
             vec![
-                DiagnosticArg::new("issue", issue),
                 DiagnosticArg::new("word", word),
                 DiagnosticArg::new(list_arg, choices),
             ],
@@ -3192,9 +3171,9 @@ fn validate_policy_slot(
 fn lower_policy_reduction_slot(
     lowerer: &mut Lowerer<'_>,
     ident: &radix_syntax::Ident,
-    issue: &'static str,
+    id: radix_diagnostics::DiagnosticId,
 ) -> radix_hir::HirReductionOp {
-    validate_policy_slot(lowerer, ident, issue);
+    validate_policy_slot(lowerer, ident, id);
     radix_hir::HirReductionOp::Param(ident.name)
 }
 
@@ -3250,7 +3229,7 @@ fn lower_call_shape_arg(lowerer: &mut Lowerer<'_>, dims: &[radix_syntax::ShapeEx
     let mut naturals = Vec::with_capacity(dims.len());
     for dim in dims {
         let radix_syntax::ShapeExpr::Literal(value) = dim else {
-            lowerer.error("size_shape_dimension_unsupported");
+            lowerer.error(radix_diagnostics::DiagnosticId::SizeShapeDimensionUnsupported);
             return lowerer.types.intern(crate::Type::Error);
         };
         naturals.push(*value);
@@ -3343,7 +3322,7 @@ fn lower_conversion_target_type(
             if ty.builtin_head == Some(radix_syntax::SyntaxBuiltinTypeHead::Instant) =>
         {
             let Some(type_params) = generic_type_exprs(target_params) else {
-                lowerer.error("generic_size_argument_in_type_position");
+                lowerer.error(radix_diagnostics::DiagnosticId::GenericSizeArgumentInTypePosition);
                 return lowerer.types.intern(crate::Type::Error);
             };
             let mut messages = Vec::new();
@@ -3433,7 +3412,7 @@ fn apply_type_target_wrappers(
     if let Some(mode) = ty.mode {
         let marker = crate::access_marker_from_type_mode(mode);
         if lowerer.types.is_scalar_for_access_marker(ty_id) {
-            lowerer.error(crate::ISSUE_SCALAR_ACCESS_MARKER);
+            lowerer.error(radix_diagnostics::DiagnosticId::ScalarAccessMarker);
             ty_id = lowerer.types.intern(crate::Type::Error);
         } else {
             ty_id = lowerer.types.access_marker(marker, ty_id);

@@ -47,12 +47,6 @@ use radix_types::{
 const FIGURA_LIFT_PRIMARY_MSG: &str =
     "size lift extent expects a natural literal, a name, or a parenthesized expression";
 
-/// Diagnostic identity for an unlifted value binding used as an annotation extent.
-///
-/// A spelled `size <name>` lift is the suggested explicit crossing. Signature positions leave
-/// their own crossing diagnostic to the signature checker instead of reporting this issue.
-const ISSUE_ANNOTATION_EXTENT_BARE_VALUE_NAME: &str = "annotation_extent_bare_value_name";
-
 /// Adapt parser-ambiguous bare names to type syntax; size/range arguments cannot be adapted.
 ///
 /// The synthesized name has long form and no modifiers or positional label. This helper does
@@ -186,7 +180,7 @@ impl Lowerer<'_> {
     /// its ref/mut/own counterparts cannot become type-table facts.
     fn lower_nested_type(&mut self, ty: &TypeExpr) -> TypeId {
         if ty.mode.is_some() {
-            self.error("nested_access_marker");
+            self.error(radix_diagnostics::DiagnosticId::NestedAccessMarker);
             return self.types.intern(Type::Error);
         }
         self.lower_type(ty)
@@ -211,7 +205,7 @@ impl Lowerer<'_> {
                 TypeExprKind::Infer | TypeExprKind::UnionHole | TypeExprKind::FieldListHole
             )
         {
-            self.error("signature_position_hole");
+            self.error(radix_diagnostics::DiagnosticId::SignaturePositionHole);
             return self.types.intern(Type::Error);
         }
 
@@ -285,7 +279,7 @@ impl Lowerer<'_> {
         let width = match self.lower_figura_expr(width) {
             Ok(id) => id,
             Err(msg) => {
-                self.error(msg);
+                self.error_from_message(msg);
                 return self.types.intern(Type::Error);
             }
         };
@@ -294,7 +288,7 @@ impl Lowerer<'_> {
             Ok(None) if signed => self.types.symbolic_signed(width),
             Ok(None) => self.types.symbolic_unsigned(width),
             Err(issue) => {
-                self.error(issue);
+                self.error(sem008_diagnostic_id_from_issue(issue));
                 self.types.intern(Type::Error)
             }
         }
@@ -311,7 +305,7 @@ impl Lowerer<'_> {
             Some(dim) => match self.lower_figura_expr(dim) {
                 Ok(id) => id,
                 Err(msg) => {
-                    self.error(msg);
+                    self.error_from_message(msg);
                     return self.types.intern(Type::Error);
                 }
             },
@@ -320,14 +314,14 @@ impl Lowerer<'_> {
         let exp_id = match self.lower_figura_expr(exp) {
             Ok(id) => id,
             Err(msg) => {
-                self.error(msg);
+                self.error_from_message(msg);
                 return self.types.intern(Type::Error);
             }
         };
         let mant_id = match self.lower_figura_expr(mant) {
             Ok(id) => id,
             Err(msg) => {
-                self.error(msg);
+                self.error_from_message(msg);
                 return self.types.intern(Type::Error);
             }
         };
@@ -336,7 +330,7 @@ impl Lowerer<'_> {
         ) {
             Ok(ty) => ty,
             Err(issue) => {
-                self.error(issue);
+                self.error(sem008_diagnostic_id_from_issue(issue));
                 self.types.intern(Type::Error)
             }
         }
@@ -394,7 +388,7 @@ impl Lowerer<'_> {
                     radix_syntax::TypeMode::Ref | radix_syntax::TypeMode::Mut
                 ))
         {
-            self.error(crate::ISSUE_SCALAR_ACCESS_MARKER);
+            self.error(radix_diagnostics::DiagnosticId::ScalarAccessMarker);
             self.types.intern(Type::Error)
         } else {
             self.types.access_marker(marker, ty_id)
@@ -564,7 +558,7 @@ impl Lowerer<'_> {
         members: &[TypeExpr],
     ) -> (TypeId, Option<radix_syntax::TypeMode>) {
         if members.is_empty() {
-            self.error("empty_union_type");
+            self.error(radix_diagnostics::DiagnosticId::EmptyUnionType);
             return (self.types.intern(Type::Error), None);
         }
 
@@ -609,7 +603,7 @@ impl Lowerer<'_> {
         cleaned.dedup_by(|a, b| self.types.equals(*a, *b));
 
         if cleaned.is_empty() {
-            self.error("union_only_nihil");
+            self.error(radix_diagnostics::DiagnosticId::UnionOnlyNone);
             return (self.types.intern(Type::Error), None);
         }
 
@@ -630,7 +624,7 @@ impl Lowerer<'_> {
         if marked_member.is_some() && seen_modes == 1 && !had_nihil {
             // A shaped union that is not optional (`ref A ∪ B`) keeps the
             // nested-marker refusal.
-            self.error("nested_access_marker");
+            self.error(radix_diagnostics::DiagnosticId::NestedAccessMarker);
         }
         (union_id, hoisted)
     }
@@ -646,7 +640,7 @@ impl Lowerer<'_> {
         };
         let lowered = self.lower_nested_type(&bare);
         if self.types.is_scalar_for_access_marker(lowered) {
-            self.error(crate::ISSUE_SCALAR_ACCESS_MARKER);
+            self.error(radix_diagnostics::DiagnosticId::ScalarAccessMarker);
             return self.types.intern(Type::Error);
         }
         lowered
@@ -660,7 +654,7 @@ impl Lowerer<'_> {
     /// construction here. Empty input records an error and returns `Type::Error`.
     fn lower_intersection_type(&mut self, members: &[TypeExpr]) -> TypeId {
         if members.is_empty() {
-            self.error("empty_intersection_type");
+            self.error(radix_diagnostics::DiagnosticId::EmptyIntersectionType);
             return self.types.intern(Type::Error);
         }
 
@@ -669,7 +663,7 @@ impl Lowerer<'_> {
             let lowered = self.lower_nested_type(member);
             match self.types.get(lowered) {
                 Type::Primitive(_) => {
-                    self.error("intersection_primitive_operand");
+                    self.error(radix_diagnostics::DiagnosticId::IntersectionPrimitiveOperand);
                     return self.types.intern(Type::Error);
                 }
                 _ => cleaned.push(lowered),
@@ -693,15 +687,15 @@ impl Lowerer<'_> {
             GenericArgExpr::Type(ty) => self.lower_nested_type(ty),
             GenericArgExpr::Name(name) => self.lower_named_type(name, None, &[]),
             GenericArgExpr::Size(_) => {
-                self.error("generic_size_argument_in_type_position");
+                self.error(radix_diagnostics::DiagnosticId::GenericSizeArgumentInTypePosition);
                 self.types.intern(Type::Error)
             }
             GenericArgExpr::Policy { .. } | GenericArgExpr::PolicyInfer { .. } => {
-                self.error("generic_policy_argument_in_type_position");
+                self.error(radix_diagnostics::DiagnosticId::GenericPolicyArgumentInTypePosition);
                 self.types.intern(Type::Error)
             }
             GenericArgExpr::Range(_) => {
-                self.error(crate::numeric_width::WidthLowerIssue::RANGED_ARITY);
+                self.error(radix_diagnostics::DiagnosticId::RangedPolicyArity);
                 self.types.intern(Type::Error)
             }
         }
@@ -738,11 +732,11 @@ impl Lowerer<'_> {
             GenericArgExpr::Type(_)
             | GenericArgExpr::Policy { .. }
             | GenericArgExpr::PolicyInfer { .. } => {
-                self.error("generic_type_argument_in_size_position");
+                self.error(radix_diagnostics::DiagnosticId::GenericTypeArgumentInSizePosition);
                 None
             }
             GenericArgExpr::Range(_) => {
-                self.error(crate::numeric_width::WidthLowerIssue::RANGED_ARITY);
+                self.error(radix_diagnostics::DiagnosticId::RangedPolicyArity);
                 None
             }
         }
@@ -765,14 +759,14 @@ impl Lowerer<'_> {
                 Some(self.types.intern_index(IndexExpr::Param(ident.name)))
             }
             Some(GenericParamKind::Type) | Some(GenericParamKind::Policy) => {
-                self.error("generic_type_argument_in_size_position");
+                self.error(radix_diagnostics::DiagnosticId::GenericTypeArgumentInSizePosition);
                 None
             }
             None => {
                 if self.is_declared_index_param(ident.name) {
                     Some(self.types.intern_index(IndexExpr::Param(ident.name)))
                 } else {
-                    self.error("generic_type_argument_in_size_position");
+                    self.error(radix_diagnostics::DiagnosticId::GenericTypeArgumentInSizePosition);
                     None
                 }
             }
@@ -820,7 +814,7 @@ impl Lowerer<'_> {
                 AppliedArg::Policy(self.lower_via_infer_policy_arg(*span))
             }
             GenericArgExpr::Range(_) => {
-                self.error(crate::numeric_width::WidthLowerIssue::RANGED_ARITY);
+                self.error(radix_diagnostics::DiagnosticId::RangedPolicyArity);
                 AppliedArg::Type(self.types.intern(Type::Error))
             }
         };
@@ -885,7 +879,7 @@ impl Lowerer<'_> {
         };
 
         if !crate::types::generic_explicit_prefix_len_in_range(&descriptors, params.len()) {
-            self.error("generic_argument_arity_mismatch");
+            self.error(radix_diagnostics::DiagnosticId::GenericArgumentArityMismatch);
             return None;
         }
 
@@ -902,7 +896,7 @@ impl Lowerer<'_> {
             let Some(default) = &descriptor.default else {
                 // This is only reachable for a malformed non-trailing
                 // declaration default. Keep the binder fail-closed.
-                self.error("generic_argument_arity_mismatch");
+                self.error(radix_diagnostics::DiagnosticId::GenericArgumentArityMismatch);
                 return None;
             };
             args.push(match default {
@@ -937,7 +931,7 @@ impl Lowerer<'_> {
                 .collect();
         };
         if kinds.len() != params.len() {
-            self.error("generic_argument_arity_mismatch");
+            self.error(radix_diagnostics::DiagnosticId::GenericArgumentArityMismatch);
         }
         params
             .iter()
@@ -946,25 +940,33 @@ impl Lowerer<'_> {
                 let lowered = match kind {
                     GenericParamKind::Type => match arg {
                         GenericArgExpr::Size(_) | GenericArgExpr::Policy { .. } => {
-                            self.error("generic_argument_kind_mismatch");
+                            self.error(
+                                radix_diagnostics::DiagnosticId::GenericArgumentKindMismatch,
+                            );
                             AppliedArg::Type(self.types.intern(Type::Error))
                         }
                         GenericArgExpr::Name(ident) if self.is_declared_index_param(ident.name) => {
-                            self.error("generic_argument_kind_mismatch");
+                            self.error(
+                                radix_diagnostics::DiagnosticId::GenericArgumentKindMismatch,
+                            );
                             AppliedArg::Type(self.types.intern(Type::Error))
                         }
                         _ => AppliedArg::Type(self.lower_generic_type_arg(arg)),
                     },
                     GenericParamKind::Size => match arg {
                         GenericArgExpr::Policy { .. } => {
-                            self.error("generic_argument_kind_mismatch");
+                            self.error(
+                                radix_diagnostics::DiagnosticId::GenericArgumentKindMismatch,
+                            );
                             AppliedArg::Size(self.types.intern_index(IndexExpr::Unspecified))
                         }
                         GenericArgExpr::Type(ty)
                             if !matches!(ty.kind, TypeExprKind::Infer)
                                 && !self.type_arg_names_an_index(&ty.kind) =>
                         {
-                            self.error("generic_argument_kind_mismatch");
+                            self.error(
+                                radix_diagnostics::DiagnosticId::GenericArgumentKindMismatch,
+                            );
                             AppliedArg::Size(self.types.intern_index(IndexExpr::Unspecified))
                         }
                         GenericArgExpr::Name(ident)
@@ -974,7 +976,9 @@ impl Lowerer<'_> {
                                     Some(GenericParamKind::Size)
                                 ) =>
                         {
-                            self.error("generic_argument_kind_mismatch");
+                            self.error(
+                                radix_diagnostics::DiagnosticId::GenericArgumentKindMismatch,
+                            );
                             AppliedArg::Size(self.types.intern_index(IndexExpr::Unspecified))
                         }
                         _ => AppliedArg::Size(
@@ -991,8 +995,9 @@ impl Lowerer<'_> {
                         }
                         GenericArgExpr::Type(ty) if matches!(ty.kind, TypeExprKind::Infer) => {
                             self.push_error(
+                                radix_diagnostics::DiagnosticId::PolicyHoleRequiresVia,
                                 crate::SemanticErrorKind::LoweringError,
-                                vec![DiagnosticArg::new("issue", "policy_hole_requires_via")],
+                                Vec::new(),
                                 ty.span,
                             );
                             AppliedArg::Policy(radix_types::GenericPolicyArg::Policy(
@@ -1000,7 +1005,9 @@ impl Lowerer<'_> {
                             ))
                         }
                         _ => {
-                            self.error("generic_argument_kind_mismatch");
+                            self.error(
+                                radix_diagnostics::DiagnosticId::GenericArgumentKindMismatch,
+                            );
                             AppliedArg::Policy(radix_types::GenericPolicyArg::Policy(
                                 self.interner.intern(""),
                             ))
@@ -1028,7 +1035,7 @@ impl Lowerer<'_> {
         match self.lexical_generic_param_kind(ident.name) {
             Some(GenericParamKind::Policy) => radix_types::GenericPolicyArg::Param(ident.name),
             Some(GenericParamKind::Type | GenericParamKind::Size) => {
-                self.error("generic_argument_kind_mismatch");
+                self.error(radix_diagnostics::DiagnosticId::GenericArgumentKindMismatch);
                 radix_types::GenericPolicyArg::Policy(ident.name)
             }
             None => {
@@ -1052,8 +1059,9 @@ impl Lowerer<'_> {
     ) -> radix_types::GenericPolicyArg {
         if self.signature_type_nesting > 0 {
             self.push_error(
+                radix_diagnostics::DiagnosticId::PolicyHoleInSignature,
                 crate::SemanticErrorKind::LoweringError,
-                vec![DiagnosticArg::new("issue", "policy_hole_in_signature")],
+                Vec::new(),
                 span,
             );
             return radix_types::GenericPolicyArg::Policy(self.interner.intern(""));
@@ -1147,7 +1155,7 @@ impl Lowerer<'_> {
                 let args = self.lower_applied_args_directed(decl_kinds.as_deref(), params);
                 return self.types.intern(Type::Applied(type_id, args));
             }
-            self.error("unknown_type_name");
+            self.error(radix_diagnostics::DiagnosticId::UnknownTypeName);
             return self.types.intern(Type::Error);
         };
 
@@ -1158,7 +1166,7 @@ impl Lowerer<'_> {
         }
 
         let Some(symbol) = self.resolver.get_symbol(def_id) else {
-            self.error("missing_type_symbol_info");
+            self.error(radix_diagnostics::DiagnosticId::MissingTypeSymbolInfo);
             return self.types.intern(Type::Error);
         };
 
@@ -1173,13 +1181,13 @@ impl Lowerer<'_> {
                     let body = crate::index::freshen_alias_index_holes(self.types, resolved);
                     self.types.intern(Type::Alias(def_id, body))
                 } else {
-                    self.error("missing_resolved_type_alias");
+                    self.error(radix_diagnostics::DiagnosticId::MissingResolvedTypeAlias);
                     self.types.intern(Type::Error)
                 }
             }
             crate::SymbolKind::TypeParam => self.types.intern(Type::Param(symbol.name)),
             _ => {
-                self.error("type_name_not_type");
+                self.error(radix_diagnostics::DiagnosticId::TypeNameNotType);
                 self.types.intern(Type::Error)
             }
         };
@@ -1310,16 +1318,14 @@ impl Lowerer<'_> {
 
         if let Some(word_count) = crate::numeric_width::parse_words_sugar_count(name_str) {
             if !params.is_empty() {
-                self.error(crate::numeric_width::WidthLowerIssue::Params.issue());
+                self.error(radix_diagnostics::DiagnosticId::SemanticWidthMarkerParams008);
                 return Some(self.types.intern(Type::Error));
             }
             if word_count == 0 || word_count > radix_types::numeric_width::MAX_WORDS_COUNT {
                 self.push_error(
+                    radix_diagnostics::DiagnosticId::WordsCountOutOfRange,
                     crate::SemanticErrorKind::OperandTypesInvalid,
-                    vec![
-                        DiagnosticArg::new("issue", "words_count_out_of_range"),
-                        DiagnosticArg::new("count", word_count.to_string()),
-                    ],
+                    vec![DiagnosticArg::new("count", word_count.to_string())],
                     self.current_span,
                 );
                 return Some(self.types.intern(Type::Error));
@@ -1330,16 +1336,14 @@ impl Lowerer<'_> {
 
         if let Some(page_count) = crate::numeric_width::parse_pages_sugar_count(name_str) {
             if !params.is_empty() {
-                self.error(crate::numeric_width::WidthLowerIssue::Params.issue());
+                self.error(radix_diagnostics::DiagnosticId::SemanticWidthMarkerParams008);
                 return Some(self.types.intern(Type::Error));
             }
             if page_count == 0 || page_count > radix_types::numeric_width::MAX_PAGES_COUNT {
                 self.push_error(
+                    radix_diagnostics::DiagnosticId::PagesCountOutOfRange,
                     crate::SemanticErrorKind::OperandTypesInvalid,
-                    vec![
-                        DiagnosticArg::new("issue", "pages_count_out_of_range"),
-                        DiagnosticArg::new("count", page_count.to_string()),
-                    ],
+                    vec![DiagnosticArg::new("count", page_count.to_string())],
                     self.current_span,
                 );
                 return Some(self.types.intern(Type::Error));
@@ -1350,13 +1354,13 @@ impl Lowerer<'_> {
 
         if let Some((_, bit_count)) = crate::numeric_width::parse_out_of_range_int_width(name_str) {
             if !params.is_empty() {
-                self.error(crate::numeric_width::WidthLowerIssue::Params.issue());
+                self.error(radix_diagnostics::DiagnosticId::SemanticWidthMarkerParams008);
                 return Some(self.types.intern(Type::Error));
             }
             self.push_error(
+                radix_diagnostics::DiagnosticId::IntBitWidthOutOfRange,
                 crate::SemanticErrorKind::OperandTypesInvalid,
                 vec![
-                    DiagnosticArg::new("issue", "int_bit_width_out_of_range"),
                     DiagnosticArg::new("width", name_str.to_owned()),
                     DiagnosticArg::new("count", bit_count.to_string()),
                 ],
@@ -1369,11 +1373,11 @@ impl Lowerer<'_> {
             if crate::numeric_width::has_range_arg(params) {
                 // The policy word is mandatory with a range (`u8<0‥8>` is
                 // refused), so the edge behaviour is always visible.
-                self.error(crate::numeric_width::WidthLowerIssue::RangedPolicyWordRequired.issue());
+                self.error(radix_diagnostics::DiagnosticId::RangedPolicyWordRequired);
                 return Some(self.types.intern(Type::Error));
             }
             let Some(type_params) = generic_type_exprs(params) else {
-                self.error("generic_size_argument_in_type_position");
+                self.error(radix_diagnostics::DiagnosticId::GenericSizeArgumentInTypePosition);
                 return Some(self.types.intern(Type::Error));
             };
             let mut issues = Vec::new();
@@ -1383,11 +1387,11 @@ impl Lowerer<'_> {
                 self.types,
                 &mut |issue| issues.push(issue),
             ) else {
-                self.error("standalone_width_internal");
+                self.error(radix_diagnostics::DiagnosticId::StandaloneWidthInternal);
                 return Some(self.types.intern(Type::Error));
             };
             if let Some(issue) = issues.first() {
-                self.error(issue.issue());
+                self.error(width_lower_diagnostic_id(*issue));
             }
             return Some(ty);
         }
@@ -1395,7 +1399,7 @@ impl Lowerer<'_> {
         // The dynamic SQL-row carrier is a text-keyed map with value cells.
         if head == Some(BuiltinTypeHead::Series) {
             if !params.is_empty() {
-                self.error("series_params");
+                self.error(radix_diagnostics::DiagnosticId::SeriesParams);
                 return Some(self.types.intern(Type::Error));
             }
             let text = self.types.primitive(Primitive::String);
@@ -1405,12 +1409,12 @@ impl Lowerer<'_> {
 
         if head == Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Range)) {
             if params.len() != 1 && params.len() != 2 {
-                self.error("intervallum_arity");
+                self.error(radix_diagnostics::DiagnosticId::IntervalArity);
                 return Some(self.types.intern(Type::Error));
             }
             let bound = self.lower_generic_type_arg(&params[0]);
             if !crate::is_intervallum_bound_type(self.types, bound) {
-                self.error("intervallum_bound");
+                self.error(radix_diagnostics::DiagnosticId::IntervalBound);
                 return Some(self.types.intern(Type::Error));
             }
             let Some(step_arg) = params.get(1) else {
@@ -1419,12 +1423,12 @@ impl Lowerer<'_> {
             let step = match crate::passes::resolve::intervallum_step_index(step_arg, self.types) {
                 Ok(step) => step,
                 Err(issue) => {
-                    self.error(issue);
+                    self.error(sem008_diagnostic_id_from_issue(issue));
                     return Some(self.types.intern(Type::Error));
                 }
             };
             if !crate::passes::resolve::is_integer_intervallum_bound(self.types, bound) {
-                self.error("intervallum_step_bound_not_integer");
+                self.error(radix_diagnostics::DiagnosticId::IntervalStepBoundNotInteger);
                 return Some(self.types.intern(Type::Error));
             }
             return Some(self.types.intervallum_with_step(bound, step));
@@ -1447,11 +1451,11 @@ impl Lowerer<'_> {
                 // Bare `sermo` resolves through the ordinary builtin symbol; only an explicit
                 // opener/reply pair needs the typed conversation carrier here.
                 let Some(def_id) = crate::builtins::frame_types::sermo_def_id(self.resolver) else {
-                    self.error("sermo_missing_builtin");
+                    self.error(radix_diagnostics::DiagnosticId::StreamMissingBuiltin);
                     return Some(self.types.intern(Type::Error));
                 };
                 let [opener, reply] = params else {
-                    self.error("sermo_arity");
+                    self.error(radix_diagnostics::DiagnosticId::StreamArity);
                     return Some(self.types.intern(Type::Error));
                 };
                 let opener = self.lower_generic_type_arg(opener);
@@ -1469,14 +1473,14 @@ impl Lowerer<'_> {
             BuiltinTypeHead::Frame => {
                 let Some(def_id) = crate::builtins::frame_types::scrinium_def_id(self.resolver)
                 else {
-                    self.error("scrinium_missing_builtin");
+                    self.error(radix_diagnostics::DiagnosticId::ScriniumMissingBuiltin);
                     return Some(self.types.intern(Type::Error));
                 };
                 let payload_ty = match params {
                     [] => self.types.primitive(Primitive::Value),
                     [payload] => self.lower_generic_type_arg(payload),
                     _ => {
-                        self.error("scrinium_arity");
+                        self.error(radix_diagnostics::DiagnosticId::ScriniumArity);
                         return Some(self.types.intern(Type::Error));
                     }
                 };
@@ -1492,33 +1496,33 @@ impl Lowerer<'_> {
             }
             BuiltinTypeHead::TensorFamily(TensorFamilyKind::Atomic) => {
                 if params.len() == 1 {
-                    self.error("atomic_compiler_owned_syntax");
+                    self.error(radix_diagnostics::DiagnosticId::AtomicCompilerOwnedSyntax);
                 } else {
-                    self.error("atomic_arity");
+                    self.error(radix_diagnostics::DiagnosticId::SemanticAtomicArity);
                 }
                 Some(self.types.intern(Type::Error))
             }
             BuiltinTypeHead::TensorFamily(TensorFamilyKind::Tensor) => {
                 if params.is_empty() {
-                    self.error("tensor_incomplete");
+                    self.error(radix_diagnostics::DiagnosticId::SemanticTensorIncomplete);
                 } else {
-                    self.error("tensor_missing_figura");
+                    self.error(radix_diagnostics::DiagnosticId::SemanticTensorMissingShape);
                 }
                 Some(self.types.intern(Type::Error))
             }
             BuiltinTypeHead::TensorFamily(TensorFamilyKind::Sparse) => {
                 if params.is_empty() {
-                    self.error("sparsa_incomplete");
+                    self.error(radix_diagnostics::DiagnosticId::SemanticSparsaIncomplete);
                 } else {
-                    self.error("sparsa_missing_figura");
+                    self.error(radix_diagnostics::DiagnosticId::SemanticSparsaMissingShape);
                 }
                 Some(self.types.intern(Type::Error))
             }
             BuiltinTypeHead::TensorFamily(TensorFamilyKind::Matrix) => {
                 if params.is_empty() {
-                    self.error("matrix_incomplete");
+                    self.error(radix_diagnostics::DiagnosticId::SemanticMatrixIncomplete);
                 } else {
-                    self.error("matrix_missing_figura");
+                    self.error(radix_diagnostics::DiagnosticId::SemanticMatrixMissingShape);
                 }
                 Some(self.types.intern(Type::Error))
             }
@@ -1541,7 +1545,7 @@ impl Lowerer<'_> {
             .iter()
             .map(|param| {
                 let GenericArgExpr::Type(param) = param else {
-                    self.error("iuncta_type_arg_shape");
+                    self.error(radix_diagnostics::DiagnosticId::TupleTypeArgShape);
                     return self.types.intern(Type::Error);
                 };
                 if matches!(param.kind, TypeExprKind::UnionHole) {
@@ -1550,7 +1554,7 @@ impl Lowerer<'_> {
                     // position. Reject it here so the issue points at the
                     // offending iuncta element instead of leaking WARN017.
                     self.current_span = param.span;
-                    self.error("iuncta_union_type_arg_unsupported");
+                    self.error(radix_diagnostics::DiagnosticId::TupleUnionTypeArgUnsupported);
                     self.types.intern(Type::Error)
                 } else {
                     self.lower_nested_type(param)
@@ -1566,16 +1570,16 @@ impl Lowerer<'_> {
     /// generic/inference/symbolic placeholders validated on specialization.
     fn lower_complex_type(&mut self, params: &[GenericArgExpr]) -> TypeId {
         if params.len() != 1 {
-            self.error("complex_arity");
+            self.error(radix_diagnostics::DiagnosticId::ComplexArity);
             return self.types.intern(Type::Error);
         }
         let GenericArgExpr::Type(param) = &params[0] else {
-            self.error("complex_component_not_binary_float");
+            self.error(radix_diagnostics::DiagnosticId::ComplexComponentNotBinaryFloat);
             return self.types.intern(Type::Error);
         };
         if matches!(param.kind, TypeExprKind::UnionHole) {
             self.current_span = param.span;
-            self.error("complex_component_not_binary_float");
+            self.error(radix_diagnostics::DiagnosticId::ComplexComponentNotBinaryFloat);
             return self.types.intern(Type::Error);
         }
         let component = self.lower_nested_type(param);
@@ -1583,7 +1587,7 @@ impl Lowerer<'_> {
             Ok(_) => self.types.complex(component),
             Err(issue) => {
                 self.current_span = param.span;
-                self.error(crate::passes::typecheck::complex::complex_component_issue_name(issue));
+                self.error(complex_component_diagnostic_id(issue));
                 self.types.intern(Type::Error)
             }
         }
@@ -1600,7 +1604,7 @@ impl Lowerer<'_> {
         let mut fields = Vec::with_capacity(params.len());
         for arg in params {
             let GenericArgExpr::Type(param) = arg else {
-                self.error("ratio_type_arg_shape");
+                self.error(radix_diagnostics::DiagnosticId::RatioTypeArgShape);
                 continue;
             };
             let Some(label) = param.iuncta_label.as_ref() else {
@@ -1608,7 +1612,7 @@ impl Lowerer<'_> {
             };
             let ty = if matches!(param.kind, TypeExprKind::UnionHole) {
                 self.current_span = param.span;
-                self.error("ratio_union_type_arg_unsupported");
+                self.error(radix_diagnostics::DiagnosticId::RatioUnionTypeArgUnsupported);
                 self.types.intern(Type::Error)
             } else {
                 self.lower_nested_type(param)
@@ -1673,7 +1677,7 @@ impl Lowerer<'_> {
         params: &[GenericArgExpr],
     ) -> TypeId {
         if !params.is_empty() {
-            self.error("primitive_params");
+            self.error(radix_diagnostics::DiagnosticId::PrimitiveParams);
             return self.types.intern(Type::Error);
         }
         self.types.tensor_edge_policy(policy)
@@ -1690,7 +1694,7 @@ impl Lowerer<'_> {
             return self.lower_bounded_primitive(prim, params);
         }
         let Some(type_params) = generic_type_exprs(params) else {
-            self.error("generic_size_argument_in_type_position");
+            self.error(radix_diagnostics::DiagnosticId::GenericSizeArgumentInTypePosition);
             return self.types.intern(Type::Error);
         };
         // WHY: `instans<ms|us|ns>` uses reserved precision markers, parallel to
@@ -1709,7 +1713,7 @@ impl Lowerer<'_> {
             return ty;
         }
         if !params.is_empty() {
-            self.error("primitive_params");
+            self.error(radix_diagnostics::DiagnosticId::PrimitiveParams);
             return self.types.intern(Type::Error);
         }
         self.types.primitive(prim)
@@ -1725,11 +1729,9 @@ impl Lowerer<'_> {
                     && (*n == 0 || *n > radix_types::numeric_width::MAX_WORDS_COUNT)
                 {
                     self.push_error(
+                        radix_diagnostics::DiagnosticId::WordsCountOutOfRange,
                         crate::SemanticErrorKind::OperandTypesInvalid,
-                        vec![
-                            DiagnosticArg::new("issue", "words_count_out_of_range"),
-                            DiagnosticArg::new("count", n.to_string()),
-                        ],
+                        vec![DiagnosticArg::new("count", n.to_string())],
                         self.current_span,
                     );
                     return self.types.intern(Type::Error);
@@ -1737,7 +1739,7 @@ impl Lowerer<'_> {
                 self.types.words(count)
             }
             _ => {
-                self.error("primitive_params");
+                self.error(radix_diagnostics::DiagnosticId::PrimitiveParams);
                 self.types.intern(Type::Error)
             }
         }
@@ -1753,11 +1755,9 @@ impl Lowerer<'_> {
                     && (*n == 0 || *n > radix_types::numeric_width::MAX_PAGES_COUNT)
                 {
                     self.push_error(
+                        radix_diagnostics::DiagnosticId::PagesCountOutOfRange,
                         crate::SemanticErrorKind::OperandTypesInvalid,
-                        vec![
-                            DiagnosticArg::new("issue", "pages_count_out_of_range"),
-                            DiagnosticArg::new("count", n.to_string()),
-                        ],
+                        vec![DiagnosticArg::new("count", n.to_string())],
                         self.current_span,
                     );
                     return self.types.intern(Type::Error);
@@ -1765,7 +1765,7 @@ impl Lowerer<'_> {
                 self.types.pages(count)
             }
             _ => {
-                self.error("primitive_params");
+                self.error(radix_diagnostics::DiagnosticId::PrimitiveParams);
                 self.types.intern(Type::Error)
             }
         }
@@ -1783,7 +1783,7 @@ impl Lowerer<'_> {
                 if prim == Primitive::Ascii
                     && generic_arg_is_ascii_format_hint(capacity, self.interner) =>
             {
-                self.error("ascii_format_hint_not_capacity");
+                self.error(radix_diagnostics::DiagnosticId::SemanticAsciiFormatHintNotCapacity);
                 self.types.intern(Type::Error)
             }
             [capacity] => {
@@ -1794,13 +1794,13 @@ impl Lowerer<'_> {
                     Primitive::Ascii => self.types.bounded_ascii(capacity),
                     Primitive::String => self.types.bounded_textus(capacity),
                     _ => {
-                        self.error("primitive_params");
+                        self.error(radix_diagnostics::DiagnosticId::PrimitiveParams);
                         self.types.intern(Type::Error)
                     }
                 }
             }
             _ => {
-                self.error("primitive_params");
+                self.error(radix_diagnostics::DiagnosticId::PrimitiveParams);
                 self.types.intern(Type::Error)
             }
         }
@@ -1992,12 +1992,12 @@ impl Lowerer<'_> {
             },
         ) {
             if let Some(issue) = ranged_issue {
-                self.error(issue.issue());
+                self.error(width_lower_diagnostic_id(issue));
             }
             return ty;
         }
         let Some(type_params) = generic_type_exprs(params) else {
-            self.error("generic_size_argument_in_type_position");
+            self.error(radix_diagnostics::DiagnosticId::GenericSizeArgumentInTypePosition);
             return self.types.intern(Type::Error);
         };
         let mut issues = Vec::new();
@@ -2005,7 +2005,7 @@ impl Lowerer<'_> {
             issues.push(issue);
         });
         if let Some(issue) = issues.first() {
-            self.error(issue.issue());
+            self.error(width_lower_diagnostic_id(*issue));
         }
         ty
     }
@@ -2027,7 +2027,7 @@ impl Lowerer<'_> {
             return self.lower_queue_stack_type(collection, params);
         }
         if !collection.accepts_arity(params.len()) {
-            self.error(collection.arity_issue());
+            self.error(collection_arity_diagnostic_id(collection));
             return self.types.intern(Type::Error);
         }
         let lowered = params
@@ -2055,7 +2055,7 @@ impl Lowerer<'_> {
                     issue.get_or_insert(found);
                 });
                 if let Some(issue) = issue {
-                    self.error(issue.issue());
+                    self.error(width_lower_diagnostic_id(issue));
                 }
                 ty
             }
@@ -2067,7 +2067,7 @@ impl Lowerer<'_> {
                 self.types.bounded_array(elem, capacity)
             }
             _ => {
-                self.error(CollectionKind::List.arity_issue());
+                self.error(collection_arity_diagnostic_id(CollectionKind::List));
                 self.types.intern(Type::Error)
             }
         }
@@ -2089,7 +2089,7 @@ impl Lowerer<'_> {
                     CollectionKind::Queue => self.types.queue(elem),
                     CollectionKind::Stack => self.types.stack(elem),
                     _ => {
-                        self.error(collection.arity_issue());
+                        self.error(collection_arity_diagnostic_id(collection));
                         self.types.intern(Type::Error)
                     }
                 }
@@ -2103,13 +2103,13 @@ impl Lowerer<'_> {
                     CollectionKind::Queue => self.types.bounded_queue(elem, capacity),
                     CollectionKind::Stack => self.types.bounded_stack(elem, capacity),
                     _ => {
-                        self.error(collection.arity_issue());
+                        self.error(collection_arity_diagnostic_id(collection));
                         self.types.intern(Type::Error)
                     }
                 }
             }
             _ => {
-                self.error(collection.arity_issue());
+                self.error(collection_arity_diagnostic_id(collection));
                 self.types.intern(Type::Error)
             }
         }
@@ -2159,11 +2159,11 @@ impl Lowerer<'_> {
     /// members, and missing required arguments diagnose and return an error type.
     fn lower_qualified_type(&mut self, path: &[Ident], params: &[GenericArgExpr]) -> TypeId {
         let Some((namespace, type_name)) = path.first().zip(path.last()) else {
-            self.error("empty_qualified_type_path");
+            self.error(radix_diagnostics::DiagnosticId::EmptyQualifiedTypePath);
             return self.types.intern(Type::Error);
         };
         let Some(namespace_def_id) = self.resolver.lookup(namespace.name) else {
-            self.error("unknown_namespace");
+            self.error(radix_diagnostics::DiagnosticId::SemanticUnknownNamespace008);
             return self.types.intern(Type::Error);
         };
         if !matches!(
@@ -2172,7 +2172,7 @@ impl Lowerer<'_> {
                 .map(|symbol| symbol.kind),
             Some(crate::SymbolKind::Module)
         ) {
-            self.error("qualified_type_prefix_not_namespace");
+            self.error(radix_diagnostics::DiagnosticId::SemanticQualifiedTypePrefixNotNamespace008);
             return self.types.intern(Type::Error);
         }
         if let Some(type_id) = self
@@ -2194,7 +2194,7 @@ impl Lowerer<'_> {
                 // admitted only where construction infers the witnesses.
                 let declares_params = decl_kinds.as_ref().is_some_and(|kinds| !kinds.is_empty());
                 if declares_params && !self.allow_bare_generic_construction {
-                    self.error("generic_argument_arity_mismatch");
+                    self.error(radix_diagnostics::DiagnosticId::GenericArgumentArityMismatch);
                     return self.types.intern(Type::Error);
                 }
                 return type_id;
@@ -2232,7 +2232,12 @@ impl Lowerer<'_> {
             }
             return self.types.intern(Type::Applied(type_id, args));
         }
-        self.error("unknown qualified type");
+        self.push_error(
+            radix_diagnostics::DiagnosticId::UnknownQualifiedType,
+            crate::SemanticErrorKind::TypeUndefined,
+            Vec::new(),
+            self.current_span,
+        );
         self.types.intern(Type::Error)
     }
 
@@ -2244,7 +2249,7 @@ impl Lowerer<'_> {
         if !crate::numeric_width::is_unbounded_integer_type(self.types, elem_ty) {
             return false;
         }
-        self.error(crate::numeric_width::TENSOR_ELEMENT_UNBOUNDED_ISSUE);
+        self.error(radix_diagnostics::DiagnosticId::TensorElementUnbounded);
         true
     }
 
@@ -2315,7 +2320,7 @@ impl Lowerer<'_> {
             return self.types.intern(Type::Error);
         }
         if !crate::numeric_width::is_tensor_numeric_element(self.types, elem_ty) {
-            self.error("sparsa_element_non_numeric");
+            self.error(radix_diagnostics::DiagnosticId::SparsaElementNotNumeric);
             return self.types.intern(Type::Error);
         }
         match self.lower_figura_expr(figura) {
@@ -2334,7 +2339,7 @@ impl Lowerer<'_> {
     fn lower_atomic_type(&mut self, elem: &TypeExpr) -> TypeId {
         let elem_ty = self.lower_nested_type(elem);
         if !crate::is_atomic_element_type(self.types, elem_ty) {
-            self.error("atomic_element");
+            self.error(radix_diagnostics::DiagnosticId::SemanticAtomicElement);
             return self.types.intern(Type::Error);
         }
         self.types.atomic(elem_ty)
@@ -2423,13 +2428,8 @@ impl Lowerer<'_> {
                         {
                             let name = self.interner.resolve(ident.name).to_owned();
                             self.error_with_args_at(
-                                vec![
-                                    DiagnosticArg::new(
-                                        "issue",
-                                        ISSUE_ANNOTATION_EXTENT_BARE_VALUE_NAME,
-                                    ),
-                                    DiagnosticArg::new("name", name),
-                                ],
+                                radix_diagnostics::DiagnosticId::AnnotationExtentBareValueName,
+                                vec![DiagnosticArg::new("name", name)],
                                 ident.span,
                             );
                         }
@@ -2523,6 +2523,87 @@ impl Lowerer<'_> {
             None => Ok(term),
         }
     }
+}
+
+/// Map a typed numeric-width lowering failure to its central [`radix_diagnostics::DiagnosticId`].
+const fn width_lower_diagnostic_id(
+    issue: crate::numeric_width::WidthLowerIssue,
+) -> radix_diagnostics::DiagnosticId {
+    use crate::numeric_width::WidthLowerIssue;
+    use radix_diagnostics::DiagnosticId;
+    match issue {
+        WidthLowerIssue::Params => DiagnosticId::SemanticWidthMarkerParams008,
+        WidthLowerIssue::RemovedDecimalWidth => DiagnosticId::SemanticRemovedDecimalWidthD32008,
+        WidthLowerIssue::ModularWordRequired => DiagnosticId::ModularWordWidthRequired,
+        WidthLowerIssue::ModularWordShape => DiagnosticId::ModularWordWidthShape,
+        WidthLowerIssue::ModularWordUnsupported => DiagnosticId::UnsupportedModularWordWidth,
+        WidthLowerIssue::ModularWordUnsignedRequired => {
+            DiagnosticId::ModularWordUnsignedWidthRequired
+        }
+        WidthLowerIssue::SaturatingWordRequired => DiagnosticId::SaturatingWordWidthRequired,
+        WidthLowerIssue::SaturatingWordShape => DiagnosticId::SaturatingWordWidthShape,
+        WidthLowerIssue::SaturatingWordUnsupported => DiagnosticId::UnsupportedSaturatingWordWidth,
+        WidthLowerIssue::TrappingWordRequired => DiagnosticId::TrappingWordWidthRequired,
+        WidthLowerIssue::TrappingWordShape => DiagnosticId::TrappingWordWidthShape,
+        WidthLowerIssue::TrappingWordUnsupported => DiagnosticId::UnsupportedTrappingWordWidth,
+        WidthLowerIssue::RangedBoundNotConstant => DiagnosticId::RangedPolicyBoundNotConstant,
+        WidthLowerIssue::RangedBoundValueName => DiagnosticId::RangedPolicyBoundValueName,
+        WidthLowerIssue::RangedPolicyWordRequired => DiagnosticId::RangedPolicyWordRequired,
+        WidthLowerIssue::RangedArity => DiagnosticId::RangedPolicyArity,
+        WidthLowerIssue::RangedEmpty => DiagnosticId::RangedPolicyRangeEmpty,
+        WidthLowerIssue::RangedOutsideWidth => DiagnosticId::RangedPolicyRangeOutsideWidth,
+        WidthLowerIssue::RangedUnsignedNegative => DiagnosticId::RangedPolicyUnsignedNegativeBound,
+        WidthLowerIssue::RangedWidthUnsupported => DiagnosticId::RangedPolicyWidthUnsupported,
+        WidthLowerIssue::RangedFloatBoundOnInteger => {
+            DiagnosticId::RangedPolicyFloatBoundIntegerWidth
+        }
+        WidthLowerIssue::RangedListBoundNotConstant => DiagnosticId::RangedListBoundNotConstant,
+        WidthLowerIssue::RangedListEmpty => DiagnosticId::RangedListRangeEmpty,
+        WidthLowerIssue::RangedListBoundNegative => DiagnosticId::RangedListBoundNegative,
+        WidthLowerIssue::RangedListPolicyWord => DiagnosticId::RangedListPolicyWord,
+        WidthLowerIssue::ParamFloatExtentNotStatic => DiagnosticId::ParamFloatExtentNotStatic,
+        WidthLowerIssue::ParamFloatInvalidFormat => DiagnosticId::ParamFloatInvalidFormat,
+        WidthLowerIssue::ParamIntExtentNotStatic => DiagnosticId::ParamIntExtentNotStatic,
+        WidthLowerIssue::ParamIntInvalidWidth => DiagnosticId::ParamIntInvalidWidth,
+    }
+}
+
+/// Map a collection family's arity failure to its central [`radix_diagnostics::DiagnosticId`].
+const fn collection_arity_diagnostic_id(
+    collection: CollectionKind,
+) -> radix_diagnostics::DiagnosticId {
+    use radix_diagnostics::DiagnosticId;
+    match collection {
+        CollectionKind::List => DiagnosticId::ListArity,
+        CollectionKind::Map => DiagnosticId::MapArity,
+        CollectionKind::Ledger => DiagnosticId::TabulaeArity,
+        CollectionKind::Set => DiagnosticId::CopiaArity,
+        CollectionKind::Promise => DiagnosticId::PromiseArity,
+        CollectionKind::Cursor => DiagnosticId::CursorArity,
+        CollectionKind::Queue => DiagnosticId::QueueArity,
+        CollectionKind::Stack => DiagnosticId::StackArity,
+    }
+}
+
+/// Map a `complex<T>` component validation failure to its central [`radix_diagnostics::DiagnosticId`].
+const fn complex_component_diagnostic_id(
+    issue: radix_types::ComplexComponentIssue,
+) -> radix_diagnostics::DiagnosticId {
+    use radix_diagnostics::DiagnosticId;
+    use radix_types::ComplexComponentIssue;
+    match issue {
+        ComplexComponentIssue::UnsignedFloat => DiagnosticId::ComplexComponentUnsignedFloat,
+        ComplexComponentIssue::ExponentOnlyFloat => DiagnosticId::ComplexComponentExponentOnlyFloat,
+        ComplexComponentIssue::PolicyFloat => DiagnosticId::ComplexComponentPolicyFloat,
+        ComplexComponentIssue::NotBinaryFloat => DiagnosticId::ComplexComponentNotBinaryFloat,
+    }
+}
+
+/// Bridge a legacy `SEM008` issue returned by a sibling `passes::resolve` validator
+/// until `passes::resolve` switches directly to `DiagnosticId`.
+fn sem008_diagnostic_id_from_issue(issue: &str) -> radix_diagnostics::DiagnosticId {
+    radix_diagnostics::lookup_by_legacy("SEM008", Some(issue))
+        .unwrap_or(radix_diagnostics::DiagnosticId::UnknownLoweringError)
 }
 
 #[cfg(test)]

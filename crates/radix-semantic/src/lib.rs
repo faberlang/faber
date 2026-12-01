@@ -797,11 +797,11 @@ pub fn analyze_with_cli(
         Ok(skipped) => {
             for skip in skipped {
                 diagnostics.push(
-                    SemanticError::structured(
+                    SemanticError::from_id(
+                        radix_diagnostics::DiagnosticId::FileInterfaceExportSkipped,
                         SemanticErrorKind::Warning(WarningKind::FileInterfaceExportSkipped),
                         radix_lexer::Span::default(),
                     )
-                    .with_arg("issue", "file_interface_export_skipped")
                     .with_arg("namespace", skip.namespace)
                     .with_arg("export", skip.export)
                     .with_arg("reason", skip.reason)
@@ -822,20 +822,21 @@ pub fn analyze_with_cli(
         }
         Err(err) => {
             // Preserve a diagnostic for hard interface-install failures as well
-            // as skipped exports. Sanitize debug detail for the issue argument;
-            // retain the original detail separately for structured consumers.
+            // as skipped exports. Attach the central DiagnosticId while keeping
+            // the sanitized debug detail issue during the transition bridge.
             let detail = format!("{err:?}")
                 .chars()
                 .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
                 .collect::<String>();
-            diagnostics.push(
-                SemanticError::structured(
-                    SemanticErrorKind::TypeUndefined,
-                    radix_lexer::Span::default(),
-                )
-                .with_arg("issue", format!("file_interface_import_failed_{detail}"))
-                .with_arg("error", format!("{err:?}")),
-            );
+            let mut semantic_error = SemanticError::structured(
+                SemanticErrorKind::TypeUndefined,
+                radix_lexer::Span::default(),
+            )
+            .with_arg("issue", format!("file_interface_import_failed_{detail}"))
+            .with_arg("error", format!("{err:?}"));
+            semantic_error.diagnostic_id =
+                Some(radix_diagnostics::DiagnosticId::FileInterfaceImportFailed);
+            diagnostics.push(semantic_error);
         }
     }
 
@@ -909,6 +910,7 @@ pub fn analyze_with_cli(
 
     for err in lower_errors {
         let mut semantic_error = SemanticError::structured(err.kind, err.span);
+        semantic_error.diagnostic_id = err.diagnostic_id;
         semantic_error.args.extend(err.args);
         diagnostics.push(semantic_error);
     }

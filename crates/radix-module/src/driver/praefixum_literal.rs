@@ -55,7 +55,7 @@ impl<'u> LiteralBuilder<'u> {
 
     /// Use the same site-local rejection for unsupported shapes and missing struct metadata.
     fn not_literal(&self) -> SemanticError {
-        invalid("praefixum_result_not_literal", self.span)
+        invalid(radix_diagnostics::DiagnosticId::ComptimeResultNotLiteral, self.span)
     }
 
     /// Allocate a typed node; the site span avoids inventing target-code source locations.

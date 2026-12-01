@@ -168,7 +168,7 @@ fn evaluation_function(
         _ => None,
     })
     .flatten()
-    .ok_or_else(|| invalid("praefixum_unsupported", span))?;
+    .ok_or_else(|| invalid(radix_diagnostics::DiagnosticId::ComptimeUnsupported, span))?;
     let symbol = unit.interner.intern("praefixum_evaluatio");
     let id = radix_hir::HirId(semantic::passes::statics::max_hir_id(&unit.hir) + 1);
     Ok((
@@ -202,7 +202,7 @@ fn lower_and_run(unit: &AnalyzedModule, span: Span) -> Result<Value, SemanticErr
         let detail = errors
             .first()
             .map_or_else(|| "MIR lowering failed".to_owned(), |error| error.message.clone());
-        invalid("praefixum_unsupported", span).with_arg("detail", detail)
+        invalid(radix_diagnostics::DiagnosticId::ComptimeUnsupported, span).with_arg("detail", detail)
     })?;
     let Some(function_id) = lowered
         .validated
@@ -212,7 +212,9 @@ fn lower_and_run(unit: &AnalyzedModule, span: Span) -> Result<Value, SemanticErr
         .find(|function| function.source == Some(EVALUATION_DEF_ID))
         .map(|function| function.id)
     else {
-        return Err(invalid("praefixum_unsupported", span).with_arg("detail", "no lowered body"));
+        return Err(
+            invalid(radix_diagnostics::DiagnosticId::ComptimeUnsupported, span).with_arg("detail", "no lowered body")
+        );
     };
 
     run_linked_function(&lowered.validated, function_id, span)
@@ -255,7 +257,8 @@ pub fn run_linked_function(
     function_id: MirFunctionId,
     span: Span,
 ) -> Result<Value, SemanticError> {
-    let unsupported = |detail: String| invalid("praefixum_unsupported", span).with_arg("detail", detail);
+    let unsupported =
+        |detail: String| invalid(radix_diagnostics::DiagnosticId::ComptimeUnsupported, span).with_arg("detail", detail);
     let context = validated.validation();
     let Some(interner) = context.interner.as_interner() else {
         return Err(unsupported("no interner".to_owned()));
@@ -278,7 +281,7 @@ pub fn run_linked_function(
     let runtime = runtime.symbols();
     let image = radix_mir_clif::emit_jit_value(validated, interner, &runtime, function_id).map_err(|error| {
         if error.shape == radix_mir_clif::NO_VALUE_SHAPE {
-            invalid("praefixum_no_result", span)
+            invalid(radix_diagnostics::DiagnosticId::ComptimeNoResult, span)
         } else {
             unsupported(error.message)
         }
@@ -325,8 +328,10 @@ pub fn run_linked_function(
             Some((_, reason)) => Err(unsupported(String::from_utf8_lossy(reason).into_owned())),
             None => Err(unsupported("empty evaluation result".to_owned())),
         },
-        Outcome::Failed(message) => Err(invalid("praefixum_failed", span).with_arg("message", message)),
-        Outcome::TimedOut => Err(invalid("praefixum_step_limit", span)
+        Outcome::Failed(message) => {
+            Err(invalid(radix_diagnostics::DiagnosticId::ComptimeFailed, span).with_arg("message", message))
+        }
+        Outcome::TimedOut => Err(invalid(radix_diagnostics::DiagnosticId::ComptimeStepLimit, span)
             .with_arg("limit", format!("{} seconds", PRAEFIXUM_TIME_BUDGET.as_secs()))),
         Outcome::Unavailable(reason) => Err(unsupported(reason)),
     }

@@ -138,6 +138,7 @@ pub fn analyze_source_with_config(source: &str, config: PassConfig) -> AnalyzedF
                 kind: crate::SemanticErrorKind::LoweringError,
                 args: err.args.clone(),
                 span: err.span,
+                diagnostic_id: err.diagnostic_id,
             })
             .collect();
         return AnalyzedFixture {

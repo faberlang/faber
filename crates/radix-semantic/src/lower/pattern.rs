@@ -70,7 +70,7 @@ pub fn lower_pattern(lowerer: &mut Lowerer, pattern: &Pattern) -> HirPattern {
 /// tree ineligible to continue through the normal analysis pipeline.
 fn reject_mutable_pattern_binding(lowerer: &mut Lowerer, mutability: AstMutability) {
     if mutability == AstMutability::Mutable {
-        lowerer.error("mutable_pattern_binding");
+        lowerer.error(radix_diagnostics::DiagnosticId::MutablePatternBinding);
     }
 }
 
@@ -254,7 +254,7 @@ fn lower_type_pattern(
         }) => {
             reject_mutable_pattern_binding(lowerer, *mutability);
             let Some(field) = bindings.first() else {
-                lowerer.error("type_pattern_binding_required");
+                lowerer.error(radix_diagnostics::DiagnosticId::TypePatternBindingRequired);
                 return HirPattern::TypeTest {
                     ty,
                     candidate,
@@ -262,7 +262,7 @@ fn lower_type_pattern(
                 };
             };
             if bindings.len() > 1 {
-                lowerer.error("type_pattern_binding_arity");
+                lowerer.error(radix_diagnostics::DiagnosticId::TypePatternBindingArity);
             }
             let name = field.alias.as_ref().unwrap_or(&field.name);
             if lowerer.interner.resolve(name.name) == "?" {
@@ -304,7 +304,7 @@ fn lower_family_pattern(
         }) => {
             reject_mutable_pattern_binding(lowerer, *mutability);
             let Some(field) = bindings.first() else {
-                lowerer.error("type_pattern_binding_required");
+                lowerer.error(radix_diagnostics::DiagnosticId::TypePatternBindingRequired);
                 return HirPattern::Family {
                     family,
                     binding: None,
@@ -312,7 +312,7 @@ fn lower_family_pattern(
                 };
             };
             if bindings.len() > 1 {
-                lowerer.error("type_pattern_binding_arity");
+                lowerer.error(radix_diagnostics::DiagnosticId::TypePatternBindingArity);
             }
             let name = field.alias.as_ref().unwrap_or(&field.name);
             if lowerer.interner.resolve(name.name) == "?" {
@@ -481,7 +481,7 @@ fn lower_ident_pattern(
 fn lower_path_pattern(lowerer: &mut Lowerer, path: &PathPattern) -> HirPattern {
     lowerer.current_span = path.span;
     let Some(last) = path.segments.last() else {
-        lowerer.error("empty_path_pattern");
+        lowerer.error(radix_diagnostics::DiagnosticId::EmptyPathPattern);
         return HirPattern::Wildcard;
     };
     let def_id = if path.segments.len() >= 3 {
@@ -496,7 +496,7 @@ fn lower_path_pattern(lowerer: &mut Lowerer, path: &PathPattern) -> HirPattern {
             crate::QualifiedVariantPathLookup::Variant(def_id) => def_id,
             crate::QualifiedVariantPathLookup::UnknownVariant
             | crate::QualifiedVariantPathLookup::NotQualified => {
-                lowerer.error("unknown_variant");
+                lowerer.error(radix_diagnostics::DiagnosticId::LowerUnknownVariant);
                 return HirPattern::Wildcard;
             }
         }
@@ -521,7 +521,7 @@ fn lower_path_pattern(lowerer: &mut Lowerer, path: &PathPattern) -> HirPattern {
             match lowerer.resolver.qualified_variant_path(&symbols) {
                 crate::QualifiedVariantPathLookup::Variant(def_id) => def_id,
                 crate::QualifiedVariantPathLookup::UnknownVariant => {
-                    lowerer.error("unknown_variant");
+                    lowerer.error(radix_diagnostics::DiagnosticId::LowerUnknownVariant);
                     return HirPattern::Wildcard;
                 }
                 crate::QualifiedVariantPathLookup::NotQualified => {
@@ -671,20 +671,20 @@ pub fn lower_literal(lowerer: &mut Lowerer, lit: &Literal, span: Span) -> HirPat
     lowerer.current_span = span;
     let literal = match lit {
         Literal::JsonValue(_) => {
-            lowerer.error("json_valor_pattern");
+            lowerer.error(radix_diagnostics::DiagnosticId::JsonValorPattern);
             HirLiteral::Nil
         }
         Literal::Regex(_) => {
-            lowerer.error("regex_literal_pattern");
+            lowerer.error(radix_diagnostics::DiagnosticId::RegexLiteralPattern);
             HirLiteral::Nil
         }
         Literal::Template(_) => {
-            lowerer.error("forma_literal_pattern");
+            lowerer.error(radix_diagnostics::DiagnosticId::ShapeLiteralPattern);
             HirLiteral::Nil
         }
         // NaN never equals itself, so a NaN pattern could never match.
         Literal::NaN => {
-            lowerer.error("nan_pattern");
+            lowerer.error(radix_diagnostics::DiagnosticId::NanPattern);
             HirLiteral::Nil
         }
         _ => match super::literal::literal_to_hir(lit, lowerer.interner) {
@@ -725,7 +725,7 @@ pub fn lower_negated_literal(lowerer: &mut Lowerer, lit: &Literal, span: Span) -
         HirPattern::Literal(HirLiteral::Nil) => HirPattern::Literal(HirLiteral::Nil),
         _ => {
             lowerer.current_span = span;
-            lowerer.error("elige_case_value_shape");
+            lowerer.error(radix_diagnostics::DiagnosticId::SwitchCaseValueShape);
             HirPattern::Wildcard
         }
     }

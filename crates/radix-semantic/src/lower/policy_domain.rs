@@ -9,14 +9,11 @@
 //! yields no domain rather than widening the parameter to every word.
 
 use crate::{Resolver, SemanticError, SemanticErrorKind, SymbolKind};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::DefId;
 use radix_lexer::Symbol;
 use radix_syntax::{GenericParamDefault, TypeParamDomain};
 use radix_types::PolicyDomain;
-
-const ISSUE_UNKNOWN_TYPE: &str = "unknown_type";
-const ISSUE_DUPLICATE_MEMBER: &str = "policy_domain_duplicate_member";
-const ISSUE_ARG_OUTSIDE_DOMAIN: &str = "policy_arg_outside_domain";
 
 /// Resolve one written domain and validate its member list and default.
 ///
@@ -34,10 +31,11 @@ pub(crate) fn resolve_policy_domain(
         TypeParamDomain::Named(ident) => match resolve_named_members(resolver, ident.name) {
             Some(members) => members,
             None => {
-                errors.push(
-                    SemanticError::structured(SemanticErrorKind::TypeUndefined, ident.span)
-                        .with_arg("issue", ISSUE_UNKNOWN_TYPE),
-                );
+                errors.push(SemanticError::from_id(
+                    DiagnosticId::UnknownType,
+                    SemanticErrorKind::TypeUndefined,
+                    ident.span,
+                ));
                 return None;
             }
         },
@@ -47,13 +45,11 @@ pub(crate) fn resolve_policy_domain(
                     .iter()
                     .any(|earlier| earlier.name == member.name)
                 {
-                    errors.push(
-                        SemanticError::structured(
-                            SemanticErrorKind::OperandTypesInvalid,
-                            member.span,
-                        )
-                        .with_arg("issue", ISSUE_DUPLICATE_MEMBER),
-                    );
+                    errors.push(SemanticError::from_id(
+                        DiagnosticId::PolicyDomainDuplicateMember,
+                        SemanticErrorKind::OperandTypesInvalid,
+                        member.span,
+                    ));
                 }
             }
             written.iter().map(|member| member.name).collect()
@@ -62,10 +58,11 @@ pub(crate) fn resolve_policy_domain(
 
     if let Some(GenericParamDefault::Policy(member, _)) = default {
         if !members.contains(&member.name) {
-            errors.push(
-                SemanticError::structured(SemanticErrorKind::OperandTypesInvalid, member.span)
-                    .with_arg("issue", ISSUE_ARG_OUTSIDE_DOMAIN),
-            );
+            errors.push(SemanticError::from_id(
+                DiagnosticId::PolicyArgOutsideDomain,
+                SemanticErrorKind::OperandTypesInvalid,
+                member.span,
+            ));
         }
     }
 

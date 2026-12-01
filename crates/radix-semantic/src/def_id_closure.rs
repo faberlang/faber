@@ -18,7 +18,7 @@
 
 use crate::resolved_use::ResolvedUseIndex;
 use handroll::{FxHashMap, FxHashSet};
-use radix_diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase};
+use radix_diagnostics::{Diagnostic, DiagnosticId, DiagnosticPhase};
 use radix_hir::DefId;
 
 /// Diagnostic code `DEFID001` identifying a referenced definition absent from an emission table.
@@ -80,18 +80,15 @@ pub fn missing_emit_def_diagnostic(def_id: DefId, name: Option<&str>, file: &str
             "definition id {id} is referenced after semantic analysis but missing from the emit def table"
         ),
     };
-    let mut args = vec![
-        DiagnosticArg::new("issue", DEF_ID_CLOSURE_ISSUE),
-        DiagnosticArg::new("def_id", id),
-    ];
+    let mut diag =
+        Diagnostic::from_id_bridged_with_message(DiagnosticId::EmitDefTableMissing, message)
+            .with_phase(DiagnosticPhase::Analysis)
+            .with_arg("def_id", id)
+            .with_file(file.to_owned());
     if let Some(name) = name.filter(|name| !name.is_empty()) {
-        args.push(DiagnosticArg::new("def_name", name));
+        diag = diag.with_arg("def_name", name);
     }
-    Diagnostic::error(message)
-        .with_phase(DiagnosticPhase::Analysis)
-        .with_code(DEF_ID_CLOSURE_CODE)
-        .with_args(args)
-        .with_file(file.to_owned())
+    diag
 }
 
 /// Borrow a display name for a missing definition from same-unit naming metadata.

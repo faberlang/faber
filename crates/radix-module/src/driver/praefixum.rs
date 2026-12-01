@@ -110,7 +110,7 @@ mod evaluation {
         let mut errors = Vec::new();
         for (site, import) in order.iter().zip(&reached) {
             let outcome = match import {
-                Some(reference) => Err(invalid("praefixum_import_unavailable", site.span)
+                Some(reference) => Err(invalid(radix_diagnostics::DiagnosticId::ComptimeImportUnavailable, site.span)
                     .with_arg("callee", spell_import(unit, reference))),
                 None => evaluate_site(unit, site.def_id, site.span),
             };
@@ -197,12 +197,12 @@ mod evaluation {
                         spell_import(unit, &reference),
                     ];
                     hops.extend(chain.into_iter().skip(1));
-                    return Err(invalid("praefixum_forbidden", reference.span)
+                    return Err(invalid(radix_diagnostics::DiagnosticId::ComptimeForbidden, reference.span)
                         .with_arg("effect", effect)
                         .with_arg("chain", hops.join(" → ")));
                 }
                 ImportedCallee::Unavailable => {
-                    return Err(invalid("praefixum_import_unavailable", site.span)
+                    return Err(invalid(radix_diagnostics::DiagnosticId::ComptimeImportUnavailable, site.span)
                         .with_arg("callee", spell_import(unit, &reference)));
                 }
             }
@@ -262,9 +262,9 @@ mod evaluation {
         }
     }
 
-    /// Construct the shared semantic error category with a machine-readable evaluation issue.
-    pub(crate) fn invalid(issue: &'static str, span: Span) -> SemanticError {
-        SemanticError::structured(SemanticErrorKind::PraefixumInvalid, span).with_arg("issue", issue)
+    /// Construct the shared semantic error category with a central-registry [`DiagnosticId`].
+    pub(crate) fn invalid(id: radix_diagnostics::DiagnosticId, span: Span) -> SemanticError {
+        SemanticError::from_id(id, SemanticErrorKind::PraefixumInvalid, span)
     }
 
     /// Run `f` on the initializer slot of a site: a top-level constant, a
@@ -381,12 +381,12 @@ mod evaluation {
         let literal = {
             let declared = with_initializer_mut(unit, def_id, |init| init.ty)
                 .flatten()
-                .ok_or_else(|| invalid("praefixum_result_not_literal", span))?;
+                .ok_or_else(|| invalid(radix_diagnostics::DiagnosticId::ComptimeResultNotLiteral, span))?;
             let mut builder = super::literal::LiteralBuilder::new(unit, span);
             builder.build(value, declared)?
         };
         let Some(authored) = with_initializer_mut(unit, def_id, |init| std::mem::replace(init, literal)) else {
-            return Err(invalid("praefixum_unsupported", span));
+            return Err(invalid(radix_diagnostics::DiagnosticId::ComptimeUnsupported, span));
         };
         // The authored body left the live HIR: drop presentation and
         // resolution records its dead Defs/Hirs/anchors own, or FHIR

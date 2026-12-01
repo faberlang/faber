@@ -13,7 +13,7 @@
 //! promotion are caller policies, not mutations performed by this carrier. `Display` prints the
 //! debug form of the kind only, not a complete user-facing diagnostic.
 
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::{DiagnosticArg, DiagnosticId};
 use radix_lexer::Span;
 
 /// One semantic error or warning before localization and driver-level policy.
@@ -34,6 +34,8 @@ pub struct SemanticError {
     /// The default is the empty range `0..0`, not an absent-location sentinel; conversion still
     /// interprets it against the supplied source. Bounds and character boundaries are not checked.
     pub span: Span,
+    /// Central-registry diagnostic identity attached by the semantic producer.
+    pub diagnostic_id: Option<DiagnosticId>,
 }
 
 impl SemanticError {
@@ -49,6 +51,26 @@ impl SemanticError {
             kind,
             args: Vec::new(),
             span,
+            diagnostic_id: None,
+        }
+    }
+
+    /// Construct a semantic diagnostic identified by a central-registry [`DiagnosticId`].
+    ///
+    /// During the Phase 4–5 migration window, attaches the bridged legacy `"issue"`
+    /// argument when present so existing consumers and unit tests observe unchanged
+    /// facts while carrying the typed `diagnostic_id`.
+    #[must_use]
+    pub fn from_id(id: DiagnosticId, kind: SemanticErrorKind, span: Span) -> Self {
+        let mut args = Vec::new();
+        if let Some(issue) = id.legacy_identity().issue {
+            args.push(DiagnosticArg::new("issue", issue));
+        }
+        Self {
+            kind,
+            args,
+            span,
+            diagnostic_id: Some(id),
         }
     }
 

@@ -99,11 +99,9 @@ impl Lowerer<'_> {
         if self.compile_time_depth == 0 {
             let path = self.interner.resolve(insere.path).to_owned();
             self.push_error(
+                radix_diagnostics::DiagnosticId::EmbedOutsideConstant,
                 SemanticErrorKind::InsereInvalid,
-                vec![
-                    DiagnosticArg::new("issue", "insere_outside_constant"),
-                    DiagnosticArg::new("path", path),
-                ],
+                vec![DiagnosticArg::new("path", path)],
                 span,
             );
             return HirExpressionKind::Error;

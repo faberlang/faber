@@ -91,6 +91,7 @@ fn lower_error_diagnostic(
 ) -> crate::diagnostics::Diagnostic {
     let mut semantic_error =
         crate::semantic::SemanticError::structured(crate::semantic::SemanticErrorKind::LoweringError, err.span);
+    semantic_error.diagnostic_id = err.diagnostic_id;
     semantic_error.args.extend(err.args.clone());
     crate::diagnostics::Diagnostic::from_semantic_error(&source_file.name, &source_file.content, &semantic_error)
 }

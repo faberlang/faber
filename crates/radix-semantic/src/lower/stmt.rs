@@ -42,7 +42,7 @@
 
 use super::{BodyFrame, HirBlock, HirExpression, HirStatement, HirStatementKind, Lowerer, pattern};
 use crate::SemanticErrorKind;
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::{DiagnosticArg, DiagnosticId};
 use radix_hir::{HirExpressionKind, HirLiteral, HirMatchArm, HirOutputKind, HirPattern};
 use radix_lexer::Span;
 use radix_syntax::{Stmt, StmtKind};
@@ -273,7 +273,7 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
         // statement kinds this pass does not cover: refuse rather than guess
         // a shape for them.
         _ => {
-            lowerer.error("unhandled_statement_kind");
+            lowerer.error(radix_diagnostics::DiagnosticId::UnhandledStatementKind);
             HirStatementKind::Expr(error_expr(lowerer, span))
         }
     };
@@ -354,7 +354,7 @@ impl Lowerer<'_> {
     /// parser rejects await-directed destructuring declarations.
     fn lower_array_destructure_stmt(&mut self, decl: &radix_syntax::VarDecl) -> Vec<HirStatement> {
         let Some(init) = &decl.init else {
-            self.error("array_destructuring_initializer");
+            self.error(radix_diagnostics::DiagnosticId::ArrayDestructuringInitializer);
             return Vec::new();
         };
 
@@ -440,10 +440,10 @@ impl Lowerer<'_> {
                 radix_syntax::BindingPattern::Wildcard(_)
                 | radix_syntax::BindingPattern::NameHole(_) => authored.push(None),
                 radix_syntax::BindingPattern::Array { .. } => {
-                    self.error("nested_array_destructuring");
+                    self.error(radix_diagnostics::DiagnosticId::NestedArrayDestructuring);
                 }
                 radix_syntax::BindingPattern::Object { .. } => {
-                    self.error("nested_object_destructuring");
+                    self.error(radix_diagnostics::DiagnosticId::NestedObjectDestructuring);
                 }
             }
         }
@@ -659,7 +659,7 @@ impl Lowerer<'_> {
     /// rechecking the parser's restriction on await-directed destructuring.
     fn lower_object_destructure_stmt(&mut self, decl: &radix_syntax::VarDecl) -> Vec<HirStatement> {
         let Some(init) = &decl.init else {
-            self.error("object_destructuring_initializer");
+            self.error(radix_diagnostics::DiagnosticId::ObjectDestructuringInitializer);
             return Vec::new();
         };
 
@@ -726,7 +726,9 @@ impl Lowerer<'_> {
                     self.lower_tuple_destructure_index(subject, position, field.name.span)
                 } else {
                     self.current_span = field.name.span;
-                    self.error("unknown_tuple_element_label");
+                    self.error(
+                        radix_diagnostics::DiagnosticId::SemanticUnknownTupleElementLabel008,
+                    );
                     error_expr(self, field.name.span)
                 }
             } else {
@@ -1204,11 +1206,11 @@ impl Lowerer<'_> {
                 HirStatementKind::Expr(init)
             }
             radix_syntax::BindingPattern::Array { span, .. } => {
-                self.error("array_destructuring_not_expanded");
+                self.error(radix_diagnostics::DiagnosticId::ArrayDestructuringNotExpanded);
                 HirStatementKind::Expr(error_expr(self, *span))
             }
             radix_syntax::BindingPattern::Object { span, .. } => {
-                self.error("object_destructuring_not_expanded");
+                self.error(radix_diagnostics::DiagnosticId::ObjectDestructuringNotExpanded);
                 HirStatementKind::Expr(error_expr(self, *span))
             }
         }
@@ -1504,7 +1506,8 @@ impl Lowerer<'_> {
         if let Some(directive) = iter_stmt.filum {
             if self.interner.resolve(directive.name) == "group" && self.filum_depth == 0 {
                 self.error_with_args_at(
-                    vec![DiagnosticArg::new("issue", "filum_group_lowering_pending")],
+                    radix_diagnostics::DiagnosticId::LaneGroupLoweringPending,
+                    Vec::new(),
                     directive.span,
                 );
             }
@@ -1547,10 +1550,8 @@ impl Lowerer<'_> {
             || !conversions_match
         {
             self.error_with_args_at(
-                vec![radix_diagnostics::DiagnosticArg::new(
-                    "issue",
-                    "itera_binder_clause_shape_mismatch",
-                )],
+                radix_diagnostics::DiagnosticId::ForLoopBinderClauseShapeMismatch,
+                Vec::new(),
                 self.current_span,
             );
             return error_expr(self, self.current_span);
@@ -1606,10 +1607,8 @@ impl Lowerer<'_> {
                 .find(|source| matches!(source.kind, radix_syntax::ExprKind::Range(_)))
         {
             self.error_with_args_at(
-                vec![radix_diagnostics::DiagnosticArg::new(
-                    "issue",
-                    "itera_lockstep_mixed_source_modes",
-                )],
+                radix_diagnostics::DiagnosticId::ForLoopLockstepMixedSourceModes,
+                Vec::new(),
                 source.span,
             );
             return error_expr(self, source.span);
@@ -1633,10 +1632,8 @@ impl Lowerer<'_> {
         let iter = self.lower_expr(&clause.sources[0]);
         let Some(first_binding) = bindings.first() else {
             self.error_with_args_at(
-                vec![radix_diagnostics::DiagnosticArg::new(
-                    "issue",
-                    "itera_binder_clause_shape_mismatch",
-                )],
+                radix_diagnostics::DiagnosticId::ForLoopBinderClauseShapeMismatch,
+                Vec::new(),
                 iter.span,
             );
             return error_expr(self, iter.span);
@@ -1666,10 +1663,8 @@ impl Lowerer<'_> {
             }
             radix_syntax::BindingPattern::Wildcard(_) => {
                 self.error_with_args_at(
-                    vec![radix_diagnostics::DiagnosticArg::new(
-                        "issue",
-                        "itera_binder_pattern_unsupported",
-                    )],
+                    radix_diagnostics::DiagnosticId::ForLoopBinderPatternUnsupported,
+                    Vec::new(),
                     binding_span,
                 );
                 return error_expr(self, binding_span);
@@ -1736,20 +1731,16 @@ impl Lowerer<'_> {
         let clause = &iter_stmt.clauses[index];
         let Some(bindings) = iter_stmt.bindings.get(index) else {
             self.error_with_args_at(
-                vec![radix_diagnostics::DiagnosticArg::new(
-                    "issue",
-                    "itera_binder_clause_shape_mismatch",
-                )],
+                radix_diagnostics::DiagnosticId::ForLoopBinderClauseShapeMismatch,
+                Vec::new(),
                 self.current_span,
             );
             return error_expr(self, self.current_span);
         };
         if clause.sources.is_empty() || bindings.is_empty() {
             self.error_with_args_at(
-                vec![radix_diagnostics::DiagnosticArg::new(
-                    "issue",
-                    "itera_binder_clause_shape_mismatch",
-                )],
+                radix_diagnostics::DiagnosticId::ForLoopBinderClauseShapeMismatch,
+                Vec::new(),
                 self.current_span,
             );
             return error_expr(self, self.current_span);
@@ -1762,10 +1753,8 @@ impl Lowerer<'_> {
                 .find(|source| matches!(source.kind, radix_syntax::ExprKind::Range(_)))
         {
             self.error_with_args_at(
-                vec![radix_diagnostics::DiagnosticArg::new(
-                    "issue",
-                    "itera_lockstep_mixed_source_modes",
-                )],
+                radix_diagnostics::DiagnosticId::ForLoopLockstepMixedSourceModes,
+                Vec::new(),
                 source.span,
             );
             return error_expr(self, source.span);
@@ -1832,10 +1821,8 @@ impl Lowerer<'_> {
                 }
                 radix_syntax::BindingPattern::Wildcard(_) => {
                     self.error_with_args_at(
-                        vec![radix_diagnostics::DiagnosticArg::new(
-                            "issue",
-                            "itera_binder_pattern_unsupported",
-                        )],
+                        radix_diagnostics::DiagnosticId::ForLoopBinderPatternUnsupported,
+                        Vec::new(),
                         binding_span,
                     );
                     return error_expr(self, binding_span);
@@ -1933,10 +1920,8 @@ impl Lowerer<'_> {
         if matches!(clause.mode, radix_syntax::ForMode::Range) && clause.sources.len() == 1 {
             if let Some(lane_ident) = iter_stmt.filum.as_ref().filter(|_| lane.is_some()) {
                 self.error_with_args_at(
-                    vec![radix_diagnostics::DiagnosticArg::new(
-                        "issue",
-                        "itera_filum_requires_single_source",
-                    )],
+                    radix_diagnostics::DiagnosticId::ForLoopLaneRequiresSingleSource,
+                    Vec::new(),
                     lane_ident.span,
                 );
                 return error_expr(self, self.current_span);
@@ -1948,7 +1933,7 @@ impl Lowerer<'_> {
                     .get(index)
                     .map(Vec::as_slice)
                     .unwrap_or(&[]),
-                "itera_binder_pattern_unsupported",
+                radix_diagnostics::DiagnosticId::ForLoopBinderPatternUnsupported,
             ) else {
                 return error_expr(self, self.current_span);
             };
@@ -1993,10 +1978,8 @@ impl Lowerer<'_> {
 
         if let Some(lane) = iter_stmt.filum.as_ref() {
             self.error_with_args_at(
-                vec![radix_diagnostics::DiagnosticArg::new(
-                    "issue",
-                    "itera_filum_requires_single_source",
-                )],
+                radix_diagnostics::DiagnosticId::ForLoopLaneRequiresSingleSource,
+                Vec::new(),
                 lane.span,
             );
             return error_expr(self, self.current_span);
@@ -2008,7 +1991,7 @@ impl Lowerer<'_> {
                 .get(index)
                 .map(Vec::as_slice)
                 .unwrap_or(&[]),
-            "itera_lockstep_binder_pattern_unsupported",
+            radix_diagnostics::DiagnosticId::ForLoopLockstepBinderPatternUnsupported,
         ) else {
             return error_expr(self, self.current_span);
         };
@@ -2069,10 +2052,8 @@ impl Lowerer<'_> {
         // clause declines whole instead of silently dropping the binder.
         if let Some(lane) = iter_stmt.filum {
             self.error_with_args_at(
-                vec![radix_diagnostics::DiagnosticArg::new(
-                    "issue",
-                    "itera_filum_requires_single_source",
-                )],
+                radix_diagnostics::DiagnosticId::ForLoopLaneRequiresSingleSource,
+                Vec::new(),
                 lane.span,
             );
             return error_expr(self, self.current_span);
@@ -2085,7 +2066,7 @@ impl Lowerer<'_> {
                 .first()
                 .map(Vec::as_slice)
                 .unwrap_or(&[]),
-            "itera_lockstep_binder_pattern_unsupported",
+            radix_diagnostics::DiagnosticId::ForLoopLockstepBinderPatternUnsupported,
         ) else {
             return error_expr(self, self.current_span);
         };
@@ -2201,7 +2182,7 @@ impl Lowerer<'_> {
         &mut self,
         source_bindings: &[radix_syntax::BindingPattern],
         conversions: &[Option<radix_syntax::ConversionTail>],
-        unsupported_issue: &'static str,
+        unsupported_id: radix_diagnostics::DiagnosticId,
     ) -> Option<Vec<(radix_hir::DefId, radix_lexer::Symbol)>> {
         let names = self.fresh_itera_conversio_names(source_bindings);
         let mut bindings = Vec::new();
@@ -2218,10 +2199,8 @@ impl Lowerer<'_> {
                 radix_syntax::BindingPattern::NameHole(_) => (self.next_def_id(), names[index]),
                 _ => {
                     self.error_with_args_at(
-                        vec![radix_diagnostics::DiagnosticArg::new(
-                            "issue",
-                            unsupported_issue,
-                        )],
+                        unsupported_id,
+                        Vec::new(),
                         binding_pattern_span(binding),
                     );
                     return None;
@@ -2247,10 +2226,8 @@ impl Lowerer<'_> {
     fn lower_range_product_itera(&mut self, iter_stmt: &IteraLowerInput<'_>) -> HirExpression {
         if let Some(coordinate) = iter_stmt.apud.iter().flatten().next() {
             self.error_with_args_at(
-                vec![radix_diagnostics::DiagnosticArg::new(
-                    "issue",
-                    "itera_apud_requires_ex",
-                )],
+                radix_diagnostics::DiagnosticId::ForLoopCoordRequiresSource,
+                Vec::new(),
                 coordinate.span,
             );
             return error_expr(self, self.current_span);
@@ -2259,10 +2236,8 @@ impl Lowerer<'_> {
         // `filum` clause declines whole instead of silently dropping it.
         if let Some(lane) = iter_stmt.filum {
             self.error_with_args_at(
-                vec![radix_diagnostics::DiagnosticArg::new(
-                    "issue",
-                    "itera_filum_requires_single_source",
-                )],
+                radix_diagnostics::DiagnosticId::ForLoopLaneRequiresSingleSource,
+                Vec::new(),
                 lane.span,
             );
             return error_expr(self, self.current_span);
@@ -2275,7 +2250,7 @@ impl Lowerer<'_> {
                 .first()
                 .map(Vec::as_slice)
                 .unwrap_or(&[]),
-            "itera_binder_pattern_unsupported",
+            radix_diagnostics::DiagnosticId::ForLoopBinderPatternUnsupported,
         ) else {
             return error_expr(self, self.current_span);
         };
@@ -2330,8 +2305,9 @@ impl Lowerer<'_> {
                         Some(expr) => HirStatementKind::ReduceNext(self.lower_expr(expr)),
                         None => {
                             self.push_error(
+                                radix_diagnostics::DiagnosticId::ReductionCarryBareReturn,
                                 SemanticErrorKind::TypeMismatch,
-                                vec![DiagnosticArg::new("issue", "reducta_carry_bare_return")],
+                                Vec::new(),
                                 self.current_span,
                             );
                             HirStatementKind::Pass
@@ -2353,16 +2329,18 @@ impl Lowerer<'_> {
                 BodyFrame::Carried => return HirStatementKind::ReduceStop,
                 BodyFrame::Closure | BodyFrame::TermBody => {
                     self.push_error(
+                        radix_diagnostics::DiagnosticId::ReductionStopInClosure,
                         SemanticErrorKind::TypeMismatch,
-                        vec![DiagnosticArg::new("issue", "reducta_stop_in_closure")],
+                        Vec::new(),
                         span,
                     );
                     return HirStatementKind::Pass;
                 }
                 BodyFrame::Filum => {
                     self.push_error(
+                        radix_diagnostics::DiagnosticId::ReductionStopInLane,
                         SemanticErrorKind::TypeMismatch,
-                        vec![DiagnosticArg::new("issue", "reducta_stop_in_filum")],
+                        Vec::new(),
                         span,
                     );
                     return HirStatementKind::Pass;
@@ -2370,8 +2348,9 @@ impl Lowerer<'_> {
             }
         }
         self.push_error(
+            radix_diagnostics::DiagnosticId::ReductionStopOutsideCarried,
             SemanticErrorKind::TypeMismatch,
-            vec![DiagnosticArg::new("issue", "reducta_stop_outside_carried")],
+            Vec::new(),
             span,
         );
         HirStatementKind::Pass
@@ -2381,8 +2360,9 @@ impl Lowerer<'_> {
     fn lower_rumpe(&mut self, span: Span) -> HirStatementKind {
         if matches!(self.body_frames.last(), Some(BodyFrame::Carried)) {
             self.push_error(
+                radix_diagnostics::DiagnosticId::ReductionCarryBreakRefused,
                 SemanticErrorKind::TypeMismatch,
-                vec![DiagnosticArg::new("issue", "reducta_carry_break_refused")],
+                Vec::new(),
                 span,
             );
             return HirStatementKind::Pass;
@@ -2398,11 +2378,9 @@ impl Lowerer<'_> {
                 BodyFrame::Loop | BodyFrame::Filum => return HirStatementKind::Continue,
                 BodyFrame::Carried => {
                     self.push_error(
+                        radix_diagnostics::DiagnosticId::ReductionCarryContinueRefused,
                         SemanticErrorKind::TypeMismatch,
-                        vec![DiagnosticArg::new(
-                            "issue",
-                            "reducta_carry_continue_refused",
-                        )],
+                        Vec::new(),
                         span,
                     );
                     return HirStatementKind::Pass;
@@ -2531,11 +2509,9 @@ impl Lowerer<'_> {
             radix_syntax::OutputKind::Debug | radix_syntax::OutputKind::Warn => "console.err",
         };
         self.push_error(
+            radix_diagnostics::DiagnosticId::IoFormDeprecated,
             SemanticErrorKind::Warning(crate::WarningKind::IoFormDeprecated),
-            vec![
-                DiagnosticArg::new("issue", "io_form_deprecated"),
-                DiagnosticArg::new("replacement", replacement),
-            ],
+            vec![DiagnosticArg::new("replacement", replacement)],
             self.current_span,
         );
         let args = stmt.args.iter().map(|arg| self.lower_expr(arg)).collect();
@@ -2614,7 +2590,7 @@ impl Lowerer<'_> {
     /// step was skipped; record `ex_destructuring_not_expanded` and recover
     /// with an error expression.
     fn lower_ex(&mut self, _stmt: &radix_syntax::ExtractStmt) -> HirStatementKind {
-        self.error("ex_destructuring_not_expanded");
+        self.error(radix_diagnostics::DiagnosticId::OwnDestructuringNotExpanded);
         HirStatementKind::Expr(error_expr(self, self.current_span))
     }
 
@@ -2748,7 +2724,7 @@ impl Lowerer<'_> {
                     self.lower_elige_case_pattern(unwrapped, span)
                 } else {
                     self.current_span = span;
-                    self.error("elige_case_value_shape");
+                    self.error(radix_diagnostics::DiagnosticId::SwitchCaseValueShape);
                     HirPattern::Wildcard
                 }
             }
@@ -2784,7 +2760,7 @@ impl Lowerer<'_> {
                             crate::QualifiedVariantPathLookup::UnknownVariant
                             | crate::QualifiedVariantPathLookup::NotQualified => {
                                 self.current_span = span;
-                                self.error("unknown_variant");
+                                self.error(radix_diagnostics::DiagnosticId::LowerUnknownVariant);
                                 return HirPattern::Wildcard;
                             }
                         }
@@ -2817,14 +2793,14 @@ impl Lowerer<'_> {
                         return HirPattern::Variant(variant_def, Vec::new());
                     }
                     self.current_span = span;
-                    self.error("elige_case_value_shape");
+                    self.error(radix_diagnostics::DiagnosticId::SwitchCaseValueShape);
                     return HirPattern::Wildcard;
                 }
                 self.lower_elige_variant_pattern(member.member.name, span)
             }
             _ => {
                 self.current_span = span;
-                self.error("elige_case_value_shape");
+                self.error(radix_diagnostics::DiagnosticId::SwitchCaseValueShape);
                 HirPattern::Wildcard
             }
         }
@@ -2908,7 +2884,7 @@ impl Lowerer<'_> {
                 })
         else {
             self.current_span = span;
-            self.error("elige_case_value_shape");
+            self.error(radix_diagnostics::DiagnosticId::SwitchCaseValueShape);
             return HirPattern::Wildcard;
         };
         if matches!(
@@ -2918,7 +2894,7 @@ impl Lowerer<'_> {
             HirPattern::Variant(def_id, Vec::new())
         } else {
             self.current_span = span;
-            self.error("elige_case_value_shape");
+            self.error(radix_diagnostics::DiagnosticId::SwitchCaseValueShape);
             HirPattern::Wildcard
         }
     }
@@ -2947,7 +2923,7 @@ impl Lowerer<'_> {
             // A subject-less `discerne` is malformed; one error scrutinee
             // keeps the node shape so arms still lower.
             [] => {
-                self.error("discerne_subject_required");
+                self.error(radix_diagnostics::DiagnosticId::MatchSubjectRequired);
                 vec![error_expr(self, self.current_span)]
             }
             many => many.iter().map(|expr| self.lower_expr(expr)).collect(),
@@ -2962,7 +2938,7 @@ impl Lowerer<'_> {
             // scope before the arm body is lowered.
             let patterns = match arm.patterns.as_slice() {
                 [] => {
-                    self.error("discerne_casu_pattern_required");
+                    self.error(radix_diagnostics::DiagnosticId::MatchCasePatternRequired);
                     vec![HirPattern::Wildcard]
                 }
                 many => {
@@ -2974,7 +2950,7 @@ impl Lowerer<'_> {
                     // patterns: the node stays analyzable and the diagnostic
                     // already names the arm.
                     if lowered.len() != scrutinees.len() {
-                        self.error("discerne_pattern_count");
+                        self.error(radix_diagnostics::DiagnosticId::MatchPatternCount);
                     }
                     lowered
                 }
@@ -3038,12 +3014,12 @@ impl Lowerer<'_> {
             self.push_scope();
             let pattern = match arm.patterns.as_slice() {
                 [] => {
-                    self.error("discerne_casu_pattern_required");
+                    self.error(DiagnosticId::MatchCasePatternRequired);
                     radix_hir::HirPolicyPattern::Wildcard
                 }
                 [single] => self.lower_policy_pattern(single, arm.span),
                 [first, ..] => {
-                    self.error("discerne_pattern_count");
+                    self.error(DiagnosticId::MatchPatternCount);
                     self.lower_policy_pattern(first, arm.span)
                 }
             };
@@ -3112,11 +3088,9 @@ impl Lowerer<'_> {
             ),
             _ => {
                 self.push_error(
+                    DiagnosticId::PolicyDispatchPatternInvalid,
                     SemanticErrorKind::OperandTypesInvalid,
-                    vec![DiagnosticArg::new(
-                        "issue",
-                        "policy_dispatch_pattern_invalid",
-                    )],
+                    Vec::new(),
                     arm_span,
                 );
                 radix_hir::HirPolicyPattern::Wildcard
@@ -3238,10 +3212,8 @@ impl Lowerer<'_> {
         }
         let Some(owner) = owner else {
             self.error_with_args_at(
-                vec![radix_diagnostics::DiagnosticArg::new(
-                    "issue",
-                    "comment_without_owner",
-                )],
+                radix_diagnostics::DiagnosticId::CommentWithoutOwner,
+                Vec::new(),
                 span,
             );
             return;

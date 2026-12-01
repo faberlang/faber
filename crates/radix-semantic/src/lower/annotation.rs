@@ -1003,12 +1003,12 @@ impl Lowerer<'_> {
                 .position(|param| param.name == param_name)
             else {
                 self.current_span = param_field.span;
-                self.error("radix_typus_unknown_generic");
+                self.error(radix_diagnostics::DiagnosticId::RadixTypeUnknownGeneric);
                 continue;
             };
             if type_params[param_index].kind != radix_syntax::GenericParamKind::Type {
                 self.current_span = param_field.span;
-                self.error("radix_typus_non_type_param");
+                self.error(radix_diagnostics::DiagnosticId::RadixTypeNotTypeParam);
                 continue;
             }
 
@@ -1025,7 +1025,7 @@ impl Lowerer<'_> {
                 | HirTypeParamConstraint::Word
                 | HirTypeParamConstraint::Page => {
                     self.current_span = param_field.span;
-                    self.error("radix_typus_bounded_param");
+                    self.error(radix_diagnostics::DiagnosticId::RadixTypeBoundedParam);
                     continue;
                 }
             };
@@ -1040,7 +1040,7 @@ impl Lowerer<'_> {
                 };
                 if !self.type_param_domain_member_is_concrete(ty) {
                     self.current_span = field.span;
-                    self.error("radix_typus_allowed_type_not_concrete");
+                    self.error(radix_diagnostics::DiagnosticId::RadixTypeAllowedTypeNotConcrete);
                     continue;
                 }
                 allowed.push(ty);
