@@ -71,3 +71,34 @@ fn set_inclusion_methods_emit_helpers_and_preserve_single_eval_order() {
         "true true true true\nfalse true false true\ntrue true false true\nL\nR\ntrue\n"
     );
 }
+
+const RANGE_RELATIONS: &str = r#"fn trace_range(string tag, int lo, int hi) → range<int> {
+    print tag
+    return lo ‥ hi
+}
+main {
+    let range<int> half_open ← 1 ‥ 5
+    let range<int> closed ← 1 … 4
+    let range<int> outer ← 0 ‥ 10
+    let range<int> desc ← 5 ‥ 1
+    let range<int> empty_a ← 0 ‥ 0
+    let range<int> empty_b ← 7 ‥ 7
+    print half_open ⊂ closed, half_open ⊆ closed, half_open ⊃ closed, half_open ⊇ closed
+    print half_open ⊂ outer, half_open ⊆ outer, outer ⊃ half_open, outer ⊇ half_open
+    print desc ⊆ (2 … 5), (2 … 5) ⊆ desc, desc ⊂ (2 … 5)
+    print empty_a ⊂ empty_b, empty_a ⊆ empty_b, empty_a ⊂ closed, closed ⊆ empty_a
+    print trace_range("L", 1, 5).subset(trace_range("R", 0, 10))
+}"#;
+
+#[test]
+fn range_inclusion_emits_helpers_and_executes_exact_point_set_semantics() {
+    let code = emitted(RANGE_RELATIONS);
+    assert!(code.contains("faber_range_subset("), "{code}");
+    assert!(code.contains("faber_range_subseteq("), "{code}");
+    assert!(code.contains("faber_range_supset("), "{code}");
+    assert!(code.contains("faber_range_supseteq("), "{code}");
+    assert_eq!(
+        run_c(RANGE_RELATIONS),
+        "false true false true\ntrue true true true\ntrue true false\nfalse true true false\nL\nR\ntrue\n"
+    );
+}

@@ -147,6 +147,98 @@ impl IntervalBounds {
         };
         Some(Self::new(start, end, inclusive))
     }
+
+    /// Point-set inclusion on two signed unit-step integer intervals.
+    ///
+    /// Modes: `0` = `⊆`, `1` = `⊇`, `2` = `⊂`, `3` = `⊃`.
+    pub(crate) const fn relation_signed(self, other: Self, mode: i32) -> bool {
+        let (inner, outer) = if mode == 0 || mode == 2 {
+            (self.closed_bounds(), other.closed_bounds())
+        } else {
+            (other.closed_bounds(), self.closed_bounds())
+        };
+        let strict = mode == 2 || mode == 3;
+        closed_bounds_included_i64(inner, outer, strict)
+    }
+
+    /// Point-set inclusion on two unsigned 64-bit unit-step integer intervals
+    /// whose endpoints were packed as raw 64-bit bits in `i64` cells.
+    ///
+    /// Modes: `0` = `⊆`, `1` = `⊇`, `2` = `⊂`, `3` = `⊃`.
+    pub(crate) const fn relation_unsigned(self, other: Self, mode: i32) -> bool {
+        let a = closed_bounds_u64(
+            self.start.cast_unsigned(),
+            self.end.cast_unsigned(),
+            self.inclusive,
+        );
+        let b = closed_bounds_u64(
+            other.start.cast_unsigned(),
+            other.end.cast_unsigned(),
+            other.inclusive,
+        );
+        let (inner, outer) = if mode == 0 || mode == 2 {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        let strict = mode == 2 || mode == 3;
+        closed_bounds_included_u64(inner, outer, strict)
+    }
+}
+
+/// Overflow-safe closed `[lo, hi]` bounds of an unsigned 64-bit unit-step interval.
+/// Returns `None` for an empty half-open interval (`start == end && !inclusive`).
+const fn closed_bounds_u64(start: u64, end: u64, inclusive: bool) -> Option<(u64, u64)> {
+    if !inclusive && start == end {
+        return None;
+    }
+    let ascending = start <= end;
+    let (raw_lo, raw_hi) = if ascending {
+        (start, end)
+    } else {
+        (end, start)
+    };
+    let lo = if !inclusive && !ascending {
+        raw_lo.saturating_add(1)
+    } else {
+        raw_lo
+    };
+    let hi = if !inclusive && ascending {
+        raw_hi.saturating_sub(1)
+    } else {
+        raw_hi
+    };
+    Some((lo, hi))
+}
+
+const fn closed_bounds_included_i64(
+    inner: Option<(i64, i64)>,
+    outer: Option<(i64, i64)>,
+    strict: bool,
+) -> bool {
+    match (inner, outer) {
+        (None, None) => !strict,
+        (None, Some(_)) => true,
+        (Some(_), None) => false,
+        (Some((i_lo, i_hi)), Some((o_lo, o_hi))) => {
+            o_lo <= i_lo && i_hi <= o_hi && (!strict || o_lo < i_lo || i_hi < o_hi)
+        }
+    }
+}
+
+const fn closed_bounds_included_u64(
+    inner: Option<(u64, u64)>,
+    outer: Option<(u64, u64)>,
+    strict: bool,
+) -> bool {
+    match (inner, outer) {
+        (None, None) => !strict,
+        (None, Some(_)) => true,
+        (Some(_), None) => false,
+        (Some((i_lo, i_hi)), Some((o_lo, o_hi))) => {
+            o_lo <= i_lo && i_hi <= o_hi && (!strict || o_lo < i_lo || i_hi < o_hi)
+        }
+    }
 }
 
 /// The `(start, end, inclusive)` of an integer interval; an optional fourth cell is its stride.
@@ -244,6 +336,32 @@ pub unsafe extern "C" fn __faber_clif_v1_interval_combine(
             .union(right_bounds)
             .map_or(std::ptr::null(), |bounds| interval_box(arena, bounds, None)),
     }
+}
+
+/// Point-set inclusion between two unit-step integer intervals:
+/// modes `0..=3` are signed (`⊆`, `⊇`, `⊂`, `⊃`); modes `4..=7` are unsigned 64-bit
+/// (`⊆`, `⊇`, `⊂`, `⊃`).
+///
+/// # Safety
+///
+/// Both handles are live intervals.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_interval_relation(
+    _arena: *const Arena,
+    mode: i32,
+    left: *const List,
+    right: *const List,
+) -> i8 {
+    let (ls, le, li) = unsafe { interval_parts(left) };
+    let (rs, re, ri) = unsafe { interval_parts(right) };
+    let left_bounds = IntervalBounds::new(ls, le, li);
+    let right_bounds = IntervalBounds::new(rs, re, ri);
+    let result = if mode >= 4 {
+        left_bounds.relation_unsigned(right_bounds, mode - 4)
+    } else {
+        left_bounds.relation_signed(right_bounds, mode)
+    };
+    i8::from(result)
 }
 
 /// Length (mode 0), membership (mode 1) or clamping (mode 2) against an

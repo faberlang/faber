@@ -44,6 +44,7 @@ impl KeywordPack for InclusionLocale {
             "int" => Some("numerus"),
             "bool" => Some("bivalens"),
             "set" => Some("copia"),
+            "range" => Some("intervallum"),
             _ => None,
         }
     }
@@ -115,6 +116,13 @@ impl KeywordSurface for InclusionLocale {
                     "set"
                 } else {
                     "copia"
+                }
+            }
+            TypeBindingKind::TensorFamily(radix_types::TensorFamilyKind::Range) => {
+                if self.english {
+                    "range"
+                } else {
+                    "intervallum"
                 }
             }
             _ => "?",
@@ -214,4 +222,44 @@ fn roundtrips_set_inclusion_glyphs_in_latin() {
     }
     let second = roundtrip(&emitted, false);
     assert_eq!(second, emitted, "Latin roundtrip must be idempotent");
+}
+
+#[test]
+fn roundtrips_range_inclusion_glyphs_and_methods_in_english() {
+    let source = r"fn check(range<int> a, range<int> b) → bool {
+    let bool g1 ← a ⊂ b
+    let bool g2 ← a ⊆ b
+    let bool g3 ← a ⊃ b
+    let bool g4 ← a ⊇ b
+    let bool lit_glyph ← 1 ‥ 5 ⊆ 0 ‥ 10
+    let bool lit_method ← (1 ‥ 5).subseteq(0 ‥ 10)
+    let bool m1 ← a.subset(b)
+    let bool m2 ← a.subseteq(b)
+    let bool m3 ← a.supset(b)
+    let bool m4 ← a.supseteq(b)
+    return g1 and g2 and g3 and g4 and lit_glyph and lit_method and m1 and m2 and m3 and m4
+}";
+    let emitted = roundtrip(source, true);
+    for expected in [
+        "let bool g1 ← a ⊂ b",
+        "let bool g2 ← a ⊆ b",
+        "let bool g3 ← a ⊃ b",
+        "let bool g4 ← a ⊇ b",
+        "let bool lit_glyph ← 1 ‥ 5 ⊆ 0 ‥ 10",
+        "let bool lit_method ← (1 ‥ 5).subseteq(0 ‥ 10)",
+        "let bool m1 ← a.subset(b)",
+        "let bool m2 ← a.subseteq(b)",
+        "let bool m3 ← a.supset(b)",
+        "let bool m4 ← a.supseteq(b)",
+    ] {
+        assert!(
+            emitted.contains(expected),
+            "expected {expected:?} in:\n{emitted}"
+        );
+    }
+    let second = roundtrip(&emitted, true);
+    assert_eq!(
+        second, emitted,
+        "range inclusion roundtrip must be idempotent"
+    );
 }

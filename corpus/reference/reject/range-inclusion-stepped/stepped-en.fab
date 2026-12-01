@@ -1,0 +1,22 @@
++++ toml
+term = "range-inclusion-stepped"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "range_expr", "range_tail", "comparison", "expression"]
+category = "comparison"
+canonical = false
+summary = "Range inclusion rejects stepped ranges."
+syntax = "(0 … 10 step 2) ⊆ (0 … 10) — rejected"
+related = ["⊆", "intervallum"]
+locale = "en"
+diagnostic = "SEM010:intervallum_value_step_unsupported"
+diagnostics = ["SEM010:intervallum_value_step_unsupported"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let range<int, 2> evens ← 0 … 10 step 2
+    let range<int> all ← 0 … 10
+    print evens ⊆ all
+}

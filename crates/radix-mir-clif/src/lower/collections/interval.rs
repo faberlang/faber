@@ -115,6 +115,60 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, (combined, Rep::Opt))
     }
 
+    /// Point-set inclusion relation (`⊆`, `⊇`, `⊂`, `⊃`) between two unit-step integer intervals.
+    pub(super) fn collection_interval_relation(
+        &mut self,
+        destination: Option<&MirPlace>,
+        op: MirCollectionOp,
+        args: &[MirOperand],
+        receiver: &MirOperand,
+        handle: Value,
+    ) -> Lowered<()> {
+        let [_, other] = args else {
+            return Err(Decline::new("interval relation arity"));
+        };
+        let (other, other_rep) = self.scalar(other)?;
+        if other_rep != Rep::Tuple {
+            return Err(Decline::new("interval relation representation"));
+        }
+        let unsigned = self.operand_interval_bound_is_u64(receiver)?;
+        let base_mode = match op {
+            MirCollectionOp::IsSubset => 0,
+            MirCollectionOp::IsSuperset => 1,
+            MirCollectionOp::IsStrictSubset => 2,
+            MirCollectionOp::IsStrictSuperset => 3,
+            _ => return Err(Decline::new("interval relation op")),
+        };
+        let mode = self
+            .builder
+            .ins()
+            .iconst(types::I32, base_mode + if unsigned { 4 } else { 0 });
+        let relation = self.call_runtime(&abi::INTERVAL_RELATION, &[mode, handle, other])?;
+        self.finish_collection(destination, (relation, Rep::Bool))
+    }
+
+    fn operand_interval_bound_is_u64(&self, operand: &MirOperand) -> Lowered<bool> {
+        let ty = self.operand_type(operand)?;
+        let Type::Range(bound, _) = resolve(self.state.input.types, ty.semantic_id()) else {
+            return Ok(false);
+        };
+        Ok(matches!(
+            resolve(self.state.input.types, *bound),
+            Type::Primitive(radix_types::Primitive::Unsigned)
+                | Type::SizedNumeric(radix_types::Primitive::Int, radix_types::NumericWidth::U64)
+                | Type::ModularWord(radix_types::NumericWidth::U64)
+                | Type::SaturatingWord(radix_types::NumericWidth::U64)
+                | Type::RangedInt {
+                    width: radix_types::NumericWidth::U64,
+                    ..
+                }
+                | Type::WitnessRangedInt {
+                    width: radix_types::NumericWidth::U64,
+                    ..
+                }
+        ))
+    }
+
     /// Require a list or device-enabled tensor destination if present.
     pub(super) fn collection_materialize_interval(
         &mut self,

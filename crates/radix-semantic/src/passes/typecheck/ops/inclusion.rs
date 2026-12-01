@@ -1,18 +1,19 @@
-//! Set inclusion glyph (`⊂`, `⊆`, `⊃`, `⊇`) type checking and canonical rewrite.
+//! Set and range inclusion glyph (`⊂`, `⊆`, `⊃`, `⊇`) type checking and canonical rewrite.
 //!
 //! Lowering turns `a ⊂ b`, `a ⊆ b`, `a ⊃ b`, and `a ⊇ b` into marker
 //! `MethodCall` nodes (`__faber_glyph_inclusion:<canonical>`) and marks the
 //! expression ID with `HirExprMarkKind::Glyph`. `check_method_call` intercepts
 //! recognized markers via [`InclusionOp::from_marker`] before ordinary method
-//! lookup so non-set receivers (including classes that happen to declare a
-//! `.subset` method, lists, strings, scalars, and ranges pending Part 3) are
-//! rejected with structured `SEM010` diagnostics rather than dispatching to
-//! unrelated methods.
+//! lookup so non-set/non-range receivers (including classes that happen to
+//! declare a `.subset` method, lists, strings, and scalars) are rejected with
+//! structured `SEM010` diagnostics rather than dispatching to unrelated
+//! methods.
 //!
-//! Valid matching-element `set<T>` pairs rewrite the marker symbol to the
-//! canonical set intrinsic (`subset`, `subseteq`, `supset`, `supseteq`), so
-//! every downstream pass and backend lowers glyphs and methods identically while
-//! `radix-hir-faber` preserves the authored glyph via its presentation mark.
+//! Valid matching-element `set<T>` pairs and matching-bound unit-step `range<T>`
+//! pairs rewrite the marker symbol to the canonical intrinsic (`subset`,
+//! `subseteq`, `supset`, `supseteq`), so every downstream pass and backend
+//! lowers glyphs and methods identically while `radix-hir-faber` preserves the
+//! authored glyph via its presentation mark.
 
 use super::{INCLUSION_OPERAND_TYPE_MISMATCH, INCLUSION_REQUIRES_SET};
 use crate::passes::typecheck::TypeChecker;
@@ -20,6 +21,8 @@ use crate::{SemanticErrorKind, Type, TypeId};
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::{HirCallArg, HirExpression, HirExpressionKind};
 use radix_lexer::{Span, Symbol};
+
+const ISSUE_INTERVALLUM_VALUE_STEP_UNSUPPORTED: &str = "intervallum_value_step_unsupported";
 
 /// Closed set of recognized inclusion glyph operators.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,14 +75,15 @@ impl InclusionOp {
 }
 
 impl TypeChecker<'_> {
-    /// Validate a set inclusion glyph (`⊂`, `⊆`, `⊃`, `⊇`) and rewrite its
-    /// marker symbol to the canonical set intrinsic.
+    /// Validate a set or range inclusion glyph (`⊂`, `⊆`, `⊃`, `⊇`) and rewrite
+    /// its marker symbol to the canonical intrinsic.
     ///
     /// Both operands must resolve (after peeling aliases and access markers) to
-    /// `copia<T>` with invariant matching element types. An `empty` literal on
-    /// one side adopts the peer's concrete `set<T>` type; a non-set peer is
-    /// diagnosed immediately, and bracket literals or other non-set forms are
-    /// never coerced into sets.
+    /// either `copia<T>` with invariant matching element types or unit-step
+    /// `intervallum<T>` with invariant matching bound types. An `empty` literal
+    /// on one side adopts a `set<T>` peer; a range peer rejects `empty` as an
+    /// invalid range literal; any non-set/non-range peer is diagnosed
+    /// immediately, and bracket literals or other forms are never coerced.
     ///
     /// Always returns `bivalens`, including after reporting operand diagnostics,
     /// so enclosing conditions and boolean bindings do not accumulate spurious
@@ -106,9 +110,10 @@ impl TypeChecker<'_> {
         let lhs_is_empty = matches!(lhs.kind, HirExpressionKind::Empty);
         let rhs_is_empty = matches!(rhs.kind, HirExpressionKind::Empty);
 
-        // An `empty` literal on one side adopts its peer's concrete `set<T>`.
-        // If the peer is not a set, diagnose the non-set peer directly rather
-        // than leaving an un-diagnosed error placeholder on `empty`.
+        // An `empty` literal on one side adopts a concrete `set<T>` peer;
+        // `range<T>` has no `empty` literal (write `0 ‥ 0`), so diagnosing
+        // against the expected range rejects `empty` directly, while a
+        // non-set/non-range peer reports `inclusion_requires_set`.
         if lhs_is_empty && !rhs_is_empty {
             let rhs_ty = self.check_expr(rhs);
             let rhs_payload = self.peeled_value_carrier(rhs_ty);
@@ -116,7 +121,7 @@ impl TypeChecker<'_> {
                 lhs.ty = Some(self.error_type);
                 return self.bool_type();
             }
-            if !matches!(self.types.get(rhs_payload), Type::Set(_)) {
+            if !matches!(self.types.get(rhs_payload), Type::Set(_) | Type::Range(..)) {
                 lhs.ty = Some(self.error_type);
                 self.reject_inclusion_non_set(op_glyph, rhs_ty, rhs.span);
                 return self.bool_type();
@@ -131,7 +136,7 @@ impl TypeChecker<'_> {
                 rhs.ty = Some(self.error_type);
                 return self.bool_type();
             }
-            if !matches!(self.types.get(lhs_payload), Type::Set(_)) {
+            if !matches!(self.types.get(lhs_payload), Type::Set(_) | Type::Range(..)) {
                 rhs.ty = Some(self.error_type);
                 self.reject_inclusion_non_set(op_glyph, lhs_ty, lhs.span);
                 return self.bool_type();
@@ -151,39 +156,95 @@ impl TypeChecker<'_> {
             return self.bool_type();
         }
 
-        if !matches!(self.types.get(lhs_payload), Type::Set(_)) {
-            self.reject_inclusion_non_set(op_glyph, lhs_ty, lhs.span);
-            return self.bool_type();
-        }
-        if !matches!(self.types.get(rhs_payload), Type::Set(_)) {
-            self.reject_inclusion_non_set(op_glyph, rhs_ty, rhs.span);
-            return self.bool_type();
-        }
-
-        let before = self.errors.len();
-        self.unify_assign_issue(
-            rhs_payload,
-            lhs_payload,
-            rhs.span,
-            INCLUSION_OPERAND_TYPE_MISMATCH,
-        );
-        if self.errors.len() > before {
-            let expected = self.format_type_for_diagnostic(lhs_ty);
-            let found = self.format_type_for_diagnostic(rhs_ty);
-            for err in &mut self.errors[before..] {
-                if err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == INCLUSION_OPERAND_TYPE_MISMATCH)
-                {
-                    err.args.push(DiagnosticArg::new("op", op_glyph));
-                    err.args
-                        .push(DiagnosticArg::new("expected", expected.clone()));
-                    err.args.push(DiagnosticArg::new("found", found.clone()));
+        let lhs_kind = self.types.get(lhs_payload).clone();
+        let rhs_kind = self.types.get(rhs_payload).clone();
+        match (lhs_kind, rhs_kind) {
+            (Type::Set(_), Type::Set(_)) => {
+                let before = self.errors.len();
+                self.unify_assign_issue(
+                    rhs_payload,
+                    lhs_payload,
+                    rhs.span,
+                    INCLUSION_OPERAND_TYPE_MISMATCH,
+                );
+                self.attach_inclusion_mismatch_args(before, op_glyph, lhs_ty, rhs_ty);
+            }
+            (Type::Range(lhs_bound, _), Type::Range(rhs_bound, _)) => {
+                if !self.intervallum_step_is_one(lhs_payload) {
+                    self.error_issue(
+                        SemanticErrorKind::TypeMismatch,
+                        ISSUE_INTERVALLUM_VALUE_STEP_UNSUPPORTED,
+                        lhs.span,
+                    );
+                    return self.bool_type();
                 }
+                if !self.intervallum_step_is_one(rhs_payload) {
+                    self.error_issue(
+                        SemanticErrorKind::TypeMismatch,
+                        ISSUE_INTERVALLUM_VALUE_STEP_UNSUPPORTED,
+                        rhs.span,
+                    );
+                    return self.bool_type();
+                }
+                let before = self.errors.len();
+                self.unify_invariant_issue(
+                    rhs_bound,
+                    lhs_bound,
+                    rhs.span,
+                    INCLUSION_OPERAND_TYPE_MISMATCH,
+                );
+                self.attach_inclusion_mismatch_args(before, op_glyph, lhs_ty, rhs_ty);
+            }
+            (Type::Set(_), Type::Range(..)) | (Type::Range(..), Type::Set(_)) => {
+                let expected = self.format_type_for_diagnostic(lhs_ty);
+                let found = self.format_type_for_diagnostic(rhs_ty);
+                self.error_issue_with_args(
+                    SemanticErrorKind::TypeMismatch,
+                    INCLUSION_OPERAND_TYPE_MISMATCH,
+                    rhs.span,
+                    &[
+                        ("op", op_glyph.to_owned()),
+                        ("expected", expected),
+                        ("found", found),
+                    ],
+                );
+            }
+            (lhs_other, _) if !matches!(lhs_other, Type::Set(_) | Type::Range(..)) => {
+                self.reject_inclusion_non_set(op_glyph, lhs_ty, lhs.span);
+            }
+            _ => {
+                self.reject_inclusion_non_set(op_glyph, rhs_ty, rhs.span);
             }
         }
         self.bool_type()
+    }
+
+    /// Attach `op`, `expected`, and `found` facts to any mismatch diagnostic
+    /// recorded since `before`.
+    fn attach_inclusion_mismatch_args(
+        &mut self,
+        before: usize,
+        op_glyph: &'static str,
+        lhs_ty: TypeId,
+        rhs_ty: TypeId,
+    ) {
+        if self.errors.len() <= before {
+            return;
+        }
+        let expected = self.format_type_for_diagnostic(lhs_ty);
+        let found = self.format_type_for_diagnostic(rhs_ty);
+        for err in &mut self.errors[before..] {
+            if err
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == INCLUSION_OPERAND_TYPE_MISMATCH)
+            {
+                err.args.push(DiagnosticArg::new("op", op_glyph));
+                err.args
+                    .push(DiagnosticArg::new("expected", expected.clone()));
+                err.args.push(DiagnosticArg::new("found", found.clone()));
+            }
+        }
     }
 
     /// Resolve aliases, substitutions, and outer access markers on one operand.

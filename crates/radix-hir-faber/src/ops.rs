@@ -162,7 +162,9 @@ impl super::FaberCodegen<'_> {
             // while postfix chains stay parenthesized. 13 keeps every postfix
             // *owner* (method/field/index/call receiver, parent_prec 13)
             // parenthesizing both while leaving them tight against binary forms.
-            HirExpressionKind::CarriedReduce { .. } | HirExpressionKind::Ascribe { .. } => 13,
+            HirExpressionKind::CarriedReduce { .. }
+            | HirExpressionKind::Ascribe { .. }
+            | HirExpressionKind::Range { .. } => 13,
             // Postfix (call/method/field/index/optional/nonnull/readline)
             // and residual forms share precedence 14.
             _ => 14,

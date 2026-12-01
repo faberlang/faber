@@ -170,6 +170,13 @@ impl FunctionLower<'_, '_> {
             (MirCollectionOp::IntervalIntersect | MirCollectionOp::IntervalUnion, Rep::Tuple) => {
                 self.collection_combine_intervals(destination, op, args, handle)
             }
+            (
+                MirCollectionOp::IsSubset
+                | MirCollectionOp::IsSuperset
+                | MirCollectionOp::IsStrictSubset
+                | MirCollectionOp::IsStrictSuperset,
+                Rep::Tuple,
+            ) => self.collection_interval_relation(destination, op, args, receiver, handle),
             (MirCollectionOp::IntervalMaterialize, Rep::Tuple) => {
                 self.collection_materialize_interval(destination, handle)
             }

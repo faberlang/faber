@@ -628,6 +628,16 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         };
         let left = self.eval_operand(left, span)?;
         let right = self.eval_operand(right, span)?;
+        if matches!(
+            op,
+            MirCollectionOp::IsSubset
+                | MirCollectionOp::IsSuperset
+                | MirCollectionOp::IsStrictSubset
+                | MirCollectionOp::IsStrictSuperset
+        ) && matches!(left, Value::Tuple(_))
+        {
+            return self.interval_inclusion(op, &left, &right, span);
+        }
         let (Value::Set(left_cell), Value::Set(right_cell)) = (left, right) else {
             return Err(RunnerError::internal(
                 span,

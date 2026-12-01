@@ -2425,6 +2425,10 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         collection IntervalUnion
     ),
     intrinsic!(Range, "longitudo", 0, &[], Int, collection IntervalLength),
+    intrinsic!(Range, "subset", 1, &[IntrinsicParamKind::ReceiverSelf], Bool, collection IsStrictSubset),
+    intrinsic!(Range, "subseteq", 1, &[IntrinsicParamKind::ReceiverSelf], Bool, collection IsSubset),
+    intrinsic!(Range, "supset", 1, &[IntrinsicParamKind::ReceiverSelf], Bool, collection IsStrictSuperset),
+    intrinsic!(Range, "supseteq", 1, &[IntrinsicParamKind::ReceiverSelf], Bool, collection IsSuperset),
     // regex
     // Matching a pattern produces a predicate, while finding retains a match object for
     // accessors. Keeping separate identities avoids discarding that result distinction.

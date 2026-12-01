@@ -250,6 +250,37 @@ impl Emitter<'_> {
                 )
                 .with_effect(parts[0].effect || parts[1].effect))
             }
+            MirCollectionOp::IsSubset
+            | MirCollectionOp::IsSuperset
+            | MirCollectionOp::IsStrictSubset
+            | MirCollectionOp::IsStrictSuperset => {
+                let helper = match op {
+                    MirCollectionOp::IsSubset => "faber_range_subseteq",
+                    MirCollectionOp::IsStrictSubset => "faber_range_subset",
+                    MirCollectionOp::IsSuperset => "faber_range_supseteq",
+                    MirCollectionOp::IsStrictSuperset => "faber_range_supset",
+                    _ => return Err(unsupported("range inclusion with unexpected operation")),
+                };
+                let Some(other) = args.first() else {
+                    return Err(unsupported("range inclusion without an argument"));
+                };
+                let other = self.expr(&other.expr)?;
+                let Value::Range = other.value else {
+                    return Err(unsupported("range inclusion with a non-range argument"));
+                };
+                let mut parts = [range, other];
+                let prelude = self.sequence(&mut parts)?;
+                self.support.need_bool();
+                self.need_class(Ty::Range);
+                Ok(Operand::new(
+                    wrap(
+                        &prelude,
+                        &format!("{}({}, {})", helper, parts[0].text, parts[1].text),
+                    ),
+                    Value::Truth,
+                )
+                .with_effect(parts[0].effect || parts[1].effect))
+            }
             _ => Err(not_yet("range method outside the stored-carrier subset")),
         }
     }

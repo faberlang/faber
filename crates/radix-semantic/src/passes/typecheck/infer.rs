@@ -365,6 +365,17 @@ impl TypeChecker<'_> {
         self.unify_with_policy(a, b, span, issue, UnifyPolicy::Assign)
     }
 
+    /// Relate two types invariantly (no implicit numeric widening), reporting `issue` on mismatch.
+    pub(in crate::passes::typecheck) fn unify_invariant_issue(
+        &mut self,
+        a: TypeId,
+        b: TypeId,
+        span: radix_lexer::Span,
+        issue: &'static str,
+    ) -> TypeId {
+        self.unify_with_policy(a, b, span, issue, UnifyPolicy::Invariant)
+    }
+
     /// Recognize a typed non-decimal plain integer flowing into a plain float slot.
     ///
     /// Resolves outer aliases/substitutions, but does not strip access or optional

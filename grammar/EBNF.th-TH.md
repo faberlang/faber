@@ -3041,14 +3041,19 @@ they never apply to text: a `textus` right operand is rejected with a
 diagnostic that points to the `contains` method. The former keywords `intra`
 and `inter` are retired from the grammar.
 
-**Set inclusion (`⊂`, `⊆`, `⊃`, `⊇`).** `a ⊂ b` (strict subset), `a ⊆ b`
-(subset or equal), `a ⊃ b` (strict superset), and `a ⊇ b` (superset or equal)
-sit at the comparison tier alongside `≺ ≻ ≼ ≽ ∈ ∉` with no ASCII spelling.
-They are backed 1-to-1 by the `copia<T>` methods `subset`, `subseteq`,
-`supset`, and `supseteq` and admit only matching-element `copia<T>` pairs
-(`(copia<T>, copia<T>) → bivalens`). Non-set operands report
-`SEM010 inclusion_requires_set`, and sets with different element types report
-`SEM010 inclusion_operand_type_mismatch`.
+**Set and range inclusion (`⊂`, `⊆`, `⊃`, `⊇`).** `a ⊂ b` (strict subset /
+strict sub-interval), `a ⊆ b` (subset or equal / sub-interval or equal),
+`a ⊃ b` (strict superset / strict super-interval), and `a ⊇ b` (superset or
+equal / super-interval or equal) sit at the comparison tier alongside
+`≺ ≻ ≼ ≽ ∈ ∉` with no ASCII spelling. They are backed 1-to-1 by the methods
+`subset`, `subseteq`, `supset`, and `supseteq` on matching-element `copia<T>`
+pairs (`(copia<T>, copia<T>) → bivalens`) and matching-bound unit-step
+`intervallum<T>` pairs (`(intervallum<T>, intervallum<T>) → bivalens`). Range
+inclusion compares represented point sets, accounting for inclusive (`…`) vs
+half-open (`‥`) endpoints and empty ranges. Non-set/non-range operands report
+`SEM010 inclusion_requires_set`, mismatched element or bound types report
+`SEM010 inclusion_operand_type_mismatch`, and stepped ranges report
+`SEM010 intervallum_value_step_unsupported`.
 
 **Format operator (`¶`, U+00B6):** `value ¶ "spec"` renders a
 built-in value as `textus`. It pairs with `§`: `§` marks *where* a value

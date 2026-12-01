@@ -1817,6 +1817,8 @@ define_legacy_bridge! {
     (ForLoopUntilMultiHeadRefused, "SEM008", Some("itera_donec_multi_head_refused")),
     (ForLoopUntilThreadRefused, "SEM008", Some("itera_donec_filum_refused")),
     (VerteSourceNotConstructor, "SEM011", Some("verte_source_not_constructor")),
+    (InclusionRequiresSet, "SEM010", Some("inclusion_requires_set")),
+    (InclusionOperandTypeMismatch, "SEM010", Some("inclusion_operand_type_mismatch")),
     (KernelSerializedOnDevice, "INFO001", None),
     (AvoidableSync, "INFO001", Some("avoidable_sync")),
     (DeviceEligibility, "INFO001", Some("device_eligibility")),

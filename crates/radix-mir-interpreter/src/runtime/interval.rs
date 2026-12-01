@@ -266,4 +266,204 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             )),
         }
     }
+
+    /// Point-set inclusion (`⊆`, `⊇`, `⊂`, `⊃`) between two unit-step intervals.
+    ///
+    /// Discrete integer intervals (`Int`, `UInt`, `Magnus`) normalize to exact
+    /// closed `[lo, hi]` bounds without overflow or underflow. Continuous
+    /// floating-point intervals compare endpoint bounds and inclusivity flags
+    /// directly (NaN bounds yield false).
+    pub(super) fn interval_inclusion(
+        &self,
+        op: radix_mir::MirCollectionOp,
+        left: &Value,
+        right: &Value,
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let (ls, le, li, lstep) = interval_parts(left, span)?;
+        let (rs, re, ri, rstep) = interval_parts(right, span)?;
+        if interval_step(lstep.as_ref(), span)? != 1 || interval_step(rstep.as_ref(), span)? != 1 {
+            return Err(RunnerError::internal(
+                span,
+                "interval inclusion requires unit step",
+            ));
+        }
+        let strict = matches!(
+            op,
+            radix_mir::MirCollectionOp::IsStrictSubset
+                | radix_mir::MirCollectionOp::IsStrictSuperset
+        );
+        let reversed = matches!(
+            op,
+            radix_mir::MirCollectionOp::IsSuperset | radix_mir::MirCollectionOp::IsStrictSuperset
+        );
+        let (inner, outer) = if reversed {
+            ((rs, re, ri), (ls, le, li))
+        } else {
+            ((ls, le, li), (rs, re, ri))
+        };
+        let result = match (inner, outer) {
+            ((Value::Int(a_s), Value::Int(a_e), a_i), (Value::Int(b_s), Value::Int(b_e), b_i)) => {
+                interval_closed_included(
+                    closed_bounds_i64(a_s, a_e, a_i),
+                    closed_bounds_i64(b_s, b_e, b_i),
+                    strict,
+                )
+            }
+            (
+                (Value::UInt(a_s), Value::UInt(a_e), a_i),
+                (Value::UInt(b_s), Value::UInt(b_e), b_i),
+            ) => interval_closed_included(
+                closed_bounds_u64(a_s, a_e, a_i),
+                closed_bounds_u64(b_s, b_e, b_i),
+                strict,
+            ),
+            (
+                (Value::Float(a_s), Value::Float(a_e), a_i),
+                (Value::Float(b_s), Value::Float(b_e), b_i),
+            ) => continuous_interval_included((a_s, a_e, a_i), (b_s, b_e, b_i), strict),
+            ((a_s, a_e, a_i), (b_s, b_e, b_i)) => {
+                let a = closed_bounds_magnus(&a_s, &a_e, a_i, span)?;
+                let b = closed_bounds_magnus(&b_s, &b_e, b_i, span)?;
+                interval_closed_included(a, b, strict)
+            }
+        };
+        Ok(Value::Bool(result))
+    }
+}
+
+const fn closed_bounds_i64(start: i64, end: i64, inclusive: bool) -> Option<(i64, i64)> {
+    if !inclusive && start == end {
+        return None;
+    }
+    if start <= end {
+        Some((
+            start,
+            if inclusive {
+                end
+            } else {
+                end.saturating_sub(1)
+            },
+        ))
+    } else {
+        Some((
+            if inclusive {
+                end
+            } else {
+                end.saturating_add(1)
+            },
+            start,
+        ))
+    }
+}
+
+const fn closed_bounds_u64(start: u64, end: u64, inclusive: bool) -> Option<(u64, u64)> {
+    if !inclusive && start == end {
+        return None;
+    }
+    if start <= end {
+        Some((
+            start,
+            if inclusive {
+                end
+            } else {
+                end.saturating_sub(1)
+            },
+        ))
+    } else {
+        Some((
+            if inclusive {
+                end
+            } else {
+                end.saturating_add(1)
+            },
+            start,
+        ))
+    }
+}
+
+fn value_to_magnus(value: &Value, span: Span) -> Result<handroll::Magnus, RunnerError> {
+    match value {
+        Value::Int(n) => Ok(handroll::Magnus::from_i64(*n)),
+        Value::UInt(n) => Ok(handroll::Magnus::from_u64(*n)),
+        Value::Magnus(n) => Ok(n.as_ref().clone()),
+        _ => Err(RunnerError::internal(
+            span,
+            "interval inclusion bound type mismatch",
+        )),
+    }
+}
+
+fn closed_bounds_magnus(
+    start: &Value,
+    end: &Value,
+    inclusive: bool,
+    span: Span,
+) -> Result<Option<(handroll::Magnus, handroll::Magnus)>, RunnerError> {
+    let s = value_to_magnus(start, span)?;
+    let e = value_to_magnus(end, span)?;
+    if !inclusive && s == e {
+        return Ok(None);
+    }
+    let one = handroll::Magnus::from_i64(1);
+    if s <= e {
+        let hi = if inclusive { e } else { &e - &one };
+        Ok(Some((s, hi)))
+    } else {
+        let lo = if inclusive { e } else { &e + &one };
+        Ok(Some((lo, s)))
+    }
+}
+
+fn interval_closed_included<T: Ord>(
+    inner: Option<(T, T)>,
+    outer: Option<(T, T)>,
+    strict: bool,
+) -> bool {
+    match (inner, outer) {
+        (None, None) => !strict,
+        (None, Some(_)) => true,
+        (Some(_), None) => false,
+        (Some((i_lo, i_hi)), Some((o_lo, o_hi))) => {
+            o_lo <= i_lo && i_hi <= o_hi && (!strict || o_lo < i_lo || i_hi < o_hi)
+        }
+    }
+}
+
+fn continuous_interval_included(
+    inner: (f64, f64, bool),
+    outer: (f64, f64, bool),
+    strict: bool,
+) -> bool {
+    let normalize = |(s, e, inc): (f64, f64, bool)| -> Option<((f64, bool), (f64, bool))> {
+        if s.is_nan() || e.is_nan() || (!inc && s == e) {
+            return None;
+        }
+        if s <= e {
+            Some(((s, true), (e, inc)))
+        } else {
+            Some(((e, inc), (s, true)))
+        }
+    };
+    match (normalize(inner), normalize(outer)) {
+        (None, None) => !strict,
+        (None, Some(_)) => true,
+        (Some(_), None) => false,
+        (
+            Some(((i_lo, i_lo_inc), (i_hi, i_hi_inc))),
+            Some(((o_lo, o_lo_inc), (o_hi, o_hi_inc))),
+        ) => {
+            let lo_ok = o_lo < i_lo || (o_lo == i_lo && (o_lo_inc || !i_lo_inc));
+            let hi_ok = i_hi < o_hi || (i_hi == o_hi && (o_hi_inc || !i_hi_inc));
+            if !lo_ok || !hi_ok {
+                return false;
+            }
+            if !strict {
+                return true;
+            }
+            let lo_strict = o_lo < i_lo || (o_lo == i_lo && o_lo_inc && !i_lo_inc);
+            let hi_strict = i_hi < o_hi || (i_hi == o_hi && o_hi_inc && !i_hi_inc);
+            lo_strict || hi_strict
+        }
+    }
 }

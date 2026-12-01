@@ -3023,12 +3023,12 @@ message = "membership right operand has an unresolved type, found {found}"
 help = "give the right operand a known type, for example annotate the list or bind it with a typed declaration"
 
 [diagnostics.SEM010.issues.inclusion_requires_set]
-message = "operator inclusionis `{op}` operanda `{copia}` requirit, inventum est {found}"
-help = "utere operandis `{copia}<T>` cum `{op}`, aut `∈` pro pertinentia elementi"
+message = "operator inclusionis `{op}` operanda `{copia}` aut `{intervallum}` requirit, inventum est {found}"
+help = "utere operandis `{copia}<T>` aut `{intervallum}<T>` cum `{op}`, aut `∈` pro pertinentia elementi"
 
 [diagnostics.SEM010.issues.inclusion_operand_type_mismatch]
-message = "operator inclusionis `{op}` typos elementorum concordantes requirit, exspectatum est `{expected}`, inventum est `{found}`"
-help = "compara duos valores `{copia}` eiusdem typi elementi"
+message = "operator inclusionis `{op}` typos operandorum concordantes requirit, exspectatum est `{expected}`, inventum est `{found}`"
+help = "compara duos valores `{copia}` eiusdem typi elementi aut duos valores `{intervallum}` eiusdem typi termini"
 
 [diagnostics.SEM010.issues.matmul_argument_rank_must_be_two]
 message = "matmul requires rank-2 tensor argument"

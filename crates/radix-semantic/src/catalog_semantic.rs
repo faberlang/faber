@@ -1254,11 +1254,11 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             "give the right operand a known type, for example annotate the list or bind it with a typed declaration".to_owned(),
         ),
         "inclusion_requires_set" => Some(
-            "use set<T> operands with inclusion glyphs, or use ∈ for element membership".to_owned(),
+            "use set<T> or range<T> operands with inclusion glyphs, or use ∈ for element membership".to_owned(),
         ),
-        "inclusion_operand_type_mismatch" => {
-            Some("compare two set values with the same element type".to_owned())
-        }
+        "inclusion_operand_type_mismatch" => Some(
+            "compare two set<T> values with the same element type or two range<T> values with the same bound type".to_owned(),
+        ),
         "array_spread_requires_lista" => Some("spread a lista value inside lista construction".to_owned()),
         "struct_computed_key_forbidden" => Some("use declared struct field names in struct construction".to_owned()),
         "vector_constructor_forbids_spread" => {

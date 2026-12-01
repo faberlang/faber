@@ -618,3 +618,49 @@ static inline faber_opt_range faber_range_union(faber_range a, faber_range b) {
                                                    1,
                                                    true } };
 }
+
+static inline bool faber_range_closed_bounds(faber_range r, int64_t *lo, int64_t *hi) {
+    if (!r.inclusive && r.start == r.end) {
+        return false;
+    }
+    if (r.start <= r.end) {
+        *lo = r.start;
+        *hi = r.inclusive ? r.end : (r.end - 1);
+    } else {
+        *lo = r.inclusive ? r.end : (r.end + 1);
+        *hi = r.start;
+    }
+    return true;
+}
+
+static inline bool faber_range_relation(faber_range inner, faber_range outer, bool strict) {
+    int64_t i_lo = 0, i_hi = 0, o_lo = 0, o_hi = 0;
+    bool i_ok = faber_range_closed_bounds(inner, &i_lo, &i_hi);
+    bool o_ok = faber_range_closed_bounds(outer, &o_lo, &o_hi);
+    if (!i_ok && !o_ok) {
+        return !strict;
+    }
+    if (!i_ok) {
+        return true;
+    }
+    if (!o_ok) {
+        return false;
+    }
+    return o_lo <= i_lo && i_hi <= o_hi && (!strict || o_lo < i_lo || i_hi < o_hi);
+}
+
+static inline bool faber_range_subseteq(faber_range a, faber_range b) {
+    return faber_range_relation(a, b, false);
+}
+
+static inline bool faber_range_subset(faber_range a, faber_range b) {
+    return faber_range_relation(a, b, true);
+}
+
+static inline bool faber_range_supseteq(faber_range a, faber_range b) {
+    return faber_range_relation(b, a, false);
+}
+
+static inline bool faber_range_supset(faber_range a, faber_range b) {
+    return faber_range_relation(b, a, true);
+}

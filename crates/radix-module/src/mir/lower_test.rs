@@ -7416,3 +7416,34 @@ main {
     lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
         .expect("generic struct with asc and desc direction policies lowers to validated MIR");
 }
+
+#[test]
+fn lowers_range_inclusion_methods_and_glyphs_to_validated_mir() {
+    let source = r"fn check(range<int> a, range<int> b) → bool {
+    let bool g1 ← a ⊂ b
+    let bool g2 ← a ⊆ b
+    let bool g3 ← a ⊃ b
+    let bool g4 ← a ⊇ b
+    let bool m1 ← a.subset(b)
+    let bool m2 ← a.subseteq(b)
+    let bool m3 ← a.supset(b)
+    let bool m4 ← a.supseteq(b)
+    return g1 and g2 and g3 and g4 and m1 and m2 and m3 and m4
+}";
+    let session = Session::new(Config::default().with_target(Target::MirClif));
+    let unit = crate::driver::analyze_source(&session, "range_inclusion.fab", source, AnalyzeRequest::default())
+        .expect("range inclusion checks");
+    let dump = dump_analyzed_unit(unit.application_view()).expect("range inclusion lowers to validated MIR");
+    for op in [
+        "runtime collection is_strict_subset",
+        "runtime collection is_subset",
+        "runtime collection is_strict_superset",
+        "runtime collection is_superset",
+    ] {
+        assert_eq!(
+            dump.matches(op).count(),
+            2,
+            "expected glyph + method lowering for `{op}` in:\n{dump}"
+        );
+    }
+}

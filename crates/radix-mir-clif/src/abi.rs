@@ -1629,6 +1629,14 @@ pub const INTERVAL_QUERY: RuntimeSymbol = RuntimeSymbol {
     params: &[I32, Ptr, I64],
     ret: Some(I64),
 };
+/// Point-set inclusion of two unit-step integer intervals:
+/// (mode, left, right) -> 0/1 boolean. Modes 0..=3 are signed (`⊆`, `⊇`, `⊂`, `⊃`);
+/// modes 4..=7 are unsigned 64-bit (`⊆`, `⊇`, `⊂`, `⊃`).
+pub const INTERVAL_RELATION: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_interval_relation",
+    params: &[I32, Ptr, Ptr],
+    ret: Some(I8),
+};
 /// The integers of an interval, in ascending order: interval -> new list.
 /// Empty intervals produce an empty list; no maximum materialized length is enforced here.
 pub const INTERVAL_MATERIALIZE: RuntimeSymbol = RuntimeSymbol {
@@ -3919,6 +3927,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_ENCODE_BYTES,
     INTERVAL_COMBINE,
     INTERVAL_QUERY,
+    INTERVAL_RELATION,
     INTERVAL_MATERIALIZE,
     LIST_RANGE,
     TEXT_RANGE,

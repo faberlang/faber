@@ -85,24 +85,32 @@ superscript digits and Roman numerals do not. The other definitions are Unicode
 and the exact ASCII range U+0000–U+007F, respectively. Latin uses the same
 canonical spellings when no translated row is present.
 
-## Set inclusion methods and glyphs
+## Set and range inclusion methods and glyphs
 
-A `set<T>` (la `copia<T>`) supports four single-argument Boolean inclusion
-relations taking another `set<T>` with the same element type, spelled either
-as underscore-free methods or as comparison-tier glyphs (no ASCII alias):
+Both `set<T>` (la `copia<T>`) and unit-step `range<T>` (la `intervallum<T>`)
+support four single-argument Boolean inclusion relations taking a matching peer
+(`(set<T>, set<T>) → bool` or `(range<T>, range<T>) → bool`), spelled either as
+underscore-free methods or as comparison-tier glyphs (no ASCII alias):
 
-- `a ⊂ b` ↔ `a.subset(b)` (strict subset: every element lies in `b` and `a.length() ≺ b.length()`)
-- `a ⊆ b` ↔ `a.subseteq(b)` (subset or equal)
-- `a ⊃ b` ↔ `a.supset(b)` (strict superset: every element of `b` lies in `a` and `a.length() ≻ b.length()`)
-- `a ⊇ b` ↔ `a.supseteq(b)` (superset or equal)
+- `a ⊂ b` ↔ `a.subset(b)` (strict subset / strict sub-interval)
+- `a ⊆ b` ↔ `a.subseteq(b)` (subset or equal / sub-interval or equal)
+- `a ⊃ b` ↔ `a.supset(b)` (strict superset / strict super-interval)
+- `a ⊇ b` ↔ `a.supseteq(b)` (superset or equal / super-interval or equal)
 
-All four method names are standard math stems kept untranslated across every
-locale pack, and both surfaces lower through the same set intrinsic operations
+On `set<T>`, strict inclusion requires `a.length() ≺ b.length()` (or `≻`). On
+`range<T>`, inclusion compares the represented point sets — normalizing mixed
+inclusive (`…`) and half-open (`‥`) endpoints as well as descending spans
+without endpoint overflow (e.g. `1 ‥ 5` and `1 … 4` are equal point sets), with
+every empty range `⊆` any range and `⊂` any non-empty range. All four method
+names are standard math stems kept untranslated across every locale pack, and
+both surfaces lower through the same four intrinsic operations
 (`corpus/reference/keyword/copia/copia-algebra.fab`,
-`corpus/reference/operator-group/set-inclusion/set-inclusion-glyphs.fab`). Non-set
+`corpus/reference/operator-group/set-inclusion/set-inclusion-glyphs.fab`,
+`corpus/reference/type/intervallum/range-inclusion.fab`). Non-set/non-range
 operands (including sequences and scalars) report
-`SEM010 inclusion_requires_set`, and mismatched set element types report
-`SEM010 inclusion_operand_type_mismatch`.
+`SEM010 inclusion_requires_set`, mismatched element or bound types (or mixing a
+set with a range) report `SEM010 inclusion_operand_type_mismatch`, and stepped
+ranges report `SEM010 intervallum_value_step_unsupported`.
 
 ## Shaped all-element comparisons
 

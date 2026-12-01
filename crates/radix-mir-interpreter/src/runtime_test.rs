@@ -279,3 +279,121 @@ fn list_lift_labels_match_c_runtime() {
         );
     }
 }
+
+#[test]
+fn interval_inclusion_evaluates_point_sets_and_extreme_bounds() {
+    let range_i64 = |s: i64, e: i64, inc: bool| {
+        Value::Tuple(vec![Value::Int(s), Value::Int(e), Value::Bool(inc)])
+    };
+    let range_u64 = |s: u64, e: u64, inc: bool| {
+        Value::Tuple(vec![Value::UInt(s), Value::UInt(e), Value::Bool(inc)])
+    };
+    let check = |op: MirCollectionOp, a: Value, b: Value, expected: bool| {
+        let got = eval_collection(op, vec![a, b]).expect("interval inclusion succeeds");
+        assert_eq!(got, Value::Bool(expected), "{op:?}");
+    };
+
+    // Mixed inclusive/half-open equal point sets: 1‥5 == 1…4
+    check(
+        MirCollectionOp::IsSubset,
+        range_i64(1, 5, false),
+        range_i64(1, 4, true),
+        true,
+    );
+    check(
+        MirCollectionOp::IsSuperset,
+        range_i64(1, 5, false),
+        range_i64(1, 4, true),
+        true,
+    );
+    check(
+        MirCollectionOp::IsStrictSubset,
+        range_i64(1, 5, false),
+        range_i64(1, 4, true),
+        false,
+    );
+    check(
+        MirCollectionOp::IsStrictSuperset,
+        range_i64(1, 5, false),
+        range_i64(1, 4, true),
+        false,
+    );
+
+    // Proper subset & descending equivalence: 5‥1 == 2…5 ⊂ 1…5
+    check(
+        MirCollectionOp::IsSubset,
+        range_i64(5, 1, false),
+        range_i64(2, 5, true),
+        true,
+    );
+    check(
+        MirCollectionOp::IsStrictSubset,
+        range_i64(5, 1, false),
+        range_i64(2, 5, true),
+        false,
+    );
+    check(
+        MirCollectionOp::IsStrictSubset,
+        range_i64(5, 1, false),
+        range_i64(1, 5, true),
+        true,
+    );
+    check(
+        MirCollectionOp::IsStrictSuperset,
+        range_i64(1, 5, true),
+        range_i64(5, 1, false),
+        true,
+    );
+
+    // Empty ranges
+    check(
+        MirCollectionOp::IsSubset,
+        range_i64(0, 0, false),
+        range_i64(5, 5, false),
+        true,
+    );
+    check(
+        MirCollectionOp::IsStrictSubset,
+        range_i64(0, 0, false),
+        range_i64(5, 5, false),
+        false,
+    );
+    check(
+        MirCollectionOp::IsStrictSubset,
+        range_i64(0, 0, false),
+        range_i64(1, 1, true),
+        true,
+    );
+    check(
+        MirCollectionOp::IsSubset,
+        range_i64(1, 1, true),
+        range_i64(0, 0, false),
+        false,
+    );
+
+    // Overflow-safe signed and unsigned extremes
+    check(
+        MirCollectionOp::IsSubset,
+        range_i64(i64::MIN, i64::MAX, false),
+        range_i64(i64::MIN, i64::MAX - 1, true),
+        true,
+    );
+    check(
+        MirCollectionOp::IsStrictSubset,
+        range_i64(i64::MIN, i64::MAX, false),
+        range_i64(i64::MIN, i64::MAX, true),
+        true,
+    );
+    check(
+        MirCollectionOp::IsSubset,
+        range_u64(0, u64::MAX, false),
+        range_u64(0, u64::MAX - 1, true),
+        true,
+    );
+    check(
+        MirCollectionOp::IsStrictSubset,
+        range_u64(0, u64::MAX, false),
+        range_u64(0, u64::MAX, true),
+        true,
+    );
+}

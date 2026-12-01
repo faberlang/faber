@@ -961,15 +961,18 @@ impl Validator<'_, '_> {
             return;
         };
         let other_ty = self.validate_operand(scope, other, span);
-        if !matches!(self.type_kind(collection_ty), Type::Set(_)) {
-            self.error(span, "set predicate receiver is not a set");
+        if !matches!(
+            self.type_kind(collection_ty),
+            Type::Set(_) | Type::Range(..)
+        ) {
+            self.error(span, "inclusion predicate receiver is not a set or range");
         }
         if let Some(other_ty) = other_ty {
             self.require_assignable(
                 other_ty,
                 collection_ty,
                 span,
-                "set predicate argument type mismatch",
+                "inclusion predicate argument type mismatch",
             );
         }
     }

@@ -1175,15 +1175,19 @@ pub(super) fn check_intrinsic_method_call(
         return Some(checker.error_type);
     }
 
-    // Stepped intersection, union, and coercion cannot use helpers that publish
-    // a unit-stride result: that would silently discard the receiver's stride.
-    // Query methods read the stride without constructing such a result.
+    // Stepped intersection, union, coercion, and inclusion cannot use helpers
+    // that assume unit-stride point sets. Query methods (`length`, `contains`)
+    // read the stride directly.
     if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Range)
         && matches!(
             IntrinsicId::from_canonical_key(entry.faber_name),
             Some(IntrinsicId::Clamp)
                 | Some(IntrinsicId::Intersect)
                 | Some(IntrinsicId::UnionShared)
+                | Some(IntrinsicId::Subset)
+                | Some(IntrinsicId::Subseteq)
+                | Some(IntrinsicId::Supset)
+                | Some(IntrinsicId::Supseteq)
         )
         && checker.intervallum_type_id(receiver_ty).is_some()
         && !checker.intervallum_step_is_one(receiver_ty)
@@ -1194,6 +1198,20 @@ pub(super) fn check_intrinsic_method_call(
             span,
         );
         return Some(checker.error_type);
+    }
+
+    // `range.subset/subseteq/supset/supseteq(other)` requires another unit-step
+    // range with an invariantly matching bound type.
+    if matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Range)
+        && matches!(
+            IntrinsicId::from_canonical_key(entry.faber_name),
+            Some(IntrinsicId::Subset)
+                | Some(IntrinsicId::Subseteq)
+                | Some(IntrinsicId::Supset)
+                | Some(IntrinsicId::Supseteq)
+        )
+    {
+        return Some(check_range_inclusion(checker, receiver_ty, args, span));
     }
 
     // `range.clamp(x)` clamps either a scalar bound value (returning the bound
@@ -2992,6 +3010,63 @@ fn check_intervallum_clamp(
     }
     checker.unify_assign_issue(arg_ty, bound, args[0].span, ISSUE_ARGUMENT_TYPE_MISMATCH);
     bound
+}
+
+/// Type-check `range.{subset,subseteq,supset,supseteq}(other)`.
+///
+/// Requires a single argument whose resolved type is a unit-step `intervallum<T>`
+/// with an invariantly matching bound type (rejecting stepped ranges with
+/// `intervallum_value_step_unsupported` and mismatched bounds or non-ranges with
+/// `argument_type_mismatch`).
+fn check_range_inclusion(
+    checker: &mut TypeChecker<'_>,
+    receiver_ty: TypeId,
+    args: &mut [HirCallArg],
+    span: radix_lexer::Span,
+) -> TypeId {
+    if args.len() != 1 {
+        checker.wrong_arity("wrong_number_of_arguments", span);
+        return checker.bool_type();
+    }
+    let Some(receiver_range) = checker.intervallum_type_id(receiver_ty) else {
+        return checker.bool_type();
+    };
+    let Some(receiver_bound) = checker.intervallum_bound_type(receiver_range) else {
+        return checker.bool_type();
+    };
+    let arg_ty = checker.check_expr_with_expected(&mut args[0].expr, None);
+    let arg_carrier = checker.value_carrier_type(arg_ty);
+    let (_, arg_peeled) = checker.types.peel_access_marker(arg_carrier);
+    let arg_resolved = checker.resolve_inferred_type(arg_peeled);
+    if matches!(checker.types.get(arg_resolved), Type::Error) {
+        return checker.bool_type();
+    }
+    if let Some(arg_range) = checker.intervallum_type_id(arg_resolved) {
+        if !checker.intervallum_step_is_one(arg_range) {
+            checker.error_issue(
+                SemanticErrorKind::TypeMismatch,
+                ISSUE_INTERVALLUM_VALUE_STEP_UNSUPPORTED,
+                args[0].span,
+            );
+            return checker.bool_type();
+        }
+        if let Some(arg_bound) = checker.intervallum_bound_type(arg_range) {
+            checker.unify_invariant_issue(
+                arg_bound,
+                receiver_bound,
+                args[0].span,
+                ISSUE_ARGUMENT_TYPE_MISMATCH,
+            );
+        }
+        return checker.bool_type();
+    }
+    checker.unify_assign_issue(
+        arg_ty,
+        receiver_range,
+        args[0].span,
+        ISSUE_ARGUMENT_TYPE_MISMATCH,
+    );
+    checker.bool_type()
 }
 
 fn check_vector_multiplicata(
