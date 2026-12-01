@@ -100,3 +100,56 @@ fn lower_param_int_extent_building_block() {
         &Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
     );
 }
+
+#[test]
+fn lower_param_int_declaration_types() {
+    let resolver = Resolver::new();
+    let interner = Interner::new();
+    let mut types = TypeTable::new();
+    let expr = |signed, bits| TypeExpr {
+        nullable: false,
+        mode: None,
+        kind: TypeExprKind::ParamInt {
+            signed,
+            width: Box::new(ShapeExpr::Literal(bits)),
+        },
+        builtin_head: None,
+        span: radix_lexer::Span::new(0, 1),
+        form: radix_syntax::TypeFormLevel::LONG,
+        iuncta_label: None,
+    };
+    for (signed, bits, expected) in [
+        (true, 8, NumericWidth::I8),
+        (false, 4, NumericWidth::UnsignedBits(4)),
+    ] {
+        let ty = lower_type_expr(&expr(signed, bits), &resolver, &interner, &mut types)
+            .ok()
+            .expect("concrete declaration type");
+        assert_eq!(types.get(ty), &Type::SizedNumeric(Primitive::Int, expected));
+    }
+    for (signed, bits) in [(true, 1), (false, 65)] {
+        assert!(matches!(
+            lower_type_expr(&expr(signed, bits), &resolver, &interner, &mut types),
+            Err(TypeLowerError::Issue("param_int_invalid_width"))
+        ));
+    }
+}
+
+#[test]
+fn param_int_declarations_remain_refused_by_pipeline() {
+    for source in ["type Small = signed[8]", "type Small = unsigned[4]"] {
+        let mut config = crate::PassConfig::base();
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .expect("English locale pack"),
+        );
+        let result = crate::test_support::analyze_source_with_config(source, config);
+        assert!(!result.success());
+        assert!(result.result.diagnostics.iter().any(|diagnostic| {
+            crate::semantic_spec(diagnostic.kind).code == "SEM002"
+                && diagnostic.issue() == Some("unknown_type")
+        }));
+    }
+}

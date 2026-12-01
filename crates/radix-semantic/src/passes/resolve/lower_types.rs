@@ -489,7 +489,11 @@ fn lower_type_expr_with_context(
         TypeExprKind::Sparse(elem, figura) => {
             lower_sparsa_type_expr(elem, figura, resolver, interner, types)?
         }
-        TypeExprKind::ParamInt { .. } => types.intern(Type::Error),
+        // Name resolution still refuses this syntax until HIR and symbolic lowering exist.
+        TypeExprKind::ParamInt { signed, width } => {
+            lower_param_int_type_expr(width, *signed, resolver, types)?
+                .unwrap_or_else(|| types.intern(Type::Error))
+        }
         TypeExprKind::ParamFloat { sign, exp, mant } => {
             lower_param_float_type_expr(sign.as_deref(), exp, mant, ty.span, resolver, types)?
         }
@@ -737,7 +741,6 @@ fn is_static_param_float_index(types: &TypeTable, id: radix_types::IndexId) -> b
 ///
 /// A static symbolic index returns `None` until the symbolic integer type is available.
 /// The index must belong to `types`.
-#[allow(dead_code)]
 pub(crate) fn validate_param_int_indices(
     width: radix_types::IndexId,
     signed: bool,
@@ -813,7 +816,6 @@ pub(crate) fn validate_param_float_indices(
 
 /// Lower and validate an integer extent without admitting the type expression yet.
 /// Symbolic extents remain unresolved until symbolic integer types are available.
-#[allow(dead_code)]
 fn lower_param_int_type_expr(
     width: &ShapeExpr,
     signed: bool,
