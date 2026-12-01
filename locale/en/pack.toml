@@ -7715,3 +7715,11 @@ help = "use `console.out`, `console.err`, or `console.read_line()` instead"
 [diagnostics.WARN041.issues.io_form_deprecated]
 message = "this I/O form is deprecated"
 help = "use `console.out`, `console.err`, or `console.read_line()` instead"
+
+[diagnostics.CODEGEN001.issues.go_vacua_shape_unsupported_not_yet]
+message = "Go cannot emit this empty tensor or sparse shape"
+help = "use a supported shape for the Go target"
+
+[diagnostics.CODEGEN001.issues.go_vector_zero_width_unsupported_not_yet]
+message = "Go cannot emit a vector zero with a nonliteral width"
+help = "use a literal vector width for the Go target"

@@ -7141,3 +7141,11 @@ help = "adhibe `console.out`, `console.err`, aut `console.read_line()` pro hac f
 [diagnostics.WARN041.issues.io_form_deprecated]
 message = "haec forma introitus vel exitus obsoleta est"
 help = "adhibe `console.out`, `console.err`, aut `console.read_line()` pro hac forma"
+
+[diagnostics.CODEGEN001.issues.go_vacua_shape_unsupported_not_yet]
+message = "Go figuram tensoris vel sparsi vacui emittere non potest"
+help = "Utere figura quam Go sustinet."
+
+[diagnostics.CODEGEN001.issues.go_vector_zero_width_unsupported_not_yet]
+message = "Go vectorem nullum sine latitudine litterali emittere non potest"
+help = "Utere latitudine litterali."
