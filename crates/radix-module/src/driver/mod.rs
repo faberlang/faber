@@ -4039,6 +4039,10 @@ mod enum_variant_slot_tests;
 mod print_text_kind_tests;
 
 #[cfg(test)]
+#[path = "bounded_octets_acquisition_test.rs"]
+mod bounded_octets_acquisition_tests;
+
+#[cfg(test)]
 #[path = "compile_analyzed_test.rs"]
 mod compile_analyzed_tests;
 
