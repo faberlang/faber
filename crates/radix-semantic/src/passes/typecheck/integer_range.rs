@@ -817,7 +817,7 @@ impl TypeChecker<'_> {
     /// types, or device functions to the caller. `Some(error_type)` means a handled join
     /// failed and has emitted a diagnostic at `span` or an offending constant's span.
     ///
-    /// Policy agreement precedes the `inf` join; constants alone use the optional slot
+    /// The `inf` join precedes bounded policy agreement; constants alone use the optional slot
     /// hint, and constants beside bounded values must fit the combined 64-bit range.
     /// Other results select a width from declared ranges, capped at 64 bits rather than
     /// proving the actual expression value fits that type. Store checks remain necessary.
@@ -836,15 +836,14 @@ impl TypeChecker<'_> {
             return None;
         }
         let (l, r) = self.range_operands(lhs, rhs, lhs_ty, rhs_ty)?;
-        // A `saturating` word never meets another integer family, `inf`
-        // included (it is a trapping type), so the family check comes first.
+        // Unbounded integer arithmetic joins by value regardless of source policy.
+        if let Some(inf) = self.inf_join(l, r) {
+            return Some(inf);
+        }
         if matches!((l, r), (Operand::Plain(_), Operand::Plain(_)))
             && !self.word_operands_agree(lhs, rhs, span)
         {
             return Some(self.error_type);
-        }
-        if let Some(inf) = self.inf_join(l, r) {
-            return Some(inf);
         }
         if Self::both_constant(l, r) {
             return self.constant_expression_type(
@@ -1268,7 +1267,7 @@ impl TypeChecker<'_> {
     /// operator and `expected` is an optional constant-result hint. `None` delegates word
     /// rings, device functions, or unsupported families/types. `Some(error_type)` denotes
     /// diagnosed rejection; `Some(type)` is a capped range result or constant-slot type.
-    /// Non-shift policy agreement is checked before `inf`; unfit constants and bounded
+    /// The `inf` join precedes non-shift policy agreement; unfit constants and bounded
     /// signed/`u64` pairs with no lossless join are refused. Shifts do not require matching
     /// operand policies, and negative counts must be checked separately by the caller.
     #[allow(clippy::too_many_arguments)]
@@ -1286,14 +1285,14 @@ impl TypeChecker<'_> {
             return None;
         }
         let (l, r) = self.range_operands(lhs, rhs, lhs_ty, rhs_ty)?;
+        if let Some(inf) = self.inf_join(l, r) {
+            return Some(inf);
+        }
         if matches!((l, r), (Operand::Plain(_), Operand::Plain(_)))
             && !matches!(op, HirBinOp::Shl | HirBinOp::Shr)
             && !self.word_operands_agree(lhs, rhs, span)
         {
             return Some(self.error_type);
-        }
-        if let Some(inf) = self.inf_join(l, r) {
-            return Some(inf);
         }
         if Self::both_constant(l, r) {
             return self.constant_expression_type(

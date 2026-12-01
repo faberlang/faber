@@ -207,16 +207,11 @@ fn branches_and_collections_of_inf_are_inf() {
 }
 
 #[test]
-fn a_saturating_word_never_meets_inf_in_arithmetic() {
-    // `inf` is a trapping type: the saturating family check still applies.
-    assert_rejects(
-        "functio f(saturatus<u8> s, inf x) → numerus { sit _ r ← s + x\nredde 0 }\n",
-        "saturating_word_family_mismatch",
-    );
-    assert_rejects(
-        "functio f(saturatus<u8> s, inf x) → numerus { sit _ r ← x ∧ s\nredde 0 }\n",
-        "saturating_word_family_mismatch",
-    );
+fn policy_words_and_inf_join_by_value() {
+    let decls = "sit saturatus<u8> s ← 200\nsit modulus<u8> w ← 100\nsit inf x ← 300";
+    for expr in ["s + x", "x - s", "w * x", "x ∧ s", "w ∨ x"] {
+        assert_eq!(width_of(decls, expr), Some(Inf), "{expr}");
+    }
 }
 
 #[test]
