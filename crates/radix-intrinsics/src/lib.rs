@@ -428,6 +428,7 @@ pub fn mir_collection_op(entry: &MethodIntrinsic) -> Option<MirCollectionOp> {
         | IntrinsicMirKind::HigherOrderFind
         | IntrinsicMirKind::ListExtend
         | IntrinsicMirKind::ByteSliceView
+        | IntrinsicMirKind::TensorSliceView
         | IntrinsicMirKind::HigherOrderFilter
         | IntrinsicMirKind::HigherOrderMap
         | IntrinsicMirKind::HigherOrderReduce
@@ -455,6 +456,7 @@ pub fn mir_atomic_op(entry: &MethodIntrinsic) -> Option<MirAtomicOp> {
         | IntrinsicMirKind::HigherOrderFind
         | IntrinsicMirKind::ListExtend
         | IntrinsicMirKind::ByteSliceView
+        | IntrinsicMirKind::TensorSliceView
         | IntrinsicMirKind::HigherOrderFilter
         | IntrinsicMirKind::HigherOrderMap
         | IntrinsicMirKind::HigherOrderReduce

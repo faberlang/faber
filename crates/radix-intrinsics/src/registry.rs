@@ -457,6 +457,8 @@ pub enum IntrinsicMirKind {
     ListExtend,
     /// A checked, source-bound byte slice view, requiring specialized lowering.
     ByteSliceView,
+    /// A checked, source-bound contiguous tensor window; requires specialized lowering.
+    TensorSliceView,
     /// A character classification predicate, returning a Boolean for one Unicode scalar.
     CharClassification(radix_types::CharClassification),
     /// Callback-based filtering of a list or set, preserving the collection family.
