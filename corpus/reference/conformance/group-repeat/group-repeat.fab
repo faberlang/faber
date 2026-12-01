@@ -45,11 +45,9 @@ fn groups(string pat, string text, int n) → string {
         if h ≡ null then return "nomatch"
 
         mut string out ← ""
-        mut int i ← 0
 
-        while i ≼ n {
+        for inclusive n let i {
             out ← out + "|§"(h!.group(i) coalesce "none")
-            i ← i + 1
         }
 
         return out
