@@ -3420,6 +3420,10 @@ help = "使用 `varia` binding 允许重新赋值，或移除多余赋值"
 message = "`{method}` 会修改可通过 `{binding}` 访问的状态，但 `{binding}` 是不可变绑定（`const` 是深层的）"
 help = "用 `var` 声明 `{binding}` 以便就地修改，或改用返回新值的方法"
 
+[diagnostics.SEM020.issues.mut_payload_binding_requires_writable_subject]
+message = "可变载荷绑定 `{binding}` 需要可写的匹配对象 `{subject}`"
+help = "匹配可变绑定、可变参数或可写部分；不可变绑定和临时值不能就地修改"
+
 [diagnostics.SEM021]
 message = "无效赋值目标"
 help = "赋值给有效的 lvalue"

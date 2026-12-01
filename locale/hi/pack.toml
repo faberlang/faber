@@ -3387,6 +3387,10 @@ help = "reassignment की अनुमति के लिए `varia` binding 
 message = "`{method}` `{binding}` के ज़रिए पहुँचने योग्य स्थिति बदलता है, पर `{binding}` अपरिवर्तनीय binding है (`const` गहरा होता है)"
 help = "`{binding}` को `var` के साथ घोषित करें ताकि उसे वहीं बदला जा सके, या ऐसी method बुलाएँ जो नया मान लौटाती है"
 
+[diagnostics.SEM020.issues.mut_payload_binding_requires_writable_subject]
+message = "परिवर्तनीय पेलोड बंधन `{binding}` के लिए लिखने योग्य मिलान विषय `{subject}` चाहिए"
+help = "परिवर्तनीय बंधन, परिवर्तनीय पैरामीटर या लिखने योग्य भाग का मिलान करें; अपरिवर्तनीय बंधन और अस्थायी मान नहीं बदले जा सकते"
+
 [diagnostics.SEM021]
 message = "अमान्य assignment target"
 help = "मान्य lvalue को assign करें"

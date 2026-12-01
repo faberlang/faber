@@ -3408,6 +3408,10 @@ help = "sử dụng liên kết `varia` để cho phép gán lại, hoặc xóa 
 message = "`{method}` thay đổi trạng thái truy cập được qua `{binding}`, nhưng `{binding}` là liên kết bất biến (`const` có hiệu lực sâu)"
 help = "khai báo `{binding}` bằng `var` để có thể thay đổi tại chỗ, hoặc gọi phương thức trả về giá trị mới"
 
+[diagnostics.SEM020.issues.mut_payload_binding_requires_writable_subject]
+message = "liên kết dữ liệu có thể thay đổi `{binding}` cần đối tượng khớp có thể ghi `{subject}`"
+help = "khớp một liên kết hoặc tham số có thể thay đổi, hoặc một phần có thể ghi; không thể ghi liên kết bất biến hay giá trị tạm"
+
 [diagnostics.SEM021]
 message = "đích gán không hợp lệ"
 help = "gán cho một lvalue hợp lệ"
