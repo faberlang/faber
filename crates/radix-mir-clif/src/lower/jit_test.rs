@@ -3193,6 +3193,51 @@ fn non_native_float_conversions_truncate_into_the_exact_width() {
     }
 }
 
+/// Conversion results survive a typed call and the I64 entry cell on both sides
+/// of each carrier transition. These value checks do not assert slot types.
+#[test]
+fn non_native_float_conversion_results_cross_calls_and_cells() {
+    let structs = crate::StructMeta::default();
+    for bits in [7, 8, 9, 15, 16, 17, 31, 32, 33] {
+        for signed in [false, true] {
+            let width = if signed {
+                NumericWidth::SignedBits(bits)
+            } else {
+                NumericWidth::UnsignedBits(bits)
+            };
+            let expected = if signed {
+                -(1_i64 << (bits - 1))
+            } else {
+                (1_i64 << bits) - 1
+            };
+            let mut types = TypeTable::new();
+            let interner = Interner::new();
+            let cell = MirType::semantic(types.sized_numeric(Primitive::Int, width));
+            let mut program = non_native_float_conversion_program(&types, cell, expected as f64);
+            let mut callee = program.functions[0].clone();
+            callee.id = MirFunctionId(1);
+            callee.params = vec![owned_param(0, cell)];
+            callee.blocks[0].statements.clear();
+            let entry = &mut program.functions[0];
+            entry.temps[0].ty = cell;
+            entry.blocks[0].statements.push(MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: Some(MirPlace::temp(MirTempId(0))),
+                    callee: MirCallee::Function(MirFunctionId(1)),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                },
+                span: Span::default(),
+            });
+            entry.blocks[0].terminator.kind =
+                MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0))));
+            program.functions.push(callee);
+            let result =
+                run_non_native_float_conversion_image(&types, &interner, &structs, &program);
+            assert_eq!(result, [crate::abi::TAG_INT, expected], "{width:?}");
+        }
+    }
+}
+
 /// Status the conversion-fault probe exits the child with: the trap runtime
 /// contract never returns, and neither libtest nor a panic produces it.
 const TRAP_CONVERSION_EXIT: i32 = 87;
