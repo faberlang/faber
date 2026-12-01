@@ -3807,14 +3807,34 @@ impl MirKernelSignature {
         let elementwise_output = index.is_none() && body_has_tensor_elementwise(function);
         let per_lane = (index.is_none() && !elementwise_output) || is_lane_form(function);
 
+        // A whole-tensor elementwise kernel runs one lane per output element and every
+        // lane guards itself against the domain, so a literal empty domain has no
+        // element to read or write and needs no buffer cell. Its call-site shape is
+        // still the launch fact; the count is zero and the launch runs no lane.
+        // Admission is whole-tensor elementwise only: `elementwise_output` is also true
+        // for a lane-form kernel carrying a tensor lift or elementwise statement (its
+        // `per_lane` overlap), and such a kernel reads at fixed lane coordinates with
+        // no domain guard, so it keeps the strict counts.
+        let empty_counts = elementwise_output && !is_lane_form(function);
+        let count_for = |ty: MirType| {
+            if empty_counts {
+                crate::abi::resource::device_view_element_count_allow_empty_or_runtime(
+                    ty, validation,
+                )
+            } else {
+                device_view_element_count_or_runtime(ty, validation)
+            }
+        };
+
         let output_element_ty =
             device_view_element_type(output.ty, validation, context.allow_host_owned_tensor_entry)?;
-        let output_element_count = device_view_element_count_or_runtime(output.ty, validation)?;
+        let output_element_count = count_for(output.ty)?;
         let input_resources = Self::multi_input_resources(
             inputs,
             function,
             validation,
             per_lane,
+            empty_counts,
             output_element_ty,
             &context,
         )?;
@@ -3915,7 +3935,8 @@ impl MirKernelSignature {
     /// Map inputs to declared slots while skipping every output position in `context`.
     ///
     /// Direct struct parameters become count-one by-value resources; scalars become count-one
-    /// buffer resources. Tensor views keep their own counts. Unless `per_lane` or a recognized
+    /// buffer resources. Tensor views keep their own counts; with `allow_empty_counts` a literal
+    /// zero extent is a zero count rather than a refusal. Unless `per_lane` or a recognized
     /// gather-IDs input applies, check element compatibility with the output, permitting BF16 only
     /// for the first matmul input. Layout/admission/compatibility/binding errors return no partial
     /// resource vector.
@@ -3924,6 +3945,7 @@ impl MirKernelSignature {
         function: &MirFunction,
         validation: &MirValidationContext<'_>,
         per_lane: bool,
+        allow_empty_counts: bool,
         output_element_ty: MirType,
         context: &IndexedViewKernelContext<'_>,
     ) -> Result<Vec<MirKernelResource>, MirAbiError> {
@@ -3966,8 +3988,15 @@ impl MirKernelSignature {
                         binding == 0,
                     )?;
                 }
-                let input_element_count =
-                    device_view_element_count_or_runtime(input.ty, validation)?;
+                // `allow_empty_counts` follows the whole-tensor elementwise form: its
+                // lane guard exits before any empty-buffer access.
+                let input_element_count = if allow_empty_counts {
+                    crate::abi::resource::device_view_element_count_allow_empty_or_runtime(
+                        input.ty, validation,
+                    )?
+                } else {
+                    device_view_element_count_or_runtime(input.ty, validation)?
+                };
                 (input_element_ty, input_element_count)
             };
             input_resources.push(MirKernelResource {
@@ -4375,3 +4404,7 @@ fn reject_optional_result_outside_grid_reduction(
         "return",
     ))
 }
+
+#[cfg(test)]
+#[path = "signature_test.rs"]
+mod tests;
