@@ -272,6 +272,23 @@ fn plain_source_bare_and_arithmetic_stores_into_policy_destinations_typecheck() 
 }
 
 #[test]
+fn plain_u32_product_into_wrapping_u8_uses_wrapping_store() {
+    let source = "incipit {\nvaria u32 a ← 100003\nvaria u32 b ← 100005\nsit modulus<u8> w ← a * b\nnota w\n}\n";
+    let (stores, result) = stores_of(source);
+    assert_eq!(
+        stores.len(),
+        2,
+        "each dynamic u32 operand reduces into the destination wrapping<u8> ring"
+    );
+    assert!(
+        stores
+            .iter()
+            .all(|store| store.kind == HirStoreKind::Declaration
+                && is_modular_u8(result.types.get(store.target)))
+    );
+}
+
+#[test]
 fn word_source_destination_corpus_programs_typecheck() {
     for fixture in [
         include_str!(

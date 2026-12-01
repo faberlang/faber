@@ -474,8 +474,8 @@ impl TypeChecker<'_> {
             return Some(self.error_type);
         }
         if self.body.posture.is_device_function()
-            && lhs_shape.family == IntFamily::Plain
-            && rhs_shape.family == IntFamily::Plain
+            && lhs_shape.without_integer_policy().family == IntFamily::Plain
+            && rhs_shape.without_integer_policy().family == IntFamily::Plain
             && let (Some(lw), Some(rw)) = (lhs_shape.width, rhs_shape.width)
             && u64_signed_width_pair(lw, rw)
         {

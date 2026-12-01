@@ -21,10 +21,27 @@ fn shape(prim: Primitive, width: Option<NumericWidth>, family: IntFamily) -> Num
 }
 
 #[test]
-fn numeric_bin_shapes_conflict_detects_family_and_policy_width_mismatches() {
+fn numeric_bin_shapes_conflict_detects_non_integer_family_and_policy_width_mismatches() {
     let plain_i32 = shape(Primitive::Int, Some(NumericWidth::I32), IntFamily::Plain);
     let plain_i64 = shape(Primitive::Int, Some(NumericWidth::I64), IntFamily::Plain);
     let mod_u32 = shape(Primitive::Int, Some(NumericWidth::U32), IntFamily::Modular);
+    let sat_u32 = shape(
+        Primitive::Int,
+        Some(NumericWidth::U32),
+        IntFamily::Saturating,
+    );
+    let int_param_i = shape(
+        Primitive::Int,
+        None,
+        IntFamily::IntegerParam(Symbol(1), true),
+    );
+    let int_param_j = shape(
+        Primitive::Int,
+        None,
+        IntFamily::IntegerParam(Symbol(2), true),
+    );
+    let float_param = shape(Primitive::Float, None, IntFamily::FloatParam(Symbol(3)));
+    let plain_f32 = shape(Primitive::Float, Some(NumericWidth::F32), IntFamily::Plain);
     let trap_f32 = shape(
         Primitive::Float,
         Some(NumericWidth::F32),
@@ -42,30 +59,26 @@ fn numeric_bin_shapes_conflict_detects_family_and_policy_width_mismatches() {
     ));
     assert!(!numeric_bin_shapes_conflict(Some(plain_i32), Some(mod_u32)));
     assert!(!numeric_bin_shapes_conflict(Some(mod_u32), Some(plain_i32)));
-    let sat_u32 = shape(
-        Primitive::Int,
-        Some(NumericWidth::U32),
-        IntFamily::Saturating,
-    );
     assert!(!numeric_bin_shapes_conflict(Some(mod_u32), Some(sat_u32)));
-    let generic_a = shape(
-        Primitive::Int,
-        None,
-        IntFamily::IntegerParam(Symbol(1), false),
-    );
-    let generic_b = shape(
-        Primitive::Int,
-        None,
-        IntFamily::IntegerParam(Symbol(2), false),
-    );
+    assert!(!numeric_bin_shapes_conflict(Some(sat_u32), Some(mod_u32)));
     assert!(numeric_bin_shapes_conflict(
-        Some(generic_a),
-        Some(generic_b)
+        Some(int_param_i),
+        Some(int_param_j)
     ));
-    assert!(numeric_bin_shapes_conflict(Some(generic_a), Some(mod_u32)));
-    assert!(numeric_bin_shapes_conflict(Some(trap_f32), Some(trap_f64)));
-    let plain_f32 = shape(Primitive::Float, Some(NumericWidth::F32), IntFamily::Plain);
+    assert!(numeric_bin_shapes_conflict(
+        Some(int_param_i),
+        Some(plain_i32)
+    ));
+    assert!(numeric_bin_shapes_conflict(
+        Some(int_param_i),
+        Some(mod_u32)
+    ));
+    assert!(numeric_bin_shapes_conflict(
+        Some(float_param),
+        Some(plain_f32)
+    ));
     assert!(numeric_bin_shapes_conflict(Some(trap_f32), Some(plain_f32)));
+    assert!(numeric_bin_shapes_conflict(Some(trap_f32), Some(trap_f64)));
     assert!(!numeric_bin_shapes_conflict(Some(trap_f32), Some(trap_f32)));
     assert!(!numeric_bin_shapes_conflict(None, Some(mod_u32)));
 }
@@ -78,28 +91,28 @@ fn family_mismatch_issue_preserves_diagnostic_precedence() {
         Some(NumericWidth::F32),
         IntFamily::Policy(FloatPolicy::Trapping),
     );
-    let saturating = shape(
+    let plain_f32 = shape(Primitive::Float, Some(NumericWidth::F32), IntFamily::Plain);
+    let int_param_i = shape(
         Primitive::Int,
-        Some(NumericWidth::U16),
-        IntFamily::Saturating,
+        None,
+        IntFamily::IntegerParam(Symbol(2), true),
     );
-    let modular = shape(Primitive::Int, Some(NumericWidth::U16), IntFamily::Modular);
-    let plain = shape(Primitive::Int, Some(NumericWidth::U16), IntFamily::Plain);
+    let int_param_j = shape(
+        Primitive::Int,
+        None,
+        IntFamily::IntegerParam(Symbol(3), true),
+    );
 
     assert_eq!(
         family_mismatch_issue(Some(float_param), Some(policy)),
         NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL
     );
     assert_eq!(
-        family_mismatch_issue(Some(policy), Some(saturating)),
+        family_mismatch_issue(Some(policy), Some(plain_f32)),
         POLICY_FLOAT_FAMILY_MISMATCH
     );
     assert_eq!(
-        family_mismatch_issue(Some(saturating), Some(modular)),
-        NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL
-    );
-    assert_eq!(
-        family_mismatch_issue(Some(modular), Some(plain)),
+        family_mismatch_issue(Some(int_param_i), Some(int_param_j)),
         NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL
     );
 }
@@ -128,9 +141,16 @@ fn width_and_policy_predicates_classify_pairs_symmetrically() {
 #[test]
 fn scalar_arithmetic_and_common_type_reject_incompatible_families() {
     assert_accepts_la("functio f(f32 a, f64 b) → f64 { redde a + b }");
+    assert_accepts_la(
+        "functio f(saturatus<u8> a, modulus<u8> b) → bivalens { redde a ≺ b et a ≅ b }",
+    );
     assert_rejects_with_issue_la(
         "functio f(i32 a, f32 b) → f32 { redde a + b }",
         "numeric_family_crossing_requires_conversio",
+    );
+    assert_rejects_with_issue_la(
+        "functio f(exactus<f32> a, f32 b) → bivalens { redde a ≺ b }",
+        "policy_float_family_mismatch",
     );
     assert_rejects_with_issue_la(
         "functio f(bivalens c) → numerus { redde c ✓ 1 ✗ \"x\" }",
