@@ -55,16 +55,17 @@ use radix_codegen_shared::lane_region::{LaneRegionError, grid_reduction_from_exp
 
 /// Split a device reduction's binder-conversion fields.
 ///
-/// A nonempty prelude paired with its raw binder is a well-shaped conversion the
-/// node forms lower; fields present without that pair are malformed metadata, and
-/// the `Err` lets each caller keep its own refusal discipline (decline or refuse
-/// by name, both falling back to the ordinary gate's named refusal).
+/// A nonempty prelude is a well-shaped conversion the node forms lower; the raw
+/// binder rides along when the primary binder is the converted one. A raw binder
+/// without a prelude is malformed metadata, and the `Err` lets each caller keep its
+/// own refusal discipline (decline or refuse by name, both falling back to the
+/// ordinary gate's named refusal).
 pub(super) fn reduction_conversion_fields<'a>(
     prelude: &'a [HirStatement],
     raw_binding: Option<&'a (DefId, Symbol)>,
-) -> Result<Option<(&'a [HirStatement], &'a (DefId, Symbol))>, ()> {
+) -> Result<Option<(&'a [HirStatement], Option<&'a (DefId, Symbol)>)>, ()> {
     match (raw_binding, prelude.is_empty()) {
-        (Some(raw), false) => Ok(Some((prelude, raw))),
+        (raw, false) => Ok(Some((prelude, raw))),
         (None, true) => Ok(None),
         _ => Err(()),
     }

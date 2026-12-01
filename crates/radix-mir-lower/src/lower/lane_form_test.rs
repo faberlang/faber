@@ -7,6 +7,7 @@ use radix_hir::{HirArrayElement, HirId, HirLiteral, HirRangeKind, HirReductionOp
 use radix_types::{NumericWidth, Primitive as TypesPrimitive};
 
 const PRELUDE_REFUSAL_ISSUE: &str = "unsupported_mir_lowering_reduction_binder_conversion_prelude_not_yet";
+const WITHOUT_TERM_BODY_ISSUE: &str = "unsupported_mir_lowering_reduction_binder_conversion_without_a_term_body";
 
 /// A typed, one-axis device grid reduction fixture: source `[4] f32`, result `f32`.
 struct GridReductionFixture {
@@ -247,7 +248,7 @@ fn grid_arg_coordinate_form_requires_matching_uniform_sized_integers() {
 fn coalesce_route_refuses_carried_fields_and_specializes_without_them() {
     let fixture = GridReductionFixture::new();
     for (prelude, raw_binding) in carried_fields() {
-        let reduction = fixture.reduction(prelude, raw_binding);
+        let reduction = fixture.reduction(prelude.clone(), raw_binding);
         let mut builder = fixture.bound_builder();
         let identity = fixture.literal(HirId(3));
         let outer = fixture.literal(HirId(4));
@@ -256,13 +257,21 @@ fn coalesce_route_refuses_carried_fields_and_specializes_without_them() {
                 .lower_grid_reduce_coalesce(&reduction, &identity, &outer, MirFilumForm::Grid)
                 .is_none()
         );
+        // A raw binder without its prelude is malformed metadata: the gate refuses
+        // it by name. A nonempty prelude is well-shaped but has no term body to
+        // feed here, so the conversion gate owns that refusal instead.
+        let expected = if prelude.is_empty() {
+            PRELUDE_REFUSAL_ISSUE
+        } else {
+            WITHOUT_TERM_BODY_ISSUE
+        };
         assert_eq!(
             builder.errors.len(),
             1,
             "the early-returning coalesce probe must refuse by name: {:?}",
             builder.errors
         );
-        assert_eq!(builder.errors[0].issue, PRELUDE_REFUSAL_ISSUE);
+        assert_eq!(builder.errors[0].issue, expected);
         assert_eq!(builder.errors[0].span, reduction.span);
     }
 
@@ -384,7 +393,7 @@ fn coalesce_route_refuses_carried_fields_and_specializes_without_them() {
 fn grid_store_route_refuses_carried_fields_through_the_fallback_and_specializes_without_them() {
     let fixture = GridReductionFixture::new();
     for (prelude, raw_binding) in carried_fields() {
-        let reduction = fixture.reduction(prelude, raw_binding);
+        let reduction = fixture.reduction(prelude.clone(), raw_binding);
         let mut builder = fixture.bound_builder();
         builder.device.lane = Some(LaneRegion {
             id: reduction.id,
@@ -398,13 +407,21 @@ fn grid_store_route_refuses_carried_fields_through_the_fallback_and_specializes_
         let lowered =
             builder.visit_conversio_expr(&reduction, fixture.result_ty, &[], None, Some(store_site()), &reduction);
         assert!(lowered.is_none(), "the carried fields must refuse the store route");
+        // A raw binder without its prelude is refused by the ordinary gate; a
+        // nonempty prelude is well-shaped but has no term body here, so the
+        // conversion gate refuses it instead. Either way: one named refusal.
+        let expected = if prelude.is_empty() {
+            PRELUDE_REFUSAL_ISSUE
+        } else {
+            WITHOUT_TERM_BODY_ISSUE
+        };
         assert_eq!(
             builder.errors.len(),
             1,
             "the store decline must fall through to exactly one ordinary-gate refusal: {:?}",
             builder.errors
         );
-        assert_eq!(builder.errors[0].issue, PRELUDE_REFUSAL_ISSUE);
+        assert_eq!(builder.errors[0].issue, expected);
         assert_eq!(builder.errors[0].span, reduction.span);
     }
 
@@ -638,7 +655,7 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
         };
 
     for (prelude, raw_binding) in carried_fields() {
-        let loop_expr = loop_with(prelude, raw_binding);
+        let loop_expr = loop_with(prelude.clone(), raw_binding);
         let builder = FunctionBuilder::new(&types);
         assert!(builder.contraction(&loop_expr).is_none());
         assert!(
@@ -647,8 +664,11 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
             builder.errors
         );
 
-        // The enclosing route: the decline must fall through the ordinary loop walk
-        // to exactly one named refusal from the nested reduction's gate.
+        // The enclosing route: a raw binder without its prelude must fall through
+        // the ordinary loop walk to exactly one named refusal from the nested
+        // reduction's gate. A well-shaped prelude is not refused by that gate: the
+        // walk proceeds into the reduction, and any failure there is a different
+        // reduction gap, never the carried-field refusal.
         let mut builder = FunctionBuilder::new(&types);
         builder.device.role = Some(radix_mir::MirDeviceRole::Kernel);
         builder.add_test_binding(y, MirType::semantic(y_ty), false);
@@ -659,18 +679,29 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
             panic!("the fixture is an iteration");
         };
         builder.lower_itera_expr(*mode, coordinates, *binding, *binding_name, false, iter, body, &loop_expr);
-        let issues: Vec<&str> = builder
-            .errors
-            .iter()
-            .map(|error| error.issue.as_str())
-            .collect();
-        assert_eq!(
-            issues,
-            vec![PRELUDE_REFUSAL_ISSUE],
-            "the contraction decline must fall through to exactly one ordinary-gate refusal: {:?}",
-            builder.errors
-        );
-        assert_eq!(builder.errors[0].span, span);
+        if prelude.is_empty() {
+            let issues: Vec<&str> = builder
+                .errors
+                .iter()
+                .map(|error| error.issue.as_str())
+                .collect();
+            assert_eq!(
+                issues,
+                vec![PRELUDE_REFUSAL_ISSUE],
+                "the contraction decline must fall through to exactly one ordinary-gate refusal: {:?}",
+                builder.errors
+            );
+            assert_eq!(builder.errors[0].span, span);
+        } else {
+            assert!(
+                builder
+                    .errors
+                    .iter()
+                    .all(|error| error.issue != PRELUDE_REFUSAL_ISSUE),
+                "a well-shaped prelude must not meet the carried-field refusal: {:?}",
+                builder.errors
+            );
+        }
     }
 
     // Control: the same loop with nothing carried stays recognized, so the

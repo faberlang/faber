@@ -189,7 +189,7 @@ impl FunctionBuilder<'_> {
                     params, recovery: None, route: None, implicit: None,
                 }, ..
             }) if params.is_empty()
-                && matches!(source.kind, HirExpressionKind::Path(id) if id == raw.0)
+                && raw.is_some_and(|(id, _)| matches!(source.kind, HirExpressionKind::Path(path) if path == *id))
                 && source.ty.is_some_and(|ty| ty == *target || matches!(self.normalized_type(ty),
                     Type::Primitive(Primitive::Int)
                     | Type::SizedNumeric(Primitive::Int, NumericWidth::I8 | NumericWidth::I16 | NumericWidth::I32 | NumericWidth::I64)))
@@ -319,12 +319,13 @@ impl FunctionBuilder<'_> {
         // definition; the prelude statement captured ahead of the term declares the
         // authored binder's own local, which the term statements then read.
         let binder_name = match conversion {
-            Some((_, raw)) => Some(raw.1),
-            None => binding.map(|(_, name)| *name),
+            Some((_, Some(raw))) => Some(raw.1),
+            // Extras-only or no conversion: the primary binder names the element.
+            Some((_, None)) | None => binding.map(|(_, name)| *name),
         };
         let element_binder = match conversion {
-            Some((_, raw)) => Some(raw.0),
-            None => binding.map(|(def_id, _)| *def_id),
+            Some((_, Some(raw))) => Some(raw.0),
+            Some((_, None)) | None => binding.map(|(def_id, _)| *def_id),
         };
         self.storage.locals.push(MirLocalDecl {
             id: binder_local,
@@ -639,7 +640,7 @@ impl FunctionBuilder<'_> {
         excluded.extend(binding.map(|(def_id, _)| *def_id));
         // A binder conversion reads the raw parameter and declares the authored binder
         // inside the helper, so neither binder is an outer capture.
-        if let Some((_, raw)) = conversion {
+        if let Some((_, Some(raw))) = conversion {
             excluded.insert(raw.0);
         }
         let captures = match conversion {
@@ -692,10 +693,13 @@ impl FunctionBuilder<'_> {
         // With a binder conversion the element parameter carries the raw binder; the
         // prelude statement prepended to the helper body declares the authored binder
         // as its own local, so the term statements read the converted value.
-        let element_param = conversion.map(|(_, raw)| *raw).or(binding.copied());
+        let element_param = conversion
+            .and_then(|(_, raw)| raw.copied())
+            .or(binding.copied());
         let binder_name = match conversion {
-            Some((_, raw)) => Some(raw.1),
-            None => binding.map(|(_, name)| *name),
+            Some((_, Some(raw))) => Some(raw.1),
+            // Extras-only or no conversion: the primary binder names the element.
+            Some((_, None)) | None => binding.map(|(_, name)| *name),
         };
         if let Some((def_id, name)) = element_param {
             nested.add_param(def_id, name, element_ty, HirParamMode::Owned, span);

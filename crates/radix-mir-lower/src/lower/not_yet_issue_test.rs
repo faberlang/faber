@@ -43,48 +43,109 @@ fn reduction_prelude_is_refused_before_visiting_source() {
 
     let types = TypeTable::new();
     let span = Span::default();
-    // Either carried binder-conversion field must be refused by the ordinary gate
-    // before specialization reads the node; carrying neither must reach the
-    // reduction lowering itself (whose own gaps are not this refusal).
-    let carried: [(Vec<HirStatement>, Option<(radix_hir::DefId, Symbol)>); 2] = [
-        (vec![HirStatement { id: HirId(3), kind: HirStatementKind::Pass, span }], None),
-        (Vec::new(), Some((radix_hir::DefId(4), Symbol(7)))),
-    ];
+    // A raw binder with an empty prelude is half-shaped: the ordinary gate refuses it
+    // by name before specialization reads the node. A nonempty prelude is well-shaped
+    // conversion metadata (the primary raw binder rides along when the primary binder
+    // is the converted one), so the gate lets it through and the downstream gates own
+    // its refusals: no term body refuses before the source, a carried body reaches
+    // the reduction lowering itself (whose own gaps are not this refusal).
+    let source = HirExpression { id: HirId(1), kind: HirExpressionKind::Literal(HirLiteral::Int(1)), ty: None, span };
     for body in [None, Some(HirBlock::default())] {
-        for (prelude, raw_binding) in carried.clone() {
-            let source =
-                HirExpression { id: HirId(1), kind: HirExpressionKind::Literal(HirLiteral::Int(1)), ty: None, span };
-            let reduction = HirExpression {
-                id: HirId(2),
-                ty: None,
-                span,
-                kind: HirExpressionKind::Reduction {
-                    op: HirReductionOp::Sum,
-                    source: Box::new(source),
-                    lockstep: vec![],
-                    coordinates: vec![],
-                    walk_coordinates: vec![],
-                    group: None,
-                    filum: false,
-                    binding: None,
-                    filter: None,
-                    body: body.clone(),
-                    identity: None,
-                    mutable: false,
-                    prelude,
-                    raw_binding,
-                },
-            };
-            let mut builder = FunctionBuilder::new(&types);
-            assert!(builder.lower_expr_value(&reduction).is_none());
-            assert_eq!(builder.errors.len(), 1);
-            assert_eq!(
-                builder.errors[0].issue,
-                "unsupported_mir_lowering_reduction_binder_conversion_prelude_not_yet"
-            );
-            assert_eq!(builder.errors[0].span, span);
-        }
+        let reduction = HirExpression {
+            id: HirId(2),
+            ty: None,
+            span,
+            kind: HirExpressionKind::Reduction {
+                op: HirReductionOp::Sum,
+                source: Box::new(source.clone()),
+                lockstep: vec![],
+                coordinates: vec![],
+                walk_coordinates: vec![],
+                group: None,
+                filum: false,
+                binding: None,
+                filter: None,
+                body: body.clone(),
+                identity: None,
+                mutable: false,
+                prelude: Vec::new(),
+                raw_binding: Some((radix_hir::DefId(4), Symbol(7))),
+            },
+        };
+        let mut builder = FunctionBuilder::new(&types);
+        assert!(builder.lower_expr_value(&reduction).is_none());
+        assert_eq!(builder.errors.len(), 1);
+        assert_eq!(
+            builder.errors[0].issue,
+            "unsupported_mir_lowering_reduction_binder_conversion_prelude_not_yet"
+        );
+        assert_eq!(builder.errors[0].span, span);
     }
+    // A nonempty prelude without a term body refuses at the conversion gate, still
+    // before the source is read.
+    let reduction = HirExpression {
+        id: HirId(2),
+        ty: None,
+        span,
+        kind: HirExpressionKind::Reduction {
+            op: HirReductionOp::Sum,
+            source: Box::new(source.clone()),
+            lockstep: vec![],
+            coordinates: vec![],
+            walk_coordinates: vec![],
+            group: None,
+            filum: false,
+            binding: None,
+            filter: None,
+            body: None,
+            identity: None,
+            mutable: false,
+            prelude: vec![HirStatement { id: HirId(3), kind: HirStatementKind::Pass, span }],
+            raw_binding: None,
+        },
+    };
+    let mut builder = FunctionBuilder::new(&types);
+    assert!(builder.lower_expr_value(&reduction).is_none());
+    assert_eq!(builder.errors.len(), 1);
+    assert_eq!(
+        builder.errors[0].issue,
+        "unsupported_mir_lowering_reduction_binder_conversion_without_a_term_body"
+    );
+    assert_eq!(builder.errors[0].span, span);
+    // A nonempty prelude with a term body passes the conversion gates and reaches
+    // the reduction lowering: its diagnostic is a different reduction gap, never
+    // the carried-field refusal.
+    let reduction = HirExpression {
+        id: HirId(2),
+        ty: None,
+        span,
+        kind: HirExpressionKind::Reduction {
+            op: HirReductionOp::Sum,
+            source: Box::new(source.clone()),
+            lockstep: vec![],
+            coordinates: vec![],
+            walk_coordinates: vec![],
+            group: None,
+            filum: false,
+            binding: None,
+            filter: None,
+            body: Some(HirBlock::default()),
+            identity: None,
+            mutable: false,
+            prelude: vec![HirStatement { id: HirId(3), kind: HirStatementKind::Pass, span }],
+            raw_binding: None,
+        },
+    };
+    let mut builder = FunctionBuilder::new(&types);
+    builder.lower_expr_value(&reduction);
+    assert!(
+        builder
+            .errors
+            .iter()
+            .all(|error| error.issue != "unsupported_mir_lowering_reduction_binder_conversion_prelude_not_yet"),
+        "a well-shaped prelude must not meet the carried-field refusal: {:?}",
+        builder.errors
+    );
     // The empty control reaches the reduction lowering: no refusal for the
     // carried fields, so any diagnostic is a different reduction gap.
     let source = HirExpression { id: HirId(1), kind: HirExpressionKind::Literal(HirLiteral::Int(1)), ty: None, span };

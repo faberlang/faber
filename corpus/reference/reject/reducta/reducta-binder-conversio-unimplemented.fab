@@ -3,17 +3,17 @@ term = "reducta"
 kind = "reject"
 grammar = ["reducta_expr", "reducta_body"]
 category = "reduction"
-summary = "Lockstep reduction binder conversions are refused until lowering supports them."
+summary = "A range-led lockstep reduction keeps its native walk, which binds the raw member and cannot convert a lockstep binder."
 syntax = "reducta via summa ante 16 cum ante 16 sit j cum k ↦ f32 ∴ k"
 related = ["reducta", "cum", "conversio"]
 locale = "la"
-diagnostics = ["SEM010:reducta_binder_conversio_unsupported"]
+diagnostics = ["SEM008:reducta_lockstep_unsupported"]
 
 [case.expect]
 check_only = true
 
 +++ faber
 
-functio total() → numerus {
+functio total() → fractus {
     redde reducta via summa ante 16 cum ante 16 sit j cum k ↦ f32 ∴ k
 }

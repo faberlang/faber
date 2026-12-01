@@ -367,7 +367,29 @@ fn lower_reducta(lowerer: &mut Lowerer, reduction: &radix_syntax::ReduceExpr) ->
         .lockstep_bindings
         .iter()
         .zip(lockstep_sources)
-        .map(|(ident, source)| {
+        .enumerate()
+        .map(|(index, (ident, source))| {
+            if let Some(tail) = reduction
+                .lockstep_binding_conversions
+                .get(index)
+                .and_then(Option::as_ref)
+            {
+                // A converted lockstep binder mirrors the primary binder: the raw
+                // source member lands in a hidden definition and the authored name
+                // holds the converted value, spliced ahead of the filter and term.
+                let raw_id = lowerer.next_def_id();
+                let (stmt, local_id) = lowerer.lower_itera_conversio_tail(
+                    ident,
+                    raw_id,
+                    tail,
+                    reduction.mutability == radix_syntax::AstMutability::Mutable,
+                );
+                prelude.push(stmt);
+                return HirReductionLockstep {
+                    source,
+                    binding: (local_id, ident.name),
+                };
+            }
             let id = lowerer.next_def_id();
             lowerer.bind_local(ident.name, id);
             HirReductionLockstep {

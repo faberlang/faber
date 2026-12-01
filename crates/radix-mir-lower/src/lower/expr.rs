@@ -1251,16 +1251,16 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
                 .push(MirError::not_yet(expr.span, "parameterized reduction operator"));
             return None;
         }
-        // A well-formed binder conversion (nonempty prelude with its raw binder) lowers
-        // on the sequential fold and the range walk. A half-shaped one refuses by name
-        // before any lowering runs, as it always has.
+        // A nonempty binder-conversion prelude lowers on the sequential fold and the
+        // range walk: the primary raw binder rides on `raw_binding` when the primary
+        // binder is converted, and each converted lockstep binder carries its raw
+        // member as its own conversion operand. A raw binder with no prelude stays
+        // half-shaped and refuses by name before any lowering runs.
         let conversion = match &expr.kind {
-            HirExpressionKind::Reduction { prelude, raw_binding: Some(raw), .. } if !prelude.is_empty() => {
-                Some((prelude.as_slice(), raw))
+            HirExpressionKind::Reduction { prelude, raw_binding, .. } if !prelude.is_empty() => {
+                Some((prelude.as_slice(), raw_binding.as_ref()))
             }
-            HirExpressionKind::Reduction { prelude, raw_binding, .. }
-                if !prelude.is_empty() || raw_binding.is_some() =>
-            {
+            HirExpressionKind::Reduction { raw_binding: Some(_), .. } => {
                 self.errors
                     .push(MirError::not_yet(expr.span, "reduction binder conversion prelude"));
                 return None;

@@ -483,14 +483,6 @@ fn resolve_reducta_expr(
     if let Some(group) = &reducta.group {
         resolve_expr(resolver, interner, group, errors);
     }
-    // Lockstep conversion preludes are not supported yet.
-    for tail in reducta.lockstep_binding_conversions.iter().flatten() {
-        errors.push(SemanticError::from_id(
-            radix_diagnostics::DiagnosticId::ReductionBinderConversionUnsupported,
-            SemanticErrorKind::TypeMismatch,
-            tail.span,
-        ));
-    }
     let mutable = reducta.mutability == radix_syntax::AstMutability::Mutable;
     // The `filum` word is a directive, not a binding: it defines no
     // symbol, so a body reference to it stays an unknown identifier.

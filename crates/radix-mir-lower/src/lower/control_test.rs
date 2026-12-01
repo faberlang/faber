@@ -4099,7 +4099,7 @@ fn range_reduction_binder_conversion_lowers_the_prelude_leaf() {
             None,
             Some(&body),
             None,
-            Some((prelude.as_slice(), &(raw_def, raw_name))),
+            Some((prelude.as_slice(), Some(&(raw_def, raw_name)))),
             &expr,
         )
         .expect("conversion range reduction lowers");
@@ -4229,7 +4229,7 @@ fn range_reduction_fallible_binder_conversion_keeps_recovery() {
             None,
             Some(&body),
             None,
-            Some((prelude.as_slice(), &(raw_def, raw_name))),
+            Some((prelude.as_slice(), Some(&(raw_def, raw_name)))),
             &expr,
         )
         .expect("conversion range reduction lowers");
@@ -4333,7 +4333,7 @@ fn host_kernel_tensor_float_binder_conversion_uses_sequential_fold() {
         None,
         Some(&body),
         None,
-        Some((prelude.as_slice(), &(raw_def, raw_name))),
+        Some((prelude.as_slice(), Some(&(raw_def, raw_name)))),
         &expr,
     );
     assert!(lowered.is_some(), "lowering errors: {:?}", builder.errors);
@@ -4358,7 +4358,7 @@ fn host_kernel_tensor_float_binder_conversion_uses_sequential_fold() {
             None,
             Some(&body),
             None,
-            Some((prelude.as_slice(), &(raw_def, raw_name))),
+            Some((prelude.as_slice(), Some(&(raw_def, raw_name)))),
             &expr,
         )
         .expect("the device node form lowers the converted binder");
@@ -4415,6 +4415,112 @@ fn host_kernel_tensor_float_binder_conversion_uses_sequential_fold() {
     );
 }
 
+/// An extras-only prelude converts a lockstep member while the primary binder stays
+/// unconverted. The primary binder must still name and bind the fold's element local,
+/// so a term or filter read of it resolves the raw element instead of an unbound path.
+#[test]
+fn extras_only_prelude_binds_the_primary_binder() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Int);
+    types.array(integer);
+    types.option(integer);
+    let float = types.primitive(Primitive::Float);
+
+    let extra = DefId(53);
+    let extra_raw = DefId(54);
+    let dim = types.intern_index(IndexExpr::Literal(4));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![dim]));
+    let tensor = types.tensor_with_shape(integer, shape);
+    let source_def = DefId(52);
+    let source = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Path(source_def),
+        ty: Some(tensor),
+        span: Span::default(),
+    };
+    let prelude = vec![HirStatement {
+        id: HirId(4),
+        kind: HirStatementKind::Local(radix_hir::HirLocal {
+            def_id: extra,
+            name: Symbol(22),
+            ty: Some(float),
+            init: Some(HirExpression {
+                id: HirId(5),
+                kind: HirExpressionKind::Conversion {
+                    source: Box::new(HirExpression {
+                        id: HirId(6),
+                        kind: HirExpressionKind::Path(extra_raw),
+                        ty: Some(integer),
+                        span: Span::default(),
+                    }),
+                    target: radix_hir::HirConversionTarget::Type(float),
+                    params: Vec::new(),
+                    recovery: None,
+                    route: None,
+                    implicit: None,
+                },
+                ty: Some(float),
+                span: Span::default(),
+            }),
+            mutable: false,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: radix_hir::HirLocalSize::None,
+        }),
+        span: Span::default(),
+    }];
+    let body = HirBlock::simple(
+        vec![HirStatement {
+            id: HirId(7),
+            kind: HirStatementKind::Return(Some(HirExpression {
+                id: HirId(8),
+                kind: HirExpressionKind::Path(BINDER),
+                ty: Some(integer),
+                span: Span::default(),
+            })),
+            span: Span::default(),
+        }],
+        None,
+        Span::default(),
+    );
+    let expr = HirExpression { id: HirId(9), kind: HirExpressionKind::Empty, ty: Some(integer), span: Span::default() };
+    let mut builder = FunctionBuilder::new(&types);
+    builder.context.kernel_lowering = KernelLowering::Host;
+    builder.add_test_binding(source_def, MirType::semantic(tensor), false);
+    // The desugar rewrites the extra's raw member read before MIR sees it; a bound
+    // raw local stands in for that rewritten read.
+    builder.add_test_binding(extra_raw, MirType::semantic(integer), false);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    let lowered = builder.lower_reduction_expr(
+        radix_hir::HirReductionOp::Sum,
+        &source,
+        &[],
+        &[],
+        None,
+        false,
+        Some(&(BINDER, ITEM)),
+        None,
+        Some(&body),
+        None,
+        Some((prelude.as_slice(), None)),
+        &expr,
+    );
+    assert!(lowered.is_some(), "lowering errors: {:?}", builder.errors);
+    assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
+    assert!(matches!(lowered.unwrap(), MirOperand::Temp(_)));
+    assert!(
+        builder
+            .storage
+            .locals
+            .iter()
+            .any(|local| local.name == Some(ITEM) && local.ty == MirType::semantic(integer)),
+        "the primary binder must name the element local: {:?}",
+        builder.storage.locals
+    );
+}
+
 /// Conversion metadata without the term body it feeds is malformed: the range walk
 /// refuses it by name instead of silently binding nothing.
 #[test]
@@ -4466,7 +4572,7 @@ fn range_reduction_binder_conversion_without_a_body_is_refused() {
         None,
         None,
         None,
-        Some((prelude.as_slice(), &raw)),
+        Some((prelude.as_slice(), Some(&raw))),
         &expr,
     );
     assert!(lowered.is_none(), "a conversion without a term body must not lower");

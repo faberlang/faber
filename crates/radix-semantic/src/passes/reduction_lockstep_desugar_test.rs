@@ -466,3 +466,93 @@ functio lockstep_grid(tensor<f32, [2, 3]> a, tensor<f32, [2, 3]> b) → f32 {
         report.errors
     );
 }
+
+/// A converted lockstep binder converts the indexed member into its own prelude
+/// local, once per element ahead of the filter, so the filter and term read the
+/// converted binder and no body local or filter rewrite is introduced.
+#[test]
+fn keeps_a_converted_lockstep_binder_in_the_prelude_and_indexes_its_conversion() {
+    let mut types = TypeTable::new();
+    let (elem, tensor) = tensor_types(&mut types);
+    let mut interner = Interner::new();
+    let mut expr = reduction(path(FIRST, 1, tensor), path(SECOND, 2, tensor), elem);
+    let raw = DefId(90);
+    let HirExpressionKind::Reduction { prelude, .. } = &mut expr.kind else {
+        panic!()
+    };
+    prelude.push(HirStatement {
+        id: HirId(40),
+        kind: HirStatementKind::Local(radix_hir::HirLocal {
+            def_id: EXTRA,
+            name: Symbol(7),
+            ty: Some(elem),
+            init: Some(HirExpression {
+                id: HirId(41),
+                kind: HirExpressionKind::Conversion {
+                    source: Box::new(path(raw, 42, elem)),
+                    target: radix_hir::HirConversionTarget::Type(elem),
+                    params: Vec::new(),
+                    recovery: None,
+                    route: None,
+                    implicit: None,
+                },
+                ty: Some(elem),
+                span: Span::default(),
+            }),
+            mutable: false,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: radix_hir::HirLocalSize::None,
+        }),
+        span: Span::default(),
+    });
+    let mut module = module(expr);
+    desugar(&mut module, &mut types, &mut interner);
+    let reduction = reduction_tail(&module);
+    let HirExpressionKind::Reduction {
+        lockstep,
+        prelude,
+        filter,
+        body,
+        ..
+    } = &reduction.kind
+    else {
+        panic!("expected the desugared reduction")
+    };
+    assert!(
+        lockstep.is_empty(),
+        "the joined head becomes one indexed walk"
+    );
+    let local = prelude
+        .iter()
+        .find_map(|stmt| match &stmt.kind {
+            HirStatementKind::Local(local) if local.def_id == EXTRA => Some(local),
+            _ => None,
+        })
+        .expect("the converted binder keeps its prelude local");
+    let init = local.init.as_ref().expect("conversion initializer");
+    let HirExpressionKind::Conversion { source, .. } = &init.kind else {
+        panic!(
+            "expected the conversion to stay in place, got {:?}",
+            init.kind
+        );
+    };
+    assert!(
+        !matches!(source.kind, HirExpressionKind::Path(_)),
+        "the conversion operand becomes the indexed member, got {:?}",
+        source.kind
+    );
+    assert!(
+        !body
+            .as_ref()
+            .is_some_and(|body| body.statements.iter().any(|stmt| {
+                matches!(&stmt.kind, HirStatementKind::Local(local) if local.def_id == EXTRA)
+            })),
+        "a converted member takes no post-filter body local"
+    );
+    assert!(
+        matches!(filter.as_deref().map(|filter| &filter.kind), Some(HirExpressionKind::Path(def)) if *def == EXTRA),
+        "the filter reads the converted prelude local"
+    );
+}

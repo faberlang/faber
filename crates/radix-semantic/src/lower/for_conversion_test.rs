@@ -625,3 +625,122 @@ fn thread_lane_directive_preserves_outer_binding() {
         );
     }
 }
+
+/// `reducta … cum b sit j ↦ numerus cum k ↦ numerus ⊥ 7` lowers each converted
+/// lockstep binder into the shared prelude, in binder order, once per element:
+/// the raw member stays hidden and the authored name holds the converted value.
+#[test]
+fn reducta_lockstep_tails_lower_into_the_prelude_in_binder_order() {
+    let unit = analyze_ok_la(
+        "functio summa(tensor<i8, [4]> a, tensor<i8, [4]> b) → numerus {\n    redde reducta via summa ex a cum b sit j ↦ numerus cum k ↦ numerus ⊥ 7 si k ≻ 2 ∴ j + k\n}",
+    );
+    let hir = unit.hir.as_ref().expect("hir");
+    let radix_hir::HirItemKind::Function(function) = &hir.items[0].kind else {
+        panic!("expected function");
+    };
+    let body = function.body.as_ref().expect("function body");
+    let HirStatementKind::Return(Some(value)) = &body.statements[0].kind else {
+        panic!(
+            "expected reduction return, got {:?}",
+            body.statements[0].kind
+        );
+    };
+    // A `return` store node wraps the term when it lands in the function's result slot.
+    let reduction = match &value.kind {
+        HirExpressionKind::Conversion { source, .. } => source.as_ref(),
+        _ => value,
+    };
+    let HirExpressionKind::Reduction {
+        lockstep,
+        binding,
+        prelude,
+        raw_binding,
+        filter,
+        ..
+    } = &reduction.kind
+    else {
+        panic!("expected Reduction HIR, got {:?}", reduction.kind);
+    };
+    let binding = binding.expect("authored primary binder");
+    let extra = lockstep.first().expect("one lockstep binder");
+    assert_eq!(unit.interner.resolve(binding.1), "j");
+    assert_eq!(unit.interner.resolve(extra.binding.1), "k");
+    assert_eq!(prelude.len(), 2, "one prelude local per converted binder");
+    let defs: Vec<_> = prelude
+        .iter()
+        .map(|stmt| match &stmt.kind {
+            HirStatementKind::Local(local) => (local.def_id, local.name, local.init.as_ref()),
+            _ => panic!("a prelude statement is an initialized local"),
+        })
+        .collect();
+    assert_eq!(defs[0].0, binding.0, "the primary local defines j");
+    assert_eq!(defs[1].0, extra.binding.0, "the second local defines k");
+    let raw_primary = raw_binding.expect("primary raw binder").0;
+    assert_ne!(raw_primary, binding.0);
+    let raws: Vec<_> = defs
+        .iter()
+        .map(|(def, _, init)| {
+            let Some(init) = init else {
+                panic!("conversion local needs an init")
+            };
+            let HirExpressionKind::Conversion { source, .. } = &init.kind else {
+                panic!("expected a Conversio init, got {:?}", init.kind);
+            };
+            let HirExpressionKind::Path(raw) = source.kind else {
+                panic!("expected a Path source, got {:?}", source.kind);
+            };
+            (*def, raw)
+        })
+        .collect();
+    assert_eq!(
+        raws[0].1, raw_primary,
+        "the primary converts its raw member"
+    );
+    assert_ne!(raws[1].1, raw_primary, "each binder has its own hidden raw");
+    assert_ne!(raws[1].1, extra.binding.0);
+    assert_ne!(raws[1].1, binding.0);
+    assert!(
+        filter.is_some(),
+        "the filter reads the converted lockstep binder"
+    );
+}
+
+/// A prelude may hold only lockstep binders: the unconverted primary keeps the raw
+/// element type while each converted member converts in its own ordered local.
+#[test]
+fn reducta_extras_only_prelude_keeps_the_primary_at_the_raw_element() {
+    let unit = analyze_ok_la(
+        "functio summa(tensor<i8, [4]> a, tensor<i8, [4]> b) → numerus {\n    redde reducta via summa ex a cum b sit j cum k ↦ numerus ⊥ 7 si k ≻ 2 ∴ (j ↦ numerus) + k\n}",
+    );
+    let hir = unit.hir.as_ref().expect("hir");
+    let radix_hir::HirItemKind::Function(function) = &hir.items[0].kind else {
+        panic!("expected function");
+    };
+    let body = function.body.as_ref().expect("function body");
+    let HirStatementKind::Return(Some(value)) = &body.statements[0].kind else {
+        panic!("expected reduction return");
+    };
+    let reduction = match &value.kind {
+        HirExpressionKind::Conversion { source, .. } => source.as_ref(),
+        _ => value,
+    };
+    let HirExpressionKind::Reduction {
+        binding,
+        lockstep,
+        prelude,
+        raw_binding,
+        ..
+    } = &reduction.kind
+    else {
+        panic!("expected Reduction HIR, got {:?}", reduction.kind);
+    };
+    let binding = binding.expect("authored primary binder");
+    let extra = lockstep.first().expect("one lockstep binder");
+    assert!(raw_binding.is_none(), "the primary binder is not converted");
+    assert_eq!(prelude.len(), 1, "only the converted member has a local");
+    let HirStatementKind::Local(local) = &prelude[0].kind else {
+        panic!("prelude statement is an initialized local");
+    };
+    assert_eq!(local.def_id, extra.binding.0);
+    assert_ne!(binding.0, extra.binding.0);
+}

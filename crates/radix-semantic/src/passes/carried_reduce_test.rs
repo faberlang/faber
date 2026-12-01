@@ -819,11 +819,14 @@ fn bad_continue(list<int> xs) → int {
 }
 
 #[test]
-fn reducta_binder_conversio_guard_refused() {
+fn reducta_lockstep_binder_conversio_typechecks_at_its_target() {
     assert_ok_la("incipit { sit _ x ← reducta via summa ante 16 sit j ↦ f32 ∴ j }");
-    let head = "reducta via summa ante 16 et ante 16 sit j et k ↦ f32 ∴ k";
-    let source = format!("functio f() → numerus {{ redde {head} }}");
-    assert_code_issue_la(&source, "SEM010", "reducta_binder_conversio_unsupported");
+    // A converted lockstep binder now checks like the primary one: the authored name
+    // takes the conversion target's type, so the term is a float here and the joined
+    // range head is refused later by target qualification, not by name resolution.
+    let head = "reducta via summa ante 16 cum ante 16 sit j cum k ↦ f32 ∴ k";
+    let source = format!("functio f() → fractus {{ redde {head} }}");
+    assert_ok_la(&source);
     assert_ok_la("functio f() → numerus { redde reducta via summa ante 16 sit j ∴ j }");
 }
 

@@ -780,3 +780,95 @@ fn haskell_range_lockstep_unsupported_clauses_are_refused() {
         assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"));
     }
 }
+
+/// A converted lockstep binder converts its member before the term. The desugared
+/// shaped path carries that in the reduction prelude; a range-led head keeps its
+/// lockstep form for the native walk, so qualification must refuse it by name
+/// rather than drop the conversion.
+#[test]
+fn a_converted_lockstep_binder_refuses_native_range_walks_and_desugars_shaped_ones() {
+    let plant_converted_extra = |unit: &mut AnalyzedModule| {
+        let integer = unit.types.primitive(Primitive::Int);
+        let HirStatementKind::Expr(reduction) = &mut unit.hir.entry.as_mut().unwrap().statements[0].kind else {
+            panic!()
+        };
+        let HirExpressionKind::Reduction { prelude, .. } = &mut reduction.kind else {
+            panic!()
+        };
+        prelude.push(HirStatement {
+            id: HirId(40),
+            kind: HirStatementKind::Local(radix_hir::HirLocal {
+                def_id: EXTRA,
+                name: Symbol(9),
+                ty: Some(integer),
+                init: Some(HirExpression {
+                    id: HirId(41),
+                    kind: HirExpressionKind::Conversion {
+                        source: Box::new(HirExpression {
+                            id: HirId(42),
+                            kind: HirExpressionKind::Path(DefId(305)),
+                            ty: Some(integer),
+                            span: Span::default(),
+                        }),
+                        target: radix_hir::HirConversionTarget::Type(integer),
+                        params: Vec::new(),
+                        recovery: None,
+                        route: None,
+                        implicit: None,
+                    },
+                    ty: Some(integer),
+                    span: Span::default(),
+                }),
+                mutable: false,
+                is_await: false,
+                runtime_provided: false,
+                await_store: None,
+                size: radix_hir::HirLocalSize::None,
+            }),
+            span: Span::default(),
+        });
+    };
+    // Shaped sources desugar, so the converted member rides the prelude of one walk.
+    let mut shaped = analyzed(Target::HirRust);
+    plant_converted_extra(&mut shaped);
+    qualify_for_target(&mut shaped, &config(Target::HirRust), "qualify_lockstep.fab", "")
+        .unwrap_or_else(|errors| panic!("{errors:?}"));
+    assert_eq!(lockstep_count(&shaped), 0, "the shaped head desugars");
+
+    // A written range keeps the lockstep head for the native C walk, which binds the
+    // raw member and cannot convert it.
+    let mut refused = analyzed(Target::HirC);
+    let HirStatementKind::Expr(reduction) = &mut refused.hir.entry.as_mut().unwrap().statements[0].kind else {
+        panic!()
+    };
+    let HirExpressionKind::Reduction { source, .. } = &mut reduction.kind else {
+        panic!()
+    };
+    **source = HirExpression {
+        id: HirId(89),
+        ty: None,
+        span: Span::default(),
+        kind: HirExpressionKind::Range {
+            start: Box::new(HirExpression {
+                id: HirId(90),
+                kind: HirExpressionKind::Literal(radix_hir::HirLiteral::Int(0)),
+                ty: None,
+                span: Span::default(),
+            }),
+            end: Box::new(HirExpression {
+                id: HirId(91),
+                kind: HirExpressionKind::Literal(radix_hir::HirLiteral::Int(4)),
+                ty: None,
+                span: Span::default(),
+            }),
+            step: None,
+            kind: radix_hir::HirRangeKind::Exclusive,
+            implied_start: true,
+        },
+    };
+    plant_converted_extra(&mut refused);
+    let errors = qualify_for_target(&mut refused, &config(Target::HirC), "qualify_lockstep.fab", "").unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"));
+    assert_eq!(errors[0].code, Some("SEM008"));
+}

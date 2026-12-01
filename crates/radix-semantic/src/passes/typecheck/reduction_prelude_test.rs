@@ -498,8 +498,9 @@ fn range_prelude_seeds_source_facts_on_the_raw_binder_only() {
         &mut checker,
         &mut prelude,
         Some((RAW, NAME)),
-        (BINDER, NAME),
+        Some((BINDER, NAME)),
         integer,
+        &[],
         Some(&source),
         span(),
     );

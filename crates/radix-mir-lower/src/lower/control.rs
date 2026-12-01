@@ -267,7 +267,7 @@ struct FilumTermFunction<'a> {
     binding: Option<&'a (DefId, Symbol)>,
     /// Binder-conversion prelude with its raw element binder; the parameter carries
     /// the raw binding and the prelude declares the authored binder inside.
-    conversion: Option<(&'a [HirStatement], &'a (DefId, Symbol))>,
+    conversion: Option<(&'a [HirStatement], Option<&'a (DefId, Symbol)>)>,
     body: &'a HirBlock,
     element_ty: TypeId,
     /// Already-lowered source, axis extents, and optional identity operands.
@@ -447,7 +447,7 @@ pub(super) struct FilumReduceLowering<'a> {
     /// reduction whose authored binder is the element itself. The prelude runs per
     /// element ahead of the term: the node's element parameter is the raw binder, and
     /// the prelude's local initializes the authored binder the term reads.
-    pub(super) conversion: Option<(&'a [HirStatement], &'a (DefId, Symbol))>,
+    pub(super) conversion: Option<(&'a [HirStatement], Option<&'a (DefId, Symbol)>)>,
 }
 
 /// One analyzed collection walk; coordinate interpretation depends on its classified kind.

@@ -97,6 +97,7 @@ impl HirVisitor for LockstepScan<'_> {
             body,
             identity,
             mutable,
+            prelude,
             ..
         } = &expr.kind
             && !lockstep.is_empty()
@@ -113,6 +114,16 @@ impl HirVisitor for LockstepScan<'_> {
                 || lockstep
                     .iter()
                     .any(|joined| matches!(joined.source.kind, HirExpressionKind::Range { .. }));
+            // A converted lockstep binder converts its source member before the term,
+            // which only the desugared shaped path can carry. A head that survives
+            // desugaring keeps its prelude local on the binder definition, and the
+            // native range walks below bind the raw member, so they must refuse it
+            // rather than silently drop the conversion.
+            let converted_survivor = lockstep.iter().any(|joined| {
+                prelude.iter().any(
+                    |stmt| matches!(&stmt.kind, HirStatementKind::Local(local) if local.def_id == joined.binding.0),
+                )
+            });
             let supported = match self.target {
                 Target::HirC => {
                     range_led
@@ -181,7 +192,7 @@ impl HirVisitor for LockstepScan<'_> {
                         ) && identity.is_some())
                 }
                 _ => false,
-            };
+            } && !converted_survivor;
             if !supported {
                 self.found = Some(
                     SemanticError::structured(SemanticErrorKind::LoweringError, expr.span)

@@ -1215,16 +1215,38 @@ pub(super) fn check_reduction_expr(
         );
     }
     let boolean = checker.types.primitive(Primitive::Bool);
+    let converted = prelude_binder_defs(prelude);
     let term_ty = if let (Some(binding), Some(body)) = (binding, body) {
         if prelude.is_empty() {
             checker.insert_binding(binding.0, element);
         } else {
-            // Synthesized conversion metadata: bind the raw element first,
-            // check the ordered locals, and take the authored binder's type
-            // from the final prelude local instead of the raw element.
-            check_reduction_prelude(checker, prelude, raw_binding, binding, element, None, span);
+            // Synthesized conversion metadata: bind each raw member first, check the
+            // ordered locals, and take each authored binder's type from its own local
+            // instead of the raw element. A prelude for lockstep members alone leaves
+            // the primary binder at the raw element type.
+            if raw_binding.is_none() {
+                checker.insert_binding(binding.0, element);
+            }
+            let extra_seeds: Vec<(DefId, TypeId)> = extra_bindings
+                .iter()
+                .filter(|(id, _)| converted.contains(id))
+                .map(|(id, ty)| (*id, *ty))
+                .collect();
+            check_reduction_prelude(
+                checker,
+                prelude,
+                raw_binding,
+                Some(binding),
+                element,
+                &extra_seeds,
+                None,
+                span,
+            );
         }
         for (id, ty) in extra_bindings {
+            if converted.contains(&id) {
+                continue;
+            }
             checker.insert_binding(id, ty);
         }
         if let Some(filter) = filter {
@@ -1385,25 +1407,43 @@ fn check_reduction_prelude(
     checker: &mut TypeChecker<'_>,
     prelude: &mut [HirStatement],
     raw_binding: Option<(DefId, Symbol)>,
-    authored: (DefId, Symbol),
+    authored: Option<(DefId, Symbol)>,
     raw_element: TypeId,
+    extra_seeds: &[(DefId, TypeId)],
     seed_range_source: Option<&HirExpression>,
     span: Span,
-) -> TypeId {
+) -> Option<TypeId> {
     let refuse = |checker: &mut TypeChecker<'_>, issue: &'static str, at: Span| {
         checker.error_issue(SemanticErrorKind::TypeMismatch, issue, at);
     };
-    let Some((raw_id, raw_name)) = raw_binding else {
+    if prelude.is_empty() || (raw_binding.is_none() && extra_seeds.is_empty()) {
+        // A prelude with nothing to convert from is malformed: the primary binder
+        // needs its raw member, and a lockstep-only prelude needs a converted binder.
         refuse(checker, ISSUE_REDUCTA_PRELUDE_REQUIRES_RAW, span);
-        return checker.error_type;
-    };
-    if raw_id == authored.0 {
-        refuse(checker, ISSUE_REDUCTA_PRELUDE_RAW_ALIASES_AUTHORED, span);
-        return checker.error_type;
+        return None;
     }
-    checker.insert_binding_with_scalar(raw_id, raw_element, false, false);
-    if let Some(source) = seed_range_source {
-        checker.seed_range_loop_binder(raw_id, raw_name, source);
+    if let Some((raw_id, raw_name)) = raw_binding {
+        if Some(raw_id) == authored.map(|(id, _)| id) {
+            refuse(checker, ISSUE_REDUCTA_PRELUDE_RAW_ALIASES_AUTHORED, span);
+            return None;
+        }
+        checker.insert_binding_with_scalar(raw_id, raw_element, false, false);
+        if let Some(source) = seed_range_source {
+            checker.seed_range_loop_binder(raw_id, raw_name, source);
+        }
+    }
+    // Each converted lockstep binder names its hidden raw member as the operand of its
+    // local's conversion; bind that raw at the member's type before checking the local.
+    for (authored_id, element) in extra_seeds {
+        let Some(raw_id) = prelude_conversion_raw(prelude, *authored_id) else {
+            refuse(checker, ISSUE_REDUCTA_PRELUDE_REQUIRES_RAW, span);
+            continue;
+        };
+        if raw_id == *authored_id || authored.is_some_and(|(id, _)| raw_id == id) {
+            refuse(checker, ISSUE_REDUCTA_PRELUDE_RAW_ALIASES_AUTHORED, span);
+            continue;
+        }
+        checker.insert_binding_with_scalar(raw_id, *element, false, false);
     }
     struct ForbiddenRefs<'a> {
         defs: &'a [DefId],
@@ -1458,17 +1498,61 @@ fn check_reduction_prelude(
             }
         }
     }
-    let Some(HirStatementKind::Local(final_local)) = prelude.last().map(|stmt| &stmt.kind) else {
-        return checker.error_type;
+    // Every authored binder the prelude converts takes the type of its own local. The
+    // primary binder's local is the one that defines it; a prelude for lockstep members
+    // alone leaves the primary binder to the caller, which binds it at the raw element.
+    let local_ty = |def_id: DefId| {
+        prelude.iter().find_map(|stmt| match &stmt.kind {
+            HirStatementKind::Local(local) if local.def_id == def_id => local.ty,
+            _ => None,
+        })
     };
-    if !well_formed || final_local.def_id != authored.0 {
-        refuse(checker, ISSUE_REDUCTA_PRELUDE_REQUIRES_AUTHORED_FINAL, span);
-        return checker.error_type;
+    let mut authored_ty = None;
+    if let Some((authored_id, _)) = authored
+        && raw_binding.is_some()
+    {
+        match local_ty(authored_id) {
+            Some(ty) if well_formed => authored_ty = Some(ty),
+            _ => {
+                refuse(checker, ISSUE_REDUCTA_PRELUDE_REQUIRES_AUTHORED_FINAL, span);
+                return None;
+            }
+        }
     }
-    let Some(ty) = final_local.ty else {
-        return checker.error_type;
-    };
-    checker.resolve_inferred_type(ty)
+    for (authored_id, _) in extra_seeds {
+        if local_ty(*authored_id).is_none() {
+            refuse(checker, ISSUE_REDUCTA_PRELUDE_REQUIRES_AUTHORED_FINAL, span);
+            return None;
+        }
+    }
+    authored_ty.map(|ty| checker.resolve_inferred_type(ty))
+}
+
+/// Definition ids the ordered prelude locals define, in binder order.
+fn prelude_binder_defs(prelude: &[HirStatement]) -> Vec<DefId> {
+    prelude
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            HirStatementKind::Local(local) => Some(local.def_id),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The hidden raw member a converted binder's prelude local converts from.
+fn prelude_conversion_raw(prelude: &[HirStatement], authored: DefId) -> Option<DefId> {
+    prelude.iter().find_map(|stmt| match &stmt.kind {
+        HirStatementKind::Local(local) if local.def_id == authored => {
+            let HirExpressionKind::Conversion { source, .. } = &local.init.as_ref()?.kind else {
+                return None;
+            };
+            let HirExpressionKind::Path(raw) = &source.kind else {
+                return None;
+            };
+            Some(*raw)
+        }
+        _ => None,
+    })
 }
 
 /// Type a reduction whose source is a written range: `reduce via sum from a ‥ b let k { … }`.
@@ -1551,28 +1635,39 @@ fn check_range_reduction_expr(
         }
         (Some(binding), Some(body)) => {
             let element = checker.constant_range_loop_type(source, bound);
+            let converted = prelude_binder_defs(prelude);
             checker.push_scope();
-            if prelude.is_empty() {
+            if prelude.is_empty() || raw_binding.is_none() {
                 checker.insert_binding_with_scalar(binding.0, element, false, false);
-            } else {
-                // The ordered prelude binds the raw range member first; its
+            }
+            if !prelude.is_empty() {
+                // The ordered prelude binds each raw range member first; its
                 // interval facts stay on the raw binder, never on the
                 // converted authored binder.
+                let extra_seeds: Vec<(DefId, TypeId)> = extra_bindings
+                    .iter()
+                    .filter(|((id, _), _, _)| converted.contains(id))
+                    .map(|((id, _), ty, _)| (*id, *ty))
+                    .collect();
                 check_reduction_prelude(
                     checker,
                     prelude,
                     raw_binding,
-                    binding,
+                    Some(binding),
                     element,
+                    &extra_seeds,
                     Some(source),
                     span,
                 );
             }
             for ((id, name), ty, range) in extra_bindings {
+                if converted.contains(id) {
+                    continue;
+                }
                 checker.insert_binding_with_scalar(*id, *ty, false, false);
                 checker.seed_range_loop_binder(*id, *name, range);
             }
-            if prelude.is_empty() {
+            if converted.is_empty() {
                 checker.seed_range_loop_binder(binding.0, binding.1, source);
             }
             if let Some(filter) = filter {

@@ -58,7 +58,7 @@ impl HirVisitorMut for Rewriter<'_> {
             mut body,
             identity,
             mutable,
-            prelude,
+            mut prelude,
             raw_binding,
         } = kind
         else {
@@ -177,6 +177,22 @@ impl HirVisitorMut for Rewriter<'_> {
         {
             let element_ty = tensor_shape(extra.source.ty, self.types)
                 .map(|(element, _)| self.types.peel_access_marker(element).1);
+            let indexed = self.index_read(
+                indexed_source.clone(),
+                &coordinates,
+                coordinate_ty,
+                index_ty,
+                element_ty,
+                expr.span,
+            );
+            // A converted lockstep binder already owns a prelude local that converts
+            // its raw member. The prelude runs once per element ahead of the filter,
+            // so the conversion lands on the indexed member in that local and the
+            // filter and term read the converted binder directly; no body local or
+            // filter rewrite is needed.
+            if replace_prelude_conversion_source(&mut prelude, extra.binding.0, indexed) {
+                continue;
+            }
             let indexed = self.index_read(
                 indexed_source.clone(),
                 &coordinates,
@@ -307,6 +323,33 @@ impl Rewriter<'_> {
             span,
         )
     }
+}
+
+/// Point a converted lockstep binder's prelude local at its indexed raw member.
+///
+/// The lowered prelude local initializes the authored binder with a conversion over
+/// the hidden raw member (`Path(raw)`). After the head becomes an indexed body walk,
+/// that member is an index read, so the conversion operand is replaced. Returns
+/// `false` when no prelude local defines `authored`, which is the unconverted case.
+fn replace_prelude_conversion_source(
+    prelude: &mut [HirStatement],
+    authored: DefId,
+    indexed: HirExpression,
+) -> bool {
+    let Some(local) = prelude.iter_mut().find_map(|stmt| match &mut stmt.kind {
+        HirStatementKind::Local(local) if local.def_id == authored => Some(local),
+        _ => None,
+    }) else {
+        return false;
+    };
+    let Some(init) = &mut local.init else {
+        return false;
+    };
+    let HirExpressionKind::Conversion { source, .. } = &mut init.kind else {
+        return false;
+    };
+    **source = indexed;
+    true
 }
 
 fn make_index_read(

@@ -71,7 +71,7 @@ impl FunctionBuilder<'_> {
         filter: Option<&HirExpression>,
         body: Option<&HirBlock>,
         identity: Option<&HirExpression>,
-        conversion: Option<(&[HirStatement], &(DefId, Symbol))>,
+        conversion: Option<(&[HirStatement], Option<&(DefId, Symbol)>)>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         use radix_hir::HirReductionOp as Op;
@@ -476,8 +476,11 @@ impl FunctionBuilder<'_> {
             // definition; the prelude locals installed at the walk's leaf rebind the
             // authored binder to the converted value before the filter and body run.
             let (raw_id, raw_name) = match conversion {
-                Some((_, (raw_id, raw_name))) => (Some(*raw_id), Some(*raw_name)),
-                None => (binding.map(|(id, _)| *id), binding.map(|(_, name)| *name)),
+                Some((_, Some((raw_id, raw_name)))) => (Some(*raw_id), Some(*raw_name)),
+                // An extras-only prelude converts lockstep members that index their
+                // own sources; the unconverted primary binder binds the raw element
+                // so a term or filter read of it resolves this local.
+                Some((_, None)) | None => (binding.map(|(id, _)| *id), binding.map(|(_, name)| *name)),
             };
             builder.storage.locals.push(MirLocalDecl {
                 id: element_local,
@@ -624,7 +627,7 @@ impl FunctionBuilder<'_> {
         filter: Option<&HirExpression>,
         body: Option<&HirBlock>,
         identity: Option<&HirExpression>,
-        conversion: Option<(&[HirStatement], &(DefId, Symbol))>,
+        conversion: Option<(&[HirStatement], Option<&(DefId, Symbol)>)>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         use radix_hir::HirReductionOp as Op;
@@ -645,7 +648,11 @@ impl FunctionBuilder<'_> {
         let result_ty = MirType::semantic(expr.ty?);
         // With a binder conversion the walk's binder copy names the raw element
         // the conversion converts from, like the sequential fold's element local.
-        let name = conversion.map_or(name, |(_, raw)| Some(raw.1));
+        // An extras-only prelude keeps the primary binder on the counter copy.
+        let name = match conversion {
+            Some((_, Some((_, raw_name)))) => Some(*raw_name),
+            Some((_, None)) | None => name,
+        };
         let term = if matches!(op, Op::First | Op::Count) && body.is_none() {
             self.types.primitive(Primitive::Bool)
         } else if let Some(body) = body {
@@ -732,8 +739,12 @@ impl FunctionBuilder<'_> {
             builder.lower_range_itera(&RangeIteraLowering {
                 // With a binder conversion the counter copy carries the raw binder's
                 // definition; the prelude locals in the walk's leaf rebind the authored
-                // binder before the filter and term run.
-                binding: conversion.map_or(binding, |(_, raw)| Some(raw.0)),
+                // binder before the filter and term run. An extras-only prelude keeps
+                // the primary binder on the counter copy.
+                binding: match conversion {
+                    Some((_, Some((raw, _)))) => Some(*raw),
+                    Some((_, None)) | None => binding,
+                },
                 name,
                 mutable: false,
                 start,
