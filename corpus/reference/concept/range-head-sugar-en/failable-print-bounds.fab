@@ -29,6 +29,22 @@ main {
     }
 
     do {
+        print 7, reduce via sum exclusive bound(0), reduce via sum from bound(3) … bound(1)
+        print "continued"
+    }
+    catch e {
+        print "unexpected"
+    }
+
+    do {
+        print 99, reduce via sum exclusive bound(-1), reduce via sum exclusive bound(4)
+        print "unreached"
+    }
+    catch e {
+        print "caught first"
+    }
+
+    do {
         print 99, reduce via sum exclusive bound(2), reduce via sum exclusive bound(-1), reduce via sum exclusive bound(4)
         print "unreached"
     }
@@ -41,6 +57,13 @@ main {
 bound 3
 bound 2
 42 3 1
+bound 0
+bound 3
+bound 1
+7 0 6
+continued
+bound -1
+caught first
 bound 2
 bound -1
 caught
