@@ -2411,7 +2411,11 @@ any integer type.
 different number families with no `↦` and compare the true mathematical values
 (`i64 ≺ f64` is exact even above 2⁵³; NaN compares false). `≈`/`≉` compute in
 the float operand's width. `≡`/`≢` stay structural and exact-type, so
-`1 ≡ 1.0` is rejected. (Ruling 51, 2026-10-27, ruled and not yet built: between
+`1 ≡ 1.0` is rejected. For same-typed classes (`類型`) and unions
+(`分支聯集`), structural equality compares every field recursively; union
+values must also have the same variant. The rule requires every field and
+payload to support `≡`, and a non-comparable field is refused with a diagnostic
+naming it (the refusal is not yet implemented). (Ruling 51, 2026-10-27, ruled and not yet built: between
 integers of any width and policy `≡`/`≢` compare by exact value, as `≺` does;
 across number families they are unchanged.) A comparison stores nothing, so the family-crossing rule
 does not reach it.
