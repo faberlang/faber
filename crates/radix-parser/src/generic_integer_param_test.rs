@@ -24,6 +24,9 @@ impl KeywordPack for IntegerParamPack {
         }
         match text {
             "fn" => Some("functio"),
+            "import" => Some("importa"),
+            "from" => Some("ex"),
+            "at" => Some("apud"),
             "kernel" => Some("nucleum"),
             "return" => Some("redde"),
             "size" => Some("magnitudo"),
@@ -119,6 +122,44 @@ fn latin_markers_record_signed_and_unsigned_families_on_function_and_kernel_head
         Some(GenericParamDefault::Type(_))
     ));
     assert_eq!(kernel.type_params[1].kind, GenericParamKind::Size);
+}
+
+#[test]
+fn import_before_generic_function_preserves_declaration() {
+    let signature = "fn at<unsigned U>(list<int> xs, U i) → int { return xs[i] }";
+    for prefix in ["", "import from \"norma:console\"\n"] {
+        let result = parse_with_surface(&format!("{prefix}{signature}"), true);
+        assert!(result.success(), "parse errors: {:?}", result.errors);
+        let index = usize::from(!prefix.is_empty());
+        assert_eq!(result.program.as_ref().unwrap().statements.len(), index + 1);
+        if index == 1 {
+            let StmtKind::Import(import) = &result.program.as_ref().unwrap().statements[0].kind
+            else {
+                panic!("expected import");
+            };
+            assert!(matches!(
+                import.kind,
+                radix_syntax::ImportKind::Named { inferred: true, .. }
+            ));
+        }
+        let function = only_function(&result, index);
+        assert_eq!(result.interner.resolve(function.name.name), "at");
+        assert_eq!(
+            marker_kinds(function),
+            vec![Some(NumericParamKind::Unsigned)]
+        );
+    }
+}
+
+#[test]
+fn import_before_nongeneric_function_preserves_declaration() {
+    let result = parse_with_surface("import from \"norma:console\"\nfn at() {}", true);
+    assert!(result.success(), "parse errors: {:?}", result.errors);
+    assert_eq!(result.program.as_ref().unwrap().statements.len(), 2);
+    assert_eq!(
+        result.interner.resolve(only_function(&result, 1).name.name),
+        "at"
+    );
 }
 
 #[test]

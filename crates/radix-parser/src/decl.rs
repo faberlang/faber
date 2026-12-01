@@ -2736,6 +2736,7 @@ impl Parser {
                 // An entry keyword opens the following statement; `main async` and `main args x`
                 // must not read `main` as the binding because a posture or clause word follows.
                 && !matches!(self.keyword_ident_at(0), Some(TokenKind::Incipit))
+                && !self.check_keyword_ident(TokenKind::Functio)
                 && (explicit_visibility || !self.import_binding_continues_expression())
                 && (explicit_visibility || !matches!(self.peek().kind, TokenKind::Tag))
             {
