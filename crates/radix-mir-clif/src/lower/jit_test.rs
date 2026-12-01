@@ -2700,6 +2700,130 @@ fn non_native_cells_store_their_exact_boundary_values() {
     }
 }
 
+/// Exercise the typed argument and return boundaries as well as the entry result cell.
+/// These value checks do not establish the physical type of the local slots.
+#[test]
+fn non_native_calls_round_trip_carrier_transition_values() {
+    let structs = crate::StructMeta::default();
+    for bits in [7, 8, 9, 15, 16, 17, 31, 32, 33, 63] {
+        for signed in [false, true] {
+            let width = if signed {
+                NumericWidth::SignedBits(bits)
+            } else {
+                NumericWidth::UnsignedBits(bits)
+            };
+            let value = if signed {
+                -(1_i64 << (bits - 1))
+            } else {
+                i64::try_from((1_u64 << bits) - 1).expect("u63 fits i64")
+            };
+            let mut types = TypeTable::new();
+            let mut interner = Interner::new();
+            let slot = interner.intern("cell");
+            let cell = MirType::semantic(types.sized_numeric(Primitive::Int, width));
+            let number = MirType::semantic(types.primitive(Primitive::Int));
+            let mut program = non_native_store_program(
+                cell,
+                number,
+                value,
+                slot,
+                radix_hir::HirStoreKind::Declaration,
+            );
+            let mut callee = program.functions[0].clone();
+            callee.id = MirFunctionId(1);
+            callee.params = vec![owned_param(0, cell)];
+            callee.blocks[0].statements.clear();
+            program.functions[0].temps[0].ty = cell;
+            program.functions[0].blocks[0]
+                .statements
+                .push(MirStatement {
+                    kind: MirStatementKind::Call {
+                        destination: Some(MirPlace::temp(MirTempId(0))),
+                        callee: MirCallee::Function(MirFunctionId(1)),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    },
+                    span: Span::default(),
+                });
+            program.functions[0].blocks[0].terminator.kind =
+                MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0))));
+            program.functions.push(callee);
+            let result = run_non_native_store_image(&types, &interner, &structs, &program);
+            assert_eq!(result, [crate::abi::TAG_INT, value], "{width:?}");
+        }
+    }
+}
+
+/// A call result written through a variant field crosses a runtime record cell.
+#[test]
+fn non_native_projected_call_results_round_trip() {
+    for (width, value) in [
+        (NumericWidth::SignedBits(7), -64),
+        (NumericWidth::UnsignedBits(9), 511),
+        (NumericWidth::SignedBits(17), -65_536),
+        (NumericWidth::UnsignedBits(33), 8_589_934_591),
+    ] {
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let field = interner.intern("value");
+        let enum_def = radix_hir::DefId(13);
+        let variant = radix_hir::DefId(14);
+        let cell = MirType::semantic(types.sized_numeric(Primitive::Int, width));
+        let record = MirType::semantic(types.intern(radix_types::Type::Enum(enum_def)));
+        let projected = MirPlace {
+            base: MirPlaceBase::Local(MirLocalId(0)),
+            projections: vec![MirProjection::VariantField { variant, field }],
+        };
+        let mut program = non_native_store_program(
+            cell,
+            cell,
+            value,
+            field,
+            radix_hir::HirStoreKind::Declaration,
+        );
+        let mut callee = program.functions[0].clone();
+        callee.id = MirFunctionId(1);
+        callee.params = vec![owned_param(0, cell)];
+        callee.blocks[0].statements.clear();
+        let entry = &mut program.functions[0];
+        entry.locals = vec![integer_local(0, record)];
+        entry.blocks[0].statements = vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::EnumVariant(variant),
+                        ty: record,
+                        fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                            name: field,
+                            value: MirOperand::Constant(MirConstant::Int(0)),
+                        }]),
+                    },
+                },
+                span: Span::default(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: Some(projected.clone()),
+                    callee: MirCallee::Function(MirFunctionId(1)),
+                    args: vec![MirOperand::Constant(MirConstant::Int(value))],
+                },
+                span: Span::default(),
+            },
+        ];
+        entry.blocks[0].terminator.kind =
+            MirTerminatorKind::Return(Some(MirOperand::Place(projected)));
+        program.functions.push(callee);
+        let mut structs = crate::StructMeta::default();
+        structs.order.insert(variant, vec![field]);
+        structs
+            .fields
+            .insert(variant, [(field, cell)].into_iter().collect());
+        structs.enum_variants.insert(enum_def, vec![variant]);
+        let result = run_unit_parameter_image(&types, &interner, &structs, &program);
+        assert_eq!(result, [crate::abi::TAG_INT, value], "{width:?}");
+    }
+}
+
 #[test]
 fn non_native_wrapping_stores_and_arithmetic_reduce_exact_width() {
     let structs = crate::StructMeta::default();
