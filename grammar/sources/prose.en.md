@@ -1717,11 +1717,13 @@ canonical catalog keys, untranslated across locale packs, as are `sqrt`, `cbrt`,
 `log10`, `sign`, `floor`, `round`, `ceiling`, `truncate`, `power`, `clamp`,
 `rank` and `norm`. `abs` keeps the receiver's meaning: on an
 integer it is the integer `abs`. A word is
-a prefix only in a unary operand slot, when whitespace separates it from a
-token on the same line that can only start an operand: a non-keyword name, a
-number, `(`, a radical or a rounding opener. It is never reserved, so a
-binding named `sin` keeps working: `sin(x)` with no space is a call, and
-`sin -x` is `sin - x` (write `sin (-x)` for the math form). `atan2` takes two
+a prefix only in a unary operand slot, before a token on the same line that
+can only start an operand: a non-keyword name, a number, `(`, a radical or a
+rounding opener. Whitespace is required except before `(`, so `sin(x)` and
+`sin (x)` are both prefixes. The word is never reserved, but a shadowing
+binding causes its prefix forms to be refused with `SEM001.math_word_shadowed`.
+Operand uses still refer to the binding: `sin -x` is `sin - x` (write
+`sin(-x)` for the math form). `atan2` takes two
 operands and stays the method `y.atan2(x)`.
 
 **Radical prefixes (`√` `∛` `∜`):** the radical glyphs are spaced prefix sugar

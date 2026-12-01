@@ -2932,11 +2932,13 @@ canonical catalog keys, untranslated across locale packs, as are `sqrt`, `cbrt`,
 `log10`, `sign`, `floor`, `round`, `ceiling`, `truncate`, `power`, `clamp`,
 `rank` and `norm`. `abs` keeps the receiver's meaning: on an
 integer it is the integer `abs`. A word is
-a prefix only in a unary operand slot, when whitespace separates it from a
-token on the same line that can only start an operand: a non-keyword name, a
-number, `(`, a radical or a rounding opener. It is never reserved, so a
-binding named `ถ้าไม่ก็` keeps working: `ถ้าไม่ก็(x)` with no space is a call, and
-`ถ้าไม่ก็ -x` is `ถ้าไม่ก็ - x` (write `ถ้าไม่ก็ (-x)` for the math form). `atan2` takes two
+a prefix only in a unary operand slot, before a token on the same line that
+can only start an operand: a non-keyword name, a number, `(`, a radical or a
+rounding opener. Whitespace is required except before `(`, so `ถ้าไม่ก็(x)` and
+`ถ้าไม่ก็ (x)` are both prefixes. The word is never reserved, but a shadowing
+binding causes its prefix forms to be refused with `SEM001.math_word_shadowed`.
+Operand uses still refer to the binding: `ถ้าไม่ก็ -x` is `ถ้าไม่ก็ - x` (write
+`ถ้าไม่ก็(-x)` for the math form). `atan2` takes two
 operands and stays the method `y.atan2(x)`.
 
 **Radical prefixes (`√` `∛` `∜`):** the radical glyphs are spaced prefix sugar
