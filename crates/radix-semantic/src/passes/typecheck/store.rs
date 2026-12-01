@@ -927,14 +927,14 @@ impl TypeChecker<'_> {
             .all(|&ty| self.types.equals(self.resolve_inferred_type(ty), word))
     }
 
-    /// The `wrapping` or `saturating` slot an exactly computed word expression
-    /// lands in: its plain integer type is reduced or clamped into the slot at
-    /// the store, whatever word the expression's origin carried.
+    /// The `wrapping` or `saturating` slot an integer value lands in: a
+    /// different integer type is reduced or clamped into the destination slot,
+    /// whatever policy the source carried.
     fn word_store_target(&self, ty: TypeId, slot_ty: TypeId) -> Option<TypeId> {
-        let (_, src) = self.store_int_slot(ty)?;
+        self.store_int_slot(ty)?;
         let (dst_ty, dst) = self.store_int_target(slot_ty)?;
-        (src.family == IntFamily::Plain
-            && matches!(dst.family, IntFamily::Saturating | IntFamily::Modular))
+        (matches!(dst.family, IntFamily::Saturating | IntFamily::Modular)
+            && !self.types.equals(self.resolve_inferred_type(ty), dst_ty))
         .then_some(dst_ty)
     }
 

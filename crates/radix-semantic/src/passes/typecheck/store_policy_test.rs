@@ -168,6 +168,16 @@ fn cross_policy_assignment_uses_destination_store() {
 }
 
 #[test]
+fn signed_cross_policy_assignment_uses_wrapping_store() {
+    let source =
+        "incipit {\nsit saturatus<i16> s ← -5\nvaria modulus<u8> w ← 0\nw ← s\nnota w\n}\n";
+    let (stores, result) = stores_of(source);
+    assert_eq!(stores.len(), 1, "expected one implicit assignment store");
+    assert_eq!(stores[0].kind, HirStoreKind::Assignment);
+    assert!(is_modular_u8(result.types.get(stores[0].target)));
+}
+
+#[test]
 fn word_assignment_to_inf_uses_inf_store() {
     let source = "incipit {\nsit modulus<u8> w ← 200\nvaria inf x ← 0\nx ← w\nnota x\n}\n";
     let (stores, result) = stores_of(source);
