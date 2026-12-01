@@ -20,6 +20,7 @@
 //! process, or terminal I/O. They do not decide whether a compiler phase may
 //! continue: callers apply severity policy and pass diagnostics to the renderer.
 
+mod deprecation;
 mod diagnostic;
 mod edition;
 mod fix;
@@ -28,6 +29,11 @@ mod registry;
 mod span;
 mod spec;
 
+/// Diagnostic warning groups, deprecation schedules, and edition-lifecycle helpers.
+pub use deprecation::{
+    DeprecationCategory, DeprecationLifecycle, DeprecationOutcome, DeprecationSpec,
+    DiagnosticGroups, MigrationId, deprecation_lifecycle, deprecation_outcome,
+};
 /// Diagnostic records, phase taxonomies, argument lookup, and source-context helpers.
 pub use diagnostic::{
     Diagnostic, DiagnosticArg, DiagnosticPhase, LexErrorKind, ParseErrorKind, PhaseErrorKind,
@@ -44,8 +50,8 @@ pub use fix::{
 pub use legacy_bridge::{LegacyDiagnosticIdentity, lookup_by_legacy};
 /// Central flat `[EWI]nnnn` compiler diagnostic code registry and lookup helpers.
 pub use registry::{
-    DIAGNOSTIC_CODES, DiagnosticEntry, DiagnosticId, RETIRED_DIAGNOSTIC_CODES,
-    is_flat_diagnostic_code, is_retired_code, lookup_by_code,
+    DEPRECATION_SPECS, DIAGNOSTIC_CODES, DiagnosticEntry, DiagnosticId, RETIRED_DIAGNOSTIC_CODES,
+    diagnostics_in_group, is_flat_diagnostic_code, is_retired_code, lookup_by_code,
 };
 /// Source-buffer byte ranges; see `Span` for caller-maintained bounds and identity.
 pub use span::Span;
@@ -55,6 +61,10 @@ pub use spec::{
     locale_suggestion_spec, locale_unknown_spec, mixed_script_identifier_spec,
     package_diagnostic_spec, serialized_by_backend_spec,
 };
+
+#[cfg(test)]
+#[path = "deprecation_test.rs"]
+mod deprecation_tests;
 
 #[cfg(test)]
 #[path = "diagnostic_test.rs"]

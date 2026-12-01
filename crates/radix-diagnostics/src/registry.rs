@@ -18,7 +18,7 @@ use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
-use crate::Severity;
+use crate::{DeprecationCategory, DeprecationSpec, DiagnosticGroups, Edition, Severity};
 
 /// Static registry metadata for one compiler diagnostic code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +29,10 @@ pub struct DiagnosticEntry {
     pub code: &'static str,
     /// Default severity paired 1-to-1 with the code prefix (`E`, `W`, or `I`).
     pub severity: Severity,
+    /// Named policy groups (`deprecated`, `future-incompat`, `perf`, `style`) this code belongs to.
+    pub groups: DiagnosticGroups,
+    /// Optional deprecation and retirement schedule for deprecated constructs.
+    pub deprecation: Option<DeprecationSpec>,
 }
 
 macro_rules! define_diagnostic_registry {
@@ -57,6 +61,8 @@ macro_rules! define_diagnostic_registry {
                     id: DiagnosticId::$variant,
                     code: $code,
                     severity: Severity::$severity,
+                    groups: diagnostic_groups_for(DiagnosticId::$variant),
+                    deprecation: deprecation_spec_for(DiagnosticId::$variant),
                 },
             )*
         ];
@@ -65,6 +71,71 @@ macro_rules! define_diagnostic_registry {
 
 /// Codes whose diagnostic was removed. Retired codes are never reused.
 pub const RETIRED_DIAGNOSTIC_CODES: &[&str] = &[];
+
+/// Declarative deprecation schedules anchored to active [`DiagnosticId`] entries.
+///
+/// Every entry listed here is automatically attached to its corresponding
+/// [`DiagnosticEntry::deprecation`] and tagged with [`DiagnosticGroups::DEPRECATED`]
+/// (plus [`DiagnosticGroups::FUTURE_INCOMPAT`] whenever `retired` is `Some(...)`).
+/// Verified by `scripta/check-diagnostic-registry.py` (including the sunset ratchet
+/// forbidding `Edition::LATEST >= purged`) and `registry_test.rs`.
+pub const DEPRECATION_SPECS: &[DeprecationSpec] = &[
+    DeprecationSpec {
+        diagnostic: DiagnosticId::ImportBindingRetired,
+        category: DeprecationCategory::Syntax,
+        since: "1.20",
+        retired: Some(Edition::Hyginus),
+        purged: None,
+        migration: None,
+    },
+    DeprecationSpec {
+        diagnostic: DiagnosticId::IoFormDeprecated,
+        category: DeprecationCategory::Syntax,
+        since: "1.28",
+        retired: Some(Edition::Hyginus),
+        purged: None,
+        migration: None,
+    },
+];
+
+/// Look up the static [`DeprecationSpec`] registered for `id`, if any.
+#[must_use]
+const fn deprecation_spec_for(id: DiagnosticId) -> Option<DeprecationSpec> {
+    let mut index = 0;
+    while index < DEPRECATION_SPECS.len() {
+        let spec = DEPRECATION_SPECS[index];
+        if spec.diagnostic as u16 == id as u16 {
+            return Some(spec);
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Compute the static [`DiagnosticGroups`] bitset for `id`.
+#[must_use]
+const fn diagnostic_groups_for(id: DiagnosticId) -> DiagnosticGroups {
+    let mut groups = match id {
+        DiagnosticId::UnprovenKernelIndex
+        | DiagnosticId::NarrowingAnnotationGuard
+        | DiagnosticId::WarnBatchHostSync
+        | DiagnosticId::WarnBatchHostSync038 => DiagnosticGroups::PERF,
+        DiagnosticId::WarnPreferStringTemplate
+        | DiagnosticId::WarnPreferStringTemplate018
+        | DiagnosticId::PreferGuillemetQuote
+        | DiagnosticId::PreferGuillemetForQuote
+        | DiagnosticId::RedundantMemberPublic
+        | DiagnosticId::RedundantValueEquality => DiagnosticGroups::STYLE,
+        _ => DiagnosticGroups::NONE,
+    };
+    if let Some(spec) = deprecation_spec_for(id) {
+        groups = groups.union(DiagnosticGroups::DEPRECATED);
+        if spec.retired.is_some() {
+            groups = groups.union(DiagnosticGroups::FUTURE_INCOMPAT);
+        }
+    }
+    groups
+}
 
 #[rustfmt::skip]
 define_diagnostic_registry! {
@@ -1850,6 +1921,18 @@ impl DiagnosticId {
         self.entry().severity
     }
 
+    /// Return the static [`DiagnosticGroups`] bitset registered for this diagnostic identity.
+    #[must_use]
+    pub const fn groups(self) -> DiagnosticGroups {
+        self.entry().groups
+    }
+
+    /// Return the static [`DeprecationSpec`] registered for this diagnostic identity, if any.
+    #[must_use]
+    pub const fn deprecation(self) -> Option<&'static DeprecationSpec> {
+        self.entry().deprecation.as_ref()
+    }
+
     /// Look up an active diagnostic identity by its exact `[EWI]nnnn` code.
     #[must_use]
     pub fn from_code(code: &str) -> Option<Self> {
@@ -1926,4 +2009,14 @@ pub fn lookup_by_code(code: &str) -> Option<&'static DiagnosticEntry> {
 #[must_use]
 pub fn is_retired_code(code: &str) -> bool {
     RETIRED_DIAGNOSTIC_CODES.contains(&code)
+}
+
+/// Iterate over every active [`DiagnosticEntry`] matching `group` (with [`DiagnosticGroups::ALL`]
+/// matching all non-error warnings and advisories, including ungrouped ones).
+pub fn diagnostics_in_group(
+    group: DiagnosticGroups,
+) -> impl Iterator<Item = &'static DiagnosticEntry> {
+    DIAGNOSTIC_CODES
+        .iter()
+        .filter(move |entry| group.matches_entry(entry))
 }

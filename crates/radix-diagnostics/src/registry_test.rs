@@ -220,3 +220,121 @@ fn flat_code_predicate_and_lookup_key_omit_issue_suffix() {
         .with_arg("issue", "type_mismatch");
     assert_eq!(legacy.lookup_key().as_deref(), Some("SEM010:type_mismatch"));
 }
+
+#[test]
+fn diagnostic_entries_carry_groups_and_coherent_deprecation_specs() {
+    use super::{DEPRECATION_SPECS, DiagnosticGroups, Edition, diagnostics_in_group};
+
+    // Every registered DeprecationSpec must be unique, non-empty `since`, have `retired < purged`
+    // when both are set, satisfy the sunset ratchet (`Edition::LATEST < purged`), and attach to
+    // its DiagnosticEntry with DEPRECATED (and FUTURE_INCOMPAT when `retired` is Some).
+    let mut seen_deprecation_ids = HashSet::new();
+    for spec in DEPRECATION_SPECS {
+        assert!(
+            seen_deprecation_ids.insert(spec.diagnostic),
+            "duplicate DeprecationSpec for {:?}",
+            spec.diagnostic
+        );
+        assert!(
+            !spec.since.trim().is_empty(),
+            "DeprecationSpec for {:?} must declare a non-empty `since` version",
+            spec.diagnostic
+        );
+        if let (Some(retired), Some(purged)) = (spec.retired, spec.purged) {
+            assert!(
+                retired < purged,
+                "DeprecationSpec for {:?} must satisfy retired ({retired}) < purged ({purged})",
+                spec.diagnostic
+            );
+        }
+        assert!(
+            !spec.is_purged_due(Edition::LATEST),
+            "sunset ratchet violated for {:?}: Edition::LATEST ({}) >= purged ({:?})",
+            spec.diagnostic,
+            Edition::LATEST,
+            spec.purged
+        );
+
+        let entry = spec.diagnostic.entry();
+        assert_eq!(entry.deprecation, Some(*spec));
+        assert_eq!(spec.diagnostic.deprecation(), Some(spec));
+        assert!(
+            entry.groups.contains(DiagnosticGroups::DEPRECATED),
+            "deprecated entry {} must belong to `deprecated` group",
+            entry.code
+        );
+        if spec.retired.is_some() {
+            assert!(
+                entry.groups.contains(DiagnosticGroups::FUTURE_INCOMPAT),
+                "retiring entry {} must belong to `future-incompat` group",
+                entry.code
+            );
+        }
+    }
+
+    // Reverse check: every DiagnosticEntry with deprecation metadata points back to itself.
+    for entry in DIAGNOSTIC_CODES {
+        assert_eq!(entry.id.groups(), entry.groups);
+        if let Some(spec) = entry.deprecation {
+            assert_eq!(spec.diagnostic, entry.id);
+            assert!(entry.groups.contains(DiagnosticGroups::DEPRECATED));
+        }
+    }
+
+    // Perf warnings carry the `perf` group directly on DiagnosticEntry.
+    let perf_ids: HashSet<DiagnosticId> = diagnostics_in_group(DiagnosticGroups::PERF)
+        .map(|entry| entry.id)
+        .collect();
+    for expected_perf in [
+        DiagnosticId::UnprovenKernelIndex,
+        DiagnosticId::NarrowingAnnotationGuard,
+        DiagnosticId::WarnBatchHostSync,
+        DiagnosticId::WarnBatchHostSync038,
+    ] {
+        assert!(
+            perf_ids.contains(&expected_perf),
+            "{expected_perf:?} must be tagged with DiagnosticGroups::PERF"
+        );
+    }
+
+    // Style warnings carry `style`, and deprecated diagnostics carry `deprecated`.
+    assert!(
+        DiagnosticId::RedundantValueEquality
+            .groups()
+            .contains(DiagnosticGroups::STYLE)
+    );
+    assert!(
+        DiagnosticId::IoFormDeprecated
+            .groups()
+            .contains(DiagnosticGroups::DEPRECATED)
+    );
+    assert!(
+        DiagnosticId::IoFormDeprecated
+            .groups()
+            .contains(DiagnosticGroups::FUTURE_INCOMPAT)
+    );
+    assert!(DiagnosticId::KernelOrphanedAnnotation.groups().is_empty());
+
+    // `DiagnosticGroups::ALL` includes ungrouped warnings (such as `WarnUnusedVariable`) and
+    // informational diagnostics, while excluding hard `Severity::Error` diagnostics.
+    assert!(DiagnosticId::WarnUnusedVariable.groups().is_empty());
+    let all_ids: HashSet<DiagnosticId> = diagnostics_in_group(DiagnosticGroups::ALL)
+        .map(|entry| entry.id)
+        .collect();
+    assert!(
+        all_ids.contains(&DiagnosticId::WarnUnusedVariable),
+        "`all` group must include ungrouped warnings like WarnUnusedVariable"
+    );
+    assert!(
+        all_ids.contains(&DiagnosticId::IoFormDeprecated),
+        "`all` group must include grouped deprecated diagnostics"
+    );
+    assert!(
+        all_ids.contains(&DiagnosticId::KernelSerializedOnDevice),
+        "`all` group must include informational diagnostics"
+    );
+    assert!(
+        !all_ids.contains(&DiagnosticId::KernelOrphanedAnnotation),
+        "`all` group must not include hard Error diagnostics"
+    );
+}
