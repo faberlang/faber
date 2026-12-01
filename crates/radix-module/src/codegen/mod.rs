@@ -923,6 +923,7 @@ fn register_cross_file_defids(
         }
     }
     register_shadowed_namespace_calls(r#gen, hir, resolver, types, interner);
+    r#gen.prepare_imported_word_policy_params(hir);
 }
 
 /// Register calls whose path receiver shadows an import binding while its member still names an
