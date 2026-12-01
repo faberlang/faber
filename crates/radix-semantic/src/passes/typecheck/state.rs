@@ -677,25 +677,31 @@ impl<D: Copy + Eq + Hash, B: Copy> ScopeStack<D, B> {
 }
 
 /// One block's synchronized assertion-refinement undo frame: binding-type
-/// overrides paired with interval and equal-length undo records.
+/// overrides paired with interval, equal-length, and equal-count undo records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct AssertRefinementFrame<
     D = DefId,
     B = BindingInfo,
     R = flow_range::RangeUndo,
     P = ((DefId, u32), (DefId, u32)),
+    C = (
+        crate::tensor_type_directed::CountTerm,
+        crate::tensor_type_directed::CountTerm,
+    ),
 > {
     pub(super) bindings: Vec<(D, Option<B>)>,
     pub(super) ranges: Vec<(D, R)>,
     pub(super) equal_lengths: Vec<P>,
+    pub(super) equal_counts: Vec<C>,
 }
 
-impl<D, B, R, P> Default for AssertRefinementFrame<D, B, R, P> {
+impl<D, B, R, P, C> Default for AssertRefinementFrame<D, B, R, P, C> {
     fn default() -> Self {
         Self {
             bindings: Vec::new(),
             ranges: Vec::new(),
             equal_lengths: Vec::new(),
+            equal_counts: Vec::new(),
         }
     }
 }
@@ -710,24 +716,28 @@ pub(super) struct AssertRefinementStack<
     B = BindingInfo,
     R = flow_range::RangeUndo,
     P = ((DefId, u32), (DefId, u32)),
+    C = (
+        crate::tensor_type_directed::CountTerm,
+        crate::tensor_type_directed::CountTerm,
+    ),
 > {
-    frames: Vec<AssertRefinementFrame<D, B, R, P>>,
+    frames: Vec<AssertRefinementFrame<D, B, R, P, C>>,
 }
 
-impl<D, B, R, P> Default for AssertRefinementStack<D, B, R, P> {
+impl<D, B, R, P, C> Default for AssertRefinementStack<D, B, R, P, C> {
     fn default() -> Self {
         Self { frames: Vec::new() }
     }
 }
 
-impl<D: Copy + Eq, B: Copy, R, P> AssertRefinementStack<D, B, R, P> {
+impl<D: Copy + Eq, B: Copy, R, P, C> AssertRefinementStack<D, B, R, P, C> {
     /// Open an empty synchronized assertion undo frame for a block.
     pub(crate) fn push_frame(&mut self) {
         self.frames.push(AssertRefinementFrame::default());
     }
 
     /// Pop the innermost synchronized assertion undo frame, or `None` when no frame is open.
-    pub(crate) fn pop_frame(&mut self) -> Option<AssertRefinementFrame<D, B, R, P>> {
+    pub(crate) fn pop_frame(&mut self) -> Option<AssertRefinementFrame<D, B, R, P, C>> {
         self.frames.pop()
     }
 
@@ -755,6 +765,16 @@ impl<D: Copy + Eq, B: Copy, R, P> AssertRefinementStack<D, B, R, P> {
     pub(crate) fn record_equal_length_undo(&mut self, pair: P) {
         if let Some(frame) = self.frames.last_mut() {
             frame.equal_lengths.push(pair);
+        }
+    }
+
+    /// Record an equal-count assumption undo entry in the innermost open frame.
+    ///
+    /// Count terms name immutable size parameters, so stores never invalidate
+    /// these records; they unwind only with their frame.
+    pub(crate) fn record_equal_counts_undo(&mut self, pair: C) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.equal_counts.push(pair);
         }
     }
 

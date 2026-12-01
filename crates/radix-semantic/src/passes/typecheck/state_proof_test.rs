@@ -615,6 +615,7 @@ struct ScopeAssertModel {
     scopes: Vec<BTreeMap<u8, u8>>,
     assert_frames: Vec<Vec<(u8, Option<u8>)>>,
     eq_frames: Vec<Vec<(u8, u8)>>,
+    count_frames: Vec<Vec<(u8, u8)>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -626,11 +627,12 @@ enum ScopeOp {
     PopAssert,
     OverrideAssert(u8, u8),
     RecordEq(u8, u8),
+    RecordCount(u8, u8),
     Invalidate(u8, u8),
     SnapshotRoundTrip,
 }
 
-const SCOPE_OPS: [ScopeOp; 12] = [
+const SCOPE_OPS: [ScopeOp; 14] = [
     ScopeOp::PushScope,
     ScopeOp::PopScope,
     ScopeOp::Insert(0, 1),
@@ -640,6 +642,8 @@ const SCOPE_OPS: [ScopeOp; 12] = [
     ScopeOp::OverrideAssert(0, 2),
     ScopeOp::OverrideAssert(1, 2),
     ScopeOp::RecordEq(0, 1),
+    ScopeOp::RecordCount(0, 1),
+    ScopeOp::RecordCount(1, 0),
     ScopeOp::Invalidate(0, 1),
     ScopeOp::Invalidate(1, 1),
     ScopeOp::SnapshotRoundTrip,
@@ -647,7 +651,7 @@ const SCOPE_OPS: [ScopeOp; 12] = [
 
 fn assert_scope_invariants(
     scopes: &ScopeStack<u8, u8>,
-    asserts: &AssertRefinementStack<u8, u8, u8, (u8, u8)>,
+    asserts: &AssertRefinementStack<u8, u8, u8, (u8, u8), (u8, u8)>,
     model: &ScopeAssertModel,
 ) {
     assert_eq!(scopes.depth(), model.scopes.len());
@@ -691,7 +695,7 @@ fn rebuild_scope_state(
     model: &ScopeAssertModel,
 ) -> (
     ScopeStack<u8, u8>,
-    AssertRefinementStack<u8, u8, u8, (u8, u8)>,
+    AssertRefinementStack<u8, u8, u8, (u8, u8), (u8, u8)>,
 ) {
     let mut scopes = ScopeStack::default();
     for frame in &model.scopes {
@@ -701,13 +705,21 @@ fn rebuild_scope_state(
         }
     }
     let mut asserts = AssertRefinementStack::default();
-    for (b_frame, eq_frame) in model.assert_frames.iter().zip(&model.eq_frames) {
+    for ((b_frame, eq_frame), count_frame) in model
+        .assert_frames
+        .iter()
+        .zip(&model.eq_frames)
+        .zip(&model.count_frames)
+    {
         asserts.push_frame();
         for &(d, saved) in b_frame {
             asserts.record_binding_undo(d, saved);
         }
         for &pair in eq_frame {
             asserts.record_equal_length_undo(pair);
+        }
+        for &pair in count_frame {
+            asserts.record_equal_counts_undo(pair);
         }
     }
     (scopes, asserts)
@@ -719,6 +731,7 @@ fn scope_stack_and_assert_refinement_bfs_model_check() {
         scopes: Vec::new(),
         assert_frames: Vec::new(),
         eq_frames: Vec::new(),
+        count_frames: Vec::new(),
     };
 
     let mut visited = BTreeSet::new();
@@ -763,6 +776,7 @@ fn scope_stack_and_assert_refinement_bfs_model_check() {
                     asserts.push_frame();
                     next.assert_frames.push(Vec::new());
                     next.eq_frames.push(Vec::new());
+                    next.count_frames.push(Vec::new());
                 }
                 ScopeOp::PopAssert => {
                     if let Some(frame) = asserts.pop_frame() {
@@ -773,7 +787,9 @@ fn scope_stack_and_assert_refinement_bfs_model_check() {
                         }
                         let m_frame = next.assert_frames.pop().expect("balanced assert frames");
                         let m_eq = next.eq_frames.pop().expect("balanced eq frames");
+                        let m_count = next.count_frames.pop().expect("balanced count frames");
                         assert_eq!(frame.equal_lengths, m_eq);
+                        assert_eq!(frame.equal_counts, m_count);
                         for (d, saved) in m_frame.into_iter().rev() {
                             if let Some(orig) = saved
                                 && let Some(top) = next.scopes.last_mut()
@@ -812,6 +828,19 @@ fn scope_stack_and_assert_refinement_bfs_model_check() {
                     }
                     asserts.record_equal_length_undo((a, b));
                     if let Some(top) = next.eq_frames.last_mut() {
+                        top.push((a, b));
+                    }
+                }
+                ScopeOp::RecordCount(a, b) => {
+                    // Count undos are immune to `Invalidate`: their factors are
+                    // immutable size parameters, so the model never rewrites them.
+                    if next.count_frames.is_empty()
+                        || next.count_frames.last().is_some_and(|f| f.len() >= 1)
+                    {
+                        continue;
+                    }
+                    asserts.record_equal_counts_undo((a, b));
+                    if let Some(top) = next.count_frames.last_mut() {
                         top.push((a, b));
                     }
                 }

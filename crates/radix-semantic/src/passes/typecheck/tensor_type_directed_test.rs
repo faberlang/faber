@@ -259,3 +259,63 @@ functio bad<magnitudo D>(tf32[D] data) → tf32[2, D] {
         "tensor_formata_unproven_symbolic_reshape",
     );
 }
+
+#[test]
+fn tensor_type_directed_symbolic_formata_proves_count_with_facts() {
+    // A dominating `adfirma` product equality proves the split reshape.
+    accepts(
+        r"
+functio reshape<magnitudo H, magnitudo DH, magnitudo QD>(tf32[H, DH] data) → tf32[QD] {
+    adfirma H * DH ≡ QD
+    redde data.formata<tf32[QD]>()
+}
+",
+    );
+    // The same proof on a `si` guard's taken edge.
+    accepts(
+        r"
+functio reshape_guard<magnitudo H, magnitudo DH, magnitudo QD>(tf32[H, DH] data, bivalens flag) {
+    si H * DH ≡ QD {
+        sit tf32[QD] out ← data.formata<tf32[QD]>()
+    }
+    si H * DH ≢ QD {
+        nota flag
+    } secus {
+        sit tf32[QD] out ← data.formata<tf32[QD]>()
+    }
+}
+",
+    );
+    // A fact naming other parameters does not prove the needed equality.
+    rejects_with_issue(
+        r"
+functio bad<magnitudo H, magnitudo DH, magnitudo QD, magnitudo E>(tf32[H, DH] data) → tf32[E] {
+    adfirma H * DH ≡ QD
+    redde data.formata<tf32[E]>()
+}
+",
+        "tensor_formata_unproven_symbolic_reshape",
+    );
+    // A branch-local assertion is unwound with its frame; the join drops it.
+    rejects_with_issue(
+        r"
+functio bad<magnitudo H, magnitudo DH, magnitudo QD>(tf32[H, DH] data, bivalens flag) → tf32[QD] {
+    si flag ergo {
+        adfirma H * DH ≡ QD
+    }
+    redde data.formata<tf32[QD]>()
+}
+",
+        "tensor_formata_unproven_symbolic_reshape",
+    );
+    // Zero products stay refused even when an assertion is present.
+    rejects_with_issue(
+        r"
+functio bad<magnitudo D, magnitudo E>(tf32[0, D] data) → tf32[0, E] {
+    adfirma D ≡ E
+    redde data.formata<tf32[0, E]>()
+}
+",
+        "tensor_formata_unproven_symbolic_reshape",
+    );
+}

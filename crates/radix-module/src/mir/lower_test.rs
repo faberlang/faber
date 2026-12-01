@@ -2776,6 +2776,24 @@ fn lowers_symbolic_count_preserving_formata_to_tensor_reshape() {
 }
 
 #[test]
+fn lowers_assert_proven_symbolic_formata_to_tensor_reshape() {
+    let case = include_str!("../../../../corpus/behavior/tensor-type-directed/formata-assert-count-proof/main.fab");
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ text stdout")
+        .unwrap()
+        .0;
+    let dump = dump_source(source);
+    assert!(
+        dump.contains("runtime collection tensor_reshape"),
+        "missing tensor_reshape in:\n{dump}"
+    );
+    assert!(!dump.contains("method call before runtime/provider MIR lowering"));
+}
+
+#[test]
 fn lowers_generic_tensor_formata_to_tensor_reshape() {
     let dump = dump_source(
         r"

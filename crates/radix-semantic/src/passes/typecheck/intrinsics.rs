@@ -25,7 +25,7 @@
 
 use super::TypeChecker;
 use crate::tensor_type_directed::{
-    complete_tensor_type, count_term, is_tensor_type, normalized_type,
+    CountProof, CountTerm, complete_tensor_type, count_term, is_tensor_type, normalized_type,
 };
 use crate::{
     FuncSig, GenericParamDescriptor, IndexExpr, IndexId, NumericWidth, ParamType, Primitive,
@@ -2404,6 +2404,26 @@ fn resolve_return_type(
     }
 }
 
+impl TypeChecker<'_> {
+    /// How a receiver and target element count are proven equal symbolically.
+    ///
+    /// `Static` is identical normalized terms. `Fact` is a dominating `si` guard
+    /// or `adfirma` assertion establishing the product equality on this edge.
+    /// Equal terms need no fact; a fact can never equate a zero coefficient.
+    pub(super) fn count_proof(
+        &self,
+        recv_count: &CountTerm,
+        target_count: &CountTerm,
+    ) -> Option<CountProof> {
+        if recv_count == target_count {
+            return Some(CountProof::Static);
+        }
+        self.range_flow
+            .proves_equal_counts(recv_count, target_count)
+            .then_some(CountProof::Fact)
+    }
+}
+
 /// Validate a generic tensor target and return its normalized tensor type.
 ///
 /// `result` and `receiver_ty` must belong to the checker's arena. `result` must
@@ -2464,7 +2484,9 @@ pub(super) fn validate_generic_typus_tensor(
                 // cannot establish that every target extent has a runtime witness.
                 if target_count.coefficient != 0
                     && i64::try_from(target_count.coefficient).is_ok()
-                    && recv_count.as_ref() == Some(&target_count)
+                    && recv_count
+                        .as_ref()
+                        .is_some_and(|recv| checker.count_proof(recv, &target_count).is_some())
                 {
                     return checker.types.tensor_with_shape(target_elem, target_shape);
                 }
@@ -2508,7 +2530,7 @@ pub(super) fn validate_generic_typus_tensor(
             count_term(*recv_shape, checker.types),
             count_term(complete.shape, checker.types),
         )
-        && recv_count != target_count
+        && checker.count_proof(&recv_count, &target_count).is_none()
     {
         checker.invalid_operand_types("tensor_formata_unproven_symbolic_reshape", span);
         return checker.error_type;

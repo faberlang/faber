@@ -48,6 +48,7 @@ use super::store::StoreSite;
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
 use super::*;
+use crate::tensor_type_directed::CountTerm;
 use radix_hir::HirStoreKind;
 use radix_hir::HirUnOp;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_stmt};
@@ -105,6 +106,11 @@ pub(super) enum FactKey {
     Field { base: DefId, path: Vec<Symbol> },
     /// The live lengths of two immutable collection bindings are equal.
     EqualLengths { left: DefId, right: DefId },
+    /// Two normalized element-count products of immutable size parameters are
+    /// equal. Unlike `EqualLengths`, no store can invalidate these terms, so
+    /// the fact survives effects and unwinds only with its introducing scope
+    /// or assertion frame.
+    EqualCounts { left: CountTerm, right: CountTerm },
 }
 
 /// `(then_facts, else_facts)` for a whole condition, including the compound
@@ -751,6 +757,14 @@ impl TypeChecker<'_> {
                         else_facts.push(fact);
                     }
                 }
+                if let Some((left, right, equality_on_true)) = self.count_product_guard(cond) {
+                    let fact = (FactKey::EqualCounts { left, right }, FactValue::default());
+                    if equality_on_true {
+                        then_facts.push(fact);
+                    } else {
+                        else_facts.push(fact);
+                    }
+                }
                 // An effect inside the leaf itself (`i ≺ f(mut xs)`) runs
                 // after the operands the fact was read from.
                 self.drop_ranges_killed_by(&mut then_facts, cond);
@@ -775,6 +789,75 @@ impl TypeChecker<'_> {
         let left = self.immutable_length_source(lhs)?;
         let right = self.immutable_length_source(rhs)?;
         (left != right).then_some((left, right, equality_on_true))
+    }
+
+    /// Extract an element-count equality fact from a direct comparison of two
+    /// products of immutable size parameters. The bool says whether equality
+    /// holds on the condition's true edge; `≢`/`!=` proves it on the false edge.
+    ///
+    /// Only `*`-chains whose leaves are size-parameter paths are recognized; a
+    /// literal factor or any computed operand declines, since those counts are
+    /// not the normalized terms the reshape proof compares.
+    fn count_product_guard(&self, cond: &HirExpression) -> Option<(CountTerm, CountTerm, bool)> {
+        let HirExpressionKind::Binary(op, lhs, rhs) = &cond.kind else {
+            return None;
+        };
+        let equality_on_true = match op {
+            HirBinOp::Eq | HirBinOp::StrictEq => true,
+            HirBinOp::NotEq | HirBinOp::StrictNotEq => false,
+            _ => return None,
+        };
+        let left = self.size_param_product(lhs)?;
+        let right = self.size_param_product(rhs)?;
+        (left != right).then_some((left, right, equality_on_true))
+    }
+
+    /// Normalize a `*`-chain of size-parameter paths into a count term.
+    ///
+    /// Returns `None` when any leaf is not a declared size parameter of the
+    /// active function (or a resolvable index parameter); callers then treat
+    /// the comparison as carrying no count fact.
+    fn size_param_product(&self, expr: &HirExpression) -> Option<CountTerm> {
+        let mut factors = Vec::new();
+        self.collect_size_param_product(expr, &mut factors)?;
+        factors.sort_unstable_by_key(|symbol| symbol.0);
+        Some(CountTerm {
+            coefficient: 1,
+            factors,
+        })
+    }
+
+    /// Accumulate one product operand's size-parameter leaves, or refuse it.
+    fn collect_size_param_product(
+        &self,
+        expr: &HirExpression,
+        factors: &mut Vec<Symbol>,
+    ) -> Option<()> {
+        match &expr.kind {
+            HirExpressionKind::Binary(HirBinOp::Mul, lhs, rhs) => {
+                self.collect_size_param_product(lhs, factors)?;
+                self.collect_size_param_product(rhs, factors)
+            }
+            HirExpressionKind::Path(def_id) => {
+                factors.push(self.size_param_symbol(*def_id)?);
+                Some(())
+            }
+            _ => None,
+        }
+    }
+
+    /// The source symbol of a declared size parameter, or `None`.
+    ///
+    /// Active-function `magnitudo` parameters resolve through the function
+    /// scope; other definitions fall back to the resolver's index parameters,
+    /// mirroring `size_param_bound`.
+    fn size_param_symbol(&self, def_id: DefId) -> Option<Symbol> {
+        if self.fn_scope.size_params.contains_def(def_id) {
+            self.fn_scope.size_params.name_for_def(def_id)
+        } else {
+            let symbol = self.resolver.get_symbol(def_id)?;
+            (symbol.kind == crate::SymbolKind::IndexParam).then_some(symbol.name)
+        }
     }
 
     /// Return a direct immutable list binding used by a zero-argument
@@ -805,9 +888,12 @@ impl TypeChecker<'_> {
     /// No checker flow state is mutated by this filtering step.
     fn drop_ranges_killed_by(&self, facts: &mut Facts, later: &HirExpression) {
         let has_ranges = facts.iter().any(|(_, value)| value.range.is_some());
-        let has_equalities = facts
-            .iter()
-            .any(|(key, _)| matches!(key, FactKey::EqualLengths { .. }));
+        let has_equalities = facts.iter().any(|(key, _)| {
+            matches!(
+                key,
+                FactKey::EqualLengths { .. } | FactKey::EqualCounts { .. }
+            )
+        });
         if !has_ranges && !has_equalities {
             return;
         }
@@ -873,8 +959,10 @@ impl TypeChecker<'_> {
             }
         }
         facts.retain(|(key, value)| {
-            matches!(key, FactKey::EqualLengths { .. })
-                || value.ty.is_some()
+            matches!(
+                key,
+                FactKey::EqualLengths { .. } | FactKey::EqualCounts { .. }
+            ) || value.ty.is_some()
                 || value.range.is_some()
         });
     }
@@ -1168,7 +1256,7 @@ impl TypeChecker<'_> {
                     self.field_facts.insert((base, path.clone()), ty);
                     field_saved.push((base, path));
                 }
-                FactKey::EqualLengths { .. } => {}
+                FactKey::EqualLengths { .. } | FactKey::EqualCounts { .. } => {}
             }
         }
 
@@ -1472,8 +1560,10 @@ impl TypeChecker<'_> {
         let mut saved: Vec<(DefId, Option<BindingInfo>)> = Vec::new();
         let mut range_undo = Vec::new();
         for (key, value) in facts {
-            if !matches!(&key, FactKey::EqualLengths { .. })
-                && let Some(undo) = self.assume_range_fact(&key, &value)
+            if !matches!(
+                &key,
+                FactKey::EqualLengths { .. } | FactKey::EqualCounts { .. }
+            ) && let Some(undo) = self.assume_range_fact(&key, &value)
             {
                 range_undo.push(undo);
             }
@@ -1678,6 +1768,11 @@ impl TypeChecker<'_> {
             self.range_flow.assume_equal_length(*left, *right);
             return None;
         }
+        if let FactKey::EqualCounts { left, right } = key {
+            self.range_flow
+                .assume_equal_counts(left.clone(), right.clone());
+            return None;
+        }
         let (FactKey::Binding(def_id), Some(range)) = (key, &value.range) else {
             return None;
         };
@@ -1716,7 +1811,7 @@ impl TypeChecker<'_> {
     ///
     /// The block checker pairs this with `pop_assert_refinement_frame` before
     /// popping the same lexical scope. Binding-type overrides, intervals, and
-    /// equal-length assertions are saved for reverse unwinding; field facts are
+    /// equal-length/equal-count assertions are saved for reverse unwinding; field facts are
     /// not installed by assertions. Opening a frame does not itself change any
     /// visible type or diagnose anything.
     pub fn push_assert_refinement_frame(&mut self) {
@@ -1740,6 +1835,9 @@ impl TypeChecker<'_> {
             for pair in frame.equal_lengths.into_iter().rev() {
                 self.range_flow.retract_equal_length(pair);
             }
+            for pair in frame.equal_counts.into_iter().rev() {
+                self.range_flow.retract_equal_counts(&pair);
+            }
             for (def_id, undo) in frame.ranges.into_iter().rev() {
                 self.range_flow.retract(def_id, undo);
             }
@@ -1749,7 +1847,7 @@ impl TypeChecker<'_> {
     /// Apply an already-checked assertion's taken facts to the rest of its block.
     ///
     /// A failed `adfirma` does not continue normally, so its taken-edge type,
-    /// interval, and equal-length facts guide subsequent statements. The
+    /// interval, and equal-length/equal-count facts guide subsequent statements. The
     /// statement checker invokes this after checking the expression and before
     /// nested-store invalidation. This helper does not check the condition again
     /// or test whether checking produced diagnostics.
@@ -1770,6 +1868,14 @@ impl TypeChecker<'_> {
                 FactKey::EqualLengths { left, right } => {
                     if let Some(pair) = self.range_flow.assume_equal_length(*left, *right) {
                         self.assert_stack.record_equal_length_undo(pair);
+                    }
+                }
+                FactKey::EqualCounts { left, right } => {
+                    if let Some(pair) = self
+                        .range_flow
+                        .assume_equal_counts(left.clone(), right.clone())
+                    {
+                        self.assert_stack.record_equal_counts_undo(pair);
                     }
                 }
                 FactKey::Binding(def_id) => {
