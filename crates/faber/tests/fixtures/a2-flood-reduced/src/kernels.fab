@@ -629,11 +629,11 @@ kernel stage2<size H, size W, size GH, size GW>(params.Params p, tensor<f32, [H,
     let f32 dt ← clock[params.CLK_DT]
     let vector<f32, size 3> al ← clock_vec3(clock, params.CLK_AL_END)
 
-    for from stage at [i, j] thread lane let u1 {
+    for from stage at [i, j] thread lane let us1 {
         let vector<f32, size 4> u0 ← state[[i, j]]
         let Geo g ← geo_at(p, geo, j, i)
-        let vector<f32, size 3> r ← rhs(p, stage, elev, kinds, geo, clock, u1, i, j, al, g)
-        state[[i, j]] ← finish(p, clock, g, cell(0.5 * (u0[0] + u1[0] + dt * r[0]), 0.5 * (u0[1] + u1[1] + dt * r[1]), 0.5 * (u0[2] + u1[2] + dt * r[2]), u0[3]), dt)
+        let vector<f32, size 3> r ← rhs(p, stage, elev, kinds, geo, clock, us1, i, j, al, g)
+        state[[i, j]] ← finish(p, clock, g, cell(0.5 * (u0[0] + us1[0] + dt * r[0]), 0.5 * (u0[1] + us1[1] + dt * r[1]), 0.5 * (u0[2] + us1[2] + dt * r[2]), u0[3]), dt)
     }
 }
 

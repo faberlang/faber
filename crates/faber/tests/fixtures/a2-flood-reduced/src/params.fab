@@ -155,9 +155,13 @@ fn flip_profile() → FlipProfile {
     let float power ← 0.5.maximum(-math.ln(2.0) ÷ (2.0 * math.ln(math.cos(delta))))
     # Normalize so the rate integrates to the full angle over the duration.
     let int n ← 4000
-    let float integral ← reduce via sum exclusive n let i {
+    # Host math calls and failable power are not admitted in reduction bodies.
+    # Accumulate explicitly until those operations are supported there.
+    mut float integral ← 0.0
+
+    for exclusive n let i {
         let float s ← ((i ↦ float) + 0.5) ÷ (n ↦ float) * duration
-        return math.sin(math.PI() * s ÷ duration).power(2.0 * power)
+        integral ← integral + math.sin(math.PI() * s ÷ duration).power(2.0 * power)
     }
 
     let float k ← angle ÷ (integral * duration ÷ (n ↦ float))

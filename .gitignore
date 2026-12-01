@@ -52,6 +52,7 @@ fons/nanus-go/nanus-go
 
 # Rust build files
 **/target/
+/target-*/
 *.rmeta
 *.profraw
 # Generated Faber→Rust emit artifacts must not live at the repo root;
