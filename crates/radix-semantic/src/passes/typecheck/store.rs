@@ -827,13 +827,18 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Recursion of `mark_word_ring`: record `expr`'s first operand (and
-    /// constant leaves) against `word` while walking only the operators whose
+    /// Recursion of `mark_word_ring`: record `expr`'s first operand and
+    /// foldable constant expressions against `word` while walking only the operators whose
     /// per-step reduction is unobservable. `Shl` walks both operands; `Shr` leaves its left
     /// (value) operand exact and walks only its right (count) subtree. Division and remainder
     /// stop traversal entirely, so their value intermediates are not marked by this walk.
     fn mark_word_ring_node(&mut self, expr: &HirExpression, word: TypeId) {
         use radix_hir::{HirBinOp, HirUnOp};
+        // A compound constant must be discoverable by constant_joins_word_ring,
+        // not just its constituent leaves.
+        if super::integer_range::is_const_int(expr) {
+            self.store_state.word_ring.insert(expr.id, word);
+        }
         match &expr.kind {
             HirExpressionKind::Binary(op, lhs, rhs) => match op {
                 HirBinOp::Add
@@ -854,25 +859,34 @@ impl TypeChecker<'_> {
                 self.store_state.word_ring.insert(operand.id, word);
                 self.mark_word_ring_node(operand, word);
             }
-            _ if super::integer_range::is_const_int(expr) => {
-                self.store_state.word_ring.insert(expr.id, word);
-            }
             _ => {}
         }
     }
 
     /// Whether `expr`, a written integer constant, is an operand of a ring
     /// operator of a `wrapping<W>` store beside a `peer` of that word and fits
-    /// it: it then takes the word. A constant that does not fit stays exact.
+    /// it: it then takes the word. Constants with an intermediate outside the
+    /// word stay exact as well, so checking them cannot overflow prematurely.
     pub(super) fn constant_joins_word_ring(&self, expr: &HirExpression, peer: TypeId) -> bool {
         let Some(&word) = self.store_state.word_ring.get(&expr.id) else {
             return false;
         };
+        fn safe_intermediates(expr: &HirExpression, slot: IntSlot) -> bool {
+            if !super::integer_range::const_int_value(expr).is_some_and(|value| slot.holds(value)) {
+                return false;
+            }
+            match &expr.kind {
+                HirExpressionKind::Binary(_, lhs, rhs) => {
+                    safe_intermediates(lhs, slot) && safe_intermediates(rhs, slot)
+                }
+                HirExpressionKind::Unary(_, operand) => safe_intermediates(operand, slot),
+                _ => true,
+            }
+        }
         self.types.equals(self.resolve_inferred_type(peer), word)
-            && super::integer_range::const_int_value(expr).is_some_and(|value| {
-                self.store_int_slot(word)
-                    .is_some_and(|(_, slot)| slot.holds(value))
-            })
+            && self
+                .store_int_slot(word)
+                .is_some_and(|(_, slot)| safe_intermediates(expr, slot))
     }
 
     /// Whether the operator whose first operand is `first` is a ring operator

@@ -100,7 +100,13 @@ fn word_ring_remainder_keeps_its_value_operand_exact() {
 
 #[test]
 fn word_ring_constant_fit_boundary_keeps_out_of_range_values_exact() {
-    for (constant, expected_word) in [(255, true), (256, false)] {
+    for (constant, expected_word) in [
+        ("255", true),
+        ("256", false),
+        ("(254 + 1)", true),
+        ("(256 - 1)", false),
+        ("(255 + 1)", false),
+    ] {
         let source = format!(
             "incipit {{\nsit modulus<u8> a ← 200\nsit modulus<u8> r ← a + {constant}\nnota r\n}}\n"
         );
