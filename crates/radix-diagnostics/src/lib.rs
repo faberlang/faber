@@ -38,8 +38,8 @@ pub use fix::{
 };
 /// Central flat `[EWI]nnnn` compiler diagnostic code registry and lookup helpers.
 pub use registry::{
-    DIAGNOSTIC_CODES, DiagnosticEntry, DiagnosticId, RETIRED_DIAGNOSTIC_CODES, is_retired_code,
-    lookup_by_code,
+    DIAGNOSTIC_CODES, DiagnosticEntry, DiagnosticId, RETIRED_DIAGNOSTIC_CODES,
+    is_flat_diagnostic_code, is_retired_code, lookup_by_code,
 };
 /// Source-buffer byte ranges; see `Span` for caller-maintained bounds and identity.
 pub use span::Span;

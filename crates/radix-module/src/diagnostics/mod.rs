@@ -25,10 +25,12 @@ pub use convert::{
 };
 /// Shared diagnostic data and source helpers owned by `radix-diagnostics`.
 pub use radix_diagnostics::{
-    Diagnostic, DiagnosticArg, DiagnosticFix, DiagnosticPhase, DiagnosticSpec, FixApplicability, FixValidationError,
-    LexErrorKind, ParseErrorKind, PhaseErrorKind, SemanticErrorKind, Severity, Span, TextEdit, WarningKind,
-    apply_edits, diagnostic_identity, generic_air_specialization_spec, get_line_at_offset, locale_suggestion_spec,
-    locale_unknown_spec, nearest_char_boundary, offset_to_line, parse_arg_value, validate_edits,
+    DIAGNOSTIC_CODES, Diagnostic, DiagnosticArg, DiagnosticEntry, DiagnosticFix, DiagnosticId, DiagnosticPhase,
+    DiagnosticSpec, FixApplicability, FixValidationError, LexErrorKind, ParseErrorKind, PhaseErrorKind,
+    RETIRED_DIAGNOSTIC_CODES, SemanticErrorKind, Severity, Span, TextEdit, WarningKind, apply_edits,
+    diagnostic_identity, generic_air_specialization_spec, get_line_at_offset, is_flat_diagnostic_code, is_retired_code,
+    locale_suggestion_spec, locale_unknown_spec, lookup_by_code, nearest_char_boundary, offset_to_line,
+    parse_arg_value, validate_edits,
 };
 /// Catalog and named-argument queries owned by `radix-semantic`.
 pub use radix_semantic::{
@@ -48,15 +50,15 @@ pub use convert::DiagnosticConvert;
 
 /// Return whether `code` is a known diagnostic catalog code.
 ///
-/// Backed by [`all_diagnostic_specs`], this validates `--deny <CODE>` names during command setup:
-/// an unknown code is rejected rather than silently failing to match any diagnostic. Matching
-/// is exact and case-sensitive; no trimming, prefix match, or `CODE:issue` parsing occurs.
-/// An empty string or an unknown spelling returns `false`.
+/// Recognizes both registered flat `[EWI]nnnn` codes (via [`lookup_by_code`]) and legacy
+/// catalog codes (via [`all_diagnostic_specs`]) to validate `--deny <CODE>` names during
+/// command setup. Matching is exact and case-sensitive; no trimming, prefix match, or
+/// `CODE:issue` parsing occurs. An empty string or an unknown spelling returns `false`.
 ///
 /// Membership does not imply warning severity, that deny policy can promote the code, or that
 /// this compilation can produce it. This query performs no I/O and does not validate issue names
 /// or template argument completeness.
 #[must_use]
 pub fn is_known_diagnostic_code(code: &str) -> bool {
-    all_diagnostic_specs().iter().any(|spec| spec.code == code)
+    lookup_by_code(code).is_some() || all_diagnostic_specs().iter().any(|spec| spec.code == code)
 }

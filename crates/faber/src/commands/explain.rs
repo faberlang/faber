@@ -42,6 +42,24 @@ pub(super) fn cmd_explain(args: ExplainArgs) {
         return;
     }
 
+    if args.codes {
+        match diagnostic_explain::list_embedded_diagnostics(args.diagnostics_locale.as_deref()) {
+            Ok(list) if args.json => match diagnostic_explain::render_code_list_json(&list) {
+                Ok(json) => println!("{json}"),
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    faber_cli::exit_status::exit_software();
+                }
+            },
+            Ok(list) => print!("{}", diagnostic_explain::render_code_list_plain(&list)),
+            Err(err) => {
+                eprintln!("error: failed to load diagnostic explanations: {err}");
+                faber_cli::exit_status::exit_software();
+            }
+        }
+        return;
+    }
+
     if let Some(category) = args.category {
         let registry = load_registry(args.locale.as_deref());
         if let Some(output) = explain::render_category(&registry, &category) {
@@ -79,6 +97,7 @@ pub(super) fn cmd_explain(args: ExplainArgs) {
         eprintln!("    faber explain <term>");
         eprintln!("    faber explain --locale <locale> <term>");
         eprintln!("    faber explain --list");
+        eprintln!("    faber explain --codes");
         eprintln!("    faber explain --category <category>");
         eprintln!("    faber explain --search <query>");
         eprintln!();

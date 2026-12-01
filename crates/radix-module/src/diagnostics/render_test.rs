@@ -1091,3 +1091,88 @@ fn expanded_render_shows_sanitized_fixes_while_compact_plain_omits_them() {
         "pretty prose report includes fix note: {pretty_uncoded}"
     );
 }
+
+#[test]
+fn flat_codes_resolve_directly_in_locale_pack_and_renderers_without_issue_arg() {
+    let pack = LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "en-flat-test"
+fallback = ["en"]
+
+[diagnostics.E0001]
+message = "kernel `{function}` has no caller"
+help = "export `{function}` or call it from the same unit"
+
+[diagnostics.W0001]
+message = "did you mean `{suggestion}` instead of `{spelling}`"
+
+[diagnostics.I0001]
+message = "kernel `{kernel}` runs serialized on {device}"
+
+[llm]
+system_prompt_snippet = "emit test Faber"
+exemplars = ["./exemplars/salve-munde.fab"]
+"#,
+    )
+    .expect("flat pack should validate");
+
+    // Flat error carrying a stale `issue` arg must resolve `[diagnostics.E0001]` directly
+    // without appending `:issue` or `[locale pack missing row: ...]`.
+    let err_diag = Diagnostic::from_id(super::super::DiagnosticId::KernelOrphanedAnnotation, "raw fallback")
+        .with_phase(DiagnosticPhase::Analysis)
+        .with_file("main.fab")
+        .with_span(Span::new(0, 6))
+        .with_arg("function", "step")
+        .with_arg("issue", "nucleum_orphaned_annotation");
+
+    let rendered = pack
+        .render_diagnostic_text(&err_diag)
+        .expect("flat E0001 renders")
+        .expect("E0001 row present");
+    assert_eq!(rendered.message, "kernel `step` has no caller");
+    assert_eq!(rendered.help.as_deref(), Some("export `step` or call it from the same unit"));
+
+    let plain_compact = render_plain(&err_diag);
+    assert_eq!(plain_compact, "error[E0001]: main.fab:0");
+
+    let plain_localized = render_plain_with_pack(&err_diag, &pack).expect("plain localized");
+    assert_eq!(
+        plain_localized,
+        "error[E0001]: main.fab:0: kernel `step` has no caller\n  = help: export `step` or call it from the same unit"
+    );
+
+    let expanded_localized = render_expanded_with_pack(&err_diag, &pack).expect("expanded localized");
+    assert!(expanded_localized.starts_with("error[E0001] analysis main.fab\n"));
+    assert!(expanded_localized.contains("message: kernel `step` has no caller"));
+
+    // A diagnostic carrying only `diagnostic_id` (no explicit `code`) renders identically.
+    let warn_id_only = Diagnostic::warning("raw")
+        .with_id(super::super::DiagnosticId::LocaleKeywordSuggestion)
+        .with_phase(DiagnosticPhase::Tool)
+        .with_file("main.fab")
+        .with_arg("spelling", "funtion")
+        .with_arg("suggestion", "fn");
+    assert_eq!(render_plain(&warn_id_only), "warning[W0001]: main.fab");
+    assert_eq!(
+        render_plain_with_pack(&warn_id_only, &pack).expect("warn localized"),
+        "warning[W0001]: main.fab: did you mean `fn` instead of `funtion`"
+    );
+
+    // Info diagnostic resolves `[diagnostics.I0001]` directly.
+    let info_diag = Diagnostic::from_id(super::super::DiagnosticId::KernelSerializedOnDevice, "raw")
+        .with_phase(DiagnosticPhase::Codegen)
+        .with_file("main.fab")
+        .with_arg("kernel", "matmul")
+        .with_arg("device", "cpu");
+    assert_eq!(render_plain(&info_diag), "info[I0001]: main.fab");
+    assert_eq!(
+        render_plain_with_pack(&info_diag, &pack).expect("info localized"),
+        "info[I0001]: main.fab: kernel `matmul` runs serialized on cpu"
+    );
+
+    assert!(super::super::is_known_diagnostic_code("E0001"));
+    assert!(super::super::is_known_diagnostic_code("W0001"));
+    assert!(super::super::is_known_diagnostic_code("I0001"));
+    assert!(!super::super::is_known_diagnostic_code("E9999"));
+}

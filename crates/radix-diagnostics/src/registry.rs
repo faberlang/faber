@@ -1870,6 +1870,29 @@ impl<'de> Deserialize<'de> for DiagnosticId {
     }
 }
 
+/// Return whether `code` has the canonical flat `[EWI][0-9]{4}` shape (`0001`–`9999`).
+///
+/// This validates syntax only (non-zero four-digit number with an `E`, `W`, or `I`
+/// prefix), not whether the code is currently active in [`DIAGNOSTIC_CODES`].
+#[must_use]
+pub const fn is_flat_diagnostic_code(code: &str) -> bool {
+    let bytes = code.as_bytes();
+    if bytes.len() != 5 {
+        return false;
+    }
+    if !matches!(bytes[0], b'E' | b'W' | b'I') {
+        return false;
+    }
+    if !(bytes[1].is_ascii_digit()
+        && bytes[2].is_ascii_digit()
+        && bytes[3].is_ascii_digit()
+        && bytes[4].is_ascii_digit())
+    {
+        return false;
+    }
+    !(bytes[1] == b'0' && bytes[2] == b'0' && bytes[3] == b'0' && bytes[4] == b'0')
+}
+
 /// Look up an active registry entry by exact `[EWI]nnnn` code in `O(log n)`.
 #[must_use]
 pub fn lookup_by_code(code: &str) -> Option<&'static DiagnosticEntry> {

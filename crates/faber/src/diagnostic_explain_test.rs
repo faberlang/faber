@@ -1,6 +1,7 @@
 use crate::diagnostic_explain::{
-    is_diagnostic_query, lookup_diagnostic_in_pack, lookup_embedded_diagnostic, render_json,
-    render_plain,
+    is_diagnostic_query, list_diagnostics_in_pack, list_embedded_diagnostics,
+    lookup_diagnostic_in_pack, lookup_embedded_diagnostic, render_code_list_json,
+    render_code_list_plain, render_json, render_plain,
 };
 use radix::module::locale::LocalePack;
 
@@ -238,4 +239,98 @@ fn empty_diagnostics_locale_is_rejected() {
     let err =
         lookup_embedded_diagnostic("SEM001", Some("   ")).expect_err("empty locale must fail");
     assert!(err.message.contains("--locale must not be empty"));
+}
+
+#[test]
+fn flat_codes_resolve_directly_reject_dot_issues_and_list_cleanly() {
+    let pack = LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "en-flat-test"
+fallback = ["en"]
+
+[diagnostics.E0001]
+message = "orphaned kernel `{function}`"
+help = "export `{function}` or call it"
+
+[diagnostics.W0001]
+message = "keyword-like spelling `{spelling}`"
+
+[diagnostics.I0001]
+message = "kernel `{kernel}` runs serialized"
+
+[diagnostics.ERR001]
+message = "file not found"
+
+[llm]
+system_prompt_snippet = "emit test Faber"
+exemplars = ["./exemplars/salve-munde.fab"]
+"#,
+    )
+    .expect("flat pack validates");
+
+    assert!(is_diagnostic_query("E0001"));
+    assert!(is_diagnostic_query("W0001"));
+    assert!(is_diagnostic_query("I0001"));
+    assert!(is_diagnostic_query("ERR001"));
+    // Flat `[EWI]nnnn` codes have no `.issue` sub-rows.
+    assert!(!is_diagnostic_query("E0001.some_issue"));
+    assert!(!is_diagnostic_query("W0001.some_issue"));
+
+    let e0001 = lookup_diagnostic_in_pack("E0001", &pack).expect("E0001 resolves");
+    assert_eq!(e0001.code, "E0001");
+    assert_eq!(e0001.issue, None);
+    assert_eq!(e0001.message, "orphaned kernel `{function}`");
+    assert_eq!(
+        e0001.help.as_deref(),
+        Some("export `{function}` or call it")
+    );
+    assert!(render_plain(&e0001).contains("E0001(7)"));
+    let json = render_json(&e0001).expect("E0001 JSON");
+    assert!(json.contains("\"code\": \"E0001\""));
+    assert!(!json.contains("\"issue\""));
+
+    // Runtime ERR001 continues resolving cleanly alongside flat codes.
+    let err001 = lookup_diagnostic_in_pack("ERR001", &pack).expect("ERR001 resolves");
+    assert_eq!(err001.code, "ERR001");
+    assert_eq!(err001.message, "file not found");
+
+    // Listing codes sorts ascending and attaches central-registry severities for `[EWI]nnnn`.
+    let list = list_diagnostics_in_pack(&pack);
+    assert_eq!(list.locale, "en-flat-test");
+    let listed_codes = list
+        .codes
+        .iter()
+        .map(|row| {
+            (
+                row.code.as_str(),
+                row.severity,
+                row.has_help,
+                row.issue_count,
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        listed_codes,
+        vec![
+            ("E0001", Some("error"), true, 0),
+            ("ERR001", None, false, 0),
+            ("I0001", Some("info"), false, 0),
+            ("W0001", Some("warning"), false, 0),
+        ]
+    );
+
+    let plain_list = render_code_list_plain(&list);
+    assert!(plain_list.contains("4 entries, locale: en-flat-test"));
+    assert!(plain_list.contains("E0001"));
+    assert!(plain_list.contains("orphaned kernel `{function}`"));
+
+    let json_list = render_code_list_json(&list).expect("code list JSON");
+    assert!(json_list.contains("\"severity\": \"error\""));
+    assert!(!json_list.contains("\"issue_count\""));
+
+    // Embedded pack listing works out of the box for both default (`en`) and explicit locales.
+    let embedded = list_embedded_diagnostics(Some("en")).expect("embedded en code list");
+    assert_eq!(embedded.locale, "en");
+    assert!(!embedded.codes.is_empty());
 }

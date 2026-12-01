@@ -78,3 +78,33 @@ fn file_oracle_schema_rejects_unsafe_paths_and_malformed_digests() {
     }];
     assert!(validate_file_oracles("case", &mut malformed_digest).is_err());
 }
+
+#[test]
+fn corpus_diagnostic_oracle_accepts_and_matches_flat_codes_on_word_boundaries() {
+    let table: toml::Table = toml::from_str(
+        r#"
+diagnostics = ["E0001", "W0001", "SEM010:type_mismatch"]
+"#,
+    )
+    .expect("header parses");
+    let tokens = super::header_diagnostics(&table).expect("flat and legacy tokens accepted");
+    assert_eq!(tokens, vec!["E0001", "W0001", "SEM010:type_mismatch"]);
+
+    // Reject zero-numbered flat code and malformed bare prefix.
+    let bad_zero: toml::Table = toml::from_str(r#"diagnostics = ["E0000"]"#).expect("toml");
+    assert!(super::header_diagnostics(&bad_zero).is_err());
+    let bad_legacy_bare: toml::Table = toml::from_str(r#"diagnostics = ["SEM010"]"#).expect("toml");
+    assert!(super::header_diagnostics(&bad_legacy_bare).is_err());
+
+    // Exact match succeeds; longer code E00010 must not false-match E0001.
+    let flat_only = vec!["E0001".to_owned()];
+    let matched =
+        super::judge_reject_diagnostic_tokens(&flat_only, false, "error[E0001]: main.fab:1")
+            .expect("verdict");
+    assert_eq!(matched.0, "refused");
+
+    let non_boundary =
+        super::judge_reject_diagnostic_tokens(&flat_only, false, "error[E00010]: main.fab:1")
+            .expect("verdict");
+    assert_eq!(non_boundary.0, "fail");
+}

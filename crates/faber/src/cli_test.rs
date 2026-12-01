@@ -1233,6 +1233,30 @@ fn cli_rejects_explain_search_and_diagnostics_locale() {
 }
 
 #[test]
+fn cli_parses_explain_codes_with_json_and_diagnostics_locale() {
+    let codes = Cli::try_parse_from([
+        "faber",
+        "explain",
+        "--codes",
+        "--json",
+        "--diagnostics-locale",
+        "la",
+    ])
+    .expect("parse explain codes with json and diagnostics locale");
+    let Some(crate::cli::Command::Explain(args)) = codes.command else {
+        panic!("expected explain subcommand");
+    };
+    assert!(args.codes);
+    assert!(args.json);
+    assert_eq!(args.diagnostics_locale.as_deref(), Some("la"));
+    assert!(args.term.is_none());
+
+    let conflict = Cli::try_parse_from(["faber", "explain", "--codes", "E0001"])
+        .expect_err("codes and term should conflict");
+    assert!(conflict.to_string().contains("--codes"));
+}
+
+#[test]
 fn cli_rejects_explain_category_and_diagnostics_locale() {
     let category_locale = Cli::try_parse_from([
         "faber",

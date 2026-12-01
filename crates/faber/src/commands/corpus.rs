@@ -1097,14 +1097,22 @@ fn header_diagnostics(table: &toml::Table) -> Result<Vec<String>, String> {
     Ok(tokens)
 }
 
-/// Validate one canonical `CODE:issue` token and append it unless already present.
+/// Validate one canonical flat `[EWI]nnnn` or legacy `CODE:issue` token and append it unless
+/// already present.
 fn push_diagnostic_token(tokens: &mut Vec<String>, text: &str, what: &str) -> Result<(), String> {
-    // `CODE` is uppercase letters with optional digits (SEM010, PARSE001, CODEGEN001…), and the
-    // issue is the identifier after the colon; anything else — including the sidecar wrappers
-    // `error[…]` and the dotted `CODE.issue` — is refused so the key stores one canonical shape.
+    if radix::module::diagnostics::is_flat_diagnostic_code(text) {
+        if !tokens.iter().any(|token| token == text) {
+            tokens.push(text.to_owned());
+        }
+        return Ok(());
+    }
+    // Legacy `CODE:issue`: `CODE` is uppercase letters with optional digits (SEM010, PARSE001,
+    // CODEGEN001…), and the issue is the identifier after the colon; anything else — including the
+    // sidecar wrappers `error[…]` and the dotted `CODE.issue` — is refused so the key stores one
+    // canonical shape.
     let Some((code, issue)) = text.split_once(':') else {
         return Err(format!(
-            "{what} must be \"CODE:issue\" tokens, got {text:?}"
+            "{what} must be \"CODE:issue\" or flat \"[EWI]nnnn\" tokens, got {text:?}"
         ));
     };
     let shaped = !code.is_empty()
@@ -1118,7 +1126,7 @@ fn push_diagnostic_token(tokens: &mut Vec<String>, text: &str, what: &str) -> Re
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.');
     if !shaped {
         return Err(format!(
-            "{what} must be \"CODE:issue\" tokens, got {text:?}"
+            "{what} must be \"CODE:issue\" or flat \"[EWI]nnnn\" tokens, got {text:?}"
         ));
     }
     if !tokens.iter().any(|token| token == text) {
@@ -2622,6 +2630,31 @@ fn judge_reject_tokens(case: &Case, output: &Output) -> Option<Verdict> {
     )
 }
 
+fn diagnostics_contain_token(diagnostics: &str, token: &str) -> bool {
+    if !radix::module::diagnostics::is_flat_diagnostic_code(token) {
+        return diagnostics.contains(token);
+    }
+    let bytes = diagnostics.as_bytes();
+    let mut offset = 0;
+    while let Some(pos) = diagnostics[offset..].find(token) {
+        let start = offset + pos;
+        let end = start + token.len();
+        let left_ok = start == 0 || {
+            let b = bytes[start - 1];
+            !(b.is_ascii_alphanumeric() || b == b'_')
+        };
+        let right_ok = end == bytes.len() || {
+            let b = bytes[end];
+            !(b.is_ascii_alphanumeric() || b == b'_')
+        };
+        if left_ok && right_ok {
+            return true;
+        }
+        offset = start + 1;
+    }
+    false
+}
+
 pub(super) fn judge_reject_diagnostic_tokens(
     tokens: &[String],
     succeeded: bool,
@@ -2640,7 +2673,7 @@ pub(super) fn judge_reject_diagnostic_tokens(
     let missing: Vec<&str> = tokens
         .iter()
         .map(String::as_str)
-        .filter(|token| !diagnostics.contains(*token))
+        .filter(|token| !diagnostics_contain_token(diagnostics, token))
         .collect();
     if !missing.is_empty() {
         return Some((

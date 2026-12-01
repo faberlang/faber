@@ -22,7 +22,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::{DiagnosticFix, DiagnosticId, Span};
+use super::{DiagnosticFix, DiagnosticId, Span, is_flat_diagnostic_code};
 
 /// Named, owned fact for catalog templates and machine-readable diagnostic matching.
 ///
@@ -925,18 +925,30 @@ impl Diagnostic {
             .map(|arg| arg.value.as_str())
     }
 
-    /// Allocate a documentation/explain key from code and the first issue.
+    /// Return the effective diagnostic code, preferring explicit `code` and falling back
+    /// to the attached central-registry [`DiagnosticId`].
+    #[must_use]
+    pub fn effective_code(&self) -> Option<&'static str> {
+        self.code
+            .or_else(|| self.diagnostic_id.map(DiagnosticId::code))
+    }
+
+    /// Allocate a documentation/explain key from code and (for legacy codes) the first issue.
     ///
-    /// Returns `None` without a code, even when an issue exists. Otherwise returns
-    /// `CODE:issue` if the argument is present, or `CODE` if absent. Empty issues
-    /// are preserved as a trailing colon; this differs from `diagnostic_identity`,
-    /// which omits an empty issue and uses a dot for a nonempty one.
+    /// Returns `None` without a code or [`DiagnosticId`], even when an issue exists.
+    /// Standardized flat `[EWI]nnnn` codes always return the bare code with no `:issue`
+    /// suffix. Legacy codes return `CODE:issue` when an `issue` argument is present, or
+    /// `CODE` if absent.
     #[must_use]
     pub fn lookup_key(&self) -> Option<String> {
-        self.code.map(|code| match self.issue() {
-            Some(issue) => format!("{code}:{issue}"),
-            None => code.to_owned(),
-        })
+        let code = self.effective_code()?;
+        if is_flat_diagnostic_code(code) {
+            return Some(code.to_owned());
+        }
+        match self.issue() {
+            Some(issue) => Some(format!("{code}:{issue}")),
+            None => Some(code.to_owned()),
+        }
     }
 
     /// Return the same optional identity as `lookup_key` for renderer labels.

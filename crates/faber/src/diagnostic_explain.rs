@@ -17,6 +17,7 @@
 use crate::explain::ExplainError;
 use crate::io_buf::writeln_buf;
 use crate::package::{EMBEDDED_LOCALE_IDS, load_embedded_locale_pack};
+use radix::module::diagnostics::{Severity, is_flat_diagnostic_code, lookup_by_code};
 use radix::module::locale::{DiagnosticTemplate, LocalePack};
 use serde::Serialize;
 
@@ -63,6 +64,50 @@ pub struct DiagnosticExplanation {
     /// lookup does not inherit help from the parent code row. `None` is omitted from JSON.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub help: Option<String>,
+}
+
+/// Summary row for one diagnostic code in `faber explain --codes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DiagnosticCodeSummary {
+    /// Stable diagnostic code (`E0001`, `W0001`, `I0001`, `ERR001`, or legacy prefix code).
+    pub code: String,
+
+    /// Default severity label (`error`, `warning`, `info`) when registered in the central
+    /// `[EWI]nnnn` registry; omitted from JSON for legacy or runtime codes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub severity: Option<&'static str>,
+
+    /// Pack-owned message template (placeholders remain literal).
+    pub message: String,
+
+    /// Whether the code-level row defines a `help` template.
+    pub has_help: bool,
+
+    /// Number of nested legacy `.issue` rows under this code; omitted from JSON when zero.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub issue_count: usize,
+}
+
+/// Sorted list of all diagnostic codes available in a locale pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DiagnosticCodeList {
+    /// ID of the locale pack supplying the message catalog.
+    pub locale: String,
+
+    /// Diagnostic code entries sorted ascending by code.
+    pub codes: Vec<DiagnosticCodeSummary>,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
+fn severity_label(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+        Severity::Info => "info",
+    }
 }
 
 impl DiagnosticExplanation {
@@ -202,6 +247,79 @@ pub fn render_json(explanation: &DiagnosticExplanation) -> Result<String, Explai
         .map_err(|err| ExplainError::new(format!("failed to render diagnostic JSON: {err}")))
 }
 
+/// List all diagnostic codes from an embedded locale pack without compiling source.
+///
+/// `locale: None` defaults to `en`, independent of the current package's reader locale.
+///
+/// # Errors
+///
+/// Returns [`ExplainError`] if the requested locale is empty, unknown, or fails to load.
+pub fn list_embedded_diagnostics(locale: Option<&str>) -> Result<DiagnosticCodeList, ExplainError> {
+    let locale = locale.unwrap_or(DEFAULT_READER_LOCALE);
+    let pack = load_embedded_reader_pack(locale)?;
+    Ok(list_diagnostics_in_pack(&pack))
+}
+
+/// List all diagnostic codes present in an already-loaded locale pack, sorted by code.
+#[must_use]
+pub fn list_diagnostics_in_pack(pack: &LocalePack) -> DiagnosticCodeList {
+    let mut codes = pack
+        .diagnostics
+        .iter()
+        .map(|(code, template)| DiagnosticCodeSummary {
+            code: code.clone(),
+            severity: lookup_by_code(code).map(|entry| severity_label(entry.severity)),
+            message: template.message.clone(),
+            has_help: template.help.is_some(),
+            issue_count: template.issues.len(),
+        })
+        .collect::<Vec<_>>();
+    codes.sort_by(|left, right| left.code.cmp(&right.code));
+    DiagnosticCodeList {
+        locale: pack.metadata.id.clone(),
+        codes,
+    }
+}
+
+/// Render a diagnostic code list as aligned plain text without terminal styling or I/O.
+#[must_use]
+pub fn render_code_list_plain(list: &DiagnosticCodeList) -> String {
+    let mut out = String::new();
+    writeln_buf(
+        &mut out,
+        format_args!(
+            "Diagnostic codes ({} entries, locale: {}):",
+            list.codes.len(),
+            list.locale
+        ),
+    );
+    let width = list
+        .codes
+        .iter()
+        .map(|entry| entry.code.len())
+        .max()
+        .unwrap_or(5);
+    for entry in &list.codes {
+        let first_line = entry.message.lines().next().unwrap_or("");
+        writeln_buf(
+            &mut out,
+            format_args!("  {:width$}  {first_line}", entry.code),
+        );
+    }
+    out
+}
+
+/// Render a diagnostic code list as pretty JSON, without a trailing newline or I/O.
+///
+/// # Errors
+///
+/// Returns [`ExplainError`] if the list cannot be serialized as JSON.
+pub fn render_code_list_json(list: &DiagnosticCodeList) -> Result<String, ExplainError> {
+    serde_json::to_string_pretty(list).map_err(|err| {
+        ExplainError::new(format!("failed to render diagnostic code list JSON: {err}"))
+    })
+}
+
 /// Reject blank/unknown locales and verify identity so explanations cannot silently use a
 /// differently identified pack. Unknown IDs fail without falling back to English. Lists available
 /// embedded IDs in load-error guidance; trimming happens here, not in the shared loader.
@@ -241,6 +359,11 @@ impl DiagnosticLookupKey {
             None => (query, None),
         };
         if !is_diagnostic_code(code) {
+            return None;
+        }
+        // Standardized flat `[EWI]nnnn` codes have no `.issue` sub-rows; reject dotted
+        // queries against them so `faber explain E0412.foo` never masquerades as a valid key.
+        if issue.is_some() && is_flat_diagnostic_code(code) {
             return None;
         }
         if let Some(issue) = issue

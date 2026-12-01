@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use super::{
     DIAGNOSTIC_CODES, Diagnostic, DiagnosticId, RETIRED_DIAGNOSTIC_CODES, Severity,
-    is_retired_code, lookup_by_code,
+    is_flat_diagnostic_code, is_retired_code, lookup_by_code,
 };
 
 fn parse_flat_code(code: &str) -> Option<(u8, u16)> {
@@ -185,4 +185,38 @@ fn diagnostic_builders_attach_id_cleanly_without_breaking_legacy_fields() {
         bridged.diagnostic_id(),
         Some(DiagnosticId::LocaleKeywordSuggestion)
     );
+}
+
+#[test]
+fn flat_code_predicate_and_lookup_key_omit_issue_suffix() {
+    for valid in ["E0001", "E9999", "W0001", "W0065", "I0001", "I0007"] {
+        assert!(is_flat_diagnostic_code(valid), "expected valid: {valid}");
+    }
+    for invalid in [
+        "", "E0000", "W0000", "I0000", "E001", "E00001", "SEM010", "ERR001", "K0001", "e0001",
+    ] {
+        assert!(
+            !is_flat_diagnostic_code(invalid),
+            "expected invalid: {invalid}"
+        );
+    }
+
+    // Flat codes never append `:issue` even if an `issue` arg is present.
+    let flat_with_issue = Diagnostic::from_id(DiagnosticId::KernelOrphanedAnnotation, "orphaned")
+        .with_arg("issue", "legacy_slug_ignored");
+    assert_eq!(flat_with_issue.effective_code(), Some("E0001"));
+    assert_eq!(flat_with_issue.lookup_key().as_deref(), Some("E0001"));
+    assert_eq!(flat_with_issue.display_label().as_deref(), Some("E0001"));
+
+    // A diagnostic carrying only `diagnostic_id` (no explicit `code`) still resolves its flat code.
+    let id_only = Diagnostic::warning("hint").with_id(DiagnosticId::LocaleKeywordSuggestion);
+    assert_eq!(id_only.code, None);
+    assert_eq!(id_only.effective_code(), Some("W0001"));
+    assert_eq!(id_only.lookup_key().as_deref(), Some("W0001"));
+
+    // Legacy codes retain `CODE:issue` lookup keys unchanged.
+    let legacy = Diagnostic::error("legacy")
+        .with_code("SEM010")
+        .with_arg("issue", "type_mismatch");
+    assert_eq!(legacy.lookup_key().as_deref(), Some("SEM010:type_mismatch"));
 }

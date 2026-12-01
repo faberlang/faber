@@ -752,12 +752,26 @@ impl LocalePack {
         &self,
         diagnostic: &Diagnostic,
     ) -> Result<Option<RenderedDiagnosticText>, DiagnosticTemplateRenderError> {
-        let Some(code) = diagnostic.code else {
+        let Some(code) = diagnostic.effective_code() else {
             return Ok(None);
         };
         let Some(template) = self.diagnostics.get(code) else {
             return Ok(None);
         };
+        if radix_diagnostics::is_flat_diagnostic_code(code) {
+            let message = self.render_template(
+                code,
+                TemplateField::Message,
+                &template.message,
+                &diagnostic.args,
+            )?;
+            let help = template
+                .help
+                .as_ref()
+                .map(|help| self.render_template(code, TemplateField::Help, help, &diagnostic.args))
+                .transpose()?;
+            return Ok(Some(RenderedDiagnosticText { message, help }));
+        }
         // Backend refusal slugs identify CLIF capability gaps, not localized diagnostic
         // issues. Preserve the backend's specific explanation when the codegen envelope has
         // no matching issue row instead of replacing it with a generic catalogue message.
@@ -2924,8 +2938,13 @@ fn validate_diagnostic_row(
 ) {
     // CODEGEN001 is an intentionally uncatalogued backend envelope. Reader
     // packs may localize its structured issue rows without making the
-    // envelope a selectable warning-policy code.
-    if !known_codes.contains(code) && code != "CODEGEN001" {
+    // envelope a selectable warning-policy code. Active flat `[EWI]nnnn` codes
+    // registered in `radix-diagnostics` are accepted alongside legacy codes
+    // during migration.
+    if !known_codes.contains(code)
+        && code != "CODEGEN001"
+        && radix_diagnostics::lookup_by_code(code).is_none()
+    {
         issues.push(LocalePackIssue::UnknownDiagnosticCode {
             code: code.to_string(),
         });
