@@ -212,7 +212,10 @@ pub fn walk_program<V: Visitor>(visitor: &mut V, program: &Program) {
 /// argument binding. This is not an evaluation or lexical-scope traversal.
 ///
 /// Annotations, trivia, and declaration modifiers are omitted. Enum declarations
-/// expose only their names. Interface parameters
+/// expose only their names. Union declarations expose the declaration name, the
+/// generic parameters through [`walk_type_param`], each shared field's type, name,
+/// and initializer expression, and each variant's name with its payload field
+/// types and names. Interface parameters
 /// expose types and names, not aliases or defaults. Test suites include nested
 /// setup and test bodies subject to the depth limit. Consumers needing omitted
 /// fields must inspect them directly rather than infer their absence.

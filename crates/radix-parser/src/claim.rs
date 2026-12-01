@@ -110,8 +110,9 @@ pub(super) fn check(parser: &mut Parser, program: &Program) {
 /// with the raw token stream.
 ///
 /// Expression coverage depends on `radix_syntax`'s selected visitor children:
-/// object keys (including construction copy sources), nested-suite hooks, and
-/// tests below the first nested suite level are not traversed.
+/// computed object keys and spreads (copy sources) are traversed; bare object
+/// field names and string keys are not. Nested-suite hooks and tests are
+/// traversed subject to the walker depth limit.
 /// The companion visitor collects statement-leading and block-end trivia, not
 /// branch-link or declaration-member trivia reached only through expressions.
 /// It also inherits the no-op depth-exceeded hook, so pruned subtrees are not

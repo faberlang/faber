@@ -81,8 +81,9 @@ pub(crate) fn resolve_insere_files(program: &Program, interner: &Interner, sourc
 ///
 /// The syntax visitor bounds recursion. A depth-pruned subtree is not collected;
 /// any later semantic lookup without an answer fails closed as `NoSourceRoot`.
-/// Its walkers also omit fields such as computed object keys and portions of
-/// nested test suites. Coverage of all legal embed positions is not verified;
+/// Its walkers omit bare object field names and string keys; computed keys,
+/// spreads, and nested test suites are traversed subject to the depth limit.
+/// Coverage of all legal embed positions is not verified;
 /// consult `radix-syntax`'s statement/expression walkers when extending a site.
 /// This is syntactic collection, not control-flow reachability or position checking.
 fn authored_insere_paths(program: &Program, interner: &Interner) -> Vec<String> {
