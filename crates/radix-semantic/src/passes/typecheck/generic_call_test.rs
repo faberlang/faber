@@ -697,6 +697,25 @@ incipit {
 }
 
 #[test]
+fn multiple_return_only_size_parameters_report_each_name() {
+    let source = r"functio make<magnitudo Rows, magnitudo Cols>() → tensor<f32, [Rows, Cols]> {
+    redde vacua
+}
+incipit {
+    make()
+}";
+    for param in ["Rows", "Cols"] {
+        rejects_with_args(
+            source,
+            &[
+                DiagnosticArg::new("issue", "cannot_infer_size_param"),
+                DiagnosticArg::new("param", param),
+            ],
+        );
+    }
+}
+
+#[test]
 fn size_mentioned_in_parameter_keeps_shape_diagnostic_when_unbound() {
     rejects_with_args(
         r"functio take<magnitudo N>(tensor<f32, [N]> x) → numerus {
