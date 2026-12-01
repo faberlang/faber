@@ -846,7 +846,7 @@ fn a_rank2_arg_extremum_takes_the_launch_grid_form_with_its_coordinate_tuple() {
 }
 
 #[test]
-fn lane_region_preserves_authored_mode_and_refuses_group_lowering() {
+fn lane_region_preserves_authored_mode_and_lowers_group_body() {
     let fixture = GridReductionFixture::new();
     let span = Span::default();
     for mode in [radix_hir::HirFilumMode::Lane, radix_hir::HirFilumMode::Group] {
@@ -909,14 +909,59 @@ fn lane_region_preserves_authored_mode_and_refuses_group_lowering() {
                         body,
                         &loop_expr
                     )
-                    .is_none()
+                    .is_some()
             );
-            assert_eq!(builder.errors.len(), 1);
-            assert_eq!(
-                builder.errors[0].issue,
-                "unsupported_mir_lowering_thread_group_loop_lowering_not_yet"
-            );
+            assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+            let region = builder.device.lane.expect("lowered region");
+            let (start, end) = region
+                .coordinate_locals
+                .expect("coordinate locals recorded");
+            assert_eq!(end.0, start.0 + 1);
+            assert!(region.source_local.is_some());
+            assert!(builder.bindings.contains_key(binding));
         }
+
+        // A partial coordinate list is refused for either mode, with a mode-specific identity.
+        let mut partial = loop_expr.clone();
+        let HirExpressionKind::For { coordinates, .. } = &mut partial.kind else {
+            unreachable!()
+        };
+        coordinates.clear();
+        let block = HirBlock::simple(
+            vec![HirStatement { id: HirId(23), kind: HirStatementKind::Expr(partial.clone()), span }],
+            None,
+            span,
+        );
+        let mut builder = fixture.bound_builder();
+        builder.device.role = Some(radix_mir::MirDeviceRole::Kernel);
+        builder.prepare_lane_region(&block, LaneFormRole::Launch);
+        let HirExpressionKind::For { coordinates, binding, binding_name, iter, body, .. } = &partial.kind else {
+            unreachable!()
+        };
+        assert!(
+            builder
+                .lower_itera_expr(
+                    HirForMode::From,
+                    coordinates,
+                    *binding,
+                    *binding_name,
+                    false,
+                    iter,
+                    body,
+                    &partial
+                )
+                .is_none()
+        );
+        assert_eq!(builder.errors.len(), 1);
+        assert_eq!(
+            builder.errors[0].issue,
+            match mode {
+                radix_hir::HirFilumMode::Lane =>
+                    "unsupported_mir_lowering_thread_lane_loop_over_a_source_that_is_not_a_ranked_tensor",
+                radix_hir::HirFilumMode::Group =>
+                    "unsupported_mir_lowering_thread_group_loop_over_a_source_that_is_not_a_ranked_tensor",
+            }
+        );
     }
 }
 
@@ -985,6 +1030,8 @@ fn group_region_refuses_nested_lane_sites_before_lowering() {
     // A sequential loop does not hide a lane site, and is not itself one.
     let hidden = make_loop(None, block(nested_loop.clone()));
     let ordinary = make_loop(None, empty);
+    assert!(group_nested_lane_site(&block(ordinary)).is_none());
+    assert!(group_nested_lane_site(&block(ordinary_reduction)).is_none());
     for (site, expected) in [
         (
             nested_loop,
@@ -997,11 +1044,6 @@ fn group_region_refuses_nested_lane_sites_before_lowering() {
         (
             hidden,
             "unsupported_mir_lowering_thread_group_region_containing_a_nested_lane_loop_not_yet",
-        ),
-        (ordinary, "unsupported_mir_lowering_thread_group_loop_lowering_not_yet"),
-        (
-            ordinary_reduction,
-            "unsupported_mir_lowering_thread_group_loop_lowering_not_yet",
         ),
     ] {
         let mut builder = fixture.bound_builder();

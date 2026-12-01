@@ -159,7 +159,7 @@ pub(super) struct LaneRegion {
 }
 
 /// Find a nested lane site before a group region can be lowered as a uniform body.
-/// The semantic gate currently refuses group loops; this remains a defensive MIR gate.
+/// The semantic gate currently refuses group loops; this also guards direct MIR lowering.
 fn group_nested_lane_site(body: &HirBlock) -> Option<(Span, &'static str)> {
     #[derive(Default)]
     struct Sites(Option<(Span, &'static str)>);
@@ -568,11 +568,8 @@ impl FunctionBuilder<'_> {
         if region.mode == radix_hir::HirFilumMode::Group {
             if let Some((site, form)) = group_nested_lane_site(body) {
                 self.errors.push(MirError::not_yet(site, form));
-            } else {
-                self.errors
-                    .push(MirError::not_yet(expr.span, "thread group loop lowering"));
+                return None;
             }
-            return None;
         }
         let span = expr.span;
         let iter_ty = iter.ty?;
@@ -581,14 +578,22 @@ impl FunctionBuilder<'_> {
         else {
             self.errors.push(MirError::unsupported(
                 iter.span,
-                "thread lane loop over a source that is not a ranked tensor",
+                if region.mode == radix_hir::HirFilumMode::Group {
+                    "thread group loop over a source that is not a ranked tensor"
+                } else {
+                    "thread lane loop over a source that is not a ranked tensor"
+                },
             ));
             return None;
         };
         if rank == 0 || rank != coordinates.len() {
             self.errors.push(MirError::unsupported(
                 iter.span,
-                "thread lane loop coordinate count differs from rank",
+                if region.mode == radix_hir::HirFilumMode::Group {
+                    "thread group loop coordinate count differs from rank"
+                } else {
+                    "thread lane loop coordinate count differs from rank"
+                },
             ));
             return None;
         }
