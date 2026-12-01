@@ -1247,6 +1247,15 @@ impl TypeChecker<'_> {
         // The call checker reads it immediately for lifting diagnostics.
         self.expr_handoff.last_synthesized_type = Some(ty);
         let synthesized = ty;
+        if matches!(expr.kind, HirExpressionKind::Path(_)) {
+            self.none_only_paths.remove(&expr.id);
+            if self.types.equals(
+                self.resolve_inferred_type(synthesized),
+                self.types.primitive(Primitive::None),
+            ) {
+                self.none_only_paths.insert(expr.id);
+            }
+        }
         let ty = match (expected, store) {
             // An integer quotient cannot land in a float slot; the help
             // points at `÷`, which divides integers into an `f64`.

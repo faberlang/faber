@@ -215,6 +215,18 @@ impl TypeChecker<'_> {
             return;
         }
         fn root(checker: &TypeChecker<'_>, expr: &HirExpression) -> Option<DefId> {
+            // A none-only path cannot supply the bounded value, including when
+            // it appears as a branch tail rather than a coalesce operand.
+            if checker.none_only_paths.contains(&expr.id)
+                || expr.ty.is_some_and(|ty| {
+                    checker.types.equals(
+                        checker.resolve_inferred_type(ty),
+                        checker.types.primitive(Primitive::None),
+                    )
+                })
+            {
+                return None;
+            }
             match &expr.kind {
                 HirExpressionKind::Path(def) => Some(*def),
                 HirExpressionKind::Field(base, _)
@@ -237,16 +249,7 @@ impl TypeChecker<'_> {
                     .into_iter()
                     .find_map(|tail| root(checker, tail)),
                 HirExpressionKind::Binary(radix_hir::HirBinOp::Coalesce, left, right) => {
-                    let none_only = left.ty.is_some_and(|ty| {
-                        checker.types.equals(
-                            checker.resolve_inferred_type(ty),
-                            checker.types.primitive(Primitive::None),
-                        )
-                    });
-                    (!none_only)
-                        .then(|| root(checker, left))
-                        .flatten()
-                        .or_else(|| root(checker, right))
+                    root(checker, left).or_else(|| root(checker, right))
                 }
                 // Only intrinsic reads of existing elements preserve a named source;
                 // ordinary calls and removal methods produce fresh values.

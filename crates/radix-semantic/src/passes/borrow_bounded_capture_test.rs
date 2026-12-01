@@ -1599,3 +1599,58 @@ fn bounded_index_element_store_requires_marker() {
         }
     }
 }
+
+#[test]
+fn aliased_none_coalesce_preserves_fresh_and_named_provenance() {
+    let result = analyze(
+        "type Missing = none\nfn make() → list<int, size 4> { return [3] }\nmain {\n    let Missing missing ← null\n    let list<int, size 4> fresh ← missing coalesce make()\n    let list<int, size 4> fallback ← [1]\n    let list<int, size 4> named ← missing coalesce fallback\n    mut list<int, size 4> target ← [2]\n    target ← missing coalesce make()\n    target ← missing coalesce fallback\n}\n",
+    );
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 2, "{:?}", result.diagnostics);
+    assert!(
+        errors
+            .iter()
+            .all(|d| issue(d) == Some("explicit_value_needs_marker")
+                && crate::semantic_spec(d.kind).code == "SEM067"
+                && d.args
+                    .iter()
+                    .any(|a| a.name == "name" && a.value == "fallback")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn none_only_branch_does_not_hide_named_or_fresh_provenance() {
+    let result = analyze(
+        "fn make() → list<int, size 4> { return [3] }\nmain {\n    let none missing ← null\n    let list<int, size 4> fallback ← [1]\n    let list<int, size 4> ∪ none fresh ← true ✓ missing ✗ make()\n    let list<int, size 4> ∪ none named ← true ✓ missing ✗ fallback\n    mut list<int, size 4> ∪ none target ← null\n    target ← true ✓ missing ✗ make()\n    target ← true ✓ missing ✗ fallback\n}\n",
+    );
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 2, "{:?}", result.diagnostics);
+    assert!(
+        errors
+            .iter()
+            .all(|d| issue(d) == Some("explicit_value_needs_marker")
+                && crate::semantic_spec(d.kind).code == "SEM067"
+                && d.args
+                    .iter()
+                    .any(|a| a.name == "name" && a.value == "fallback")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn optional_bounded_branch_still_requires_marker() {
+    let result = analyze(
+        "fn make() → list<int, size 4> { return [3] }\nmain {\n    let list<int, size 4> ∪ none optional ← null\n    let list<int, size 4> ∪ none value ← true ✓ optional ✗ make()\n}\n",
+    );
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
+    assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
+    assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+    assert!(
+        errors[0]
+            .args
+            .iter()
+            .any(|a| a.name == "name" && a.value == "optional")
+    );
+}

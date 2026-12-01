@@ -614,6 +614,8 @@ pub(crate) struct TypeChecker<'a> {
     /// declarations retain no local HIR node, so type checking consults this side table when
     /// visiting the expression statement that evaluates their initializer.
     discard_binding_types: FxHashMap<HirId, TypeId>,
+    /// Paths whose checked source type was none before contextual widening.
+    none_only_paths: FxHashSet<HirId>,
     /// Await-spelled discard bindings, keyed by their initializer expression id. Their
     /// initializer is a promissum, so the slot comparison uses its success payload rather
     /// than the future type.
@@ -1106,6 +1108,7 @@ impl<'a> TypeChecker<'a> {
             implemented_contracts: FxHashMap::default(),
             current_call_declared_params: Vec::new(),
             discard_binding_types: FxHashMap::default(),
+            none_only_paths: FxHashSet::default(),
             discard_binding_awaits: FxHashSet::default(),
             air_lane_defs: FxHashSet::default(),
             loop_iterated: Vec::new(),
