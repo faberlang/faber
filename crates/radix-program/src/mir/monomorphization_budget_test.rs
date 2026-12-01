@@ -372,3 +372,51 @@ fn recur<size N>(tensor<f32, [N]> x) → tensor<f32, [N]> {
         "imported recursive calls must reuse their published key"
     );
 }
+
+#[test]
+fn empty_rank_two_arg_extrema_validate_in_package() {
+    use radix_mir::{MirFilumForm, MirIntrinsic, MirReduceOp, MirStatementKind};
+    use radix_types::{Type, i64s_from_literal_index};
+
+    for (case, expected_shape) in [
+        (
+            "rank-two-argmax-tie-returns-the-lowest-row-major-coordinate",
+            vec![0, 3],
+        ),
+        ("rank-two-arg-extrema-empty-last-axis", vec![3, 0]),
+    ] {
+        let source = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/behavior/reduction-thread")
+            .join(case)
+            .join("main.fab");
+        let body = fs::read_to_string(source).expect("read behavior case");
+        let dir = crate::test_support::test_temp_dir("empty-arg-extrema");
+        let entry = write_package(dir.as_ref(), &[("main.fab", &body)]);
+        with_prepared_package_mir_with_cli_mode_and_consumer(
+            &Config::default().with_target(radix_module::codegen::Target::MirClif),
+            &entry, &[], CliPlanningMode::Parsed, PackageMirConsumer::ExternalTarget,
+            &crate::test_support::test_mir_seams(),
+            |_, lowered| {
+                let types = lowered.validated.validation().types.as_table();
+                let mut ops = Vec::new();
+                for function in &lowered.validated.program().functions {
+                    let Some(param) = function.params.first() else { continue };
+                    let Type::Tensor(_, shape) = types.get(param.ty.semantic_id()) else { continue };
+                    if i64s_from_literal_index(*shape, types) != Some(expected_shape.clone()) { continue }
+                    for statement in function.blocks.iter().flat_map(|block| &block.statements) {
+                        let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else { continue };
+                        let MirIntrinsic::ThreadReduce(op) = &call.intrinsic else { continue };
+                        assert_eq!(op.form, MirFilumForm::Grid);
+                        assert_eq!(op.coordinates.len(), 2);
+                        assert!(matches!(types.get(call.return_ty.semantic_id()), Type::Tuple(elements) if elements.len() == 2));
+                        assert!(types.nullable_inner(function.return_ty.semantic_id()).is_some());
+                        ops.push(op.op);
+                    }
+                }
+                assert_eq!(ops.len(), 2, "{case}: {ops:?}");
+                assert!(ops.contains(&MirReduceOp::ArgMax) && ops.contains(&MirReduceOp::ArgMin));
+                Ok(())
+            },
+        ).unwrap_or_else(|errors| panic!("{case} must validate: {errors:?}"));
+    }
+}
