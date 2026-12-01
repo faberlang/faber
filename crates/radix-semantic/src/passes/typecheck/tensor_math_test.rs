@@ -83,6 +83,28 @@ fn lerp_accepts_float_elements() {
 }
 
 #[test]
+fn lerp_accepts_float_vectors_and_matrices() {
+    accepts(
+        "functio lifted(vector<f64, magnitudo 3> a, vector<f64, magnitudo 3> b) → vector<f64, magnitudo 3> {\n    redde a.lerp(b, 0.5)\n}",
+    );
+    accepts(
+        "functio lifted(matrix<f64, [2, 2]> a, matrix<f64, [2, 2]> b) → matrix<f64, [2, 2]> {\n    redde a.lerp(b, 0.5)\n}",
+    );
+}
+
+#[test]
+fn lerp_rejects_integer_vectors_and_matrices() {
+    rejects_with_issue(
+        "functio lifted(vector<i32, magnitudo 3> a, vector<i32, magnitudo 3> b) → vector<i32, magnitudo 3> {\n    redde a.lerp(b, 0.5)\n}",
+        ISSUE_FLOAT_ELEMENT,
+    );
+    rejects_with_issue(
+        "functio lifted(matrix<i32, [2, 2]> a, matrix<i32, [2, 2]> b) → matrix<i32, [2, 2]> {\n    redde a.lerp(b, 0.5)\n}",
+        ISSUE_FLOAT_ELEMENT,
+    );
+}
+
+#[test]
 fn absolute_takes_integer_elements_and_range_types_them() {
     // Scalar `absolutum` of an `i8` is a `u8` (the range rule); the tensor
     // lift is "the scalar operation per element", so the element follows.

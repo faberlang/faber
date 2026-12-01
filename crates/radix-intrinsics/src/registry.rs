@@ -143,6 +143,7 @@ intrinsic_ids! {
     Reverse => "inverte",
     LayerNorm => "layer_norm",
     Ldexp => "ldexp",
+    Lerp => "lerp",
     Letter => "letter",
     Edge => "limes",
     Ln => "ln",
@@ -2066,6 +2067,16 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         SameAsReceiver,
         CodegenOnly
     ),
+    // Linear interpolation composes `a + (b - a) * t` in MIR lowering, like the tensor form;
+    // the scalar weight broadcasts across every cell.
+    intrinsic!(
+        Matrix,
+        "lerp",
+        2,
+        &[IntrinsicParamKind::ReceiverSelf, IntrinsicParamKind::Inner],
+        SameAsReceiver,
+        CodegenOnly
+    ),
     // Matrix length is rows times columns, not the number of rows or axes.
     intrinsic!(Matrix, "longitudo", 0, &[], Int, collection Length),
     // Matrix coordinate access reuses tensor operations. Optional `accipe` differs from the
@@ -2195,6 +2206,16 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         "minimus",
         1,
         &[IntrinsicParamKind::ReceiverSelf],
+        SameAsReceiver,
+        CodegenOnly
+    ),
+    // Linear interpolation composes `a + (b - a) * t` in MIR lowering, like the tensor form;
+    // the scalar weight broadcasts across every lane.
+    intrinsic!(
+        Vector,
+        "lerp",
+        2,
+        &[IntrinsicParamKind::ReceiverSelf, IntrinsicParamKind::Inner],
         SameAsReceiver,
         CodegenOnly
     ),

@@ -310,6 +310,83 @@ impl FunctionBuilder<'_> {
         Some(self.lower_matrix_elementwise_op(lhs, rhs, (rows, columns), op, (elem_ty, matrix_ty), expr))
     }
 
+    /// Compose linear interpolation over vector lanes or matrix cells.
+    ///
+    /// Each lane is `a + (b - a) * t` with the same scalar weight, evaluated once and reused,
+    /// mirroring the scalar and tensor forms' composition. Elements are floats, so the lane
+    /// arithmetic takes the unchecked store path.
+    pub(super) fn lower_register_lerp(
+        &mut self,
+        receiver: &HirExpression,
+        peer: &HirExpression,
+        weight: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let receiver_ty = receiver.ty?;
+        let result_ty = self.expr_ty(expr)?;
+        let a = self.lower_expr_value(receiver)?;
+        let b = self.lower_expr_value(peer)?;
+        let t = self.lower_expr_value(weight)?;
+        let (element_ty, lanes, rows, columns, kind) = match self.normalized_type(receiver_ty).clone() {
+            Type::Vector(element_ty, width) => {
+                let lanes = radix_semantic::literal_vector_width(width, self.types)?;
+                (element_ty, Some(lanes), 0u8, 0u8, MirAggregateKind::Vector)
+            }
+            Type::Matrix(element_ty, shape) => {
+                let (rows, columns) = radix_semantic::literal_matrix_shape(shape, self.types)?;
+                (element_ty, None, rows, columns, MirAggregateKind::Matrix)
+            }
+            _ => return None,
+        };
+        let receiver_mir_ty = MirType::semantic(receiver_ty);
+        let peer_mir_ty = peer.ty.map_or(receiver_mir_ty, MirType::semantic);
+        let a = self.value_base_place(a, receiver_mir_ty, receiver.span);
+        let b = self.value_base_place(b, peer_mir_ty, peer.span);
+        let elem_ty = MirType::semantic(element_ty);
+        let mut fields = Vec::new();
+        if let Some(lanes) = lanes {
+            fields.reserve(usize::from(lanes));
+            for lane in 0..lanes {
+                fields.push(MirAggregateItem::Operand(self.lerp_lane(
+                    vector_lane_operand(&a, lane),
+                    vector_lane_operand(&b, lane),
+                    t.clone(),
+                    elem_ty,
+                    expr.span,
+                )));
+            }
+        } else {
+            fields.reserve(usize::from(rows) * usize::from(columns));
+            for row in 0..rows {
+                for column in 0..columns {
+                    fields.push(MirAggregateItem::Operand(self.lerp_lane(
+                        matrix_cell_operand(&a, row, column),
+                        matrix_cell_operand(&b, row, column),
+                        t.clone(),
+                        elem_ty,
+                        expr.span,
+                    )));
+                }
+            }
+        }
+        Some(self.construct_temp(kind, MirAggregateFields::Ordered(fields), result_ty, expr.span))
+    }
+
+    /// Emit `a + (b - a) * t` for one lane, evaluating each operand once.
+    fn lerp_lane(&mut self, a: MirOperand, b: MirOperand, t: MirOperand, elem_ty: MirType, span: Span) -> MirOperand {
+        let difference = self.assign_temp(
+            MirValueKind::Binary { op: MirBinOp::Sub, lhs: b, rhs: a.clone() },
+            elem_ty,
+            span,
+        );
+        let scaled = self.assign_temp(
+            MirValueKind::Binary { op: MirBinOp::Mul, lhs: difference, rhs: t },
+            elem_ty,
+            span,
+        );
+        self.assign_temp(MirValueKind::Binary { op: MirBinOp::Add, lhs: a, rhs: scaled }, elem_ty, span)
+    }
+
     /// Flatten exactly `rows` by `columns` literal cells into a row-major matrix aggregate.
     ///
     /// Rejects spreads, non-array rows, mismatched counts, and dimensions above four; children are
