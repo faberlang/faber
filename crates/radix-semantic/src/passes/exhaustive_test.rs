@@ -1173,6 +1173,14 @@ fn elige_comma_duplicate_literal_is_diagnosed() {
 }
 
 #[test]
+fn elige_comma_duplicate_literal_across_arms_is_diagnosed() {
+    assert_duplicate_literal_value(
+        "functio pick(numerus x) → numerus { elige x { casu 1, 2 { redde 10 } casu 3, 2 { redde 20 } ceterum { redde 0 } } }",
+        "2",
+    );
+}
+
+#[test]
 fn elige_parenthesized_comma_duplicate_literal_is_diagnosed() {
     assert_duplicate_literal_value(
         "functio pick(numerus x) → numerus { elige x { casu (1), ((1)) { redde 10 } ceterum { redde 0 } } }",

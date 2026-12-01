@@ -2982,6 +2982,28 @@ fn elige_candidate_calls_are_all_resolved() {
 }
 
 #[test]
+fn elige_candidate_nested_expressions_resolve_in_each_arm() {
+    let parsed = parse(crate::test_support::lex_latin(
+        "functio first(numerus n) → numerus { redde n }\nfunctio f(numerus n) → vacuum { elige n { casu 1, first(n + missing()) { tacet } casu first(other()) { tacet } } }",
+    ));
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let program = parsed.program.expect("program");
+    let mut resolver = Resolver::new();
+    let mut types = TypeTable::new();
+    collect::collect(&program, &mut resolver, &mut types).expect("collect");
+    let errors = resolve::resolve(&program, &mut resolver, &parsed.interner, &mut types)
+        .expect_err("both nested candidate calls must be resolved");
+    let unknowns = errors
+        .iter()
+        .filter(|err| {
+            err.kind == SemanticErrorKind::VariableUndefined
+                && err.issue() == Some("unknown_identifier")
+        })
+        .count();
+    assert_eq!(unknowns, 2, "{errors:?}");
+}
+
+#[test]
 fn arm_not_member_match_case_naming_nothing_is_an_error() {
     // `elige` tests values, so an unknown case name is an undefined name
     // rather than a member miss; it must stay a check error.
