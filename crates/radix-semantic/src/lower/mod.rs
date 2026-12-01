@@ -90,7 +90,7 @@ pub(crate) mod decl;
 /// Compile-time initializer and `insere` file-embed lowering.
 mod embed;
 /// Expression lowering: parser expressions into HIR expression nodes.
-mod expr;
+pub(crate) mod expr;
 pub(crate) use expr::INCLUSION_GLYPH_MARKER;
 /// Shared literal mapping for expression and pattern lowering.
 mod literal;
@@ -1844,3 +1844,6 @@ mod implied_range_test;
 #[cfg(test)]
 #[path = "radical_glyph_test.rs"]
 mod radical_glyph_test;
+
+#[cfg(test)]
+mod policy_slot_choices_test;

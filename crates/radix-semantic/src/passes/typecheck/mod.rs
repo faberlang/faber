@@ -2251,5 +2251,8 @@ mod type_word_value_name_test;
 mod value_map_key_test;
 
 #[cfg(test)]
+mod policy_slot_visibility_test;
+
+#[cfg(test)]
 #[path = "closure_qualifier_widen_test.rs"]
 mod closure_qualifier_widen_test;

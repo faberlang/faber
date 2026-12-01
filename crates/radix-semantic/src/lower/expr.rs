@@ -3245,7 +3245,7 @@ fn call_arg_unmarked_policy_span(
 }
 
 /// Localized comma-separated choice list for an operator or direction slot.
-fn localized_policy_slot_choices(
+pub(crate) fn localized_policy_slot_choices(
     locale_pack: Option<&crate::locale::LocalePack>,
     keys: &[radix_lexer::KeywordId],
 ) -> String {
@@ -3258,47 +3258,54 @@ fn localized_policy_slot_choices(
         .join(", ")
 }
 
+/// Diagnostic choice argument and canonical keys for a policy slot.
+pub(crate) fn policy_slot_choices(
+    id: radix_diagnostics::DiagnosticId,
+) -> (&'static str, &'static [radix_lexer::KeywordId]) {
+    use radix_lexer::KeywordId;
+    match id {
+        radix_diagnostics::DiagnosticId::SortUnknownDirection => {
+            ("directions", &[KeywordId::Ascendens, KeywordId::Descendens])
+        }
+        radix_diagnostics::DiagnosticId::ScanUnknownOperator => (
+            "operators",
+            &[
+                KeywordId::Summa,
+                KeywordId::Factum,
+                KeywordId::Maxima,
+                KeywordId::Minima,
+                KeywordId::Omnia,
+                KeywordId::Quilibet,
+                KeywordId::Numeratio,
+            ],
+        ),
+        _ => (
+            "operators",
+            &[
+                KeywordId::Summa,
+                KeywordId::Factum,
+                KeywordId::Maxima,
+                KeywordId::Minima,
+                KeywordId::Argmaxima,
+                KeywordId::Argminima,
+                KeywordId::Omnia,
+                KeywordId::Quilibet,
+                KeywordId::Numeratio,
+                KeywordId::Prima,
+            ],
+        ),
+    }
+}
+
 /// Validate a symbolic operator before retaining its authored name in HIR.
 fn validate_policy_slot(
     lowerer: &mut Lowerer<'_>,
     ident: &radix_syntax::Ident,
     id: radix_diagnostics::DiagnosticId,
 ) {
-    use radix_lexer::KeywordId;
     if !call_arg_names_caller_policy_param(lowerer, ident.name) {
         let word = lowerer.interner.resolve(ident.name).to_owned();
-        let (list_arg, keys): (&'static str, &[KeywordId]) = match id {
-            radix_diagnostics::DiagnosticId::SortUnknownDirection => {
-                ("directions", &[KeywordId::Ascendens, KeywordId::Descendens])
-            }
-            radix_diagnostics::DiagnosticId::ScanUnknownOperator => (
-                "operators",
-                &[
-                    KeywordId::Summa,
-                    KeywordId::Factum,
-                    KeywordId::Maxima,
-                    KeywordId::Minima,
-                    KeywordId::Omnia,
-                    KeywordId::Quilibet,
-                    KeywordId::Numeratio,
-                ],
-            ),
-            _ => (
-                "operators",
-                &[
-                    KeywordId::Summa,
-                    KeywordId::Factum,
-                    KeywordId::Maxima,
-                    KeywordId::Minima,
-                    KeywordId::Argmaxima,
-                    KeywordId::Argminima,
-                    KeywordId::Omnia,
-                    KeywordId::Quilibet,
-                    KeywordId::Numeratio,
-                    KeywordId::Prima,
-                ],
-            ),
-        };
+        let (list_arg, keys) = policy_slot_choices(id);
         let choices = localized_policy_slot_choices(lowerer.locale_pack, keys);
         lowerer.push_error(
             id,
