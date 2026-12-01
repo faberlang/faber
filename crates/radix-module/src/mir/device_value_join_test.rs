@@ -69,13 +69,12 @@ fn build(source: &str) -> (DeviceProgram, DeviceSemantics, String) {
     let lowered = lower_analyzed_unit(unit.application_view(), options)
         .unwrap_or_else(|errors| panic!("device lowering must succeed: {errors:?}"));
     let dump = dump_program(lowered.validated.program());
-    let (program, semantics, _steps) = build_device_program(
+    let (program, semantics) = build_device_program(
         &lowered.validated,
         &lowered.interner,
         &MirCompanionMap::default(),
         None,
         DeviceProgramLifetime::SingleRun,
-        0,
         &lowered.device_function_metadata,
     )
     .unwrap_or_else(|error| panic!("the device program must build: {error:?}\n{dump}"));

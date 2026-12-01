@@ -2570,7 +2570,6 @@ fn metal_text_kir_library_with_determinism(
         &lowered.validated,
         &lowered.interner,
         &lowered.companions,
-        super::device::DEFAULT_TRAINING_STEPS,
         &lowered.device_function_metadata,
         // The Metal image's own plans: shared-input GEMV, resident transposes and a product or row
         // operation split from the computation fused around it. Metal-text prints that program's

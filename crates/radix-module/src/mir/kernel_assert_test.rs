@@ -48,13 +48,12 @@ fn a_top_of_kernel_assert_stays_in_the_device_body_and_lowers_through_kir() {
     let unit = analyze(GUARDED);
     let lowered =
         lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("device lowering validates");
-    let (device, _, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+    let (device, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
         &lowered.validated,
         &lowered.interner,
         &lowered.companions,
         None,
         radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
-        0,
         &lowered.device_function_metadata,
         &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
         None,
@@ -186,13 +185,12 @@ fn lower_lane_route(source: &str) -> (radix_kir::Program, Vec<u32>) {
     let unit = analyze(source);
     let lowered =
         lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("device lowering validates");
-    let (device, _, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+    let (device, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
         &lowered.validated,
         &lowered.interner,
         &lowered.companions,
         None,
         radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
-        0,
         &lowered.device_function_metadata,
         &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
         None,

@@ -202,13 +202,12 @@ fn device_program(source: &str) -> (radix_kir_lower::device_program::DeviceProgr
     let unit = analyze(source);
     let lowered =
         lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("device lowering validates");
-    let (program, _semantics, _steps) = radix_kir_lower::device_program::build_device_program(
+    let (program, _semantics) = radix_kir_lower::device_program::build_device_program(
         &lowered.validated,
         &lowered.interner,
         &radix_mir::device::MirCompanionMap::default(),
         None,
         radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
-        0,
         &lowered.device_function_metadata,
     )
     .expect("the lane kernel materializes");
@@ -488,13 +487,12 @@ fn a2_wave_speed_source_fuses_with_a_local_caller() {
         .unwrap_or_else(|errors| panic!("A2 lowering: {errors:?}"));
     let dump = dump_program(lowered.validated.program());
     assert!(dump.contains("filum_reduce op=max form=grid"), "{dump}");
-    let (program, _, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+    let (program, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
         &lowered.validated,
         &lowered.interner,
         &radix_mir::device::MirCompanionMap::default(),
         None,
         radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
-        0,
         &lowered.device_function_metadata,
         &Default::default(),
         None,

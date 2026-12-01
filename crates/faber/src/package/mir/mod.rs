@@ -106,12 +106,11 @@ fn device_section_builder(
     if !prepared.device_declared {
         return Ok(None);
     }
-    let Some((program, semantics, _step_count, emissions)) =
+    let Some((program, semantics, _step_ids, emissions)) =
         super::device::device_program_with_emissions(
             &lowered.validated,
             &lowered.interner,
             &lowered.companions,
-            super::device::DEFAULT_TRAINING_STEPS,
             &lowered.device_function_metadata,
             &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
             None,

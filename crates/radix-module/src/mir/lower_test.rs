@@ -3184,13 +3184,12 @@ fn routed_u32_case_builds_device_program() {
                 .is_some_and(|name| lowered.interner.resolve(name) == "routed_matmul")
         })
         .expect("routed_matmul MIR function");
-    let (program, _, _) = radix_kir_lower::device_program::build_device_program(
+    let (program, _) = radix_kir_lower::device_program::build_device_program(
         &lowered.validated,
         &lowered.interner,
         &radix_mir::device::MirCompanionMap::default(),
         None,
         radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
-        0,
         &lowered.device_function_metadata,
     )
     .expect("device program");
@@ -3222,13 +3221,12 @@ functio privata_helper(f32 value) → f32 {
     );
     let lowered =
         lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("MIR lowering succeeds");
-    let (program, _semantics, _steps) = radix_kir_lower::device_program::build_device_program(
+    let (program, _semantics) = radix_kir_lower::device_program::build_device_program(
         &lowered.validated,
         &lowered.interner,
         &radix_mir::device::MirCompanionMap::default(),
         None,
         radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
-        0,
         &lowered.device_function_metadata,
     )
     .expect("device-program admission succeeds");

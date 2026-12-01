@@ -556,13 +556,12 @@ fn check_shifted_rank_two_kir(case: &str, expected: &[[f32; 6]]) {
     let unit = analyze(source);
     let lowered =
         lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("device lowering validates");
-    let (device, _, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+    let (device, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
         &lowered.validated,
         &lowered.interner,
         &lowered.companions,
         None,
         radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
-        0,
         &lowered.device_function_metadata,
         &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
         None,
