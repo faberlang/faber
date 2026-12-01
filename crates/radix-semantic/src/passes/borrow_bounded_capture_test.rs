@@ -375,20 +375,10 @@ fn bounded_projected_source_store_is_refused() {
     let result = analyze(
         "class Holder {\n    mut list<int, size 4> values\n}\nmain {\n    let Holder source ← Holder { values = [1] }\n    mut Holder dest ← Holder { values = [2] }\n    dest.values ← source.values\n    print dest.values[0]\n}\n",
     );
-    assert_eq!(
-        result.diagnostics.iter().filter(|d| d.is_error()).count(),
-        1,
-        "{:?}",
-        result.diagnostics
-    );
-    assert_eq!(
-        issue(&result.diagnostics[0]),
-        Some("explicit_value_needs_marker")
-    );
-    assert_eq!(
-        crate::semantic_spec(result.diagnostics[0].kind).code,
-        "SEM067"
-    );
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
+    assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
+    assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
 }
 
 #[test]

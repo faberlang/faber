@@ -225,7 +225,7 @@ functio k<magnitudo N>(tensor<f64, [N]> src, varia tensor<f64, [N]> out) → vac
 fn kernel_modulus_plus_u16_stays_refused() {
     let source = "@ nucleum
 functio k<magnitudo N>(tensor<u16, [N]> src, varia tensor<i32, [N]> out) → vacuum {
-    sit modulus<u8> m ← modulus<u8> {}
+    sit modulus<u8> m ← 0
     itera ex src apud [i] filum lane sit v {
         out[[i]] ← m + v
     }

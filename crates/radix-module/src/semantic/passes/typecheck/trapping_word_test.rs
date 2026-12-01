@@ -254,9 +254,10 @@ fn policy_float_typed_mixes_are_rejected_with_the_mixing_issue() {
 
 #[test]
 fn policy_float_bare_float_into_a_cell_slot_needs_an_authored_conversion() {
+    // A `saturating<f32>` destination takes a bare float through its store
+    // clamp; a trapping destination still needs the authored conversion.
     for (slot, source) in [
         ("trapping<f32>", "f32"),
-        ("saturating<f32>", "f32"),
         ("trapping<f32>", "saturating<f32>"),
         ("f32", "trapping<f32>"),
     ] {

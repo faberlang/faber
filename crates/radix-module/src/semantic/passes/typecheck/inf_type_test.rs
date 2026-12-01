@@ -195,11 +195,7 @@ fn inf_value_flow_still_lowers_to_mir() {
 #[test]
 fn the_swift_backend_lowers_the_inf_value_flow_fixture() {
     let result = compile_for_target_and_get_result_la(INF_FILE, Target::HirSwift);
-    assert!(
-        result.diagnostics.is_empty(),
-        "Swift INF_FILE diagnostics: {:?}",
-        result.diagnostics
-    );
+    assert_accepts(&result.diagnostics);
 }
 
 /// Haskell carries `inf` as native arbitrary-precision `Integer`.

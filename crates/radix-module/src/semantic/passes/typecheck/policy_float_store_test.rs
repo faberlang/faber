@@ -4,8 +4,9 @@
 //! expression's value, not a slot's), so it may be non-finite until a store.
 //! Every store of such an expression into a `trapping<W>` slot becomes the
 //! implicit store node (`Conversio { implicit: Some(site), .. }`) whose target
-//! is the cell. A `trapping<W>` leaf stored into its own cell, an authored
-//! `↦` and every `saturating` store carry no node.
+//! is the cell. A `trapping<W>` leaf stored into its own cell and an authored
+//! `↦` carry no node; an unranged `saturating<W>` store carries the node that
+//! clamps to the finite range and traps on NaN.
 //!
 //! Position coverage of the twelve `HirStoreKind`s (delivery 4.11). Reached by
 //! a float cell and pinned here: Declaration, Assignment, Argument,
@@ -206,14 +207,32 @@ fn policy_float_store_an_authored_conversion_carries_no_node() {
 }
 
 #[test]
-fn policy_float_store_a_saturating_store_never_gets_a_node() {
+fn policy_float_store_a_saturating_store_gets_the_clamping_node() {
     let source = entry(
         "sit saturatus<f32> a ← s * s\nvaria saturatus<f32> b ← s\nb ← s + s\n\
          sit saturatus<f32> c ← s\nnota a\nnota b\nnota c",
     );
-    assert!(kinds(&source).is_empty());
-    // Trapping arithmetic never lands in a saturating slot without `↦`.
-    assert_rejected(&entry("sit saturatus<f32> bad ← t * t\nnota bad"));
+    // Cells stored into their own saturating slot carry no node; arithmetic
+    // carries the node whose destination clamps and traps NaN.
+    assert_eq!(kinds(&source), vec![HirStoreKind::Declaration, HirStoreKind::Assignment]);
+    // Trapping arithmetic lands in a saturating slot through the same
+    // destination-keyed clamp.
+    assert_eq!(
+        kinds(&entry("sit saturatus<f32> bad ← t * t\nnota bad")),
+        vec![HirStoreKind::Declaration]
+    );
+}
+
+#[test]
+fn policy_float_store_a_saturating_store_gets_a_node_and_a_bare_float_needs_an_authored_conversion() {
+    // The destination decides the saturating store: its node clamps.
+    let source = entry("sit saturatus<f32> clamped ← s * s\nnota clamped");
+    assert_eq!(kinds(&source), vec![HirStoreKind::Declaration]);
+    // A bare float still needs `↦` at a trapping cell.
+    assert_rejected_with(
+        &entry("sit exactus<f32> needs_conversion ← x\nnota needs_conversion"),
+        "expression_type_mismatch",
+    );
 }
 
 #[test]
@@ -460,8 +479,8 @@ main {
 ";
     let (diagnostics, collected) = analyze(english_config(), source);
     assert!(!has_error(&diagnostics), "diagnostics: {diagnostics:?}");
-    // Exactly one implicit store of a cell: `u ← t * t` (the `p ← s * s`
-    // saturating store carries none).
+    // Exactly one implicit store of each cell: `u ← t * t` (trapping) and
+    // `p ← s * s` (saturating).
     let collected = collected.expect("analyzed");
     let stores = &collected.collector.stores;
     let cells: Vec<&Store> = stores
@@ -470,12 +489,12 @@ main {
         .collect();
     assert_eq!(cells.len(), 1);
     assert_eq!(cells[0].site.kind, HirStoreKind::Declaration);
-    assert!(
-        !stores
-            .iter()
-            .any(|store| matches!(collected.types.get(store.target), Type::PolicyFloat(FloatPolicy::Saturating, _))),
-        "a saturating store never gets a node"
-    );
+    let saturating: Vec<&Store> = stores
+        .iter()
+        .filter(|store| matches!(collected.types.get(store.target), Type::PolicyFloat(FloatPolicy::Saturating, _)))
+        .collect();
+    assert_eq!(saturating.len(), 1, "the saturating arithmetic store clamps");
+    assert_eq!(saturating[0].site.kind, HirStoreKind::Declaration);
 }
 
 #[test]

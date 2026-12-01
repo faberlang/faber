@@ -154,19 +154,15 @@ incipit {
 }
 
 #[test]
-fn saturating_word_family_does_not_flow_implicitly() {
-    let diagnostics = analyze_diagnostics(
+fn saturating_word_a_plain_integer_lands_in_the_destination_slot() {
+    // The destination decides the store: a plain `u8` lands in a
+    // `saturating<u8>` slot and the store clamps.
+    analysis_accepts(
         r"
 functio keep(u8 x) → saturatus<u8> {
     redde x
 }
 ",
-    );
-    assert!(
-        diagnostics
-            .iter()
-            .any(radix_diagnostics::Diagnostic::is_error),
-        "u8 must not flow into saturatus<u8> without ↦: {diagnostics:?}"
     );
 }
 
@@ -200,7 +196,8 @@ incipit {
 }
 ",
     );
-    // Integer bitwise operations accept operands from different store policies.
+    // Integer bitwise operations accept operands from different store policies;
+    // the destination store applies its policy.
     analysis_accepts(
         r"
 functio bits(saturatus<u8> x, numerus n) → numerus {
@@ -249,7 +246,9 @@ incipit {
 }
 ",
     );
-    analysis_rejects_with_issue(
+    // The destination decides the word store: the plain narrowed value lands
+    // in a wider `saturating<u16>` slot and is clamped there.
+    analysis_accepts(
         r"
 incipit {
     sit saturatus<u8> s ← 250
@@ -258,7 +257,6 @@ incipit {
     nota other
 }
 ",
-        "expression_type_mismatch",
     );
 }
 
