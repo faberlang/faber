@@ -355,6 +355,16 @@ fn implied_range_loop_is_ascending_even_for_unknown_signed_end() {
 }
 
 #[test]
+fn implied_range_loop_literal_boundaries() {
+    for head in ["ante -3", "usque -3", "ante 0"] {
+        let source = int_fn("", &format!("    itera {head} sit i {{ n ← i }}"));
+        assert_eq!(reads(&source, "i"), vec![None], "{head}");
+    }
+    let source = int_fn("", "    itera usque 0 sit i { n ← i }");
+    assert_eq!(reads(&source, "i"), vec![Some(within(0, 0))]);
+}
+
+#[test]
 fn explicit_descending_range_with_positive_step_keeps_descending_interval() {
     assert_eq!(
         reads(&range_loop("10‥0 per 2"), "i"),

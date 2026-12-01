@@ -665,3 +665,25 @@ fn mixed_range_tensor_lockstep_checks_lengths_and_sources() {
         assert_rejects_with_issue_la(&source, "reducta_requires_shaped_iterable");
     }
 }
+
+#[test]
+fn implied_range_nonempty_dynamic_bound_is_not_proven() {
+    for kind in [HirRangeKind::Exclusive, HirRangeKind::Inclusive] {
+        let mut dynamic = range(0, kind, true);
+        let HirExpressionKind::Range { end, .. } = &mut dynamic.kind else {
+            unreachable!()
+        };
+        **end = expr(HirExpressionKind::Path(DefId(42)));
+        assert!(!range_proven_nonempty(&dynamic));
+    }
+    assert!(!range_proven_nonempty(&range(
+        0,
+        HirRangeKind::Exclusive,
+        false
+    )));
+    assert!(range_proven_nonempty(&range(
+        0,
+        HirRangeKind::Inclusive,
+        false
+    )));
+}

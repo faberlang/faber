@@ -50,3 +50,31 @@ fn implied_range_unroll_direction() {
         Some(vec![0, -1, -2])
     );
 }
+
+#[test]
+fn implied_range_unroll_zero_and_dynamic_bounds() {
+    assert_eq!(
+        concrete_range_values(&range(0, HirRangeKind::Exclusive, true, None)),
+        Some(vec![])
+    );
+    assert_eq!(
+        concrete_range_values(&range(0, HirRangeKind::Inclusive, true, Some(2))),
+        Some(vec![0])
+    );
+    assert_eq!(
+        concrete_range_values(&range(0, HirRangeKind::Inclusive, true, Some(0))),
+        None
+    );
+    for kind in [HirRangeKind::Exclusive, HirRangeKind::Inclusive] {
+        let mut dynamic = range(0, kind, true, None);
+        let HirExpressionKind::Range { end, .. } = &mut dynamic.kind else {
+            unreachable!()
+        };
+        **end = expr(HirExpressionKind::Path(DefId(42)));
+        assert_eq!(concrete_range_values(&dynamic), None);
+    }
+    assert_eq!(
+        concrete_range_values(&range(-3, HirRangeKind::Inclusive, false, Some(2))),
+        Some(vec![0, -2])
+    );
+}
