@@ -161,6 +161,8 @@ pub(super) fn rewritten_source(
 /// insertions and counter advances are not rolled back.
 pub(super) fn extend_unmapped_library_sources(
     program: &MirProgram,
+    templates: &[MirFunction],
+    companion_sigs: &[DefId],
     library_path: &Path,
     source_rewrites: &mut SourceRewrites,
     next_synthetic: &mut u32,
@@ -170,10 +172,13 @@ pub(super) fn extend_unmapped_library_sources(
     // its keys; skip both so already-rewritten functions are never re-mapped.
     let synthetic_values: HashSet<DefId> = source_rewrites.values().copied().collect();
     let mut pending = Vec::new();
-    for function in &program.functions {
-        let Some(source) = function.source else {
-            continue;
-        };
+    for source in program
+        .functions
+        .iter()
+        .chain(templates.iter())
+        .filter_map(|function| function.source)
+        .chain(companion_sigs.iter().copied())
+    {
         if source_rewrites.contains_key(&key(source)) || synthetic_values.contains(&source) {
             continue;
         }

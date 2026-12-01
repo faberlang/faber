@@ -285,6 +285,7 @@ impl<'a> LoweringContextMaps<'a> {
         // package identities must therefore exist before that visit begins.
         collector.record_package_import_identities(unit);
         collector.visit_program(unit.hir);
+        collector.record_backward_companions(unit);
         collector.record_conversion_rows(unit);
         for item in unit.libraries.items.values() {
             collector.record_library_item_identity(item);
@@ -584,6 +585,37 @@ impl<'a> LoweringContextCollector<'a> {
                     product.to_owned(),
                     module_segments.to_vec(),
                     self.interner.resolve(function.name),
+                ),
+            );
+        }
+    }
+
+    /// Register resolver-owned `@ radix backward` companion signatures in validation metadata.
+    ///
+    /// Concrete companions get generated MIR bodies, while generic companions stay unlowered until
+    /// specialization; generic wrappers in `generic_templates` still name their companion `DefId`
+    /// directly, so package MIR link validation needs each companion's signature here.
+    fn record_backward_companions(&mut self, unit: AnalyzedModuleApplicationView<'a>) {
+        for (_primal, backward) in unit.radix_lanes.iter_backward() {
+            let Some(symbol) = unit.resolver.get_symbol(backward.companion_def_id) else {
+                continue;
+            };
+            let Some(ty_id) = symbol.ty else {
+                continue;
+            };
+            let Type::Func(sig) = self.validation.types.get(ty_id).clone() else {
+                continue;
+            };
+            let return_ty = self.validation.types.peel_access_marker(sig.ret).1;
+            self.validation.functions.insert(
+                backward.companion_def_id,
+                function_signature(
+                    self.validation.types.as_table(),
+                    sig.params
+                        .iter()
+                        .map(|param| HirParamSignatureProxy { ty: param.ty, optional: param.optional }),
+                    return_ty,
+                    sig.err,
                 ),
             );
         }

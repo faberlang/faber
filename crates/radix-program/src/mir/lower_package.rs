@@ -446,8 +446,26 @@ pub(crate) fn lower_package_units<'a>(
             &mut shared_nominals,
         );
         // Capture validation facts while their keys still mean source-local definitions and
-        // symbols. The following passes change those domains separately; collecting afterward
-        // would interpret already-rehomed handles through the source maps a second time.
+        // symbols. Reserve synthetic sources for unmapped functions and generic templates
+        // (including `@ radix backward` companion templates) first so `collect_remapped_validation`
+        // maps their companion signatures into the merged namespace.
+        let mut companion_sigs: Vec<DefId> = lowered
+            .validated
+            .validation()
+            .functions
+            .keys()
+            .copied()
+            .filter(|def| def.is_companion())
+            .collect();
+        companion_sigs.sort_unstable_by_key(|def| def.0);
+        extend_unmapped_library_sources(
+            lowered.validated.program(),
+            &lowered.generic_templates,
+            &companion_sigs,
+            &unit_path,
+            &mut source_rewrites,
+            &mut next_synthetic,
+        );
         let validation = match collect_remapped_validation(
             lowered.validated.validation(),
             &source_interner,
@@ -510,12 +528,6 @@ pub(crate) fn lower_package_units<'a>(
         )?;
         lowered = rewrite_lowered_variant_defs(lowered, &variant_remap, &unit_path);
         lowered = rewrite_lowered_struct_defs(lowered, &nominal_def_remap, &unit_path);
-        extend_unmapped_library_sources(
-            lowered.validated.program(),
-            &unit_path,
-            &mut source_rewrites,
-            &mut next_synthetic,
-        );
         lowered =
             rewrite_lowered_program_sources(lowered, &unit_path, &source_rewrites, &unit_path)?;
         lowered = rewrite_generic_identity(
@@ -767,8 +779,19 @@ pub(crate) fn lower_package_units<'a>(
                     &source_to_entry_types,
                     &mut shared_nominals,
                 );
+                let mut companion_sigs: Vec<DefId> = lowered
+                    .validated
+                    .validation()
+                    .functions
+                    .keys()
+                    .copied()
+                    .filter(|def| def.is_companion())
+                    .collect();
+                companion_sigs.sort_unstable_by_key(|def| def.0);
                 extend_unmapped_library_sources(
                     lowered.validated.program(),
+                    &lowered.generic_templates,
+                    &companion_sigs,
                     &library.path,
                     &mut source_rewrites,
                     &mut next_synthetic,

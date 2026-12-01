@@ -109,3 +109,89 @@ fn generic_kernel_primal_and_companion_calls_reach_concrete_functions() {
     )
     .unwrap_or_else(|errors| panic!("package must lower, got {errors:?}"));
 }
+
+#[test]
+fn unspecialized_generic_backward_wrapper_links_from_imported_library() {
+    let dir = crate::test_support::test_temp_dir("generic-backward-wrapper-link");
+    let libhome = dir.join("libhome");
+    let mylib_src = libhome.join("mylib").join("src");
+    fs::create_dir_all(&mylib_src).expect("create library src");
+    fs::write(
+        libhome.join("mylib").join("faber.toml"),
+        "[package]\nname = \"mylib\"\nversion = \"1.0.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"fmir\"]\n\n[library]\nprovider = \"mylib\"\n",
+    )
+    .expect("write library faber.toml");
+    fs::write(
+        mylib_src.join("gradient.fab"),
+        r#"+++
+locale = "en"
++++
+fn nil() → void {
+    pass
+}
+
+@ radix { lane = "air" }
+@ radix backward "loss_backward"
+@ public
+fn simple_loss<size N>(tensor<f32, [N]> x, tensor<f32, [N]> w) → f32 {
+    return (x ⊙ w).mean()
+}
+
+@ public
+fn grad_wrapper<size N>(tensor<f32, [N]> x, tensor<f32, [N]> w, f32 upstream) → tensor<f32, [N]> {
+    let tuple<grad_x: tensor<f32, [N]>, grad_w: tensor<f32, [N]>> grads ← loss_backward(x, w, nil(), upstream)
+    return grads.grad_w
+}
+
+@ public
+fn label() → string {
+    return "ok"
+}
+"#,
+    )
+    .expect("write library gradient.fab");
+
+    let app_src = dir.join("app").join("src");
+    fs::create_dir_all(&app_src).expect("create app src");
+    fs::write(
+        dir.join("app").join("faber.toml"),
+        "[package]\nname = \"app\"\nversion = \"1.0.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n",
+    )
+    .expect("write app faber.toml");
+    fs::write(
+        app_src.join("main.fab"),
+        r#"+++
+locale = "en"
++++
+import from "mylib:gradient" let gradient
+
+main {
+    print gradient.label()
+}
+"#,
+    )
+    .expect("write app main.fab");
+
+    let config = Config::default().with_library_home(libhome);
+    with_interpreted_lowered_package_mir(
+        &config,
+        &mylib_src.join("gradient.fab"),
+        &crate::test_support::test_mir_seams(),
+        |lowered| {
+            assert!(!lowered.generic_templates.is_empty());
+        },
+    )
+    .unwrap_or_else(|errors| panic!("library module must lower standalone, got {errors:?}"));
+
+    with_interpreted_lowered_package_mir(
+        &config,
+        &app_src.join("main.fab"),
+        &crate::test_support::test_mir_seams(),
+        |lowered| {
+            assert!(!lowered.validated.program().functions.is_empty());
+        },
+    )
+    .unwrap_or_else(|errors| {
+        panic!("consumer importing generic backward library must lower, got {errors:?}")
+    });
+}
