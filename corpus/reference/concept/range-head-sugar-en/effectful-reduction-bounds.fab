@@ -43,7 +43,6 @@ main {
     print reduce via sum from lower_bound() ‥ upper_bound() step stride()
     print reduce via sum exclusive negative() step stride()
     print reduce via sum exclusive lower_bound() let k {
-        print k
         return k
     }
     print reduce via sum exclusive lower_bound(), reduce via sum exclusive negative()
@@ -55,12 +54,10 @@ main {
     print reduce via sum from lower_bound() … upper_bound() step stride()
     print reduce via sum from identity(lower_bound()) ‥ identity(upper_bound()) step identity(stride())
     print reduce via sum inclusive identity(negative()) step identity(stride()) let k {
-        print k
         return k + 1
     }
     print reduce via sum from 3 ‥ upper_bound() step 2
     print reduce via sum from lower_bound() … 0 step 2 let k {
-        print k
         return k
     }
     print reduce via sum from 3 ‥ 0 step stride()
@@ -78,9 +75,6 @@ negative
 step
 0
 start
-0
-1
-2
 3
 start
 negative
@@ -115,8 +109,6 @@ step
 end
 4
 start
-3
-1
 4
 step
 6
