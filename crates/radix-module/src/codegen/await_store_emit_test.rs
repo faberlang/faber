@@ -42,7 +42,7 @@ fn rust_checks_the_awaited_value_after_the_await() {
 fn go_checks_the_awaited_value() {
     let code = emit(Target::HirGo, NARROWING);
     assert!(
-        code.contains("v := uint8(rt.ExactStore[uint8](rt.ExactI(int64(fetch())), \"await-binding `v`\""),
+        code.contains("l_v := rt.ExactStore[uint8](rt.ExactI(int64(fetch())), \"await-binding `v`\")"),
         "{code}"
     );
 }
