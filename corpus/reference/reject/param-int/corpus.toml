@@ -1,3 +1,0 @@
-version = 1
-cases_dir = "."
-cases = ["width.fab"]

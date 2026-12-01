@@ -4047,14 +4047,13 @@ impl BuiltinTypeHead {
     }
 
     /// Whether this head is admitted as a compiler-owned type head in resolution's
-    /// name-availability allowlist without requiring a lexical declaration.
+    /// name-availability allowlist without requiring a lexical declaration. Signed and
+    /// unsigned integer heads are included; directional views are not.
     #[must_use]
     pub const fn is_resolvable_builtin_head(self) -> bool {
         !matches!(
             self,
-            Self::Signed
-                | Self::Unsigned
-                | Self::SendView
+            Self::SendView
                 | Self::ReceiveView
                 | Self::TensorFamily(TensorFamilyKind::Vector | TensorFamilyKind::Atomic)
         )

@@ -2670,8 +2670,11 @@ common names, and a tensor, sparsa, vector or matrix element may not be `inf`).
 
 Parameterized integers are written `signé[W]` / `non_signé[W]` (en
 `signed[W]` / `unsigned[W]`). Their static size width is in `2..=64` for
-signed and `1..=64` for unsigned. Width checking and integer lowering are not
-yet implemented; these forms currently parse but are rejected semantically.
+signed and `1..=64` for unsigned; static size expressions and size generics are
+accepted. `i2`..`i64` and `u1`..`u64` are aliases for the corresponding widths.
+Bare `signed` and `unsigned` default to `i64` and `u64` on the host, but are
+refused in kernel signatures and bodies and as witnesses for `<signed I>` and
+`<unsigned U>`. Symbolic widths are also refused in kernels.
 
 `modulaire<W>`, `saturatus<W>` and `exactus<W>` have no sugar; write
 `modulaire<u32>` / `saturatus<i16>` / `exactus<u8>` in full (the bare marker `u8`

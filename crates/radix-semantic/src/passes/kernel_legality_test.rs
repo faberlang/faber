@@ -1082,3 +1082,48 @@ functio bad_range(in tensor<f32, [4]> out) → vacuum {
         &[],
     );
 }
+
+#[test]
+fn kernel_param_int_host_only_families() {
+    for (ty, family) in [("signatus", "signed"), ("insignatus", "unsigned")] {
+        let parameter = format!("@ nucleum\nfunctio k({ty} v) {{ tacet }}");
+        let err = expect_kernel_error(
+            &parameter,
+            HOST_TYPE,
+            &[("family", family), ("site", "parameter")],
+        );
+        assert_eq!(crate::semantic_spec(err.kind).code, "SEM008");
+        let local = format!("@ nucleum\nfunctio k({ty} x) {{ sit {ty} v ← x }}");
+        expect_kernel_error(&local, HOST_TYPE, &[("family", family), ("site", "local")]);
+    }
+    for (ty, family) in [("signatus[W]", "signed"), ("insignatus[W]", "unsigned")] {
+        let source = format!("@ nucleum\nfunctio k<magnitudo W>({ty} v) {{ tacet }}");
+        expect_kernel_error(
+            &source,
+            HOST_TYPE,
+            &[("family", family), ("site", "parameter")],
+        );
+    }
+    assert_accepts_la("@ nucleum\nfunctio k(signatus[32] v) → signatus[32] { redde v }");
+}
+
+#[test]
+fn kernel_param_int_bare_generic_witnesses_are_refused() {
+    for (head, issue) in [
+        ("signatus", "signed_param_type_arg_not_signed"),
+        ("insignatus", "unsigned_param_type_arg_not_unsigned"),
+    ] {
+        let source = format!(
+            "functio id<{head} I>(I v) → I {{ redde v }}\nincipit {{ sit {head} x ← 1\n nota id<{head}>(x) }}"
+        );
+        let result = analyze_source_la(&source);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| crate::semantic_spec(d.kind).code == "SEM011" && d.issue() == Some(issue)),
+            "{source}: {:?}",
+            result.diagnostics
+        );
+    }
+}

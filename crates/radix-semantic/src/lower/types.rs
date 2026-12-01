@@ -1348,6 +1348,12 @@ impl Lowerer<'_> {
         }
 
         match head {
+            Some(BuiltinTypeHead::Signed) => {
+                return Some(self.lower_primitive_type(Primitive::Signed, params));
+            }
+            Some(BuiltinTypeHead::Unsigned) => {
+                return Some(self.lower_primitive_type(Primitive::Unsigned, params));
+            }
             Some(BuiltinTypeHead::Primitive(prim)) => {
                 return Some(self.lower_primitive_type(prim, params));
             }
@@ -1704,13 +1710,13 @@ impl Lowerer<'_> {
             crate::locale::TypeBindingKind::Words => Some(self.lower_words_type(params)),
             crate::locale::TypeBindingKind::Pages => Some(self.lower_pages_type(params)),
             crate::locale::TypeBindingKind::Complex => Some(self.lower_complex_type(params)),
+            crate::locale::TypeBindingKind::ParamSigned => Some(self.lower_primitive_type(Primitive::Signed, params)),
+            crate::locale::TypeBindingKind::ParamUnsigned => Some(self.lower_primitive_type(Primitive::Unsigned, params)),
             // Shape families require dedicated TypeExprKind nodes, not a flat argument list.
             // Other rows have no direct constructor in this locale dispatcher and continue
             // through canonical-name lookup. In particular, bare series keeps its dynamic
             // row-map special case and frame names use registered builtin definitions.
-            crate::locale::TypeBindingKind::ParamSigned
-            | crate::locale::TypeBindingKind::ParamUnsigned
-            | crate::locale::TypeBindingKind::TensorFamily(_)
+            crate::locale::TypeBindingKind::TensorFamily(_)
             | crate::locale::TypeBindingKind::Relational(_)
             | crate::locale::TypeBindingKind::Erratum
             | crate::locale::TypeBindingKind::Trapped

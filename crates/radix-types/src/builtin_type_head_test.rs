@@ -89,3 +89,15 @@ fn builtin_type_head_round_trips_every_catalog_and_special_head() {
     assert!(BuiltinTypeHead::Primitive(Primitive::String).is_bounded_capacity_head());
     assert!(!BuiltinTypeHead::TensorFamily(TensorFamilyKind::Tensor).is_bounded_capacity_head());
 }
+
+#[test]
+fn integer_heads_resolve_but_directional_views_do_not() {
+    for (head, expected) in [
+        (BuiltinTypeHead::Signed, true),
+        (BuiltinTypeHead::Unsigned, true),
+        (BuiltinTypeHead::SendView, false),
+        (BuiltinTypeHead::ReceiveView, false),
+    ] {
+        assert_eq!(head.is_resolvable_builtin_head(), expected, "{head:?}");
+    }
+}

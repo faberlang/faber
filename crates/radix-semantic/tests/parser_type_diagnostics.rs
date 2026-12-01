@@ -149,7 +149,7 @@ fn param_int_locale_surfaces_and_arity_diagnostics() {
 }
 
 #[test]
-fn param_int_fails_closed_in_analysis_until_lowering_exists() {
+fn param_int_succeeds_in_analysis() {
     for source in [
         "fn f(signed[8] x) {}",
         "fn f(unsigned[8] x) {}",
@@ -168,10 +168,7 @@ fn param_int_fails_closed_in_analysis_until_lowering_exists() {
             &mut parsed.interner,
         );
         assert!(
-            analyzed.diagnostics.iter().any(|d| d.is_error()
-                && d.args
-                    .iter()
-                    .any(|a| a.name == "issue" && a.value == "unknown_type")),
+            !analyzed.diagnostics.iter().any(|d| d.is_error()),
             "{source}: {:?}",
             analyzed.diagnostics
         );

@@ -253,7 +253,7 @@ fn lower_bare_param_int_heads_and_refuse_arguments() {
 }
 
 #[test]
-fn param_int_declarations_remain_refused_by_pipeline() {
+fn param_int_declarations_are_admitted_by_pipeline() {
     for source in [
         "type Small = signed[8]",
         "type Small = unsigned[4]",
@@ -277,31 +277,99 @@ fn param_int_declarations_remain_refused_by_pipeline() {
             .expect("English locale pack"),
         );
         let result = crate::test_support::analyze_source_with_config(source, config);
-        assert!(!result.success());
         assert!(
-            result.result.diagnostics.iter().any(|diagnostic| {
-                crate::semantic_spec(diagnostic.kind).code == "SEM002"
-                    && diagnostic.issue() == Some("unknown_type")
-            }),
-            "expected SEM002:unknown_type for {source}"
+            result.success(),
+            "{source}: {:?}",
+            result.result.diagnostics
         );
     }
 }
 
 #[test]
-fn param_int_refused_in_latin_generic_defaults_and_schema_columns() {
+fn param_int_admitted_in_latin_generic_defaults_and_schema_columns() {
     for source in [
         "genus Box<T = signatus[8]> { varia T value }",
         "schema S { columna signatus[8] id }",
     ] {
         let result =
             crate::test_support::analyze_source_with_config_la(source, crate::PassConfig::base());
-        assert!(
-            result.diagnostics.iter().any(|diagnostic| {
-                crate::semantic_spec(diagnostic.kind).code == "SEM002"
-                    && diagnostic.issue() == Some("unknown_type")
-            }),
-            "expected SEM002:unknown_type for {source}"
-        );
+        assert!(result.is_ok(), "{source}: {:?}", result.diagnostics);
     }
+}
+
+#[test]
+fn param_int_pipeline_preserves_concrete_and_bare_types() {
+    let mut config = crate::PassConfig::base();
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack"),
+    );
+    let fixture = crate::test_support::analyze_source_with_config(
+        "fn f(signed[8] a, unsigned b, signed c, unsigned[4] d) {}",
+        config,
+    );
+    assert!(fixture.success(), "{:?}", fixture.result.diagnostics);
+    let hir = fixture.result.hir.as_ref().expect("HIR");
+    let function = hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            radix_hir::HirItemKind::Function(f) => Some(f),
+            _ => None,
+        })
+        .expect("function");
+    let expected = [
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I8),
+        Type::Primitive(Primitive::Unsigned),
+        Type::Primitive(Primitive::Signed),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::UnsignedBits(4)),
+    ];
+    for (param, ty) in function.params.iter().zip(expected) {
+        assert_eq!(fixture.result.types.get(param.ty), &ty);
+    }
+    assert_eq!(function.params.len(), 4);
+}
+
+#[test]
+fn param_int_width_names_still_require_resolution() {
+    let mut config = crate::PassConfig::base();
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("English locale pack"),
+    );
+    let result =
+        crate::test_support::analyze_source_with_config("fn f(signed[Missing] x) {}", config);
+    assert!(!result.success());
+    assert!(
+        result.result.diagnostics.iter().any(|d| d.is_error()),
+        "{:?}",
+        result.result.diagnostics
+    );
+}
+
+#[test]
+fn param_int_symbolic_widths_flow_through_pipeline() {
+    let fixture = crate::test_support::analyze_source_la(
+        "functio f<magnitudo W>(signatus[W] a, insignatus[W] b) {}",
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    let function = fixture
+        .hir
+        .as_ref()
+        .expect("HIR")
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            radix_hir::HirItemKind::Function(f) => Some(f),
+            _ => None,
+        })
+        .expect("function");
+    assert!(matches!(
+        fixture.types.get(function.params[0].ty),
+        Type::SymbolicSigned { .. }
+    ));
+    assert!(matches!(
+        fixture.types.get(function.params[1].ty),
+        Type::SymbolicUnsigned { .. }
+    ));
 }

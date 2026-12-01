@@ -1,0 +1,16 @@
++++ toml
+term = "param-int"
+kind = "type"
+grammar = ["param_int_type"]
+category = "type"
+canonical = false
+summary = "Parameterized integers accept static widths."
+syntax = "signed[W]"
+locale = "en"
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn use_width(signed[8] value) {}
