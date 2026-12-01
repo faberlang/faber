@@ -622,13 +622,10 @@ impl TypeChecker<'_> {
             .or_else(|| self.decimal_store_target(expr, ty, slot_ty))
     }
 
-    /// The `wrapping` or `saturating` word whose arithmetic `expr` is, if any:
-    /// the first word leaf of a `+ - * / % ∧ ∨ ⊻ ⇐ ⇒` / unary `-` `¬` tree. Such
-    /// arithmetic normally uses the range rule's plain integer type; the origin word
-    /// identifies the cell a declared or inferred slot reduces/clamps it back into.
-    /// `mark_word_ring` can retain word typing for modular subtrees whose early reduction
-    /// is equivalent to reduction at acquisition. `None` means no origin was found, not a
-    /// type error; callers must separately check operand-family agreement.
+    /// Finds the first `wrapping` or `saturating` word leaf in an arithmetic or
+    /// bitwise expression. `None` means no origin was found, not a type error.
+    /// This records an origin for existing inference and comparison checks; it
+    /// does not determine the policy of an explicitly declared destination.
     pub(super) fn word_origin(&self, expr: &HirExpression) -> Option<TypeId> {
         if let Some((word, slot)) = expr.ty.and_then(|ty| self.store_int_slot(ty))
             && matches!(slot.family, IntFamily::Saturating | IntFamily::Modular)
