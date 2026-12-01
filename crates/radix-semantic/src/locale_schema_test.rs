@@ -31,6 +31,36 @@ fn constructor_intrinsic_locale_rows_are_separate_from_value_methods() {
 }
 
 #[test]
+fn constructor_intrinsic_lookup_obeys_locale_and_receiver() {
+    use super::lookup_localized_constructor_intrinsic as lookup;
+    use radix_intrinsics::IntrinsicReceiver::{List, Tensor};
+
+    let en = LocalePack::from_toml_str(include_str!("../../../locale/en/pack.toml")).unwrap();
+    let la = LocalePack::from_toml_str(include_str!("../../../locale/la/pack.toml")).unwrap();
+    let canonical =
+        |pack, receiver, spelling| lookup(pack, receiver, spelling).map(|row| row.faber_name);
+    assert_eq!(canonical(Some(&en), List, "prefill"), Some("praeimple"));
+    assert_eq!(canonical(Some(&en), List, "praeimple"), None);
+    assert_eq!(canonical(Some(&la), List, "praeimple"), Some("praeimple"));
+    assert_eq!(canonical(None, List, "praeimple"), Some("praeimple"));
+    assert_eq!(canonical(Some(&la), List, "prefill"), None);
+    assert_eq!(canonical(Some(&en), Tensor, "prefill"), None);
+    assert_eq!(canonical(Some(&en), List, "append"), None);
+    let untranslated = LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "test"
+[llm]
+system_prompt_snippet = "prompt"
+exemplars = ["example"]
+"#,
+    )
+    .unwrap();
+    assert_eq!(canonical(Some(&untranslated), List, "praeimple"), None);
+    assert_eq!(canonical(Some(&untranslated), List, "prefill"), None);
+}
+
+#[test]
 fn constructor_intrinsic_locale_aliases_are_family_scoped() {
     use radix_intrinsics::IntrinsicReceiver;
 
@@ -48,6 +78,11 @@ exemplars = ["example"]
     .expect("constructor row is recognized");
     assert_eq!(
         pack.constructor_intrinsic_canonical(IntrinsicReceiver::List, "fill"),
+        Some("praeimple")
+    );
+    assert_eq!(
+        super::lookup_localized_constructor_intrinsic(Some(&pack), IntrinsicReceiver::List, "fill")
+            .map(|row| row.faber_name),
         Some("praeimple")
     );
     assert_eq!(

@@ -42,8 +42,8 @@ use crate::{
 };
 use radix_diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase};
 use radix_intrinsics::{
-    CONSTRUCTOR_INTRINSICS, INTRINSICS, IntrinsicReceiver, SERMO_VIEW_METHODS, STAGED_INDEXED_ROWS,
-    SermoViewKind,
+    CONSTRUCTOR_INTRINSICS, ConstructorIntrinsic, INTRINSICS, IntrinsicReceiver,
+    SERMO_VIEW_METHODS, STAGED_INDEXED_ROWS, SermoViewKind, lookup_constructor,
 };
 use radix_lexer::{
     KeywordGroupSpec, KeywordSpec, TokenKind, keyword_group_specs, keyword_specs,
@@ -55,6 +55,26 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+
+/// Look up a type-receiver constructor using the active reader locale.
+///
+/// Latin and absent packs accept canonical registry keys. Other packs accept
+/// only declared surfaces and aliases, not an implicit Latin fallback. This
+/// returns signature metadata only and does not admit or typecheck a call.
+#[must_use]
+pub fn lookup_localized_constructor_intrinsic(
+    pack: Option<&LocalePack>,
+    receiver: IntrinsicReceiver,
+    surface: &str,
+) -> Option<&'static ConstructorIntrinsic> {
+    let canonical = match pack {
+        Some(pack) if pack.metadata.id != "la" => {
+            pack.constructor_intrinsic_canonical(receiver, surface)?
+        }
+        _ => surface,
+    };
+    lookup_constructor(receiver, canonical)
+}
 
 /// Reader-pack schema version required by metadata validation.
 ///
