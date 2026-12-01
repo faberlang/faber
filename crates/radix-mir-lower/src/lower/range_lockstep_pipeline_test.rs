@@ -226,3 +226,57 @@ incipit {
         assert_eq!(dump.matches("runtime convert runtime").count(), 2, "{dump}");
     });
 }
+
+/// dec1 (ruling 22): a `d64` compares on its true value against a written constant of
+/// either numeric family and against a float/integer variable. The written constant joins
+/// the decimal at its scale-8 carrier; an integer literal is unscaled where it is lowered,
+/// so it must be converted by value before it is read as a decimal carrier.
+#[test]
+fn decimal_comparison_keeps_exact_value_for_float_and_integer_peers() {
+    let source = r"
+incipit {
+    varia d64 a ← 4.2
+    varia fractus f ← 4.2
+    varia numerus n ← 4
+    nota a ≅ 4.2
+    nota a ≅ f
+    nota a ≺ f
+    nota a ≅ 4
+    varia d64 b ← 1.0
+    nota b ≅ 1
+    nota 1 ≅ b
+    varia numerus m ← 1
+    nota b ≅ m
+    nota m ≅ b
+    nota b ≅ n
+    nota n ≻ b
+    si a ≅ 4.2 { nota 1 }
+}
+";
+    let (printed, dump) = with_lowered_case(source, "la", |validated| {
+        let dump = dump_program(validated.program());
+        let mut host = radix_mir_interpreter::BufferHost::default();
+        radix_mir_interpreter::run_entry(validated, &mut host)
+            .unwrap_or_else(|errors| panic!("the decimal comparison case failed: {errors:?}"));
+        (host.stdout_lines, dump)
+    });
+    // 4.2 ≅ 4.2 at the carrier, 4.2 < the nearest f64, 1.0 ≅ 1 in both operand orders,
+    // 1.0 ≅ an equal-valued integer variable in both operand orders, 1.0 ≠ 4 as a value,
+    // and the `si` sees the same exact equality.
+    assert_eq!(
+        printed,
+        [
+            "verum", "falsum", "verum", "falsum", "verum", "verum", "verum", "verum", "falsum", "verum", "1"
+        ]
+    );
+    // The written 4.2 beside `d64` is already the scale-8 carrier 420000000: the variable's
+    // store and both comparisons (the `≅ 4.2` and the `si`) read that one exact value.
+    assert_eq!(dump.matches("const int 420000000").count(), 3, "{dump}");
+    // The three integer-literal comparisons (4.2 ≅ 4 and 1.0 ≅ 1 in either order) convert
+    // the unscaled literal by value; reading it as a carrier would compare 0.00000001.
+    assert_eq!(dump.matches("runtime convert runtime").count(), 3, "{dump}");
+    // Variable peers keep the exact cross-carrier comparison instead of a scaled join.
+    assert!(dump.contains("== _1"), "float variable compared directly: {dump}");
+    assert!(dump.contains("< _1"), "float variable ordered directly: {dump}");
+    assert!(dump.contains("== _2"), "integer variable compared directly: {dump}");
+}
