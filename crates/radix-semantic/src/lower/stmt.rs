@@ -2680,15 +2680,35 @@ impl Lowerer<'_> {
         span: radix_lexer::Span,
     ) -> HirPattern {
         match &value.kind {
-            // Only remove grouping around unshadowed literal patterns; other
-            // expressions still need ordered value-comparison lowering.
+            // Grouped literal and variant patterns can use the same lowering
+            // as their ungrouped counterparts; other expressions still need
+            // ordered value-comparison lowering.
             radix_syntax::ExprKind::Paren(inner) => {
                 let mut unwrapped = inner.as_ref();
                 while let radix_syntax::ExprKind::Paren(nested) = &unwrapped.kind {
                     unwrapped = nested;
                 }
-                let literal = match &unwrapped.kind {
-                    radix_syntax::ExprKind::Literal(_) => true,
+                let pattern_like = match &unwrapped.kind {
+                    radix_syntax::ExprKind::Literal(_) | radix_syntax::ExprKind::Ident(_) => true,
+                    radix_syntax::ExprKind::Member(member) => {
+                        member_segments(member).is_some_and(|segments| match segments.as_slice() {
+                            [namespace, variant] => {
+                                self.resolver
+                                    .namespace_file_variant(*namespace, *variant)
+                                    .is_some()
+                                    || self.lookup_name(*namespace).is_some_and(|def| {
+                                        self.resolver.get_symbol(def).is_some_and(|symbol| {
+                                            symbol.kind == crate::SymbolKind::Enum
+                                        })
+                                    })
+                            }
+                            [_, _, _, ..] => matches!(
+                                self.resolver.qualified_variant_path(&segments),
+                                crate::QualifiedVariantPathLookup::Variant(_)
+                            ),
+                            _ => false,
+                        })
+                    }
                     radix_syntax::ExprKind::KeywordLiteral(_) => {
                         self.resolver.shadowed_builtin(unwrapped.id).is_none()
                     }
@@ -2704,7 +2724,7 @@ impl Lowerer<'_> {
                     }
                     _ => false,
                 };
-                if literal {
+                if pattern_like {
                     self.lower_elige_case_pattern(unwrapped, span)
                 } else {
                     self.current_span = span;

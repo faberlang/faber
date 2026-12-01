@@ -60,6 +60,42 @@ fn match_accepts_parenthesized_literal_case_values() {
 }
 
 #[test]
+fn elige_parenthesized_variants_lower_as_comma_patterns() {
+    let patterns = entry_match_patterns(
+        "discretio C { a, b, c } incipit { elige C.a { casu (C.a), ((C.b)) { tacet } ceterum { tacet } } }",
+    );
+    let HirPattern::Or(alternatives) = &patterns[0] else {
+        panic!("expected comma alternatives");
+    };
+    assert!(matches!(alternatives[0], HirPattern::Variant(_, _)));
+    assert!(matches!(alternatives[1], HirPattern::Variant(_, _)));
+}
+
+#[test]
+fn elige_parenthesized_non_variant_still_rejected() {
+    assert_rejects_with_issue_la(
+        "incipit { sit numerus n ← 1 elige 1 { casu (n) { tacet } } }",
+        "elige_case_value_shape",
+    );
+}
+
+#[test]
+fn elige_parenthesized_field_is_not_a_variant_pattern() {
+    assert_rejects_with_issue_la(
+        "discretio C { a } genus P { varia numerus a } incipit { sit P p ← P { a = 1 } elige 1 { casu (p.a) { tacet } } }",
+        "elige_case_value_shape",
+    );
+}
+
+#[test]
+fn elige_parenthesized_effectful_member_is_not_a_variant_pattern() {
+    assert_rejects_with_issue_la(
+        "discretio C { a } genus P { varia numerus a } functio fac() → P { redde P { a = 1 } } incipit { elige 1 { casu (fac().a) { tacet } } }",
+        "elige_case_value_shape",
+    );
+}
+
+#[test]
 fn match_parenthesized_nan_still_rejected() {
     assert_rejects_with_issue_la(
         "incipit { elige 1.0 { casu (nonnumerus) { tacet } } }",
