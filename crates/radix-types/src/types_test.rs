@@ -74,6 +74,39 @@ fn concrete_parameterized_integer_interns_and_checks_extents() {
 }
 
 #[test]
+fn concrete_parameterized_integer_checks_symbolic_and_overflowing_expressions() {
+    use crate::WidthLowerIssue;
+
+    let mut types = TypeTable::new();
+    let parameter = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(11)));
+    let symbolic = types.intern_index(IndexExpr::Affine {
+        base: parameter,
+        offset: 1,
+    });
+    let invalid_division = types.intern_index(IndexExpr::Divide {
+        numerator: symbolic,
+        divisor: 0,
+    });
+    let max = types.intern_index(IndexExpr::Literal(u64::MAX));
+    let overflow = types.intern_index(IndexExpr::Affine {
+        base: max,
+        offset: 1,
+    });
+    for signed in [true, false] {
+        assert_eq!(
+            types.concrete_parameterized_integer(symbolic, signed),
+            Ok(None)
+        );
+        for invalid in [invalid_division, overflow] {
+            assert_eq!(
+                types.concrete_parameterized_integer(invalid, signed),
+                Err(WidthLowerIssue::ParamIntInvalidWidth)
+            );
+        }
+    }
+}
+
+#[test]
 fn concrete_parameterized_integer_matches_all_shorthand_widths() {
     use crate::WidthLowerIssue;
 
