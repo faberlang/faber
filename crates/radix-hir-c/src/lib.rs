@@ -513,7 +513,8 @@ impl Codegen for CCodegen<'_> {
 
 /// Whether the C leaf has a lowering for one form recognized by the shared
 /// shaped-lift policy. Float tensor arithmetic, integer-element lifts under the
-/// store-time range rule, numeric comparisons, elementwise extrema, fixed-vector operators and whole numeric tensor and matrix
+/// store-time range rule, numeric comparisons, elementwise extrema, fixed-vector operators, boolean-mask tensor select,
+/// `vel` over a nullable-element tensor, and whole numeric tensor and matrix
 /// equality fit the current C carrier operations; every other classified shape remains
 /// a shared-issue refusal at the emitter boundary.
 fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpression) -> bool {
@@ -561,6 +562,14 @@ fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpr
         HirExpressionKind::Binary(op, lhs, rhs) => {
             let (left, right) = (class(lhs), class(rhs));
             match (left, right) {
+                (Some(Ty::Tensor(crate::ty::TensorElem::Opt)), Some(scalar)) => {
+                    // `vel singula` over a nullable-element tensor fills every
+                    // none cell with an integer scalar; the result is a tensor
+                    // of that payload class. A float payload stays a refusal.
+                    matches!(op, HirBinOp::Coalesce)
+                        && scalar == Ty::Int
+                        && matches!(class(expr), Some(Ty::Tensor(crate::ty::TensorElem::Int)))
+                }
                 (Some(Ty::Tensor(a)), Some(Ty::Tensor(b))) => {
                     (a == b
                         && (is_float_tensor(a) || is_integer_tensor(a))
@@ -667,17 +676,49 @@ fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpr
             then_catch: None,
             else_block: Some(else_block),
         } => {
-            let Some(Ty::Vector(crate::ty::TensorElem::Bool, width)) = class(cond) else {
-                return false;
-            };
-            let Some(Ty::Vector(_, result_width)) = class(expr) else {
-                return false;
-            };
-            width == result_width
-                && then_block.statements.is_empty()
-                && then_block.expr.is_some()
-                && else_block.statements.is_empty()
-                && else_block.expr.is_some()
+            let statements_free =
+                |block: &radix_hir::HirBlock| block.statements.is_empty() && block.expr.is_some();
+            match class(cond) {
+                Some(Ty::Vector(crate::ty::TensorElem::Bool, width)) => {
+                    let Some(Ty::Vector(_, result_width)) = class(expr) else {
+                        return false;
+                    };
+                    width == result_width
+                        && statements_free(then_block)
+                        && statements_free(else_block)
+                }
+                Some(Ty::Tensor(crate::ty::TensorElem::Bool)) => {
+                    // Elementwise select: a float or integer result tensor with
+                    // tensor branches of the same element, or element scalars;
+                    // a boolean result stays a refusal.
+                    let Some(Ty::Tensor(result)) = class(expr) else {
+                        return false;
+                    };
+                    let numeric_result = matches!(
+                        result,
+                        crate::ty::TensorElem::Float | crate::ty::TensorElem::Float32
+                    ) || is_integer_tensor(result);
+                    let branch = |arm: Option<&HirExpression>| match arm.and_then(class) {
+                        Some(Ty::Tensor(element)) => element == result,
+                        Some(scalar)
+                            if matches!(
+                                result,
+                                crate::ty::TensorElem::Float | crate::ty::TensorElem::Float32
+                            ) =>
+                        {
+                            scalar == result.ty()
+                        }
+                        Some(scalar) => is_integer_scalar(scalar),
+                        None => false,
+                    };
+                    numeric_result
+                        && branch(then_block.expr.as_deref())
+                        && branch(else_block.expr.as_deref())
+                        && statements_free(then_block)
+                        && statements_free(else_block)
+                }
+                _ => false,
+            }
         }
         HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
             matches!(interner.resolve(*method), "maximus" | "minimus")

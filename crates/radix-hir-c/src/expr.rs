@@ -1066,6 +1066,9 @@ impl Emitter<'_> {
         let class = classify(self.type_view(), ty)?;
         let test = self.expr(cond)?;
         if test.value != Value::Truth {
+            if matches!(test.value, Value::Tensor(TensorElem::Bool)) {
+                return self.tensor_conditional(expr, cond, then_block, else_block, test);
+            }
             if matches!(test.value, Value::Vector(..)) {
                 return self.vector_conditional(expr, cond, then_block, else_block, test);
             }
@@ -1111,7 +1114,7 @@ impl Emitter<'_> {
             | TensorElem::Bits(_) => (format!("((int64_t){text})"), Value::Int),
             TensorElem::Float => (text, Value::Float),
             TensorElem::Float32 => (text, Value::Float32),
-            TensorElem::Genus(_) => return Err(not_yet("genus vector lane")),
+            TensorElem::Opt | TensorElem::Genus(_) => return Err(not_yet("genus vector lane")),
         };
         Ok(Operand::new(text, carrier).with_effect(value.effect))
     }
@@ -3448,6 +3451,16 @@ impl Emitter<'_> {
             }
         }
         if op == HirBinOp::Coalesce {
+            // A nullable-element tensor fills its none cells through the tensor
+            // carrier; the scalar optional path never sees a tensor operand.
+            if left.ty.is_some_and(|ty| {
+                matches!(
+                    crate::ty::classify(self.types, ty),
+                    Ok(Ty::Tensor(TensorElem::Opt))
+                )
+            }) {
+                return self.tensor_coalesce(left, right, ty);
+            }
             return self.coalesce(left, right);
         }
         let left_instans = left

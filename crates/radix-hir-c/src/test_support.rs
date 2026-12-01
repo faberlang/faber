@@ -250,6 +250,43 @@ pub(crate) fn run_c_output(code: &str) -> std::process::Output {
     run
 }
 
+/// Compile generated C to an object file without linking or running it.
+///
+/// A function-only translation unit (no `main`) is the shape a corpus
+/// `check_only` row emits, so linking would fail for a reason unrelated to the
+/// row. `-c` still requires the whole translation unit to be valid C.
+///
+/// # Panics
+/// Panics when the host C compiler rejects the generated source.
+pub(crate) fn build_c_object(code: &str) {
+    let sequence = NEXT_C_PROGRAM.fetch_add(1, Ordering::Relaxed);
+    let directory =
+        std::env::temp_dir().join(format!("radix-hir-c-{}-{sequence}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("create generated-C test directory");
+    let source = directory.join("main.c");
+    let object = directory.join("main.o");
+    std::fs::write(&source, code).expect("write generated C source");
+    let runtime = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/c");
+    let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+    let build = Command::new(compiler)
+        .arg("-std=gnu11")
+        .arg("-pthread")
+        .arg("-I")
+        .arg(runtime)
+        .arg("-c")
+        .arg(&source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .expect("run C compiler for generated program");
+    let _ = std::fs::remove_dir_all(directory);
+    assert!(
+        build.status.success(),
+        "generated C compilation failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+}
+
 /// Remove recognized literal statics and substitute their quoted C source at uses.
 ///
 /// This is a textual normalizer for the emitter's current declaration spelling, not

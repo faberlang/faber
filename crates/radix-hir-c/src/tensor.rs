@@ -1571,6 +1571,7 @@ impl Emitter<'_> {
                     TensorElem::Sized(width) => Elem::Sized(width),
                     TensorElem::Modular(width) => Elem::Modular(width),
                     TensorElem::Bits(width) => Elem::Bits(width),
+                    TensorElem::Opt => Elem::OptionalInt,
                     TensorElem::Genus(id) => Elem::Genus(radix_hir::DefId(id)),
                 };
                 self.support
@@ -2298,6 +2299,243 @@ impl Emitter<'_> {
         Ok(Operand::new(text, Value::Tensor(out_elem)).with_effect(effect))
     }
 
+    /// Lower a select conditional whose condition is a boolean tensor mask.
+    ///
+    /// The mask and both branch values bind in the prelude, so both sides
+    /// evaluate exactly once even though the per-cell `?:` selects one cell
+    /// value per index. A tensor branch must carry the result element and
+    /// agree with the mask's shape; an element scalar broadcasts. The result
+    /// takes the mask's shape and the analyzed result element, and every cell
+    /// passes the branch elements' scalar select and the store-time range rule.
+    ///
+    /// # Errors
+    /// Rejects a mask outside the boolean family, an unresolved result type,
+    /// a result element outside the numeric lift families, and branch carriers
+    /// that match neither the result tensor nor its element scalar.
+    pub(crate) fn tensor_conditional(
+        &mut self,
+        expr: &HirExpression,
+        cond: &HirExpression,
+        then_block: &radix_hir::HirBlock,
+        else_block: &radix_hir::HirBlock,
+        mut mask: Operand,
+    ) -> Result<Operand, CodegenError> {
+        fn arm(block: &radix_hir::HirBlock) -> Option<&HirExpression> {
+            if block.statements.is_empty() {
+                block.expr.as_deref()
+            } else {
+                None
+            }
+        }
+        let (Some(then_expr), Some(else_expr)) = (arm(then_block), arm(else_block)) else {
+            return Err(not_yet("tensor conditional with statements in a branch"));
+        };
+        let Value::Tensor(mask_elem) = mask.value else {
+            return Err(unsupported("tensor selection with a scalar condition"));
+        };
+        if mask_elem != TensorElem::Bool {
+            return Err(unsupported(
+                "tensor selection condition is not a boolean tensor",
+            ));
+        }
+        let Some(result_ty) = expr.ty else {
+            return Err(unsupported("tensor selection without a resolved type"));
+        };
+        let Ty::Tensor(out_elem) = classify(self.types, result_ty)? else {
+            return Err(unsupported("tensor selection result is not a tensor"));
+        };
+        let float_result = matches!(out_elem, TensorElem::Float | TensorElem::Float32);
+        if !(float_result || integer_tensor_elem(out_elem)) {
+            return Err(not_yet("tensor selection to an unsupported element"));
+        }
+        let mut then_value = self.expr(then_expr)?;
+        let mut else_value = self.expr(else_expr)?;
+        for value in [&mut then_value, &mut else_value] {
+            match value.value {
+                Value::Tensor(branch_elem) if branch_elem == out_elem => {}
+                Value::Tensor(_) => {
+                    return Err(unsupported("tensor selection branch element mismatch"));
+                }
+                // A float result takes its own float carrier; an integer result
+                // takes any integer scalar carrier (narrow cells read as Int,
+                // u64 families as Exact), the same admission the shared gate
+                // applies. The store-time range rule still applies per cell.
+                carrier
+                    if (float_result && carrier == Value::from(out_elem.ty()))
+                        || (!float_result && matches!(carrier, Value::Int | Value::Exact)) => {}
+                _ => {
+                    return Err(unsupported(
+                        "tensor selection scalar branch carrier mismatch",
+                    ));
+                }
+            }
+        }
+        let mask_release = u8::from(is_fresh_tensor(cond, self.names, self.types));
+        let then_tensor = matches!(then_value.value, Value::Tensor(_));
+        let else_tensor = matches!(else_value.value, Value::Tensor(_));
+        let then_release = if then_tensor {
+            u8::from(is_fresh_tensor(then_expr, self.names, self.types))
+        } else {
+            0
+        };
+        let else_release = if else_tensor {
+            u8::from(is_fresh_tensor(else_expr, self.names, self.types))
+        } else {
+            0
+        };
+        let effect = mask.effect || then_value.effect || else_value.effect;
+        let mut prelude = self.bind(&mut mask)?;
+        prelude.push_str(&self.bind(&mut then_value)?);
+        prelude.push_str(&self.bind(&mut else_value)?);
+        let mask_text = mask.text.clone();
+        let then_text = then_value.text.clone();
+        let else_text = else_value.text.clone();
+        let index = format!("faber_i{}", self.temps);
+        let out = format!("faber_o{}", self.temps + 1);
+        self.temps += 2;
+        self.support.need(Helper::Tensor(TensorElem::Bool));
+        self.support.need(Helper::Tensor(out_elem.family()));
+        self.need_class(Ty::Tensor(out_elem));
+        let payload = self.text_literal("tensor arithmetic shape mismatch")?;
+        let route = self.fault_route(&payload);
+        let shape_guard = format!(
+            "{mask_text}.storage == NULL{}{}",
+            if then_tensor {
+                format!(
+                    " || {then_text}.storage == NULL || {mask_text}.storage->rank != {then_text}.storage->rank || ({mask_text}.storage->rank > 0 && memcmp({mask_text}.storage->shape, {then_text}.storage->shape, (size_t){mask_text}.storage->rank * sizeof(int64_t)) != 0)"
+                )
+            } else {
+                String::new()
+            },
+            if else_tensor {
+                format!(
+                    " || {else_text}.storage == NULL || {mask_text}.storage->rank != {else_text}.storage->rank || ({mask_text}.storage->rank > 0 && memcmp({mask_text}.storage->shape, {else_text}.storage->shape, (size_t){mask_text}.storage->rank * sizeof(int64_t)) != 0)"
+                )
+            } else {
+                String::new()
+            },
+        );
+        let mask_read = format!("faber_tensor_bool_flat_at({mask_text}, {index})");
+        let then_read = if then_tensor {
+            tensor_cell_operand(
+                out_elem,
+                &format!(
+                    "faber_tensor_{}_flat_at({then_text}, {index})",
+                    out_elem.marker()
+                ),
+            )
+        } else {
+            then_text.clone()
+        };
+        let else_read = if else_tensor {
+            tensor_cell_operand(
+                out_elem,
+                &format!(
+                    "faber_tensor_{}_flat_at({else_text}, {index})",
+                    out_elem.marker()
+                ),
+            )
+        } else {
+            else_text.clone()
+        };
+        let selected = Operand::new(
+            format!("({mask_read}) ? ({then_read}) : ({else_read})"),
+            tensor_value_class(out_elem),
+        );
+        let stored = self.settle(selected, out_elem.ty())?;
+        if stored.value != Value::from(out_elem.ty()) {
+            return Err(unsupported(
+                "tensor selection cell stored without range check",
+            ));
+        }
+        let releases = format!(
+            "if ({mask_release}u) faber_tensor_bool_release(&{mask_text}); {}{}",
+            if then_tensor {
+                format!(
+                    "if ({then_release}u) faber_tensor_{}_release(&{then_text}); ",
+                    out_elem.marker()
+                )
+            } else {
+                String::new()
+            },
+            if else_tensor {
+                format!(
+                    "if ({else_release}u) faber_tensor_{}_release(&{else_text}); ",
+                    out_elem.marker()
+                )
+            } else {
+                String::new()
+            },
+        );
+        let out_marker = out_elem.marker();
+        let text = format!(
+            "(__extension__ ({{ {prelude} if ({shape_guard}) {{ {route} }} faber_tensor_{out_marker} {out} = faber_tensor_{out_marker}_filled_shape({mask_text}.storage->rank, {mask_text}.storage->shape, ({out_c_type})0); for (size_t {index} = 0; {index} < {mask_text}.storage->data_length; ++{index}) {{ {out}.storage->data[{index}] = {stored_text}; }} {releases} {out}; }}))",
+            out_c_type = out_elem.c_type(),
+            stored_text = stored.text,
+        );
+        Ok(Operand::new(text, Value::Tensor(out_elem)).with_effect(effect))
+    }
+
+    /// Lower `vel singula` over a nullable-element tensor: every none cell
+    /// fills with one scalar of the payload class and every present cell keeps
+    /// its payload. The result is an integer tensor shaped by the source,
+    /// allocated through the plain integer family so no optional struct is
+    /// ever broadcast through the filled-shape helper.
+    ///
+    /// # Errors
+    /// Rejects a non-tensor or non-nullable source, an unresolved or
+    /// non-tensor result, a result element outside the integer family, and a
+    /// fallback scalar outside the payload class.
+    pub(crate) fn tensor_coalesce(
+        &mut self,
+        left: &HirExpression,
+        right: &HirExpression,
+        result_ty: Option<TypeId>,
+    ) -> Result<Operand, CodegenError> {
+        let mut l = self.expr(left)?;
+        let Value::Tensor(elem) = l.value else {
+            return Err(unsupported("nullable tensor fill on a non-tensor"));
+        };
+        if elem != TensorElem::Opt {
+            return Err(unsupported(
+                "nullable tensor fill outside nullable elements",
+            ));
+        }
+        let Some(result_ty) = result_ty else {
+            return Err(unsupported("nullable tensor fill without a result type"));
+        };
+        let Ty::Tensor(out_elem) = classify(self.types, result_ty)? else {
+            return Err(unsupported("nullable tensor fill result is not a tensor"));
+        };
+        if out_elem != TensorElem::Int {
+            return Err(not_yet("nullable tensor fill to an unsupported element"));
+        }
+        let mut r = self.expr(right)?;
+        if r.value != Value::from(out_elem.ty()) {
+            return Err(not_yet(
+                "nullable tensor fill fallback outside the payload class",
+            ));
+        }
+        let left_release = u8::from(is_fresh_tensor(left, self.names, self.types));
+        let effect = l.effect || r.effect;
+        let mut prelude = self.bind(&mut l)?;
+        prelude.push_str(&self.bind(&mut r)?);
+        let ltext = l.text.clone();
+        let rtext = r.text.clone();
+        let index = format!("faber_i{}", self.temps);
+        let out = format!("faber_o{}", self.temps + 1);
+        self.temps += 2;
+        self.support.need(Helper::Tensor(elem));
+        self.support.need(Helper::Tensor(out_elem.family()));
+        self.need_class(Ty::Tensor(out_elem));
+        let payload = self.text_literal("tensor arithmetic shape mismatch")?;
+        let route = self.fault_route(&payload);
+        let text = format!(
+            "(__extension__ ({{ {prelude} if ({ltext}.storage == NULL) {{ {route} }} faber_tensor_i64 {out} = faber_tensor_i64_filled_shape({ltext}.storage->rank, {ltext}.storage->shape, (int64_t)0); for (size_t {index} = 0; {index} < {ltext}.storage->data_length; ++{index}) {{ {out}.storage->data[{index}] = (({ltext}.storage->data[{index}]).has ? ((int64_t)({ltext}.storage->data[{index}]).value) : ({rtext})); }} if (({left_release}u) != 0u) {{ faber_tensor_opt_i64_release(&{ltext}); }} {out}; }}))"
+        );
+        Ok(Operand::new(text, Value::Tensor(out_elem)).with_effect(effect))
+    }
+
     pub(crate) fn tensor_unary(
         &mut self,
         op: radix_hir::HirUnOp,
@@ -2585,6 +2823,7 @@ impl Emitter<'_> {
             | TensorElem::Bits(_) => (format!("((int64_t){text})"), Value::Int),
             TensorElem::Float => (text, Value::Float),
             TensorElem::Float32 => (text, Value::Float32),
+            TensorElem::Opt => (text, Value::Opt(crate::ty::Inner::Int)),
             TensorElem::Genus(id) => {
                 let c_type = self.c_type(Ty::Genus(radix_hir::DefId(id)))?;
                 (
@@ -2664,8 +2903,9 @@ impl Emitter<'_> {
         let payload = self.text_literal("tensor get invalid index")?;
         let route = self.fault_route(&payload);
         let c_type = elem.c_type();
+        let zero = elem.zero_cell();
         let text = format!(
-            "(__extension__ ({{ {prelude}size_t {offset}; {c_type} {result} = 0; \
+            "(__extension__ ({{ {prelude}size_t {offset}; {c_type} {result} = {zero}; \
              if (!faber_tensor_{suffix}_offset({tensor}, {rank}, {indices}, &{offset}) || \
                  {offset} >= ({tensor}).storage->data_length) {{ {route} }} \
              else {{ {result} = ({tensor}).storage->data[{offset}]; }} {result}; }}))"
@@ -2858,6 +3098,9 @@ impl Emitter<'_> {
             TensorElem::Modular(width) => self.settle(value, Ty::Modular(width))?,
             TensorElem::Bits(width) => self.settle(value, Ty::Bits(width))?,
             TensorElem::Float | TensorElem::Float32 => self.settle(value, class)?,
+            TensorElem::Opt => {
+                return Err(not_yet("tensor element store outside the optional carrier"));
+            }
             TensorElem::Genus(id) if value.value == Value::Genus(radix_hir::DefId(id)) => value,
             TensorElem::Genus(_) => return Err(unsupported("tensor element genus mismatch")),
         };
@@ -2889,7 +3132,11 @@ fn tensor_conversion_can_fail(source: TensorElem, target: TensorElem) -> bool {
         TensorElem::Int => (i128::from(i64::MIN), i128::from(i64::MAX)),
         TensorElem::Sized(width) | TensorElem::Modular(width) => width.range(),
         TensorElem::Bits(width) => crate::ty::int_width_of_bits(width).range(),
-        TensorElem::Bool | TensorElem::Float | TensorElem::Float32 | TensorElem::Genus(_) => {
+        TensorElem::Bool
+        | TensorElem::Float
+        | TensorElem::Float32
+        | TensorElem::Opt
+        | TensorElem::Genus(_) => {
             return false;
         }
     };
@@ -2899,6 +3146,7 @@ fn tensor_conversion_can_fail(source: TensorElem, target: TensorElem) -> bool {
         TensorElem::Bool
         | TensorElem::Float
         | TensorElem::Float32
+        | TensorElem::Opt
         | TensorElem::Modular(_)
         | TensorElem::Bits(_)
         | TensorElem::Genus(_) => return false,
@@ -2934,6 +3182,7 @@ fn tensor_element_store(source: TensorElem, target: TensorElem, cell: &str) -> O
             let cell_type = crate::ty::int_width_of_bits(width).c_type();
             Some(format!("(({cell_type})({cell}))"))
         }
+        (TensorElem::Opt, _) | (_, TensorElem::Opt) => None,
         (TensorElem::Genus(_), _) | (_, TensorElem::Genus(_)) => None,
     }
 }
@@ -3015,6 +3264,7 @@ fn tensor_list_elem(elem: TensorElem) -> Result<Elem, CodegenError> {
         TensorElem::Sized(width) => Elem::Sized(width),
         TensorElem::Modular(width) => Elem::Modular(width),
         TensorElem::Bits(width) => Elem::Bits(width),
+        TensorElem::Opt => Elem::OptionalInt,
         TensorElem::Genus(id) => Elem::Genus(radix_hir::DefId(id)),
     })
 }

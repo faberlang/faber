@@ -1,7 +1,20 @@
 //! Nested packed-element tests for genus instance IDs.
 
 use super::Elem;
+use super::TensorElem;
 use radix_types::DefId;
+
+#[test]
+fn optional_int_tensor_element_round_trips_and_keeps_genus_decoding_total() {
+    let opt = TensorElem::Opt;
+    assert_eq!(TensorElem::from_code(opt.code()), Some(opt));
+    // Moving the genus base up leaves every genus payload decodable.
+    let genus = TensorElem::Genus(0);
+    assert_eq!(genus.code(), 23);
+    assert_eq!(TensorElem::from_code(genus.code()), Some(genus));
+    let top = TensorElem::Genus(u32::MAX - 23);
+    assert_eq!(TensorElem::from_code(top.code()), Some(top));
+}
 
 #[test]
 fn genus_instance_id_round_trips_inside_a_nested_list_family() {

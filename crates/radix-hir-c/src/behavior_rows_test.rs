@@ -9,7 +9,10 @@
 //! pass"), so a row whose generated C does not compile or exits non-zero would
 //! fail there; `run_c_output` reproduces those two phases.
 
-use crate::test_support::{inline, program, rejected_construct, run_c_code, run_c_output};
+use crate::test_support::{
+    build_c_object, inline, program, rejected_construct, rejected_shaped_lift, run_c_code,
+    run_c_output,
+};
 
 /// Read one corpus row's `+++ faber` body and re-wrap it with English frontmatter.
 fn row_source(directory: &str, case: &str) -> String {
@@ -154,5 +157,141 @@ fn the_kernel_write_row_keeps_the_grid_plan_refusal_on_c() {
             ),
         ),
         "kernel without a verified C grid-reduction execution plan"
+    );
+}
+
+/// One corpus row's Faber body re-wrapped with the row's own declared locale,
+/// plus its declared `+++ text stdout` oracle when the row declares one. The
+/// tensor-lift rows are written in the `la` locale, so the English wrapper the
+/// other helpers use would not parse them.
+fn row_body_locale_oracle(directory: &str, case: &str) -> (String, String, Option<String>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../corpus/behavior/{directory}/{case}/main.fab"));
+    let source = std::fs::read_to_string(&path).expect("the corpus row is in the repository");
+    let locale = source
+        .split_once("locale = \"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map_or("en", |(locale, _)| locale)
+        .to_owned();
+    let (_, body_and_oracle) = source
+        .split_once("+++ faber\n")
+        .expect("the corpus row has a Faber source section");
+    let (body, oracle) = match body_and_oracle.split_once("\n+++ text stdout\n") {
+        Some((body, oracle)) => (body, Some(oracle.to_owned())),
+        None => (body_and_oracle, None),
+    };
+    (
+        format!("+++ toml\nlocale = \"{locale}\"\n+++ faber\n{body}\n"),
+        locale,
+        oracle,
+    )
+}
+
+/// The three run rows of the tensor select and nullable fill work print their
+/// declared stdout through the full C route: scalar branches beside tensor
+/// branches, both select sides evaluated, and `vel singula` filling none cells.
+#[test]
+fn tensor_select_and_nullable_fill_run_rows_print_the_corpus_declared_stdout_on_c() {
+    for case in [
+        "select-takes-scalar-branches",
+        "logic-and-select-evaluate-both-sides",
+        "coalesce-fills-the-none-elements",
+    ] {
+        let (source, locale, oracle) = row_body_locale_oracle("tensor-lift", case);
+        let Some(oracle) = oracle else {
+            panic!("tensor-lift/{case} declares its stdout (locale {locale})")
+        };
+        assert_eq!(
+            run_c_code(&program(&format!("tensor-lift/{case}"), &source)),
+            oracle,
+            "tensor-lift/{case} must print its declared stdout"
+        );
+    }
+}
+
+/// The three `check_only` rows are function-only (no entry point), so the C
+/// route must accept and lower them, and the generated translation unit must
+/// compile without an entry point. The emitted text pins the lowering each row
+/// needs: the boolean-mask reads for both select rows, the u8 range-rule store
+/// for the integer mask, and the `opt_i64` nullable carrier for the `vel` lift.
+#[test]
+fn tensor_select_and_nullable_fill_check_only_rows_lower_into_c() {
+    for (case, needles) in [
+        (
+            "select-lifts-the-value-conditional-over-a-mask-1",
+            &["faber_tensor_bool_flat_at"][..],
+        ),
+        (
+            "select-lifts-the-value-conditional-over-a-mask-2",
+            &["faber_tensor_bool_flat_at", "faber_fit_u8"][..],
+        ),
+        (
+            "vel-lifts-over-nullable-elements",
+            &["faber_tensor_opt_i64", "faber_tensor_i64_filled_shape"][..],
+        ),
+    ] {
+        let (source, _, _) = row_body_locale_oracle("tensor-lift", case);
+        let code = program(&format!("tensor-lift/{case}"), &source);
+        for needle in needles {
+            assert!(
+                code.contains(needle),
+                "tensor-lift/{case} must lower through {needle}"
+            );
+        }
+        build_c_object(&code);
+    }
+}
+
+/// A nullable-element tensor `accipe` read is a struct cell, so its absent
+/// initializer must be a valid C compound literal: `faber_opt_i64 x = 0` is
+/// rejected, and only compiling the emitted unit shows it.
+#[test]
+fn a_nullable_tensor_element_read_builds_and_runs_on_c() {
+    let source = concat!(
+        "+++ toml\n",
+        "locale = \"la\"\n",
+        "+++ faber\n",
+        "functio primus(tensor<numerus ∪ nihil, [2]> a) → numerus {\n",
+        "    redde a.accipe([0]) vel 0\n",
+        "}\n",
+        "incipit {\n",
+        "    sit lista<numerus ∪ nihil> data ← [7, nulla]\n",
+        "    sit tensor<numerus ∪ nihil, [2]> t ← data ↦ tensor<numerus ∪ nihil, [2]>\n",
+        "    nota primus(t)\n",
+        "}\n",
+    );
+    let code = program("tensor-lift/nullable-element-read", source);
+    assert!(
+        code.contains("faber_tensor_opt_i64_offset") && code.contains("(faber_opt_i64){0}"),
+        "the nullable read must initialize an optional cell with a compound literal"
+    );
+    assert_eq!(run_c_code(&code), "7\n");
+}
+
+/// A boolean-result select (mask and branches all boolean) stays outside the C
+/// select subset: the shared gate refuses it under the shared lift issue.
+#[test]
+fn a_boolean_branch_select_keeps_the_shared_lift_refusal_on_c() {
+    let source = inline(
+        "fn pick(tensor<f32, [2]> a, tensor<f32, [2]> b) → tensor<bool, [2]> {\n    return a ≻ b ✓ a ≻ b ✗ a ≼ b\n}",
+    );
+    rejected_shaped_lift(
+        "tensor-lift/bool-branch-select",
+        &source,
+        "tensor_lift_unsupported_on_target",
+    );
+}
+
+/// A nullable-element tensor of a float payload keeps the shared refusal: the
+/// C nullable carrier admits only `numerus ∪ nihil` cells.
+#[test]
+fn a_float_nullable_tensor_fill_keeps_the_shared_lift_refusal_on_c() {
+    let source = inline(
+        "fn fill(tensor<f64 ∪ none, [2]> a) → tensor<f64, [2]> {\n    return a coalesce each 0.0\n}",
+    );
+    rejected_shaped_lift(
+        "tensor-lift/float-nullable-fill",
+        &source,
+        "tensor_lift_unsupported_on_target",
     );
 }

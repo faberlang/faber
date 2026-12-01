@@ -1306,12 +1306,17 @@ fn tensor_elem(class: Ty) -> Option<TensorElem> {
         Ty::Sized(width) => Some(TensorElem::Sized(width)),
         Ty::Modular(width) => Some(TensorElem::Modular(width)),
         Ty::Bits(width) => Some(TensorElem::Bits(width)),
+        Ty::Opt(Inner::Int) => Some(TensorElem::Opt),
         _ => None,
     }
 }
 
 fn vector_elem(class: Ty) -> Option<TensorElem> {
-    tensor_elem(class)
+    // Optional payloads have a tensor carrier family but no fixed vector one.
+    match tensor_elem(class) {
+        Some(TensorElem::Opt) => None,
+        other => other,
+    }
 }
 
 /// Element classes that have a concrete C tensor carrier family.
@@ -1335,6 +1340,9 @@ pub(crate) enum TensorElem {
     Modular(IntWidth),
     /// Unsigned raw-bits cell.
     Bits(BitsWidth),
+    /// Nullable signed 64-bit integer cell (`numerus ∪ nihil`), stored as the
+    /// shared `faber_opt_i64` struct so every none cell is one absent flag.
+    Opt,
     /// A plain fixed-layout genus pointer, admitted only for byte-decoded record tensors.
     Genus(u32),
 }
@@ -1359,6 +1367,7 @@ impl TensorElem {
             Self::Sized(width) => Ty::Sized(width),
             Self::Modular(width) => Ty::Modular(width),
             Self::Bits(width) => Ty::Bits(width),
+            Self::Opt => Ty::Opt(Inner::Int),
             Self::Genus(def_id) => Ty::Genus(DefId(def_id)),
         }
     }
@@ -1372,6 +1381,7 @@ impl TensorElem {
             Self::Float32 => "f32".to_owned(),
             Self::Sized(width) | Self::Modular(width) => width.marker().to_owned(),
             Self::Bits(width) => width.faber_marker().to_owned(),
+            Self::Opt => "opt_i64".to_owned(),
             Self::Genus(def_id) => format!("genus_{def_id}"),
         }
     }
@@ -1385,9 +1395,22 @@ impl TensorElem {
             Self::Float32 => "float",
             Self::Sized(width) | Self::Modular(width) => width.c_type(),
             Self::Bits(width) => int_width_of_bits(width).c_type(),
+            // The optional-int struct shares the scalar-optional representation.
+            Self::Opt => "faber_opt_i64",
             // The tensor helper is emitted before the genus forward declarations; `void *`
             // keeps the opaque row handle legal there and converts back at element reads.
             Self::Genus(_) => "void *",
+        }
+    }
+
+    /// A valid C zero value for one cell of this carrier family.
+    ///
+    /// A scalar cell zeroes as `0`; the optional struct needs a compound
+    /// literal, because C has no cast from an integer to a struct type.
+    pub(crate) fn zero_cell(self) -> &'static str {
+        match self {
+            Self::Opt => "(faber_opt_i64){0}",
+            _ => "0",
         }
     }
 
@@ -1419,7 +1442,8 @@ impl TensorElem {
             Self::Sized(width) => 4 + width_code(width),
             Self::Modular(width) => 11 + width_code(width),
             Self::Bits(width) => 18 + bits_code(width),
-            Self::Genus(def_id) => 22_u32.saturating_add(def_id),
+            Self::Opt => 22,
+            Self::Genus(def_id) => 23_u32.saturating_add(def_id),
         }
     }
 
@@ -1434,7 +1458,8 @@ impl TensorElem {
             4..=10 => Elem::width_from(raw - 4).map(Self::Sized),
             11..=17 => Elem::width_from(raw - 11).map(Self::Modular),
             18..=21 => Elem::bits_from(raw - 18).map(Self::Bits),
-            genus if genus >= 22 => Some(Self::Genus(genus - 22)),
+            22 => Some(Self::Opt),
+            genus if genus >= 23 => Some(Self::Genus(genus - 23)),
             _ => None,
         }
     }
