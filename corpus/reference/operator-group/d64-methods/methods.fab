@@ -72,6 +72,12 @@ main {
     let list<d64> ds ← [0.1, 0.2, 0.3]
     print ds.sum()
     print a.power(2)
+    let d64 tiny ← 0.00000001
+    let d64 half ← 0.5
+    let d64 computed_sign ← (tiny * half).sign()
+    let d64 computed_abs ← (-tiny * half).abs() * 3.0
+    print computed_sign
+    print computed_abs
 }
 
 +++ text stdout
@@ -85,3 +91,5 @@ main {
 1
 0.6
 2.25
+1
+0.00000002
