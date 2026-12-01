@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
+canonical = false
+summary = "An explicit descending inner walk evaluates its entry only when an implied outer walk enters."
+syntax = "for inclusive <end>, range <start> … <end> step <step> let <i>, <j> { ... }"
+related = ["for", "inclusive"]
+
++++ faber
+fn bound() → int {
+    print "bound"
+    return -3
+}
+
+fn stride() → int {
+    print "step"
+    return 2
+}
+
+main {
+    for exclusive 0, range 0 … bound() step stride() let i, j {
+        print "unreached"
+    }
+
+    print "outer empty"
+
+    for inclusive 0, range 0 … bound() step stride() let i, j {
+        print j
+    }
+}
+
++++ text stdout
+outer empty
+bound
+step
+0
+-2
