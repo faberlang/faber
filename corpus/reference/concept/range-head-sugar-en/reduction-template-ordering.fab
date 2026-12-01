@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range"]
+canonical = false
+summary = "Print arguments are evaluated before a later reduction and written afterwards."
+syntax = "reduce via sum exclusive <end>"
+related = ["reduce", "exclusive"]
+
++++ faber
+fn bound() → int {
+    print "bound"
+    return 3
+}
+
+main {
+    let int n ← 3
+    print "value §"(n), reduce via sum exclusive n
+    print 5, reduce via sum exclusive bound()
+}
+
++++ text stdout
+value 3 3
+bound
+5 3
