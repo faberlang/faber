@@ -136,7 +136,7 @@ fn accepted_tensor_borrow_rows_build_and_run_as_c_programs() {
 /// them, and each row must print its own declared stdout here.
 #[test]
 fn range_lockstep_reduction_rows_print_the_corpus_declared_stdout_on_c() {
-    for case in ["range-lockstep-folds", "range-lockstep-implied"] {
+    for case in ["range-lockstep-folds-c", "range-lockstep-implied-c"] {
         let (source, oracle) = row_source_and_oracle("reduction", case);
         assert_eq!(
             run_c_code(&program(&format!("reduction/{case}"), &source)),

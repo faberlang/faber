@@ -794,7 +794,7 @@ fn implied_lockstep_reductions() {
     use radix_hir::HirExpressionKind as E;
     use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
 
-    let source = "main {\n print reduce via sum from 1 … 3 and 10 … 12 let i and j { return i + j }\n print reduce via product from 1 … 3 and 10 … 12 let i and j { return i * j }\n print reduce via max from 1 … 3 and 10 … 12 let i and j { return i + j }\n print reduce via min from 1 … 3 and 10 … 12 let i and j { return i + j }\n print reduce via count from 1 … 3 and 10 … 12 let i and j { return i ≺ j }\n print reduce via all from 1 … 3 and 10 … 12 let i and j { return i ≺ j }\n print reduce via any from 1 … 3 and 10 … 12 let i and j { return i ≡ 2 }\n print reduce via first from 1 … 3 and 10 … 12 let i and j { return i ≡ 2 }\n}";
+    let source = "main {\n print reduce via sum from 1 … 3 with 10 … 12 let i with j { return i + j }\n print reduce via product from 1 … 3 with 10 … 12 let i with j { return i * j }\n print reduce via max from 1 … 3 with 10 … 12 let i with j { return i + j }\n print reduce via min from 1 … 3 with 10 … 12 let i with j { return i + j }\n print reduce via count from 1 … 3 with 10 … 12 let i with j { return i ≺ j }\n print reduce via all from 1 … 3 with 10 … 12 let i with j { return i ≺ j }\n print reduce via any from 1 … 3 with 10 … 12 let i with j { return i ≡ 2 }\n print reduce via first from 1 … 3 with 10 … 12 let i with j { return i ≡ 2 }\n}";
     let session = Session::new(
         Config::default()
             .with_dev_locale_root()
@@ -1122,7 +1122,7 @@ fn implied_lockstep_reductions() {
 
 #[test]
 fn implied_lockstep_reductions_exclusive_source() {
-    let source = "main {\n print reduce via sum exclusive 3 and exclusive 3 let i and j { return i + j }\n print reduce via sum exclusive 0 and exclusive 0 let i and j { return i + j }\n print reduce via all exclusive 0 and exclusive 0 let i and j { return i ≺ j }\n}";
+    let source = "main {\n print reduce via sum exclusive 3 with exclusive 3 let i with j { return i + j }\n print reduce via sum exclusive 0 with exclusive 0 let i with j { return i + j }\n print reduce via all exclusive 0 with exclusive 0 let i with j { return i ≺ j }\n}";
     use radix_codegen_shared::Codegen;
     use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
     let session = Session::new(
@@ -1148,7 +1148,7 @@ fn implied_lockstep_reductions_exclusive_source() {
 fn mixed_source_lockstep_reductions_execute_both_orders() {
     use radix_codegen_shared::Codegen;
     use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
-    let source = "main {\n let tensor<int, [3]> xs ← [1, 2, 3] ↦ tensor<int, [3]>\n print reduce via sum from xs and exclusive 3 let i and j { return i + j }\n print reduce via sum exclusive 3 and xs let j and i { return i + j }\n print reduce via max from xs and exclusive 3 let i and j { return i - j }\n print reduce via count from xs and exclusive 3 let i and j { return i ≻ j }\n print reduce via first from xs and exclusive 3 let i and j { return i ≻ 1 }\n print reduce via first exclusive 3 and xs let j and i { return i ≻ 1 }\n}";
+    let source = "main {\n let tensor<int, [3]> xs ← [1, 2, 3] ↦ tensor<int, [3]>\n print reduce via sum from xs with exclusive 3 let i with j { return i + j }\n print reduce via sum exclusive 3 with xs let j with i { return i + j }\n print reduce via max from xs with exclusive 3 let i with j { return i - j }\n print reduce via count from xs with exclusive 3 let i with j { return i ≻ j }\n print reduce via first from xs with exclusive 3 let i with j { return i ≻ 1 }\n print reduce via first exclusive 3 with xs let j with i { return i ≻ 1 }\n}";
     let session = Session::new(
         Config::default()
             .with_dev_locale_root()
@@ -1169,7 +1169,7 @@ fn mixed_source_lockstep_reductions_execute_both_orders() {
 
     // A static length mismatch between the tensor and its range companion is
     // refused by the admission law before any target sees the head.
-    let mismatch = "main {\n let tensor<int, [2]> ys ← [1, 2] ↦ tensor<int, [2]>\n print reduce via sum from ys and exclusive 3 let i and j { return i + j }\n}";
+    let mismatch = "main {\n let tensor<int, [2]> ys ← [1, 2] ↦ tensor<int, [2]>\n print reduce via sum from ys with exclusive 3 let i with j { return i + j }\n}";
     let mismatched = analyze_source(
         &session,
         "lockstep-mismatch.fab",
@@ -1179,8 +1179,11 @@ fn mixed_source_lockstep_reductions_execute_both_orders() {
     assert!(
         mismatched
             .err()
-            .and_then(|diagnostics| diagnostics.first().cloned())
-            .is_some_and(|diagnostic| diagnostic.issue() == Some("itera_lockstep_length_mismatch")),
+            .is_some_and(|diagnostics| diagnostics.iter().any(|diagnostic| diagnostic
+                .code
+                .as_deref()
+                == Some("SEM010")
+                && diagnostic.issue() == Some("itera_lockstep_length_mismatch"))),
         "static mismatch keeps its named admission refusal"
     );
 }
