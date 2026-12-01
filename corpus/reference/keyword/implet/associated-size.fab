@@ -3,6 +3,12 @@ term = "implet"
 kind = "keyword"
 locale = "la"
 grammar = ["implendum_size_decl"]
+category = "class"
+canonical = false
+summary = "Declares an associated size alongside contract methods."
+syntax = "implendum <name> { fixum magnitudo <name> }"
+aliases = ["implements"]
+related = ["implet", "implendum"]
 
 +++ faber
 # Bodyless associated size declarations can appear alongside contract methods.
