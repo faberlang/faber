@@ -1522,7 +1522,7 @@ dum_stmt  := 'dum' expression (block_stmt | ergo_joint statement) cape_clause?
 # `cum` (en `with`) joins same-clause sources; `apud` coordinates and binders
 # follow clause groups. The complete binder series is optional; without it,
 # every iterated value is discarded, and any written binder opens with `sit` or
-# `varia`. `de` remains unary; range-source joins are refused by name.
+# `varia`. `de` remains unary; same-clause range sources may be joined.
 itera_stmt  := 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? (('varia' | 'sit') itera_binding)? ('si' expression)* (block_stmt | ergo_joint statement) cape_clause?
 itera_clause := ('ex' | 'ab') expression ('cum' expression)* | implied_range ('cum' (implied_range | expression))* | unbounded_range
 implied_range := ('ante' | 'usque') additive_expr ('per' additive_expr)?
@@ -1858,8 +1858,9 @@ lege_expr      := 'lege' 'lineam'?
 # `et` joins lockstep sources; every other operator applies to the reduction's
 # result, so a logical AND on a result needs parentheses. A lockstep head needs
 # a body and one binder per source, written `('sit' | 'varia') IDENTIFIER
-# ('et' IDENTIFIER)* block_stmt`; a comma clause is refused, a range join is
-# refused as in an `itera` head, and lockstep with `pro` or `filum` is refused.
+# ('et' IDENTIFIER)* block_stmt`; a comma clause is refused. Range joins have
+# target restrictions; locale-backed parsing of reduction joins remains inconsistent.
+# Lockstep with `pro` or `filum` is refused.
 # A following operator applies to the reduction's result.
 # A body binder can carry a conversion tail, including each lockstep binder.
 # A following declaration remains a separate statement; conversion tails are
