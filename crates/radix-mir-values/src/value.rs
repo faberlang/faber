@@ -5315,3 +5315,7 @@ impl TensorValue {
             .expect("fixture tensor shape must have representable strides")
     }
 }
+
+#[cfg(test)]
+#[path = "tensor_display_test.rs"]
+mod tensor_display_test;
