@@ -1899,28 +1899,37 @@ fn convert_to_sparse_library_pack_emits_full_document() {
     }
 }
 
-/// Exercise both the sparse Arabic pack and Latin control through the CLI.
-/// Each conversion must return the complete pinned document without errors;
-/// the transpose source also has an unnecessary mutable binding (WARN013).
+/// Exercise the sparse Arabic pack, the full `hi`/`th-TH` packs and the Latin
+/// control through the CLI. Each conversion must return the complete pinned
+/// document without errors; the transpose source also has an unnecessary
+/// mutable binding (WARN013).
 #[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_to_sparse_ar_stdout_command_exit_status_and_streams() {
-    for (example, ar_golden, la_golden, expect_varia_warning) in [
+    for (example, goldens, expect_varia_warning) in [
         (
             "reference/operator-group/transpose/glyph-transpose.fab",
-            "format/convert-transpose-ar.expected",
-            "format/convert-transpose-la.expected",
+            [
+                ("ar", "format/convert-transpose-ar.expected"),
+                ("hi", "format/convert-transpose-hi.expected"),
+                ("th-TH", "format/convert-transpose-th-TH.expected"),
+                ("la", "format/convert-transpose-la.expected"),
+            ],
             true,
         ),
         (
             "reference/concept/async-fs-leget/async-solum-leget.fab",
-            "format/convert-async-ar.expected",
-            "format/convert-async-la.expected",
+            [
+                ("ar", "format/convert-async-ar.expected"),
+                ("hi", "format/convert-async-hi.expected"),
+                ("th-TH", "format/convert-async-th-TH.expected"),
+                ("la", "format/convert-async-la.expected"),
+            ],
             false,
         ),
     ] {
         let path = example_path(example);
-        for (locale, golden) in [("ar", ar_golden), ("la", la_golden)] {
+        for (locale, golden) in goldens {
             let output = run_faber_capture(
                 &[
                     "convert",
@@ -1953,21 +1962,24 @@ fn convert_to_sparse_ar_stdout_command_exit_status_and_streams() {
             }
         }
     }
-    // The async exemplar's canonical library member names survive the command.
+    // The async exemplar's canonical library member names survive the command
+    // in every reader locale.
     let path = example_path("reference/concept/async-fs-leget/async-solum-leget.fab");
-    let output = run_faber_capture(
-        &[
-            "convert",
-            "--to",
-            "ar",
-            "--stdout",
-            path.to_str().expect("utf8 path"),
-        ],
-        None,
-    );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains("charta.write_file"),
-        "canonical library member names must survive the ar conversion:\n{stdout}"
-    );
+    for locale in ["ar", "hi", "th-TH", "la"] {
+        let output = run_faber_capture(
+            &[
+                "convert",
+                "--to",
+                locale,
+                "--stdout",
+                path.to_str().expect("utf8 path"),
+            ],
+            None,
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("charta.write_file"),
+            "canonical library member names must survive the {locale} conversion:\n{stdout}"
+        );
+    }
 }

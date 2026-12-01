@@ -2569,15 +2569,16 @@ fn format_check_resolves_a_package_files_import_templates() {
 /// Both exemplars draw `WARN013` (`unnecessary_varia`) for a `varia` binding that is
 /// never reassigned. `faber format --stdout` must exit 0 on them: the canonical
 /// pipeline returns the whole document, with the warning left on stderr. The
-/// output is asserted against the pinned `corpus/format` goldens (each exemplar
-/// is byte-identical to its golden's source fixture), so a stable but unintended
-/// transformation or a loss of content fails instead of passing a self-comparison.
+/// output is asserted against the pinned `corpus/format` goldens; the purus
+/// exemplar's golden keeps the `explains` ownership line its format fixture does
+/// not duplicate, so a stable but unintended transformation or a loss of content
+/// fails instead of passing a self-comparison.
 #[test]
 fn warning_only_exemplars_format_with_full_output() {
     for (example, golden) in [
         (
             "reference/modifier/purus/purus.fab",
-            "format/modifier-purus.format.expected",
+            "format/reference-purus.format.expected",
         ),
         (
             "reference/modifier/free-pure/free-pure.fab",
@@ -2784,7 +2785,7 @@ fn warning_only_exemplars_format_stdout_command_exit_status_and_streams() {
     for (example, golden) in [
         (
             "reference/modifier/purus/purus.fab",
-            "format/modifier-purus.format.expected",
+            "format/reference-purus.format.expected",
         ),
         (
             "reference/modifier/free-pure/free-pure.fab",
@@ -2842,6 +2843,60 @@ fn warning_only_exemplars_format_stdout_command_exit_status_and_streams() {
             // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess stderr contract pins the code.
             canonical_stderr.contains("WARN013"),
             "{example}: canonical source must retain its warning: {canonical_stderr}"
+        );
+    }
+}
+
+/// The target-bound exemplars through the real `faber format --stdout`
+/// command: with no target given, each still exits 0 with a whole document
+/// that keeps its own target word after `import` — the target-bound import
+/// refusal (`SEM017` `import_target_bound`) never applies to formatting.
+#[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
+fn target_bound_import_exemplars_format_stdout_command_exit_status() {
+    for (example, target) in [
+        (
+            "reference/concept/go-import-forced/go-import-forced.fab",
+            "go",
+        ),
+        (
+            "reference/concept/go-target-bound/go-target-bound.fab",
+            "go",
+        ),
+        (
+            "reference/concept/ts-import-forced/ts-import-forced.fab",
+            "ts",
+        ),
+        (
+            "reference/concept/ts-target-bound/ts-target-bound.fab",
+            "ts",
+        ),
+        (
+            "reference/concept/python-import-condition/python-import-condition.fab",
+            "python",
+        ),
+    ] {
+        let path = example_path(example);
+        let output = run_faber_capture(
+            &["format", "--stdout", path.to_str().expect("utf8 path")],
+            None,
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "{example}: target-bound --stdout must exit 0 without a target:\n{stderr}"
+        );
+        assert!(
+            stderr.lines().all(|line| !line.starts_with("error[")),
+            "{example}: target-bound format must not error:\n{stderr}"
+        );
+        // Each exemplar keeps its own target word after `import` (the emitter
+        // writes it between the keyword and the path), not a generic import form.
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let import_head = format!("import {target} \"");
+        assert!(
+            stdout.contains(&import_head),
+            "{example}: --stdout must retain its `{target}` target word:\n{stdout}"
         );
     }
 }

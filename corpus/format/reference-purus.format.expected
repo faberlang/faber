@@ -1,0 +1,55 @@
++++ toml
+term = "purus"
+explains = ["purus"]
+kind = "modifier"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "function_type", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_joint", "incipit_stmt", "typus_decl", "sit_decl", "si_stmt", "equality", "equality_tail", "unary_expr", "expression", "literal", "nota_stmt"]
+category = "function"
+canonical = true
+summary = "Marks a function, closure, or function type as effect-free."
+syntax = "functio <name>(...) purus → <type>"
+related = ["liber", "immutata"]
+locale = "la"
+
++++ faber
+# =============================================================================
+# purus — Marks a function, closure, or function type as effect-free.
+# =============================================================================
+
+functio accumula(varia numerus acc, numerus delta) purus → numerus {
+    varia numerus res ← acc + delta
+    acc ← res
+    redde res
+}
+
+typus PurusCallback = (numerus) purus → numerus
+
+incipit {
+    varia numerus x ← 10
+    sit (numerus) purus → numerus inc ← numerus n purus → numerus ∴ n + 1
+    sit (numerus) → numerus nuda ← inc
+    sit PurusCallback ∪ nihil opt ← numerus n purus → numerus ∴ n + 2
+
+    si opt non est nihil {
+        nota opt(5)
+    }
+
+    sit textus ∪ (numerus) purus → numerus mixta ← numerus n purus → numerus ∴ n + 2
+
+    si mixta est textus {
+        nota mixta
+    }
+    secus {
+        nota mixta(3)
+    }
+
+    nota accumula(varia x, 5)
+    nota x
+    nota nuda(7)
+}
+
++++ text stdout
+7
+5
+15
+15
+8
