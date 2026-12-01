@@ -245,6 +245,7 @@ fn lower_type_pattern(
         Some(PatternBind::Alias(alias)) => {
             let def_id = lowerer.next_def_id();
             lowerer.bind_local(alias.name, def_id);
+            lowerer.resolver.record_payload_binding(def_id, false);
             Some((def_id, alias.name))
         }
         Some(PatternBind::Bindings {

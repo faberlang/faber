@@ -78,3 +78,34 @@ fn payload_binding_modes_record_type_tests_and_ignore_wildcards() {
     assert_eq!(fixture.resolver.mutable_payload_binds().len(), 1);
     assert!(fixture.resolver.mutable_payload_binds().contains(&id));
 }
+
+#[test]
+fn payload_binding_modes_mix_type_test_alias_and_mutable_binding() {
+    let fixture = analyze_source_la(
+        r"functio probe(numerus ∪ textus input) → vacuum {
+    discerne input {
+        casu numerus ut n aut textus varia n { tacet }
+        casu _ { tacet }
+    }
+}",
+    );
+    assert!(
+        fixture
+            .diagnostics
+            .iter()
+            .any(|d| crate::test_support::issue(d) == Some("mutable_pattern_binding")),
+        "{:?}",
+        fixture.diagnostics
+    );
+    let modes = &fixture.resolver.side_tables;
+    let canonical = modes
+        .mutable_payload_binds
+        .iter()
+        .copied()
+        .find(|id| modes.immutable_payload_binds.contains(id))
+        .expect("mixed alternatives must retain both modes on the canonical binding");
+    assert_eq!(
+        fixture.resolver.payload_binding_modes(canonical),
+        (true, true)
+    );
+}
