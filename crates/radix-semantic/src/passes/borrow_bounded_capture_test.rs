@@ -1438,6 +1438,23 @@ fn bounded_named_spread_elements_require_marker() {
 }
 
 #[test]
+fn bounded_indexed_copy_behavior_fixture_is_well_typed() {
+    let case = include_str!(
+        "../../../../corpus/behavior/bounded-acquisition/copy-indexed-element-independent/main.fab"
+    );
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split("\n+++ ")
+        .next()
+        .unwrap();
+    let result = analyze(source);
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
 fn bounded_spread_behavior_fixture_is_well_typed() {
     let case = include_str!(
         "../../../../corpus/behavior/bounded-acquisition/fresh-bounded-element-spreads/main.fab"
